@@ -434,7 +434,7 @@
       "id": "input.trackpad-gestures",
       "area": "input",
       "title": "Trackpad pan and pinch gestures",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Two-finger trackpad scrolling pans the canvas and trackpad pinch zooms around the cursor without triggering browser page zoom or horizontal history navigation.",
       "acceptanceCriteria": [
         "Wheel events with ctrlKey (browser pinch gesture) zoom around the pointer and call preventDefault.",
@@ -442,10 +442,10 @@
         "Check Shift-wheel horizontal panning, scroll wheel zoom, inversion and pointer anchoring. Keep scrolling inside scrollable frames."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/navigation.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/build-log describes horizontal Shift scrolling and wheel zoom settings. On Draftroom c409af1 with Swatches open, Shift and a 63 px vertical wheel delta move Mint up 63 px instead of left. Compare the default mode, direction and sensitivity with real hardware."
+      "notes": "https://paper.design/build-log describes Shift scrolling, scroll wheel zoom and inversion. Chromium covers wheel bursts, pinch-like Ctrl events, cursor anchoring, native frame scrolling, Shift, reload and denied storage. Draftroom defaults to pan. Vertical-only scrolling can zoom regardless of the device. Check actual trackpad and browser history gestures, default direction and sensitivity in Paper."
     },
     {
       "id": "input.clipboard-roundtrip",

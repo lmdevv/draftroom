@@ -27,7 +27,7 @@ import { ResizeControls, RenderedSize } from "./resize-controls.tsx";
 import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
 import type { SampleTarget } from "./eyedropper.tsx";
-import type { DeepSelection } from "./preferences.ts";
+import type { DeepSelection, WheelSettings } from "./preferences.ts";
 import type { StyleAction } from "./layer-transfer.ts";
 import { PaintControls, SampleButton } from "./paint-controls.tsx";
 import { StackControls } from "./stack-controls.tsx";
@@ -657,6 +657,7 @@ type Details = {
   selection: ReadonlySet<LayerId>;
   nudge: NudgeSettings;
   deepSelection: DeepSelection;
+  wheel: WheelSettings;
   duplicate: () => void;
   remove: () => void;
   setAbsolute: (layer: Layer, mode: PositionMode) => void;
@@ -682,6 +683,7 @@ export function Inspector({
   selection,
   nudge,
   deepSelection,
+  wheel,
   duplicate,
   remove,
   setAbsolute,
@@ -715,7 +717,7 @@ export function Inspector({
         {selection.size === 0 ? (
           <>
             <section>
-              <label className="deep-selection">
+              <label className="canvas-option">
                 <input
                   type="checkbox"
                   checked={deepSelection.enabled}
@@ -725,6 +727,31 @@ export function Inspector({
               </label>
               <p>Select the innermost layer without holding Ctrl or Command.</p>
               {deepSelection.warning !== null ? <p role="alert">{deepSelection.warning}</p> : null}
+            </section>
+            <section>
+              <label className="canvas-option">
+                <input
+                  type="checkbox"
+                  checked={wheel.value.zoom}
+                  onChange={(event) =>
+                    wheel.update({ ...wheel.value, zoom: event.currentTarget.checked })
+                  }
+                />
+                Scroll to zoom
+              </label>
+              <label className="canvas-option">
+                <input
+                  type="checkbox"
+                  checked={wheel.value.invert}
+                  disabled={!wheel.value.zoom}
+                  onChange={(event) =>
+                    wheel.update({ ...wheel.value, invert: event.currentTarget.checked })
+                  }
+                />
+                Invert wheel zoom
+              </label>
+              <p>Hold Shift to pan horizontally.</p>
+              {wheel.warning !== null ? <p role="alert">{wheel.warning}</p> : null}
             </section>
             <NudgeControls nudge={nudge} />
           </>

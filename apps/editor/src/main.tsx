@@ -54,7 +54,7 @@ import {
   styleShortcut,
   type TransferAction,
 } from "./layer-transfer.ts";
-import { useDeepSelection } from "./preferences.ts";
+import { useDeepSelection, useWheelSettings } from "./preferences.ts";
 import { useNudgeSettings } from "./nudge.ts";
 import { resizeShortcut } from "./resize-controls.tsx";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
@@ -108,6 +108,7 @@ function Editor() {
 
   const nudge = useNudgeSettings();
   const deepSelection = useDeepSelection();
+  const wheel = useWheelSettings();
   const [direct, setDirect] = useState(false);
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [folds, fold] = useReducer(foldLayers, initialFolds);
@@ -1032,6 +1033,7 @@ function Editor() {
           snapPixels={snapPixels}
           measuring={measuring}
           deepSelection={deepSelection.enabled || direct}
+          wheelOptions={wheel.value}
           selection={selection}
           setSelection={setSelection}
           setCamera={setCamera}
@@ -1114,6 +1116,7 @@ function Editor() {
         exportControls={{ scale, setScale, onExport: exportSelection }}
         nudge={nudge}
         deepSelection={deepSelection}
+        wheel={wheel}
         order={order}
         arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
         wrap={canWrap ? wrap : undefined}

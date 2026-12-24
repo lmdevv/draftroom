@@ -4,6 +4,8 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type Dispatch,
+  type SetStateAction,
   type PointerEvent,
 } from "react";
 import {
@@ -35,6 +37,7 @@ import type { CopyOptions } from "./copy-layer.ts";
 import { LayerPicker, layersAt, type Picker } from "./layer-picker.tsx";
 import { renderTree, type InlineTextEditor } from "./render-tree.tsx";
 import { temporaryZoomFactor, type TemporaryNavigationMode } from "./temporary-navigation.ts";
+import { wheelCamera, type WheelInput, type WheelOptions } from "./wheel.ts";
 import { session } from "./session.ts";
 
 export function fresh() {
@@ -72,11 +75,12 @@ type View = {
   temporaryNavigation: TemporaryNavigationMode;
   measuring: boolean;
   deepSelection: boolean;
+  wheelOptions: WheelOptions;
   snapPixels: boolean;
   selection: ReadonlySet<LayerId>;
   exportScale: 1 | 2 | 3;
   choose: (tool: Tool) => void;
-  setCamera: (camera: Camera) => void;
+  setCamera: Dispatch<SetStateAction<Camera>>;
   setSelection: (selection: Set<LayerId>) => void;
   resizeSelection: (action: ResizeAction) => void;
   transfer: (action: TransferAction) => void;
@@ -242,6 +246,35 @@ function destination(e: PointerEvent<HTMLDivElement>, moving: LayerId) {
   return undefined;
 }
 
+/** Read the browser units before the deltas. One line defaults to an em for normal line height. */
+function wheelInput(event: WheelEvent, stage: HTMLElement): WheelInput {
+  const box = stage.getBoundingClientRect();
+  let unitX = 1;
+  let unitY = 1;
+
+  if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) {
+    const style = getComputedStyle(stage);
+
+    const line = Number.parseFloat(
+      style.lineHeight === "normal" ? style.fontSize : style.lineHeight,
+    );
+
+    unitX = line;
+    unitY = line;
+  } else if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) {
+    unitX = box.width;
+    unitY = event.shiftKey && !event.metaKey && !event.ctrlKey ? box.width : box.height;
+  }
+
+  return {
+    at: { x: event.clientX - box.left, y: event.clientY - box.top },
+    deltaX: event.deltaX * unitX,
+    deltaY: event.deltaY * unitY,
+    pinch: event.ctrlKey || event.metaKey,
+    horizontal: event.shiftKey,
+  };
+}
+
 export function Canvas({
   doc,
   tool,
@@ -249,6 +282,7 @@ export function Canvas({
   temporaryNavigation,
   measuring,
   deepSelection,
+  wheelOptions,
   snapPixels,
   selection,
   exportScale,
@@ -376,36 +410,26 @@ export function Canvas({
 
     if (element === null) return undefined;
 
-    function wheel(e: WheelEvent) {
+    const wheel = (event: WheelEvent) => {
       if (
-        !e.ctrlKey &&
-        !e.metaKey &&
-        e.target instanceof Element &&
-        e.target.closest("[data-overflow=scroll]") !== null
+        !event.ctrlKey &&
+        !event.metaKey &&
+        event.target instanceof Element &&
+        event.target.closest("[data-overflow=scroll]") !== null
       )
         return;
-      e.preventDefault();
+      event.preventDefault();
 
       if (gesture !== null) return;
-      const box = stage.current?.getBoundingClientRect();
+      const input = wheelInput(event, element);
 
-      if (box === undefined) return;
-
-      if (e.ctrlKey || e.metaKey)
-        setCamera(
-          zoomAt(
-            camera,
-            { x: e.clientX - box.left, y: e.clientY - box.top },
-            Math.exp(-e.deltaY / 250),
-          ),
-        );
-      else setCamera({ ...camera, x: camera.x - e.deltaX, y: camera.y - e.deltaY });
-    }
+      setCamera((current) => wheelCamera(current, input, wheelOptions));
+    };
 
     element.addEventListener("wheel", wheel, { passive: false });
 
     return () => element.removeEventListener("wheel", wheel);
-  }, [camera, setCamera, gesture]);
+  }, [wheelOptions, setCamera, gesture]);
 
   function begin(e: PointerEvent<HTMLDivElement>) {
     if (

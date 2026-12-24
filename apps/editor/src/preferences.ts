@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Effect, Schema } from "effect";
+import type { WheelOptions } from "./wheel.ts";
 
 class PreferenceStorageError extends Schema.TaggedError<
   PreferenceStorageError,
@@ -106,4 +107,18 @@ export function useDeepSelection(): DeepSelection {
   const { value: enabled, warning, update } = useLocalPreference(deepSelectionPreference);
 
   return { enabled, warning, update };
+}
+
+const wheelPreference: PreferenceOptions<WheelOptions> = {
+  key: "draftroom.wheel.v1",
+  codec: Schema.fromJsonString(Schema.Struct({ zoom: Schema.Boolean, invert: Schema.Boolean })),
+  defaultValue: { zoom: false, invert: false },
+  readWarning: "Could not read wheel settings. Scrolling pans until you change a setting.",
+  saveWarning: "Could not save wheel settings. Changes apply to this tab only.",
+};
+
+export type WheelSettings = LocalPreference<WheelOptions>;
+
+export function useWheelSettings(): WheelSettings {
+  return useLocalPreference(wheelPreference);
 }

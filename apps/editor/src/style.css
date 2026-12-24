@@ -226,7 +226,7 @@ kbd {
   padding: 4px 7px;
   min-width: 22px;
 }
-.deep-selection {
+.canvas-option {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -234,10 +234,20 @@ kbd {
   font-weight: 600;
   margin-bottom: 6px;
 }
-.deep-selection input {
+.canvas-option input {
   accent-color: var(--accent);
   margin: 0;
   cursor: pointer;
+}
+.canvas-option + .canvas-option {
+  margin-top: 12px;
+}
+.canvas-option:has(:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
+.canvas-option input:disabled {
+  cursor: default;
 }
 .nudge-fields {
   display: grid;
@@ -312,6 +322,7 @@ main[data-interface="hidden"] {
   position: absolute;
   inset: 0;
   overflow: hidden;
+  overscroll-behavior: contain;
   touch-action: none;
   user-select: none;
   background-color: #f3f3f6;

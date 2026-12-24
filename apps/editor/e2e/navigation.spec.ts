@@ -1,4 +1,4 @@
-import { LayerId, newLayer } from "@draftroom/core";
+import { LayerId, newLayer, type Layer } from "@draftroom/core";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 function button(page: Page, name: string) {
@@ -297,4 +297,270 @@ test.describe("high density canvas", () => {
     await expect(swatch).toHaveCSS("left", "0px");
     await expect(swatch).toHaveCSS("top", "0px");
   });
+});
+
+const scrollZoom = (page: Page) => page.getByRole("checkbox", { name: "Scroll to zoom" });
+
+const invertZoom = (page: Page) => page.getByRole("checkbox", { name: "Invert wheel zoom" });
+
+test("wheel bursts apply every pan and pinch delta in order before repaint", async ({ page }) => {
+  await page.goto("/");
+  const stage = page.getByTestId("canvas");
+  const poster = page.locator('[data-id="poster"]');
+  const before = await box(poster);
+
+  const accepted = await stage.evaluate((el) =>
+    [10, 20, 30].map((deltaY) =>
+      el.dispatchEvent(
+        new WheelEvent("wheel", { bubbles: true, cancelable: true, deltaY, deltaX: 1.5 }),
+      ),
+    ),
+  );
+
+  expect(accepted).toEqual([false, false, false]);
+  await expect.poll(async () => (await box(poster)).y - before.y).toBe(-60);
+  const panned = await box(poster);
+  expect(panned.x - before.x).toBeCloseTo(-4.5);
+  const at = { clientX: Math.round(panned.x + 112), clientY: Math.round(panned.y + 220) };
+
+  const pinches = await stage.evaluate(
+    (el, point) =>
+      [-50, -40, -10].map((deltaY) =>
+        el.dispatchEvent(
+          new WheelEvent("wheel", {
+            ...point,
+            bubbles: true,
+            cancelable: true,
+            ctrlKey: true,
+            deltaY,
+          }),
+        ),
+      ),
+    at,
+  );
+
+  expect(pinches).toEqual([false, false, false]);
+  await expect(button(page, "Actual size")).toHaveText("149%");
+  const after = await box(poster);
+  const zoom = after.width / before.width;
+  expect((at.clientX - after.x) / zoom).toBeCloseTo(at.clientX - panned.x, 1);
+  expect((at.clientY - after.y) / zoom).toBeCloseTo(at.clientY - panned.y, 1);
+  await expect(button(page, "Undo")).toBeDisabled();
+});
+
+test("Shift-wheel pans horizontally without double converting a native horizontal event", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const poster = page.locator('[data-id="poster"]');
+  const before = await box(poster);
+  await poster.hover();
+  await page.keyboard.down("Shift");
+  await page.mouse.wheel(0, 63);
+  await expect.poll(async () => (await box(poster)).x - before.x).toBe(-63);
+  await page.mouse.wheel(-20, 0);
+  await expect.poll(async () => (await box(poster)).x - before.x).toBe(-43);
+  await page.keyboard.up("Shift");
+  expect((await box(poster)).y).toBe(before.y);
+  await expect(page.getByTestId("canvas")).toHaveCSS("overscroll-behavior", "contain");
+  await expect(button(page, "Undo")).toBeDisabled();
+});
+
+test("scroll to zoom anchors at the pointer and inversion leaves pinch and Shift alone", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  const poster = page.locator('[data-id="poster"]');
+  const before = await box(poster);
+  const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const original = await saved();
+  await expect(scrollZoom(page)).not.toBeChecked();
+  await expect(invertZoom(page)).toBeDisabled();
+  await scrollZoom(page).check();
+  const x = Math.round(before.x + 96);
+  const y = Math.round(before.y + 196);
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, -100);
+  await expect(button(page, "Actual size")).toHaveText("149%");
+  const after = await box(poster);
+  const zoom = after.width / before.width;
+  expect((x - after.x) / zoom).toBeCloseTo(x - before.x, 1);
+  expect((y - after.y) / zoom).toBeCloseTo(y - before.y, 1);
+  await invertZoom(page).check();
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, -100);
+  await expect(button(page, "Actual size")).toHaveText("100%");
+  await page.reload();
+  await expect(scrollZoom(page)).toBeChecked();
+  await expect(invertZoom(page)).toBeChecked();
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, -100);
+  await expect(button(page, "Actual size")).toHaveText("67%");
+  await page.screenshot({ path: info.outputPath("wheel-inverted.png") });
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up("Control");
+  await expect(button(page, "Actual size")).toHaveText("100%");
+  await page.keyboard.down("Shift");
+  await page.mouse.wheel(0, 42);
+  await page.keyboard.up("Shift");
+  await expect.poll(async () => (await box(poster)).x - before.x).toBeCloseTo(-42, 1);
+  await page.mouse.wheel(12, 25);
+  await expect.poll(async () => (await box(poster)).y - before.y).toBeCloseTo(-25, 1);
+  await expect(button(page, "Actual size")).toHaveText("100%");
+  expect(await saved()).toBe(original);
+  await expect(button(page, "Undo")).toBeDisabled();
+});
+
+test("wheel line and page units use canvas dimensions in CSS pixels", async ({ page }) => {
+  await page.goto("/");
+  const stage = page.getByTestId("canvas");
+  const poster = page.locator('[data-id="poster"]');
+  const before = await box(poster);
+  const viewport = await box(stage);
+  await stage.evaluate((el) => {
+    el.style.lineHeight = "19px";
+    el.dispatchEvent(
+      new WheelEvent("wheel", {
+        deltaX: 1,
+        deltaY: -2,
+        deltaMode: WheelEvent.DOM_DELTA_LINE,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect.poll(() => box(poster)).toMatchObject({ x: before.x - 19, y: before.y + 38 });
+  await stage.evaluate((el) => {
+    el.dispatchEvent(
+      new WheelEvent("wheel", {
+        deltaY: 1,
+        deltaMode: WheelEvent.DOM_DELTA_PAGE,
+        cancelable: true,
+        shiftKey: true,
+      }),
+    );
+    el.dispatchEvent(
+      new WheelEvent("wheel", {
+        deltaY: 1,
+        deltaMode: WheelEvent.DOM_DELTA_PAGE,
+        cancelable: true,
+      }),
+    );
+  });
+  await expect
+    .poll(() => box(poster))
+    .toMatchObject({ x: before.x - 19 - viewport.width, y: before.y + 38 - viewport.height });
+});
+
+test("a scrolling frame consumes ordinary wheel input while a pinch zooms the canvas", async ({
+  page,
+}, info) => {
+  const card: Layer = {
+    ...newLayer(LayerId.make("window"), "Frame", { x: 0, y: 0, width: 320, height: 206 }),
+    radius: 20,
+    fill: "#ece7fb",
+    overflow: "scroll",
+    name: "Window",
+  };
+
+  const title = {
+    ...newLayer(LayerId.make("heading"), "Text", { x: 26, y: 16, width: 270, height: 48 }, card.id),
+    text: "Weekly picks",
+    fontSize: 30,
+    fill: "#302b53",
+    bold: true,
+  };
+
+  const tile = (fill: string, index: number): Layer => ({
+    ...newLayer(
+      LayerId.make("tile" + String(index)),
+      "Rectangle",
+      { x: 26, y: 68 + index * 76, width: 254, height: 64 },
+      card.id,
+    ),
+    radius: 14,
+    fill,
+  });
+
+  const entries = ["#24463f", "#fc9664", "#95cac2", "#ea5d57"].map(tile);
+
+  await page.goto("/");
+  await scrollZoom(page).check();
+  await page.getByLabel("Open file").setInputFiles({
+    name: "weekly.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({ version: 1, name: "Weekly", layers: [card, title, ...entries] }),
+    ),
+  });
+  const windowLayer = page.locator('[data-id="window"]');
+  const content = windowLayer.locator(":scope > .contents");
+  const before = await box(windowLayer);
+  await page.mouse.move(before.x + 144, before.y + 92);
+  await page.mouse.wheel(0, 78);
+  await expect.poll(async () => content.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+  expect(await box(windowLayer)).toEqual(before);
+  await expect(button(page, "Actual size")).toHaveText("100%");
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up("Control");
+  await expect(button(page, "Actual size")).toHaveText("149%");
+  await page.screenshot({ path: info.outputPath("wheel-nested.png") });
+  await button(page, "Undo").click();
+  await expect(button(page, "FORMA")).toBeVisible();
+});
+
+test("an active canvas drag ignores wheel zoom and pan without losing its undo boundary", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const poster = page.locator('[data-id="poster"]');
+  const title = page.locator('[data-id="FORMA"]');
+  const before = await box(poster);
+  const at = await box(title);
+  await page.mouse.move(at.x + 20, at.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(at.x + 35, at.y + 50);
+  await page.mouse.wheel(0, 100);
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -100);
+  await page.keyboard.up("Control");
+  await page.mouse.up();
+  await expect(button(page, "Actual size")).toHaveText("100%");
+  expect(await box(poster)).toEqual(before);
+  expect(await box(title)).toMatchObject({ x: at.x + 15, y: at.y + 20 });
+  await button(page, "Undo").click();
+  expect(await box(title)).toEqual(at);
+  await expect(button(page, "Undo")).toBeDisabled();
+});
+
+test("invalid wheel preferences stay intact until edited and a failed save applies only in the tab", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.evaluate(() => localStorage.setItem("draftroom.wheel.v1", '{"zoom":true}'));
+  await page.reload();
+  await expect(scrollZoom(page)).not.toBeChecked();
+  await expect(page.getByRole("alert")).toContainText("Could not read wheel settings");
+  const stored = () => page.evaluate(() => localStorage.getItem("draftroom.wheel.v1"));
+  expect(await stored()).toBe('{"zoom":true}');
+  await scrollZoom(page).check();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  const valid = await stored();
+  await page.evaluate(() => {
+    const save = localStorage.setItem.bind(localStorage);
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "draftroom.wheel.v1") throw new DOMException("Full", "QuotaExceededError");
+      save(key, value);
+    };
+  });
+  await invertZoom(page).check();
+  await expect(page.getByRole("alert")).toContainText("this tab only");
+  await page.locator('[data-id="poster"]').hover();
+  await page.mouse.wheel(0, -100);
+  await expect(button(page, "Actual size")).toHaveText("67%");
+  expect(await stored()).toBe(valid);
+  await page.reload();
+  await expect(scrollZoom(page)).toBeChecked();
+  await expect(invertZoom(page)).not.toBeChecked();
 });

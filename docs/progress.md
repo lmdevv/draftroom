@@ -292,6 +292,12 @@ On c409af1, hovering Mint highlighted the child but clicking selected Palette. H
 
 [Paper’s build log](https://paper.design/build-log) describes shallow hover based on the current selection, a file menu preference and Shift-double-click. [Its shortcuts](https://paper.design/docs/support) list Command for direct selection. Draftroom keeps root artboards open and selects a nested container as a unit until the selection includes one of its descendants. The [targeting tests](../apps/editor/src/selection.test.ts) check independent branches and protected ancestors. The toggle lives beside Nudge settings and leaves marquee gestures alone. Compare those choices and modifier behavior in an isolated Paper file.
 
+## Wheel and pinch navigation
+
+On 761587b, sending 10, 20 and 30 px of scroll in one browser task panned by just 30 px. Three pinch deltas totaling −100 px gave 104% instead of 149%. The [browser tests](../apps/editor/e2e/navigation.spec.ts) now check the full 60 px movement and anchored zoom. The [camera tests](../apps/editor/src/wheel.test.ts) also exercise fractional input, mixed sequences and both zoom limits.
+
+[Paper’s build log](https://paper.design/build-log) documents Shift scrolling, wheel zoom and inversion. I inspected the poster at 67% with inversion and the scrolled Weekly frame at 149%. Draftroom defaults to pan. When Scroll to zoom is on, vertical input zooms even on a trackpad. Diagonal input still pans. Inversion only affects unmodified zoom. Chromium wheel events cover the browser path. Compare with a physical trackpad, especially pinch, momentum and browser history gestures, before marking this verified.
+
 ## Next
 
-Check Shift-wheel horizontal panning, wheel zoom and inversion. On Swatches in c409af1, Shift-wheel moved Mint vertically. Keep trackpad pan and pinch, scrolling frames and cursor anchoring intact. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.
+Check artboard headers. Cover title drag, inline rename, keyboard cancellation and navigation between artboards at different zoom levels. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.
