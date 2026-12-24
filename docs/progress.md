@@ -374,8 +374,14 @@ On c967260, importing the [Sticker fixture](../apps/editor/e2e/corners.spec.ts) 
 
 [Paper’s build log](https://paper.design/build-log) describes independent controls. Linking from the top left and the 9999 px pill preset are Draftroom choices pending comparison. HTML import reports omitted percentage or elliptical corners except for supported 50% ellipses. MCP accepts individual pixel properties or shorthand and rejects mixed declarations. Existing numeric document radii remain valid.
 
+## Gradient fills
+
+On 05eafeb, importing [Dawn](../apps/editor/e2e/gradients.spec.ts) dropped a three-stop gradient. The inspector now shows its 125° direction and the middle stop at 42% with 70% opacity. I inspected the linear, conic and text results. An early renderer used a background shorthand that cleared the canvas image while exported HTML retained it. Separate CSS color and image properties fixed the discrepancy. Chromium decoded the PNG with alpha 0 at the clipped corner, 255 on the left and 128 on the right. The offline HTML matched the canvas.
+
+The [core tests](../packages/core/src/gradients.test.ts) cover file and style transfer, equal positions for hard stops and invalid paint data. The inspector inserts an interpolated stop halfway across the widest interval. Returning to Solid uses the first color. These are Draftroom defaults. [Paper’s build log](https://paper.design/build-log) describes gradient text, angles and direct manipulation. Handle interactions need a separate check.
+
 ## Next
 
-Add editable gradient fills with color stops, directional controls and a matching export. Check import, style transfer, opacity and undo. Keep multiple fills, image fills and border placement open. Team workspaces and collaboration remain outside version one.
+Add direct gradient handles, snapping and sampled stops. Check zoom, rotation, cancellation and history. Keep multiple fills, image fills and border placement open. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

@@ -57,7 +57,7 @@ const arbitrary: ReadonlyMap<string, string> = new Map([
   ["margin", "m"],
   ["gap", "gap"],
   ["border-radius", "rounded"],
-  ["background", "bg"],
+  ["background-color", "bg"],
   ["color", "text"],
   ["font-size", "text"],
   ["font-weight", "font"],

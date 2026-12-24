@@ -1,3 +1,4 @@
+import { Predicate } from "effect";
 import { ArrowLeftRight, Eye, EyeOff, Pipette } from "lucide-react";
 import {
   paintEdits,
@@ -8,10 +9,25 @@ import {
   type Layer,
   type LayerId,
 } from "@draftroom/core";
-import { OpacityInput, NumberField, update } from "./inspector-fields.tsx";
+import { GradientControls } from "./gradient-controls.tsx";
+import { changeFill, gradientCss, type Gradient } from "./gradients.ts";
+import {
+  OpacityInput,
+  NumberField,
+  update,
+  SelectField,
+  type Choice,
+} from "./inspector-fields.tsx";
 
 import { styleCommands, styleKeys, type StyleAction } from "./layer-transfer.ts";
 import { session } from "./session.ts";
+
+const fills: readonly Choice<Gradient["kind"] | "solid">[] = [
+  { value: "solid", label: "Solid" },
+  { value: "linear", label: "Linear gradient" },
+  { value: "radial", label: "Radial gradient" },
+  { value: "conic", label: "Conic gradient" },
+];
 
 export function SampleButton({ name, sample }: { name: string; sample: () => void }) {
   return (
@@ -88,6 +104,9 @@ export function PaintControls({
               aria-label="Swap fill and stroke"
               aria-keyshortcuts="Shift+X"
               title="Swap fill and stroke (Shift+X)"
+              disabled={
+                !layers.some((layer) => layer.group !== true && Predicate.isString(layer.fill))
+              }
               onClick={swap}
             >
               <ArrowLeftRight aria-hidden="true" />
@@ -103,17 +122,36 @@ export function PaintControls({
         </div>
         <div className={single ? "fields" : undefined}>
           {single ? (
-            <label className={fill ? "field" : "field fill-off"}>
-              <input
-                type="color"
-                aria-label="Color"
-                value={first.fill}
-                onChange={(e) => setColor("fill", e.currentTarget.value)}
-              />
-              {first.fill.slice(1).toUpperCase()}
-            </label>
+            <SelectField
+              label="Fill type"
+              value={Predicate.isString(first.fill) ? "solid" : first.fill.kind}
+              options={fills}
+              onChange={(kind) =>
+                update(first.id, { fill: changeFill(first.fill, kind), fillEnabled: true })
+              }
+            />
+          ) : null}
+          {single ? (
+            Predicate.isString(first.fill) ? (
+              <label className={fill ? "field" : "field fill-off"}>
+                <input
+                  type="color"
+                  aria-label="Color"
+                  value={first.fill}
+                  onChange={(e) => setColor("fill", e.currentTarget.value)}
+                />
+                {first.fill.slice(1).toUpperCase()}
+              </label>
+            ) : (
+              <div className={fill ? "gradient-swatch" : "gradient-swatch fill-off"}>
+                <div style={{ backgroundImage: gradientCss(first.fill) }} />
+              </div>
+            )
           ) : null}
           <OpacityInput layers={layers} selection={selection} />
+          {single && !Predicate.isString(first.fill) ? (
+            <GradientControls gradient={first.fill} id={first.id} />
+          ) : null}
         </div>
         {editable ? (
           <div className="wrap-actions">

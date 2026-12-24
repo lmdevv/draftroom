@@ -1,3 +1,4 @@
+import { Predicate } from "effect";
 import type { Patch } from "./index.ts";
 import type { Layer, LayerId } from "./model.ts";
 
@@ -23,12 +24,14 @@ export function strokePatch(layer: Layer, stroke: NonNullable<Layer["border"]>):
 /**
  * Computes sparse paint-swap patches for already-filtered editable roots, exchanging solid fill
  * and stroke colors together with their visibility while preserving positive stroke widths.
+ * Layers with gradient fills are skipped without losing their gradient data.
  */
 export function swapPaints(layers: readonly Layer[]): ReadonlyMap<LayerId, Patch> {
   const edits = new Map<LayerId, Patch>();
 
   for (const layer of layers) {
-    if (layer.group === true || layer.locked || layer.hidden) continue;
+    if (layer.group === true || layer.locked || layer.hidden || !Predicate.isString(layer.fill))
+      continue;
 
     const stroke = strokeOf(layer);
     const fillVisible = layer.fillEnabled !== false;
@@ -70,7 +73,11 @@ export function paintEdits(
     if (layer.group === true || layer.hidden || layer.locked) continue;
 
     if (channel === "fill") {
-      if (layer.fillEnabled === false || layer.fill.toLowerCase() !== color.toLowerCase())
+      if (
+        layer.fillEnabled === false ||
+        !Predicate.isString(layer.fill) ||
+        layer.fill.toLowerCase() !== color.toLowerCase()
+      )
         edits.set(layer.id, { fill: color, fillEnabled: true });
     } else {
       const stroke = strokeOf(layer);

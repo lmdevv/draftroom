@@ -17,6 +17,53 @@ const color = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i));
 
 const opacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
+const percentage = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
+
+const gradientStop = Schema.Struct({
+  position: percentage,
+  color,
+  opacity,
+});
+
+const gradientStops = Schema.Array(gradientStop).check(
+  Schema.makeFilter((stops) => {
+    if (stops.length < 2) return false;
+
+    let previous = -Infinity;
+
+    for (const stop of stops) {
+      if (stop.position < previous) return false;
+      previous = stop.position;
+    }
+
+    return true;
+  }),
+);
+
+const gradient = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("linear"),
+    angle: Schema.Finite,
+    stops: gradientStops,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("radial"),
+    contour: Schema.Literals(["circle", "ellipse"]),
+    x: percentage,
+    y: percentage,
+    stops: gradientStops,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("conic"),
+    angle: Schema.Finite,
+    x: percentage,
+    y: percentage,
+    stops: gradientStops,
+  }),
+]);
+
+const fill = Schema.Union([color, gradient]);
+
 const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 const radius = Schema.Union([
@@ -114,7 +161,7 @@ export const Layer = Schema.Struct({
   width: dimension,
   height: dimension,
   rotation: Schema.Finite,
-  fill: color,
+  fill,
   opacity,
   radius,
   text: Schema.String,
@@ -166,6 +213,8 @@ export function validTree(doc: Pick<Sheet, "layers">) {
 
     if (layer.kind !== "Text" && (layer.typography !== undefined || layer.textStroke !== undefined))
       return false;
+
+    if (layer.group === true && !Predicate.isString(layer.fill)) return false;
 
     if (
       !Predicate.isNumber(layer.radius) &&

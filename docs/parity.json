@@ -1034,7 +1034,41 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Uniform solid border width and color are editable. The paste browser tests cover border geometry and round trips. Independent sides, border placement, gradients, images and multiple fills remain open. See rendering.independent-corners for the corner controls."
+      "notes": "Uniform solid borders are editable. See rendering.independent-corners and rendering.gradient-fills. Independent sides, placement, image fills, multiple fills and gradient handles remain open."
+    },
+    {
+      "id": "rendering.gradient-fills",
+      "area": "rendering",
+      "title": "Edit gradients in the inspector",
+      "status": "implemented",
+      "scenario": "Use a single linear, radial or conic fill on a frame, shape or text layer.",
+      "acceptanceCriteria": [
+        "Change type, direction and center. Add, remove, reverse and edit stops with individual opacity and percentage positions.",
+        "Style paste, undo and reload preserve editable gradients. Text clips the paint to its glyphs.",
+        "Import inline CSS gradients with percentage stops. Check exported PNG pixels and offline HTML against the canvas."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/gradients.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "Dawn exercises coincident stops, transparency, text transfer and CSS reimport. Core tests cover malformed data and legacy solids. Compare defaults, interpolation, supported units and inspector interactions. Gradient strokes, stacked backgrounds and non-sRGB editing remain outside this scenario."
+    },
+    {
+      "id": "rendering.gradient-handles",
+      "area": "rendering",
+      "title": "On-canvas gradient controls and snapping",
+      "status": "open",
+      "scenario": "Change gradient positions on the artwork and sample colors into the gradient.",
+      "acceptanceCriteria": [
+        "Drag handles and stops at different camera zooms and layer rotations with visible snapping and a cancellable preview.",
+        "Releasing a drag records one undo step. Editor controls stay out of screenshots and exports.",
+        "Use the eyedropper to add sampled colors to an existing gradient."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Paper documents on-canvas handles, snap points and adding colors with Shift and the eyedropper at https://paper.design/build-log. Confirm supported geometries and modifier behavior."
     },
     {
       "id": "rendering.independent-corners",

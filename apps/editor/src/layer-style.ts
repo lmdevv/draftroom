@@ -1,5 +1,7 @@
 import type { CSSProperties } from "react";
+import { Predicate } from "effect";
 import { visibleStroke, type Layer } from "@draftroom/core";
+import { gradientCss } from "./gradients.ts";
 import { radiusStyle } from "./corners.ts";
 import { axis, flowAxis } from "./geometry.ts";
 import { sizeStyle } from "./sizing.ts";
@@ -9,6 +11,9 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
   const free = flowAxis(parent, node) === undefined;
   const border = visibleStroke(node.border);
   const glyphs = visibleStroke(node.textStroke);
+  const text = node.kind === "Text";
+  const fill = node.fillEnabled === false || node.group === true ? undefined : node.fill;
+  const gradient = fill !== undefined && !Predicate.isString(fill) ? gradientCss(fill) : undefined;
 
   return {
     position: free ? "absolute" : "relative",
@@ -19,16 +24,14 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
     transform: "rotate(" + String(node.rotation) + "deg)",
     opacity: node.opacity,
     border: border === undefined ? undefined : String(border.width) + "px solid " + border.color,
-    color:
-      node.kind === "Text" ? (node.fillEnabled === false ? "transparent" : node.fill) : undefined,
+    color: text ? (Predicate.isString(fill) ? fill : "transparent") : undefined,
+    backgroundImage: gradient,
+    backgroundClip: text && gradient !== undefined ? "text" : undefined,
     paintOrder: glyphs === undefined ? undefined : "stroke",
     WebkitTextStrokeWidth: glyphs === undefined ? undefined : String(glyphs.width) + "px",
     WebkitTextStrokeColor: glyphs?.color,
     borderRadius: node.kind === "Ellipse" ? "50%" : radiusStyle(node.radius),
-    background:
-      node.kind === "Text" || node.group === true || node.fillEnabled === false
-        ? undefined
-        : node.fill,
+    backgroundColor: !text && Predicate.isString(fill) ? fill : undefined,
   };
 }
 

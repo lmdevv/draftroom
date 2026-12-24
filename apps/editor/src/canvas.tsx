@@ -1,3 +1,4 @@
+import { Predicate } from "effect";
 import type { ExportSize } from "./export-size.ts";
 import {
   useEffect,
@@ -138,7 +139,11 @@ function InlineText({ layer, finish }: { layer: Layer; finish: () => void }) {
         ref={input}
         aria-label="Edit on canvas"
         className="copy inline"
-        style={{ ...style, caretColor: layer.fillEnabled === false ? "var(--accent)" : undefined }}
+        style={{
+          ...style,
+          color: Predicate.isString(layer.fill) ? undefined : "var(--accent)",
+          caretColor: layer.fillEnabled === false ? "var(--accent)" : undefined,
+        }}
         value={draft}
         onChange={(event) => setDraft(event.currentTarget.value)}
         onKeyDown={(event) => {

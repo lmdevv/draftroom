@@ -46,6 +46,8 @@ function renderedStyles(element: HTMLElement | undefined) {
     height: box.height,
     opacity: box.opacity,
     backgroundColor: box.backgroundColor,
+    backgroundImage: box.backgroundImage,
+    backgroundClip: box.backgroundClip,
     border: box.border,
     borderRadius: box.borderRadius,
     transform: box.transform,

@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Predicate } from "effect";
 import { commit, editableRoots, LayerId, newLayer, readSheet, writeSheet } from "./index.ts";
 import type { Layer, Sheet } from "./model.ts";
 import { paintEdits, strokeOf, strokePatch, swapPaints, visibleStroke } from "./paints.ts";
@@ -14,7 +14,12 @@ const make = (name: string, kind: Layer["kind"], overrides?: Partial<Layer>): La
 const sheet = (layers: readonly Layer[]): Sheet => ({ version: 1, name: "Paints", layers });
 
 const visiblePaint = (layer: Layer) => ({
-  fill: layer.fillEnabled === false ? undefined : layer.fill.toLowerCase(),
+  fill:
+    layer.fillEnabled === false
+      ? undefined
+      : Predicate.isString(layer.fill)
+        ? layer.fill.toLowerCase()
+        : layer.fill,
   stroke: (() => {
     const stroke = visibleStroke(strokeOf(layer));
 

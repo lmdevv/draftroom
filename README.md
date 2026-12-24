@@ -103,6 +103,10 @@ Select a frame or rectangle and use **Radius** for all corners. Turn on **Indepe
 
 Select a frame or shape to change its border color and width. For text, Text stroke outlines the letters and leaves any imported box border alone. A width of zero hides the stroke.
 
+Choose **Fill type** to switch between Solid, Linear, Radial and Conic. Set the angle or center, edit each stop’s position and opacity as percentages, or reverse the colors. The plus button splits the widest interval. Select Solid to keep the first color. Use **Show fill** to hide a gradient without losing its settings. Text uses the same controls.
+
+HTML import supports a single gradient with sRGB colors, percentage stops and degree angles. Unsupported CSS such as pixel stop positions triggers an omission notice. Use JSON to preserve hidden gradients. Swap fill and stroke skips gradients. Sampling a solid fill replaces the gradient.
+
 Press **I** to sample a canvas color into the selected fills. With nothing selected, it copies the sRGB hex value. Use the eyedropper beside a border or text stroke to target that paint. Move the pointer or use the arrow keys. Click or press Enter to pick, or press Escape to cancel. The pixel grid hides while you sample.
 
 Press Shift+X or click Swap fill and stroke to exchange solid colors and visibility across the selection. Undo restores the selection’s paints in one step. Use the eye buttons to hide a paint and keep its settings. Turning a fill into a stroke reuses its previous positive width or starts at one pixel.

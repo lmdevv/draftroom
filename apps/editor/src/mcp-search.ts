@@ -82,11 +82,6 @@ function properties(node: Layer, parent: Layer | undefined) {
     for (const [key, value] of declarations(frameStyle(node))) styles.set(key, value);
   }
 
-  if (base.background !== undefined) {
-    styles.delete("background");
-    styles.set("background-color", node.fill);
-  }
-
   const border = visibleStroke(node.border);
 
   if (border !== undefined) styles.set("border-color", border.color);
