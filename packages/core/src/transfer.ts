@@ -27,20 +27,25 @@ const clipboardLayers = Schema.Array(Layer).check(
   Schema.makeFilter(validClipboardTree),
 );
 
-const clipboardText = Schema.String.pipe(
-  Schema.decode({
-    decode: SchemaGetter.transform((text) => text.replaceAll("\r\n", "\n")),
-    encode: SchemaGetter.passthrough(),
-  }),
-  Schema.check(Schema.isStartingWith(layerClipboardPrefix)),
-  Schema.decodeTo(
-    Schema.fromJsonString(clipboardLayers),
-    SchemaTransformation.transform({
-      decode: (text) => text.slice(layerClipboardPrefix.length),
-      encode: (json) => `${layerClipboardPrefix}${json}`,
+/** Wraps a JSON-encoded schema with CRLF normalization and a versioned header line. */
+export function prefixedClipboard<S extends Schema.Constraint>(prefix: string, schema: S) {
+  return Schema.String.pipe(
+    Schema.decode({
+      decode: SchemaGetter.transform((text) => text.replaceAll("\r\n", "\n")),
+      encode: SchemaGetter.passthrough(),
     }),
-  ),
-);
+    Schema.check(Schema.isStartingWith(prefix)),
+    Schema.decodeTo(
+      Schema.fromJsonString(schema),
+      SchemaTransformation.transform({
+        decode: (text) => text.slice(prefix.length),
+        encode: (json) => `${prefix}${json}`,
+      }),
+    ),
+  );
+}
+
+const clipboardText = prefixedClipboard(layerClipboardPrefix, clipboardLayers);
 
 /** Preserve root pins on the clipboard so pasted children can reattach in another frame. */
 export const encodeLayers = Schema.encodeEffect(clipboardText);

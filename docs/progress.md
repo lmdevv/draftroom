@@ -280,6 +280,12 @@ The [Night train tests](../apps/editor/e2e/resize-commands.spec.ts) exercise key
 
 [Freeform geometry tests](../apps/editor/src/fit-frame.test.ts) check rotated envelopes, borders and pinned descendants. Fitting rebases direct children, including hidden ones, and freezes a visible child’s Fill dimension when that axis of the frame changes. In a flex parent the fitted frame retains its slot. A maximum size can keep content scrollable. Repeating Fit leaves history unchanged even when the browser rounds CSS geometry. [Pin tests](../packages/core/src/editor.test.ts) check that a filled axis ignores pin displacement while keeping the stored pin.
 
+## Copy and paste styles
+
+The [Edition browser tests](../apps/editor/e2e/style-transfer.spec.ts) transfer a headline’s styles to “Lima” and a cover’s paint to three different layers at once. I checked the menu, inspector, rotated spine, seal and a frame in a second file. A 5 px stroke obscured the letter interiors. Painting it behind the fill keeps the text legible on the canvas and in [offline HTML](../apps/editor/e2e/paints.spec.ts). The [core tests](../packages/core/src/style-transfer.test.ts) check the clipboard fields, invalid data, protected branches, omitted defaults and repeated pastes.
+
+[Paper’s shortcuts](https://paper.design/docs/support) list Command+Option+C and V. Draftroom also supports Alt+Shift+C and V to preserve Ctrl+Alt+V for vertical distribution. For now, shape borders transfer to glyph outlines. Text layers exchange their box borders and typography separately. Confirm these choices and the handling of effects, sizing and layout in an isolated Paper file.
+
 ## Next
 
-Implement style copy and paste across layer types. Preserve Ctrl+Alt+V for vertical distribution and cover Command+Option+V separately. Check mixed selections, locked layers and undo. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.
+Unify hover outlines, measurements and click targets for groups. On the Swatches fixture, hovering Mint outlines Mint but clicking it selects Palette. Check the deep selection modifier and a persistent preference. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.

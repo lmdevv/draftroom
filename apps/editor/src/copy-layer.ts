@@ -23,6 +23,11 @@ export type LayerSource = {
   readonly text: string;
 };
 
+export const readClipboardText = Effect.tryPromise({
+  try: () => navigator.clipboard.readText(),
+  catch: () => new ClipboardFailure(),
+});
+
 /** Prefer native branch snapshots or literal markup over a competing HTML rendition. */
 export function layerSource(plain: string, html = ""): LayerSource {
   if (plain.startsWith(layerClipboardMarker)) return { format: "native", text: plain };

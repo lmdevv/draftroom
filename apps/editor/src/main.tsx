@@ -48,7 +48,12 @@ import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
 import { Pages } from "./pages.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
 import { Canvas, fresh } from "./canvas.tsx";
-import { detachBranches, placementShortcut, type TransferAction } from "./layer-transfer.ts";
+import {
+  detachBranches,
+  placementShortcut,
+  styleShortcut,
+  type TransferAction,
+} from "./layer-transfer.ts";
 import { useNudgeSettings } from "./nudge.ts";
 import { resizeShortcut } from "./resize-controls.tsx";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
@@ -414,6 +419,22 @@ function Editor() {
       );
     }
 
+    if (action === "copyStyles") {
+      if (first !== undefined && selection.size === 1 && first.group !== true)
+        await session.copyStyles(first);
+
+      return;
+    }
+
+    if (action === "pasteStyles") {
+      if (!members.some((item) => item.group !== true)) return;
+      const text = await session.readStyles();
+
+      if (text !== undefined && current()) session.pasteStyles(text, selection);
+
+      return;
+    }
+
     if (action === "overlay" || action === "replace") {
       const source = await session.readSource();
 
@@ -536,12 +557,12 @@ function Editor() {
       return;
     }
 
-    const placement = placementShortcut(e);
+    const transferAction = placementShortcut(e) ?? styleShortcut(e);
 
-    if (placement !== undefined && selection.size > 0) {
+    if (transferAction !== undefined && selection.size > 0) {
       e.preventDefault();
 
-      if (!e.repeat) void transfer(placement);
+      if (!e.repeat) void transfer(transferAction);
 
       return;
     }
@@ -1078,6 +1099,9 @@ function Editor() {
         resizeSelection={resizeSelection}
         sample={beginSample}
         nameRef={layerName}
+        styles={(action) => {
+          void transfer(action);
+        }}
         swap={swapSelectionPaints}
         exportControls={{ scale, setScale, onExport: exportSelection }}
         nudge={nudge}

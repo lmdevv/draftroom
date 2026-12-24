@@ -1,31 +1,49 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { LayerId, type Layer, type Point } from "@draftroom/core";
 import { Check, Copy, Layers } from "lucide-react";
-import { placementShortcut, type TransferAction } from "./layer-transfer.ts";
+import {
+  placementShortcut,
+  styleShortcut,
+  styleCommands,
+  styleKeys,
+  type TransferAction,
+} from "./layer-transfer.ts";
 import type { CopyOptions } from "./copy-layer.ts";
 import { codeChoices, copyShortcut, pngCopyTitle, pngKeyShortcuts } from "./export-controls.tsx";
 import { ancestry, type Scene } from "./geometry.ts";
 
 const transferChoices = [
-  { action: "copy", label: "Copy layers", keys: "C", shortcut: "Control+C Meta+C" },
-  { action: "cut", label: "Cut layers", keys: "X", shortcut: "Control+X Meta+X" },
+  { action: "copy", label: "Copy layers", keys: "⌘ / Ctrl C", shortcut: "Control+C Meta+C" },
+  { action: "cut", label: "Cut layers", keys: "⌘ / Ctrl X", shortcut: "Control+X Meta+X" },
   {
     action: "overlay",
     label: "Paste on top",
-    keys: "Shift V",
+    keys: "⌘ / Ctrl Shift V",
     shortcut: "Control+Shift+V Meta+Shift+V",
   },
   {
     action: "replace",
     label: "Paste to replace",
-    keys: "Shift R",
+    keys: "⌘ / Ctrl Shift R",
     shortcut: "Control+Shift+R Meta+Shift+R",
   },
 ] as const;
 
+const styleChoices = styleCommands.map(({ action, label, key }) => ({
+  action,
+  label,
+  keys: /mac/i.test(navigator.platform) ? "⌘⌥" + key : "Alt Shift " + key,
+  shortcut: styleKeys(key),
+}));
+
+const allChoices = [...transferChoices, ...styleChoices];
+
 /** Discriminated canvas context menu state for layer picking or copy actions. */
 export type Picker = Point &
-  ({ readonly kind: "layers"; readonly layers: readonly Layer[] } | { readonly kind: "copy" });
+  (
+    | { readonly kind: "layers"; readonly layers: readonly Layer[] }
+    | { readonly kind: "copy"; readonly styles: boolean }
+  );
 
 /** Resolve the browser's painted stack, including ancestors of visible overflow. */
 export function layersAt(
@@ -95,7 +113,8 @@ export function LayerPicker({
     if (
       picker.kind === "copy" &&
       (copyShortcut(event.nativeEvent) !== undefined ||
-        placementShortcut(event.nativeEvent) !== undefined)
+        placementShortcut(event.nativeEvent) !== undefined ||
+        styleShortcut(event.nativeEvent) !== undefined)
     ) {
       dismiss();
 
@@ -195,22 +214,24 @@ export function LayerPicker({
             <span>Clone tag</span>
           </button>
           <h2>Layers</h2>
-          {transferChoices.map(({ action, label, keys, shortcut }) => (
-            <button
-              type="button"
-              key={action}
-              aria-label={label}
-              aria-keyshortcuts={shortcut}
-              onKeyDown={onKeyDown}
-              onClick={() => {
-                dismiss();
-                transfer(action);
-              }}
-            >
-              <span>{label}</span>
-              <kbd>⌘ / Ctrl {keys}</kbd>
-            </button>
-          ))}
+          {(picker.styles ? allChoices : transferChoices).map(
+            ({ action, label, keys, shortcut }) => (
+              <button
+                type="button"
+                key={action}
+                aria-label={label}
+                aria-keyshortcuts={shortcut}
+                onKeyDown={onKeyDown}
+                onClick={() => {
+                  dismiss();
+                  transfer(action);
+                }}
+              >
+                <span>{label}</span>
+                <kbd>{keys}</kbd>
+              </button>
+            ),
+          )}
         </>
       )}
     </fieldset>

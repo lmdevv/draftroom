@@ -20,6 +20,7 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
     border: border === undefined ? undefined : String(border.width) + "px solid " + border.color,
     color:
       node.kind === "Text" ? (node.fillEnabled === false ? "transparent" : node.fill) : undefined,
+    paintOrder: glyphs === undefined ? undefined : "stroke",
     WebkitTextStrokeWidth: glyphs === undefined ? undefined : String(glyphs.width) + "px",
     WebkitTextStrokeColor: glyphs?.color,
     borderRadius: node.kind === "Ellipse" ? "50%" : node.radius,

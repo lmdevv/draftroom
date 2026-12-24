@@ -27,6 +27,7 @@ import { ResizeControls, RenderedSize } from "./resize-controls.tsx";
 import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
 import type { SampleTarget } from "./eyedropper.tsx";
+import type { StyleAction } from "./layer-transfer.ts";
 import { PaintControls, SampleButton } from "./paint-controls.tsx";
 import { StackControls } from "./stack-controls.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
@@ -641,6 +642,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  styles: (action: StyleAction) => void;
   stage: RefObject<HTMLElement | null>;
   resizeSelection: (action: ResizeAction) => void;
   sample: (channel: SampleTarget) => void;
@@ -664,6 +666,7 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
+  styles,
   stage,
   resizeSelection,
   swap,
@@ -932,7 +935,13 @@ export function Inspector({
           {isFrame ? <FrameControls layer={first} /> : null}
         </>
       ) : null}
-      <PaintControls sample={sample} layers={layers} selection={selection} swap={swap} />
+      <PaintControls
+        styles={styles}
+        sample={sample}
+        layers={layers}
+        selection={selection}
+        swap={swap}
+      />
       {layers.length === 1 && kind === "Text" ? <TypographyControls layer={first} /> : null}
       {selection.size === 1 ? <ExportControls {...exportControls} /> : null}
     </aside>

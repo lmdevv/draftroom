@@ -637,9 +637,11 @@ export function Canvas({
           if (event.altKey || event.shiftKey || selection.size !== 1 || outlines.size !== 1) return;
           const menu = layersAt(event.currentTarget, active, point);
 
-          if (!menu.layers.some((layer) => outlines.has(layer.id))) return;
+          const selectedLayer = menu.layers.find((layer) => outlines.has(layer.id));
+
+          if (selectedLayer === undefined) return;
           event.preventDefault();
-          setPicker({ kind: "copy", ...point });
+          setPicker({ kind: "copy", styles: selectedLayer.group !== true, ...point });
         }}
         ref={stage}
         className="stage"

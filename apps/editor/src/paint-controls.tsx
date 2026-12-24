@@ -10,6 +10,7 @@ import {
 } from "@draftroom/core";
 import { OpacityInput, SpacingInput, update } from "./inspector-fields.tsx";
 
+import { styleCommands, styleKeys, type StyleAction } from "./layer-transfer.ts";
 import { session } from "./session.ts";
 
 export function SampleButton({ name, sample }: { name: string; sample: () => void }) {
@@ -45,11 +46,13 @@ function PaintToggle({
 
 /** A shared swap command applies to each selected layer's own paints. */
 export function PaintControls({
+  styles,
   layers,
   selection,
   swap,
   sample,
 }: {
+  styles: (action: StyleAction) => void;
   layers: readonly Layer[];
   selection: ReadonlySet<LayerId>;
   swap: () => void;
@@ -112,6 +115,22 @@ export function PaintControls({
           ) : null}
           <OpacityInput layers={layers} selection={selection} />
         </div>
+        {editable ? (
+          <div className="wrap-actions">
+            {styleCommands.map(({ action, label, key }) => (
+              <button
+                key={action}
+                type="button"
+                title={label + " (Alt+Shift+" + key + " / ⌘⌥" + key + ")"}
+                aria-keyshortcuts={styleKeys(key)}
+                disabled={action === "copyStyles" && selection.size !== 1}
+                onClick={() => styles(action)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        ) : null}
       </section>
       {single ? (
         <section>

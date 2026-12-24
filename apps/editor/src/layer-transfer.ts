@@ -98,7 +98,29 @@ export function placeBranches(
   }));
 }
 
-export type TransferAction = "copy" | "cut" | PasteMode;
+export const styleCommands = [
+  { action: "copyStyles", label: "Copy styles", key: "C" },
+  { action: "pasteStyles", label: "Paste styles", key: "V" },
+] as const;
+
+export type StyleAction = (typeof styleCommands)[number]["action"];
+
+export type TransferAction = "copy" | "cut" | PasteMode | StyleAction;
+
+/** Alt+Shift preserves Alt+C for clipping and Ctrl+Alt+V for vertical distribution. */
+export function styleShortcut(event: KeyboardEvent): StyleAction | undefined {
+  if (!event.altKey || event.getModifierState("AltGraph")) return undefined;
+  const mac = event.metaKey && !event.ctrlKey && !event.shiftKey;
+  const alternate = !event.ctrlKey && !event.metaKey && event.shiftKey;
+
+  if (!mac && !alternate) return undefined;
+
+  return styleCommands.find((item) => event.code === "Key" + item.key)?.action;
+}
+
+export function styleKeys(key: (typeof styleCommands)[number]["key"]) {
+  return "Meta+Alt+" + key + " Alt+Shift+" + key;
+}
 
 /** Match both shortcuts even when the keyboard layout changes Shift's character. */
 export function placementShortcut(event: KeyboardEvent): PasteMode | undefined {

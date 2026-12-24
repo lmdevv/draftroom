@@ -394,7 +394,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/docs/support. Compare with original fixtures in the editor."
+      "notes": "https://paper.design/docs/support describes a preference for deep selection. On Draftroom 51b1825, open the Swatches tree from selection.spec.ts. Hovering Mint outlines the child while a plain click selects Palette. Check both the outline and the actual selected layer after the fix."
     },
     {
       "id": "input.keyboard-shortcuts",
@@ -1322,17 +1322,17 @@
       "id": "styles.transfer",
       "area": "styles",
       "title": "Copy and paste layer styles",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Use Command and Option with C and V to transfer styles between existing layers.",
       "acceptanceCriteria": [
         "Compare color, typography, borders, effects, sizing and layout when applying styles to the same and different layer types.",
         "Check protected layers, a multiple selection, undo, redo and preserved content."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/style-transfer.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/docs/support. Compare with original fixtures in the editor."
+      "notes": "https://paper.design/docs/support lists Command+Option+C and V. Edition covers native clipboard transfer across files and layer kinds, locked and mixed targets, undo, redo and reload. Compare which properties Paper transfers, especially glyph outlines, text box borders, effects and layout. Effects remain open."
     },
     {
       "id": "styles.color-and-type-tokens",

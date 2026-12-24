@@ -2,6 +2,8 @@ import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effec
 import {
   commit,
   encodeLayers,
+  encodeStyles,
+  pasteStyles,
   decodeLayers,
   pasteAtTargets,
   type PasteMode,
@@ -23,7 +25,13 @@ import {
 } from "@draftroom/core";
 import { importHtml } from "./import-html.ts";
 import { placeBranches, targetedCopies } from "./layer-transfer.ts";
-import { writeClipboardText, copyLayer, type LayerSource, readLayerSource } from "./copy-layer.ts";
+import {
+  readClipboardText,
+  writeClipboardText,
+  copyLayer,
+  type LayerSource,
+  readLayerSource,
+} from "./copy-layer.ts";
 import { exportLayer, type ExportRequest } from "./export-layer.ts";
 import type { Scene } from "./geometry.ts";
 import { opacityValue } from "./numeric-shortcuts.ts";
@@ -394,6 +402,40 @@ const pasteAt = Effect.fn("document.pasteAt")(function* (
   );
 });
 
+function copySnapshot(
+  encoded: Effect.Effect<string, Schema.SchemaError>,
+  kind: "layers" | "styles",
+) {
+  return Effect.runPromise(
+    encoded.pipe(
+      Effect.flatMap(writeClipboardText),
+      Effect.flatMap(() => report("Copied " + kind)),
+      Effect.as(true),
+      Effect.catchTags({
+        ClipboardFailure: () =>
+          Effect.as(report("Clipboard unavailable. Layers unchanged."), false),
+        SchemaError: () => Effect.as(report("Could not copy " + kind + "."), false),
+      }),
+    ),
+  );
+}
+
+const applyStyles = Effect.fn("document.applyStyles")(function* (
+  text: string,
+  selection: ReadonlySet<LayerId>,
+) {
+  yield* SubscriptionRef.updateEffect(state, (current) =>
+    Effect.gen(function* () {
+      const sheet = yield* pasteStyles(current.sheet, selection, text);
+
+      if (sheet === current.sheet) return { ...current, message: "Styles already match" };
+      const next = yield* replace(current, sheet);
+
+      return next.autosave === "ready" ? { ...next, message: "Pasted styles" } : next;
+    }),
+  );
+});
+
 export const session = {
   readSource: () =>
     Effect.runPromise(
@@ -418,17 +460,18 @@ export const session = {
         }),
       ),
     ),
-  copyBranches: (layers: readonly Layer[]) =>
+  copyBranches: (layers: readonly Layer[]) => copySnapshot(encodeLayers(layers), "layers"),
+  copyStyles: (layer: Layer) => copySnapshot(encodeStyles(layer), "styles"),
+  readStyles: () =>
     Effect.runPromise(
-      encodeLayers(layers).pipe(
-        Effect.flatMap(writeClipboardText),
-        Effect.flatMap(() => report("Copied layers")),
-        Effect.as(true),
-        Effect.catchTags({
-          ClipboardFailure: () =>
-            Effect.as(report("Clipboard unavailable. Layers unchanged."), false),
-          SchemaError: () => Effect.as(report("Could not copy layers."), false),
-        }),
+      readClipboardText.pipe(
+        Effect.catchTag("ClipboardFailure", () => report("Clipboard unavailable. Nothing pasted.")),
+      ),
+    ),
+  pasteStyles: (text: string, selection: ReadonlySet<LayerId>) =>
+    Effect.runSync(
+      applyStyles(text, selection).pipe(
+        Effect.catchTag("SchemaError", () => report("Copy valid Draftroom styles before pasting.")),
       ),
     ),
   pasteLayers: (

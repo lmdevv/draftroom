@@ -183,6 +183,7 @@ test("stroke the glyphs independently from the text box and preserve swapped pai
   const output = page.locator('[layer-name="Title"]');
   await expect(output).toHaveText("DIVE");
   await expect(output).toHaveCSS("color", "rgba(0, 0, 0, 0)");
+  await expect(output).toHaveCSS("paint-order", "stroke");
   await expect(output).toHaveCSS("-webkit-text-stroke-width", "3px");
   await expect(output).toHaveCSS("-webkit-text-stroke-color", "rgb(21, 43, 70)");
 });
