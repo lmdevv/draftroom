@@ -455,6 +455,11 @@ function Editor() {
         <Toolbar tool={space ? "Hand" : tool} choose={choose} />
       </main>
       <Inspector
+        downloadHtml={() => {
+          if (first === undefined) return;
+          const scene = indexScene(sheet, main.current ?? undefined);
+          void session.downloadHtml(scene, scene.byId.get(first.id) ?? first);
+        }}
         nudge={nudge}
         wrap={canWrap ? wrap : undefined}
         removeFlex={canRemoveFlex ? removeFlex : undefined}

@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  CodeXml,
   Copy,
   Eye,
   EyeOff,
@@ -671,6 +672,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  downloadHtml: () => void;
   doc: Sheet;
   selection: ReadonlySet<LayerId>;
   nudge: NudgeSettings;
@@ -685,6 +687,7 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
+  downloadHtml,
   doc,
   selection,
   nudge,
@@ -815,6 +818,16 @@ export function Inspector({
               >
                 <ArrowDownToLine />
               </button>
+              {selection.size === 1 ? (
+                <button
+                  type="button"
+                  aria-label="Export HTML"
+                  title="Export HTML"
+                  onClick={downloadHtml}
+                >
+                  <CodeXml />
+                </button>
+              ) : null}
             </>
           ) : null}
         </div>

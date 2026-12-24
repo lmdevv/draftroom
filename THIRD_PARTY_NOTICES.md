@@ -28,3 +28,7 @@ This repository vendors third-party Oxlint plugins under `tools/oxlint/`. Each v
 ## Local development guides
 
 The React best practices, performance optimization and debugging guides under `.agents/skills` retain their respective licenses in each directory. The project also adapts coding conventions and lint configuration from the operator's media service.
+
+## Inter Variable
+
+The editor uses [Inter](https://github.com/rsms/inter) from `@fontsource-variable/inter`. HTML downloads that embed Inter include the package’s copyright notice and SIL Open Font License 1.1 in the stylesheet.

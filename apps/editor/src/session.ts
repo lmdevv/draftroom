@@ -1,5 +1,14 @@
 import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
-import { commit, readSheet, writeSheet, type Sheet, type Command } from "@draftroom/core";
+import {
+  commit,
+  readSheet,
+  writeSheet,
+  type Sheet,
+  type Command,
+  type Layer,
+} from "@draftroom/core";
+import { exportHtml } from "./export-html.ts";
+import type { Scene } from "./geometry.ts";
 import { sample } from "./sample.ts";
 
 const key = "draftroom.document.v1";
@@ -35,15 +44,18 @@ type State = {
   readonly future: readonly Sheet[];
 };
 
-const download = Effect.fn("document.download")(function* (sheet: Sheet) {
-  const encoded = yield* writeSheet(sheet);
+const download = Effect.fn("document.download")(function* (
+  encoded: string,
+  name: string,
+  type: string,
+) {
   yield* Effect.try({
     try: () => {
       const a = document.createElement("a");
-      const url = URL.createObjectURL(new Blob([encoded], { type: "application/json" }));
+      const url = URL.createObjectURL(new Blob([encoded], { type }));
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       a.href = url;
-      a.download = sheet.name + ".draftroom.json";
+      a.download = name;
       a.click();
     },
     catch: () => new StorageFailure({ reason: "Download failed" }),
@@ -167,10 +179,26 @@ export const session = {
         }),
       ),
     ),
+  downloadHtml: (scene: Scene, layer: Layer) =>
+    Effect.runPromise(
+      exportHtml(scene, layer).pipe(
+        Effect.flatMap((html) => download(html, layer.name + ".html", "text/html;charset=utf-8")),
+        Effect.catchTags({
+          HtmlFailure: (error) => report(error.reason),
+          StorageFailure: (error) => report(error.reason),
+        }),
+      ),
+    ),
   download: () =>
     Effect.runSync(
       SubscriptionRef.get(state).pipe(
-        Effect.flatMap((current) => download(current.sheet)),
+        Effect.flatMap(({ sheet }) =>
+          writeSheet(sheet).pipe(
+            Effect.flatMap((json) =>
+              download(json, sheet.name + ".draftroom.json", "application/json"),
+            ),
+          ),
+        ),
         Effect.catchTags({
           StorageFailure: (error) => report(error.reason),
           SchemaError: () => report("Could not encode document"),

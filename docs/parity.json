@@ -733,7 +733,7 @@
       "id": "output.html-css-export",
       "area": "output",
       "title": "Semantic HTML and CSS/Tailwind export",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Exporting an artboard or selected subtree produces clean HTML plus standard CSS or Tailwind classes whose rendered appearance matches the design canvas.",
       "acceptanceCriteria": [
         "Exported HTML/CSS renders in a standalone browser viewport matching canvas layout, spacing, colors, and typography.",
@@ -741,10 +741,10 @@
         "Generated markup avoids redundant wrapper noise and preserves readable class or layer naming."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/html.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Chromium opens a downloaded, script-free ticket offline. The test checks native flex, spacing, text, font assets, selection isolation and exact pixels at matching viewport coordinates. Freeform clips and nested Fill exports have separate checks. Grid is still open under layout.wrap-and-grid. Compare code and rendering with Paper."
     },
     {
       "id": "output.react-jsx-export",

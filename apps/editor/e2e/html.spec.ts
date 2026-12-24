@@ -1,0 +1,264 @@
+import { pathToFileURL } from "node:url";
+import { expect, test, type Page } from "@playwright/test";
+import { LayerId, newLayer, type Sheet } from "@draftroom/core";
+
+const panel = {
+  ...newLayer(LayerId.make("ticket"), "Frame", { x: 0, y: 0, width: 480, height: 224 }),
+  name: "Night market",
+  fill: "#153b33",
+  layout: { direction: "row", gap: 24, padding: 24, align: "center", justify: "start" } as const,
+};
+
+const icon = {
+  ...newLayer(LayerId.make("seal"), "Ellipse", { x: 0, y: 0, width: 100, height: 100 }, panel.id),
+  fill: "#f8c467",
+  name: "Seal",
+};
+
+const details = {
+  ...panel,
+  id: LayerId.make("details"),
+  parent: panel.id,
+  name: "Details",
+  fillEnabled: false,
+  widthSizing: { mode: "fill", min: null, max: null } as const,
+  heightSizing: { mode: "hug", min: null, max: null } as const,
+  layout: {
+    ...panel.layout,
+    direction: "column" as const,
+    padding: 0,
+    gap: 8,
+    align: "start" as const,
+  },
+};
+
+const heading = {
+  ...newLayer(LayerId.make("heading"), "Text", { x: 0, y: 0, width: 300, height: 46 }, details.id),
+  name: "Headline",
+  fontSize: 34,
+  bold: true,
+  fill: "#ffefd0",
+  text: "Café & кино",
+};
+
+const caption = {
+  ...heading,
+  id: LayerId.make("caption"),
+  name: "Dates",
+  height: 52,
+  fontSize: 18,
+  bold: false,
+  text: "Fri 18:00  ·  Sat 20:00\nEast hall <door 3>",
+  typography: {
+    family: "Inter Variable",
+    weight: 450,
+    italic: true,
+    lineHeight: "1.35",
+    letterSpacing: "0.5px",
+    align: "left",
+    transform: "none",
+    decoration: "none",
+    overflow: "clip",
+    lines: 2,
+  } as const,
+};
+
+const badge = {
+  ...icon,
+  id: LayerId.make("stamp"),
+  x: 442,
+  y: 15,
+  width: 18,
+  height: 18,
+  name: 'Badge "A" & B',
+  pins: { horizontal: "end", vertical: "start" } as const,
+  opacity: 0.8,
+  fill: "#95bfc0",
+};
+
+const fixture: Sheet = {
+  version: 1,
+  name: "Market poster",
+  layers: [
+    panel,
+    icon,
+    details,
+    heading,
+    caption,
+    badge,
+    { ...badge, id: LayerId.make("old"), name: "Old edition", hidden: true },
+    { ...icon, id: LayerId.make("other"), parent: null, name: "Separate study", x: 550 },
+  ],
+};
+
+async function open(page: Page, doc: Sheet = fixture) {
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "poster.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(doc)),
+  });
+  await expect(page.getByLabel("Document name")).toHaveValue(doc.name);
+  await page.evaluate(() => document.fonts.ready);
+}
+
+async function download(page: Page, name: string) {
+  await page.getByRole("button", { name, exact: true }).click();
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export HTML", exact: true }).click();
+  const file = await pending;
+  expect(file.suggestedFilename()).toBe(name + ".html");
+
+  const offline = await page
+    .context()
+    .browser()
+    ?.newPage({ offline: true, javaScriptEnabled: false });
+
+  if (offline === undefined) throw new Error("No browser for standalone export");
+  const path = test.info().outputPath(file.suggestedFilename());
+  await file.saveAs(path);
+  await offline.goto(pathToFileURL(path).href);
+  await offline.evaluate(() => document.fonts.ready);
+
+  return offline;
+}
+
+test("downloaded HTML reproduces the selected branch offline using native flex and embedded type", async ({
+  page,
+}, info) => {
+  await open(page);
+  const output = await download(page, "Night market");
+
+  try {
+    await page.screenshot({ path: info.outputPath("export-action.png") });
+    await page.keyboard.press("Escape");
+    await page.mouse.move(2, 2);
+    const source = page.locator('[data-id="ticket"]');
+    const result = output.locator('[layer-name="Night market"]');
+    await expect(result).toHaveCSS("display", "flex");
+    await expect(result).toHaveCSS("gap", "24px");
+    await expect(output.locator('[layer-name="Details"]')).toHaveCSS("flex-direction", "column");
+    await expect(output.locator('[layer-name="Dates"]')).toHaveText(caption.text);
+    await expect(output.locator('[layer-name="Headline"]')).toHaveCSS("font-weight", "800");
+    await expect(output.locator('[layer-name="Seal"]')).toHaveCSS("border-radius", "50%");
+    await expect(output.locator('[layer-name="Details"]')).toHaveCSS("width", "308px");
+    await expect(output.locator("[layer-name]").last()).toHaveAttribute("layer-name", badge.name);
+    await expect(output.locator("[layer-name]")).toHaveCount(6);
+    await expect(output.locator("script,button,textarea,input")).toHaveCount(0);
+    const html = await output.content();
+    expect(html).toContain("SIL OPEN FONT LICENSE");
+    expect(html).not.toContain("Separate study");
+    expect(html).not.toContain("Old edition");
+    // Match viewport coordinates so Chromium rasterizes curved edges at the same tile offset.
+    const bounds = await source.boundingBox();
+
+    if (bounds === null) throw new Error("Missing canvas ticket");
+    expect(await result.boundingBox()).toEqual({
+      x: 0,
+      y: 0,
+      width: bounds.width,
+      height: bounds.height,
+    });
+    await output.setViewportSize({ width: 1440, height: 900 });
+    await output.evaluate(({ x, y }) => {
+      document.documentElement.style.padding = String(y) + "px 0 0 " + String(x) + "px";
+    }, bounds);
+    expect(await result.boundingBox()).toEqual(bounds);
+    const before = await source.screenshot({ path: info.outputPath("html-source.png") });
+    const after = await result.screenshot({ path: info.outputPath("html-export.png") });
+    expect(after.equals(before)).toBe(true);
+    await page.getByRole("button", { name: "Undo", exact: true }).click();
+    await expect(source).toHaveCount(0);
+  } finally {
+    await output.close();
+  }
+});
+
+test("exporting a nested Fill layer uses its actual size and escapes names and text", async ({
+  page,
+}) => {
+  const literal = '</title><script>fake</script> & "title"';
+  await open(page, {
+    ...fixture,
+    layers: [panel, icon, details, { ...heading, name: literal, text: literal }],
+  });
+  await page.keyboard.press("=");
+  const fonts: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+
+    if (url.pathname.endsWith(".woff2") && url.searchParams.has("inline")) fonts.push(url.pathname);
+  });
+  const output = await download(page, "Details");
+
+  try {
+    const root = output.locator('[layer-name="Details"]');
+    await expect(root).toHaveCSS("width", "308px");
+    await expect(root).toHaveCSS("height", "46px");
+    await expect(output.locator("script")).toHaveCount(0);
+    await expect(output.locator("[layer-name]").last()).toHaveAttribute("layer-name", literal);
+    await expect(root).toHaveText(literal);
+    const html = await output.content();
+    expect(html).not.toContain("Night market");
+    expect(html).toContain("@font-face");
+    expect(html).not.toContain("font-style: italic");
+    expect(fonts.some((url) => url.includes("normal"))).toBe(true);
+    expect(fonts.some((url) => url.includes("italic"))).toBe(false);
+  } finally {
+    await output.close();
+  }
+});
+
+test("a freeform frame exports rounded clipping and rotated children without font assets", async ({
+  page,
+}) => {
+  const board = {
+    ...newLayer(LayerId.make("board"), "Frame", { x: -50, y: 20, width: 200, height: 100 }),
+    radius: 20,
+    name: "Stamp",
+    overflow: "hidden" as const,
+    fillEnabled: false,
+  };
+
+  const tiltedSeal = { ...icon, rotation: 25, x: -20, y: -10, parent: board.id, locked: true };
+  await open(page, { ...fixture, layers: [board, tiltedSeal] });
+  const output = await download(page, "Stamp");
+
+  try {
+    const root = output.locator("main");
+    await expect(root).toHaveCSS("border-radius", "20px");
+    await expect(root).toHaveCSS("overflow", "hidden");
+    await expect(root).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    const seal = output.locator("[data-paper-locked]");
+    await expect(seal).toHaveCSS("left", "-20px");
+    await expect(seal).toHaveCSS("position", "absolute");
+    await expect(seal).toHaveCSS(
+      "transform",
+      await page.locator('[data-id="seal"]').evaluate((node) => getComputedStyle(node).transform),
+    );
+    expect(await output.content()).not.toContain("@font-face");
+  } finally {
+    await output.close();
+  }
+});
+
+test("a failed download leaves selection, autosave and history intact", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Seal", exact: true }).click();
+  await page.evaluate(() => {
+    URL.createObjectURL = () => {
+      throw new Error("Download unavailable");
+    };
+  });
+  await page.getByRole("button", { name: "Export HTML", exact: true }).click();
+  await expect(page.locator("output.status")).toHaveText("Download failed");
+  await expect(page.getByRole("button", { name: "Seal", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await page.keyboard.press("Control+ArrowRight");
+  await expect(page.locator("output.status")).toHaveText("Saved locally");
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  await expect(page.locator('[data-id="ticket"]')).toHaveCount(0);
+});

@@ -22,7 +22,8 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import { ancestry, axis, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
-import { sizeStyle, resizeFromCorner } from "./sizing.ts";
+import { layerStyle, frameStyle } from "./layer-style.ts";
+import { resizeFromCorner } from "./sizing.ts";
 import { relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
 import { editable, pointerTarget, marqueeSelection } from "./selection.ts";
@@ -146,17 +147,8 @@ function renderTree(
         data-kind={node.kind}
         data-name={node.name}
         style={{
-          position: flow === undefined ? "absolute" : "relative",
-          ...sizeStyle(node, container),
-          zIndex: node.pins != null && axis(container) !== undefined ? 1 : undefined,
-          left: flow === undefined ? node.x : undefined,
-          top: flow === undefined ? node.y : undefined,
-          transform: "rotate(" + String(node.rotation) + "deg)",
-          opacity: node.opacity,
+          ...layerStyle(node, container),
           pointerEvents: node.locked ? "none" : undefined,
-          borderRadius: node.kind === "Ellipse" ? "50%" : node.radius,
-          background:
-            text || node.group === true || node.fillEnabled === false ? undefined : node.fill,
           color: node.fill,
           fontSize: node.fontSize,
           fontWeight: node.bold ? 800 : 400,
@@ -190,13 +182,7 @@ function renderTree(
               position: direction === undefined ? "absolute" : "relative",
               height:
                 direction === undefined || node.heightSizing?.mode === "hug" ? undefined : "100%",
-              overflow: node.overflow === "scroll" ? "auto" : node.overflow,
-              display: direction === undefined ? undefined : "flex",
-              flexDirection: direction,
-              padding: direction === undefined ? undefined : node.layout?.padding,
-              gap: node.layout?.gap,
-              alignItems: node.layout?.align,
-              justifyContent: node.layout?.justify,
+              ...frameStyle(node),
             }}
           >
             {renderTree(scene, node.id, selection, zoom, editor, pending)}

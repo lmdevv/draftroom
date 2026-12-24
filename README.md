@@ -35,6 +35,8 @@ Drag a layer into a frame or back onto the canvas. In Layers, drop on the center
 
 Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctrl or Command with G to group them. Add Shift to ungroup. Select a group member in Layers to edit it individually.
 
+To export a web page, select one editable layer and choose Export HTML in the inspector. Open the downloaded file in a browser. It includes visible descendants, inline CSS and embedded Inter fonts when needed. The selected root keeps its current size. Use Download in the top bar for an editable Draftroom copy.
+
 **Storage**. The editor keeps one current document in this browser's local storage. New and Open replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If local storage is unreadable, download a copy before leaving.
 
 ## Verify a change
@@ -46,7 +48,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build and browser tests. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, code export, collaboration, MCP and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, JSX export, collaboration, MCP and the desktop app.
 
 ## Project structure
 

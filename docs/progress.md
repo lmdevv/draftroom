@@ -52,6 +52,14 @@ Shift+F puts siblings in a transparent frame. Shift+A wraps them in a stack in l
 
 [Paper’s shortcuts](https://paper.design/docs/support) specify one pixel for arrows and eight for Shift+Arrow. The earlier inventory assumed ten for Shift. The [keyboard tests](../apps/editor/e2e/selection.spec.ts) cover both defaults and custom half-pixel and ten-pixel steps. Preferences survive reload independently of document history. Arrow keys pan when nothing is selected. Ctrl or Command with arrows resizes each editable selection from its local top left. [Sizing tests](../apps/editor/e2e/sizing.spec.ts) exercise a constrained Fill child. Compare pan distance, multi-selection resizing and preferences with a live fixture.
 
+## Standalone HTML
+
+Select one editable layer and choose Export HTML. The document includes visible descendants, inline styles, native flex containers and the required Inter styles with their license. It omits editor controls, hidden layers and other branches. The exported root uses the measured width and height.
+
+The [export tests](../apps/editor/e2e/html.spec.ts) open the download offline with JavaScript disabled. The original Night market ticket includes a nested stack, Cyrillic type, an italic caption and a pinned badge. The test checks dimensions at the document origin, then places the page at the same viewport coordinates as the canvas for an exact screenshot comparison. This controls for Chromium antialiasing at curved edges. Other fixtures cover a nested Fill selection at zoom, literal markup, rounded clips, locked children and failed downloads. A live Paper comparison remains open. Grid and JSX are separate work.
+
+The first Vite build loaded 615 kB of export code and font data on any Inter download. Splitting by font style reduced the normal-only export modules to 300 kB before compression. A cold production build check on the starter poster loaded only the normal and shared modules. The browser test also checks that a normal-only selection skips italic assets.
+
 ## Next
 
-Build standalone HTML and CSS export and round-trip an original fixture through paste. [Paper’s paste guide](https://paper.design/docs/paste/html) describes inline style and text translation limits. Follow with MCP access and investigate remaining selection differences in an isolated Paper session.
+Paste inline HTML into editable layers. Start with the exported ticket and an independently written snippet. Cover naming, text flattening, hidden content and unsupported styles described in [Paper’s paste guide](https://paper.design/docs/paste/html). Follow with MCP access and investigate remaining selection differences in an isolated Paper session.
