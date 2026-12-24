@@ -409,7 +409,7 @@
       "id": "documents.layer-hierarchy",
       "area": "documents",
       "title": "Layer tree reordering, reparenting, and grouping",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Reordering layers, reparenting between frames, grouping/ungrouping selections, and deleting subtrees keep the document tree valid and preserve visual positions.",
       "acceptanceCriteria": [
         "Reparenting a layer into or out of a frame converts its local coordinates so its visual world position stays fixed.",
@@ -418,10 +418,10 @@
         "Dragging a pinned layer into a flex container retains its absolute placement and leaves flow slots undisturbed."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/hierarchy.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Chromium covers sibling reorder, frame and canvas drops, zoom, rotation, scroll, locked and cyclic destinations, group deletion, undo and reload. Groups currently require freeform siblings. Direct comparison pending."
     },
     {
       "id": "documents.multi-page",

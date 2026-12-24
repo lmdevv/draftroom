@@ -1,5 +1,6 @@
 import "./frame-controls.css";
-import { useState } from "react";
+import "./layer-tree.css";
+import { useState, type DragEvent, type ReactNode } from "react";
 import {
   ArrowDownToLine,
   ArrowUpToLine,
@@ -10,6 +11,7 @@ import {
   Eye,
   EyeOff,
   Frame,
+  Group,
   Hand,
   Lock,
   LockOpen,
@@ -18,8 +20,9 @@ import {
   Square,
   Trash2,
   Type,
+  Ungroup,
 } from "lucide-react";
-import type { LayerId, Layer, Patch, Sheet } from "@draftroom/core";
+import { movableLayer, type LayerId, type Layer, type Patch, type Sheet } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { session } from "./session.ts";
 
@@ -71,79 +74,199 @@ function update(id: LayerId, edit: Patch) {
 
 type LayerProps = {
   scene: Scene;
-  parent: LayerId | null;
-  depth: number;
   selected: ReadonlySet<LayerId>;
   select: (layer: Layer, extend: boolean) => void;
+  reparent: (id: LayerId, parent: LayerId | null) => void;
 };
 
-export function Layers(props: LayerProps) {
-  const { scene, parent, depth, selected, select } = props;
+type Drop = { id: LayerId | null; edge: "inside" | "above" | "below" };
+
+/** Drag state is local to the tree. External transfers cannot move document layers. */
+export function Layers({ scene, selected, select, reparent }: LayerProps) {
   const [folded, setFolded] = useState(new Set<LayerId>());
+  const [dragging, setDragging] = useState<LayerId | null>(null);
+  const [target, setTarget] = useState<Drop | undefined>(undefined);
 
-  return scene.children
-    .get(parent)
-    ?.toReversed()
-    .map((layer) => {
-      const { id, kind, hidden, locked } = layer;
-      const Icon = icons[kind];
-      const closed = folded.has(id);
+  function toggleFold(id: LayerId) {
+    setFolded((current) => {
+      const next = new Set(current);
 
-      return (
-        <div key={id}>
-          <div
-            className={"row" + (selected.has(id) ? " chosen" : "")}
-            style={{ paddingLeft: depth * 14 + 5 }}
-          >
-            {scene.children.has(id) ? (
-              <button
-                aria-label={closed ? "Expand" : "Collapse"}
-                onClick={() => {
-                  const next = new Set(folded);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
 
-                  if (closed) next.delete(id);
-                  else next.add(id);
-                  setFolded(next);
-                }}
-              >
-                {closed ? <ChevronRight /> : <ChevronDown />}
-              </button>
-            ) : (
-              <span className="spacer" />
-            )}
-            <button
-              className="item"
-              aria-pressed={selected.has(id)}
-              onClick={(e) => select(layer, e.shiftKey)}
-              style={{ opacity: hidden ? 0.45 : 1 }}
-            >
-              <Icon />
-              <span>{layer.name}</span>
-              {layer.pins != null ? (
-                <span className="pin" title="Absolute position">
-                  <PinIcon aria-hidden="true" />
-                </span>
-              ) : null}
-            </button>
-            <button
-              className={locked ? "" : "hover"}
-              aria-label={locked ? "Unlock" : "Lock"}
-              onClick={() => update(id, { locked: !locked })}
-            >
-              {locked ? <Lock /> : <LockOpen />}
-            </button>
-            <button
-              className={hidden ? "" : "hover"}
-              aria-label={hidden ? "Show" : "Hide"}
-              onClick={() => update(id, { hidden: !hidden })}
-            >
-              {hidden ? <EyeOff /> : <Eye />}
-            </button>
-          </div>
-          {closed ? null : <Layers {...props} parent={id} depth={depth + 1} />}
-        </div>
-      );
+      return next;
     });
+  }
+
+  function endDrag() {
+    setDragging(null);
+    setTarget(undefined);
+  }
+
+  function dropEvents(id: LayerId | null) {
+    if (dragging === null || dragging === id) return {};
+    const source = scene.byId.get(dragging);
+
+    if (source === undefined) return {};
+    const row = id === null ? undefined : scene.byId.get(id);
+    const canNest = movableLayer(scene.byId, dragging, id) !== undefined;
+
+    const siblings =
+      row !== undefined && row.parent === source.parent
+        ? scene.children.get(source.parent)
+        : undefined;
+
+    if (!canNest && siblings === undefined) return {};
+
+    function edgeAt(event: DragEvent<HTMLElement>): Drop["edge"] | undefined {
+      if (siblings !== undefined) {
+        const box = event.currentTarget.getBoundingClientRect();
+        const ratio = (event.clientY - box.top) / box.height;
+
+        if (ratio < (canNest ? 0.25 : 0.5)) return "above";
+
+        if (ratio > (canNest ? 0.75 : 0.5) || !canNest) return "below";
+      }
+
+      return canNest ? "inside" : undefined;
+    }
+
+    function over(event: DragEvent<HTMLElement>) {
+      const edge = edgeAt(event);
+
+      if (edge === undefined) return;
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      setTarget((current) =>
+        current?.id === id && current.edge === edge ? current : { id, edge },
+      );
+    }
+
+    return {
+      onDragEnter: over,
+      onDragOver: over,
+      onDragLeave(event: DragEvent<HTMLElement>) {
+        if (
+          event.relatedTarget instanceof Node &&
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
+        setTarget((current) => (current?.id === id ? undefined : current));
+      },
+      onDrop(event: DragEvent<HTMLElement>) {
+        event.preventDefault();
+        endDrag();
+        const edge = edgeAt(event);
+
+        if (edge === "inside") reparent(source.id, id);
+        else if (edge !== undefined && siblings !== undefined) {
+          // The tree lists the last painted sibling first.
+          const at = siblings.findIndex((layer) => layer.id === id) + (edge === "above" ? 1 : 0);
+          const before = siblings[at]?.id ?? null;
+
+          if (before === source.id || siblings[at - 1]?.id === source.id) return;
+          session.dispatch({ kind: "insert", id: source.id, before });
+          select(source, false);
+        }
+      },
+    };
+  }
+
+  function branch(parent: LayerId | null, depth: number, ancestorBlocked: boolean): ReactNode {
+    return scene.children
+      .get(parent)
+      ?.toReversed()
+      .map((layer) => {
+        const { id, kind, hidden, locked } = layer;
+        const Icon = layer.group === true ? Group : icons[kind];
+        const closed = folded.has(id);
+        const blockedBranch = ancestorBlocked || locked || hidden;
+        const isDragging = dragging === id;
+        const edge = target?.id === id ? target.edge : undefined;
+        const isDropTarget = edge === "inside";
+
+        return (
+          <div key={id}>
+            <div
+              className={"row" + (selected.has(id) ? " chosen" : "")}
+              style={{ paddingLeft: depth * 14 + 5 }}
+            >
+              {scene.children.has(id) ? (
+                <button aria-label={closed ? "Expand" : "Collapse"} onClick={() => toggleFold(id)}>
+                  {closed ? <ChevronRight /> : <ChevronDown />}
+                </button>
+              ) : (
+                <span className="spacer" />
+              )}
+              <button
+                className={
+                  "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
+                }
+                aria-pressed={selected.has(id)}
+                draggable={!blockedBranch}
+                data-edge={edge}
+                data-dragging={isDragging ? "true" : undefined}
+                data-drop-target={isDropTarget ? "true" : undefined}
+                onClick={(e) => select(layer, e.shiftKey)}
+                onDragStart={(e) => {
+                  if (blockedBranch) {
+                    e.preventDefault();
+
+                    return;
+                  }
+
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", id);
+                  setDragging(id);
+                }}
+                onDragEnd={endDrag}
+                {...dropEvents(id)}
+                style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
+              >
+                <Icon />
+                <span>{layer.name}</span>
+                {layer.pins != null ? (
+                  <span className="pin" title="Absolute position">
+                    <PinIcon aria-hidden="true" />
+                  </span>
+                ) : null}
+              </button>
+              <button
+                className={locked ? "" : "hover"}
+                aria-label={locked ? "Unlock" : "Lock"}
+                onClick={() => update(id, { locked: !locked })}
+              >
+                {locked ? <Lock /> : <LockOpen />}
+              </button>
+              <button
+                className={hidden ? "" : "hover"}
+                aria-label={hidden ? "Show" : "Hide"}
+                onClick={() => update(id, { hidden: !hidden })}
+              >
+                {hidden ? <EyeOff /> : <Eye />}
+              </button>
+            </div>
+            {closed ? null : branch(id, depth + 1, blockedBranch)}
+          </div>
+        );
+      });
+  }
+
+  return (
+    <>
+      {branch(null, 0, false)}
+      {dragging !== null && movableLayer(scene.byId, dragging, null) !== undefined ? (
+        <div
+          className={"drop-root" + (target?.id === null ? " drop-target" : "")}
+          data-testid="drop-root"
+          data-drop-target={target?.id === null ? "true" : undefined}
+          {...dropEvents(null)}
+        >
+          Move to canvas
+        </div>
+      ) : null}
+    </>
+  );
 }
 
 type Metric = "x" | "y" | "width" | "height" | "rotation" | "radius" | "fontSize" | "opacity";
@@ -423,9 +546,20 @@ type Details = {
   duplicate: () => void;
   remove: () => void;
   setAbsolute: (layer: Layer, mode: PositionMode) => void;
+  group: (() => void) | undefined;
+  ungroup: (() => void) | undefined;
 };
 
-export function Inspector({ doc, selection, duplicate, remove, setAbsolute }: Details) {
+/** Right-side inspector showing actions and editable properties for the active selection. */
+export function Inspector({
+  doc,
+  selection,
+  duplicate,
+  remove,
+  setAbsolute,
+  group,
+  ungroup,
+}: Details) {
   const layers = editable(doc.layers, selection);
   const first = layers[0];
 
@@ -461,7 +595,7 @@ export function Inspector({ doc, selection, duplicate, remove, setAbsolute }: De
       </aside>
     );
   const { id, kind } = first;
-  const Icon = icons[kind];
+  const Icon = first.group === true ? Group : icons[kind];
 
   const parent =
     first.parent === null ? undefined : doc.layers.find((layer) => layer.id === first.parent);
@@ -475,7 +609,11 @@ export function Inspector({ doc, selection, duplicate, remove, setAbsolute }: De
       <section>
         <h2>
           <Icon size={15} />
-          {layers.length === 1 ? kind : String(layers.length) + " layers"}
+          {layers.length === 1
+            ? first.group === true
+              ? "Group"
+              : kind
+            : String(layers.length) + " layers"}
         </h2>
         {layers.length === 1 ? (
           <input
@@ -499,6 +637,16 @@ export function Inspector({ doc, selection, duplicate, remove, setAbsolute }: De
           <button title="Delete" aria-label="Delete" onClick={remove}>
             <Trash2 />
           </button>
+          {group !== undefined ? (
+            <button title="Group" aria-label="Group" onClick={group}>
+              <Group />
+            </button>
+          ) : null}
+          {ungroup !== undefined ? (
+            <button title="Ungroup" aria-label="Ungroup" onClick={ungroup}>
+              <Ungroup />
+            </button>
+          ) : null}
           {layers.length === 1 ? (
             <>
               <button
@@ -541,7 +689,7 @@ export function Inspector({ doc, selection, duplicate, remove, setAbsolute }: De
               <MetricInput label="W" field="width" layer={first} />
               <MetricInput label="H" field="height" layer={first} />
               <MetricInput label="°" field="rotation" layer={first} />
-              {kind === "Ellipse" ? null : (
+              {kind === "Ellipse" || first.group === true ? null : (
                 <MetricInput label="Radius" field="radius" layer={first} />
               )}
               {parent !== undefined && !inFlow ? (
@@ -562,19 +710,21 @@ export function Inspector({ doc, selection, duplicate, remove, setAbsolute }: De
               ) : null}
             </div>
           </section>
-          {kind === "Frame" ? <FrameControls layer={first} /> : null}
+          {kind === "Frame" && first.group !== true ? <FrameControls layer={first} /> : null}
           <section>
-            <h2>{kind === "Text" ? "Color" : "Fill"}</h2>
+            <h2>{first.group === true ? "Appearance" : kind === "Text" ? "Color" : "Fill"}</h2>
             <div className="fields">
-              <label className="field">
-                <input
-                  type="color"
-                  aria-label="Color"
-                  value={first.fill}
-                  onChange={(e) => update(id, { fill: e.target.value })}
-                />
-                {first.fill.slice(1).toUpperCase()}
-              </label>
+              {first.group === true ? null : (
+                <label className="field">
+                  <input
+                    type="color"
+                    aria-label="Color"
+                    value={first.fill}
+                    onChange={(e) => update(id, { fill: e.target.value })}
+                  />
+                  {first.fill.slice(1).toUpperCase()}
+                </label>
+              )}
               <MetricInput label="α" field="opacity" layer={first} />
             </div>
           </section>

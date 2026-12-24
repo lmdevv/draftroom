@@ -23,7 +23,8 @@ import {
 } from "lucide-react";
 import { zoomAt, type Camera, type Layer, type LayerId, type Patch } from "@draftroom/core";
 import { Canvas, fresh } from "./canvas.tsx";
-import { flowAxis, copies, fit, indexScene } from "./geometry.ts";
+import { groupFrame, relativePose, relocate } from "./hierarchy.ts";
+import { axis, flowAxis, copies, fit, indexScene } from "./geometry.ts";
 import { editable, Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
 import { session } from "./session.ts";
 
@@ -96,6 +97,52 @@ function Editor() {
     return new Set(editable(sheet.layers, selection).map((layer) => layer.id));
   }
 
+  function reparent(id: LayerId, parent: LayerId | null) {
+    const scene = indexScene(sheet, main.current ?? undefined);
+    const command = relocate(scene, id, parent, { x: 0, y: 0 });
+
+    if (command === null) return;
+    session.dispatch(command);
+    choose("Select");
+    setSelection(new Set([id]));
+  }
+
+  const members = editable(sheet.layers, selection);
+  const first = members[0];
+  const common = first?.parent ?? null;
+  const parent = common === null ? undefined : sheet.layers.find((layer) => layer.id === common);
+
+  const canGroup =
+    members.length > 1 &&
+    members.length === selection.size &&
+    axis(parent) === undefined &&
+    members.every((item) => item.parent === common);
+
+  const canUngroup = members.length === 1 && first?.group === true && axis(parent) === undefined;
+
+  function group() {
+    if (!canGroup) return;
+    const frame = groupFrame(members, fresh(), common);
+    session.dispatch({ kind: "group", frame, ids: selection });
+    setSelection(new Set([frame.id]));
+  }
+
+  function ungroup() {
+    if (!canUngroup) return;
+    const scene = indexScene(sheet, main.current ?? undefined);
+    const placements = new Map<LayerId, Pick<Layer, "x" | "y" | "rotation">>();
+
+    for (const child of scene.children.get(first.id) ?? []) {
+      placements.set(
+        child.id,
+        relativePose(scene, scene.byId.get(child.id) ?? child, common, { x: 0, y: 0 }),
+      );
+    }
+
+    session.dispatch({ kind: "ungroup", id: first.id, placements });
+    setSelection(new Set(placements.keys()));
+  }
+
   function remove() {
     const ids = selected();
 
@@ -126,7 +173,10 @@ function Editor() {
     if (key === "+" || key === "=") zoom(1.25);
     else if (key === "-") zoom(0.8);
     else if (e.ctrlKey || e.metaKey) {
-      if (key === "d") duplicate();
+      if (key === "g") {
+        if (e.shiftKey) ungroup();
+        else group();
+      } else if (key === "d") duplicate();
       else if (key === "z" || key === "y") step(key === "y" || e.shiftKey);
       else if (key === "a")
         setSelection(
@@ -287,10 +337,9 @@ function Editor() {
         ) : (
           <Layers
             scene={indexScene(sheet)}
-            parent={null}
-            depth={0}
             selected={selection}
             select={select}
+            reparent={reparent}
           />
         )}
       </aside>
@@ -326,6 +375,8 @@ function Editor() {
         <Toolbar tool={space ? "Hand" : tool} choose={choose} />
       </main>
       <Inspector
+        group={canGroup ? group : undefined}
+        ungroup={canUngroup ? ungroup : undefined}
         setAbsolute={setAbsolute}
         doc={sheet}
         selection={selection}

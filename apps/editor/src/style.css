@@ -475,3 +475,10 @@ textarea.inline:focus-visible {
   width: 100%;
   height: 3px;
 }
+.camera > .frame[data-group] {
+  box-shadow: none;
+}
+.frame[data-drop-target="true"] {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}

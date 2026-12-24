@@ -24,6 +24,7 @@ const layout = Schema.Struct({
 
 /** Freeform layer coordinates are retained while a parent arranges its children in flow. */
 export const Layer = Schema.Struct({
+  group: Schema.optionalKey(Schema.Literal(true)),
   pins: Schema.optionalKey(Schema.NullOr(pins)),
   layout: Schema.optionalKey(layout),
   overflow: Schema.optionalKey(Schema.Literals(["hidden", "visible", "scroll"])),
@@ -66,6 +67,13 @@ export type Patch = Partial<Omit<Layer, "id" | "parent" | "kind">>;
 
 /** An insertion moves a subtree before a sibling, or to the end for a null target. */
 export type Command =
+  | ({ readonly kind: "reparent" } & Pick<Layer, "id" | "parent" | "x" | "y" | "rotation">)
+  | { readonly kind: "group"; readonly frame: Layer; readonly ids: ReadonlySet<LayerId> }
+  | {
+      readonly kind: "ungroup";
+      readonly id: LayerId;
+      readonly placements: ReadonlyMap<LayerId, Pick<Layer, "x" | "y" | "rotation">>;
+    }
   | { readonly kind: "insert"; readonly id: LayerId; readonly before: LayerId | null }
   | { readonly kind: "add"; readonly layers: readonly Layer[] }
   | { readonly kind: "change"; readonly edits: ReadonlyMap<LayerId, Patch> }
@@ -84,7 +92,12 @@ function validTree(doc: Sheet) {
     ids.add(layer.id);
 
     if (layer.kind === "Frame") frames.add(layer.id);
-    else if (layer.layout !== undefined || layer.overflow !== undefined) return false;
+    else if (
+      layer.layout !== undefined ||
+      layer.overflow !== undefined ||
+      layer.group !== undefined
+    )
+      return false;
   }
 
   return true;
@@ -155,9 +168,119 @@ function change(doc: Sheet, edits: ReadonlyMap<LayerId, Patch>): Sheet {
   return { ...doc, layers };
 }
 
+/** Returns the source only for a move between editable branches of a validated tree. */
+export function movableLayer(
+  layers: ReadonlyMap<LayerId, Layer>,
+  id: LayerId,
+  parent: LayerId | null,
+): Layer | undefined {
+  const source = layers.get(id);
+
+  if (source === undefined || source.parent === parent || source.locked || source.hidden)
+    return undefined;
+
+  for (let cursor of [source.parent, parent]) {
+    while (cursor !== null) {
+      const frame = layers.get(cursor);
+
+      if (frame?.kind !== "Frame" || frame.locked || frame.hidden || cursor === id)
+        return undefined;
+      cursor = frame.parent;
+    }
+  }
+
+  return source;
+}
+
+function reparent(doc: Sheet, command: Extract<Command, { kind: "reparent" }>): Sheet {
+  const { id, parent, x, y, rotation } = command;
+  const layers = new Map(doc.layers.map((layer) => [layer.id, layer]));
+  const original = movableLayer(layers, id, parent);
+
+  if (original === undefined) return doc;
+  const target = parent === null ? undefined : layers.get(parent);
+  const subtree = descendants(doc, new Set([id]));
+  const inStack = target?.layout !== undefined && target.layout.direction !== "free";
+
+  const nextPins =
+    parent === null
+      ? null
+      : (original.pins ?? (inStack ? ({ horizontal: "start", vertical: "start" } as const) : null));
+
+  const root = { ...original, parent, x, y, rotation, pins: nextPins };
+  const remaining = doc.layers.filter((layer) => !subtree.has(layer.id));
+  const children = doc.layers.filter((layer) => layer.id !== id && subtree.has(layer.id));
+
+  return { ...doc, layers: [...remaining, root, ...children] };
+}
+
+function wrapGroup(doc: Sheet, frame: Layer, ids: ReadonlySet<LayerId>): Sheet {
+  const members = doc.layers.filter((layer) => ids.has(layer.id));
+  const last = members.at(-1);
+
+  if (
+    last === undefined ||
+    members.length < 2 ||
+    members.length !== ids.size ||
+    frame.group !== true ||
+    members.some((layer) => layer.locked || layer.parent !== frame.parent)
+  )
+    return doc;
+  const layers: Layer[] = [];
+  const tree = descendants(doc, ids);
+  const moved: Layer[] = [];
+
+  for (const layer of doc.layers) {
+    if (!tree.has(layer.id)) layers.push(layer);
+    else if (ids.has(layer.id))
+      moved.push({ ...layer, parent: frame.id, x: layer.x - frame.x, y: layer.y - frame.y });
+    else moved.push(layer);
+
+    if (layer.id === last.id) layers.push(frame);
+  }
+
+  const at = layers.indexOf(frame);
+
+  return { ...doc, layers: [...layers.slice(0, at + 1), ...moved, ...layers.slice(at + 1)] };
+}
+
+function ungroup(doc: Sheet, command: Extract<Command, { kind: "ungroup" }>): Sheet {
+  const frame = doc.layers.find((layer) => layer.id === command.id);
+
+  if (frame?.group !== true || frame.locked) return doc;
+  const children: Layer[] = [];
+  const rest: Layer[] = [];
+  const tree = descendants(doc, new Set([frame.id]));
+  let at = 0;
+
+  for (const layer of doc.layers) {
+    if (layer.id === frame.id) at = rest.length;
+    else if (layer.parent === frame.id) {
+      const placement = command.placements.get(layer.id);
+
+      if (placement === undefined) return doc;
+      children.push({
+        ...layer,
+        ...placement,
+        parent: frame.parent,
+        pins: frame.parent === null ? null : (layer.pins ?? null),
+      });
+    } else if (tree.has(layer.id)) children.push(layer);
+    else rest.push(layer);
+  }
+
+  return { ...doc, layers: [...rest.slice(0, at), ...children, ...rest.slice(at)] };
+}
+
 /** Computes the next document for both interactive previews and validated commits. */
 export function apply(doc: Sheet, command: Command): Sheet {
   switch (command.kind) {
+    case "reparent":
+      return reparent(doc, command);
+    case "group":
+      return wrapGroup(doc, command.frame, command.ids);
+    case "ungroup":
+      return ungroup(doc, command);
     case "rename":
       return { ...doc, name: command.name };
     case "add":

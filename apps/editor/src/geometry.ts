@@ -68,8 +68,8 @@ export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
   return { children, byId, scroll };
 }
 
-/** Applies ancestor rotations and scroll offsets in order from root to target. */
-export function insideParent(scene: Scene, parent: LayerId | null, world: Point): Point {
+/** Returns the enclosing frames, starting with the immediate parent. */
+export function ancestry(scene: Scene, parent: LayerId | null) {
   const ancestors: Layer[] = [];
   let node = parent === null ? undefined : scene.byId.get(parent);
 
@@ -78,9 +78,14 @@ export function insideParent(scene: Scene, parent: LayerId | null, world: Point)
     node = node.parent === null ? undefined : scene.byId.get(node.parent);
   }
 
+  return ancestors;
+}
+
+/** Applies ancestor rotations and scroll offsets in order from root to target. */
+export function insideParent(scene: Scene, parent: LayerId | null, world: Point): Point {
   let { x, y } = world;
 
-  for (const group of ancestors.toReversed()) {
+  for (const group of ancestry(scene, parent).toReversed()) {
     const radians = (-group.rotation * Math.PI) / 180;
     const dx = x - group.x - group.width / 2;
     const dy = y - group.y - group.height / 2;

@@ -162,3 +162,38 @@ it.effect("rejects pins without a frame and malformed pin modes", () =>
     );
   }),
 );
+
+it.effect("moves a subtree without cycles or orphaning descendants", () =>
+  Effect.gen(function* () {
+    const target = {
+      ...frame,
+      id: LayerId.make("target"),
+      layout: { direction: "row", padding: 0, gap: 0, align: "start", justify: "start" } as const,
+    };
+
+    const sheet = { ...doc, layers: [frame, text, target] };
+
+    const move = {
+      kind: "reparent",
+      id: frame.id,
+      parent: target.id,
+      x: 7,
+      y: 21,
+      rotation: -30,
+    } as const;
+
+    const moved = yield* commit(sheet, move);
+    assert.deepEqual(
+      moved.layers.map((layer) => layer.id),
+      [target.id, frame.id, text.id],
+    );
+    assert.deepEqual(moved.layers[1]?.pins, { horizontal: "start", vertical: "start" });
+    assert.deepEqual(apply(moved, { ...move, id: target.id, parent: frame.id }), moved);
+    assert.deepEqual(apply(moved, { ...move, parent: text.id }), moved);
+    assert.deepEqual(apply(moved, { ...move, parent: frame.id }), moved);
+    const lifted = yield* commit(moved, { ...move, parent: null });
+    assert.isNull(lifted.layers[1]?.parent);
+    assert.isNull(lifted.layers[1].pins);
+    assert.deepEqual(yield* readSheet(yield* writeSheet(lifted)), lifted);
+  }),
+);

@@ -19,7 +19,8 @@ import {
   type Point,
   type Sheet,
 } from "@draftroom/core";
-import { axis, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
+import { ancestry, axis, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
+import { relocate } from "./hierarchy.ts";
 import { editable, type Tool } from "./panels.tsx";
 import { session } from "./session.ts";
 
@@ -30,7 +31,7 @@ export function fresh() {
 type Gesture =
   | { kind: "pan"; start: Point; camera: Camera }
   | ({ scene: Scene } & (
-      | { kind: "reorder"; id: LayerId; parent: LayerId; direction: "row" | "column" }
+      | { kind: "reorder"; start: Point; id: LayerId; parent: LayerId; direction: "row" | "column" }
       | { kind: "draw"; start: Point; draft: Layer }
       | { kind: "move"; start: Point; layers: readonly Layer[] }
       | { kind: "resize"; start: Point; layer: Layer }
@@ -88,7 +89,7 @@ function renderTree(
   selection: ReadonlySet<LayerId>,
   zoom: number,
   editor: TextEditor | null,
-  inserting: LayerId | undefined,
+  pending: Command | null,
 ) {
   const container = parent === null ? undefined : scene.byId.get(parent);
 
@@ -104,7 +105,11 @@ function renderTree(
       <div
         key={node.id}
         className={"object" + (frame ? " frame" : "")}
-        data-insertion={inserting === node.id ? flow : undefined}
+        data-group={node.group}
+        data-drop-target={
+          pending?.kind === "reparent" && pending.parent === node.id ? true : undefined
+        }
+        data-insertion={pending?.kind === "insert" && pending.id === node.id ? flow : undefined}
         data-id={node.id}
         data-kind={node.kind}
         data-name={node.name}
@@ -120,13 +125,13 @@ function renderTree(
           opacity: node.opacity,
           pointerEvents: node.locked ? "none" : undefined,
           borderRadius: node.kind === "Ellipse" ? "50%" : node.radius,
-          background: text ? undefined : node.fill,
+          background: text || node.group === true ? undefined : node.fill,
           color: node.fill,
           fontSize: node.fontSize,
           fontWeight: node.bold ? 800 : 400,
         }}
       >
-        {frame && parent === null ? (
+        {frame && parent === null && node.group !== true ? (
           <span
             className="caption"
             style={{ fontSize: 11 / zoom, bottom: "calc(100% + " + String(7 / zoom) + "px)" }}
@@ -154,7 +159,7 @@ function renderTree(
               justifyContent: node.layout?.justify,
             }}
           >
-            {renderTree(scene, node.id, selection, zoom, editor, inserting)}
+            {renderTree(scene, node.id, selection, zoom, editor, pending)}
           </div>
         ) : null}
         {selected ? (
@@ -288,6 +293,31 @@ function location(e: PointerEvent<HTMLDivElement>) {
   return { x: e.clientX - rect.left, y: e.clientY - rect.top };
 }
 
+function destination(e: PointerEvent<HTMLDivElement>, moving: LayerId) {
+  for (const element of document.elementsFromPoint(e.clientX, e.clientY)) {
+    if (element === e.currentTarget) return null;
+
+    if (!e.currentTarget.contains(element)) continue;
+    let frame = element.closest<HTMLElement>(".frame");
+
+    if (frame === null) continue;
+    let ancestor = element.closest<HTMLElement>("[data-id]");
+
+    while (ancestor !== null) {
+      if (ancestor.dataset.id === moving) {
+        frame = null;
+        break;
+      }
+
+      ancestor = ancestor.parentElement;
+    }
+
+    if (frame?.dataset.id !== undefined) return LayerId.make(frame.dataset.id);
+  }
+
+  return undefined;
+}
+
 export function Canvas({
   doc,
   tool,
@@ -404,7 +434,16 @@ export function Canvas({
     const scene = indexScene(doc, e.currentTarget);
     const at = toWorld(camera, point);
     const target = e.target;
-    const el = target instanceof Element ? target.closest<HTMLElement>("[data-id]") : null;
+    const direct = target instanceof Element ? target.closest<HTMLElement>("[data-id]") : null;
+    const group = direct?.closest<HTMLElement>("[data-group]");
+
+    const el =
+      tool === "Select" &&
+      direct?.dataset.id !== undefined &&
+      !selection.has(LayerId.make(direct.dataset.id))
+        ? (group ?? direct)
+        : direct;
+
     const id = el?.dataset.id;
     const hit = id === undefined ? undefined : scene.byId.get(LayerId.make(id));
 
@@ -459,7 +498,7 @@ export function Canvas({
       const direction = flowAxis(scene.byId.get(hit.parent), hit);
 
       if (direction !== undefined) {
-        start({ kind: "reorder", scene, id: hit.id, parent: hit.parent, direction });
+        start({ kind: "reorder", start: at, scene, id: hit.id, parent: hit.parent, direction });
 
         return;
       }
@@ -472,6 +511,36 @@ export function Canvas({
     start({ kind: "move", layers, start: at, scene });
   }
 
+  function drag(current: Exclude<Gesture, { kind: "pan" }>, e: PointerEvent<HTMLDivElement>) {
+    const end = toWorld(camera, location(e));
+
+    if ((current.kind === "move" || current.kind === "reorder") && !e.shiftKey) {
+      const id =
+        current.kind === "reorder"
+          ? current.id
+          : current.layers.length === 1
+            ? current.layers[0]?.id
+            : undefined;
+
+      if (id !== undefined) {
+        const parent = destination(e, id);
+
+        if (
+          parent !== undefined &&
+          (current.kind !== "reorder" ||
+            !ancestry(current.scene, parent).some((frame) => frame.id === current.parent))
+        ) {
+          const delta = { x: end.x - current.start.x, y: end.y - current.start.y };
+          const command = relocate(current.scene, id, parent, delta);
+
+          if (command !== null) return command;
+        }
+      }
+    }
+
+    return movement(current, end, e.shiftKey);
+  }
+
   function move(e: PointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || gesture === null) return;
     const point = location(e);
@@ -482,14 +551,14 @@ export function Canvas({
         x: gesture.camera.x + point.x - gesture.start.x,
         y: gesture.camera.y + point.y - gesture.start.y,
       });
-    } else preview(movement(gesture, toWorld(camera, point), e.shiftKey));
+    } else preview(drag(gesture, e));
   }
 
   function finish(e: PointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || gesture === null) return;
 
     if (gesture.kind !== "pan" && (gesture.kind === "draw" || pending !== null)) {
-      const command = movement(gesture, toWorld(camera, location(e)), e.shiftKey);
+      const command = drag(gesture, e);
 
       if (command !== null) session.dispatch(command);
 
@@ -536,14 +605,7 @@ export function Canvas({
             ")",
         }}
       >
-        {renderTree(
-          active,
-          null,
-          selection,
-          camera.zoom,
-          editor,
-          pending?.kind === "insert" ? pending.id : undefined,
-        )}
+        {renderTree(active, null, selection, camera.zoom, editor, pending)}
       </div>
     </div>
   );

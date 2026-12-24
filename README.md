@@ -19,6 +19,10 @@ Select a frame and set Direction to Row or Column to arrange its children. Adjus
 
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
 
+Drag a layer into a frame or back onto the canvas. In Layers, drop on the center of a frame row to nest the layer, at the edge of a sibling row to reorder it, or on Move to canvas to lift it out. A move in Layers keeps the layer in place on screen, so a clipping frame can hide it.
+
+Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctrl or Command with G to group them. Add Shift to ungroup. Select a group member in Layers to edit it individually.
+
 **Storage**. The editor keeps one current document in this browser's local storage. New and Open replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If local storage is unreadable, download a copy before leaving.
 
 ## Verify a change

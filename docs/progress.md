@@ -20,8 +20,12 @@ Freeform frames can switch to a horizontal or vertical stack. CSS flexbox contro
 
 ## Absolute positioning
 
-Choose Absolute on a stack child to keep its current location while adjacent layers reflow. Drag it or use the arrow keys. Horizontal and vertical pins control how it moves or stretches when the parent resizes. The [layout tests](../apps/editor/e2e/flow.spec.ts) check pinning, nested constraints, switching back to flow and one-step undo. [Paper’s build log](https://paper.design/build-log) also describes an absolute placement indicator and preservation of absolute positioning across containers. Only the indicator and within-frame behavior are currently implemented. This is a documentation comparison. A live comparison is still required.
+Choose Absolute on a stack child to keep its current location while adjacent layers reflow. Drag it or use the arrow keys. Horizontal and vertical pins control how it moves or stretches when the parent resizes. The [layout tests](../apps/editor/e2e/flow.spec.ts) check pinning, nested constraints, switching back to flow and one-step undo. [Paper’s build log](https://paper.design/build-log) also describes an absolute placement indicator and preservation of absolute positioning across containers. Draftroom shows a pin in Layers and preserves absolute placement when moving into another stack. This is a documentation comparison. A live comparison is still required.
+
+## Layer hierarchy
+
+Drag a single layer across frames on the canvas or in Layers. A drop on the center of a frame row changes the parent. A drop at a sibling’s edge changes the paint order. Grouping wraps freeform siblings in a transparent frame. The [hierarchy tests](../apps/editor/e2e/hierarchy.spec.ts) check screen position across zoom, rotation and scroll, cycle and lock guards, deletion, undo and reload. Grouping inside stacks and moving multiple layers between parents remain open. Paper comparison is pending.
 
 ## Next
 
-Support reparenting by drag and through the layer tree. Preserve screen position across nested frame transforms, maintain pinned placement in flex frames, prevent cycles and test undo and reload. Continue with sizing modes, selection, HTML import and export, and MCP access.
+Implement fixed, hug and fill sizing with min/max bounds. Exercise changing content, resizing the parent, returning to fixed sizing and reloading. Continue with selection, HTML import and export, and MCP access.
