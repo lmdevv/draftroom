@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect";
+import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import { commit, readSheet, writeSheet, type Sheet, type Command } from "@draftroom/core";
 import { sample } from "./sample.ts";
 
@@ -28,75 +28,128 @@ const save = Effect.fn("document.save")(function* (sheet: Sheet) {
   });
 });
 
-const initial = Effect.runSync(Effect.option(load()));
-
-const readable = Option.isSome(initial);
-
-let state = {
-  sheet: Option.getOrElse(initial, () => sample),
-  message: readable ? "Local file" : "Could not load. Autosave paused.",
-  undo: false,
-  redo: false,
+type State = {
+  readonly sheet: Sheet;
+  readonly message: string;
+  readonly past: readonly Sheet[];
+  readonly future: readonly Sheet[];
 };
 
-const past: Sheet[] = [];
+const download = Effect.fn("document.download")(function* (sheet: Sheet) {
+  const encoded = yield* writeSheet(sheet);
+  yield* Effect.try({
+    try: () => {
+      const a = document.createElement("a");
+      const url = URL.createObjectURL(new Blob([encoded], { type: "application/json" }));
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      a.href = url;
+      a.download = sheet.name + ".draftroom.json";
+      a.click();
+    },
+    catch: () => new StorageFailure({ reason: "Download failed" }),
+  });
+});
 
-const future: Sheet[] = [];
+const initial = Effect.runSync(
+  load().pipe(
+    Effect.match({
+      onFailure: (error) => ({
+        sheet: sample,
+        readable: false,
+        message:
+          (Predicate.isTagged(error, "StorageFailure") ? error.reason : "Could not load") +
+          ". Autosave paused.",
+      }),
+      onSuccess: (sheet) => ({ sheet, readable: true, message: "Local file" }),
+    }),
+  ),
+);
 
-const subscribers = new Set<() => void>();
+const state = Effect.runSync(
+  SubscriptionRef.make<State>({
+    sheet: initial.sheet,
+    message: initial.message,
+    past: [],
+    future: [],
+  }),
+);
 
-function notify(sheet: Sheet, message: string) {
-  state = { sheet, message, undo: past.length > 0, redo: future.length > 0 };
+const persist = Effect.fn("document.persist")(function* (next: State) {
+  if (!initial.readable) return { ...next, message: "Autosave paused. Download a copy." };
 
-  for (const subscriber of subscribers) subscriber();
+  const message = yield* save(next.sheet).pipe(
+    Effect.match({
+      onSuccess: () => "Saved locally",
+      onFailure: (error) =>
+        (Predicate.isTagged(error, "StorageFailure") ? error.reason : "Could not encode document") +
+        ". Download a copy.",
+    }),
+  );
+
+  return { ...next, message };
+});
+
+function replace(current: State, sheet: Sheet) {
+  return persist({
+    ...current,
+    sheet,
+    past: [...current.past.slice(-99), current.sheet],
+    future: [],
+  });
 }
 
-function publish(sheet: Sheet) {
-  if (!readable) {
-    notify(sheet, "Autosave paused. Download a copy.");
+function step(forward: boolean) {
+  Effect.runSync(
+    SubscriptionRef.updateEffect(state, (current) => {
+      const from = forward ? current.future : current.past;
+      const sheet = from.at(-1);
 
-    return;
-  }
+      if (sheet === undefined) return Effect.succeed(current);
 
-  const saved = Effect.runSync(Effect.isSuccess(save(sheet)));
-  notify(sheet, saved ? "Saved locally" : "Unsaved. Download a copy.");
+      return persist({
+        ...current,
+        sheet,
+        past: forward ? [...current.past, current.sheet] : from.slice(0, -1),
+        future: forward ? from.slice(0, -1) : [...current.future, current.sheet],
+      });
+    }),
+  );
 }
 
-function replace(sheet: Sheet) {
-  past.push(state.sheet);
-
-  if (past.length > 100) past.shift();
-  future.length = 0;
-  publish(sheet);
-}
-
-function step(from: Sheet[], to: Sheet[]) {
-  const target = from.pop();
-
-  if (target !== undefined) {
-    to.push(state.sheet);
-    publish(target);
-  }
+function report(message: string) {
+  return SubscriptionRef.update(state, (current) => ({ ...current, message }));
 }
 
 export const session = {
-  get: () => state,
+  get: () => Effect.runSync(SubscriptionRef.get(state)),
   subscribe: (listener: () => void) => {
-    subscribers.add(listener);
+    const fiber = Effect.runFork(
+      Stream.runForEach(SubscriptionRef.changes(state), () => Effect.sync(listener)),
+    );
 
     return () => {
-      subscribers.delete(listener);
+      Effect.runFork(Fiber.interrupt(fiber));
     };
   },
-  dispatch: (command: Command) => {
-    const result = Effect.runSync(Effect.option(commit(state.sheet, command)));
-
-    if (Option.isSome(result)) replace(result.value);
-    else notify(state.sheet, "Invalid edit");
-  },
-  undo: () => step(past, future),
-  redo: () => step(future, past),
-  empty: () => replace({ version: 1, name: "Untitled", layers: [] }),
+  dispatch: (command: Command) =>
+    Effect.runSync(
+      SubscriptionRef.updateEffect(state, (current) =>
+        commit(current.sheet, command).pipe(
+          Effect.matchEffect({
+            onFailure: () => Effect.succeed({ ...current, message: "Invalid edit" }),
+            onSuccess: (sheet) => replace(current, sheet),
+          }),
+        ),
+      ),
+    ),
+  undo: () => step(false),
+  redo: () => step(true),
+  empty: () =>
+    Effect.runSync(
+      SubscriptionRef.updateEffect(state, (current) =>
+        replace(current, { version: 1, name: "Untitled", layers: [] }),
+      ),
+    ),
   open: (file: File) =>
     Effect.runPromise(
       Effect.tryPromise({
@@ -104,20 +157,24 @@ export const session = {
         catch: () => new StorageFailure({ reason: "Read failed" }),
       }).pipe(
         Effect.flatMap(readSheet),
-        Effect.match({
-          onFailure: () => notify(state.sheet, "Invalid Draftroom file"),
-          onSuccess: replace,
+        Effect.matchEffect({
+          onFailure: (error) =>
+            report(
+              Predicate.isTagged(error, "StorageFailure") ? error.reason : "Invalid Draftroom file",
+            ),
+          onSuccess: (sheet) =>
+            SubscriptionRef.updateEffect(state, (current) => replace(current, sheet)),
         }),
       ),
     ),
-  download: () => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(
-      new Blob([Effect.runSync(writeSheet(state.sheet))], { type: "application/json" }),
-    );
-    a.download = state.sheet.name + ".draftroom.json";
-    a.click();
-    const url = a.href;
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-  },
+  download: () =>
+    Effect.runSync(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap((current) => download(current.sheet)),
+        Effect.catchTags({
+          StorageFailure: (error) => report(error.reason),
+          SchemaError: () => report("Could not encode document"),
+        }),
+      ),
+    ),
 };

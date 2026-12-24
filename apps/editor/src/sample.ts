@@ -18,7 +18,7 @@ const layers: Layer[] = [
 
 function label(text: string, x: number, y: number, size: number, width: number, bold = true) {
   layers.push({
-    ...newLayer(LayerId.make(text), "Text", { x, y, width, height: Math.ceil(size * 1.25) }, page),
+    ...newLayer(LayerId.make(text), "Text", { x, y, width, height: Math.ceil(size * 1.1) }, page),
     text,
     name: text,
     fill: ink,
@@ -27,7 +27,7 @@ function label(text: string, x: number, y: number, size: number, width: number, 
   });
 }
 
-label("FORMA", 20, 5, 106, 445);
+label("FORMA", 20, 5, 106, 380);
 
 label("®", 402, 17, 33, 42);
 

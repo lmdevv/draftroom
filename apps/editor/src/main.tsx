@@ -35,7 +35,7 @@ const offsets = new Map([
 ]);
 
 function Editor() {
-  const { sheet, message, undo, redo } = useSyncExternalStore(session.subscribe, session.get);
+  const { sheet, message, past, future } = useSyncExternalStore(session.subscribe, session.get);
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [tool, choose] = useState<Tool>("Select");
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
@@ -197,10 +197,20 @@ function Editor() {
         />
         <output className="status">{message}</output>
         <div className="group">
-          <button title="Undo" aria-label="Undo" disabled={!undo} onClick={() => step(false)}>
+          <button
+            title="Undo"
+            aria-label="Undo"
+            disabled={past.length === 0}
+            onClick={() => step(false)}
+          >
             <Undo2 />
           </button>
-          <button title="Redo" aria-label="Redo" disabled={!redo} onClick={() => step(true)}>
+          <button
+            title="Redo"
+            aria-label="Redo"
+            disabled={future.length === 0}
+            onClick={() => step(true)}
+          >
             <Redo2 />
           </button>
         </div>

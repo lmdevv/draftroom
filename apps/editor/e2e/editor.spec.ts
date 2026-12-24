@@ -1,3 +1,4 @@
+import { sample } from "../src/sample.ts";
 import { expect, test, type Page, type Locator } from "@playwright/test";
 
 function button(page: Page, name: string) {
@@ -175,7 +176,10 @@ test("a broken local document survives an editing session", async ({ page }) => 
   expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe("invalid");
 });
 
-test("inline text entry stays aligned and commits once on exit", async ({ page, context }) => {
+test("inline text entry stays aligned and commits once on exit", async ({
+  page,
+  context,
+}, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   const title = page.locator('[data-name="FORMA"]');
   const before = await box(title);
@@ -188,6 +192,7 @@ test("inline text entry stays aligned and commits once on exit", async ({ page, 
   await page.evaluate(async () => navigator.clipboard.writeText("GRID"));
   await input.press("Control+v");
   await expect(input).toHaveValue("GRID");
+  await page.screenshot({ path: info.outputPath("inline.png") });
   await input.press("Escape");
   await expect(input).toHaveCount(0);
   await expect(title).toHaveText("GRID");
@@ -203,3 +208,66 @@ test("inline text entry stays aligned and commits once on exit", async ({ page, 
   await expect(title).toHaveText("FORMA");
   await expect(button(page, "Undo")).toBeDisabled();
 });
+
+test("middle mouse, wheel and temporary hand pan without changing the drawing tool", async ({
+  page,
+}) => {
+  const frame = page.locator('[data-kind="Frame"]');
+  const before = await box(frame);
+  await button(page, "Rectangle").click();
+  await page.mouse.move(before.x + 100, before.y + 130);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(before.x + 126, before.y + 155, { steps: 3 });
+  await page.mouse.up({ button: "middle" });
+  expect((await box(frame)).x - before.x).toBeCloseTo(26, 1);
+  await page.mouse.wheel(22, 36);
+  await expect.poll(async () => (await box(frame)).y - before.y).toBeCloseTo(-11, 1);
+  await page.keyboard.down("Space");
+  await drag(page, before.x + 220, before.y + 210, 35, 40);
+  await page.keyboard.up("Space");
+  expect((await box(frame)).x - before.x).toBeCloseTo(39, 1);
+  await expect(button(page, "Rectangle")).toHaveAttribute("aria-pressed", "true");
+  await expect(button(page, "Undo")).toBeDisabled();
+  await page.keyboard.down("Control");
+  await page.mouse.wheel(0, -8000);
+  await expect(button(page, "Actual size")).toHaveText("800%");
+  await page.mouse.wheel(0, 8000);
+  await expect(button(page, "Actual size")).toHaveText("5%");
+  await page.keyboard.up("Control");
+});
+
+test("a group drag moves both siblings and undoes together", async ({ page }) => {
+  const left = page.locator('[data-name="09—12 OCT"]');
+  const right = page.locator('[data-name="PORTO, PT"]');
+  await left.click();
+  await right.click({ modifiers: ["Shift"] });
+  const at = await box(left);
+  await drag(page, at.x + 5, at.y + 15, 10, -20);
+  await expect(left).toHaveCSS("top", "520px");
+  await expect(right).toHaveCSS("top", "520px");
+  await page.keyboard.press("Control+z");
+  await expect(left).toHaveCSS("top", "540px");
+  await expect(right).toHaveCSS("top", "540px");
+  await expect(button(page, "Undo")).toBeDisabled();
+});
+
+const [poster, ...children] = sample.layers;
+
+for (const [title, layers] of [
+  ["duplicate IDs", [...sample.layers, poster]],
+  ["orphaned layers", children],
+  ["negative dimensions", [{ ...poster, height: -1 }]],
+] as const) {
+  test("rejects " + title + " without replacing the document", async ({ page }) => {
+    await button(page, "New document").click();
+    const before = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    await page.getByLabel("Open file").setInputFiles({
+      name: "invalid.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ ...sample, layers })),
+    });
+    await expect(page.getByRole("status")).toHaveText("Invalid Draftroom file");
+    await expect(page.locator("[data-id]")).toHaveCount(0);
+    expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(before);
+  });
+}
