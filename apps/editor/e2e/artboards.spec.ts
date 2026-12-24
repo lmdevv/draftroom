@@ -237,6 +237,7 @@ test("caption size survives zoom, transparent artwork and cancellation of a drag
     layers: [{ ...north, opacity: 0, border: { width: 8, color: "#112233" } }, mint, south],
   });
   const caption = title(page, "North");
+  await page.evaluate(() => document.fonts.ready);
   const initial = await bounds(caption);
   const before = await saved(page);
   await page.keyboard.press("-");

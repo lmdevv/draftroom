@@ -13,6 +13,8 @@ pnpm dev
 
 Open the local URL Vite prints. The starter poster is editable. Choose New document for an empty canvas. Draw a frame with F, then draw a rectangle, ellipse or text layer inside it with R, O or T. Press V to select. Shift-click adds to a selection. Double-click text to edit it directly. Press Escape to commit. Use the right panel to edit properties.
 
+Press F to see desktop, tablet, phone and social sizes in the right panel. Pick a size or enter whole pixel dimensions from 1 to 10,000 and choose **Create artboard**. The new frame appears to the right of existing artwork. Use **Fill** to change its background. To nest a frame inside another, press F and drag inside the parent.
+
 Each visible top-level frame has an artboard title. Drag the title to move the frame and its contents together, even over another frame. Double-click to rename it. Enter saves and Escape cancels. Open **Artboards** beside **Layers** and choose a title to fit it in view. You can also use the arrow keys and Enter. Locked artboards are view-only.
 
 Drag on empty canvas to select several layers. Shift adds to the selection. Hold Ctrl or Command to reach into groups or start a selection rectangle inside a frame. Use Ctrl or Command with right-click to pick a layer under another. Enter selects children, Escape goes up a level, Shift+Escape clears the selection, and Tab or Shift+Tab cycles through siblings.

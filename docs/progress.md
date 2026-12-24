@@ -304,6 +304,14 @@ On 679c81c, dragging North by its title over South nested the frame inside South
 
 The Artboards menu lists visible top-level frames on the active page, including locked destinations. It uses layer IDs to distinguish duplicate names and reports measured sizes for responsive frames. Opening the list focuses the current artboard or the first entry. A jump fits the rotated bounds immediately and leaves document history alone. Compare title editing, locking, list order and camera transitions in an isolated Paper file.
 
+## Artboard creation
+
+On 4c8bc75, F enabled drawing and left the right panel on canvas settings. [Paper’s shortcuts](https://paper.design/docs/support) document F and the [build log](https://paper.design/build-log) mentions a YouTube thumbnail preset. Draftroom now offers eight sizes in the Frame inspector. The catalog, 1 to 10,000 whole pixel range, placement and automatic zoom are Draftroom choices pending comparison.
+
+I inspected the [preset panel, four artboards at 21% and the 540 × 360 Orchard frame](../apps/editor/e2e/artboard-presets.spec.ts). Changing its fill left the canvas background intact. Reload kept the name and color. The tests also cover undo, nested drawing, keyboard submission and selection inside a rotated frame.
+
+The [Greenhouse MCP test](../apps/editor/e2e/mcp.spec.ts) reproduced a collision on an inactive page. Fern had a saved width of 60 but measured 200 × 400 before rotation. At 90° its right edge was 300. The old command placed Maple at x = 100. [Shared placement](../apps/editor/src/artboard.ts) now reserves a 40 px gap and puts it at x = 340. Explicit MCP coordinates still take priority.
+
 ## Next
 
-Create artboards from desktop, tablet, mobile, social and custom sizes. Check non-overlapping placement, exact dimensions, frame fill, undo and saved output. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.
+Fix dragging multiple layers into an artboard. In a production check with the Harbor fixture, a single 80 × 70 rectangle dropped into an 18° frame became a child and returned to the canvas on drag out. Two selected rectangles dropped at the same point stayed behind the frame. Check clipping, sibling order, rotated destinations, undo and title drags. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.

@@ -2154,3 +2154,67 @@ test("MCP cannot change the artwork during a color pick", async ({ page }) => {
     await client.close();
   }
 });
+
+test("MCP positions new artboards beside measured inactive roots unless left is explicit", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  const board = {
+    ...newLayer(LayerId.make("fern"), "Frame", { x: 0, y: 0, width: 60, height: 400 }),
+    name: "Fern",
+    widthSizing: { mode: "hug", min: null, max: null },
+    layout: { direction: "row", gap: 0, padding: 10, align: "start", justify: "start" },
+    rotation: 90,
+  };
+
+  const item = newLayer(
+    LayerId.make("canopy"),
+    "Rectangle",
+    { x: 0, y: 0, width: 180, height: 50 },
+    board.id,
+  );
+
+  const file = {
+    version: 2,
+    name: "Greenhouse",
+    activePageId: "east",
+    pages: [
+      { id: "east", name: "East", layers: [] },
+      { id: "west", name: "West", layers: [board, item] },
+    ],
+  };
+
+  await page.getByLabel("Open file").setInputFiles({
+    name: "greenhouse.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect(button(page, "Switch to West")).toBeVisible();
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    const styles = { width: 350, height: 220 };
+
+    const placed = await invoke(client, "create_artboard", {
+      pageId: "west",
+      name: "Maple",
+      styles,
+    });
+
+    expect(placed).toMatchObject({ nodes: [{ pageId: "west", geometry: { x: 340, y: 0 } }] });
+
+    const exact = await invoke(client, "create_artboard", {
+      pageId: "west",
+      name: "Cedars",
+      styles: { ...styles, left: -450, top: 60 },
+    });
+
+    expect(exact).toMatchObject({ nodes: [{ pageId: "west", geometry: { x: -450, y: 60 } }] });
+    await expect(page.locator("[data-sheet-measure]")).toHaveCount(0);
+    await expect(page.locator(".camera [data-id]")).toHaveCount(0);
+  } finally {
+    await client.close();
+  }
+});

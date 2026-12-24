@@ -921,7 +921,7 @@
       "id": "artboards.presets-and-creation",
       "area": "artboards",
       "title": "Artboard creation and device presets",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Users can create top-level artboards from common desktop, tablet, mobile, and social presets or custom dimensions, with an editable title label above the frame.",
       "acceptanceCriteria": [
         "Picking a preset inserts a top-level artboard with exact preset dimensions and clean placement that avoids overlapping existing artboards.",
@@ -929,10 +929,10 @@
         "Artboard background fill can be customized independently of the infinite canvas background."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/artboard-presets.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "The Frame inspector offers desktop, tablet, mobile, social and custom sizes. Tests cover exact placement beside rotated and responsive frames, manual nesting, editable titles and fill persistence. Compare preset names, dimensions, limits, placement and camera behavior in Paper."
     },
     {
       "id": "artboards.breakpoint-variants",

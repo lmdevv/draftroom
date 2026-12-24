@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import {
   editableRoots,
+  newLayer,
   swapPaints,
   toWorld,
   zoomAt,
@@ -45,6 +46,8 @@ import {
 } from "@draftroom/core";
 import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
 import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
+import { ArtboardPresets } from "./artboard-presets.tsx";
+import { nextArtboardX, type ArtboardSpec } from "./artboard.ts";
 import { ArtboardNavigator } from "./artboard-navigator.tsx";
 import { isVisibleArtboard } from "./artboard-title.tsx";
 import { Pages } from "./pages.tsx";
@@ -219,6 +222,18 @@ function Editor() {
     if (hasActiveGesture() || sample !== null) return;
     select(layer, false);
     center(new Set([layer.id]));
+  }
+
+  function addArtboard(spec: ArtboardSpec) {
+    const stage = main.current;
+
+    if (!stage || hasActiveGesture() || sample !== null) return;
+    const x = nextArtboardX(indexScene(sheet, stage).byId.values());
+    const { name, width, height } = spec;
+    const frame = { ...newLayer(fresh(), "Frame", { x, y: 0, width, height }), name };
+    session.dispatch({ kind: "add", layers: [frame] });
+
+    if (session.get().sheet !== sheet) jump(frame);
   }
 
   function step(forward: boolean) {
@@ -1116,32 +1131,36 @@ function Editor() {
         <Toolbar tool={temporaryNavigation === "pan" ? "Hand" : tool} choose={choose} />
       </main>
       {sample === null ? null : <Eyedropper request={sample} dismiss={() => setSample(null)} />}
-      <Inspector
-        stage={main}
-        resizeSelection={resizeSelection}
-        sample={beginSample}
-        nameRef={layerName}
-        styles={(action) => {
-          void transfer(action);
-        }}
-        swap={swapSelectionPaints}
-        exportControls={{ scale, setScale, onExport: exportSelection }}
-        nudge={nudge}
-        deepSelection={deepSelection}
-        wheel={wheel}
-        order={order}
-        arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
-        wrap={canWrap ? wrap : undefined}
-        removeFlex={canRemoveFlex ? removeFlex : undefined}
-        group={canGroup ? () => wrap("group") : undefined}
-        ungroup={canUngroup ? ungroup : undefined}
-        setAbsolute={setAbsolute}
-        scene={tree}
-        layers={members}
-        selection={selection}
-        duplicate={duplicate}
-        remove={remove}
-      />
+      {tool === "Frame" ? (
+        <ArtboardPresets create={addArtboard} cancel={() => choose("Select")} />
+      ) : (
+        <Inspector
+          stage={main}
+          resizeSelection={resizeSelection}
+          sample={beginSample}
+          nameRef={layerName}
+          styles={(action) => {
+            void transfer(action);
+          }}
+          swap={swapSelectionPaints}
+          exportControls={{ scale, setScale, onExport: exportSelection }}
+          nudge={nudge}
+          deepSelection={deepSelection}
+          wheel={wheel}
+          order={order}
+          arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
+          wrap={canWrap ? wrap : undefined}
+          removeFlex={canRemoveFlex ? removeFlex : undefined}
+          group={canGroup ? () => wrap("group") : undefined}
+          ungroup={canUngroup ? ungroup : undefined}
+          setAbsolute={setAbsolute}
+          scene={tree}
+          layers={members}
+          selection={selection}
+          duplicate={duplicate}
+          remove={remove}
+        />
+      )}
     </>
   );
 }

@@ -17,6 +17,8 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import { editable, indexFile, pageSheet, reject, replaceLayers, type Page } from "./mcp-pages.ts";
+import { nextArtboardX } from "./artboard.ts";
+import { measureSheet } from "./measure-sheet.tsx";
 import { reorder } from "./mcp-move.ts";
 import { importHtml } from "./import-html.ts";
 import { stylePatch } from "./mcp-style.ts";
@@ -67,6 +69,7 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
   >,
   sheet: Sheet,
   file: DesignFile,
+  stage: HTMLElement | undefined,
 ) {
   const lookup = editable(sheet);
   const edits = new Map<LayerId, Patch>();
@@ -78,14 +81,24 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       if (styles.width === undefined || styles.height === undefined)
         return yield* reject("Width and height required");
 
-      const x = sheet.layers.reduce(
-        (right, item) => (item.parent === null ? Math.max(right, item.x + item.width + 40) : right),
-        0,
+      const frame = newLayer(fresh(), "Frame", { x: 0, y: 0, width: 1, height: 1 });
+      const style = yield* stylePatch(frame, styles);
+
+      const responsive = sheet.layers.some(
+        (root) =>
+          root.parent === null &&
+          (root.widthSizing !== undefined || root.heightSizing !== undefined),
       );
 
-      const frame = newLayer(fresh(), "Frame", { x, y: 0, width: 1, height: 1 });
-      const style = yield* stylePatch(frame, styles);
-      const layer = { ...frame, ...style, name };
+      const x =
+        style.x ??
+        nextArtboardX(
+          responsive
+            ? (yield* Effect.scoped(measureSheet(sheet, stage))).scene.byId.values()
+            : sheet.layers,
+        );
+
+      const layer = { ...frame, ...style, x, name };
 
       return {
         commands: [{ kind: "add", layers: [layer] }],
@@ -254,7 +267,12 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
           layers: Array.from(involved).flatMap((page) => page.layers),
         };
 
-  const batch = yield* planLayers(call, sheet, file);
+  const batch = yield* planLayers(
+    call,
+    sheet,
+    file,
+    first.id === file.activePageId ? stage : undefined,
+  );
 
   for (const command of batch.commands) sheet = yield* commit(sheet, command);
   const { changed, removed } = batch;

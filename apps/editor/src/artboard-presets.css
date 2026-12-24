@@ -1,0 +1,122 @@
+.artboard-presets {
+  display: flex;
+  flex-direction: column;
+}
+
+.artboard-presets-custom {
+  padding: 14px 16px;
+}
+
+.artboard-presets-heading {
+  margin-bottom: 4px;
+}
+
+.artboard-presets-hint {
+  font-size: 11px;
+  line-height: 1.45;
+  margin-bottom: 11px;
+}
+
+.artboard-presets-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.artboard-presets .artboard-presets-field {
+  height: 32px;
+}
+
+.artboard-presets-field input {
+  font-variant-numeric: tabular-nums;
+}
+
+.artboard-presets .artboard-presets-field:has(input[aria-invalid="true"]) {
+  box-shadow: inset 0 0 0 1px #e5a3a3;
+  background: #fef2f2;
+}
+
+.artboard-presets-submit {
+  width: 100%;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 6px;
+  background: #28282f;
+  color: white;
+  font-weight: 550;
+}
+
+.artboard-presets-submit:hover:not(:disabled) {
+  background: #40404c;
+}
+
+.artboard-presets-error {
+  padding: 6px 8px;
+  border: 1px solid #f5c2c2;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #a61b1b;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.artboard-presets-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 8px 16px;
+}
+
+.artboard-presets-group {
+  padding: 0;
+  border-bottom: 0;
+}
+
+.artboard-presets-group-title {
+  margin: 0 0 3px;
+  padding: 0 8px;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.artboard-presets-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.artboard-presets-item {
+  width: 100%;
+  height: 32px;
+  padding: 0 8px;
+  gap: 8px;
+  justify-content: space-between;
+  border-radius: 6px;
+  font-weight: 500;
+}
+
+.artboard-presets-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.artboard-presets-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.artboard-presets-size {
+  flex-shrink: 0;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
