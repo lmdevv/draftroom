@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import { newLayer, type Layer, type LayerId, type Point } from "@draftroom/core";
-import { cssColor, importedType, type ImportedType } from "./import-type.ts";
+import { cssColor, importedType, textProperties, type ImportedType } from "./import-type.ts";
 
 class HtmlImportError extends Schema.TaggedError<
   HtmlImportError,
@@ -64,6 +64,17 @@ function pixels(value: string) {
   const n = Number.parseFloat(value);
 
   return Number.isFinite(n) ? n : undefined;
+}
+
+/** Only empty boxes are ambiguous. A shape hint must never discard children. */
+function emptyKind(element: HTMLElement, hint: string | null, painted: boolean): Layer["kind"] {
+  if (hint === "Rectangle" || hint === "Ellipse" || hint === "Frame") return hint;
+
+  if (!painted) return "Frame";
+
+  if (element.style.borderRadius === "50%") return "Ellipse";
+
+  return element.tagName === "DIV" ? "Rectangle" : "Frame";
 }
 
 function alignment(value: string): Layout["align"] {
@@ -197,18 +208,21 @@ function parse(source: string, center: Point, fresh: () => LayerId) {
           !child.hasAttribute("data-paper-locked"),
       );
 
+    const hint = element.getAttribute("data-draftroom-kind");
+
     const plain =
-      flatten && paint === undefined && outline === undefined && (pixels(style.padding) ?? 0) === 0;
+      flatten &&
+      paint === undefined &&
+      (outline === undefined || (hint === "Text" && tagName === "P")) &&
+      (pixels(style.padding) ?? 0) === 0;
 
     const empty = !input && children.length === 0;
 
     const kind = plain
       ? "Text"
-      : empty && paint !== undefined && !flex && style.borderRadius === "50%"
-        ? "Ellipse"
-        : empty && paint !== undefined && !flex && tagName === "DIV"
-          ? "Rectangle"
-          : "Frame";
+      : empty && !flex
+        ? emptyKind(element, hint, paint !== undefined)
+        : "Frame";
 
     const frame = kind === "Frame";
     const layout = layoutOf(style, children);
@@ -253,23 +267,23 @@ function parse(source: string, center: Point, fresh: () => LayerId) {
     )
       skipped = true;
 
-    if (plain) {
-      const copy = children.length === 1 ? children[0]?.style : undefined;
-      const textType = copy === undefined ? type : importedType(copy, type);
+    const copy = flatten && children.length === 1 ? children[0]?.style : undefined;
+    const textType = copy === undefined ? type : importedType(copy, type);
 
+    if (plain) {
       const preserve =
         style.whiteSpace.startsWith("pre") ||
         copy?.whiteSpace.startsWith("pre") === true ||
         tagName === "PRE";
 
       const raw = inlineText(element, preserve);
-      layers.push({ ...common, ...textType, text: preserve ? raw : raw.trim() });
+      layers.push({ ...common, ...textProperties(textType), text: preserve ? raw : raw.trim() });
 
       return;
     }
 
     if (!frame) {
-      layers.push({ ...common, fill: paint ?? base.fill });
+      layers.push({ ...common, fill: paint ?? base.fill, fillEnabled: paint !== undefined });
 
       return;
     }
@@ -295,7 +309,7 @@ function parse(source: string, center: Point, fresh: () => LayerId) {
         ? element.value || element.placeholder
         : inlineText(element, false).trim();
 
-      if (label.textContent !== "") visit(label, node, type);
+      if (label.textContent !== "") visit(label, node, textType);
     } else {
       // A frame's clipping does not truncate each descendant's text.
       const childType: ImportedType = {

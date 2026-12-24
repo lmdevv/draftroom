@@ -303,3 +303,76 @@ test("an exported poster pastes back as independent editable native layers", asy
   await page.keyboard.press("Control+z");
   await expect(card).toHaveCount(0);
 });
+
+test("outline-only paints return from HTML as editable strokes without changing layer kinds", async ({
+  page,
+}, info) => {
+  const outlined = {
+    ...heading,
+    width: 228,
+    fillEnabled: false,
+    textStroke: { color: "#f8c467", width: 1.5 },
+    border: { color: "#809c86", width: 2 },
+  };
+
+  const stamp = { ...icon, fillEnabled: false, border: { color: "#f8c467", width: 8 } };
+
+  const strip = {
+    ...stamp,
+    id: LayerId.make("strip"),
+    name: "Strip",
+    kind: "Rectangle" as const,
+    width: 26,
+  };
+
+  const doc = { ...fixture, layers: [panel, stamp, details, outlined, caption, strip] };
+  await open(page, doc);
+  await page.mouse.move(2, 2);
+  const source = page.locator('[data-id="ticket"]');
+  const sourceBounds = await source.boundingBox();
+  const before = await source.screenshot({ path: info.outputPath("import-original.png") });
+  const output = await download(page, "Night market");
+  const markup = await output.content();
+  await output.close();
+  await page.getByRole("button", { name: "New document" }).click();
+  await page.getByLabel("Open file").setInputFiles({
+    name: "outlines.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(markup),
+  });
+  const label = page.locator('[data-name="Headline"]');
+  await expect(label).toHaveAttribute("data-kind", "Text");
+  await expect(label).toHaveText(heading.text);
+  await expect(label).toHaveCSS("color", "rgba(0, 0, 0, 0)");
+  await expect(label).toHaveCSS("-webkit-text-stroke-width", "1.5px");
+  await expect(label).toHaveCSS("-webkit-text-stroke-color", "rgb(248, 196, 103)");
+  await expect(label).toHaveCSS("border", "2px solid rgb(128, 156, 134)");
+
+  async function checkOutline(name: string, kind: "Rectangle" | "Ellipse") {
+    const item = page.locator('[data-name="' + name + '"]');
+    await expect(item).toHaveAttribute("data-kind", kind);
+    await expect(item).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(item).toHaveCSS("border", "8px solid rgb(248, 196, 103)");
+  }
+
+  await checkOutline("Seal", "Ellipse");
+  await checkOutline("Strip", "Rectangle");
+  await expect(page.locator(".camera [data-id]")).toHaveCount(6);
+  await page.keyboard.press("Escape");
+  await page.mouse.move(2, 2);
+  // Match viewport coordinates for Chromium’s antialiasing of the curved border.
+  await page.keyboard.press("Shift+1");
+  await page.screenshot({ path: info.outputPath("import-roundtrip.png") });
+  const restored = page.locator('[data-name="Night market"]');
+  expect(await restored.boundingBox()).toEqual(sourceBounds);
+  const after = await restored.screenshot({ path: info.outputPath("import-restored.png") });
+  expect(after.equals(before)).toBe(true);
+  await page.getByRole("button", { name: "Headline", exact: true }).click();
+  await page.keyboard.press("Shift+x");
+  await expect(label).toHaveCSS("color", "rgb(248, 196, 103)");
+  await expect(label).toHaveCSS("-webkit-text-stroke-width", "0px");
+  await expect(label).toHaveCSS("border", "2px solid rgb(128, 156, 134)");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(label).toHaveCount(0);
+});

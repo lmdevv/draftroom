@@ -1,19 +1,41 @@
-import { isTypeMetric, type Typography } from "@draftroom/core";
+import { isTypeMetric, type Layer, type Typography } from "@draftroom/core";
+
+type ConcretePaint =
+  | { readonly kind: "solid"; readonly color: string }
+  | { readonly kind: "transparent" };
+
+type InheritedPaint = ConcretePaint | { readonly kind: "currentColor" };
+
+interface InheritedTextPaint {
+  readonly color: ConcretePaint;
+  readonly fill: InheritedPaint;
+  readonly strokeColor: InheritedPaint;
+  readonly strokeWidth: number;
+}
 
 /** Resolved text paint and typography inherited or declared on an HTML element. */
 export interface ImportedType {
+  /** Fallback hex color for `border-color: currentcolor` and solid paint swaps. */
   readonly fill: string;
   readonly fontSize: number;
   readonly bold: boolean;
   readonly typography: Typography;
+  /** Inherited CSS text paint state resolved into native layer fields by {@link textProperties}. */
+  readonly paint: InheritedTextPaint;
 }
+
+const defaultFill = "#22222a";
 
 const defaultFontSize = 16;
 
 const defaultLineHeight = "1.2";
 
+const defaultColor: ConcretePaint = { kind: "solid", color: defaultFill };
+
+const currentColorPaint: InheritedPaint = { kind: "currentColor" };
+
 const defaultType: ImportedType = {
-  fill: "#22222a",
+  fill: defaultFill,
   fontSize: defaultFontSize,
   bold: false,
   typography: {
@@ -28,32 +50,77 @@ const defaultType: ImportedType = {
     overflow: "visible",
     lines: 2,
   },
+  paint: {
+    color: defaultColor,
+    fill: currentColorPaint,
+    strokeColor: currentColorPaint,
+    strokeWidth: 0,
+  },
 };
 
 // CSS declarations are already parsed. Normalize their colors with the browser’s CSS parser.
 let colorContext: OffscreenCanvasRenderingContext2D | null = null;
 
-export function cssColor(value: string, alpha: "ignore" | "opaque" = "ignore"): string | undefined {
-  if (value === "" || value === "transparent" || value === "currentcolor") return undefined;
+// Canvas ignores invalid fillStyle assignments. Retry a matching color with a different
+// starting value so an unsupported declaration inherits instead of hiding the text.
+const firstProbe = "#010203";
+
+const secondProbe = "#040506";
+
+function parseCssPaint(
+  value: string,
+  alpha: "ignore" | "opaque" = "ignore",
+): ConcretePaint | undefined {
+  const trimmed = value.trim();
+  const lower = trimmed.toLowerCase();
+
+  if (lower === "" || lower === "currentcolor") return undefined;
+
+  if (lower === "transparent") return { kind: "transparent" };
   colorContext ??= new OffscreenCanvas(1, 1).getContext("2d");
 
   if (colorContext === null) return undefined;
-  colorContext.fillStyle = "transparent";
-  colorContext.fillStyle = value;
-  const normalized = colorContext.fillStyle;
+  colorContext.fillStyle = firstProbe;
+  colorContext.fillStyle = trimmed;
+  let normalized = colorContext.fillStyle;
 
-  if (/^#[0-9a-f]{6}$/.test(normalized)) return normalized;
+  if (normalized === firstProbe) {
+    colorContext.fillStyle = secondProbe;
+    colorContext.fillStyle = trimmed;
+    normalized = colorContext.fillStyle;
 
-  if (normalized === "rgba(0, 0, 0, 0)") return undefined;
+    if (normalized === secondProbe) return undefined;
+  }
+
+  if (/^#[0-9a-f]{6}$/.test(normalized)) return { kind: "solid", color: normalized };
+
+  if (normalized === "rgba(0, 0, 0, 0)") return { kind: "transparent" };
   colorContext.clearRect(0, 0, 1, 1);
   colorContext.fillRect(0, 0, 1, 1);
   const pixel = colorContext.getImageData(0, 0, 1, 1).data;
 
-  if (pixel[3] === 0 || (alpha === "opaque" && pixel[3] !== 255)) return undefined;
+  if (pixel[3] === 0) return { kind: "transparent" };
 
-  return (
-    "#" + Array.from(pixel.slice(0, 3), (channel) => channel.toString(16).padStart(2, "0")).join("")
-  );
+  if (alpha === "opaque" && pixel[3] !== 255) return undefined;
+
+  return {
+    kind: "solid",
+    color:
+      "#" +
+      Array.from(pixel.slice(0, 3), (channel) => channel.toString(16).padStart(2, "0")).join(""),
+  };
+}
+
+/**
+ * Normalize a CSS color string to lowercase `#rrggbb`.
+ *
+ * Returns `undefined` for empty, `transparent`, `currentcolor`, alpha-zero, unsupported values,
+ * and translucent colors when `alpha` is `"opaque"`.
+ */
+export function cssColor(value: string, alpha: "ignore" | "opaque" = "ignore"): string | undefined {
+  const parsed = parseCssPaint(value, alpha);
+
+  return parsed?.kind === "solid" ? parsed.color : undefined;
 }
 
 const fontFamilies: ReadonlyMap<string, Typography["family"]> = new Map([
@@ -254,16 +321,67 @@ function parseTruncation(
   return { overflow: visible ? "visible" : inherited.overflow, lines: inherited.lines };
 }
 
+function parseColor(raw: string, inherited: ConcretePaint): ConcretePaint {
+  const value = raw.trim().toLowerCase();
+
+  if (value === "" || value === "inherit" || value === "unset" || value === "currentcolor")
+    return inherited;
+
+  if (value === "initial") return defaultColor;
+
+  return parseCssPaint(raw) ?? inherited;
+}
+
+function parseInheritedPaint(raw: string, inherited: InheritedPaint): InheritedPaint {
+  const value = raw.trim().toLowerCase();
+
+  if (value === "" || value === "inherit" || value === "unset") return inherited;
+
+  if (value === "initial" || value === "currentcolor") return currentColorPaint;
+
+  return parseCssPaint(raw) ?? inherited;
+}
+
+function parseStrokeWidth(raw: string, fontSize: number, inherited: number): number {
+  const value = raw.trim().toLowerCase();
+
+  if (value === "" || value === "inherit" || value === "unset") return inherited;
+
+  if (value === "initial" || parseNumber(value) === 0) return 0;
+
+  if (value.endsWith("%")) return inherited;
+  const pixels = lengthInPixels(value, fontSize);
+
+  if (pixels === undefined || !Number.isFinite(pixels) || pixels < 0) return inherited;
+
+  return cleanNumber(pixels);
+}
+
+function resolvePaint(paint: InheritedPaint, color: ConcretePaint): ConcretePaint {
+  return paint.kind === "currentColor" ? color : paint;
+}
+
 /**
- * Convert detached inline CSS typography declarations into validated Draftroom text properties.
+ * Convert detached inline CSS typography and text paint declarations into validated Draftroom
+ * text state.
  *
  * Omitted or unsupported declarations inherit from `inherited`, defaulting to Inter Variable 16px,
- * weight 400, `#22222a`, line-height `1.2`, and letter-spacing `0px`.
+ * weight 400, `#22222a`, line-height `1.2`, letter-spacing `0px`, and no text stroke.
  */
 export function importedType(style: CSSStyleDeclaration, inherited?: ImportedType): ImportedType {
   const base = inherited ?? defaultType;
-  const fill = cssColor(style.color) ?? base.fill;
+  const color = parseColor(style.color, base.paint.color);
+  const fill = color.kind === "solid" ? color.color : base.fill;
   const fontSize = parseFontSize(style.fontSize, base.fontSize);
+  const textFill = parseInheritedPaint(style.webkitTextFillColor, base.paint.fill);
+  const strokeColor = parseInheritedPaint(style.webkitTextStrokeColor, base.paint.strokeColor);
+
+  const strokeWidth = parseStrokeWidth(
+    style.webkitTextStrokeWidth,
+    fontSize,
+    base.paint.strokeWidth,
+  );
+
   const family = parseFamily(style.fontFamily) ?? base.typography.family;
   const weight = parseWeight(style.fontWeight, base.typography.weight);
   const italic = parseItalic(style.fontStyle, base.typography.italic === true);
@@ -300,5 +418,40 @@ export function importedType(style: CSSStyleDeclaration, inherited?: ImportedTyp
       overflow,
       lines,
     },
+    paint: {
+      color,
+      fill: textFill,
+      strokeColor,
+      strokeWidth,
+    },
   };
+}
+
+type ImportedText = Pick<
+  Layer,
+  "fill" | "fillEnabled" | "textStroke" | "fontSize" | "bold" | "typography"
+>;
+
+/** Keep CSS inheritance state out of the saved layer. */
+export function textProperties(type: ImportedType): ImportedText {
+  const fillPaint = resolvePaint(type.paint.fill, type.paint.color);
+  const strokePaint = resolvePaint(type.paint.strokeColor, type.paint.color);
+
+  let result: ImportedText = {
+    fill: fillPaint.kind === "solid" ? fillPaint.color : type.fill,
+    typography: type.typography,
+    fontSize: type.fontSize,
+    bold: type.bold,
+  };
+
+  if (fillPaint.kind === "transparent") result = { ...result, fillEnabled: false };
+
+  if (type.paint.strokeWidth > 0 && strokePaint.kind === "solid") {
+    result = {
+      ...result,
+      textStroke: { width: type.paint.strokeWidth, color: strokePaint.color },
+    };
+  }
+
+  return result;
 }

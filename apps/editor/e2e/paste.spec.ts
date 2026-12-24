@@ -209,3 +209,118 @@ test("inline CSS maps inherited units, full CSS color names and text truncation"
   await expect(text).toHaveCSS("text-transform", "uppercase");
   await expect(text).toHaveCSS("text-overflow", "ellipsis");
 });
+
+test("pasted outlines inherit widths and colors independently and survive edits and reload", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+  await paste(
+    page,
+    `<section layer-name="Cliffs" style="display:flex;flex-direction:column;width:440px;height:320px;background:#fff5dd;padding:20px;gap:12px;font-weight:800;font-size:48px;color:#113646;-webkit-text-stroke:0.05em #b44328">
+    <p layer-name="High" style="width:392px;height:60px;color:transparent">HIGH</p>
+    <p layer-name="Tide" style="width:392px;height:60px;color:#006a71;-webkit-text-stroke-width:1px">TIDE</p>
+    <p layer-name="Low" style="width:392px;height:60px;-webkit-text-stroke-width:0">LOW</p>
+    <p layer-name="Sea" style="width:392px;height:60px;-webkit-text-stroke-color:currentColor;color:#3c5585">SEA</p>
+  </section>`,
+  );
+  const high = object(page, "High");
+  await expect(high).toHaveCSS("color", "rgba(0, 0, 0, 0)");
+  await expect(high).toHaveCSS("-webkit-text-stroke-width", "2.4px");
+  await expect(high).toHaveCSS("-webkit-text-stroke-color", "rgb(180, 67, 40)");
+  await expect(object(page, "Tide")).toHaveCSS("-webkit-text-stroke-width", "1px");
+  await expect(object(page, "Tide")).toHaveCSS("-webkit-text-stroke-color", "rgb(180, 67, 40)");
+  await expect(object(page, "Tide")).toHaveCSS("color", "rgb(0, 106, 113)");
+  await expect(object(page, "Low")).toHaveCSS("-webkit-text-stroke-width", "0px");
+  await expect(object(page, "Sea")).toHaveCSS("-webkit-text-stroke-color", "rgb(60, 85, 133)");
+  await button(page, "High").click();
+  await expect(button(page, "Show fill")).toHaveAttribute("aria-pressed", "false");
+  await page.screenshot({ path: info.outputPath("import-outlines.png") });
+  await page.keyboard.press("Shift+x");
+  await expect(high).toHaveCSS("color", "rgb(180, 67, 40)");
+  await button(page, "Undo").click();
+  await page.reload();
+  await expect(high).toHaveCSS("-webkit-text-stroke-width", "2.4px");
+  await expect(high).toHaveCSS("color", "rgba(0, 0, 0, 0)");
+});
+
+test("a transparent fill or stroke never hides a different paint on the same text", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+  await paste(
+    page,
+    `<article style="color:#135290;-webkit-text-stroke:2px #b44328">
+    <p layer-name="Outline" style="-webkit-text-fill-color:transparent;-webkit-text-stroke:1px">Port</p>
+    <p layer-name="Solid" style="-webkit-text-stroke-color:transparent">Starboard</p>
+    <p layer-name="Tint" style="color:rgba(20, 53, 40, 0)"><span style="color:#3b6066">Pier</span></p>
+    <p layer-name="Blank" style="color:#1340">Cove</p>
+  </article>`,
+  );
+  const outline = object(page, "Outline");
+  await expect(outline).toHaveCSS("color", "rgba(0, 0, 0, 0)");
+  await expect(outline).toHaveCSS("-webkit-text-stroke-width", "1px");
+  await expect(outline).toHaveCSS("-webkit-text-stroke-color", "rgb(19, 82, 144)");
+  await expect(object(page, "Solid")).toHaveCSS("color", "rgb(19, 82, 144)");
+  await expect(object(page, "Solid")).toHaveCSS("-webkit-text-stroke-width", "0px");
+  await expect(object(page, "Tint")).toHaveCSS("color", "rgb(59, 96, 102)");
+  await expect(object(page, "Blank")).toHaveCSS("color", "rgba(0, 0, 0, 0)");
+  await expect(object(page, "Blank")).toHaveCSS("-webkit-text-stroke-color", "rgb(180, 67, 40)");
+});
+
+test("shape hints never discard children and ordinary bordered text still creates a frame", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+  await paste(
+    page,
+    `<div layer-name="Card" data-draftroom-kind="Rectangle" style="background:#fbf1d8">
+    <p layer-name="Pier" style="border:2px solid #b44328"><span style="color:transparent;-webkit-text-stroke:1px #124443">Pier 6</span></p>
+  </div>`,
+  );
+  const card = object(page, "Card");
+  const pier = object(page, "Pier");
+  await expect(card).toHaveAttribute("data-kind", "Frame");
+  await expect(pier).toHaveAttribute("data-kind", "Frame");
+  await expect(pier).toHaveCSS("border", "2px solid rgb(180, 67, 40)");
+  const label = pier.locator('[data-kind="Text"]');
+  await expect(label).toHaveText("Pier 6");
+  await expect(label).toHaveCSS("color", "rgba(0, 0, 0, 0)");
+  await expect(label).toHaveCSS("-webkit-text-stroke-color", "rgb(18, 68, 67)");
+});
+
+const readPaint = (elements: Element[]) =>
+  elements.map((element) => {
+    const css = getComputedStyle(element);
+
+    return {
+      fill: css.webkitTextFillColor,
+      stroke: css.webkitTextStrokeColor,
+      width: css.webkitTextStrokeWidth,
+    };
+  });
+
+test("inherited stroke widths resolve on the parent while currentColor follows each child", async ({
+  page,
+  context,
+}) => {
+  const snippet = `<section style="font-size:32px;color:#996623;-webkit-text-stroke:0.0625em currentColor">
+    <p layer-name="North" style="color:#182132;font-size:18px">North</p>
+    <p layer-name="South" style="color:#1d5250;font-size:40px;-webkit-text-fill-color:#f7dfb5">South</p>
+    <p layer-name="West" style="color:#374f9d;font-size:25px;-webkit-text-stroke-width:0.04em">West</p>
+  </section>`;
+
+  const reference = await context.newPage();
+  await reference.setContent(snippet);
+
+  const expected = await reference.locator("p").evaluateAll(readPaint);
+  await reference.close();
+  await page.goto("/");
+  await button(page, "New document").click();
+  await paste(page, snippet);
+  const labels = page.locator('.camera [data-kind="Text"]');
+  await expect(labels).toHaveText(["North", "South", "West"]);
+  expect(await labels.evaluateAll(readPaint)).toEqual(expected);
+});

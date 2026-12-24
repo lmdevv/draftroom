@@ -234,6 +234,12 @@ Shift+X and the inspector exchange solid fill and stroke on each editable select
 
 The [Poolside tests](../apps/editor/e2e/paints.spec.ts) exercise mixed and locked selections, repeated swaps, zero and hidden paints, text editing, reload and offline HTML. The [MCP test](../apps/editor/e2e/mcp.spec.ts) reads and searches outlined text, restores a hidden fill and undoes both edits. [Paper’s shortcuts](https://paper.design/docs/support) and [build log](https://paper.design/build-log) confirm the shortcut and text stroke controls. Compare the one-pixel default, disabled paints, wrapping and clipping directly. Stacked paints remain open.
 
+## Outlined HTML layers
+
+The clipboard, Open and MCP share a text paint resolver. The [paste tests](../apps/editor/e2e/paste.spec.ts) exercise inherited outlines, currentColor, relative widths, transparent fills and stroke resets. The [Night market round trip](../apps/editor/e2e/html.spec.ts) checks that a bordered title and two unfilled shapes return from a standalone HTML download as editable layers of the original kind. The test fits both views before comparing their artwork pixel for pixel. The [MCP test](../apps/editor/e2e/mcp.spec.ts) inserts outline-only text, replaces it without moving its sibling and undoes each step.
+
+HTML records the layer kind to resolve ambiguous boxes. Ordinary bordered paragraphs still produce wrapping frames. Hidden paint settings need the native document. Compare these cases directly with Paper. [Paper’s HTML guide](https://paper.design/docs/paste/html) also documents cloning a layer by ID, now tracked separately.
+
 ## Next
 
-Check outlined text through HTML import and paste, including transparent fills and empty or inherited stroke settings. Then sample canvas colors at high zoom. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.
+Support inline cloning by node ID through paste and MCP. Check nested copies, sibling order, fresh IDs, invalid references, undo and reload. Canvas color sampling at high zoom remains open. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.

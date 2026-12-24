@@ -1551,7 +1551,23 @@
         "productTest": "apps/editor/e2e/paste.spec.ts",
         "parityComparison": null
       },
-      "notes": "Raw clipboard HTML and local files become editable native trees in a single undo step. Tests cover solid borders, flex spacing, type, inert content, locked and hidden nodes, failure recovery and reload. html.spec.ts exercises a round trip. Compare with https://paper.design/docs/paste/html on real fixtures. External images, selector rules, variable padding and advanced CSS are unsupported."
+      "notes": "Raw clipboard HTML and local files become editable native trees in a single undo step. Tests cover solid borders, flex spacing, type, inert content, locked and hidden nodes, failure recovery and reload. html.spec.ts checks outlined letters, box borders and unfilled shapes through a round trip. paste.spec.ts covers inherited stroke colors and widths, explicit resets and transparent fills. mcp.spec.ts checks editable outlines via write_html. Compare with https://paper.design/docs/paste/html on real fixtures. External images, selector rules, variable padding and advanced CSS are unsupported."
+    },
+    {
+      "id": "import.inline-clone",
+      "area": "import",
+      "title": "Clone a layer inside pasted HTML",
+      "status": "open",
+      "scenario": "Insert an existing design branch between two new siblings by referencing its node ID in HTML. Repeat via MCP.",
+      "acceptanceCriteria": [
+        "Compare placement, names, styling, nested children and IDs. Check that editing a copy leaves the original intact.",
+        "Try repeated references, missing nodes, protected layers and references across pages. Check undo and reload."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/docs/paste/html describes x-paper-clone with a node-id attribute. Confirm how the editor resolves references and reports errors."
     },
     {
       "id": "import.figma-clipboard",

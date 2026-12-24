@@ -1937,3 +1937,74 @@ test("MCP finds outlined text and can restore its fill without changing the stro
     await client.close();
   }
 });
+
+test("MCP HTML insertion and replacement keep outline-only text editable and preserve siblings", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+
+    const inserted = await invoke(client, "write_html", {
+      mode: "insert-children",
+      targetNodeId: "poster",
+      html: '<article layer-name="Signal" style="display:flex;gap:10px;width:240px;height:60px"><p layer-name="Beacon" style="width:180px;height:60px;font-size:48px;color:transparent;-webkit-text-stroke:2px #124443">PORT</p><div layer-name="Flag" style="width:50px;height:60px;background:#124443"></div></article>',
+    });
+
+    const [stack, label, flag] = changedIds(inserted).nodes;
+
+    if (stack === undefined || label === undefined || flag === undefined)
+      throw new Error("Missing inserted stack");
+    expect(inserted).toMatchObject({
+      nodes: [
+        { parent: "poster" },
+        { parent: stack.id, geometry: { x: 0, width: 180 } },
+        { parent: stack.id, geometry: { x: 190, width: 50 } },
+      ],
+    });
+    expect(await invoke(client, "get_computed_styles", { nodeIds: [label.id] })).toMatchObject({
+      nodes: [
+        {
+          id: label.id,
+          styles: {
+            color: "rgba(0, 0, 0, 0)",
+            WebkitTextStrokeWidth: "2px",
+            WebkitTextStrokeColor: "rgb(18, 68, 67)",
+          },
+        },
+      ],
+    });
+    const text = page.locator('[data-name="Beacon"]');
+    await expect(text).toHaveAttribute("data-kind", "Text");
+    await expect(text).toHaveText("PORT");
+    const sibling = page.locator('[data-name="Flag"]');
+    const bounds = await sibling.boundingBox();
+
+    const replacement = await invoke(client, "write_html", {
+      mode: "replace",
+      targetNodeId: label.id,
+      html: '<p layer-name="Point" style="width:180px;height:60px;font-size:48px;color:#ae481d;-webkit-text-stroke:1px #124443">EAST</p>',
+    });
+
+    expect(replacement).toMatchObject({
+      removed: [label.id],
+      nodes: [{ parent: stack.id, geometry: { x: 0, width: 180 } }],
+    });
+    await expect(text).toHaveCount(0);
+    const point = page.locator('[data-name="Point"]');
+    await expect(point).toHaveCSS("color", "rgb(174, 72, 29)");
+    await expect(point).toHaveCSS("-webkit-text-stroke-width", "1px");
+    await expect(sibling).toHaveAttribute("data-id", flag.id);
+    expect(await sibling.boundingBox()).toEqual(bounds);
+    await button(page, "Undo").click();
+    await expect(text).toHaveText("PORT");
+    await expect(text).toHaveCSS("color", "rgba(0, 0, 0, 0)");
+    await button(page, "Undo").click();
+    await expect(text).toHaveCount(0);
+    await expect(sibling).toHaveCount(0);
+  } finally {
+    await client.close();
+  }
+});

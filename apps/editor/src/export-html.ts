@@ -47,6 +47,8 @@ function render(scene: Scene, root: Layer, target: Target) {
     const element = doc.createElement(text ? "p" : parent === undefined ? "main" : "div");
     element.setAttribute("layer-name", node.name);
 
+    if (target === "html") element.setAttribute("data-draftroom-kind", node.kind);
+
     if (target === "jsx") element.id = node.id;
 
     if (node.locked) element.setAttribute("data-paper-locked", "");
