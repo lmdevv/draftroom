@@ -923,17 +923,33 @@
       "id": "rendering.opacity-keys",
       "area": "rendering",
       "title": "Set layer opacity with digit keys",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Select a shape. Press 5 for 50 percent and type 05 for 5 percent. Repeat on a frame and a mixed selection.",
       "acceptanceCriteria": [
         "Compare single and paired digits, including zero, delayed presses and switching selection between digits.",
         "Check the rendered layer, inspector, undo history and reload. Digits in text fields should remain editable."
       ],
       "evidence": {
+        "productTest": "apps/editor/e2e/opacity.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/docs/support describes paired digits. https://paper.design/build-log confirms single zero restores 100%, AZERTY keys and numpad shortcuts. Chromium covers immediate and paired changes, mixed selections, locked and nested layers, text input, history and reload. apps/editor/e2e/mcp.spec.ts checks interleaved client edits. Compare the 750 ms window, double zero, selection handling and undo grouping in Paper."
+    },
+    {
+      "id": "canvas.transparent-selection",
+      "area": "canvas",
+      "title": "Keep selection handles visible on transparent layers",
+      "status": "open",
+      "scenario": "Select a layer at zero or low opacity. Resize it and verify the selected area against a fully opaque copy.",
+      "acceptanceCriteria": [
+        "Keep the outline and resize grip legible over transparent layers, including a child of a translucent frame.",
+        "Check rotation, zoom, clipping, scrolling, undo and export. Editor controls should not affect the exported artwork."
+      ],
+      "evidence": {
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/support documents the digit shortcuts. Compare timing and undo grouping with an original fixture."
+      "notes": "The current selection outline inherits opacity from the layer and its parents. Compare selection indicators with a live Paper fixture."
     },
     {
       "id": "rendering.swap-paints",

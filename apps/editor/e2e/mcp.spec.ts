@@ -1861,3 +1861,35 @@ test("hover measurements stay outside MCP captures of the surrounding artboard",
     await client.close();
   }
 });
+
+test("an MCP edit between opacity digits survives and keeps its own undo entry", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    await button(page, "FORMA").click();
+    const title = page.locator('[data-id="FORMA"]');
+    const circle = page.locator('[data-id="ring0"]');
+    await page.keyboard.press("4");
+    await invoke(client, "update_styles", {
+      updates: [{ nodeIds: ["ring0"], styles: { opacity: 0.25 } }],
+    });
+    await page.keyboard.press("7");
+    await expect(title).toHaveCSS("opacity", "0.7");
+    await expect(circle).toHaveCSS("opacity", "0.25");
+    await button(page, "Undo").click();
+    await expect(title).toHaveCSS("opacity", "0.4");
+    await expect(circle).toHaveCSS("opacity", "0.25");
+    await button(page, "Undo").click();
+    await expect(circle).toHaveCSS("opacity", "1");
+    await expect(title).toHaveCSS("opacity", "0.4");
+    await button(page, "Undo").click();
+    await expect(title).toHaveCSS("opacity", "1");
+    await expect(button(page, "Undo")).toBeDisabled();
+  } finally {
+    await client.close();
+  }
+});

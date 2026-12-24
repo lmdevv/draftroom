@@ -1,7 +1,7 @@
 import type { Layer, LayerId, Patch } from "@draftroom/core";
 import { session } from "./session.ts";
 
-type Metric = "x" | "y" | "width" | "height" | "rotation" | "radius" | "fontSize" | "opacity";
+type Metric = "x" | "y" | "width" | "height" | "rotation" | "radius" | "fontSize";
 
 export type Choice<T extends string> = { readonly value: T; readonly label: string };
 
@@ -54,8 +54,7 @@ export function MetricInput({
   field: Metric;
   layer: Layer;
 }) {
-  const percent = field === "opacity";
-  const value = layer[field] * (percent ? 100 : 1);
+  const value = layer[field];
   const geometry = field === "x" || field === "y" || field === "width" || field === "height";
   const displayed = Number(value.toFixed(geometry ? 6 : 2));
 
@@ -80,20 +79,65 @@ export function MetricInput({
             return;
           }
 
-          const result = percent
-            ? Math.max(0, Math.min(100, next)) / 100
-            : field === "width" || field === "height" || field === "fontSize"
+          const result =
+            field === "width" || field === "height" || field === "fontSize"
               ? Math.max(1, next)
               : field === "radius"
                 ? Math.max(0, next)
                 : next;
 
-          e.currentTarget.value = String(percent ? result * 100 : result);
+          e.currentTarget.value = String(result);
 
           if (result !== layer[field]) update(layer.id, { [field]: result });
         }}
       />
-      {percent ? "%" : null}
+    </label>
+  );
+}
+
+/** Display a shared percentage only when all selected roots agree. */
+export function OpacityInput({
+  layers,
+  selection,
+}: {
+  layers: readonly Layer[];
+  selection: ReadonlySet<LayerId>;
+}) {
+  const opacity = layers[0]?.opacity;
+  const shared = opacity !== undefined && layers.every((layer) => layer.opacity === opacity);
+  const displayed = shared ? Number((opacity * 100).toFixed(2)) : "";
+
+  return (
+    <label className="field" title="Layer opacity (0–9)">
+      <span>α</span>
+      <input
+        type="number"
+        aria-label="opacity"
+        placeholder="Mixed"
+        key={displayed}
+        defaultValue={displayed}
+        min={0}
+        max={100}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") e.currentTarget.value = String(displayed);
+
+          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
+        }}
+        onBlur={(e) => {
+          const next = e.currentTarget.valueAsNumber;
+
+          if (!Number.isFinite(next) || next === displayed) {
+            e.currentTarget.value = String(displayed);
+
+            return;
+          }
+
+          const percent = Math.max(0, Math.min(100, next));
+          e.currentTarget.value = String(percent);
+          session.setOpacity(selection, { kind: "value", opacity: percent / 100 });
+        }}
+      />
+      %
     </label>
   );
 }

@@ -28,7 +28,13 @@ import { StackControls } from "./stack-controls.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
-import { MetricInput, SelectField, update, type Choice } from "./inspector-fields.tsx";
+import {
+  MetricInput,
+  OpacityInput,
+  SelectField,
+  update,
+  type Choice,
+} from "./inspector-fields.tsx";
 import { session } from "./session.ts";
 import { isNudgeDistance, type NudgeSettings } from "./nudge.ts";
 
@@ -742,6 +748,7 @@ export function Inspector({
             ["Collapse layers", "Alt / Option L"],
             ["Minimize interface", "Shift ."],
             ["Hide interface", "⌘ / Ctrl ."],
+            ["Layer opacity", "0–9"],
           ].map(([label, key]) => (
             <div className="shortcut" key={label}>
               {label}
@@ -969,7 +976,7 @@ export function Inspector({
                   {first.fill.slice(1).toUpperCase()}
                 </label>
               )}
-              <MetricInput label="α" field="opacity" layer={first} />
+              <OpacityInput layers={layers} selection={selection} />
             </div>
           </section>
           {kind !== "Text" && first.group !== true ? (
@@ -1000,7 +1007,12 @@ export function Inspector({
           {kind === "Text" ? <TypographyControls layer={first} /> : null}
           {selection.size === 1 ? <ExportControls {...exportControls} /> : null}
         </>
-      ) : null}
+      ) : (
+        <section>
+          <h2>Opacity</h2>
+          <OpacityInput layers={layers} selection={selection} />
+        </section>
+      )}
     </aside>
   );
 }

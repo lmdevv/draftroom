@@ -1,6 +1,7 @@
 import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
   commit,
+  editableRoots,
   activePage,
   changePage,
   fromSheet,
@@ -20,6 +21,7 @@ import { importHtml } from "./import-html.ts";
 import { copyLayer } from "./copy-layer.ts";
 import { exportLayer, type ExportRequest } from "./export-layer.ts";
 import type { Scene } from "./geometry.ts";
+import { opacityValue } from "./numeric-shortcuts.ts";
 import { sample } from "./sample.ts";
 
 const key = "draftroom.document.v1";
@@ -157,6 +159,75 @@ function replace(current: State, sheet: Sheet) {
   return record(current, withSheet(current.design, sheet), false, sheet);
 }
 
+/** A second digit can replace the first only while its exact revision is current. */
+export type OpacityEntry = {
+  readonly before: State;
+  readonly after: State;
+  readonly selection: ReadonlySet<LayerId>;
+  readonly digit: number;
+  readonly at: number;
+};
+
+type OpacityInput =
+  | { readonly kind: "value"; readonly opacity: number }
+  | {
+      readonly kind: "digit";
+      readonly digit: number;
+      readonly at: number;
+      readonly previous: OpacityEntry | undefined;
+    };
+
+const digitWindowMs = 750;
+
+const setOpacity = Effect.fn("document.setOpacity")(function* (
+  selection: ReadonlySet<LayerId>,
+  input: OpacityInput,
+) {
+  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+    Effect.gen(function* () {
+      const pair =
+        input.kind === "digit" &&
+        input.previous?.after === current &&
+        input.previous.selection === selection &&
+        input.at >= input.previous.at &&
+        input.at - input.previous.at <= digitWindowMs
+          ? input.previous
+          : undefined;
+
+      const before = pair?.before ?? current;
+
+      const opacity =
+        input.kind === "value" ? input.opacity : opacityValue(input.digit, pair?.digit);
+
+      const edits = new Map<LayerId, { opacity: number }>();
+
+      for (const layer of editableRoots(before.sheet.layers, selection)) {
+        if (layer.opacity !== opacity) edits.set(layer.id, { opacity });
+      }
+
+      let after = current;
+
+      if (edits.size > 0) {
+        const sheet = yield* commit(before.sheet, { kind: "change", edits });
+        after = yield* replace(before, sheet);
+      } else if (before !== current) {
+        after = yield* persist(before);
+      }
+
+      const pending =
+        input.kind === "digit" && pair === undefined
+          ? { before, after, selection, digit: input.digit, at: input.at }
+          : undefined;
+
+      return [pending, after] as const;
+    }).pipe(
+      Effect.catchTag("SchemaError", () =>
+        Effect.succeed([undefined, { ...current, message: "Invalid opacity" }] as const),
+      ),
+    ),
+  );
+});
+
 function pageCommand(command: PageCommand) {
   Effect.runSync(
     SubscriptionRef.updateEffect(state, (current) => {
@@ -256,6 +327,8 @@ const edit = Effect.fn("document.edit")(function* (
 
 export const session = {
   edit,
+  setOpacity: (selection: ReadonlySet<LayerId>, input: OpacityInput) =>
+    Effect.runSync(setOpacity(selection, input)),
   pageCommand,
   get: () => Effect.runSync(SubscriptionRef.get(state)),
   subscribe: (listener: () => void) => {

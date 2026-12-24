@@ -37,6 +37,8 @@ Select one or more layers and hold Alt or Option while hovering over another lay
 
 With nothing selected, arrows pan the canvas. With a selection, they move layers by one pixel, or eight with Shift. Hold Ctrl or Command to resize instead. Clear the selection to change either distance in Nudge settings. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes.
 
+Select layers and type a digit for opacity. Press `5` for 50%, `0` for 100%, or type two digits within 750 ms for an exact percentage. For example, `05` gives 5% and `00` gives 0%. One undo restores the previous values. The inspector shows **Mixed** when selected layers have different opacities. Enter a percentage there to apply it to all editable selections.
+
 Use the alignment buttons in the inspector or hold Alt or Option and press A, W, D or S for left, top, right or bottom. H and V center the selection horizontally or vertically. One layer aligns to its parent. Multiple layers align to their combined bounds.
 
 Select three or more layers and press Control+Alt+H or Control+Alt+V to make the horizontal or vertical gaps equal. On Mac use Control+Option. The two outside layers stay put. For heavy overlap, the editor spaces the leading edges evenly to preserve layer order. It skips locked layers, hidden layers and children positioned by flex layout.

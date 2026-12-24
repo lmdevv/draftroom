@@ -62,7 +62,8 @@ import type { ExportRequest } from "./export-layer.ts";
 import { copyShortcut, exportFactors } from "./export-controls.tsx";
 import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
 import { changeInterface, interfaceShortcut, type InterfaceMode } from "./interface-mode.ts";
-import { session } from "./session.ts";
+import { numericShortcut } from "./numeric-shortcuts.ts";
+import { session, type OpacityEntry } from "./session.ts";
 
 const initialFolds: FoldState = new Map();
 
@@ -107,6 +108,7 @@ function Editor() {
   const main = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const layerName = useRef<HTMLInputElement>(null);
+  const opacityEntry = useRef<OpacityEntry | undefined>(undefined);
   const temporaryNavigation = navigation?.mode ?? null;
 
   function hasActiveGesture() {
@@ -368,6 +370,10 @@ function Editor() {
   });
 
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
+    const previous = opacityEntry.current;
+
+    if (!e.repeat) opacityEntry.current = undefined;
+
     if (e.defaultPrevented || isEditing(e.target) || e.isComposing || e.key === "Process") return;
 
     const key = e.key.toLowerCase();
@@ -395,6 +401,27 @@ function Editor() {
 
       if (e.shiftKey) setSnapPixels((enabled) => !enabled);
       else setShowGrid((enabled) => !enabled);
+
+      return;
+    }
+
+    const numeric = numericShortcut(e);
+
+    if (numeric !== undefined) {
+      if (numeric.kind === "opacity" && members.length === 0) return;
+      e.preventDefault();
+
+      if (e.repeat || hasActiveGesture()) return;
+
+      if (numeric.kind === "opacity") {
+        opacityEntry.current = session.setOpacity(selection, {
+          kind: "digit",
+          digit: numeric.digit,
+          at: e.timeStamp,
+          previous,
+        });
+      } else if (numeric.target === "actual") zoom(1 / camera.zoom);
+      else center(numeric.target);
 
       return;
     }
@@ -523,8 +550,7 @@ function Editor() {
       if (key === "g") {
         if (e.shiftKey) ungroup();
         else wrap("group");
-      } else if (key === "0") zoom(1 / camera.zoom);
-      else if (key === "d") duplicate();
+      } else if (key === "d") duplicate();
       else if (key === "z" || key === "y") step(key === "y" || e.shiftKey);
       else if (key === "a") setSelection(navigate(tree, selection, e.shiftKey ? "others" : "all"));
       else if (key === "s") session.download();
@@ -545,8 +571,6 @@ function Editor() {
         if (nextSelection.size === 0) return;
         setSelection(nextSelection);
       } else if (key === "backspace" || key === "delete") remove();
-      else if (e.shiftKey && e.code === "Digit1") center("page");
-      else if (e.shiftKey && e.code === "Digit2") center("selection");
       else if (next !== undefined) choose(next);
       else return;
     }
@@ -564,7 +588,12 @@ function Editor() {
       navigateWithKey(e);
     }
 
+    function endOpacityEntry() {
+      opacityEntry.current = undefined;
+    }
+
     function resetNavigation() {
+      endOpacityEntry();
       setMeasuring(false);
       navigateWithKey(null);
     }
@@ -582,6 +611,7 @@ function Editor() {
     }
 
     window.addEventListener("paste", pasteLayers);
+    window.addEventListener("pointerdown", endOpacityEntry, true);
     window.addEventListener("keydown", press);
     window.addEventListener("keyup", release);
     window.addEventListener("blur", resetNavigation);
@@ -590,6 +620,7 @@ function Editor() {
 
     return () => {
       window.removeEventListener("paste", pasteLayers);
+      window.removeEventListener("pointerdown", endOpacityEntry, true);
       window.removeEventListener("keydown", press);
       window.removeEventListener("keyup", release);
       window.removeEventListener("blur", resetNavigation);

@@ -216,6 +216,12 @@ Ctrl or Command with period hides the controls and restores the previous view. S
 
 The [interface tests](../apps/editor/e2e/interface.spec.ts) exercise the poster at 125% zoom, drawing, Tab navigation, typography shortcuts, inline text, page changes and undo. At a 491-pixel viewport, selecting text at 800% zoom shows the grid and selection commands together. Compact spacing keeps the Zoom out button visible. [Paper’s guide](https://paper.design/docs/support) confirms the keys. Compare retained controls, camera placement and the return path from a hidden interface in a live editor.
 
+## Keyboard opacity
+
+The first digit updates the canvas and autosave immediately. A second digit within 750 ms replaces that edit in history when the selection and document revision still match. A single zero restores full opacity. Two zeros make the selection transparent. Numpad digits and physical number keys work alongside zoom shortcuts. The inspector can apply one percentage to mixed selections, skipping protected children and avoiding cumulative opacity on selected descendants.
+
+[Browser tests](../apps/editor/e2e/opacity.spec.ts) cover text and shape opacity, a frame with selected children, mixed values, repeat and delay, undo, reload and keyboard layouts. An [MCP test](../apps/editor/e2e/mcp.spec.ts) inserts a separate client edit between two digits and undoes each change independently. [Paper’s guide](https://paper.design/docs/support) and [build log](https://paper.design/build-log) describe digit entry, zero and keyboard layouts. The pairing interval, double zero and history behavior still need comparison.
+
 ## Next
 
-Implement digit shortcuts for layer opacity. Check single and paired digits, delayed keys, selection changes, text editing, protected layers, undo and reload. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.
+Keep selection outlines and resize grips visible when the selected layer or an ancestor has low or zero opacity. Check rotated and scrolled layers, zoom and exports. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.
