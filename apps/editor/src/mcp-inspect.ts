@@ -4,19 +4,17 @@ import {
   toWorld,
   typographyOf,
   type LayerId,
-  type Layer,
   type Sheet,
   type PageId,
   type Camera,
 } from "@draftroom/core";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
-import type { MeasuredSheet } from "./measure-sheet.tsx";
-import { relativePose } from "./hierarchy.ts";
 import { renderBranch } from "./export-html.ts";
 import { exportJsx } from "./export-jsx.ts";
 import { screenshot } from "./raster.ts";
 import { findNodes, SearchScopeNotFound } from "./mcp-search.ts";
 import type { ReadCall } from "./mcp-protocol.ts";
+import { inspectPage, treeReader } from "./mcp-tree.ts";
 
 export type Inspection = {
   design: DesignFile;
@@ -68,53 +66,6 @@ function renderedStyles(element: HTMLElement | undefined) {
     textAlign: inner.textAlign,
     textTransform: inner.textTransform,
   };
-}
-
-function inspectPage({ scene, elements }: MeasuredSheet, pageId: PageId, active: boolean) {
-  function summary(node: Layer) {
-    const layer = scene.byId.get(node.id) ?? node;
-    const { id, name, parent, kind, width, height, x, y, rotation } = layer;
-    const pose = relativePose(scene, layer, null, { x: 0, y: 0 });
-
-    return {
-      id,
-      pageId,
-      worldX: pose.x,
-      worldY: pose.y,
-      width,
-      height,
-      x,
-      y,
-      name,
-      parent,
-      kind,
-      geometry: { x, y, width, height, rotation },
-      world: { ...pose, width, height },
-      rendered: active && elements.has(id),
-      measured: elements.has(id),
-      childCount: scene.children.get(id)?.length ?? 0,
-    };
-  }
-
-  function subtree(node: Layer, depth: number, full: boolean): Schema.JsonObject {
-    const { x, y, width, height, rotation } = node;
-
-    const entry = full
-      ? { ...node, ...summary(node), savedGeometry: { x, y, width, height, rotation } }
-      : summary(node);
-
-    if (depth === 0) return entry;
-
-    const children = (scene.children.get(node.id) ?? []).map((child) =>
-      subtree(child, depth - 1, full),
-    );
-
-    return { ...entry, children };
-  }
-
-  const roots = scene.children.get(null) ?? [];
-
-  return { summary, subtree, roots, scene, elements, pageId };
 }
 
 /** Resolve all IDs against a single file revision and retain the caller's order. */
@@ -201,12 +152,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
   const nodes: Schema.JsonObject[] = [];
   const notFound: LayerId[] = [];
   const used = new Set<PageId>();
-
-  let depth = Infinity;
-
-  if (call.name === "get_children") depth = 1;
-
-  if (call.name === "get_tree_summary") depth = call.arguments.depth ?? Infinity;
+  const reader = call.name === "get_computed_styles" ? undefined : treeReader(call);
 
   for (const id of call.arguments.nodeIds) {
     const source = owners.get(id) ?? roots.get(id);
@@ -216,33 +162,23 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       continue;
     }
 
+    if (reader !== undefined && !reader.includeRoot()) continue;
     used.add(source.id);
     const tree = yield* inspectSource(source.id);
-    const pageId = source.id;
-    const node = layers.get(id);
 
-    if (call.name === "get_computed_styles") {
-      nodes.push({ id, pageId, styles: renderedStyles(tree.elements.get(id)) });
-    } else if (node !== undefined) {
-      nodes.push(tree.subtree(node, depth, call.name === "get_node_info"));
+    if (reader === undefined) {
+      nodes.push({ id, pageId: source.id, styles: renderedStyles(tree.elements.get(id)) });
     } else {
-      const root = { id, pageId, name: source.name, kind: "Page", childCount: tree.roots.length };
-      nodes.push(
-        depth === 0
-          ? root
-          : {
-              ...root,
-              children: tree.roots.map((child) =>
-                tree.subtree(child, depth - 1, call.name === "get_node_info"),
-              ),
-            },
-      );
+      nodes.push(reader.read(tree, layers.get(id) ?? { kind: "Page", id, name: source.name }));
     }
   }
 
   if (nodes.length === 0) return yield* new NodeNotFound({ nodeId: call.arguments.nodeIds[0] });
   const [only] = used;
   const page = used.size === 1 && only !== undefined ? (summaries.get(only) ?? null) : null;
+  const data = { document, page, nodes, notFound };
 
-  return { data: { document, page, nodes, notFound } };
+  if (reader === undefined) return { data };
+
+  return { data: { ...data, ...reader.result(nodes) } };
 });

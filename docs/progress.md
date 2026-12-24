@@ -142,6 +142,12 @@ Draftroom uses the canvas renderer for inactive pages and releases its temporary
 
 Mixed-page edits share one history step. Tests move Pass to the poster, take Stop out of its flex row and check its world position and width. Moving FORMA to the other page clears its selection. An invalid second move leaves both pages unchanged. These checks cover Draftroom. Live comparison with Paper still needs an isolated workspace for original fixtures.
 
+## Large MCP tree reads
+
+The [SDK tests](../apps/editor/e2e/mcp.spec.ts) load two seating charts in Chromium. Each chart has one frame and 499 seats. Both fit a 1,000-node summary exactly. Requesting the legend too reports truncation. Starting at the East page root returns 503 entries from East and 497 from West. I inspected the seating chart and legend in the browser.
+
+The tests check the advertised request limits, partial misses, missing-only errors and the shared limit of 500 child entries. The legend includes a line break and a Unicode symbol at character 60. The summary keeps the symbol and marks the cut. The full text remains available through node information. Direct comparison with Paper still needs an isolated workspace for original fixtures.
+
 ## Next
 
-Bound MCP tree reads and check truncation across several roots, including partial misses and long text. Compare how Paper reports inactive dimensions when a layer has no measurement.
+Fit the camera to selected layers and measure how rotated layers and scrolled containers affect the bounds.

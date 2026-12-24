@@ -3,9 +3,17 @@ import { DividerId, LayerId, PageId, PageIcon, PageName, PageUpdate } from "@dra
 
 const empty = Schema.Record(Schema.String, Schema.Never);
 
-const nodes = { nodeIds: Schema.NonEmptyArray(LayerId) };
+const nodeIds = Schema.NonEmptyArray(LayerId);
+
+const boundedNodeIds = (max: number) => nodeIds.check(Schema.isMaxLength(max));
+
+const nodes = { nodeIds };
 
 const batch = Schema.Struct(nodes);
+
+const infoBatch = Schema.Struct({ nodeIds: boundedNodeIds(100) });
+
+const childrenBatch = Schema.Struct({ nodeIds: boundedNodeIds(50) });
 
 const positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
@@ -40,7 +48,7 @@ const search = Schema.Struct({
 );
 
 const tree = Schema.Struct({
-  ...nodes,
+  nodeIds: boundedNodeIds(20),
   depth: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
 });
 
@@ -72,13 +80,17 @@ export const tools = [
   tool("get_selection", "Read selected layers and the viewport in canvas coordinates.", empty),
   tool(
     "get_node_info",
-    "Inspect saved properties and measured layout across pages. Missing IDs are listed in notFound when other IDs resolve.",
-    batch,
+    "Inspect up to 100 nodes across pages and 500 descendants. Check truncated and notFound for omissions.",
+    infoBatch,
   ),
-  tool("get_children", "List direct children in painting order for each given node.", batch),
+  tool(
+    "get_children",
+    "List up to 500 direct children across 50 parents in painting order. Check truncated and notFound for omissions.",
+    childrenBatch,
+  ),
   tool(
     "get_tree_summary",
-    "Summarize layer names, types and sizes. Depth zero returns just the requested roots.",
+    "Summarize up to 1000 nodes across 20 roots. Depth zero returns only roots. Check truncated and notFound for omissions.",
     tree,
   ),
   tool(

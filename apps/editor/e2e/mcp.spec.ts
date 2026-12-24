@@ -1595,3 +1595,211 @@ test("inactive measurement failure releases the render and reports committed edi
     await client.close();
   }
 });
+
+test("MCP advertises tree request limits and rejects the first excess ID", async ({ page }) => {
+  await page.goto("/");
+  const { client } = await enable(page);
+
+  try {
+    await page.keyboard.press("Escape");
+    const { tools } = await client.listTools();
+
+    const limits = [
+      ["get_node_info", 100],
+      ["get_children", 50],
+      ["get_tree_summary", 20],
+    ] as const;
+
+    await Promise.all(
+      limits.map(async ([name, limit]) => {
+        expect(tools.find((tool) => tool.name === name)?.inputSchema).toMatchObject({
+          properties: { nodeIds: { maxItems: limit } },
+        });
+        const missing = Array.from({ length: limit - 1 }, (_, i) => "gone-" + String(i));
+        const nodeIds = ["FORMA", ...missing];
+        expect(await invoke(client, name, { nodeIds })).toMatchObject({
+          notFound: missing,
+          truncated: false,
+        });
+
+        const over = await client.callTool({
+          name,
+          arguments: { nodeIds: [...nodeIds, "poster"] },
+        });
+
+        expect(over.isError).toBe(true);
+        expect(over.structuredContent).toMatchObject({ code: "InvalidArguments" });
+        const none = await client.callTool({ name, arguments: { nodeIds: missing } });
+        expect(none.isError).toBe(true);
+        expect(none.structuredContent).toMatchObject({ code: "NodeNotFound" });
+      }),
+    );
+  } finally {
+    await client.close();
+  }
+});
+
+function seatingChart(section: string) {
+  const board = {
+    ...newLayer(LayerId.make(section), "Frame", { x: 0, y: 0, width: 544, height: 440 }),
+    name: section + " gallery",
+    fill: "#132335",
+  };
+
+  // One frame and 499 seats make exactly half a tree summary.
+  const seats = Array.from({ length: 499 }, (_, index) => {
+    const column = index % 25;
+    const row = Math.floor(index / 25);
+
+    const box = {
+      x: 20 + column * 20 + (column >= 12 ? 8 : 0),
+      y: 20 + row * 20,
+      width: 16,
+      height: 16,
+    };
+
+    const seat = section + "-" + String(index + 1);
+
+    return {
+      ...newLayer(LayerId.make(seat), "Ellipse", box, board.id),
+      name: seat,
+      fill: row < 4 ? "#ffac69" : "#78d4b3",
+    };
+  });
+
+  return [board, ...seats];
+}
+
+test("MCP shares tree budgets across pages and distinguishes depth from truncated output", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+
+  const caption = {
+    ...newLayer(LayerId.make("key"), "Frame", { x: 0, y: 480, width: 544, height: 76 }),
+    name: "Seating key",
+  };
+
+  const preview = "Gallery A\nRows 1–4 • Reserved    Rows 5–20 • General seats 🟢";
+  const text = preview + " available";
+
+  const label = {
+    ...newLayer(
+      LayerId.make("label"),
+      "Text",
+      { x: 12, y: 10, width: 520, height: 58 },
+      caption.id,
+    ),
+    name: "Legend",
+    text,
+    fontSize: 14,
+  };
+
+  const file = {
+    version: 2,
+    name: "Auditorium",
+    activePageId: "east",
+    pages: [
+      { id: "east", name: "East", layers: [...seatingChart("East"), caption, label] },
+      { id: "west", name: "West", layers: seatingChart("West") },
+    ],
+  };
+
+  await page.getByLabel("Open file").setInputFiles({
+    name: "auditorium.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect(page.locator('[data-id="East-499"]')).toBeVisible();
+  const { client } = await enable(page);
+
+  try {
+    await page.keyboard.press("Escape");
+    await page.screenshot({ path: info.outputPath("auditorium.png") });
+    const args = { nodeIds: ["West", "missing", "East", "key"] };
+    const full = await invoke(client, "get_node_info", args);
+    const direct = await invoke(client, "get_children", args);
+
+    const parents = [
+      {
+        id: "West",
+        childCount: 499,
+        children: expect.arrayContaining([expect.objectContaining({ id: "West-499" })]),
+      },
+      { id: "East", childCount: 499, children: [{ id: "East-1" }] },
+      { id: "key", childCount: 1, children: [] },
+    ];
+
+    expect(direct).toMatchObject({ parents, truncated: true, notFound: ["missing"] });
+    expect(full).toMatchObject({ nodes: parents, truncated: true, notFound: ["missing"] });
+
+    const ids = Schema.decodeUnknownSync(
+      Schema.Struct({
+        nodes: Schema.Array(Schema.Struct({ childIds: Schema.Array(Schema.String) })),
+      }),
+    )(full).nodes;
+
+    expect(ids.map((node) => node.childIds.length)).toEqual([499, 1, 0]);
+    expect(ids[1]?.childIds).toEqual(["East-1"]);
+
+    await Promise.all(
+      ["get_node_info", "get_children"].map(async (name) => {
+        expect(await invoke(client, name, { nodeIds: ["East", "key"] })).toMatchObject({
+          truncated: false,
+        });
+      }),
+    );
+
+    const root = await invoke(client, "get_node_info", { nodeIds: ["page:east"] });
+    expect(root).toMatchObject({
+      truncated: true,
+      nodes: [{ childCount: 2, childIds: ["East"], children: [{ id: "East", childCount: 499 }] }],
+    });
+
+    const summaries = Schema.decodeUnknownSync(
+      Schema.Struct({
+        summaries: Schema.Array(Schema.Struct({ nodeId: Schema.String, summary: Schema.String })),
+        truncated: Schema.Boolean,
+        notFound: Schema.Array(Schema.String),
+      }),
+    );
+
+    const pair = ["West", "East"];
+    const exact = summaries(await invoke(client, "get_tree_summary", { nodeIds: pair }));
+    expect(exact.truncated).toBe(false);
+    expect(exact.summaries.map((entry) => entry.nodeId)).toEqual(pair);
+    expect(exact.summaries.map((entry) => entry.summary.split("\n").length)).toEqual([500, 500]);
+
+    const over = summaries(
+      await invoke(client, "get_tree_summary", {
+        nodeIds: [...pair, "key", "gone"],
+      }),
+    );
+
+    expect(over).toEqual({ ...exact, truncated: true, notFound: ["gone"] });
+
+    const shallow = await invoke(client, "get_tree_summary", { nodeIds: ["page:east"], depth: 1 });
+    expect(shallow).toMatchObject({
+      truncated: false,
+      nodes: [{ children: [{ id: "East" }, { id: "key" }] }],
+    });
+
+    const nested = summaries(
+      await invoke(client, "get_tree_summary", { nodeIds: ["page:east", "West"] }),
+    );
+
+    expect(nested.truncated).toBe(true);
+    expect(nested.summaries.map((entry) => entry.summary.split("\n").length)).toEqual([503, 497]);
+    const last = nested.summaries[0]?.summary.split("\n").at(-1);
+    expect(last).toContain("    Text");
+    expect(last).toContain(JSON.stringify(preview) + "...");
+    expect(last).not.toContain("available");
+    expect(await invoke(client, "get_node_info", { nodeIds: ["label"] })).toMatchObject({
+      nodes: [{ textContent: text }],
+    });
+    await expect(page.locator("[data-sheet-measure]")).toHaveCount(0);
+    await expect(button(page, "Switch to East")).toHaveAttribute("aria-current", "page");
+  } finally {
+    await client.close();
+  }
+});
