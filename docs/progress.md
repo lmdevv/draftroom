@@ -168,6 +168,12 @@ The [navigation tests](../apps/editor/e2e/navigation.spec.ts) start with FORMA s
 
 Chromium on Linux also exercises Ctrl+Space, double clicks, lost focus, inspector typing and modifier release order. Synthetic keyboard events check a logical Z on the physical Y key and Option+Z producing Ω. Native Windows and macOS layouts, including Option combinations on other layouts, need direct comparison. The zoom factors match Draftroom’s existing controls. Compare them against Paper’s [documented temporary zoom](https://paper.design/docs/support).
 
+## Pixel snapping
+
+Use the magnet button or Ctrl or Command with Shift and apostrophe. Snapping starts enabled on reload and works independently of the grid. A drag keeps its initial setting. On a single layer, only the moving axes snap. When you drag a selection, the grabbed layer determines the displacement for every member. Layers in different frames share canvas axes. A drop into another frame uses its local coordinates. The inspector shows up to six decimal places for position and size.
+
+The [snapping tests](../apps/editor/e2e/snapping.spec.ts) use a small frame with two fractional rectangles. At 800% a three-screen-pixel move changes X from 10.25 to 10.625 with snapping off. At 125% a vertical drag changes local X inside a 90° frame. Tests also cover resizing, negative coordinates, a selection spanning two frames, undo, redo and reload. The [geometry tests](../apps/editor/src/pixel-snapping.test.ts) cover minimum dimensions, aspect ratio, limits and rotation. [Paper’s shortcut list](https://paper.design/docs/support) confirms the command. Compare rounding, default state and preference lifetime in a live workspace.
+
 ## Next
 
-Separate pixel snapping from grid visibility. Test drawing, dragging and resizing with fractional coordinates at high zoom and inside a transformed frame. Direct Paper comparison still needs an isolated workspace for original fixtures.
+Measure distances from the selected layer to a hovered layer or parent with Alt or Option. Check nested transforms, zoom, changing targets and clearing on blur. Direct Paper comparison still needs an isolated workspace for original fixtures.

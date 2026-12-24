@@ -56,6 +56,8 @@ export function MetricInput({
 }) {
   const percent = field === "opacity";
   const value = layer[field] * (percent ? 100 : 1);
+  const geometry = field === "x" || field === "y" || field === "width" || field === "height";
+  const displayed = Number(value.toFixed(geometry ? 6 : 2));
 
   return (
     <label className="field">
@@ -64,15 +66,16 @@ export function MetricInput({
         type="number"
         aria-label={field}
         key={value}
-        defaultValue={Number(value.toFixed(2))}
+        step={geometry ? "any" : 1}
+        defaultValue={displayed}
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
         }}
         onBlur={(e) => {
           const next = e.currentTarget.valueAsNumber;
 
-          if (!Number.isFinite(next) || next === Number(value.toFixed(2))) {
-            e.currentTarget.value = String(value);
+          if (!Number.isFinite(next) || next === displayed) {
+            e.currentTarget.value = String(displayed);
 
             return;
           }

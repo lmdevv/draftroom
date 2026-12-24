@@ -171,17 +171,17 @@
       "id": "canvas.pixel-snapping",
       "area": "canvas",
       "title": "Snap to document pixels",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Move or resize a layer at fractional zoom with pixel snapping on and off.",
       "acceptanceCriteria": [
         "Toggle snapping with Shift + Command + apostrophe independently of grid visibility.",
         "Compare fractional positions and dimensions on a freeform canvas and inside a transformed parent. Verify undo and redo."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/snapping.spec.ts",
         "parityComparison": null
       },
-      "notes": "Shortcuts documented at https://paper.design/docs/support. Confirm the details in the editor."
+      "notes": "Chromium covers drawing at 800%, independent toggles, negative positions, dragging and resizing at 125% inside a rotated frame, cross-frame moves, history and reload. https://paper.design/docs/support documents the shortcut. Compare defaults, rounding and persistence in a live editor."
     },
     {
       "id": "canvas.inspect-distances",

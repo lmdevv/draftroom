@@ -8,7 +8,6 @@ import {
 } from "react";
 import {
   apply,
-  constrained,
   LayerId,
   typographyOf,
   newLayer,
@@ -22,8 +21,8 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import { ancestry, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
-import { resizeFromCorner } from "./sizing.ts";
-import { relocate } from "./hierarchy.ts";
+import { pixelSnapping } from "./pixel-snapping.ts";
+import { relativePose, relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
 import { editable, pointerTarget, marqueeSelection } from "./selection.ts";
 import { typeStyle } from "./typography.ts";
@@ -48,10 +47,16 @@ type Gesture =
       scene: Scene;
       click: LayerId | undefined;
     }
-  | ({ scene: Scene } & (
+  | ({ scene: Scene; pixels: ReturnType<typeof pixelSnapping> } & (
       | { kind: "reorder"; start: Point; id: LayerId; parent: LayerId; direction: "row" | "column" }
-      | { kind: "draw"; start: Point; draft: Layer }
-      | { kind: "move"; start: Point; layers: readonly Layer[] }
+      | { kind: "draw"; start: Point; draft: Layer; zoom: number }
+      | {
+          kind: "move";
+          start: Point;
+          layers: readonly Layer[];
+          anchor: Point;
+          parent: LayerId | null;
+        }
       | { kind: "resize"; start: Point; layer: Layer }
     ));
 
@@ -60,6 +65,7 @@ type View = {
   tool: Tool;
   camera: Camera;
   temporaryNavigation: TemporaryNavigationMode;
+  snapPixels: boolean;
   selection: ReadonlySet<LayerId>;
   exportScale: 1 | 2 | 3;
   choose: (tool: Tool) => void;
@@ -118,7 +124,7 @@ function movement(
   end: Point,
   square: boolean,
 ): Command | null {
-  const { scene } = gesture;
+  const { scene, pixels } = gesture;
 
   if (gesture.kind === "reorder") {
     const { parent, id, direction } = gesture;
@@ -157,60 +163,39 @@ function movement(
   if (gesture.kind === "draw") {
     const { draft, start } = gesture;
     const at = insideParent(scene, draft.parent, end);
-    const dx = at.x - start.x;
-    const dy = at.y - start.y;
-    const clicked = Math.abs(dx) < 3 && Math.abs(dy) < 3;
+    // Keep the click tolerance in screen pixels so small shapes can be drawn at high zoom.
+    const travel = Math.max(Math.abs(at.x - start.x), Math.abs(at.y - start.y)) * gesture.zoom;
 
-    if (clicked) return { kind: "add", layers: [draft] };
-    const size = Math.max(Math.abs(dx), Math.abs(dy));
-    const width = Math.max(1, Math.round(square ? size : Math.abs(dx)));
-    const height = Math.max(1, Math.round(square ? size : Math.abs(dy)));
+    if (travel < 3) return { kind: "add", layers: [draft] };
 
-    return {
-      kind: "add",
-      layers: [
-        {
-          ...draft,
-          width,
-          height,
-          x: Math.round(start.x - (dx < 0 ? width : 0)),
-          y: Math.round(start.y - (dy < 0 ? height : 0)),
-        },
-      ],
-    };
+    return { kind: "add", layers: [{ ...draft, ...pixels.draw(start, at, square) }] };
   }
 
   if (gesture.kind === "resize") {
     const { layer } = gesture;
     const from = insideParent(scene, layer.id, gesture.start);
     const to = insideParent(scene, layer.id, end);
-    const width = constrained(Math.round(layer.width + to.x - from.x), layer.widthSizing);
-
-    const height = constrained(
-      Math.round(square ? (width * layer.height) / layer.width : layer.height + to.y - from.y),
-      layer.heightSizing,
-    );
-
-    const patch = resizeFromCorner(
-      layer,
-      layer.parent === null ? undefined : scene.byId.get(layer.parent),
-      width === Math.round(layer.width) ? layer.width : width,
-      height === Math.round(layer.height) ? layer.height : height,
-    );
+    const parent = layer.parent === null ? undefined : scene.byId.get(layer.parent);
+    const patch = pixels.resize(layer, parent, { x: to.x - from.x, y: to.y - from.y }, square);
 
     if (patch !== undefined) edits.set(layer.id, patch);
   } else {
+    const { parent, anchor } = gesture;
+    const from = insideParent(scene, parent, gesture.start);
+    const to = insideParent(scene, parent, end);
+    const snapped = pixels.move(anchor, { x: to.x - from.x, y: to.y - from.y }, square);
+    const delta = { x: snapped.x - anchor.x, y: snapped.y - anchor.y };
+
+    if (delta.x === 0 && delta.y === 0) return null;
+
+    // A shared displacement preserves the offsets within a multi-selection.
     for (const item of gesture.layers) {
-      const from = insideParent(scene, item.parent, gesture.start);
-      const to = insideParent(scene, item.parent, end);
+      const { x, y } =
+        item.parent === parent
+          ? { x: item.x + delta.x, y: item.y + delta.y }
+          : relativePose(scene, item, item.parent, delta);
 
-      const dx = to.x - from.x,
-        dy = to.y - from.y;
-
-      edits.set(item.id, {
-        x: item.x + (square && Math.abs(dy) > Math.abs(dx) ? 0 : Math.round(dx)),
-        y: item.y + (square && Math.abs(dx) >= Math.abs(dy) ? 0 : Math.round(dy)),
-      });
+      edits.set(item.id, { x, y });
     }
   }
 
@@ -253,6 +238,7 @@ export function Canvas({
   tool,
   camera,
   temporaryNavigation,
+  snapPixels,
   selection,
   exportScale,
   setSelection,
@@ -429,6 +415,7 @@ export function Canvas({
 
     const scene = indexScene(doc, e.currentTarget);
     const at = toWorld(camera, point);
+    const pixels = pixelSnapping(snapPixels);
     const target = e.target;
     const direct = target instanceof Element ? target.closest<HTMLElement>("[data-id]") : null;
     const id = direct?.dataset.id;
@@ -449,15 +436,14 @@ export function Canvas({
         fresh(),
         tool,
         {
-          x: Math.round(origin.x - width / 2),
-          y: Math.round(origin.y - height / 2),
+          ...pixels.point({ x: origin.x - width / 2, y: origin.y - height / 2 }),
           width,
           height,
         },
         parent,
       );
 
-      start({ kind: "draw", draft, start: origin, scene });
+      start({ kind: "draw", draft, start: origin, scene, pixels, zoom: camera.zoom });
 
       return;
     }
@@ -483,7 +469,7 @@ export function Canvas({
     }
 
     if (target instanceof Element && target.hasAttribute("data-resize")) {
-      start({ kind: "resize", layer: hit, start: at, scene });
+      start({ kind: "resize", layer: hit, start: at, scene, pixels });
 
       return;
     }
@@ -504,7 +490,15 @@ export function Canvas({
       const direction = flowAxis(scene.byId.get(hit.parent), hit);
 
       if (direction !== undefined) {
-        start({ kind: "reorder", start: at, scene, id: hit.id, parent: hit.parent, direction });
+        start({
+          kind: "reorder",
+          start: at,
+          scene,
+          pixels,
+          id: hit.id,
+          parent: hit.parent,
+          direction,
+        });
 
         return;
       }
@@ -514,7 +508,19 @@ export function Canvas({
       (item) => item.parent === null || flowAxis(scene.byId.get(item.parent), item) === undefined,
     );
 
-    start({ kind: "move", layers, start: at, scene });
+    const grabbed = layers.find((item) => item.id === hit.id) ?? layers[0];
+
+    if (grabbed === undefined) return;
+
+    // Selections crossing different coordinate systems share the canvas axes.
+    const parent = layers.every((item) => item.parent === grabbed.parent) ? grabbed.parent : null;
+
+    const anchor =
+      parent === grabbed.parent
+        ? { x: grabbed.x, y: grabbed.y }
+        : relativePose(scene, grabbed, null, { x: 0, y: 0 });
+
+    start({ kind: "move", layers, start: at, scene, pixels, parent, anchor });
   }
 
   function drag(
@@ -542,7 +548,11 @@ export function Canvas({
           const delta = { x: end.x - current.start.x, y: end.y - current.start.y };
           const command = relocate(current.scene, id, parent, delta);
 
-          if (command !== null) return command;
+          if (command !== null) {
+            const position = current.pixels.point({ x: command.x, y: command.y });
+
+            return { ...command, ...position };
+          }
         }
       }
     }

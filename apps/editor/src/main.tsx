@@ -23,6 +23,7 @@ import {
   Redo2,
   Undo2,
   Grid2X2,
+  Magnet,
   GalleryVerticalEnd,
 } from "lucide-react";
 import {
@@ -82,6 +83,7 @@ function Editor() {
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [tool, choose] = useState<Tool>("Select");
   const [showGrid, setShowGrid] = useState(true);
+  const [snapPixels, setSnapPixels] = useState(true);
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
   const [navigation, navigateWithKey] = useReducer(navigationKeys, null);
   const [scale, setScale] = useState<keyof typeof exportFactors>("2");
@@ -307,10 +309,13 @@ function Editor() {
       return;
     }
 
-    if (command && !e.shiftKey && !e.altKey && (e.key === "'" || e.code === "Quote")) {
+    if (command && !e.altKey && (e.key === "'" || e.code === "Quote")) {
       e.preventDefault();
 
-      if (!e.repeat) setShowGrid((enabled) => !enabled);
+      if (e.repeat) return;
+
+      if (e.shiftKey) setSnapPixels((enabled) => !enabled);
+      else setShowGrid((enabled) => !enabled);
 
       return;
     }
@@ -604,6 +609,7 @@ function Editor() {
           tool={tool}
           camera={camera}
           temporaryNavigation={temporaryNavigation}
+          snapPixels={snapPixels}
           selection={selection}
           setSelection={setSelection}
           setCamera={setCamera}
@@ -630,6 +636,14 @@ function Editor() {
             onClick={() => center("page")}
           >
             <Maximize />
+          </button>
+          <button
+            title="Snap to pixels (Ctrl or Command + Shift + ')"
+            aria-label="Snap to pixels"
+            aria-pressed={snapPixels}
+            onClick={() => setSnapPixels((enabled) => !enabled)}
+          >
+            <Magnet />
           </button>
           {camera.zoom >= pixelGridThreshold ? (
             <button

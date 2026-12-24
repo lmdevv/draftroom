@@ -23,6 +23,8 @@ Use Ctrl or Command with the wheel to zoom at the pointer. Shift+1 fits the draw
 
 At 600% zoom and above, **Pixel grid** shows individual document pixels. Toggle the grid with Ctrl or Command and the apostrophe key. The setting lasts until you reload the tab. Grid lines stay out of exported images.
 
+**Snap to pixels** works at any zoom. Press Ctrl or Command with Shift and the apostrophe key to toggle it independently of the grid. Turn it off to draw, move and resize in fractions of a pixel. The setting applies to the next gesture and resets to on when you reload. You can always enter fractional values in the inspector.
+
 With nothing selected, arrows pan the canvas. With a selection, they move layers by one pixel, or eight with Shift. Hold Ctrl or Command to resize instead. Clear the selection to change either distance in Nudge settings. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes.
 
 Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. Alt+Shift+A removes flex and keeps the current positions. Use Show fill in the inspector to add a background.
