@@ -1,3 +1,5 @@
+import { createPortal } from "react-dom";
+import { layerCss } from "./layer-css.ts";
 import { Predicate } from "effect";
 import type { ExportSize } from "./export-size.ts";
 import {
@@ -103,6 +105,7 @@ type Gesture =
     ));
 
 type View = {
+  cssHost: HTMLDivElement | null;
   gradientEditing: boolean;
   doc: Sheet;
   tool: Tool;
@@ -300,6 +303,7 @@ function wheelInput(event: WheelEvent, stage: HTMLElement): WheelInput {
 }
 
 export function Canvas({
+  cssHost,
   gradientEditing,
   doc,
   tool,
@@ -997,6 +1001,9 @@ export function Canvas({
           />
         ) : null}
       </div>
+      {cssHost !== null && selection.size === 1 ? (
+        <LiveCss scene={active} host={cssHost} selection={selection} />
+      ) : null}
       {picker === null ? null : (
         <LayerPicker
           picker={picker}
@@ -1013,6 +1020,27 @@ export function Canvas({
         />
       )}
     </>
+  );
+}
+
+/** Project the same transient scene as the artwork without putting drag previews into history. */
+function LiveCss({
+  scene,
+  host,
+  selection,
+}: {
+  scene: Scene;
+  host: HTMLDivElement;
+  selection: ReadonlySet<LayerId>;
+}) {
+  const [id] = selection;
+  const node = id === undefined ? undefined : scene.byId.get(id);
+
+  if (!node) return null;
+
+  return createPortal(
+    <textarea readOnly spellCheck={false} aria-label="Layer CSS" value={layerCss(scene, node)} />,
+    host,
   );
 }
 

@@ -190,6 +190,17 @@ export function LayerPicker({
           ))}
           <button
             type="button"
+            aria-label="Copy CSS"
+            onKeyDown={onKeyDown}
+            onClick={() => {
+              dismiss();
+              copySelection({ format: "css" });
+            }}
+          >
+            <span>CSS</span>
+          </button>
+          <button
+            type="button"
             aria-label="Copy PNG"
             aria-keyshortcuts={pngKeyShortcuts}
             title={pngCopyTitle(exportScale)}

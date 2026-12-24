@@ -558,7 +558,12 @@ export const session = {
       sendLayer(scene, layer, request).pipe(
         Effect.flatMap(report),
         Effect.catchTags({
-          ClipboardFailure: () => report("Clipboard unavailable. Download the layer instead."),
+          ClipboardFailure: () =>
+            report(
+              request.format === "css"
+                ? "Clipboard unavailable. Select the text in Inspect CSS to copy it."
+                : "Clipboard unavailable. Download the layer instead.",
+            ),
           HtmlFailure: (error) => report(error.reason),
           RasterFailure: ({ reason }) =>
             report(

@@ -3,6 +3,7 @@ import { Effect } from "effect";
 import type { Layer } from "@draftroom/core";
 import type { CopyOptions } from "./copy-layer.ts";
 import type { Scene } from "./geometry.ts";
+import { layerCss } from "./layer-css.ts";
 import { exportHtml } from "./export-html.ts";
 import { exportComponent } from "./export-jsx.ts";
 import { encodeImage, type ImageFormat } from "./raster.ts";
@@ -10,7 +11,7 @@ import { encodeImage, type ImageFormat } from "./raster.ts";
 export type ExportOptions =
   | { readonly format: ImageFormat; readonly scale: ExportSize }
   | { readonly format: "tsx" | "tailwind" }
-  | { readonly format: "html" };
+  | { readonly format: "html" | "css" };
 
 export type ExportRequest =
   | ({ readonly destination: "clipboard" } & CopyOptions)
@@ -25,6 +26,12 @@ export const exportLayer = Effect.fn("layer.export")(function* (
   const name = layer.name + ".";
 
   switch (options.format) {
+    case "css": {
+      const css = layerCss(scene, layer);
+
+      return { name: name + "css", blob: new Blob([css], { type: "text/css;charset=utf-8" }) };
+    }
+
     case "html": {
       const html = yield* exportHtml(scene, layer);
 

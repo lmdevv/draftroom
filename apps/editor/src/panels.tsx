@@ -688,6 +688,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  cssHostRef: Ref<HTMLDivElement>;
   gradientMode: GradientMode;
   guides: GuideVisibility;
   styles: (action: StyleAction) => void;
@@ -716,6 +717,7 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
+  cssHostRef,
   gradientMode,
   guides,
   styles,
@@ -742,6 +744,30 @@ export function Inspector({
   removeFlex,
 }: Details) {
   const first = layers[0];
+  const [showCss, setShowCss] = useState(false);
+
+  const css =
+    selection.size === 1 ? (
+      <section className="css-inspector">
+        <div className="css-actions">
+          <button type="button" aria-expanded={showCss} onClick={() => setShowCss(!showCss)}>
+            {showCss ? <ChevronDown /> : <ChevronRight />} Inspect CSS
+          </button>
+          <button
+            type="button"
+            aria-label="Copy CSS"
+            title="Copy CSS"
+            onClick={() =>
+              void exportControls.onExport({ destination: "clipboard", format: "css" })
+            }
+          >
+            <Copy />
+            Copy
+          </button>
+        </div>
+        {showCss ? <div ref={cssHostRef} /> : null}
+      </section>
+    ) : null;
 
   if (first === undefined) {
     const concealed = [...selection].some((id) => scene.byId.get(id)?.hidden === true);
@@ -763,6 +789,7 @@ export function Inspector({
               : "Select a layer to edit its properties."}
           </p>
         </section>
+        {css}
         {selection.size === 0 ? (
           <>
             <section>
@@ -944,6 +971,7 @@ export function Inspector({
           </div>
         ) : null}
       </section>
+      {css}
       {layers.length === 1 ? (
         <>
           <section>

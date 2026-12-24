@@ -55,3 +55,46 @@
 .copy-actions button:hover:not(:disabled) {
   background: var(--line);
 }
+
+.css-inspector {
+  padding-block: 11px;
+}
+.css-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.css-actions button {
+  padding: 6px 8px;
+  font-weight: 550;
+  gap: 5px;
+}
+.css-actions button:first-child {
+  margin-left: -6px;
+  font-weight: 650;
+}
+.css-actions button:last-child {
+  background: var(--soft);
+  font-size: 11px;
+}
+.css-actions button:last-child:hover {
+  background: var(--line);
+}
+.css-actions button svg {
+  width: 14px;
+  height: 14px;
+}
+.css-inspector textarea {
+  display: block;
+  margin: 9px 0 3px;
+  padding: 10px;
+  resize: vertical;
+  min-height: 110px;
+  height: min(36vh, 310px);
+  scrollbar-width: thin;
+  font:
+    11px/1.6 ui-monospace,
+    monospace;
+  color: #393260;
+  overflow-wrap: anywhere;
+}

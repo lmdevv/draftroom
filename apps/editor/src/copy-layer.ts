@@ -2,6 +2,7 @@ import type { ExportSize } from "./export-size.ts";
 import { Effect, Schema } from "effect";
 import { layerClipboardMarker, type Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
+import { layerCss } from "./layer-css.ts";
 import { renderBranch } from "./export-html.ts";
 import { exportJsx } from "./export-jsx.ts";
 import { encodeImage } from "./raster.ts";
@@ -67,7 +68,7 @@ export const readLayerSource = Effect.fn("layer.readClipboard")(function* () {
 
 /** Target format for copying a selected layer branch to the clipboard. */
 export type CopyOptions =
-  | { readonly format: "react" | "tailwind" | "clone" }
+  | { readonly format: "react" | "tailwind" | "clone" | "css" }
   | { readonly format: "png"; readonly scale: ExportSize };
 
 /** Copy one measured branch to the clipboard without modifying editor state or undo history. */
@@ -77,6 +78,12 @@ export const copyLayer = Effect.fn("layer.copy")(function* (
   options: CopyOptions,
 ) {
   switch (options.format) {
+    case "css": {
+      yield* writeClipboardText(layerCss(scene, node));
+
+      return "Copied CSS";
+    }
+
     case "clone": {
       yield* Effect.tryPromise({
         try: () => {

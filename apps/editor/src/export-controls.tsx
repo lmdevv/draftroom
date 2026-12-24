@@ -19,6 +19,7 @@ const formats: readonly Choice<Format>[] = [
   { value: "tsx", label: "React TSX" },
   { value: "tailwind", label: "Tailwind TSX" },
   { value: "html", label: "HTML" },
+  { value: "css", label: "CSS" },
 ];
 
 export const codeChoices = [

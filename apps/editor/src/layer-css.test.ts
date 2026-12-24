@@ -1,0 +1,115 @@
+import { expect, it } from "vitest";
+import { LayerId, newLayer, typographyOf, type Layer } from "@draftroom/core";
+import { indexScene } from "./geometry.ts";
+import { layerCss } from "./layer-css.ts";
+
+const box = { x: -15, y: 18, width: 120, height: 80 };
+
+const frame = newLayer(LayerId.make("card"), "Frame", box);
+
+const label = newLayer(LayerId.make("label"), "Text", box, frame.id);
+
+function css(node: Layer, parent = frame) {
+  const layers = node.parent === null ? [node] : [parent, node];
+
+  return layerCss(indexScene({ version: 1, name: "Folio", layers }), node);
+}
+
+it.each([
+  ["  Hero Card / Primary_02! ", "hero-card-primary-02"],
+  ["Cafe\u0301 見出し 42", "café-見出し-42"],
+  [
+    "card} body { color: red; /*\n<script>alert(1)</script>",
+    "card-body-color-red-script-alert-1-script",
+  ],
+  ["} { ; : --- /// !!!", "frame"],
+])("keeps %s inside a single class selector", (name, slug) => {
+  const rule = css({ ...frame, name });
+  expect(rule.split("\n")[0]).toBe(".layer-" + slug + " {");
+  expect(rule.match(/[{}]/g)).toEqual(["{", "}"]);
+});
+
+it("retains gradient lettering, stroke and tracking", () => {
+  const rule = css({
+    ...label,
+    fill: {
+      kind: "linear",
+      angle: 90,
+      stops: [
+        { position: 0, color: "#112233", opacity: 1 },
+        { position: 100, color: "#445566", opacity: 0.5 },
+      ],
+    },
+    textStroke: { width: 2, color: "#ffffff", opacity: 0.8, enabled: true },
+    typography: { ...typographyOf(label), letterSpacing: "5%", italic: true },
+  });
+
+  expect(rule).toContain("letter-spacing: 0.05em;");
+  expect(rule).toContain("font-style: italic;");
+  expect(rule).toContain("background-clip: text;");
+  expect(rule).toContain("linear-gradient(90deg, #112233 0%, rgba(68, 85, 102, 0.5) 100%)");
+  expect(rule).toContain("-webkit-text-stroke-width: 2px;");
+  expect(rule).toContain("-webkit-text-stroke-color: rgba(255, 255, 255, 0.8);");
+});
+
+it("retains height limits when collapsing the inner text span into the rule", () => {
+  const type = typographyOf(label);
+  expect(css({ ...label, typography: { ...type, overflow: "clip" } })).not.toContain("max-height:");
+  const limited: Layer = { ...label, heightSizing: { mode: "hug", min: 16, max: 96 } };
+  const clamp = css({ ...limited, typography: { ...type, overflow: "clamp", lines: 3 } });
+  expect(clamp).toContain("height: max-content;");
+  expect(clamp).toContain("max-height: 96px;");
+  expect(clamp).toContain("-webkit-line-clamp: 3;");
+  const ellipsis = css({ ...limited, typography: { ...type, overflow: "ellipsis" } });
+  expect(ellipsis).toContain("text-overflow: ellipsis;");
+  expect(ellipsis).toContain("white-space: nowrap;");
+  expect(ellipsis).toContain("max-height: 96px;");
+});
+
+it("resolves the same Fill child in a free, wrapping and pinned layout", () => {
+  const item: Layer = { ...label, widthSizing: { mode: "fill", min: 80, max: 320 } };
+
+  const wrap: Layer = {
+    ...frame,
+    layout: {
+      direction: "row",
+      gap: 12,
+      padding: 16,
+      align: "center",
+      justify: "space-between",
+      wrap: { enabled: true, gap: 8, align: "space-around" },
+    },
+  };
+
+  expect(css(wrap)).toContain("gap: 8px 12px;");
+  expect(css(item)).toContain("width: 100%;");
+  expect(css(item, wrap)).toContain("flex: 1 1 0px;");
+  expect(css(item, wrap)).toContain("max-width: 320px;");
+  expect(css(item, wrap)).not.toContain("left:");
+  const pinned = css({ ...item, pins: { horizontal: "end", vertical: "start" } }, wrap);
+  expect(pinned).toContain("position: absolute;");
+  expect(pinned).toContain("left: -15px;");
+  expect(pinned).toContain("z-index: 1;");
+});
+
+it("exports paint, borders and compositing independently of layer opacity", () => {
+  const rule = css({
+    ...frame,
+    opacity: 0.85,
+    fill: "#1e293b",
+    fillOpacity: 0.6,
+    radius: { topLeft: 4, topRight: 8, bottomRight: 12, bottomLeft: 16 },
+    blur: 2,
+    backdropBlur: 12,
+    blendMode: "multiply",
+    border: { width: 1.5, color: "#94a3b8", opacity: 0.5, enabled: true },
+  });
+
+  expect(rule).toContain("opacity: 0.85;");
+  expect(rule).toContain("background-color: rgba(30, 41, 59, 0.6);");
+  expect(rule).toContain("border-radius: 4px 8px 12px 16px;");
+  expect(rule).toContain("filter: blur(2px);");
+  expect(rule).toContain("backdrop-filter: blur(12px);");
+  expect(rule).toContain("mix-blend-mode: multiply;");
+  expect(rule).toContain("border: 1.5px solid rgba(148, 163, 184, 0.5);");
+});

@@ -137,6 +137,7 @@ function Editor() {
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>("full");
   const [navigation, navigateWithKey] = useReducer(navigationKeys, null);
+  const [cssHost, setCssHost] = useState<HTMLDivElement | null>(null);
   const [scale, setScale] = useState<ExportSize>(2);
   const main = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -390,7 +391,19 @@ function Editor() {
   const canRemoveFlex = selection.size === 1 && axis(first) !== undefined;
 
   function exportSelection(request: ExportRequest) {
-    if (first === undefined || selection.size !== 1) return Promise.resolve();
+    if (selection.size !== 1) return Promise.resolve();
+
+    // CSS keeps the authored flex and sizing constraints, even for a protected layer.
+    if (request.format === "css") {
+      const [id] = selection;
+      const layer = id === undefined ? undefined : tree.byId.get(id);
+
+      if (!layer || hasActiveGesture()) return Promise.resolve();
+
+      return session.exportSelection(tree, layer, request);
+    }
+
+    if (first === undefined) return Promise.resolve();
     const scene = indexScene(sheet, main.current ?? undefined);
 
     return session.exportSelection(scene, scene.byId.get(first.id) ?? first, request);
@@ -1102,6 +1115,7 @@ function Editor() {
         }
       >
         <Canvas
+          cssHost={cssHost}
           gradientEditing={gradientEditing && sample === null}
           commitCopies={commitCopies}
           key={design.activePageId}
@@ -1196,6 +1210,7 @@ function Editor() {
         <ArtboardPresets create={addArtboard} cancel={() => choose("Select")} />
       ) : (
         <Inspector
+          cssHostRef={setCssHost}
           gradientMode={{ active: gradientEditing, toggle: toggleGradient }}
           guides={{ shown: showGuides, setShown: setShowGuides }}
           stage={main}

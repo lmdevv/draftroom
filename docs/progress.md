@@ -404,8 +404,16 @@ I inspected the panel at 1440 and 900 pixels. The test renders the same original
 
 The inspector offers 17 blend options including Normal. Pixel comparisons cover Multiply. Screen is checked on reload. HTML folds gradient alpha into each stop and isolated exports have no sibling backdrop. Unsupported filter chains and non-pixel blur units trigger an omission notice. These are browser checks. Paper comparisons remain pending.
 
+## Live layer CSS
+
+At `e7a7b9a`, selecting Verse in the Folio fixture offered no Copy CSS action. The inspector now previews one rule from the current canvas scene. A drag changes the displayed offsets before release and Escape restores them. The inspector, canvas menu and CSS download use the same serializer. Inspection works on protected layers without enabling edits. The [browser tests](../apps/editor/e2e/layer-css.spec.ts) also cover clipboard denial and undo.
+
+The first paste placed the frame at its canvas coordinates of −210, −120. Top-level rules now start in normal flow and establish a containing block for children. I checked the inspector at 1440 and 900 pixels. I pasted the three copied rules into an offline Chromium page with matching markup and the system font. At the same viewport position, three shadow pixels differed by one level per RGB channel across the 420 × 240 frame. The shared comparison checks every channel with a tolerance of two. Widening the frame from 420 to 520 pixels grew the Fill text from 272 to 372 pixels. The [unit tests](../apps/editor/src/layer-css.test.ts) cover selector escaping, clipping, limits, gradients, borders, effects and pins.
+
+This exports one class per layer. Matching names can produce the same selector. Fonts and markup come from the consuming project. Token references and direct comparison remain open.
+
 ## Next
 
-Build live CSS inspection and copy for a selected layer, including layout, typography, effects and responsive sizing. Validate the copied declarations in a fresh document. Keep token bindings, multi-fill editing, image fills and border placement open. Team workspaces and collaboration remain outside version one.
+Add reusable document colors with binding, editing across pages, detachment, deletion, undo, JSON round trips and CSS custom properties. Follow with typography tokens. Keep multi-fill editing, image fills and border placement open. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

@@ -121,6 +121,10 @@ Press Shift+X or click Swap fill and stroke to exchange solid colors and visibil
 
 Select a single editable layer and scroll to **Export** in the inspector. Choose PNG, WebP or AVIF for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, or enter a width or height in pixels. The other dimension follows the aspect ratio of the rotated artwork. Export starts at 2× and ignores canvas zoom. AVIF uses a local WebAssembly encoder that loads on demand.
 
+Select one layer and expand **Inspect CSS** to see its rule change while you edit or drag it. Use **Copy** beside the heading or right-click the selection and choose **CSS**. To save the rule, choose **CSS** under **Export** on an editable layer. Locked layers still allow inspection and copying. If clipboard access fails, select the rule and press Ctrl/Command+C.
+
+Apply the class from the rule to your own markup. A top-level layer starts in normal page flow. Children keep their positioning and sizing within the parent, so copy the parent rule too. Rules use your project's fonts. Rename duplicate classes when combining layers with similar names.
+
 Right-click the selected layer on the canvas or use **Copy as** in the inspector. **PNG** or Ctrl/Command+Shift+C copies an image at the last export size. **React** or Alt/Option+R copies JSX with inline styles. **Tailwind** or Alt/Option+T copies JSX with static utility classes. Both snippets use fonts from your project. If the browser denies clipboard access, use the download button.
 
 Choose **Copy as → Clone tag** to reuse a layer on any page of the same file. Paste the tag on the canvas, include it in an HTML file, or pass it to MCP `write_html`. For example, this snippet uses the starter poster’s title twice.

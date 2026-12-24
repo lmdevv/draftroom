@@ -2,6 +2,8 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { test, expect, type Page } from "@playwright/test";
 
+import { comparePixels } from "./compare-pixels.ts";
+
 const prism =
   '<article layer-name="Prism" style="position:relative;width:480px;height:320px;background:linear-gradient(90deg, #163b57 50%,#ffc279 50%)">' +
   '<div layer-name="Glass" style="position:absolute;left:100px;top:40px;width:280px;height:104px;background:rgba(255,255,255,0.25);border-radius:18px;backdrop-filter:blur(15px)"></div>' +
@@ -107,44 +109,6 @@ test("filter chains and unsupported units report a partial import", async ({ pag
   await expect(layer(page, "Glass")).toHaveCSS("backdrop-filter", "none");
 });
 
-async function comparePixels(page: Page, expected: Buffer, actual: Buffer) {
-  const difference = await page.evaluate(
-    async ([reference, result]) => {
-      const canvas = document.createElement("canvas");
-      canvas.width = 480;
-      canvas.height = 320;
-      const ctx = canvas.getContext("2d");
-
-      if (!ctx) throw new Error("Missing canvas");
-
-      const pixels = async (data: string) => {
-        const img = new Image();
-        img.src = "data:image/png;base64," + data;
-        await img.decode();
-
-        if (img.naturalWidth !== 480 || img.naturalHeight !== 320)
-          throw new Error("Unexpected image dimensions");
-        ctx.clearRect(0, 0, 480, 320);
-        ctx.drawImage(img, 0, 0);
-
-        return ctx.getImageData(0, 0, 480, 320).data;
-      };
-
-      const a = await pixels(reference);
-      const b = await pixels(result);
-
-      return a.reduce(
-        (max, channel, index) => Math.max(max, Math.abs(channel - (b[index] ?? -255))),
-        0,
-      );
-    },
-    [expected.toString("base64"), actual.toString("base64")] as const,
-  );
-
-  // Chromium rounds a few antialiased corners differently when rasterizing SVG foreignObject.
-  expect(difference).toBeLessThanOrEqual(2);
-}
-
 const nested = prism
   .replace("mix-blend-mode:multiply", "opacity:.7;mix-blend-mode:multiply")
   .replace(
@@ -171,7 +135,7 @@ for (const [name, markup] of [
           .locator("article")
           .screenshot({ path: info.outputPath(name + "-css.png") });
 
-        const compare = (image: Buffer) => comparePixels(offline, reference, image);
+        const compare = (image: Buffer) => comparePixels(offline, reference, image, 480, 320);
         await compare(
           await layer(page, "Prism").screenshot({ path: info.outputPath(name + "-stage.png") }),
         );
