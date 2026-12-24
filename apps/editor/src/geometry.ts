@@ -40,6 +40,13 @@ export function flowAxis(parent: Layer | undefined, child: Layer): "row" | "colu
   return child.pins == null ? axis(parent) : undefined;
 }
 
+/** Layout guides and CSS gradients both span the area inside the visible border. */
+export function paddingBox(layer: Layer) {
+  const inset = 2 * (visibleStroke(layer.border)?.width ?? 0);
+
+  return { width: Math.max(0, layer.width - inset), height: Math.max(0, layer.height - inset) };
+}
+
 /** The content origin starts inside the border and moves opposite to scrolling. */
 export function contentOffset(scene: Scene, layer: Layer): Point {
   const scroll = scene.scroll.get(layer.id);

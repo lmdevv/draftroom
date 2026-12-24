@@ -2,8 +2,11 @@ import type { ReactNode } from "react";
 import { visibleStroke, type LayerId } from "@draftroom/core";
 import { radiusStyle } from "./corners.ts";
 import { axis, type Scene } from "./geometry.ts";
+import { GradientHandles } from "./gradient-handles.tsx";
 import { LayoutGuides } from "./guide-overlay.tsx";
 import { SelectionBounds } from "./render-tree.tsx";
+
+type Handles = "transform" | "gradient" | "none";
 
 function renderBranch(
   scene: Scene,
@@ -12,7 +15,7 @@ function renderBranch(
   guided: ReadonlySet<LayerId>,
   ancestors: ReadonlySet<LayerId>,
   zoom: number,
-  handles: boolean,
+  handles: Handles,
 ): ReactNode {
   const siblings = scene.children.get(parent);
 
@@ -64,7 +67,15 @@ function renderBranch(
           </div>
         ) : null}
         {isSelected ? (
-          <SelectionBounds scene={scene} layer={node} zoom={zoom} handles={handles} />
+          <>
+            <SelectionBounds
+              scene={scene}
+              layer={node}
+              zoom={zoom}
+              handles={handles === "transform"}
+            />
+            {handles === "gradient" ? <GradientHandles layer={node} zoom={zoom} /> : null}
+          </>
         ) : null}
       </div>,
     );
@@ -88,7 +99,7 @@ export function SelectionProjection({
   readonly selected: ReadonlySet<LayerId>;
   readonly guided: ReadonlySet<LayerId>;
   readonly zoom: number;
-  readonly handles: boolean;
+  readonly handles: Handles;
 }): ReactNode {
   const ancestors = new Set<LayerId>();
 

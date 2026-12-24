@@ -38,6 +38,7 @@ import { flowInsertion } from "./flow-insertion.ts";
 import { transformSelection, type TransformHandle } from "./handle-motion.ts";
 import { TransformHandles, handleAt } from "./transform-handles.tsx";
 import { selectionBounds } from "./viewport.ts";
+import { gradientDrag } from "./gradient-handles.tsx";
 import { SelectionProjection } from "./selection-projection.tsx";
 import { visibleGuide } from "./layout-guides.ts";
 import { guideSession, type GuideFrame } from "./smart-guides.ts";
@@ -62,6 +63,7 @@ export function fresh() {
 }
 
 type Gesture =
+  | { kind: "gradient"; drag: NonNullable<ReturnType<typeof gradientDrag>> }
   | { kind: "pan"; start: Point; camera: Camera }
   | {
       kind: "marquee";
@@ -101,6 +103,7 @@ type Gesture =
     ));
 
 type View = {
+  gradientEditing: boolean;
   doc: Sheet;
   tool: Tool;
   camera: Camera;
@@ -171,7 +174,7 @@ function InlineText({ layer, finish }: { layer: Layer; finish: () => void }) {
 }
 
 function movement(
-  gesture: Exclude<Gesture, { kind: "pan" | "marquee" }>,
+  gesture: Exclude<Gesture, { kind: "pan" | "marquee" | "gradient" }>,
   end: Point,
   shift: boolean,
   alt: boolean,
@@ -297,6 +300,7 @@ function wheelInput(event: WheelEvent, stage: HTMLElement): WheelInput {
 }
 
 export function Canvas({
+  gradientEditing,
   doc,
   tool,
   camera,
@@ -323,6 +327,7 @@ export function Canvas({
   const [drop, preview] = useState<{
     motion: Command | CopyDrop;
     guides: GuideFrame | null;
+    gradient?: { snapped: boolean; value: string | undefined };
   } | null>(null);
 
   const pending = drop?.motion ?? null;
@@ -381,10 +386,16 @@ export function Canvas({
     }
   }
 
+  const editingPaint =
+    gradientEditing &&
+    editing === null &&
+    outlines.size === 1 &&
+    (gesture === null || gesture.kind === "gradient");
+
   const projected = new Set<LayerId>();
 
   for (const id of outlines) {
-    if (ancestry(active, id).some((layer) => layer.opacity < 1)) projected.add(id);
+    if (editingPaint || ancestry(active, id).some((layer) => layer.opacity < 1)) projected.add(id);
   }
 
   function edit(id?: LayerId) {
@@ -554,6 +565,21 @@ export function Canvas({
     const direct = target instanceof Element ? canvasLayer(target) : null;
     const handle = handleAt(target);
 
+    if (editingPaint) {
+      const id = outlines.values().next().value;
+      const layer = id === undefined ? undefined : scene.byId.get(id);
+
+      const dragPaint =
+        layer === undefined ? undefined : gradientDrag(scene, layer, camera.zoom, target, at);
+
+      if (dragPaint) {
+        e.preventDefault();
+        start({ kind: "gradient", drag: dragPaint });
+
+        return;
+      }
+    }
+
     if (handle !== undefined && tool === "Select" && outlines.size > 0) {
       start({
         kind: "transform",
@@ -692,6 +718,8 @@ export function Canvas({
 
   function drag(current: Exclude<Gesture, { kind: "pan" | "marquee" }>, e: DragPointer) {
     const end = toWorld(camera, location(e));
+
+    if (current.kind === "gradient") return current.drag(end, e.shiftKey, e.ctrlKey || e.metaKey);
     const raw = planMotion(current, e, end);
 
     if (raw === null) return null;
@@ -716,7 +744,7 @@ export function Canvas({
   }
 
   function planMotion(
-    current: Exclude<Gesture, { kind: "pan" | "marquee" }>,
+    current: Exclude<Gesture, { kind: "pan" | "marquee" | "gradient" }>,
     e: DragPointer,
     end: Point,
   ) {
@@ -822,6 +850,7 @@ export function Canvas({
         ref={stage}
         className="stage"
         data-gesture={gesture?.kind}
+        data-gradient-snap={drop?.gradient?.snapped === true ? true : undefined}
         data-navigation={temporaryNavigation ?? undefined}
         data-testid="canvas"
         style={{
@@ -842,6 +871,8 @@ export function Canvas({
           const target = document.elementFromPoint(e.clientX, e.clientY);
 
           if (target === null || !e.currentTarget.contains(target)) return;
+
+          if (target.closest(".gradient-handles")) return;
           const handle = handleAt(target);
 
           if (handle !== undefined) {
@@ -917,6 +948,7 @@ export function Canvas({
             ))}
           {guided.size > 0 || projected.size > 0 || outlines.size > 1 ? (
             <SelectionOverlay
+              editingPaint={editingPaint}
               doc={previewDoc}
               selected={projected}
               guided={guided}
@@ -925,6 +957,9 @@ export function Canvas({
             />
           ) : null}
         </div>
+        {drop?.gradient?.value !== undefined ? (
+          <output className="gradient-reading">{drop.gradient.value}</output>
+        ) : null}
         {drop?.guides ? <SnapFeedback guides={drop.guides} camera={camera} /> : null}
         {gesture === null &&
         tool === "Select" &&
@@ -976,6 +1011,7 @@ export function Canvas({
 
 /** Keep selection controls outside opacity groups while tracking layout and scrolling. */
 function SelectionOverlay({
+  editingPaint,
   guided,
   doc,
   outlines,
@@ -984,6 +1020,7 @@ function SelectionOverlay({
 }: {
   doc: Sheet;
   selected: ReadonlySet<LayerId>;
+  editingPaint: boolean;
   guided: ReadonlySet<LayerId>;
   outlines: ReadonlySet<LayerId>;
   zoom: number;
@@ -1020,7 +1057,7 @@ function SelectionOverlay({
           selected={selected}
           guided={guided}
           zoom={zoom}
-          handles={outlines.size === 1}
+          handles={editingPaint ? "gradient" : outlines.size === 1 ? "transform" : "none"}
         />
       )}
       {group === undefined || scene === undefined ? null : (

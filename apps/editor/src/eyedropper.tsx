@@ -1,16 +1,19 @@
 import "./eyedropper.css";
-import { Effect, Fiber } from "effect";
+import { Effect, Fiber, Predicate } from "effect";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Pipette } from "lucide-react";
 import {
   paintEdits,
   type Camera,
   type Layer,
+  type LayerId,
+  type Patch,
   type PaintChannel,
   type Point,
   type Sheet,
 } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
+import { addStop } from "./gradients.ts";
 import { sampleSurface } from "./raster.ts";
 import { session } from "./session.ts";
 
@@ -122,7 +125,10 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
-  function pick(at: Point) {
+  const canAdd =
+    target === "fill" && request.layers.some((layer) => !Predicate.isString(layer.fill));
+
+  function pick(at: Point, shift: boolean) {
     if (image === undefined) return;
     const pixel = atPixel(image, rect, at);
     dismiss();
@@ -135,7 +141,25 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
       return;
     }
 
-    const edits = paintEdits(request.layers, target, pixel.hex.toLowerCase());
+    const color = pixel.hex.toLowerCase();
+
+    if (shift && canAdd) {
+      const edits = new Map<LayerId, Patch>();
+
+      for (const { id, fill } of request.layers) {
+        if (!Predicate.isString(fill))
+          edits.set(id, {
+            fill: { ...fill, stops: addStop(fill.stops, color) },
+            fillEnabled: true,
+          });
+      }
+
+      session.dispatch({ kind: "change", edits });
+
+      return;
+    }
+
+    const edits = paintEdits(request.layers, target, color);
 
     if (edits.size > 0) session.dispatch({ kind: "change", edits });
   }
@@ -168,7 +192,7 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
           dismiss();
         }}
         onPointerMove={(e) => setPoint(local(e))}
-        onClick={(e) => pick(e.detail === 0 ? point : local(e))}
+        onClick={(e) => pick(e.detail === 0 ? point : local(e), e.shiftKey)}
         onKeyDown={(e) => nudge(e.key)}
       />
       <div
@@ -182,6 +206,7 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
         >
           <Pipette size={15} aria-hidden="true" />
           {image === undefined ? "Preparing colors…" : prompts[target]}
+          {canAdd ? <span>Shift + click adds a stop</span> : null}
           <kbd>Esc</kbd>
         </div>
       </div>

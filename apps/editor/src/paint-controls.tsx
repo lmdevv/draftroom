@@ -60,14 +60,18 @@ function PaintToggle({
   );
 }
 
+export type GradientMode = { readonly active: boolean; readonly toggle: () => void };
+
 /** A shared swap command applies to each selected layer's own paints. */
 export function PaintControls({
+  gradientMode,
   styles,
   layers,
   selection,
   swap,
   sample,
 }: {
+  gradientMode: GradientMode;
   styles: (action: StyleAction) => void;
   layers: readonly Layer[];
   selection: ReadonlySet<LayerId>;
@@ -150,7 +154,21 @@ export function PaintControls({
           ) : null}
           <OpacityInput layers={layers} selection={selection} />
           {single && !Predicate.isString(first.fill) ? (
-            <GradientControls gradient={first.fill} id={first.id} />
+            <>
+              <button
+                className="edit-gradient"
+                type="button"
+                aria-pressed={gradientMode.active}
+                aria-label="Edit gradient on canvas"
+                aria-keyshortcuts="G"
+                disabled={!fill}
+                onClick={gradientMode.toggle}
+              >
+                {gradientMode.active ? "Done editing" : "Edit on canvas"}
+                <kbd>G</kbd>
+              </button>
+              <GradientControls gradient={first.fill} id={first.id} />
+            </>
           ) : null}
         </div>
         {editable ? (

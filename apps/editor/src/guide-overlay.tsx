@@ -1,7 +1,8 @@
 import { useId } from "react";
 import type { Layer } from "@draftroom/core";
 import { radiusStyle } from "./corners.ts";
-import { guideArea, tracks, visibleGuide } from "./layout-guides.ts";
+import { paddingBox } from "./geometry.ts";
+import { tracks, visibleGuide } from "./layout-guides.ts";
 
 function Grid({ size, zoom }: { size: number; zoom: number }) {
   const id = useId();
@@ -22,7 +23,7 @@ function Grid({ size, zoom }: { size: number; zoom: number }) {
 
 /** Paint only in the editor's projection, outside the layer's opacity and output tree. */
 export function LayoutGuides({ frame, zoom }: { frame: Layer; zoom: number }) {
-  const { width, height } = guideArea(frame);
+  const { width, height } = paddingBox(frame);
 
   return (
     <svg

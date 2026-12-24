@@ -1,6 +1,6 @@
 import { maxGuideCount, type Layer, type LayoutGuide } from "@draftroom/core";
 import { Eye, EyeOff, Minus, Plus } from "lucide-react";
-import { guideArea } from "./layout-guides.ts";
+import { paddingBox } from "./geometry.ts";
 import { NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
 
 export type GuideVisibility = {
@@ -24,7 +24,7 @@ function changeKind(layer: Layer, kind: LayoutGuide["kind"], previous?: LayoutGu
   if (kind === "grid") return { kind, size: 16, color, opacity, visible };
 
   if (previous && previous.kind !== "grid") return { ...previous, kind };
-  const area = guideArea(layer);
+  const area = paddingBox(layer);
   const span = kind === "columns" ? area.width : area.height;
   // Reserve at least half the span for tracks on narrow frames.
   const scale = Math.min(1, span / (2 * (2 * 16 + 3 * 12)));

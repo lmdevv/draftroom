@@ -1,6 +1,7 @@
 import "@fontsource-variable/inter/index.css";
 import "@fontsource-variable/inter/wght-italic.css";
 import "./style.css";
+import { Predicate } from "effect";
 import {
   useEffect,
   useEffectEvent,
@@ -127,6 +128,7 @@ function Editor() {
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [folds, fold] = useReducer(foldLayers, initialFolds);
   const [tool, choose] = useState<Tool>("Select");
+  const [gradientSelection, setGradientSelection] = useState<ReadonlySet<LayerId> | null>(null);
   const [sample, setSample] = useState<SampleRequest | null>(null);
   const [showGrid, setShowGrid] = useState(true);
   const [measuring, setMeasuring] = useState(false);
@@ -321,6 +323,21 @@ function Editor() {
   }
 
   const first = members[0];
+
+  const hasGradient =
+    selection.size === 1 &&
+    first !== undefined &&
+    !Predicate.isString(first.fill) &&
+    first.fillEnabled !== false;
+
+  const gradientEditing = hasGradient && selection === gradientSelection && tool === "Select";
+
+  function toggleGradient() {
+    if (!hasGradient || hasActiveGesture()) return;
+    choose("Select");
+    setGradientSelection(gradientEditing ? null : selection);
+  }
+
   const common = first?.parent ?? null;
   const parent = common === null ? undefined : tree.byId.get(common);
 
@@ -640,6 +657,19 @@ function Editor() {
       e.preventDefault();
 
       if (!e.repeat && !hasActiveGesture()) setShowGuides((shown) => !shown);
+
+      return;
+    }
+
+    if (
+      !command &&
+      !e.altKey &&
+      !e.shiftKey &&
+      ((e.code === "KeyG" && hasGradient) || (key === "escape" && gradientEditing))
+    ) {
+      e.preventDefault();
+
+      if (!e.repeat) toggleGradient();
 
       return;
     }
@@ -1072,6 +1102,7 @@ function Editor() {
         }
       >
         <Canvas
+          gradientEditing={gradientEditing && sample === null}
           commitCopies={commitCopies}
           key={design.activePageId}
           exportScale={scale}
@@ -1165,6 +1196,7 @@ function Editor() {
         <ArtboardPresets create={addArtboard} cancel={() => choose("Select")} />
       ) : (
         <Inspector
+          gradientMode={{ active: gradientEditing, toggle: toggleGradient }}
           guides={{ shown: showGuides, setShown: setShowGuides }}
           stage={main}
           resizeSelection={resizeSelection}

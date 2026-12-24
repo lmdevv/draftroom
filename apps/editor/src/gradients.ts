@@ -56,8 +56,8 @@ export function changeFill(fill: Layer["fill"], kind: Gradient["kind"] | "solid"
     : { kind, x, y, contour: "ellipse", stops };
 }
 
-/** Split the longest span with a stop at its interpolated, premultiplied sRGB color. */
-export function addStop(stops: Gradient["stops"]): Gradient["stops"] {
+/** Split the longest span with a sampled color or interpolate using premultiplied sRGB. */
+export function addStop(stops: Gradient["stops"], sample?: string): Gradient["stops"] {
   const first = stops[0];
   const second = stops[1];
 
@@ -94,7 +94,7 @@ export function addStop(stops: Gradient["stops"]): Gradient["stops"] {
 
   return stops.toSpliced(insert, 0, {
     position: (left.position + right.position) / 2,
-    opacity: total / 2,
-    color,
+    opacity: sample === undefined ? total / 2 : 1,
+    color: sample ?? color,
   });
 }

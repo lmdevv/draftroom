@@ -1,0 +1,58 @@
+.gradient-handles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  --track: white;
+}
+.stage[data-gradient-snap] .gradient-handles {
+  --track: #62faff;
+}
+.gradient-handles svg {
+  overflow: visible;
+  fill: none;
+  stroke: var(--track);
+  stroke-width: calc(2 * var(--canvas-pixel));
+  filter: drop-shadow(0 0 var(--canvas-pixel) #17152a);
+}
+.gradient-handles span {
+  display: block;
+  position: absolute;
+  pointer-events: auto;
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--track);
+  box-shadow:
+    0 0 0 1px #17152a99,
+    0 2px 5px #17152a55;
+  border-radius: 50%;
+  cursor: grab;
+  background: var(--accent);
+}
+.gradient-handles span:hover {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.gradient-handles [data-gradient-handle="center"] {
+  border-radius: 4px;
+  cursor: move;
+}
+.gradient-handles [data-gradient-handle="angle"] {
+  background: white;
+  border: 4px solid var(--accent);
+}
+.gradient-reading {
+  position: absolute;
+  bottom: 94px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #242429;
+  color: white;
+  padding: 5px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.stage[data-gradient-snap] .gradient-reading {
+  color: #62faff;
+}

@@ -72,3 +72,17 @@
   width: 14px;
   height: 14px;
 }
+.edit-gradient {
+  grid-column: 1 / -1;
+  background: var(--soft);
+  border-radius: 6px;
+  height: 30px;
+  justify-content: space-between;
+  padding-inline: 10px;
+  font-size: 12px;
+}
+.edit-gradient kbd {
+  background: transparent;
+  color: inherit;
+  opacity: 0.75;
+}

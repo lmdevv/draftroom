@@ -1,11 +1,4 @@
-import { visibleStroke, type Layer, type LayoutGuide } from "@draftroom/core";
-
-/** Guides span the frame's inner box. Scroll affects children, not this viewport. */
-export function guideArea(frame: Layer) {
-  const inset = 2 * (visibleStroke(frame.border)?.width ?? 0);
-
-  return { width: Math.max(0, frame.width - inset), height: Math.max(0, frame.height - inset) };
-}
+import type { LayoutGuide } from "@draftroom/core";
 
 export function visibleGuide(guide: LayoutGuide) {
   return guide.visible && guide.opacity > 0;

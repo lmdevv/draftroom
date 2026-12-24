@@ -380,8 +380,16 @@ On 05eafeb, importing [Dawn](../apps/editor/e2e/gradients.spec.ts) dropped a thr
 
 The [core tests](../packages/core/src/gradients.test.ts) cover file and style transfer, equal positions for hard stops and invalid paint data. The inspector inserts an interpolated stop halfway across the widest interval. Returning to Solid uses the first color. These are Draftroom defaults. [Paper’s build log](https://paper.design/build-log) describes gradient text, angles and direct manipulation. Handle interactions need a separate check.
 
+## On-canvas gradients
+
+On 04a4c1d, the [Beacon fixture](../apps/editor/e2e/gradient-handles.spec.ts) showed no controls on the artwork. Pressing G now projects the three stops onto the selected layer. I inspected the linear, radial and conic tracks and the snap indicator on a 90° parent at 125%. The editor uses the measured padding box and transforms the pointer back into local coordinates. Two stops at the same position originally overlapped. Their handles now separate so either can move independently.
+
+The browser tests compare PNG bytes with editing on and off, check that drag previews leave storage untouched, cancel with Escape or window blur and undo a completed drag in one step. Shift-click with the eyedropper adds a color midway across the largest interval. Five screen pixels of snap tolerance, 45° angle targets, 15° Shift steps, Ctrl or Command bypass and the G shortcut are Draftroom choices pending comparison. [Paper’s build log](https://paper.design/build-log) describes direct handles, snapping and sampling.
+
+Radial fills use a single ray to the farthest corner for both circle and ellipse. Conic stops near the shared 0% and 100% endpoint clamp small overshoots within five percentage points. A drag uses its starting angle and current pointer position. It does not count turns. For very small rings the five-pixel tolerance can cover a large angle. Use the inspector for exact positions.
+
 ## Next
 
-Add direct gradient handles, snapping and sampled stops. Check zoom, rotation, cancellation and history. Keep multiple fills, image fills and border placement open. Team workspaces and collaboration remain outside version one.
+Investigate stacked drop and inset shadows. Check offsets, spread, blur, transparent colors, visibility, layer clipping, undo and output. Keep blur filters, blend modes, multiple fills, image fills and border placement open. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

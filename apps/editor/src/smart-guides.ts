@@ -7,9 +7,9 @@ import {
   type Point,
 } from "@draftroom/core";
 import type { Measurement } from "./distances.ts";
-import { flowAxis, type Scene } from "./geometry.ts";
+import { paddingBox, flowAxis, type Scene } from "./geometry.ts";
 import type { TransformHandle } from "./handle-motion.ts";
-import { guideArea, tracks, visibleGuide } from "./layout-guides.ts";
+import { tracks, visibleGuide } from "./layout-guides.ts";
 import { spacing } from "./equal-gap.ts";
 import { enclosingBox, worldPose } from "./hierarchy.ts";
 
@@ -188,7 +188,7 @@ function frameBounds(scene: Scene, parent: LayerId | null): Box | undefined {
   if (!frame) return undefined;
   const offset = scene.scroll.get(frame.id) ?? { x: 0, y: 0 };
 
-  return { ...offset, ...guideArea(frame) };
+  return { ...offset, ...paddingBox(frame) };
 }
 
 /** Cache measured sibling bounds at pointer down. Only the moving roots change during a preview. */

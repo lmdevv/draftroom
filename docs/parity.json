@@ -1034,7 +1034,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Uniform solid borders are editable. See rendering.independent-corners and rendering.gradient-fills. Independent sides, placement, image fills, multiple fills and gradient handles remain open."
+      "notes": "Uniform solid borders are editable. See rendering.independent-corners and rendering.gradient-fills. Independent sides, placement, image fills and multiple fills remain open."
     },
     {
       "id": "rendering.gradient-fills",
@@ -1057,7 +1057,7 @@
       "id": "rendering.gradient-handles",
       "area": "rendering",
       "title": "On-canvas gradient controls and snapping",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Change gradient positions on the artwork and sample colors into the gradient.",
       "acceptanceCriteria": [
         "Drag handles and stops at different camera zooms and layer rotations with visible snapping and a cancellable preview.",
@@ -1065,10 +1065,10 @@
         "Use the eyedropper to add sampled colors to an existing gradient."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/gradient-handles.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper documents on-canvas handles, snap points and adding colors with Shift and the eyedropper at https://paper.design/build-log. Confirm supported geometries and modifier behavior."
+      "notes": "Beacon covers dragging linear, radial and conic stops, rotation, nested opacity, 125% zoom, cancel, sampling and byte-identical PNG output. Paper documents handles, snapping and adding colors with Shift at https://paper.design/build-log. The G shortcut, snap targets, thresholds, track directions and sampled stop placement need direct comparison."
     },
     {
       "id": "rendering.independent-corners",
