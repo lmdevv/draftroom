@@ -2,6 +2,8 @@ import { Effect, Schema } from "effect";
 import { orderLayers, type LayerOrder } from "./order.ts";
 import { documentSchema, type Sheet, type Layer, type LayerId } from "./model.ts";
 
+export { copyLayers, indexBranches } from "./copy.ts";
+
 export { visibleStroke, strokeOf, strokePatch, swapPaints } from "./paints.ts";
 
 export type { LayerOrder } from "./order.ts";

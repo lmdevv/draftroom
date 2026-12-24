@@ -156,7 +156,7 @@ export const editTools = [
   ),
   tool(
     "write_html",
-    "Insert or replace a branch from inline HTML and CSS. Returns created IDs.",
+    "Insert or replace a branch from inline HTML and CSS. Use <x-paper-clone node-id='ID'></x-paper-clone> for a fresh copy of a layer and its descendants from this file. Returns created IDs.",
     Schema.Struct({
       targetNodeId: LayerId,
       html: Schema.NonEmptyString,

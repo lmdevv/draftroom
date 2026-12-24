@@ -1,5 +1,13 @@
 import { Effect, Schema } from "effect";
-import { newLayer, type Layer, type LayerId, type Point } from "@draftroom/core";
+import {
+  copyLayers,
+  indexBranches,
+  newLayer,
+  type DesignFile,
+  type Layer,
+  type LayerId,
+  type Point,
+} from "@draftroom/core";
 import { cssColor, importedType, textProperties, type ImportedType } from "./import-type.ts";
 
 class HtmlImportError extends Schema.TaggedError<
@@ -29,7 +37,10 @@ const inline = new Set([
   "U",
 ]);
 
+const cloneTag = "X-PAPER-CLONE";
+
 const blocks = new Set([
+  cloneTag,
   "ADDRESS",
   "ARTICLE",
   "ASIDE",
@@ -130,11 +141,24 @@ function sizing(
   };
 }
 
-/** Keep HTML nodes inert. Only plain text and individually decoded style values leave the template. */
-function parse(source: string, center: Point, fresh: () => LayerId) {
+function origin(
+  style: CSSStyleDeclaration,
+  center: Point,
+  parent: Layer | undefined,
+  width: number,
+  height: number,
+) {
+  return parent === undefined
+    ? { x: Math.round(center.x - width / 2), y: Math.round(center.y - height / 2) }
+    : { x: pixels(style.left) ?? 0, y: pixels(style.top) ?? 0 };
+}
+
+/** Keep HTML nodes inert. Clone references only resolve against the original file. */
+function parse(source: string, center: Point, fresh: () => LayerId, file: DesignFile) {
   const template = document.createElement("template");
   template.innerHTML = source;
   let skipped = false;
+  let branch: ReturnType<typeof indexBranches> | undefined;
 
   function childrenOf(group: HTMLElement | DocumentFragment) {
     const result: HTMLElement[] = [];
@@ -174,8 +198,57 @@ function parse(source: string, center: Point, fresh: () => LayerId) {
 
   if (root !== first) root.append(...roots);
 
-  function visit(element: HTMLElement, parent?: Layer, inherited?: ImportedType) {
+  function visit(
+    element: HTMLElement,
+    parent?: Layer,
+    inherited?: ImportedType,
+  ): HtmlImportError | undefined {
     const { style, tagName } = element;
+    const positioned = parent !== undefined && style.position === "absolute";
+
+    const labelName = [
+      element.getAttribute("layer-name"),
+      element.getAttribute("aria-label"),
+      element.id,
+    ].find((candidate) => candidate !== null && candidate.trim() !== "");
+
+    const hidden = element.hasAttribute("hidden") || style.display === "none";
+    const locked = element.hasAttribute("data-paper-locked");
+
+    if (tagName === cloneTag) {
+      const id = element.getAttribute("node-id");
+
+      if (id === null || id.trim() === "")
+        return new HtmlImportError({ reason: "A clone needs a node ID" });
+
+      if (element.childElementCount > 0 || element.textContent.trim() !== "")
+        return new HtmlImportError({ reason: "Use an empty clone element with a closing tag" });
+      branch ??= indexBranches(file);
+      const sourceLayers = branch(id);
+
+      if (sourceLayers === undefined)
+        return new HtmlImportError({ reason: "Clone source not found in this file" });
+
+      const copied = copyLayers(sourceLayers, fresh, (item) => ({
+        parent: parent?.id ?? null,
+        ...origin(style, center, parent, item.width, item.height),
+        pins: positioned ? { horizontal: "start", vertical: "start" } : null,
+      }));
+
+      for (const item of copied.layers) {
+        if (item.id === copied.roots[0])
+          layers.push({
+            ...item,
+            name: labelName ?? item.name,
+            hidden: hidden || item.hidden,
+            locked: locked || item.locked,
+          });
+        else layers.push(item);
+      }
+
+      return undefined;
+    }
+
     const children = childrenOf(element);
     const input = element instanceof HTMLInputElement;
 
@@ -203,6 +276,7 @@ function parse(source: string, center: Point, fresh: () => LayerId) {
       children.every(
         (child) =>
           inline.has(child.tagName) &&
+          child.querySelector("x-paper-clone") === null &&
           !child.hasAttribute("hidden") &&
           child.style.display !== "none" &&
           !child.hasAttribute("data-paper-locked"),
@@ -229,23 +303,15 @@ function parse(source: string, center: Point, fresh: () => LayerId) {
     const intrinsic = plain || (frame && !empty && layout.direction !== "free");
     const w = width ?? (plain ? 160 : 100);
     const h = height ?? (plain ? Math.ceil(type.fontSize * 1.2) : 100);
-    const x = parent === undefined ? Math.round(center.x - w / 2) : (pixels(style.left) ?? 0);
-    const y = parent === undefined ? Math.round(center.y - h / 2) : (pixels(style.top) ?? 0);
+    const { x, y } = origin(style, center, parent, w, h);
     const base = newLayer(fresh(), kind, { x, y, width: w, height: h }, parent?.id ?? null);
     const rotation = style.transform.match(/^rotate\((-?[\d.]+)deg\)$/)?.[1];
 
-    const name =
-      [element.getAttribute("layer-name"), element.getAttribute("aria-label"), element.id].find(
-        (candidate) => candidate !== null && candidate.trim() !== "",
-      ) ?? base.name;
-
-    const positioned = parent !== undefined && style.position === "absolute";
-
     let common: Layer = {
       ...base,
-      name,
-      hidden: element.hasAttribute("hidden") || style.display === "none",
-      locked: element.hasAttribute("data-paper-locked"),
+      name: labelName ?? base.name,
+      hidden,
+      locked,
       opacity: style.opacity === "" ? 1 : Number(style.opacity),
       radius: pixels(style.borderRadius) ?? 0,
       rotation: rotation === undefined ? 0 : Number(rotation),
@@ -279,13 +345,13 @@ function parse(source: string, center: Point, fresh: () => LayerId) {
       const raw = inlineText(element, preserve);
       layers.push({ ...common, ...textProperties(textType), text: preserve ? raw : raw.trim() });
 
-      return;
+      return undefined;
     }
 
     if (!frame) {
       layers.push({ ...common, fill: paint ?? base.fill, fillEnabled: paint !== undefined });
 
-      return;
+      return undefined;
     }
 
     const node: Layer = {
@@ -309,7 +375,7 @@ function parse(source: string, center: Point, fresh: () => LayerId) {
         ? element.value || element.placeholder
         : inlineText(element, false).trim();
 
-      if (label.textContent !== "") visit(label, node, textType);
+      if (label.textContent !== "") return visit(label, node, textType);
     } else {
       // A frame's clipping does not truncate each descendant's text.
       const childType: ImportedType = {
@@ -317,11 +383,19 @@ function parse(source: string, center: Point, fresh: () => LayerId) {
         typography: { ...type.typography, overflow: "visible", lines: 2 },
       };
 
-      for (const child of children) visit(child, node, childType);
+      for (const child of children) {
+        const error = visit(child, node, childType);
+
+        if (error !== undefined) return error;
+      }
     }
+
+    return undefined;
   }
 
-  visit(root);
+  const error = visit(root);
+
+  if (error !== undefined) return error;
 
   return { layers, skipped };
 }
@@ -344,12 +418,14 @@ export const importHtml = Effect.fn("html.import")(function* (
   source: string,
   center: Point,
   fresh: () => LayerId,
+  file: DesignFile,
 ) {
   const parsed = yield* Effect.try({
-    try: () => parse(source, center, fresh),
+    try: () => parse(source, center, fresh, file),
     catch: () => new HtmlImportError({ reason: "Could not import HTML" }),
   });
 
+  if (parsed instanceof HtmlImportError) return yield* parsed;
   const root = parsed.layers[0];
 
   if (root === undefined) return yield* new HtmlImportError({ reason: "No supported HTML layers" });

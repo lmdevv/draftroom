@@ -240,6 +240,12 @@ The clipboard, Open and MCP share a text paint resolver. The [paste tests](../ap
 
 HTML records the layer kind to resolve ambiguous boxes. Ordinary bordered paragraphs still produce wrapping frames. Hidden paint settings need the native document. Compare these cases directly with Paper. [Paper’s HTML guide](https://paper.design/docs/paste/html) also documents cloning a layer by ID, now tracked separately.
 
+## Inline layer cloning
+
+Use **Copy as → Clone tag** to place an HTML reference on the clipboard. Paste, Open and MCP resolve each reference against the current file before committing the edit. Duplicate and cloning share ID remapping. Duplicate preserves the source placement rules, while a clone takes its parent and position from the destination. MCP replacement retains the target’s pins.
+
+The [Schedule and Field pass tests](../apps/editor/e2e/paste.spec.ts) check independent copies, HTML escaping, cross-page references, locked and hidden descendants, failed imports, undo and reload. [MCP tests](../apps/editor/e2e/mcp.spec.ts) cover inactive source pages, replacement from the target itself and adjacent layout. [Paper’s HTML guide](https://paper.design/docs/paste/html) documents cloning by node ID. Compare placement, protected layers and malformed markup directly. Draftroom rejects the full import on an invalid reference.
+
 ## Next
 
-Support inline cloning by node ID through paste and MCP. Check nested copies, sibling order, fresh IDs, invalid references, undo and reload. Canvas color sampling at high zoom remains open. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.
+Sample artwork colors at high zoom. Check pixel grid interference, transparent artwork, active fill and stroke destinations, cancellation and undo. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.

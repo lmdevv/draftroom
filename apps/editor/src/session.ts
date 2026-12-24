@@ -286,7 +286,6 @@ const paste = Effect.fn("document.paste")(function* (
 ) {
   const target = yield* SubscriptionRef.get(state);
   const html = source instanceof File ? yield* readFile(source) : source;
-  const { layers, root, skipped } = yield* importHtml(html, center, fresh);
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
@@ -295,6 +294,7 @@ const paste = Effect.fn("document.paste")(function* (
         current.design.activePageId !== target.design.activePageId
       )
         return yield* new StaleDocument();
+      const { layers, root, skipped } = yield* importHtml(html, center, fresh, current.design);
       const sheet = yield* commit(current.sheet, { kind: "add", layers });
       const next = yield* replace(current, sheet);
       const message = skipped ? next.message + " · Some HTML omitted" : next.message;

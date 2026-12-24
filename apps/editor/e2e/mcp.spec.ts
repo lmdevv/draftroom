@@ -616,6 +616,11 @@ test("MCP scopes an edit to the selected text and rejects partial writes", async
         { nodeIds: ["ring1"], styles: { backgroundColor: "#aa33gg" } },
       ],
     });
+    await invalid("write_html", {
+      targetNodeId: "FORMA",
+      mode: "replace",
+      html: '<section><x-paper-clone node-id="ring0"></x-paper-clone><x-paper-clone node-id="absent"></x-paper-clone></section>',
+    });
     await invalid("create_artboard", {
       name: "Invalid",
       styles: { width: "-5px", height: "10px" },
@@ -2004,6 +2009,122 @@ test("MCP HTML insertion and replacement keep outline-only text editable and pre
     await button(page, "Undo").click();
     await expect(text).toHaveCount(0);
     await expect(sibling).toHaveCount(0);
+  } finally {
+    await client.close();
+  }
+});
+
+test("MCP clones across pages and can replace a branch from its own snapshot", async ({ page }) => {
+  await page.goto("/");
+  await button(page, "FORMA").click();
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+
+    const view = Schema.decodeUnknownSync(
+      Schema.Struct({
+        page: Schema.Struct({ id: Schema.String, layerCount: Schema.Int }),
+        selection: Schema.Array(Schema.Struct({ id: Schema.String })),
+      }),
+    )(await invoke(client, "get_selection"));
+
+    const { pass, mark, stop } = await remoteBoard(client);
+
+    const insert = await invoke(client, "write_html", {
+      targetNodeId: "poster",
+      mode: "insert-children",
+      html: '<x-paper-clone node-id="' + pass + '" layer-name="Transfer"></x-paper-clone>',
+    });
+
+    const [copy, icon, word] = changedIds(insert).nodes;
+
+    if (copy === undefined || icon === undefined || word === undefined)
+      throw new Error("Incomplete cloned branch");
+    expect(insert).toMatchObject({
+      nodes: [
+        { name: "Transfer", parent: "poster" },
+        { name: "Mark", parent: copy.id, geometry: { x: 20, width: 80 } },
+        { name: "Stop", parent: copy.id, geometry: { x: 112, width: 228 } },
+      ],
+    });
+    expect(new Set([pass, mark, stop, copy.id, icon.id, word.id]).size).toBe(6);
+    expect(await invoke(client, "get_selection")).toMatchObject({
+      page: { id: view.page.id, layerCount: view.page.layerCount + 3 },
+      selection: view.selection,
+    });
+    await invoke(client, "set_text_content", { updates: [{ nodeId: word.id, html: "East pier" }] });
+    expect(await invoke(client, "get_node_info", { nodeIds: [stop, word.id] })).toMatchObject({
+      nodes: [
+        { id: stop, text: "South pier" },
+        { id: word.id, text: "East pier" },
+      ],
+    });
+
+    const replaced = await invoke(client, "write_html", {
+      targetNodeId: copy.id,
+      mode: "replace",
+      html: '<x-paper-clone node-id="' + copy.id + '" layer-name="Return"></x-paper-clone>',
+    });
+
+    const [next, dot, title] = changedIds(replaced).nodes;
+
+    if (next === undefined || dot === undefined || title === undefined)
+      throw new Error("Incomplete replacement");
+    expect(new Set([copy.id, icon.id, word.id, next.id, dot.id, title.id]).size).toBe(6);
+    expect(replaced).toMatchObject({
+      removed: [copy.id, icon.id, word.id],
+      nodes: [{ name: "Return", parent: "poster" }, { parent: next.id }, { parent: next.id }],
+    });
+    const card = page.locator('[data-name="Transfer"]');
+    const result = page.locator('[data-name="Return"]');
+    await expect(result).toHaveText("East pier");
+    await expect(card).toHaveCount(0);
+    await button(page, "Undo").click();
+    await expect(result).toHaveCount(0);
+    await expect(card).toHaveText("East pier");
+    await button(page, "Undo").click();
+    await expect(card).toHaveText("South pier");
+    await button(page, "Undo").click();
+    await expect(card).toHaveCount(0);
+    await button(page, "Switch to Quay").click();
+    await expect(page.locator('[data-id="' + stop + '"]')).toHaveText("South pier");
+  } finally {
+    await client.close();
+  }
+});
+
+test("MCP clones replace a pinned target without disturbing adjacent flow layers", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+
+    const branch = await invoke(client, "write_html", {
+      mode: "insert-children",
+      targetNodeId: "poster",
+      html: '<section layer-name="Library" style="display:flex;width:400px;height:220px"><p layer-name="Notice" style="position:absolute;left:35px;top:80px">Ready</p><p layer-name="Book">Sound</p></section>',
+    });
+
+    const [, notice] = changedIds(branch).nodes;
+
+    if (notice === undefined) throw new Error("Missing pinned label");
+    const book = page.locator('[data-name="Book"]');
+    const original = await book.boundingBox();
+
+    const result = await invoke(client, "write_html", {
+      mode: "replace",
+      targetNodeId: notice.id,
+      html: '<x-paper-clone node-id="DESIGN &amp; SOUND" layer-name="Heading"></x-paper-clone>',
+    });
+
+    expect(result).toMatchObject({ nodes: [{ name: "Heading", geometry: { x: 35, y: 80 } }] });
+    expect(await book.boundingBox()).toEqual(original);
+    await button(page, "Undo").click();
+    await expect(page.locator('[data-name="Notice"]')).toHaveText("Ready");
   } finally {
     await client.close();
   }

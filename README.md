@@ -73,6 +73,17 @@ Select a single editable layer and scroll to **Export** in the inspector. Choose
 
 Right-click the selected layer on the canvas or use **Copy as** in the inspector. **PNG** copies an image at the last export scale. **React** or Alt/Option+R copies JSX with inline styles. **Tailwind** or Alt/Option+T copies JSX with static utility classes. Both snippets use fonts from your project. If the browser denies clipboard access, use the download button.
 
+Choose **Copy as → Clone tag** to reuse a layer on any page of the same file. Paste the tag on the canvas, include it in an HTML file, or pass it to MCP `write_html`. For example, this snippet uses the starter poster’s title twice.
+
+```html
+<section style="display:flex;flex-direction:column;gap:16px">
+  <x-paper-clone node-id="FORMA" layer-name="First"></x-paper-clone>
+  <x-paper-clone node-id="FORMA" layer-name="Second"></x-paper-clone>
+</section>
+```
+
+Use an empty element with a closing tag. Draftroom looks up the original at paste time and gives each copy and its descendants fresh IDs. Later edits are independent. A missing ID or content inside a clone tag cancels the import. Undo removes the entire paste in one step.
+
 Choose **React TSX** for inline styles or **Tailwind TSX** for Tailwind CSS 4. Both download a default function component with embedded Inter fonts. Use React’s automatic JSX runtime. For Tailwind, save the file in a directory your project scans for classes. The top bar’s **Download** saves the editable Draftroom document.
 
 To export a web page, select one editable layer and choose Export HTML in the inspector. Open the downloaded file in a browser. It includes visible descendants, inline CSS and embedded Inter fonts when needed. The selected root keeps its current size.

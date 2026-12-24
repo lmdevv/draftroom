@@ -1,5 +1,6 @@
 import {
   visibleStroke,
+  copyLayers,
   descendants,
   type Layer,
   type Sheet,
@@ -166,26 +167,12 @@ export function insideParent(scene: Scene, parent: LayerId | null, world: Point)
 
 export function copies(doc: Sheet, selection: ReadonlySet<LayerId>, newId: () => LayerId) {
   const included = descendants(doc, selection);
-  const next = new Map<LayerId, LayerId>();
-  const layers: Layer[] = [];
-  const roots: LayerId[] = [];
+  const source = doc.layers.filter((layer) => included.has(layer.id));
 
-  for (const layer of doc.layers) {
-    if (!included.has(layer.id)) continue;
-    const id = newId();
-    next.set(layer.id, id);
-    const container = layer.parent === null ? undefined : next.get(layer.parent);
-
-    if (container === undefined) roots.push(id);
-    const offset = container === undefined ? 20 : 0;
-    layers.push({
-      ...layer,
-      id,
-      parent: container ?? layer.parent,
-      x: layer.x + offset,
-      y: layer.y + offset,
-    });
-  }
-
-  return { roots, layers };
+  return copyLayers(source, newId, (layer) => ({
+    parent: layer.parent,
+    pins: layer.pins ?? null,
+    x: layer.x + 20,
+    y: layer.y + 20,
+  }));
 }

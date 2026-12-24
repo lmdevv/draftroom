@@ -1557,17 +1557,17 @@
       "id": "import.inline-clone",
       "area": "import",
       "title": "Clone a layer inside pasted HTML",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Insert an existing design branch between two new siblings by referencing its node ID in HTML. Repeat via MCP.",
       "acceptanceCriteria": [
         "Compare placement, names, styling, nested children and IDs. Check that editing a copy leaves the original intact.",
         "Try repeated references, missing nodes, protected layers and references across pages. Check undo and reload."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/paste.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/paste/html describes x-paper-clone with a node-id attribute. Confirm how the editor resolves references and reports errors."
+      "notes": "https://paper.design/docs/paste/html documents x-paper-clone by node ID. The Schedule and Field pass fixtures cover repeated nested copies, protected children, cross-page lookup, placement, undo and reload. apps/editor/e2e/mcp.spec.ts checks insertion, replacement, pins and atomic failure. Compare malformed tags, locked sources and placement in Paper. Copy clone tag is a Draftroom convenience."
     },
     {
       "id": "import.figma-clipboard",

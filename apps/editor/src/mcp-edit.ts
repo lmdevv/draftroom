@@ -66,6 +66,7 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
     { name: "create_page" | "update_pages" | "arrange_pages" | "move_nodes" }
   >,
   sheet: Sheet,
+  file: DesignFile,
 ) {
   const lookup = editable(sheet);
   const edits = new Map<LayerId, Patch>();
@@ -99,7 +100,7 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       const replace = mode === "replace";
 
       if (!replace && target.kind !== "Frame") return yield* reject("Expected a frame");
-      const branch = yield* importHtml(html, { x: 0, y: 0 }, fresh);
+      const branch = yield* importHtml(html, { x: 0, y: 0 }, fresh, file);
 
       if (branch.skipped) return yield* reject("Unsupported markup");
       const [first, ...children] = branch.layers;
@@ -111,6 +112,7 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
         {
           ...first,
           parent: replace ? target.parent : target.id,
+          pins: replace ? (target.pins ?? null) : null,
           x: replace ? target.x : 0,
           y: replace ? target.y : 0,
         },
@@ -252,7 +254,7 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
           layers: Array.from(involved).flatMap((page) => page.layers),
         };
 
-  const batch = yield* planLayers(call, sheet);
+  const batch = yield* planLayers(call, sheet, file);
 
   for (const command of batch.commands) sheet = yield* commit(sheet, command);
   const { changed, removed } = batch;

@@ -111,6 +111,17 @@ export function ExportControls({ scale, setScale, onExport }: ExportControlsProp
           >
             PNG
           </button>
+          <button
+            type="button"
+            aria-label="Copy clone tag"
+            disabled={pending}
+            title="Copy an HTML reference to this layer for use in this file"
+            onClick={() => {
+              void send({ destination: "clipboard", format: "clone" });
+            }}
+          >
+            Clone tag
+          </button>
         </fieldset>
       </div>
     </section>

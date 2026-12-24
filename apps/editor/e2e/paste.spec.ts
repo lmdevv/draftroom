@@ -324,3 +324,206 @@ test("inherited stroke widths resolve on the parent while currentColor follows e
   await expect(labels).toHaveText(["North", "South", "West"]);
   expect(await labels.evaluateAll(readPaint)).toEqual(expected);
 });
+
+test("HTML clones insert repeated native branches in order with independent edits and one-step undo", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+  await paste(
+    page,
+    `<article layer-name="Token" style="display:flex;gap:12px;width:132px;height:54px;background:#0e655a;padding:10px;border-radius:12px"><div layer-name="Dot" style="width:30px;height:30px;border-radius:50%;background:#ffbf60"></div><p layer-name="Stop" style="font-size:22px;color:#fffdf3">Pier</p></article>`,
+  );
+  const original = object(page, "Token");
+  const id = await original.getAttribute("data-id");
+
+  if (id === null) throw new Error("Missing token");
+  const y = page.getByLabel("y", { exact: true });
+  await y.fill("-154");
+  await y.press("Enter");
+  const clone = '<x-paper-clone node-id="' + id + '"></x-paper-clone>';
+  await paste(
+    page,
+    `<div layer-name="Schedule" style="display:flex;gap:8px;padding:16px;background:#ffe5c7;width:470px;height:90px"><span layer-name="Day" style="width:46px">Day</span>${clone}<span layer-name="Night" style="width:46px">Night</span>${clone}</div>`,
+  );
+  const row = object(page, "Schedule");
+  await expect(row).toBeVisible();
+  const children = row.locator(":scope > .contents > [data-id]");
+  expect(
+    await children.evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-name"))),
+  ).toEqual(["Day", "Token", "Night", "Token"]);
+
+  const ids = await page
+    .locator(".camera [data-id]")
+    .evaluateAll((nodes) => nodes.map((n) => n.getAttribute("data-id")));
+
+  expect(new Set(ids).size).toBe(12);
+  await expect(row.locator('[data-name="Dot"]')).toHaveCount(2);
+  const labels = row.locator('[data-name="Stop"]');
+  await expect(labels).toHaveText(["Pier", "Pier"]);
+  await labels.first().dblclick();
+  await page.getByLabel("Edit on canvas").fill("Port");
+  await page.keyboard.press("Escape");
+  await expect(labels).toHaveText(["Port", "Pier"]);
+  await expect(page.locator('.camera > [data-name="Token"] [data-name="Stop"]')).toHaveText("Pier");
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: info.outputPath("clone-schedule.png") });
+  await button(page, "Undo").click();
+  await expect(labels).toHaveText(["Pier", "Pier"]);
+  await button(page, "Undo").click();
+  await expect(row).toHaveCount(0);
+  await expect(original).toHaveCount(1);
+  await button(page, "Redo").click();
+  await page.reload();
+  await expect(labels).toHaveText(["Pier", "Pier"]);
+});
+
+test("a missing or malformed clone rejects the entire batch without changing history or selection", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "FORMA").click();
+  const status = page.locator("output.status");
+  await paste(
+    page,
+    '<section layer-name="Partial"><x-paper-clone node-id="FORMA"></x-paper-clone><p>Half</p><x-paper-clone node-id="unknown"></x-paper-clone></section>',
+  );
+  await expect(status).toHaveText("Clone source not found in this file");
+  await expect(object(page, "Partial")).toHaveCount(0);
+  await expect(object(page, "FORMA")).toHaveCount(1);
+  await paste(page, '<x-paper-clone node-id=" "></x-paper-clone>');
+  await expect(status).toHaveText("A clone needs a node ID");
+  await paste(
+    page,
+    '<x-paper-clone node-id="FORMA"><span>Do not discard me</span></x-paper-clone>',
+  );
+  await expect(status).toHaveText("Use an empty clone element with a closing tag");
+  await expect(button(page, "Undo")).toBeDisabled();
+  await expect(button(page, "FORMA")).toHaveAttribute("aria-pressed", "true");
+  await paste(page, '<x-paper-clone node-id="FORMA" layer-name="Recovered"></x-paper-clone>');
+  await expect(object(page, "Recovered")).toHaveText("FORMA");
+  await button(page, "Undo").click();
+  await expect(button(page, "Undo")).toBeDisabled();
+  await page.reload();
+  await expect(object(page, "Recovered")).toHaveCount(0);
+  await expect(object(page, "FORMA")).toHaveCount(1);
+});
+
+test("Open resolves clone sources from another page and preserves protected descendants", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+  await paste(page, pass);
+  const source = object(page, "Field pass");
+  const id = await source.getAttribute("data-id");
+
+  if (id === null) throw new Error("Missing field pass");
+  await button(page, "Add page").click();
+  await expect(source).toHaveCount(0);
+  await page.getByLabel("Open file").setInputFiles({
+    name: "invite.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(
+      '<x-paper-clone node-id="' + id + '" layer-name="Invitation"></x-paper-clone>',
+    ),
+  });
+  const copy = object(page, "Invitation");
+  await expect(copy).toBeVisible();
+  await expect(copy).not.toHaveAttribute("data-id", id);
+  await expect(copy.locator(":scope > .contents")).toHaveCSS("gap", "14px");
+  await expect(object(page, "Concert")).toHaveText("Sunset Sessions");
+  await expect(object(page, "Marker")).toHaveAttribute("data-kind", "Ellipse");
+  await expect(object(page, "Date")).toHaveCSS("pointer-events", "none");
+  await expect(object(page, "Secret")).toHaveCount(0);
+  await expect(button(page, "Secret")).toBeVisible();
+  await page.reload();
+  await expect(copy).toBeVisible();
+  await button(page, "Switch to Canvas").click();
+  await expect(source).toHaveAttribute("data-id", id);
+  await expect(copy).toHaveCount(0);
+});
+
+test("clones inside inline wrappers and absolute clones retain their own paint and placement", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "Add page").click();
+  await paste(
+    page,
+    `<section layer-name="Program" style="display:flex;gap:12px;width:550px;height:180px;color:#ff7744">
+    <span layer-name="Entry"><x-paper-clone node-id="FORMA" layer-name="Type"></x-paper-clone></span>
+    <x-paper-clone node-id="DESIGN &amp; SOUND" layer-name="Print" data-paper-locked style="position:absolute;left:28px;top:128px"></x-paper-clone>
+  </section>`,
+  );
+  const panel = object(page, "Program");
+  const entry = object(page, "Entry");
+  const title = object(page, "Type");
+  await expect(entry).toHaveAttribute("data-kind", "Frame");
+  await expect(entry.locator('[data-name="Type"]')).toHaveText("FORMA");
+  await expect(title).toHaveCSS("color", "rgb(32, 33, 30)");
+  const label = object(page, "Print");
+  await expect(label).toHaveText("DESIGN & SOUND");
+  await expect(label).toHaveCSS("position", "absolute");
+  await expect(label).toHaveCSS("pointer-events", "none");
+  const bounds = await panel.boundingBox();
+
+  if (bounds === null) throw new Error("Missing program");
+  expect(await label.boundingBox()).toMatchObject({ x: bounds.x + 28, y: bounds.y + 128 });
+});
+
+test("Duplicate preserves absolute positioning on a pinned clone", async ({ page }) => {
+  await page.goto("/");
+  await button(page, "Add page").click();
+  await paste(
+    page,
+    `<section layer-name="Poster strip" style="display:flex;gap:12px;width:410px;height:225px">
+    <x-paper-clone node-id="DESIGN &amp; SOUND" layer-name="Caption" style="position:absolute;left:35px;top:60px"></x-paper-clone>
+  </section>`,
+  );
+  const label = object(page, "Caption");
+  await expect(label).toHaveCSS("position", "absolute");
+  await button(page, "Caption").click();
+  await button(page, "Duplicate").click();
+  await expect(label).toHaveCount(2);
+  await expect(label.last()).toHaveCSS("position", "absolute");
+  await expect(label.last()).toHaveCSS("left", "55px");
+  await expect(label.last()).toHaveCSS("top", "80px");
+  await button(page, "Undo").click();
+  await expect(label).toHaveCount(1);
+  await expect(label).toHaveCSS("left", "35px");
+});
+
+test("Copy clone tag escapes the selected ID and pastes a live file reference from either menu", async ({
+  page,
+  context,
+}, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto("/");
+  await button(page, "DESIGN & SOUND").click();
+  const status = page.locator("output.status");
+  const copy = button(page, "Copy clone tag");
+  await copy.click();
+  await expect(status).toHaveText("Copied clone tag");
+  const tag = await page.evaluate(() => navigator.clipboard.readText());
+  expect(tag).toBe('<x-paper-clone node-id="DESIGN &amp; SOUND"></x-paper-clone>');
+  await page.screenshot({ path: info.outputPath("clone-inspector.png") });
+  const title = object(page, "DESIGN & SOUND");
+  await title.click({ button: "right" });
+  const menu = page.getByRole("group", { name: "Copy selection" });
+  await expect(menu).toBeVisible();
+  await page.screenshot({ path: info.outputPath("clone-menu.png") });
+  await page.evaluate(() => navigator.clipboard.writeText(""));
+  await menu.getByRole("button", { name: "Copy clone tag" }).click();
+  await expect(menu).toBeHidden();
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(tag);
+  await expect(button(page, "Undo")).toBeDisabled();
+  await title.dblclick();
+  await page.getByLabel("Edit on canvas").fill("Recent changes");
+  await page.keyboard.press("Escape");
+  await button(page, "Add page").click();
+  await page.keyboard.press("Control+v");
+  await expect(page.locator('.camera > [data-kind="Text"]')).toHaveText("Recent changes");
+  await button(page, "Undo").click();
+  await expect(page.locator(".camera [data-id]")).toHaveCount(0);
+});

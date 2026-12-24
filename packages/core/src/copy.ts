@@ -1,0 +1,82 @@
+import type { Layer, LayerId } from "./model.ts";
+import type { DesignFile } from "./pages.ts";
+
+/**
+ * Clones a parent-before-child layer subset with fresh IDs and remapped internal parent edges.
+ * Applies `place` only to roots (layers with `parent: null` or a parent outside `source`),
+ * preserving layer order, descendant fields, and nested pins.
+ */
+export function copyLayers(
+  source: readonly Layer[],
+  fresh: () => LayerId,
+  place: (root: Layer) => Pick<Layer, "parent" | "x" | "y" | "pins">,
+) {
+  const remapped = new Map<LayerId, LayerId>();
+  const layers: Layer[] = [];
+  const roots: LayerId[] = [];
+
+  for (const layer of source) {
+    const id = fresh();
+    const parent = layer.parent === null ? undefined : remapped.get(layer.parent);
+    remapped.set(layer.id, id);
+
+    if (parent === undefined) {
+      roots.push(id);
+      const { pins: _pins, ...rest } = layer;
+      layers.push({ ...rest, ...place(layer), id });
+    } else {
+      layers.push({ ...layer, id, parent });
+    }
+  }
+
+  return { layers, roots };
+}
+
+/**
+ * Indexes every layer across all pages once and returns a lookup for any layer's full subtree.
+ * Matches exact raw IDs and yields original layer references in root-first, sibling-ordered traversal.
+ */
+export function indexBranches(file: DesignFile): (id: string) => readonly Layer[] | undefined {
+  const byId = new Map<string, Layer>();
+  const children = new Map<LayerId, Layer[]>();
+
+  for (const page of file.pages) {
+    for (const layer of page.layers) {
+      byId.set(layer.id, layer);
+
+      if (layer.parent !== null) {
+        const siblings = children.get(layer.parent);
+
+        if (siblings === undefined) children.set(layer.parent, [layer]);
+        else siblings.push(layer);
+      }
+    }
+  }
+
+  return (id: string): readonly Layer[] | undefined => {
+    const root = byId.get(id);
+
+    if (root === undefined) return undefined;
+
+    const branch: Layer[] = [];
+    const stack: Layer[] = [root];
+
+    while (stack.length > 0) {
+      const current = stack.pop();
+
+      if (current === undefined) break;
+      branch.push(current);
+      const direct = children.get(current.id);
+
+      if (direct === undefined) continue;
+
+      for (let index = direct.length - 1; index >= 0; index--) {
+        const child = direct[index];
+
+        if (child !== undefined) stack.push(child);
+      }
+    }
+
+    return branch;
+  };
+}

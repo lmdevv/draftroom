@@ -156,6 +156,18 @@ export function LayerPicker({
             <span>PNG</span>
             <kbd>{exportScale}×</kbd>
           </button>
+          <button
+            type="button"
+            aria-label="Copy clone tag"
+            title="Copy an HTML reference to this layer for use in this file"
+            onKeyDown={onKeyDown}
+            onClick={() => {
+              dismiss();
+              copySelection({ format: "clone" });
+            }}
+          >
+            <span>Clone tag</span>
+          </button>
         </>
       )}
     </fieldset>
