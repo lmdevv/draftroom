@@ -1893,3 +1893,47 @@ test("an MCP edit between opacity digits survives and keeps its own undo entry",
     await client.close();
   }
 });
+
+test("MCP finds outlined text and can restore its fill without changing the stroke", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    await button(page, "FORMA").click();
+    await page.keyboard.press("Shift+x");
+    const args = { nodeIds: ["FORMA"] };
+    expect(await invoke(client, "get_computed_styles", args)).toMatchObject({
+      nodes: [
+        {
+          id: "FORMA",
+          styles: {
+            color: "rgba(0, 0, 0, 0)",
+            WebkitTextStrokeWidth: "1px",
+            WebkitTextStrokeColor: "rgb(32, 33, 30)",
+          },
+        },
+      ],
+    });
+    expect(
+      await invoke(client, "find_nodes", {
+        filters: [{ styleName: "-webkit-text-stroke-color", styleValue: "#20211e" }],
+      }),
+    ).toMatchObject({ total: 1, nodes: [{ id: "FORMA" }] });
+    await invoke(client, "update_styles", {
+      updates: [{ ...args, styles: { color: "#abcd12" } }],
+    });
+    const text = page.locator('[data-id="FORMA"]');
+    await expect(text).toHaveCSS("color", "rgb(171, 205, 18)");
+    await expect(text).toHaveCSS("-webkit-text-stroke-color", "rgb(32, 33, 30)");
+    await button(page, "Undo").click();
+    await expect(text).toHaveCSS("color", "rgba(0, 0, 0, 0)");
+    await button(page, "Undo").click();
+    await expect(text).toHaveCSS("color", "rgb(32, 33, 30)");
+    await expect(text).toHaveCSS("-webkit-text-stroke-width", "0px");
+  } finally {
+    await client.close();
+  }
+});

@@ -96,7 +96,7 @@ function InlineText({ layer, finish }: { layer: Layer; finish: () => void }) {
         ref={input}
         aria-label="Edit on canvas"
         className="copy inline"
-        style={style}
+        style={{ ...style, caretColor: layer.fillEnabled === false ? "var(--accent)" : undefined }}
         value={draft}
         onChange={(event) => setDraft(event.currentTarget.value)}
         onKeyDown={(event) => {

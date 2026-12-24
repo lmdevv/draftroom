@@ -24,13 +24,14 @@ import {
 import { movableLayer, type Layer, type LayerId, type LayerOrder } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { foldedSelection } from "./layer-folds.ts";
+import { PaintControls } from "./paint-controls.tsx";
 import { StackControls } from "./stack-controls.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
 import {
   MetricInput,
-  OpacityInput,
+  SpacingInput,
   SelectField,
   update,
   type Choice,
@@ -385,48 +386,6 @@ const overflowOptions: readonly Choice<FrameOverflow>[] = [
   { value: "scroll", label: "Scroll" },
 ];
 
-function SpacingInput({
-  label,
-  value,
-  onCommit,
-}: {
-  label: "Gap" | "Padding" | "Border width";
-  value: number;
-  onCommit: (next: number) => void;
-}) {
-  const formatted = Number(value.toFixed(2));
-
-  return (
-    <label className="field">
-      <span>{label === "Border width" ? "Width" : label}</span>
-      <input
-        type="number"
-        min={0}
-        aria-label={label}
-        key={value}
-        defaultValue={formatted}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-        }}
-        onBlur={(e) => {
-          const next = e.currentTarget.valueAsNumber;
-
-          if (!Number.isFinite(next) || next === formatted) {
-            e.currentTarget.value = String(formatted);
-
-            return;
-          }
-
-          const result = Math.max(0, next);
-          e.currentTarget.value = String(result);
-
-          if (result !== value) onCommit(result);
-        }}
-      />
-    </label>
-  );
-}
-
 function FrameControls({ layer }: { layer: Layer }) {
   const current = layer.layout;
   const direction: LayoutDirection = current?.direction ?? "free";
@@ -678,6 +637,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  swap: () => void;
   nameRef: Ref<HTMLInputElement>;
   order: (direction: LayerOrder) => void;
   arrangement: ArrangeControlsProps | undefined;
@@ -697,6 +657,7 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
+  swap,
   nameRef,
   order,
   arrangement,
@@ -749,6 +710,7 @@ export function Inspector({
             ["Minimize interface", "Shift ."],
             ["Hide interface", "⌘ / Ctrl ."],
             ["Layer opacity", "0–9"],
+            ["Swap fill and stroke", "Shift X"],
           ].map(([label, key]) => (
             <div className="shortcut" key={label}>
               {label}
@@ -776,8 +738,6 @@ export function Inspector({
   const widthMode = effectiveSizingMode(first.widthSizing, canHug, canFill);
   const heightMode = effectiveSizingMode(first.heightSizing, canHug, canFill);
   const isFrame = kind === "Frame" && first.group !== true;
-  const border = first.border ?? { width: 0, color: "#202124" };
-  const fillEnabled = first.fillEnabled !== false;
 
   return (
     <aside className="right" key={id}>
@@ -941,78 +901,11 @@ export function Inspector({
             </div>
           </section>
           {isFrame ? <FrameControls layer={first} /> : null}
-          <section>
-            <div className="fill-head">
-              <h2>{first.group === true ? "Appearance" : kind === "Text" ? "Color" : "Fill"}</h2>
-              {isFrame ? (
-                <button
-                  type="button"
-                  className="fill-toggle"
-                  aria-label="Show fill"
-                  aria-pressed={fillEnabled}
-                  title="Show fill"
-                  onClick={() => update(id, { fillEnabled: !fillEnabled })}
-                >
-                  {fillEnabled ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
-                </button>
-              ) : null}
-            </div>
-            <div className="fields">
-              {first.group === true ? null : (
-                <label className={"field" + (isFrame && !fillEnabled ? " fill-off" : "")}>
-                  <input
-                    type="color"
-                    aria-label="Color"
-                    value={first.fill}
-                    onChange={(e) =>
-                      update(
-                        id,
-                        isFrame && !fillEnabled
-                          ? { fill: e.target.value, fillEnabled: true }
-                          : { fill: e.target.value },
-                      )
-                    }
-                  />
-                  {first.fill.slice(1).toUpperCase()}
-                </label>
-              )}
-              <OpacityInput layers={layers} selection={selection} />
-            </div>
-          </section>
-          {kind !== "Text" && first.group !== true ? (
-            <section>
-              <h2>Border</h2>
-              <div className="fields">
-                <label className="field">
-                  <input
-                    type="color"
-                    aria-label="Border color"
-                    value={border.color}
-                    onChange={(event) =>
-                      update(id, {
-                        border: { color: event.currentTarget.value, width: border.width || 1 },
-                      })
-                    }
-                  />
-                  {border.color.slice(1).toUpperCase()}
-                </label>
-                <SpacingInput
-                  label="Border width"
-                  value={border.width}
-                  onCommit={(width) => update(id, { border: { ...border, width } })}
-                />
-              </div>
-            </section>
-          ) : null}
-          {kind === "Text" ? <TypographyControls layer={first} /> : null}
-          {selection.size === 1 ? <ExportControls {...exportControls} /> : null}
         </>
-      ) : (
-        <section>
-          <h2>Opacity</h2>
-          <OpacityInput layers={layers} selection={selection} />
-        </section>
-      )}
+      ) : null}
+      <PaintControls layers={layers} selection={selection} swap={swap} />
+      {layers.length === 1 && kind === "Text" ? <TypographyControls layer={first} /> : null}
+      {selection.size === 1 ? <ExportControls {...exportControls} /> : null}
     </aside>
   );
 }

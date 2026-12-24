@@ -50,6 +50,8 @@ function renderedStyles(element: HTMLElement | undefined) {
     borderRadius: box.borderRadius,
     transform: box.transform,
     color: inner.color,
+    WebkitTextStrokeColor: inner.webkitTextStrokeColor,
+    WebkitTextStrokeWidth: inner.webkitTextStrokeWidth,
     display: inner.display,
     flexDirection: inner.flexDirection,
     alignItems: inner.alignItems,

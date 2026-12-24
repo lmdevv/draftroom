@@ -1,5 +1,12 @@
 import { Effect, Schema } from "effect";
-import { LayerId, pageList, typographyOf, type DesignFile, type Layer } from "@draftroom/core";
+import {
+  visibleStroke,
+  LayerId,
+  pageList,
+  typographyOf,
+  type DesignFile,
+  type Layer,
+} from "@draftroom/core";
 import { declarations } from "./export-html.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { typeStyle } from "./typography.ts";
@@ -66,7 +73,7 @@ function properties(node: Layer, parent: Layer | undefined) {
   const styles = new Map(declarations(base));
 
   if (node.kind === "Text") {
-    const type = { color: node.fill, fontSize: node.fontSize, ...typeStyle(typographyOf(node)) };
+    const type = { fontSize: node.fontSize, ...typeStyle(typographyOf(node)) };
 
     for (const [key, value] of declarations(type)) styles.set(key, value);
   }
@@ -80,7 +87,9 @@ function properties(node: Layer, parent: Layer | undefined) {
     styles.set("background-color", node.fill);
   }
 
-  if (node.border !== undefined) styles.set("border-color", node.border.color);
+  const border = visibleStroke(node.border);
+
+  if (border !== undefined) styles.set("border-color", border.color);
 
   return styles;
 }

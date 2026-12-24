@@ -1,4 +1,4 @@
-import type { Layer, LayerId, Patch } from "@draftroom/core";
+import { visibleStroke, type Layer, type LayerId, type Patch } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { enclosingBox, relativePose } from "./hierarchy.ts";
 
@@ -91,7 +91,7 @@ export function arrangementEdits(
 
     if (parent === undefined) return edits;
     min = 0;
-    max = Math.max(0, parent[dimension] - 2 * (parent.border?.width ?? 0));
+    max = Math.max(0, parent[dimension] - 2 * (visibleStroke(parent.border)?.width ?? 0));
   } else {
     for (const span of spans) {
       min = Math.min(min, span.start);

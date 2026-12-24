@@ -264,6 +264,22 @@
       "notes": "Chromium covers hidden controls and minimized sidebars, zoomed selection bounds, page cameras, undo, active gestures, text editing and compact widths. https://paper.design/docs/support documents the shortcuts. Compare which controls remain visible, viewport anchoring and transitions between modes in Paper."
     },
     {
+      "id": "canvas.pen-paths",
+      "area": "canvas",
+      "title": "Draw and edit vector paths with the pen",
+      "status": "open",
+      "scenario": "Choose the pen with P. Draw an open path and a closed path, then edit their nodes and curves.",
+      "acceptanceCriteria": [
+        "Compare adding, moving and deleting nodes, bending segments and changing curvature at a node.",
+        "Edit fill and stroke, then check hit testing at different zoom levels, undo, reload and SVG output."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/build-log describes the pen and direct path editing. Compare path completion, cancellation and editing gestures with an original fixture."
+    },
+    {
       "id": "canvas.layout-guides",
       "area": "canvas",
       "title": "Toggle layout guides",
@@ -819,6 +835,22 @@
       "notes": ""
     },
     {
+      "id": "text.stroke",
+      "area": "text",
+      "title": "Edit text stroke independently of the glyph fill",
+      "status": "implemented",
+      "scenario": "Apply a contrasting stroke to large text, change its width, then hide or replace the fill.",
+      "acceptanceCriteria": [
+        "Compare the geometry of the stroke around individual glyphs and the effect on sizing, line wrapping and clipping.",
+        "Edit the text, undo a stroke change and compare saved, reloaded and exported results."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/paints.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/build-log describes text Stroke controls. The Poolside fixture checks glyph strokes, independent box borders, fill visibility, stable bounds, editing, reload and HTML. apps/editor/e2e/mcp.spec.ts checks style inspection, search, fill updates and undo. Compare glyph edges, line breaks and clipping with Paper."
+    },
+    {
       "id": "text.underline-shortcut",
       "area": "text",
       "title": "Toggle underline from the keyboard",
@@ -955,17 +987,17 @@
       "id": "rendering.swap-paints",
       "area": "rendering",
       "title": "Exchange fill and stroke",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Press Shift and X on a shape with contrasting solid fill and stroke. Repeat with either paint missing or disabled.",
       "acceptanceCriteria": [
         "Check which paint attributes transfer, including opacity, visibility, stroke width and missing paints.",
         "Compare repeated use, multi-selection, protected layers, undo, reload and export."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/paints.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/support documents the shortcut. Compare the behavior with multiple paints and text in the editor."
+      "notes": "https://paper.design/docs/support documents Shift+X. The Poolside fixture exercises solid paint swaps, hidden paints, frame insets, multi-selection, undo, repeat and reload. Draftroom preserves positive widths and uses one pixel otherwise. Confirm defaults and visibility with Paper. Multiple paints remain open under rendering.fills-strokes-corners."
     },
     {
       "id": "rendering.eyedropper",

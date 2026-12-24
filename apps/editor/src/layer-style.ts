@@ -1,11 +1,13 @@
 import type { CSSProperties } from "react";
-import type { Layer } from "@draftroom/core";
+import { visibleStroke, type Layer } from "@draftroom/core";
 import { axis, flowAxis } from "./geometry.ts";
 import { sizeStyle } from "./sizing.ts";
 
 /** Keep positioning, paint and layout consistent between the stage and standalone HTML. */
 export function layerStyle(node: Layer, parent: Layer | undefined): CSSProperties {
   const free = flowAxis(parent, node) === undefined;
+  const border = visibleStroke(node.border);
+  const glyphs = visibleStroke(node.textStroke);
 
   return {
     position: free ? "absolute" : "relative",
@@ -15,10 +17,11 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
     top: free ? node.y : undefined,
     transform: "rotate(" + String(node.rotation) + "deg)",
     opacity: node.opacity,
-    border:
-      node.border === undefined
-        ? undefined
-        : String(node.border.width) + "px solid " + node.border.color,
+    border: border === undefined ? undefined : String(border.width) + "px solid " + border.color,
+    color:
+      node.kind === "Text" ? (node.fillEnabled === false ? "transparent" : node.fill) : undefined,
+    WebkitTextStrokeWidth: glyphs === undefined ? undefined : String(glyphs.width) + "px",
+    WebkitTextStrokeColor: glyphs?.color,
     borderRadius: node.kind === "Ellipse" ? "50%" : node.radius,
     background:
       node.kind === "Text" || node.group === true || node.fillEnabled === false

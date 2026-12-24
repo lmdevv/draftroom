@@ -63,7 +63,9 @@ Use **+** beside **Pages** to add a page. Double-click a page name to rename it.
 
 Switching pages clears the selection and restores the last pan and zoom for that page during this session.
 
-To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, uniform borders and flex layout. Select a frame or shape to change its border color and width. A width of zero hides the border.
+To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, uniform borders and flex layout. Select a frame or shape to change its border color and width. For text, Text stroke outlines the letters and leaves any imported box border alone. A width of zero hides the stroke.
+
+Press Shift+X or click Swap fill and stroke to exchange solid colors and visibility across the selection. Undo restores the selection’s paints in one step. Use the eye buttons to hide a paint and keep its settings. Turning a fill into a stroke reuses its previous positive width or starts at one pixel.
 
 Select a single editable layer and scroll to **Export** in the inspector. Choose PNG or WebP for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, then click the download button. The default is 2×. Canvas zoom has no effect on output size.
 

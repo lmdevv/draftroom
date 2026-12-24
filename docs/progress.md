@@ -228,6 +228,12 @@ Opacity used to fade selection controls along with the artwork. When the selecte
 
 The [selection tests](../apps/editor/e2e/transparent-selection.spec.ts) compare painted outline pixels before and after setting the title to zero opacity, resize the transparent title, undo and check its PNG. The Tickets fixture clips a rotated child in a scrolling translucent frame at 125% zoom. The Relay fixture exercises a Fill child next to a fixed sibling. Compare with original fixtures in Paper.
 
+## Solid paint swaps and text outlines
+
+Shift+X and the inspector exchange solid fill and stroke on each editable selection root in one undo step. Hidden strokes keep their widths without adding frame insets. Text stores a separate glyph outline so imported box borders survive. Earlier documents load with no glyph outline and their existing borders enabled.
+
+The [Poolside tests](../apps/editor/e2e/paints.spec.ts) exercise mixed and locked selections, repeated swaps, zero and hidden paints, text editing, reload and offline HTML. The [MCP test](../apps/editor/e2e/mcp.spec.ts) reads and searches outlined text, restores a hidden fill and undoes both edits. [Paper’s shortcuts](https://paper.design/docs/support) and [build log](https://paper.design/build-log) confirm the shortcut and text stroke controls. Compare the one-pixel default, disabled paints, wrapping and clipping directly. Stacked paints remain open.
+
 ## Next
 
-Support swapping fill and stroke with Shift and X. Check missing and disabled paints, border width, text, protected and mixed selections, undo and export. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.
+Check outlined text through HTML import and paste, including transparent fills and empty or inherited stroke settings. Then sample canvas colors at high zoom. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.

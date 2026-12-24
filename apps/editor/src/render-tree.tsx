@@ -1,5 +1,11 @@
 import type { ReactNode } from "react";
-import { typographyOf, type Command, type Layer, type LayerId } from "@draftroom/core";
+import {
+  visibleStroke,
+  typographyOf,
+  type Command,
+  type Layer,
+  type LayerId,
+} from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { textBox, typeStyle } from "./typography.ts";
@@ -38,7 +44,7 @@ export function renderTree(
     const selected = selection.has(node.id);
     const frame = node.kind === "Frame";
     const direction = axis(node);
-    const border = node.border?.width ?? 0;
+    const border = visibleStroke(node.border)?.width ?? 0;
 
     return (
       <div
@@ -60,7 +66,6 @@ export function renderTree(
           ...projection,
           ...layerStyle(node, container),
           pointerEvents: node.locked ? "none" : undefined,
-          color: node.fill,
           fontSize: node.fontSize,
           fontWeight: node.bold ? 800 : 400,
         }}
@@ -112,7 +117,7 @@ export function renderTree(
 /** The grip identifies its target even when rendered outside the artwork. */
 export function SelectionBounds({ layer, zoom }: { layer: Layer; zoom: number }) {
   return (
-    <span className="bounds" style={{ inset: -(layer.border?.width ?? 0) }}>
+    <span className="bounds" style={{ inset: -(visibleStroke(layer.border)?.width ?? 0) }}>
       {layer.locked ? null : (
         <span
           className="grip"

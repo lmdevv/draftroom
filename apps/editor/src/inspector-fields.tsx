@@ -141,3 +141,46 @@ export function OpacityInput({
     </label>
   );
 }
+
+/** Commit nonnegative spacing or stroke widths on blur. */
+export function SpacingInput({
+  label,
+  value,
+  onCommit,
+}: {
+  label: "Gap" | "Padding" | "Border width" | "Text stroke width";
+  value: number;
+  onCommit: (next: number) => void;
+}) {
+  const formatted = Number(value.toFixed(2));
+
+  return (
+    <label className="field">
+      <span>{label.endsWith("width") ? "Width" : label}</span>
+      <input
+        type="number"
+        min={0}
+        aria-label={label}
+        key={value}
+        defaultValue={formatted}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        onBlur={(e) => {
+          const next = e.currentTarget.valueAsNumber;
+
+          if (!Number.isFinite(next) || next === formatted) {
+            e.currentTarget.value = String(formatted);
+
+            return;
+          }
+
+          const result = Math.max(0, next);
+          e.currentTarget.value = String(result);
+
+          if (result !== value) onCommit(result);
+        }}
+      />
+    </label>
+  );
+}

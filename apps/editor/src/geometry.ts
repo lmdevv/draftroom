@@ -1,4 +1,11 @@
-import { descendants, type Layer, type Sheet, type Point, LayerId } from "@draftroom/core";
+import {
+  visibleStroke,
+  descendants,
+  type Layer,
+  type Sheet,
+  type Point,
+  LayerId,
+} from "@draftroom/core";
 
 /** A gesture snapshot includes browser offsets only when measured at pointer down. */
 export type Scene = {
@@ -22,7 +29,7 @@ export function flowAxis(parent: Layer | undefined, child: Layer): "row" | "colu
 /** The content origin starts inside the border and moves opposite to scrolling. */
 export function contentOffset(scene: Scene, layer: Layer): Point {
   const scroll = scene.scroll.get(layer.id);
-  const inset = layer.border?.width ?? 0;
+  const inset = visibleStroke(layer.border)?.width ?? 0;
 
   return { x: (scroll?.x ?? 0) - inset, y: (scroll?.y ?? 0) - inset };
 }

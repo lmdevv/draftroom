@@ -17,6 +17,12 @@ const color = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i));
 
 const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
+const stroke = Schema.Struct({
+  width: spacing,
+  color,
+  enabled: Schema.optionalKey(Schema.Boolean),
+});
+
 const pin = Schema.Literals(["start", "center", "end", "stretch"]);
 
 const pins = Schema.Struct({ horizontal: pin, vertical: pin });
@@ -34,7 +40,8 @@ export const Layer = Schema.Struct({
   widthSizing: Schema.optionalKey(sizing),
   heightSizing: Schema.optionalKey(sizing),
   fillEnabled: Schema.optionalKey(Schema.Boolean),
-  border: Schema.optionalKey(Schema.Struct({ width: spacing, color })),
+  border: Schema.optionalKey(stroke),
+  textStroke: Schema.optionalKey(stroke),
   group: Schema.optionalKey(Schema.Literal(true)),
   pins: Schema.optionalKey(Schema.NullOr(pins)),
   layout: Schema.optionalKey(layout),
@@ -98,14 +105,14 @@ export function validTree(doc: Pick<Sheet, "layers">) {
 
     if (layer.parent === null && layer.pins != null) return false;
 
-    if (layer.kind !== "Text" && layer.typography !== undefined) return false;
+    if (layer.kind !== "Text" && (layer.typography !== undefined || layer.textStroke !== undefined))
+      return false;
     ids.add(layer.id);
 
     if (layer.kind === "Frame") frames.add(layer.id);
     else if (
       layer.layout !== undefined ||
       layer.overflow !== undefined ||
-      layer.fillEnabled !== undefined ||
       layer.group !== undefined
     )
       return false;

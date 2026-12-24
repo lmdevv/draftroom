@@ -83,10 +83,11 @@
 .fill-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 6px;
   margin-bottom: 15px;
 }
 .fill-head h2 {
+  margin-right: auto;
   margin-bottom: 0;
 }
 .fill-toggle {

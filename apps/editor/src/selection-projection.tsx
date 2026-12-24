@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { LayerId } from "@draftroom/core";
+import { visibleStroke, type LayerId } from "@draftroom/core";
 import { axis, type Scene } from "./geometry.ts";
 import { SelectionBounds } from "./render-tree.tsx";
 
@@ -27,7 +27,7 @@ function renderBranch(
     const node = scene.byId.get(child.id);
 
     if (node === undefined || node.hidden) continue;
-    const border = node.border?.width ?? 0;
+    const border = visibleStroke(node.border)?.width ?? 0;
 
     items.push(
       <div

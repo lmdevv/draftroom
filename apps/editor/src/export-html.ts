@@ -72,7 +72,7 @@ function render(scene: Scene, root: Layer, target: Target) {
       const type = typographyOf(node);
 
       if (type.family === "Inter Variable") styles.add(type.italic === true ? "italic" : "normal");
-      style(element, { margin: 0, color: node.fill, fontSize: node.fontSize, ...typeStyle(type) });
+      style(element, { margin: 0, fontSize: node.fontSize, ...typeStyle(type) });
       const copy = doc.createElement("span");
       style(copy, {
         display: "block",

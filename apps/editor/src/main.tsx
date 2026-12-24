@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import {
   editableRoots,
+  swapPaints,
   toWorld,
   zoomAt,
   type Camera,
@@ -262,6 +263,13 @@ function Editor() {
 
   const canDistribute = movable.length >= 3;
 
+  function swapSelectionPaints() {
+    if (hasActiveGesture()) return;
+    const edits = swapPaints(members);
+
+    if (edits.size > 0) session.dispatch({ kind: "change", edits });
+  }
+
   function order(direction: LayerOrder) {
     if (members.length === 0 || hasActiveGesture()) return;
 
@@ -422,6 +430,14 @@ function Editor() {
         });
       } else if (numeric.target === "actual") zoom(1 / camera.zoom);
       else center(numeric.target);
+
+      return;
+    }
+
+    if (!command && !e.altKey && e.shiftKey && e.code === "KeyX" && members.length > 0) {
+      e.preventDefault();
+
+      if (!e.repeat) swapSelectionPaints();
 
       return;
     }
@@ -853,6 +869,7 @@ function Editor() {
       </main>
       <Inspector
         nameRef={layerName}
+        swap={swapSelectionPaints}
         exportControls={{ scale, setScale, onExport: exportSelection }}
         nudge={nudge}
         order={order}
