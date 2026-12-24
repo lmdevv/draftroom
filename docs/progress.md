@@ -412,8 +412,16 @@ The first paste placed the frame at its canvas coordinates of −210, −120. To
 
 This exports one class per layer. Matching names can produce the same selector. Fonts and markup come from the consuming project. Token references and direct comparison remain open.
 
+## Solid color tokens
+
+At `190cd6a` the Fill panel offered no action to save the teal sail in the original Cove design as a shared color. Create a token from one solid fill or text color, bind it on another page and use the pencil to edit it. Save commits one history entry across the file, including hidden and locked uses. A direct paint override detaches the edited layer. A duplicate keeps its link. A pasted layer keeps a link only if the destination has the same token ID and color. Otherwise it keeps its resolved paint.
+
+The [Cove browser tests](../apps/editor/e2e/color-tokens.spec.ts) exercise editing, cancellation, undo, redo, reopening JSON, reload, detachment, deletion, clipboard transfer and invalid file recovery. I inspected the controls at 1440 and 900 pixels. The duplicate-name message initially appeared below the narrow viewport. The test now checks that the entire alert is visible and the name input has focus. The [MCP test](../apps/editor/e2e/mcp.spec.ts) verifies undo restores a binding after a raw color override. [Core tests](../packages/core/src/color-tokens.test.ts) cover legacy files, validation, protected layers and cross-page propagation.
+
+Copied CSS uses a stable custom property with the resolved fallback. In a fresh offline document the default sail rendered in teal. Defining the property in red changed both the sail and the label while preserving the label’s 40% fill opacity. Only solid fill and text color are bindable. This check uses Chromium. Direct comparisons remain pending.
+
 ## Next
 
-Add reusable document colors with binding, editing across pages, detachment, deletion, undo, JSON round trips and CSS custom properties. Follow with typography tokens. Keep multi-fill editing, image fills and border placement open. Team workspaces and collaboration remain outside version one.
+Build typography tokens that bind a type style across pages and retain resolved text styling on detachment. Exercise file round trips, manual overrides, history and CSS output. Keep numeric variables, themes, multi-fill editing, image fills and border placement open. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

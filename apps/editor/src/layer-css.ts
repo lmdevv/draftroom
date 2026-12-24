@@ -1,4 +1,4 @@
-import { Struct } from "effect";
+import { Predicate, Struct } from "effect";
 import type { CSSProperties } from "react";
 import { typographyOf, type Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
@@ -20,6 +20,23 @@ function layerProperties(layer: Layer, parent: Layer | undefined): CSSProperties
     boxSizing: "border-box",
     ...layerStyle(layer, parent),
   };
+
+  if (
+    layer.fillToken !== undefined &&
+    layer.fillEnabled !== false &&
+    Predicate.isString(layer.fill)
+  ) {
+    const variable = "var(--color-" + layer.fillToken + ", " + layer.fill + ")";
+    const alpha = layer.fillOpacity ?? 1;
+
+    const paint =
+      alpha === 1
+        ? variable
+        : "color-mix(in srgb, " + variable + " " + String(alpha * 100) + "%, transparent)";
+
+    if (layer.kind === "Text") base.color = paint;
+    else base.backgroundColor = paint;
+  }
 
   if (parent === undefined) {
     base.position = "relative";

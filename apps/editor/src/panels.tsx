@@ -21,7 +21,13 @@ import {
   Type,
   Ungroup,
 } from "lucide-react";
-import { movableLayer, type Layer, type LayerId, type LayerOrder } from "@draftroom/core";
+import {
+  type DesignFile,
+  movableLayer,
+  type Layer,
+  type LayerId,
+  type LayerOrder,
+} from "@draftroom/core";
 import { CornerControls } from "./corner-controls.tsx";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { ResizeControls, RenderedSize } from "./resize-controls.tsx";
@@ -688,6 +694,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  colorTokens: DesignFile["colorTokens"];
   cssHostRef: Ref<HTMLDivElement>;
   gradientMode: GradientMode;
   guides: GuideVisibility;
@@ -717,6 +724,7 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
+  colorTokens,
   cssHostRef,
   gradientMode,
   guides,
@@ -1044,6 +1052,7 @@ export function Inspector({
         </>
       ) : null}
       <PaintControls
+        colorTokens={colorTokens}
         gradientMode={gradientMode}
         styles={styles}
         sample={sample}

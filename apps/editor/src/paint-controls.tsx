@@ -4,12 +4,14 @@ import {
   blendModes,
   paintEdits,
   type PaintChannel,
+  type DesignFile,
   strokeOf,
   strokePatch,
   visibleStroke,
   type Layer,
   type LayerId,
 } from "@draftroom/core";
+import { ColorTokenControls } from "./color-token-controls.tsx";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
 import { changeFill, gradientCss, type Gradient } from "./gradients.ts";
@@ -71,6 +73,7 @@ export type GradientMode = { readonly active: boolean; readonly toggle: () => vo
 
 /** A shared swap command applies to each selected layer's own paints. */
 export function PaintControls({
+  colorTokens,
   gradientMode,
   styles,
   layers,
@@ -78,6 +81,7 @@ export function PaintControls({
   swap,
   sample,
 }: {
+  colorTokens: DesignFile["colorTokens"];
   gradientMode: GradientMode;
   styles: (action: StyleAction) => void;
   layers: readonly Layer[];
@@ -188,6 +192,13 @@ export function PaintControls({
             </>
           ) : null}
         </div>
+        {single && Predicate.isString(first.fill) ? (
+          <ColorTokenControls
+            key={JSON.stringify([first.id, first.fillToken])}
+            layer={first}
+            tokens={colorTokens ?? []}
+          />
+        ) : null}
         {editable ? (
           <div className="wrap-actions">
             {styleCommands.map(({ action, label, key }) => (

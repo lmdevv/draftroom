@@ -1,0 +1,46 @@
+.color-tokens {
+  margin-top: 8px;
+}
+.token-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.token-row .frame-select {
+  flex: 1;
+  min-width: 0;
+}
+.token-row button svg {
+  width: 14px;
+  height: 14px;
+}
+.token-row .new-token {
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+  padding: 5px;
+}
+.color-tokens form {
+  display: grid;
+  gap: 6px;
+}
+.color-tokens small {
+  line-height: 1.5;
+  color: var(--muted);
+}
+.color-tokens form button {
+  height: 28px;
+  background: var(--soft);
+  padding: 0 9px;
+  font-size: 11px;
+}
+.color-tokens form button[type="submit"] {
+  margin-left: auto;
+  color: white;
+  background: var(--accent);
+}
+.color-tokens [role="alert"] {
+  scroll-margin-block: 12px;
+  color: #ae3423;
+  overflow-wrap: anywhere;
+}

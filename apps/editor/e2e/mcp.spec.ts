@@ -2254,3 +2254,33 @@ test("MCP positions new artboards beside measured inactive roots unless left is 
     await client.close();
   }
 });
+
+test("MCP paint overrides detach a color token and undo restores its reference", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    await button(page, "FORMA").click();
+    await button(page, "Create color token").click();
+    await page.getByLabel("Color token name").fill("Press ink");
+    await button(page, "Save token").click();
+    const binding = page.getByLabel("Fill token", { exact: true });
+    const id = await binding.inputValue();
+    expect(id).toMatch(/^press-ink-/);
+    await invoke(client, "update_styles", {
+      updates: [{ nodeIds: ["FORMA"], styles: { color: "#b74928" } }],
+    });
+    const text = page.locator('[data-id="FORMA"]');
+    await expect(text).toHaveCSS("color", "rgb(183, 73, 40)");
+    await expect(binding).toHaveValue("");
+    await button(page, "Undo").click();
+    await button(page, "FORMA").click();
+    await expect(text).toHaveCSS("color", "rgb(32, 33, 30)");
+    await expect(binding).toHaveValue(id);
+  } finally {
+    await client.close();
+  }
+});

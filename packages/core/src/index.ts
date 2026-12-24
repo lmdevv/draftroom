@@ -23,6 +23,8 @@ export type { LayerOrder } from "./order.ts";
 
 export {
   blendModes,
+  ColorToken,
+  ColorTokenId,
   editableRoots,
   Layer,
   LayerId,
@@ -30,6 +32,8 @@ export {
   type LayoutGuide,
   type Sheet,
 } from "./model.ts";
+
+export { changeColorToken, reconcileColorTokens, type ColorTokenCommand } from "./color-tokens.ts";
 
 export {
   PageId,

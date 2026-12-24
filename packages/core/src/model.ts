@@ -15,6 +15,26 @@ const sizing = Schema.Struct({
 
 const color = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i));
 
+/** The ID also forms the suffix of a CSS custom property. */
+export const ColorTokenId = Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/)).pipe(
+  Schema.brand("ColorTokenId"),
+);
+
+export type ColorTokenId = typeof ColorTokenId.Type;
+
+const colorTokenName = Schema.NonEmptyString.check(
+  Schema.makeFilter((name) => name === name.trim()),
+);
+
+/** File-scoped solid fill color token with a trimmed nonblank name and six-digit hex value. */
+export const ColorToken = Schema.Struct({
+  id: ColorTokenId,
+  name: colorTokenName,
+  value: color,
+});
+
+export type ColorToken = typeof ColorToken.Type;
+
 const opacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
 const percentage = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
@@ -179,6 +199,7 @@ export const Layer = Schema.Struct({
   heightSizing: Schema.optionalKey(sizing),
   fillEnabled: Schema.optionalKey(Schema.Boolean),
   fillOpacity: Schema.optionalKey(opacity),
+  fillToken: Schema.optionalKey(ColorTokenId),
   border: Schema.optionalKey(stroke),
   textStroke: Schema.optionalKey(stroke),
   shadows: Schema.optionalKey(Schema.Array(shadow)),
@@ -211,6 +232,16 @@ export const Layer = Schema.Struct({
 });
 
 export type Layer = typeof Layer.Type;
+
+/** Bound layers keep a resolved solid fill for rendering and portable copies. */
+export function validFillToken(layer: Layer, tokens: ReadonlyMap<ColorTokenId, ColorToken>) {
+  return (
+    layer.fillToken === undefined ||
+    (layer.group !== true &&
+      Predicate.isString(layer.fill) &&
+      tokens.get(layer.fillToken)?.value.toLowerCase() === layer.fill.toLowerCase())
+  );
+}
 
 const sheet = Schema.Struct({
   version: Schema.Literal(1),
@@ -252,7 +283,8 @@ export function validTree(doc: Pick<Sheet, "layers">) {
     if (layer.kind !== "Text" && (layer.typography !== undefined || layer.textStroke !== undefined))
       return false;
 
-    if (layer.group === true && !Predicate.isString(layer.fill)) return false;
+    if (layer.group === true && (!Predicate.isString(layer.fill) || layer.fillToken !== undefined))
+      return false;
 
     if (layer.group === true && layer.shadows !== undefined && layer.shadows.length > 0)
       return false;

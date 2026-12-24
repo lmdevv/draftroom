@@ -1,5 +1,14 @@
-import { Array as Arr, Effect, Predicate, Schema } from "effect";
-import { documentSchema, Layer, validTree, type LayerId, type Sheet } from "./model.ts";
+import { Array as Arr, Effect, Predicate, Schema, Struct } from "effect";
+import {
+  ColorToken,
+  documentSchema,
+  Layer,
+  validTree,
+  validFillToken,
+  type ColorTokenId,
+  type LayerId,
+  type Sheet,
+} from "./model.ts";
 
 export const PageId = Schema.NonEmptyString.pipe(Schema.brand("PageId"));
 
@@ -53,10 +62,21 @@ const design = Schema.Struct({
   activePageId: PageId,
   pages: Schema.NonEmptyArray(page),
   dividers: Schema.optionalKey(Schema.Array(divider)),
+  colorTokens: Schema.optionalKey(Schema.Array(ColorToken)),
 }).check(
-  Schema.makeFilter(({ pages, activePageId, dividers = [] }) => {
+  Schema.makeFilter(({ pages, activePageId, dividers = [], colorTokens = [] }) => {
     const ids = new Set<string>();
     const layers = new Set<LayerId>();
+    const tokens = new Map<ColorTokenId, ColorToken>();
+    const tokenNames = new Set<string>();
+
+    for (const token of colorTokens) {
+      const normalized = token.name.toLowerCase();
+
+      if (tokens.has(token.id) || tokenNames.has(normalized)) return false;
+      tokens.set(token.id, token);
+      tokenNames.add(normalized);
+    }
 
     for (const item of pages) {
       if (ids.has(item.id)) return false;
@@ -65,6 +85,8 @@ const design = Schema.Struct({
       for (const layer of item.layers) {
         if (layers.has(layer.id)) return false;
         layers.add(layer.id);
+
+        if (!validFillToken(layer, tokens)) return false;
       }
     }
 
@@ -98,20 +120,30 @@ export type PageCommand =
   | { readonly kind: "select" | "delete"; readonly id: PageId }
   | { readonly kind: "move"; readonly id: PageId; readonly index: number };
 
-/** The original one-page format had no page name or identity. */
+/** The original one-page format had no page name, identity, or color token table. */
 export function fromSheet(sheet: Sheet): DesignFile {
   const id = PageId.make("canvas");
+
+  const layers = sheet.layers.some((layer) => layer.fillToken !== undefined)
+    ? sheet.layers.map((layer) =>
+        layer.fillToken === undefined ? layer : Struct.omit(layer, ["fillToken"]),
+      )
+    : sheet.layers;
 
   return {
     version: 2,
     name: sheet.name,
     activePageId: id,
-    pages: [{ id, name: "Canvas", layers: sheet.layers }],
+    pages: [{ id, name: "Canvas", layers }],
   };
 }
 
+const legacyDocument = documentSchema.check(
+  Schema.makeFilter((doc) => doc.layers.every((layer) => layer.fillToken === undefined)),
+);
+
 const decode = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Union([documentSchema, design])),
+  Schema.fromJsonString(Schema.Union([legacyDocument, design])),
   { onExcessProperty: "error" },
 );
 

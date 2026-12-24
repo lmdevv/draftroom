@@ -105,6 +105,10 @@ Select a frame or shape to change its border color and width. For text, Text str
 
 **Fill %** changes the fill without fading children or borders. For gradients it scales each stop’s opacity. Set the border or text stroke opacity separately. Swapping solid paints exchanges their opacity values too.
 
+To reuse a solid fill or text color, select the layer and click **Create color token**. Name the color and choose **Save token**. Select another layer with a solid fill and choose that name under **Fill token**. The pencil edits the shared color across all pages in one undo step. Fill opacity stays local to each layer.
+
+Choose **Detach** from the token list to keep the current color on just that layer. Picking another raw color also breaks its link. Deleting a token keeps the last color on every linked layer. Draftroom JSON preserves the links. **Copy CSS** includes a stable custom property with a fallback color, so the rule works before you define the variable.
+
 In **Layer effects**, choose a blend mode and set opacity for the entire layer. **Blur** softens the layer, including its children and shadows. **Backdrop blur** softens what shows through a translucent fill. Use pixel values for both. HTML import accepts one `blur()` each on `filter` and `backdrop-filter`. Unsupported chains trigger an omission notice. Export a common parent to include the artwork behind the layer.
 
 Use **Shadows** to add drop or inner shadows to a shape, frame or text box. The first shadow sits on top within its type. Use the arrows to reorder shadows and the eye to hide one without losing its settings. X, Y and Spread accept negative values. Blur starts at zero. Inline HTML supports `box-shadow` with pixel lengths and sRGB colors. JSON keeps hidden entries. To include an outer shadow in a raster download, export a parent frame with room around the layer.
