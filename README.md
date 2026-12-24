@@ -13,7 +13,7 @@ pnpm dev
 
 Open the local URL Vite prints. The starter poster is editable. Choose New document for an empty canvas. Draw a frame with F, then draw a rectangle, ellipse or text layer inside it with R, O or T. Press V to select. Shift-click adds to a selection. Double-click text to edit it directly. Press Escape to commit. Use the right panel to edit properties.
 
-Drag on empty canvas to select several layers. Shift adds to the selection. Hold Ctrl or Command to reach into groups or start a selection rectangle inside a frame. Use Ctrl or Command with right-click to pick a layer under another. Enter selects children, Escape goes up a level, and Tab or Shift+Tab cycles through siblings.
+Drag on empty canvas to select several layers. Shift adds to the selection. Hold Ctrl or Command to reach into groups or start a selection rectangle inside a frame. Use Ctrl or Command with right-click to pick a layer under another. Enter selects children, Escape goes up a level, Shift+Escape clears the selection, and Tab or Shift+Tab cycles through siblings.
 
 Use Ctrl or Command with A to select siblings. Add Shift to select the other siblings. Ctrl or Command with Shift and L toggles locking. Use H in place of L to toggle visibility. Locked and hidden layers stay accessible from Layers.
 
@@ -27,7 +27,7 @@ Choose Width sizing and Height sizing separately. Hug fits text or a stack to it
 
 For text, use Hug on both axes to follow explicit lines. Choose Fixed width and Hug height to wrap. Text overflow can clip, show a single line with an ellipsis, or clamp to a line count. Double-click to edit all the text, including hidden lines.
 
-Typography applies to the whole text layer. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B or I toggles bold or italic on selected layers. Use Ctrl or Command with Shift and comma or period to change font size.
+Typography applies to the whole text layer. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Use Ctrl or Command with Shift and comma or period to change font size.
 
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
 

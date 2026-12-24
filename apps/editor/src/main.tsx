@@ -314,7 +314,7 @@ function Editor() {
 
     if (key === "+" || key === "=") zoom(1.25);
     else if (key === "-") zoom(0.8);
-    else if (command && key === "escape") clear();
+    else if ((command || e.shiftKey) && key === "escape") clear();
     else if (command) {
       if (key === "g") {
         if (e.shiftKey) ungroup();

@@ -96,6 +96,10 @@ The [export test](../apps/editor/e2e/export.spec.ts) scans the copied JSX using 
 
 A review of [Paper’s build log](https://paper.design/build-log) added selection-menu copying, file covers and page markers, file management through MCP, agent setup, web snapshots, bulk invitations, Shift+Escape and underline shortcuts. These are documentation findings. Direct comparison and the independent gap review remain open.
 
+## Deselect and underline shortcuts
+
+Shift+Escape clears the [Swatches selection](../apps/editor/e2e/selection.spec.ts) directly. Escape moves up one level. The [mill sign test](../apps/editor/e2e/typography.spec.ts) uses Ctrl+U on two labels and a rectangle. A single undo restores plain text and strikethrough. Redo reapplies both underlines. Meta+U removes one. Inline editing keeps its own keys. These cases follow [Paper’s build log](https://paper.design/build-log) and still need live comparison.
+
 ## Next
 
-Check Shift+Escape and the underline shortcut on nested selections. Add selection-menu copying, then validated, undoable MCP edits behind separate write permission. Do not test invitations or file management on a shared team.
+Add selection-menu copying, then validated, undoable MCP edits behind separate write permission. Do not test invitations or file management on a shared team.

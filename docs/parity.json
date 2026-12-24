@@ -307,17 +307,17 @@
       "id": "input.deselect-all",
       "area": "input",
       "title": "Clear nested selection in one step",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Shift+Escape deselects nested layers directly.",
       "acceptanceCriteria": [
         "The selection clears even when a nested layer has a selectable parent.",
         "Plain Escape still navigates to a parent and text fields retain editing behavior."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/selection.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+      "notes": "Shift+Escape clears both children of Palette without an undo entry. Plain Escape ascends and inline editing keeps its selection. Direct comparison is pending."
     },
     {
       "id": "layout.flex-stack",
@@ -612,17 +612,17 @@
       "id": "text.underline-shortcut",
       "area": "text",
       "title": "Toggle underline from the keyboard",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Command or Ctrl with U applies underline to selected text.",
       "acceptanceCriteria": [
         "The shortcut toggles underline without opening browser source view.",
         "Undo and redo restore the decoration and non-text layers stay unchanged."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/typography.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+      "notes": "Ctrl+U prevents the browser default and updates both selected labels. Undo restores strikethrough, Meta+U toggles off and inline input keeps its key handling. Direct comparison is pending."
     },
     {
       "id": "artboards.presets-and-creation",

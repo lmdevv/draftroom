@@ -79,6 +79,14 @@ function formatKey(event: KeyboardEvent, layer: Layer): Patch | undefined {
     if (!altKey && code === "KeyI")
       return { typography: { ...style, italic: style.italic !== true } };
 
+    if (!altKey && code === "KeyU")
+      return {
+        typography: {
+          ...style,
+          decoration: style.decoration === "underline" ? "none" : "underline",
+        },
+      };
+
     if (altKey) {
       const align = alignments.get(code);
 

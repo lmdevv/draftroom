@@ -162,6 +162,61 @@ test("typography shortcuts edit selected text together and leave inline input al
   await expect(label).toHaveCSS("font-weight", "500");
 });
 
+test("underline shortcut edits only selected text and restores each decoration on undo", async ({
+  page,
+}, info) => {
+  const price = {
+    ...title,
+    id: LayerId.make("price"),
+    name: "Price",
+    text: "$24",
+    typography: { ...style, decoration: "line-through" as const },
+  };
+
+  const rule = {
+    ...newLayer(
+      LayerId.make("rule"),
+      "Rectangle",
+      { x: 0, y: 0, width: 90, height: 4 },
+      placard.id,
+    ),
+    name: "Rule",
+  };
+
+  const first = await open(page, title, [price, rule]);
+  const label = first.locator(".copy");
+  const amount = page.locator('[data-id="price"] .copy');
+  const bar = page.locator('[data-id="rule"]');
+  await page.getByRole("button", { name: "Price", exact: true }).click({ modifiers: ["Shift"] });
+  await page.getByRole("button", { name: "Rule", exact: true }).click({ modifiers: ["Shift"] });
+  await page.evaluate(() =>
+    window.addEventListener("keydown", (event) => {
+      if (event.code === "KeyU") document.body.dataset.handled = String(event.defaultPrevented);
+    }),
+  );
+  await page.keyboard.press("Control+u");
+  await expect(page.locator("body")).toHaveAttribute("data-handled", "true");
+  await expect(label).toHaveCSS("text-decoration-line", "underline");
+  await expect(amount).toHaveCSS("text-decoration-line", "underline");
+  await expect(bar).toHaveCSS("text-decoration-line", "none");
+  await page.screenshot({ path: info.outputPath("underlined.png") });
+  await page.keyboard.press("Control+z");
+  await expect(label).toHaveCSS("text-decoration-line", "none");
+  await expect(amount).toHaveCSS("text-decoration-line", "line-through");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(amount).toHaveCSS("text-decoration-line", "underline");
+  await first.click();
+  await page.keyboard.press("Meta+u");
+  await expect(label).toHaveCSS("text-decoration-line", "none");
+  await expect(amount).toHaveCSS("text-decoration-line", "underline");
+  await page.keyboard.press("Enter");
+  const input = page.getByLabel("Edit on canvas");
+  await input.press("Control+u");
+  await expect(page.locator("body")).toHaveAttribute("data-handled", "false");
+  await input.press("Shift+Escape");
+  await expect(page.getByLabel("Text decoration")).toHaveValue("none");
+});
+
 test("typography controls change the stack, validate metrics and persist through reload", async ({
   page,
 }, info) => {

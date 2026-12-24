@@ -161,6 +161,21 @@ test("deep selection navigates groups, siblings and parents while skipping prote
   await expect(chosen(page)).toHaveCount(0);
 });
 
+test("Shift+Escape clears nested siblings in one step without changing history", async ({
+  page,
+}, info) => {
+  await open(page, tree);
+  await layer(page, "mint").click({ modifiers: ["Control"] });
+  await page.keyboard.press("Control+a");
+  await expect(chosen(page)).toHaveText(["Plum", "Mint"]);
+  await page.keyboard.press("Shift+Escape");
+  await expect(chosen(page)).toHaveCount(0);
+  await expect(page.getByLabel("Small nudge")).toBeVisible();
+  await page.screenshot({ path: info.outputPath("deselected.png") });
+  await page.keyboard.press("Control+z");
+  await expect(layer(page, "board")).toHaveCount(0);
+});
+
 test("locked or hidden branches cannot be nudged, resized or deleted", async ({ page }) => {
   await open(page, tree);
   const palette = layer(page, "g");
