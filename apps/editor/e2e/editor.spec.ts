@@ -385,3 +385,22 @@ test("fit selection follows a scrolled flex row and fit page skips hidden roots"
   expect(first.x).toBeCloseTo(viewport.x + 55, 0);
   expect(last.x + last.width).toBeCloseTo(viewport.x + viewport.width - 55, 0);
 });
+
+test("the compact inspector keeps a three-digit corner radius fully visible", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Poster 01", exact: true }).click();
+  const radius = page.getByLabel("radius", { exact: true });
+  await radius.fill("100");
+  await radius.press("Enter");
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect(radius).toHaveValue("100");
+  expect(await radius.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+  await page.setViewportSize({ width: 720, height: 700 });
+  expect(await radius.evaluate((node) => node.scrollWidth - node.clientWidth)).toBe(0);
+  await radius.locator("..").screenshot({ path: info.outputPath("compact-radius.png") });
+  await radius.press("ArrowUp");
+  await radius.press("Enter");
+  await expect(radius).toHaveValue("101");
+});

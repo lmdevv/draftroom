@@ -262,6 +262,11 @@ textarea {
   padding: 0;
   appearance: textfield;
 }
+.field input[type="number"]::-webkit-inner-spin-button,
+.field input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
 .field input[type="color"] {
   appearance: auto;
   cursor: pointer;
@@ -398,6 +403,10 @@ button[aria-pressed="true"]:not(.item):hover {
   }
   .name {
     width: 146px;
+  }
+  .field:has(input[type="number"]) {
+    gap: 5px;
+    padding-inline: 6px;
   }
 }
 @media (max-width: 730px) {
