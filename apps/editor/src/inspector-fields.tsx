@@ -148,6 +148,7 @@ export function OpacityInput({
 
 /** Commit a bounded inspector value once when the field loses focus. */
 export function NumberField({
+  caption,
   min = 0,
   max,
   integer = false,
@@ -156,6 +157,7 @@ export function NumberField({
   onCommit,
 }: {
   label: string;
+  caption?: string;
   min?: number;
   max?: number;
   integer?: boolean;
@@ -166,7 +168,7 @@ export function NumberField({
 
   return (
     <label className="field">
-      <span>{label.endsWith("width") ? "Width" : label}</span>
+      <span>{caption ?? (label.endsWith("width") ? "Width" : label)}</span>
       <input
         type="number"
         min={min}

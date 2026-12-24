@@ -1,3 +1,4 @@
+import type { ExportSize } from "./export-size.ts";
 import { Effect } from "effect";
 import type { Layer } from "@draftroom/core";
 import type { CopyOptions } from "./copy-layer.ts";
@@ -7,7 +8,7 @@ import { exportComponent } from "./export-jsx.ts";
 import { encodeImage, type ImageFormat } from "./raster.ts";
 
 export type ExportOptions =
-  | { readonly format: ImageFormat; readonly scale: 1 | 2 | 3 }
+  | { readonly format: ImageFormat; readonly scale: ExportSize }
   | { readonly format: "tsx" | "tailwind" }
   | { readonly format: "html" };
 
@@ -44,6 +45,7 @@ export const exportLayer = Effect.fn("layer.export")(function* (
       };
     }
 
+    case "avif":
     case "jpeg":
     case "png":
     case "webp": {

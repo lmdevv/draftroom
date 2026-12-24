@@ -1020,7 +1020,9 @@ export function Inspector({
         swap={swap}
       />
       {layers.length === 1 && kind === "Text" ? <TypographyControls layer={first} /> : null}
-      {selection.size === 1 ? <ExportControls {...exportControls} /> : null}
+      {selection.size === 1 ? (
+        <ExportControls {...exportControls} stage={stage} layer={first} />
+      ) : null}
     </aside>
   );
 }

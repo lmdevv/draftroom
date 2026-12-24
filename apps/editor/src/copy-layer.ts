@@ -1,3 +1,4 @@
+import type { ExportSize } from "./export-size.ts";
 import { Effect, Schema } from "effect";
 import { layerClipboardMarker, type Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
@@ -67,7 +68,7 @@ export const readLayerSource = Effect.fn("layer.readClipboard")(function* () {
 /** Target format for copying a selected layer branch to the clipboard. */
 export type CopyOptions =
   | { readonly format: "react" | "tailwind" | "clone" }
-  | { readonly format: "png"; readonly scale: 1 | 2 | 3 };
+  | { readonly format: "png"; readonly scale: ExportSize };
 
 /** Copy one measured branch to the clipboard without modifying editor state or undo history. */
 export const copyLayer = Effect.fn("layer.copy")(function* (

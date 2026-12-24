@@ -49,7 +49,32 @@ export function ResizeControls({
   });
 }
 
-/** Border box measurements stay in document units at any zoom or rotation. */
+/** Observe layout in local coordinates, independent of camera zoom and rotation. */
+export function useRenderedSize(layer: Layer, stage: RefObject<HTMLElement | null>) {
+  const [size, setSize] = useState<Pick<Layer, "id" | "width" | "height">>();
+  const responsive = layer.widthSizing !== undefined || layer.heightSizing !== undefined;
+  useLayoutEffect(() => {
+    if (!responsive) return undefined;
+    const id = layer.id;
+    const element = stage.current?.querySelector('.stage [data-id="' + CSS.escape(id) + '"]');
+
+    if (!element) return undefined;
+
+    const observer = new ResizeObserver(([entry]) => {
+      const bounds = entry?.borderBoxSize[0];
+
+      if (bounds !== undefined && bounds.inlineSize > 0 && bounds.blockSize > 0)
+        setSize({ id, width: bounds.inlineSize, height: bounds.blockSize });
+    });
+
+    observer.observe(element, { box: "border-box" });
+
+    return () => observer.disconnect();
+  }, [layer, responsive, stage]);
+
+  return responsive && size?.id === layer.id ? size : layer;
+}
+
 export function RenderedSize({
   layer,
   stage,
@@ -57,29 +82,11 @@ export function RenderedSize({
   readonly layer: Layer;
   readonly stage: RefObject<HTMLElement | null>;
 }) {
-  const [size, setSize] = useState<string>();
-  useLayoutEffect(() => {
-    const element = stage.current?.querySelector('.stage [data-id="' + CSS.escape(layer.id) + '"]');
-
-    if (!element) return undefined;
-
-    const observer = new ResizeObserver(([entry]) => {
-      const bounds = entry?.borderBoxSize[0];
-
-      if (bounds !== undefined)
-        setSize(
-          String(Math.round(bounds.inlineSize)) + " × " + String(Math.round(bounds.blockSize)),
-        );
-    });
-
-    observer.observe(element, { box: "border-box" });
-
-    return () => observer.disconnect();
-  }, [layer, stage]);
+  const size = useRenderedSize(layer, stage);
 
   return (
     <span className="rendered-size" title="Rendered size in pixels">
-      {size}
+      {Math.round(size.width)} × {Math.round(size.height)}
     </span>
   );
 }

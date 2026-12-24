@@ -1,3 +1,4 @@
+import { sizeLabel, type ExportSize } from "./export-size.ts";
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { LayerId, type Layer, type Point } from "@draftroom/core";
 import { Check, Copy, Layers } from "lucide-react";
@@ -88,7 +89,7 @@ export function LayerPicker({
 }: {
   readonly picker: Picker;
   readonly selection: ReadonlySet<LayerId>;
-  readonly exportScale: 1 | 2 | 3;
+  readonly exportScale: ExportSize;
   readonly choose: (id: LayerId) => void;
   readonly transfer: (action: TransferAction) => void;
   readonly copySelection: (options: CopyOptions) => void;
@@ -198,7 +199,7 @@ export function LayerPicker({
               copySelection({ format: "png", scale: exportScale });
             }}
           >
-            <span>PNG · {exportScale}×</span>
+            <span>PNG · {sizeLabel(exportScale)}</span>
             <kbd>⌘ / Ctrl Shift C</kbd>
           </button>
           <button

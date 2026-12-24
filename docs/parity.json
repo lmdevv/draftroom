@@ -1241,17 +1241,17 @@
       "id": "output.export-presets",
       "area": "output",
       "title": "Size presets and AVIF export",
-      "status": "open",
+      "status": "implemented",
       "scenario": "The export panel supports scale or target dimensions and an AVIF download.",
       "acceptanceCriteria": [
         "Changing a width or height preserves the other dimension proportionally.",
         "The AVIF download decodes at the chosen size with correct transparency."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/export-size.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Compare with an original fixture."
+      "notes": "Paper documents size and scale presets and AVIF at https://paper.design/build-log. Print tests linked dimensions, rotated Fill bounds, clipboard sizing, offline AVIF decoding, alpha and recovery after a blocked encoder load. Compare the exact presets, rounding and compression settings directly."
     },
     {
       "id": "output.copy-react-and-png",

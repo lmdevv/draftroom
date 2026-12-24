@@ -84,7 +84,8 @@ import { textShortcuts } from "./typography.ts";
 import { McpConnection } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
 import { layerSource, type CopyOptions } from "./copy-layer.ts";
-import { copyShortcut, exportFactors } from "./export-controls.tsx";
+import type { ExportSize } from "./export-size.ts";
+import { copyShortcut } from "./export-controls.tsx";
 import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
 import { changeInterface, interfaceShortcut, type InterfaceMode } from "./interface-mode.ts";
 import { numericShortcut } from "./numeric-shortcuts.ts";
@@ -134,7 +135,7 @@ function Editor() {
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>("full");
   const [navigation, navigateWithKey] = useReducer(navigationKeys, null);
-  const [scale, setScale] = useState<keyof typeof exportFactors>("2");
+  const [scale, setScale] = useState<ExportSize>(2);
   const main = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const layerName = useRef<HTMLInputElement>(null);
@@ -780,8 +781,7 @@ function Editor() {
 
       if (e.repeat || hasActiveGesture()) return;
 
-      const options: CopyOptions =
-        format === "png" ? { format, scale: exportFactors[scale] } : { format };
+      const options: CopyOptions = format === "png" ? { format, scale } : { format };
 
       void exportSelection({ destination: "clipboard", ...options });
 
@@ -1074,7 +1074,7 @@ function Editor() {
         <Canvas
           commitCopies={commitCopies}
           key={design.activePageId}
-          exportScale={exportFactors[scale]}
+          exportScale={scale}
           resizeSelection={resizeSelection}
           transfer={(action) => {
             void transfer(action);

@@ -105,9 +105,9 @@ Press **I** to sample a canvas color into the selected fills. With nothing selec
 
 Press Shift+X or click Swap fill and stroke to exchange solid colors and visibility across the selection. Undo restores the selection’s paints in one step. Use the eye buttons to hide a paint and keep its settings. Turning a fill into a stroke reuses its previous positive width or starts at one pixel.
 
-Select a single editable layer and scroll to **Export** in the inspector. Choose PNG or WebP for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, then click the download button. The default is 2×. Canvas zoom has no effect on output size.
+Select a single editable layer and scroll to **Export** in the inspector. Choose PNG, WebP or AVIF for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, or enter a width or height in pixels. The other dimension follows the aspect ratio of the rotated artwork. Export starts at 2× and ignores canvas zoom. AVIF uses a local WebAssembly encoder that loads on demand.
 
-Right-click the selected layer on the canvas or use **Copy as** in the inspector. **PNG** or Ctrl/Command+Shift+C copies an image at the last export scale. **React** or Alt/Option+R copies JSX with inline styles. **Tailwind** or Alt/Option+T copies JSX with static utility classes. Both snippets use fonts from your project. If the browser denies clipboard access, use the download button.
+Right-click the selected layer on the canvas or use **Copy as** in the inspector. **PNG** or Ctrl/Command+Shift+C copies an image at the last export size. **React** or Alt/Option+R copies JSX with inline styles. **Tailwind** or Alt/Option+T copies JSX with static utility classes. Both snippets use fonts from your project. If the browser denies clipboard access, use the download button.
 
 Choose **Copy as → Clone tag** to reuse a layer on any page of the same file. Paste the tag on the canvas, include it in an HTML file, or pass it to MCP `write_html`. For example, this snippet uses the starter poster’s title twice.
 

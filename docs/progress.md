@@ -362,6 +362,12 @@ The inventory now tracks flex wrapping and CSS Grid separately. [Paper’s build
 
 The [offline export test](../apps/editor/e2e/html.spec.ts) originally looked only for individual font requests. It now checks the production font bundle too and confirms Chromium actually loaded a regular face from the downloaded file while offline. All 63 targeted production checks passed.
 
+## Export dimensions and AVIF
+
+On dea522c, [Print](../apps/editor/e2e/export-size.spec.ts) had scale presets alone. Asking Chromium’s canvas for AVIF returned a PNG. A local worker now loads the [jSquash AVIF encoder](https://github.com/jamsinclair/jSquash/tree/main/packages/avif) on demand. I inspected the export controls, PNG copy menu and offline image. Chromium decoded the downloaded AVIF at 253 × 127 with transparent corners and a translucent center. Blocking the encoder load reported a failure and left PNG export usable.
+
+Widths and heights follow the measured, rotated layer. A 90° child filling 260 × 160 px exported at 80 × 130 px and became 80 × 49 px at 0°. The PNG shortcut and menu use the same target. Changing export size leaves the document and undo history alone. [Paper’s build log](https://paper.design/build-log) lists AVIF and size presets. The linked dimensions, rounding and encoding settings are Draftroom choices pending comparison.
+
 ## Next
 
-Investigate output.export-presets. Check proportional width and height, target pixel dimensions and AVIF transparency in exported artwork. Direct comparisons still need an isolated Paper workspace for original fixtures. Team workspaces and collaboration remain outside version one.
+Investigate independent corner radii under rendering.fills-strokes-corners. Check editing, clipping, hit areas, style transfer, import and export. Keep gradients, multiple fills and border placement open. Direct comparisons still need an isolated Paper workspace for original fixtures. Team workspaces and collaboration remain outside version one.

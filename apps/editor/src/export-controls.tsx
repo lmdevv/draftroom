@@ -1,7 +1,12 @@
+import { Predicate } from "effect";
 import "./export-controls.css";
-import { useState } from "react";
+import { useState, type RefObject } from "react";
 import { Download } from "lucide-react";
-import { SelectField, type Choice } from "./inspector-fields.tsx";
+import type { Layer } from "@draftroom/core";
+import { imageDimensions, sizeLabel, type ExportSize } from "./export-size.ts";
+import { useRenderedSize } from "./resize-controls.tsx";
+import { enclosingBox } from "./hierarchy.ts";
+import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import type { ExportOptions, ExportRequest } from "./export-layer.ts";
 
 type Format = ExportOptions["format"];
@@ -10,6 +15,7 @@ const formats: readonly Choice<Format>[] = [
   { value: "png", label: "PNG" },
   { value: "jpeg", label: "JPEG" },
   { value: "webp", label: "WebP" },
+  { value: "avif", label: "AVIF" },
   { value: "tsx", label: "React TSX" },
   { value: "tailwind", label: "Tailwind TSX" },
   { value: "html", label: "HTML" },
@@ -24,8 +30,8 @@ export const codeChoices = [
 export const pngKeyShortcuts = "Control+Shift+C Meta+Shift+C";
 
 /** Accessible tooltip for PNG clipboard buttons at the active export scale. */
-export function pngCopyTitle(scale: 1 | 2 | 3): string {
-  return "Copy PNG at " + String(scale) + "× (Ctrl or Command + Shift + C)";
+export function pngCopyTitle(scale: ExportSize): string {
+  return "Copy PNG at " + sizeLabel(scale) + " (Ctrl or Command + Shift + C)";
 }
 
 /** Match physical copy shortcuts for PNG and code formats regardless of modifier-shifted characters. */
@@ -38,30 +44,85 @@ export function copyShortcut(event: KeyboardEvent): "png" | "tailwind" | "react"
   return codeChoices.find(({ key }) => event.code === "Key" + key)?.format;
 }
 
-export const exportFactors = { "1": 1, "2": 2, "3": 3 } as const;
+const exportFactors = { "1": 1, "2": 2, "3": 3 } as const;
 
-type Scale = keyof typeof exportFactors;
+type Scale = keyof typeof exportFactors | "custom";
 
 const scales: readonly Choice<Scale>[] = [
   { value: "1", label: "1×" },
   { value: "2", label: "2×" },
   { value: "3", label: "3×" },
+  { value: "custom", label: "Custom" },
 ];
 
 export type ExportControlsProps = {
-  readonly scale: Scale;
-  readonly setScale: (scale: Scale) => void;
+  readonly scale: ExportSize;
+  readonly setScale: (scale: ExportSize) => void;
   readonly onExport: (request: ExportRequest) => Promise<void>;
 };
 
+type Selection = { readonly layer: Layer; readonly stage: RefObject<HTMLElement | null> };
+
+function ImageSize({
+  layer,
+  stage,
+  scale,
+  setScale,
+}: Selection & Pick<ExportControlsProps, "scale" | "setScale">) {
+  const { width, height } = useRenderedSize(layer, stage);
+  const bounds = enclosingBox([{ x: 0, y: 0, width, height, rotation: layer.rotation }]);
+  const dimensions = imageDimensions(bounds, scale);
+  const preset: Scale = Predicate.isNumber(scale) ? `${scale}` : "custom";
+
+  return (
+    <>
+      <SelectField
+        label="Export scale"
+        value={preset}
+        options={scales}
+        onChange={(key) =>
+          setScale(
+            key === "custom"
+              ? { axis: "width", pixels: Math.max(1, dimensions.width) }
+              : exportFactors[key],
+          )
+        }
+      />
+      <div className="fields">
+        <NumberField
+          label="Export width"
+          caption="W"
+          value={dimensions.width}
+          min={1}
+          integer
+          onCommit={(pixels) => setScale({ axis: "width", pixels })}
+        />
+        <NumberField
+          label="Export height"
+          caption="H"
+          value={dimensions.height}
+          min={1}
+          integer
+          onCommit={(pixels) => setScale({ axis: "height", pixels })}
+        />
+      </div>
+    </>
+  );
+}
+
 /** Downloads and clipboard copies use the same scale outside document history. */
-export function ExportControls({ scale, setScale, onExport }: ExportControlsProps) {
+export function ExportControls({
+  layer,
+  stage,
+  scale,
+  setScale,
+  onExport,
+}: ExportControlsProps & Selection) {
   const [format, setFormat] = useState<Format>("png");
   const [pending, setPending] = useState(false);
   const fileType = format === "tailwind" ? "tsx" : format;
-  const image = format === "png" || format === "jpeg" || format === "webp";
-  const size = exportFactors[scale];
-  const download: ExportOptions = image ? { format, scale: size } : { format };
+  const image = format === "png" || format === "jpeg" || format === "webp" || format === "avif";
+  const download: ExportOptions = image ? { format, scale } : { format };
 
   async function send(request: ExportRequest) {
     if (pending) return;
@@ -79,9 +140,7 @@ export function ExportControls({ scale, setScale, onExport }: ExportControlsProp
       <h2>Export</h2>
       <div className="export-controls">
         <SelectField label="Export format" value={format} options={formats} onChange={setFormat} />
-        {image ? (
-          <SelectField label="Export scale" value={scale} options={scales} onChange={setScale} />
-        ) : null}
+        {image ? <ImageSize layer={layer} stage={stage} scale={scale} setScale={setScale} /> : null}
         <button
           type="button"
           className="export-action"
@@ -116,9 +175,9 @@ export function ExportControls({ scale, setScale, onExport }: ExportControlsProp
             aria-label="Copy PNG"
             aria-keyshortcuts={pngKeyShortcuts}
             disabled={pending}
-            title={pngCopyTitle(size)}
+            title={pngCopyTitle(scale)}
             onClick={() => {
-              void send({ destination: "clipboard", format: "png", scale: size });
+              void send({ destination: "clipboard", format: "png", scale });
             }}
           >
             PNG

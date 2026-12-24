@@ -2,6 +2,8 @@ import { Effect, Schema } from "effect";
 import type { Box, Layer } from "@draftroom/core";
 import { standalone, type SampleViewport } from "./export-html.ts";
 import type { Scene } from "./geometry.ts";
+import { encodeAvif } from "./avif.ts";
+import { imageDimensions, type RasterSize, type ExportSize } from "./export-size.ts";
 import { enclosingBox } from "./hierarchy.ts";
 
 class RasterFailure extends Schema.TaggedError<RasterFailure, { readonly brand: unique symbol }>()(
@@ -14,7 +16,7 @@ const maxPixels = 16 * 1024 * 1024;
 
 const maxDimension = 16384;
 
-export type ImageFormat = "png" | "jpeg" | "webp";
+export type ImageFormat = "png" | "jpeg" | "webp" | "avif";
 
 type DrawSurface = {
   readonly css: HTMLStyleElement;
@@ -123,16 +125,17 @@ function viewportSize(viewport: SampleViewport) {
 const raster = Effect.fn("raster.render")(function* (
   scene: Scene,
   node: Layer,
-  scale: number,
+  scale: RasterSize,
   format: ImageFormat,
   region?: Box,
 ) {
   const bounds = enclosingBox([node]);
   const area = region ?? { ...bounds, x: 0, y: 0 };
-  const width = Math.round(area.width * scale);
-  const height = Math.round(area.height * scale);
+  const { width, height } = imageDimensions(area, scale);
 
   if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
     width < 1 ||
     height < 1 ||
     area.x + area.width > bounds.width ||
@@ -220,9 +223,15 @@ export const encodeImage = Effect.fn("raster.encode")(function* (
   scene: Scene,
   node: Layer,
   format: ImageFormat,
-  scale: number,
+  scale: ExportSize,
 ) {
   const canvas = yield* raster(scene, node, scale, format);
+
+  if (format === "avif")
+    return yield* encodeAvif(canvas).pipe(
+      Effect.mapError(() => new RasterFailure({ reason: "RenderFailed" })),
+    );
+
   const type = "image/" + format;
 
   const blob = yield* Effect.tryPromise({

@@ -1,3 +1,4 @@
+import type { ExportSize } from "./export-size.ts";
 import {
   useEffect,
   useEffectEvent,
@@ -109,7 +110,7 @@ type View = {
   snapPixels: boolean;
   showGuides: boolean;
   selection: ReadonlySet<LayerId>;
-  exportScale: 1 | 2 | 3;
+  exportScale: ExportSize;
   choose: (tool: Tool) => void;
   setCamera: Dispatch<SetStateAction<Camera>>;
   setSelection: (selection: Set<LayerId>) => void;
