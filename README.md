@@ -11,7 +11,7 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-Open the local URL Vite prints. The starter poster is editable. Choose New document for an empty canvas. Draw a frame with F, then draw a rectangle, ellipse or text layer inside it with R, O or T. Press V to select. Shift-click adds to a selection. Use the right panel to edit properties.
+Open the local URL Vite prints. The starter poster is editable. Choose New document for an empty canvas. Draw a frame with F, then draw a rectangle, ellipse or text layer inside it with R, O or T. Press V to select. Shift-click adds to a selection. Double-click text to edit it directly. Press Escape to commit. Use the right panel to edit properties.
 
 Drag with Space held to pan. Use Ctrl or Command with the wheel to zoom at the pointer. Shift+1 fits the drawing. Arrow keys move a layer one unit, or ten with Shift. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes.
 
@@ -34,4 +34,4 @@ On NixOS the tests use system Chromium when available. The full check runs the i
 - [Editor](apps/editor/src) renders the document and handles gestures, properties, history and storage.
 - [Browser tests](apps/editor/e2e/editor.spec.ts) exercise real editing workflows in Chromium.
 
-See the [license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).
+See the [editor architecture decision](docs/decisions/0001-editor.md), [license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

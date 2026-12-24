@@ -6,4 +6,10 @@ The first working slice supports an editable poster, new documents, nested frame
 
 Run `pnpm check` for reproducible checks. See [browser tests](../apps/editor/e2e/editor.spec.ts) and [core tests](../packages/core/src/editor.test.ts). No side-by-side parity comparisons are complete.
 
-Next, add on-canvas text editing and exercise its focus and history transitions in Chromium. Then prioritize layout, viewport selection and export. Audit the inventory against reference behavior throughout.
+## Inline text
+
+Double-click a text layer or select it and press Enter. A plain-text editor opens in the transformed layer. Escape, Ctrl or Command with Enter, and clicking elsewhere commit the edit as a single history entry. The browser test exercises focus, clipboard paste, exit and undo.
+
+## Next
+
+Prioritize layout inside frames. Add opt-in row and column layouts with padding and gap, preserve freeform documents and test how edits affect child positions and history. Follow with selection, HTML import and export, and MCP access to the document. Audit the inventory against reference behavior throughout.

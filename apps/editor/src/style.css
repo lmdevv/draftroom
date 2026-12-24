@@ -437,3 +437,21 @@ button[aria-pressed="true"]:not(.item):hover {
     bottom: 10px;
   }
 }
+textarea.inline,
+textarea.inline:focus-visible {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  outline: none;
+  resize: none;
+  overflow: hidden;
+  user-select: text;
+  cursor: text;
+  caret-color: currentColor;
+}

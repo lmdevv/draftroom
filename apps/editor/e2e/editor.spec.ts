@@ -174,3 +174,32 @@ test("a broken local document survives an editing session", async ({ page }) => 
   await button(page, "New document").click();
   expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe("invalid");
 });
+
+test("inline text entry stays aligned and commits once on exit", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const title = page.locator('[data-name="FORMA"]');
+  const before = await box(title);
+  await title.dblclick();
+  const input = page.getByRole("textbox", { name: "Edit on canvas" });
+  await expect(input).toBeFocused();
+  expect(await box(input)).toEqual(before);
+  await page.keyboard.type("DRAFT");
+  await input.press("Control+a");
+  await page.evaluate(async () => navigator.clipboard.writeText("GRID"));
+  await input.press("Control+v");
+  await expect(input).toHaveValue("GRID");
+  await input.press("Escape");
+  await expect(input).toHaveCount(0);
+  await expect(title).toHaveText("GRID");
+  expect(await box(title)).toEqual(before);
+  await page.keyboard.press("Enter");
+  await expect(input).toBeFocused();
+  await input.fill("PRINT");
+  await page.mouse.click(265, 400);
+  await expect(title).toHaveText("PRINT");
+  await page.keyboard.press("Control+z");
+  await expect(title).toHaveText("GRID");
+  await page.keyboard.press("Control+z");
+  await expect(title).toHaveText("FORMA");
+  await expect(button(page, "Undo")).toBeDisabled();
+});

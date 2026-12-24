@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type PointerEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+} from "react";
 import {
   apply,
   LayerId,
@@ -37,11 +44,47 @@ type View = {
   setSelection: (selection: Set<LayerId>) => void;
 };
 
+type TextEditor = { id: LayerId; finish: () => void };
+
+function InlineText({ layer, finish }: { layer: Layer; finish: () => void }) {
+  const input = useRef<HTMLTextAreaElement>(null);
+  useLayoutEffect(() => {
+    input.current?.focus();
+    input.current?.select();
+  }, []);
+
+  return (
+    <textarea
+      ref={input}
+      aria-label="Edit on canvas"
+      className="copy inline"
+      defaultValue={layer.text}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing) return;
+
+        if (event.key === "Escape" || (event.key === "Enter" && (event.ctrlKey || event.metaKey))) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.blur();
+        }
+      }}
+      onBlur={(event) => {
+        const text = event.currentTarget.value;
+
+        if (text !== layer.text)
+          session.dispatch({ kind: "change", edits: new Map([[layer.id, { text }]]) });
+        finish();
+      }}
+    />
+  );
+}
+
 function renderTree(
   scene: Scene,
   parent: LayerId | null,
   selection: ReadonlySet<LayerId>,
   zoom: number,
+  editor: TextEditor | null,
 ) {
   return scene.children.get(parent)?.map((node) => {
     if (node.hidden) return null;
@@ -79,9 +122,13 @@ function renderTree(
             {node.name}
           </span>
         ) : null}
-        {text ? <span className="copy">{node.text}</span> : null}
+        {editor?.id === node.id ? (
+          <InlineText layer={node} finish={editor.finish} />
+        ) : text ? (
+          <span className="copy">{node.text}</span>
+        ) : null}
         {frame ? (
-          <div className="contents">{renderTree(scene, node.id, selection, zoom)}</div>
+          <div className="contents">{renderTree(scene, node.id, selection, zoom, editor)}</div>
         ) : null}
         {selected ? (
           <span className="bounds" style={{ outlineWidth: 1.6 / zoom }}>
@@ -190,9 +237,33 @@ export function Canvas({
   const stage = useRef<HTMLDivElement>(null);
   const [gesture, start] = useState<Gesture | null>(null);
   const [pending, preview] = useState<Command | null>(null);
+  const [editing, setEditing] = useState<LayerId | null>(null);
+  const editor = editing === null ? null : { id: editing, finish: () => setEditing(null) };
   const scene = indexScene(doc);
   const active = pending === null ? scene : indexScene(apply(doc, pending));
   const panning = space || tool === "Hand";
+
+  function edit() {
+    if (selection.size !== 1 || tool !== "Select" || panning || gesture !== null) return false;
+    const layer = editable(doc.layers, selection)[0];
+
+    if (layer === undefined || layer.kind !== "Text" || layer.hidden) return false;
+    setEditing(layer.id);
+
+    return true;
+  }
+
+  const activate = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      event.key !== "Enter" ||
+      event.isComposing ||
+      event.target instanceof HTMLInputElement ||
+      event.target instanceof HTMLTextAreaElement
+    )
+      return;
+
+    if (edit()) event.preventDefault();
+  });
 
   function cancel() {
     start(null);
@@ -202,6 +273,7 @@ export function Canvas({
   useEffect(() => {
     function escape(e: KeyboardEvent) {
       if (e.key === "Escape") cancel();
+      else activate(e);
     }
 
     window.addEventListener("keydown", escape);
@@ -242,7 +314,13 @@ export function Canvas({
   }, [camera, setCamera, gesture]);
 
   function begin(e: PointerEvent<HTMLDivElement>) {
-    if (!e.isPrimary || e.button === 2 || gesture !== null) return;
+    if (
+      !e.isPrimary ||
+      e.button === 2 ||
+      gesture !== null ||
+      e.target instanceof HTMLTextAreaElement
+    )
+      return;
     const point = location(e);
     e.currentTarget.setPointerCapture(e.pointerId);
 
@@ -347,6 +425,9 @@ export function Canvas({
         backgroundSize: String(grid) + "px " + String(grid) + "px",
         backgroundPosition: String(camera.x) + "px " + String(camera.y) + "px",
       }}
+      onDoubleClick={(e) => {
+        if (!(e.target instanceof HTMLTextAreaElement)) edit();
+      }}
       onPointerDown={begin}
       onPointerMove={move}
       onPointerUp={finish}
@@ -365,7 +446,7 @@ export function Canvas({
             ")",
         }}
       >
-        {renderTree(active, null, selection, camera.zoom)}
+        {renderTree(active, null, selection, camera.zoom, editor)}
       </div>
     </div>
   );

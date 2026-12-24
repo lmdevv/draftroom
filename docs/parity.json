@@ -460,7 +460,7 @@
       "id": "text.inline-editing",
       "area": "text",
       "title": "On-canvas inline text editing",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Double-clicking a text layer enters live on-canvas editing with accurate caret positioning, selection, clipboard paste, and clean commit on blur or Escape.",
       "acceptanceCriteria": [
         "Double-clicking or pressing Enter on a selected text layer opens an inline editor aligned with the rendered glyphs.",
@@ -468,7 +468,7 @@
         "Exiting inline edit returns cleanly to selection mode without moving the layer."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/editor.spec.ts",
         "parityComparison": null
       },
       "notes": ""
