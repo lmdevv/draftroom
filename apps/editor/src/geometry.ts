@@ -181,14 +181,61 @@ export function insideParent(scene: Scene, parent: LayerId | null, world: Point)
 /** Leave an offset so a new sibling does not obscure the original. */
 export const duplicateOffset = 20;
 
-export function copies(doc: Sheet, selection: ReadonlySet<LayerId>, newId: () => LayerId) {
+/** Previous root poses used to repeat a copy's translation and rotation step. */
+export type DuplicateOrigins = ReadonlyMap<LayerId, Pick<Layer, "parent" | "x" | "y" | "rotation">>;
+
+/** Records each copied root's source pose from parallel document-ordered arrays. */
+export function duplicateOrigins(
+  sources: readonly Layer[],
+  roots: readonly LayerId[],
+): DuplicateOrigins {
+  if (sources.length !== roots.length) return new Map();
+
+  const origins = new Map<LayerId, Pick<Layer, "parent" | "x" | "y" | "rotation">>();
+
+  for (let index = 0; index < roots.length; index++) {
+    const source = sources[index];
+    const root = roots[index];
+
+    if (source === undefined || root === undefined || origins.has(root)) return new Map();
+
+    origins.set(root, {
+      parent: source.parent,
+      x: source.x,
+      y: source.y,
+      rotation: source.rotation,
+    });
+  }
+
+  return origins;
+}
+
+/** Clones selected branches, repeating a matching previous copy step or offsetting by 20px. */
+export function copies(
+  doc: Sheet,
+  selection: ReadonlySet<LayerId>,
+  newId: () => LayerId,
+  previous?: DuplicateOrigins,
+): { layers: Layer[]; roots: LayerId[] } {
   const included = descendants(doc, selection);
   const source = doc.layers.filter((layer) => included.has(layer.id));
 
-  return copyLayers(source, newId, (layer) => ({
-    parent: layer.parent,
-    pins: layer.pins ?? null,
-    x: layer.x + duplicateOffset,
-    y: layer.y + duplicateOffset,
-  }));
+  const roots = source.filter((item) => item.parent === null || !included.has(item.parent));
+
+  const repeat =
+    previous?.size === selection.size &&
+    roots.length === selection.size &&
+    roots.every((item) => previous.get(item.id)?.parent === item.parent);
+
+  return copyLayers(source, newId, (layer) => {
+    const origin = repeat ? previous.get(layer.id) : undefined;
+
+    return {
+      parent: layer.parent,
+      pins: layer.pins ?? null,
+      x: layer.x + (origin === undefined ? duplicateOffset : layer.x - origin.x),
+      y: layer.y + (origin === undefined ? duplicateOffset : layer.y - origin.y),
+      rotation: layer.rotation + (origin === undefined ? 0 : layer.rotation - origin.rotation),
+    };
+  });
 }

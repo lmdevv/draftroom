@@ -9,7 +9,9 @@ import type { DesignFile } from "./pages.ts";
 export function copyLayers(
   source: readonly Layer[],
   fresh: () => LayerId,
-  place: (root: Layer) => Pick<Layer, "parent" | "x" | "y" | "pins">,
+  place: (
+    root: Layer,
+  ) => Pick<Layer, "parent" | "x" | "y" | "pins"> & Partial<Pick<Layer, "rotation">>,
 ) {
   const remapped = new Map<LayerId, LayerId>();
   const layers: Layer[] = [];

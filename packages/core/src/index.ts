@@ -81,7 +81,7 @@ export type Command =
       >;
     }
   | { readonly kind: "insert"; readonly id: LayerId; readonly before: LayerId | null }
-  | { readonly kind: "add"; readonly layers: readonly Layer[] }
+  | { readonly kind: "add"; readonly layers: readonly Layer[]; readonly before?: LayerId | null }
   | { readonly kind: "change"; readonly edits: ReadonlyMap<LayerId, Patch> }
   | { readonly kind: "remove"; readonly ids: ReadonlySet<LayerId> }
   | { readonly kind: "rename"; readonly name: string }
@@ -357,8 +357,21 @@ export function apply(doc: Sheet, command: Command): Sheet {
       return ungroup(doc, command);
     case "rename":
       return { ...doc, name: command.name };
-    case "add":
-      return { ...doc, layers: [...doc.layers, ...command.layers] };
+    case "add": {
+      if (command.before == null) return { ...doc, layers: [...doc.layers, ...command.layers] };
+
+      const at = doc.layers.findIndex(
+        (item) => item.id === command.before && item.parent === command.layers[0]?.parent,
+      );
+
+      if (at < 0) return doc;
+
+      return {
+        ...doc,
+        layers: [...doc.layers.slice(0, at), ...command.layers, ...doc.layers.slice(at)],
+      };
+    }
+
     case "remove": {
       const removing = descendants(doc, command.ids);
 

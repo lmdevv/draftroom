@@ -45,6 +45,19 @@ it.effect("preserves parent links through a save and reload", () =>
   }),
 );
 
+it.effect("inserts an independent branch only before a sibling in the destination", () =>
+  Effect.gen(function* () {
+    const card = { ...frame, id: LayerId.make("card"), parent: frame.id };
+    const label = { ...text, id: LayerId.make("caption"), parent: card.id };
+    const add = { kind: "add", layers: [card, label] } as const;
+    const next = yield* commit(doc, { ...add, before: text.id });
+    assert.deepEqual(next.layers, [frame, card, label, text]);
+    assert.deepEqual(yield* readSheet(yield* writeSheet(next)), next);
+    assert.strictEqual(apply(doc, { ...add, before: frame.id }), doc);
+    assert.strictEqual(apply(doc, { ...add, before: LayerId.make("missing") }), doc);
+  }),
+);
+
 it.effect("rejects duplicate IDs, orphan children and invalid sizes", () =>
   Effect.gen(function* () {
     assert.isTrue(yield* Effect.isFailure(commit(doc, { kind: "add", layers: [frame] })));

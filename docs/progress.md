@@ -320,6 +320,14 @@ I checked the preview and the committed drop, the clipped edge beside Pier and a
 
 [Paper’s build log](https://paper.design/build-log) mentions keeping absolute placement in flex and a modifier that prevents changing parents. Draftroom uses Space during a drag. Pressing Space before a drag still pans. Compare the key, mixed selections and the crossing threshold directly in Paper.
 
+## Drag copies and repeated transforms
+
+On c1d38ad, Alt-dragging the tag in [Flags](../apps/editor/e2e/drag-copy.spec.ts) moved it from screen x = 664 to 796 and left only one layer. The preview now keeps the original in place and reuses the same copy IDs through modifier changes and the final drop. Escape leaves the saved file unchanged. One undo removes both copied branches, including hidden children.
+
+I inspected the preview, nested branches, insertion between blue and green siblings and the rotated drop. The tag kept its 5° world angle with a local angle of −20° inside a 25° frame. Repeating a 112 × 36 px offset and 15° turn produced copies at 30° and 45°. Another test caught a repeat reset on pointer down. Moving the selected keyboard duplicate to (105, 26) now puts its successor at (210, 52).
+
+[Paper’s build log](https://paper.design/build-log) describes Alt-drag duplication and repeated rotation. Draftroom returns to moving the originals when Alt is released and resets the repeat offset after selection or parent changes. Compare those decisions directly in Paper.
+
 ## Next
 
-Implement Alt or Option drag duplication. In Flags on 7bf0433 the original tag moved 132 px and no copy appeared. Check the modifier during a drag, independent branch IDs, repeated rotation, cancel and undo. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.
+Check the existing resize grip against the eight handles, centered resize, rotation snapping and multi-selection transforms in canvas.resize-rotate. Direct comparisons still need an isolated workspace for original fixtures. Team workspaces and collaboration remain outside version one.

@@ -333,7 +333,7 @@
       "id": "canvas.drag-duplicate",
       "area": "canvas",
       "title": "Duplicate while dragging",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Hold Alt or Option during a canvas drag to leave the source artwork in place and move independent copies.",
       "acceptanceCriteria": [
         "Duplicate an individual layer, multiple selected siblings and nested branches. Preserve offsets, descendant order, styles and visibility with fresh IDs.",
@@ -341,10 +341,10 @@
         "Compare repeated duplicates after translating and rotating a copy, including whether each successive copy compounds the previous transform."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/drag-copy.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/build-log mentions Alt-drag duplication, hidden layers and repeated rotation. On 7bf0433 the Flags fixture retained only the original tag, moved 132 px. Confirm modifier timing and repeat behavior in Paper."
+      "notes": "https://paper.design/build-log mentions Alt-drag duplication, hidden layers and repeated rotation. Flags covers stationary modifier changes, cancel, independent nested copies, rotation steps, rotated parents, flex insertion, undo and reload. Compare modifier timing and repeat resets in an isolated Paper file."
     },
     {
       "id": "canvas.resize-rotate",

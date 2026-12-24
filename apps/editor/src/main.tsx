@@ -66,7 +66,15 @@ import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
 import { freezeFill } from "./sizing.ts";
 import { wrapLayers, removeFlexLayout, relativePose, relocate } from "./hierarchy.ts";
 import { fit } from "./viewport.ts";
-import { axis, copies, flowAxis, indexScene } from "./geometry.ts";
+import type { CopyCommit } from "./drag-copy.ts";
+import {
+  axis,
+  copies,
+  duplicateOrigins,
+  type DuplicateOrigins,
+  flowAxis,
+  indexScene,
+} from "./geometry.ts";
 import { arrowEdits, clippingEdits, navigate, protectionEdits } from "./selection.ts";
 import { Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
 import { arrangementEdits, type Arrangement } from "./arrange.ts";
@@ -472,12 +480,23 @@ function Editor() {
     if (action === "cut" && copied && current()) remove();
   }
 
-  function duplicate() {
-    const { layers, roots } = copies(sheet, selected(), fresh);
+  const repeat = useRef<{ selected: ReadonlySet<LayerId>; origins: DuplicateOrigins } | null>(null);
 
-    if (layers.length === 0) return;
-    session.dispatch({ kind: "add", layers });
-    setSelection(new Set(roots));
+  function commitCopies({ command, roots, sources }: CopyCommit) {
+    if (roots.length === 0) return;
+    session.dispatch(command);
+
+    if (session.get().sheet === sheet) return;
+    const next = new Set(roots);
+    repeat.current = { selected: next, origins: duplicateOrigins(sources, roots) };
+    setSelection(next);
+  }
+
+  function duplicate() {
+    if (hasActiveGesture()) return;
+    const previous = repeat.current?.selected === selection ? repeat.current.origins : undefined;
+    const { layers, roots } = copies(sheet, selected(), fresh, previous);
+    commitCopies({ command: { kind: "add", layers }, roots, sources: members });
   }
 
   async function addHtml(source: string | File, stage: HTMLElement) {
@@ -1044,6 +1063,7 @@ function Editor() {
         }
       >
         <Canvas
+          commitCopies={commitCopies}
           key={design.activePageId}
           exportScale={exportFactors[scale]}
           resizeSelection={resizeSelection}

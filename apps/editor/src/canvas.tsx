@@ -46,6 +46,7 @@ import { LayerPicker, layersAt, type Picker } from "./layer-picker.tsx";
 import { renderTree, type InlineTextEditor } from "./render-tree.tsx";
 import { temporaryZoomFactor, type TemporaryNavigationMode } from "./temporary-navigation.ts";
 import { wheelCamera, type WheelInput, type WheelOptions } from "./wheel.ts";
+import { prepareCopies, type CopyDrop } from "./drag-copy.ts";
 import { session } from "./session.ts";
 
 export function fresh() {
@@ -101,6 +102,7 @@ type View = {
   resizeSelection: (action: ResizeAction) => void;
   transfer: (action: TransferAction) => void;
   copySelection: (options: CopyOptions) => void;
+  commitCopies: (copy: CopyDrop) => void;
 };
 
 function InlineText({ layer, finish }: { layer: Layer; finish: () => void }) {
@@ -152,6 +154,7 @@ function movement(
   gesture: Exclude<Gesture, { kind: "pan" | "marquee" }>,
   end: Point,
   square: boolean,
+  copying: boolean,
 ): Command | null {
   const { scene, pixels } = gesture;
 
@@ -166,7 +169,7 @@ function movement(
     for (const sibling of items) {
       if (sibling.hidden || sibling.pins != null) continue;
 
-      if (sibling.id === id) {
+      if (!copying && sibling.id === id) {
         passed = true;
         continue;
       }
@@ -184,7 +187,7 @@ function movement(
       if (precedes) before = item.id;
     }
 
-    return before === original ? null : { kind: "insert", id, before };
+    return !copying && before === original ? null : { kind: "insert", id, before };
   }
 
   const edits = new Map<LayerId, Patch>();
@@ -233,7 +236,7 @@ function movement(
 
 type DragPointer = Pick<
   PointerEvent<HTMLDivElement>,
-  "currentTarget" | "clientX" | "clientY" | "shiftKey"
+  "currentTarget" | "clientX" | "clientY" | "shiftKey" | "altKey"
 >;
 
 function location(e: DragPointer) {
@@ -242,7 +245,11 @@ function location(e: DragPointer) {
   return { x: e.clientX - rect.left, y: e.clientY - rect.top };
 }
 
-function destination(e: DragPointer, moving: ReadonlyMap<LayerId, Layer>) {
+function destination(
+  e: DragPointer,
+  moving: ReadonlyMap<LayerId, Layer>,
+  copies: ReadonlySet<LayerId> | undefined,
+) {
   for (const element of document.elementsFromPoint(e.clientX, e.clientY)) {
     if (element === e.currentTarget) return null;
 
@@ -253,7 +260,9 @@ function destination(e: DragPointer, moving: ReadonlyMap<LayerId, Layer>) {
     let ancestor = element.closest<HTMLElement>("[data-id]");
 
     while (ancestor !== null) {
-      if (ancestor.dataset.id !== undefined && moving.has(LayerId.make(ancestor.dataset.id))) {
+      const id = ancestor.dataset.id === undefined ? undefined : LayerId.make(ancestor.dataset.id);
+
+      if (id !== undefined && (moving.has(id) || copies?.has(id) === true)) {
         frame = null;
         break;
       }
@@ -311,13 +320,14 @@ export function Canvas({
   setCamera,
   choose,
   copySelection,
+  commitCopies,
   transfer,
   resizeSelection,
 }: View) {
   const stage = useRef<HTMLDivElement>(null);
   const [gesture, start] = useState<Gesture | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
-  const [pending, preview] = useState<Command | null>(null);
+  const [pending, preview] = useState<Command | CopyDrop | null>(null);
   const [editing, setEditing] = useState<{ kind: "title" | "text"; id: LayerId } | null>(null);
 
   const editor: InlineTextEditor | null =
@@ -328,7 +338,9 @@ export function Canvas({
           render: (layer) => <InlineText layer={layer} finish={() => setEditing(null)} />,
         };
 
-  const previewDoc = pending === null ? doc : apply(doc, pending);
+  const previewDoc =
+    pending === null ? doc : apply(doc, pending.kind === "copy" ? pending.command : pending);
+
   const active = indexScene(previewDoc);
   const zoomFactor = temporaryZoomFactor(temporaryNavigation);
 
@@ -357,7 +369,11 @@ export function Canvas({
   }
 
   const marked = gesture?.kind === "marquee" ? marqueeResult(gesture, gesture.end) : selection;
-  const outlines = new Set(editableRoots(doc.layers, marked).map((layer) => layer.id));
+
+  const outlines =
+    pending?.kind === "copy"
+      ? new Set(pending.roots)
+      : new Set(editableRoots(doc.layers, marked).map((layer) => layer.id));
 
   const projected = new Set<LayerId>();
 
@@ -403,9 +419,11 @@ export function Canvas({
 
   const lastDrag = useRef<DragPointer | null>(null);
   const keepParent = useRef(false);
+  const copies = useRef<ReturnType<typeof prepareCopies> | null>(null);
 
   function cancel() {
     lastDrag.current = null;
+    copies.current = null;
     keepParent.current = false;
     start(null);
     preview(null);
@@ -414,18 +432,22 @@ export function Canvas({
   const gestureKey = useEffectEvent((e: KeyboardEvent) => {
     const pressed = e.type === "keydown";
 
+    const space = e.key === " " || e.code === "Space";
+
     if (
-      (e.key === " " || e.code === "Space") &&
-      (gesture?.kind === "move" || gesture?.kind === "reorder")
+      (space || e.key === "Alt") &&
+      (gesture?.kind === "move" || gesture?.kind === "reorder" || gesture?.kind === "title")
     ) {
       e.preventDefault();
 
-      if (keepParent.current === pressed) return;
-      keepParent.current = pressed;
+      if (e.repeat) return;
 
-      // Recompute the preview even when the pointer stays still over the destination.
-      if (lastDrag.current !== null)
-        preview(drag(gesture, { ...lastDrag.current, shiftKey: e.shiftKey }));
+      if (space) keepParent.current = pressed;
+
+      // A modifier can change the drop even with a stationary pointer.
+      if (lastDrag.current !== null) {
+        preview(drag(gesture, { ...lastDrag.current, shiftKey: e.shiftKey, altKey: e.altKey }));
+      }
 
       return;
     }
@@ -585,7 +607,7 @@ export function Canvas({
       next.add(hit.id);
     }
 
-    setSelection(next);
+    if (e.shiftKey || !selection.has(hit.id)) setSelection(next);
 
     if (!next.has(hit.id)) return;
 
@@ -637,6 +659,16 @@ export function Canvas({
   }
 
   function drag(current: Exclude<Gesture, { kind: "pan" | "marquee" }>, e: DragPointer) {
+    const motion = planMotion(current, e);
+
+    if (!e.altKey || motion === null || current.kind === "draw" || current.kind === "resize")
+      return motion;
+    copies.current ??= prepareCopies(doc, current.moving, fresh);
+
+    return copies.current.place(motion);
+  }
+
+  function planMotion(current: Exclude<Gesture, { kind: "pan" | "marquee" }>, e: DragPointer) {
     const end = toWorld(camera, location(e));
 
     if (
@@ -644,7 +676,7 @@ export function Canvas({
       !e.shiftKey &&
       !keepParent.current
     ) {
-      const parent = destination(e, current.moving);
+      const parent = destination(e, current.moving, copies.current?.rootIds);
 
       if (
         parent !== undefined &&
@@ -662,7 +694,7 @@ export function Canvas({
       }
     }
 
-    return movement(current, end, e.shiftKey);
+    return movement(current, end, e.shiftKey, e.altKey);
   }
 
   function move(e: PointerEvent<HTMLDivElement>) {
@@ -677,9 +709,9 @@ export function Canvas({
       });
     } else if (gesture.kind === "marquee") start({ ...gesture, end: point });
     else {
-      if (gesture.kind === "move" || gesture.kind === "reorder") {
-        const { currentTarget, clientX, clientY, shiftKey } = e;
-        lastDrag.current = { currentTarget, clientX, clientY, shiftKey };
+      if (gesture.kind === "move" || gesture.kind === "reorder" || gesture.kind === "title") {
+        const { currentTarget, clientX, clientY, shiftKey, altKey } = e;
+        lastDrag.current = { currentTarget, clientX, clientY, shiftKey, altKey };
       }
 
       preview(drag(gesture, e));
@@ -693,7 +725,8 @@ export function Canvas({
     else if (gesture.kind !== "pan" && (gesture.kind === "draw" || pending !== null)) {
       const command = drag(gesture, e);
 
-      if (command !== null) session.dispatch(command);
+      if (command?.kind === "copy") commitCopies(command);
+      else if (command !== null) session.dispatch(command);
 
       if (gesture.kind === "draw") {
         setSelection(new Set([gesture.draft.id]));
@@ -705,9 +738,11 @@ export function Canvas({
   }
 
   const cursor =
-    gesture?.kind === "pan" || panning
-      ? "grab"
-      : (temporaryNavigation ?? (tool === "Select" ? "default" : "crosshair"));
+    pending?.kind === "copy"
+      ? "copy"
+      : gesture?.kind === "pan" || panning
+        ? "grab"
+        : (temporaryNavigation ?? (tool === "Select" ? "default" : "crosshair"));
 
   const grid = 24 * camera.zoom;
 
@@ -817,7 +852,7 @@ export function Canvas({
             projected.size === 0 ? outlines : outlines.difference(projected),
             camera.zoom,
             editor,
-            pending,
+            pending?.kind === "copy" ? pending.marker : pending,
           )}
           {active.children
             .get(null)
