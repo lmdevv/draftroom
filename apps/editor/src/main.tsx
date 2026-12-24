@@ -12,6 +12,8 @@ import {
 } from "react";
 import { createRoot } from "react-dom/client";
 import {
+  ChevronsDownUp,
+  ChevronsUpDown,
   Download,
   FilePlus2,
   FolderOpen,
@@ -39,6 +41,7 @@ import {
 } from "@draftroom/core";
 import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
 import { Pages } from "./pages.tsx";
+import { foldLayers, type FoldState } from "./layer-folds.ts";
 import { Canvas, fresh } from "./canvas.tsx";
 import { useNudgeSettings } from "./nudge.ts";
 import { freezeFill } from "./sizing.ts";
@@ -56,6 +59,8 @@ import type { ExportRequest } from "./export-layer.ts";
 import { copyShortcut, exportFactors } from "./export-controls.tsx";
 import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
 import { session } from "./session.ts";
+
+const initialFolds: FoldState = new Map();
 
 const offsets = new Map([
   ["ArrowUp", { x: 0, y: -1 }],
@@ -86,6 +91,7 @@ function Editor() {
 
   const nudge = useNudgeSettings();
   const [selection, setSelection] = useState(new Set<LayerId>());
+  const [folds, fold] = useReducer(foldLayers, initialFolds);
   const [tool, choose] = useState<Tool>("Select");
   const [showGrid, setShowGrid] = useState(true);
   const [measuring, setMeasuring] = useState(false);
@@ -95,6 +101,7 @@ function Editor() {
   const [scale, setScale] = useState<keyof typeof exportFactors>("2");
   const main = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const layerName = useRef<HTMLInputElement>(null);
   const temporaryNavigation = navigation?.mode ?? null;
 
   function hasActiveGesture() {
@@ -126,8 +133,10 @@ function Editor() {
   const restoreView = useEffectEvent(() => {
     const previous = views.current;
 
-    if (previous.file !== activeFile) previous.cameras.clear();
-    else if (previous.page !== design.activePageId) previous.cameras.set(previous.page, camera);
+    if (previous.file !== activeFile) {
+      previous.cameras.clear();
+      fold({ kind: "reset" });
+    } else if (previous.page !== design.activePageId) previous.cameras.set(previous.page, camera);
     views.current = { file: activeFile, page: design.activePageId, cameras: previous.cameras };
     const saved = previous.cameras.get(design.activePageId);
 
@@ -201,6 +210,15 @@ function Editor() {
   }
 
   const tree = indexScene(sheet);
+  const page = design.activePageId;
+  const folded = folds.get(page) ?? new Set<LayerId>();
+  const allClosed = tree.children.keys().every((id) => id === null || folded.has(id));
+
+  function collapseTree() {
+    if (hasActiveGesture() || document.querySelector(".item[data-dragging]") !== null) return;
+    fold({ kind: "collapse", page, scene: tree });
+  }
+
   const members = editableRoots(sheet.layers, selection);
   const first = members[0];
   const common = first?.parent ?? null;
@@ -350,6 +368,25 @@ function Editor() {
 
       if (e.shiftKey) setSnapPixels((enabled) => !enabled);
       else setShowGrid((enabled) => !enabled);
+
+      return;
+    }
+
+    if (!command && !e.shiftKey && e.altKey && e.code === "KeyL") {
+      e.preventDefault();
+
+      if (!e.repeat) collapseTree();
+
+      return;
+    }
+
+    if (command && !e.shiftKey && !e.altKey && key === "r" && selection.size > 0) {
+      e.preventDefault();
+
+      if (!e.repeat && selection.size === 1 && !hasActiveGesture()) {
+        layerName.current?.focus();
+        layerName.current?.select();
+      }
 
       return;
     }
@@ -635,12 +672,24 @@ function Editor() {
         <h2>
           <Stack />
           Layers <span>{sheet.layers.length}</span>
+          {tree.children.size > 1 ? (
+            <button
+              aria-label={allClosed ? "Expand all layers" : "Collapse all layers"}
+              aria-keyshortcuts={allClosed ? undefined : "Alt+L"}
+              title={allClosed ? "Expand all layers" : "Collapse all layers (Alt / Option L)"}
+              onClick={allClosed ? () => fold({ kind: "expand", page }) : collapseTree}
+            >
+              {allClosed ? <ChevronsUpDown /> : <ChevronsDownUp />}
+            </button>
+          ) : null}
         </h2>
         {sheet.layers.length === 0 ? (
           <p>Choose a tool and draw on the canvas.</p>
         ) : (
           <Layers
             key={design.activePageId}
+            folded={folded}
+            toggleFold={(id) => fold({ kind: "toggle", page, id })}
             scene={tree}
             selected={selection}
             select={select}
@@ -719,6 +768,7 @@ function Editor() {
         <Toolbar tool={temporaryNavigation === "pan" ? "Hand" : tool} choose={choose} />
       </main>
       <Inspector
+        nameRef={layerName}
         exportControls={{ scale, setScale, onExport: exportSelection }}
         nudge={nudge}
         order={order}

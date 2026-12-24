@@ -655,17 +655,33 @@
       "id": "documents.collapse-tree",
       "area": "documents",
       "title": "Collapse the layer tree",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Use Option and L in a page with several expanded branches.",
       "acceptanceCriteria": [
         "Check which branches close and how the current selection is represented. Expand the tree and check nested order.",
         "Check repeat invocation and page switches. Confirm that collapsing leaves the document unchanged."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/folding.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/docs/support. Compare with original fixtures in the editor."
+      "notes": "Chromium covers repeated collapse, locked and nested branches, hidden selection markers, partial expansion, undo, page switches and reopening a file. https://paper.design/docs/support documents the shortcut. Compare selection cues, repeat behavior and per-page retention in Paper."
+    },
+    {
+      "id": "documents.rename-layer",
+      "area": "documents",
+      "title": "Rename the selected layer",
+      "status": "implemented",
+      "scenario": "Press Command and R with a selected layer. Replace the name, confirm with Enter, then try Escape and leaving the field.",
+      "acceptanceCriteria": [
+        "Check focus, selection of the original name, whitespace, cancel and commit behavior inside a collapsed branch.",
+        "Check protected and mixed selections. Confirm that the layer tree reflects the name after one undo, redo and reload."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/folding.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "Chromium checks the inspector name field and layer tree with a nested shape. https://paper.design/docs/support documents the shortcut. Compare field location, empty names and multi-selection behavior in Paper."
     },
     {
       "id": "documents.multi-page",
@@ -902,6 +918,38 @@
         "parityComparison": null
       },
       "notes": "Uniform solid border width and color are editable. apps/editor/e2e/editor.spec.ts checks that a three-digit radius fits compact inspectors and remains keyboard editable. The paste browser tests cover border geometry and round trips. Independent sides, gradients, multiple fills and per-corner controls remain open."
+    },
+    {
+      "id": "rendering.opacity-keys",
+      "area": "rendering",
+      "title": "Set layer opacity with digit keys",
+      "status": "open",
+      "scenario": "Select a shape. Press 5 for 50 percent and type 05 for 5 percent. Repeat on a frame and a mixed selection.",
+      "acceptanceCriteria": [
+        "Compare single and paired digits, including zero, delayed presses and switching selection between digits.",
+        "Check the rendered layer, inspector, undo history and reload. Digits in text fields should remain editable."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/docs/support documents the digit shortcuts. Compare timing and undo grouping with an original fixture."
+    },
+    {
+      "id": "rendering.swap-paints",
+      "area": "rendering",
+      "title": "Exchange fill and stroke",
+      "status": "open",
+      "scenario": "Press Shift and X on a shape with contrasting solid fill and stroke. Repeat with either paint missing or disabled.",
+      "acceptanceCriteria": [
+        "Check which paint attributes transfer, including opacity, visibility, stroke width and missing paints.",
+        "Compare repeated use, multi-selection, protected layers, undo, reload and export."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/docs/support documents the shortcut. Compare the behavior with multiple paints and text in the editor."
     },
     {
       "id": "rendering.eyedropper",

@@ -202,6 +202,14 @@ Brackets move a selection to the front or back. With Ctrl or Command they move e
 
 The [Overprint tests](../apps/editor/e2e/order.spec.ts) compare hit testing, tree order and saved data for five overlapping swatches. A second fixture moves layers in two frames with one undo. [Core tests](../packages/core/src/order.test.ts) check protected branches, interleaved input and deep nesting. [Paper’s shortcuts](https://paper.design/docs/support) document the commands. Compare the treatment of protected siblings, the single-step rule and flex children in a live editor.
 
+## Layer tree and renaming
+
+Alt or Option with L closes all branches on this page, including nested and locked frames. Pressing it again keeps them closed. A dot marks each visible closed branch containing a selected layer. Each page keeps its own folds until the file changes. These view changes leave the saved document, canvas position and history alone.
+
+Ctrl or Command with R selects the current layer name in the inspector, even inside a closed branch. Enter and blur commit one edit. Escape or a blank name restores the original. The shortcut requires a single editable selection.
+
+The [Solstice browser tests](../apps/editor/e2e/folding.spec.ts) exercise nested frames, locked descendants, page switches, reused file IDs, editing focus, history and reload. [Paper’s guide](https://paper.design/docs/support) documents both shortcuts. Compare repeat behavior, page retention, selection cues, rename location and blank names in a live editor.
+
 ## Next
 
-Support collapsing the layer tree with Alt or Option and L. Check nested expansion state, selection, editing focus and page switches. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.
+Check hiding and minimizing the interface. Preserve canvas position, selection, editable text and keyboard navigation when toggling panels. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.

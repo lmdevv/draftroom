@@ -1,6 +1,6 @@
 import "./frame-controls.css";
 import "./layer-tree.css";
-import { useId, useState, type DragEvent, type ReactNode } from "react";
+import { useId, useState, type DragEvent, type ReactNode, type Ref } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { movableLayer, type Layer, type LayerId, type LayerOrder } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
+import { foldedSelection } from "./layer-folds.ts";
 import { StackControls } from "./stack-controls.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
@@ -74,6 +75,8 @@ export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => 
 }
 
 type LayerProps = {
+  folded: ReadonlySet<LayerId>;
+  toggleFold: (id: LayerId) => void;
   scene: Scene;
   selected: ReadonlySet<LayerId>;
   select: (layer: Layer, extend: boolean) => void;
@@ -83,21 +86,10 @@ type LayerProps = {
 type Drop = { id: LayerId | null; edge: "inside" | "above" | "below" };
 
 /** Drag state is local to the tree. External transfers cannot move document layers. */
-export function Layers({ scene, selected, select, reparent }: LayerProps) {
-  const [folded, setFolded] = useState(new Set<LayerId>());
+export function Layers({ scene, selected, select, reparent, folded, toggleFold }: LayerProps) {
+  const containsSelection = foldedSelection(scene, selected, folded);
   const [dragging, setDragging] = useState<LayerId | null>(null);
   const [target, setTarget] = useState<Drop | undefined>(undefined);
-
-  function toggleFold(id: LayerId) {
-    setFolded((current) => {
-      const next = new Set(current);
-
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-
-      return next;
-    });
-  }
 
   function endDrag() {
     setDragging(null);
@@ -193,7 +185,11 @@ export function Layers({ scene, selected, select, reparent }: LayerProps) {
               style={{ paddingLeft: depth * 14 + 5 }}
             >
               {scene.children.has(id) ? (
-                <button aria-label={closed ? "Expand" : "Collapse"} onClick={() => toggleFold(id)}>
+                <button
+                  aria-expanded={!closed}
+                  aria-label={closed ? "Expand" : "Collapse"}
+                  onClick={() => toggleFold(id)}
+                >
                   {closed ? <ChevronRight /> : <ChevronDown />}
                 </button>
               ) : (
@@ -204,6 +200,7 @@ export function Layers({ scene, selected, select, reparent }: LayerProps) {
                   "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
                 }
                 aria-pressed={selected.has(id)}
+                title={containsSelection.has(id) ? "Contains selection" : undefined}
                 draggable={!blockedBranch}
                 data-edge={edge}
                 data-dragging={isDragging ? "true" : undefined}
@@ -226,6 +223,9 @@ export function Layers({ scene, selected, select, reparent }: LayerProps) {
               >
                 <Icon />
                 <span>{layer.name}</span>
+                {containsSelection.has(id) ? (
+                  <span className="selection-dot" aria-hidden="true" />
+                ) : null}
                 {layer.pins != null ? (
                   <span className="pin" title="Absolute position">
                     <PinIcon aria-hidden="true" />
@@ -672,6 +672,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  nameRef: Ref<HTMLInputElement>;
   order: (direction: LayerOrder) => void;
   arrangement: ArrangeControlsProps | undefined;
   exportControls: ExportControlsProps;
@@ -690,6 +691,7 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
+  nameRef,
   order,
   arrangement,
   exportControls,
@@ -736,6 +738,8 @@ export function Inspector({
             ["Zoom to fit", "Shift 1"],
             ["Zoom to selection", "Shift 2"],
             ["Duplicate", "⌘ / Ctrl D"],
+            ["Rename layer", "⌘ / Ctrl R"],
+            ["Collapse layers", "Alt / Option L"],
           ].map(([label, key]) => (
             <div className="shortcut" key={label}>
               {label}
@@ -779,14 +783,23 @@ export function Inspector({
         </h2>
         {layers.length === 1 ? (
           <input
+            ref={nameRef}
+            key={first.name}
             className="wide"
             aria-label="Layer name"
+            aria-keyshortcuts="Control+R Meta+R"
             defaultValue={first.name}
             onKeyDown={(e) => {
-              if (e.key === "Enter") e.currentTarget.blur();
+              if (e.nativeEvent.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
+              e.preventDefault();
+
+              if (e.key === "Escape") e.currentTarget.value = first.name;
+              e.currentTarget.blur();
             }}
             onBlur={(e) => {
-              const name = e.currentTarget.value.trim() || first.kind;
+              const value = e.currentTarget.value;
+              const name = value === first.name ? value : value.trim() || first.name;
+              e.currentTarget.value = name;
 
               if (name !== first.name) update(id, { name });
             }}
