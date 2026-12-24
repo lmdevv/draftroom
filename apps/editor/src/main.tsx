@@ -55,7 +55,7 @@ import { freezeFill } from "./sizing.ts";
 import { wrapLayers, removeFlexLayout, relativePose, relocate } from "./hierarchy.ts";
 import { fit } from "./viewport.ts";
 import { axis, copies, flowAxis, indexScene } from "./geometry.ts";
-import { arrowEdits, navigate, protectionEdits } from "./selection.ts";
+import { arrowEdits, clippingEdits, navigate, protectionEdits } from "./selection.ts";
 import { Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
 import { arrangementEdits, type Arrangement } from "./arrange.ts";
 import { stackShortcut } from "./stack-controls.tsx";
@@ -63,6 +63,7 @@ import { arrangementShortcut } from "./arrange-controls.tsx";
 import { textShortcuts } from "./typography.ts";
 import { McpConnection } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
+import type { CopyOptions } from "./copy-layer.ts";
 import { copyShortcut, exportFactors } from "./export-controls.tsx";
 import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
 import { changeInterface, interfaceShortcut, type InterfaceMode } from "./interface-mode.ts";
@@ -615,6 +616,34 @@ function Editor() {
       return;
     }
 
+    if (
+      !command &&
+      !e.shiftKey &&
+      e.altKey &&
+      e.code === "KeyC" &&
+      !e.getModifierState("AltGraph")
+    ) {
+      if (e.repeat || hasActiveGesture()) return;
+      const edits = clippingEdits(members);
+
+      if (edits.size > 0) {
+        e.preventDefault();
+        session.dispatch({ kind: "change", edits });
+      }
+
+      return;
+    }
+
+    if (command && !e.altKey && (e.shiftKey ? key === "g" : key === "backspace")) {
+      if (canUngroup) {
+        e.preventDefault();
+
+        if (!e.repeat && !hasActiveGesture()) ungroup();
+      }
+
+      return;
+    }
+
     const direction = stackShortcut(e);
 
     if (direction !== undefined && selection.size > 0) {
@@ -640,7 +669,12 @@ function Editor() {
       if (first === undefined || selection.size !== 1) return;
       e.preventDefault();
 
-      if (!e.repeat) void exportSelection({ destination: "clipboard", format });
+      if (e.repeat || hasActiveGesture()) return;
+
+      const options: CopyOptions =
+        format === "png" ? { format, scale: exportFactors[scale] } : { format };
+
+      void exportSelection({ destination: "clipboard", ...options });
 
       return;
     }
@@ -684,8 +718,9 @@ function Editor() {
     else if ((command || e.shiftKey) && key === "escape") clear();
     else if (command) {
       if (key === "g") {
-        if (e.shiftKey) ungroup();
-        else wrap("group");
+        if (e.repeat || hasActiveGesture()) return;
+
+        wrap("group");
       } else if (key === "d") duplicate();
       else if (key === "z" || key === "y") step(key === "y" || e.shiftKey);
       else if (key === "a") setSelection(navigate(tree, selection, e.shiftKey ? "others" : "all"));

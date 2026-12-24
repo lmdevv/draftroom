@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { LayerId, type Layer, type Point } from "@draftroom/core";
 import { Check, Copy, Layers } from "lucide-react";
 import type { CopyOptions } from "./copy-layer.ts";
-import { codeChoices, copyShortcut } from "./export-controls.tsx";
+import { codeChoices, copyShortcut, pngCopyTitle, pngKeyShortcuts } from "./export-controls.tsx";
 import { ancestry, type Scene } from "./geometry.ts";
 
 /** Discriminated canvas context menu state for layer picking or copy actions. */
@@ -149,14 +149,16 @@ export function LayerPicker({
           <button
             type="button"
             aria-label="Copy PNG"
+            aria-keyshortcuts={pngKeyShortcuts}
+            title={pngCopyTitle(exportScale)}
             onKeyDown={onKeyDown}
             onClick={() => {
               dismiss();
               copySelection({ format: "png", scale: exportScale });
             }}
           >
-            <span>PNG</span>
-            <kbd>{exportScale}×</kbd>
+            <span>PNG · {exportScale}×</span>
+            <kbd>⌘ / Ctrl Shift C</kbd>
           </button>
           <button
             type="button"

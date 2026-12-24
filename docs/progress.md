@@ -258,6 +258,14 @@ Copy and cut put a versioned snapshot of editable branches on the system clipboa
 
 I inspected the context menu, the original and pasted passes, and a flex row with two pasted siblings. The tests also compare distances across rotated parents. [Paper’s shortcuts](https://paper.design/docs/support) list copy, cut, paste and duplicate. Compare exact placement, group targets, repeated paste and pin handling with original fixtures. Draftroom centers content in a different selected frame and uses the duplicate offset for siblings.
 
+## Keyboard coverage and inventory audit
+
+The [Gallery test](../apps/editor/e2e/flow.spec.ts) checks hit testing outside a rounded frame after Alt or Option with C, ignores repeated presses and input during a drag, then verifies undo, redo and reload. The [group test](../apps/editor/e2e/hierarchy.spec.ts) rotates a group before ungrouping it with Command or Ctrl and Backspace. I inspected the overflow and the two selected children. Name fields keep their own editing shortcuts.
+
+The [Canal pass test](../apps/editor/e2e/export.spec.ts) compares the actual PNG bytes after copying from the inspector, pressing Ctrl+Shift+C on the canvas and pressing Command+Shift+C with the copy menu open. All three used the selected 3× scale. Verify browser shortcut conflicts and multi-selection behavior directly.
+
+[Paper’s shortcut guide](https://paper.design/docs/support) and [build log](https://paper.design/build-log) exposed seven missing scenarios. The inventory now includes keyboard resizing, the personal file dashboard, Safari viewing, image, SVG and GIF creation, and image generation through MCP. Image upload also needs keyboard coverage. Each new scenario remains open. The independent comparison review remains pending.
+
 ## Next
 
 Implement paste on top and paste to replace. Check multiple selections, rotated and scrolled destinations, protected branches, clipboard failures and undo. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.

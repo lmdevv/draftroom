@@ -549,6 +549,22 @@
       "notes": "Stack frames and text support Hug. Children support Fill. Fixed sizes persist under automatic sizing and min/max limits. Freeform parents have no intrinsic flow to hug. A live comparison is pending."
     },
     {
+      "id": "layout.resize-shortcuts",
+      "area": "layout",
+      "title": "Resize to fit content or fill a container from the keyboard",
+      "status": "open",
+      "scenario": "Use Option, Shift and Command with R to fit content or F to fill the container.",
+      "acceptanceCriteria": [
+        "Compare resulting bounds, content positions and sizing modes for text, freeform frames and flex layouts.",
+        "Check pinned children, top-level layers, mixed selections, undo and redo. Confirm text editing retains its own key handling."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/docs/support lists both shortcuts. Confirm which axes change and whether the size follows later edits."
+    },
+    {
       "id": "layout.wrap-selection",
       "area": "layout",
       "title": "Wrap a selection in flex",
@@ -608,13 +624,14 @@
       "acceptanceCriteria": [
         "With overflow hidden enabled, child portions outside the parent frame or rounded corners are visually clipped.",
         "Hit-testing clipped child regions outside the parent frame does not select the hidden portion.",
-        "Switching overflow back to visible restores full visibility of overflowing descendants."
+        "Switching overflow back to visible restores full visibility of overflowing descendants.",
+        "Alt or Option with C toggles clipping on editable frames. Check hit testing, selection and undo."
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/flow.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "https://paper.design/docs/support documents the shortcut. Draftroom switches clipped and scrolling frames to visible overflow. Undo restores the individual modes. Compare mixed selections and scrolling frames directly."
     },
     {
       "id": "history.undo",
@@ -651,6 +668,38 @@
       "notes": ""
     },
     {
+      "id": "documents.dashboard",
+      "area": "documents",
+      "title": "Find and organize personal files in the dashboard",
+      "status": "open",
+      "scenario": "Return from the editor to a personal file list and find designs across nested folders.",
+      "acceptanceCriteria": [
+        "Check dashboard navigation, cross-folder search, multi-selection and moving items to a new or existing folder.",
+        "Duplicate a design, edit the copy, then reopen both files and check that they remain independent."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/build-log describes dashboard search, folders, multi-selection and duplication. https://paper.design/docs/support lists Command+Shift+D. Compare individual file management only. Team workspaces remain deferred."
+    },
+    {
+      "id": "documents.safari-viewing",
+      "area": "documents",
+      "title": "View files in Safari",
+      "status": "open",
+      "scenario": "Open a multi-page fixture with text, rotated layers and overflow in Safari.",
+      "acceptanceCriteria": [
+        "Compare visible artwork, fonts and page navigation with the original fixture.",
+        "Check pan, zoom and reload without changing the document. Record Safari and OS versions."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/build-log describes Safari viewing. Confirm the available viewer controls separately from editing."
+    },
+    {
       "id": "documents.layer-hierarchy",
       "area": "documents",
       "title": "Layer tree reordering, reparenting, and grouping",
@@ -660,13 +709,14 @@
         "Reparenting a layer into or out of a frame converts its local coordinates so its visual world position stays fixed.",
         "Preventing cycles guarantees a frame can never be moved inside itself or its own descendant.",
         "Deleting a parent frame removes its entire descendant subtree cleanly without leaving orphan references.",
-        "Dragging a pinned layer into a flex container retains its absolute placement and leaves flow slots undisturbed."
+        "Dragging a pinned layer into a flex container retains its absolute placement and leaves flow slots undisturbed.",
+        "Command or Ctrl with Backspace ungroups the selection without deleting or shifting the children. Check undo and text focus."
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/hierarchy.spec.ts",
         "parityComparison": null
       },
-      "notes": "Chromium covers sibling reorder, frame and canvas drops, zoom, rotation, scroll, locked and cyclic destinations, group deletion, undo and reload. Groups currently require freeform siblings. Direct comparison pending."
+      "notes": "Chromium covers sibling reorder, frame and canvas drops, zoom, rotation, scroll, locked and cyclic destinations, group deletion, undo and reload. Groups currently require freeform siblings. https://paper.design/docs/support lists the Backspace shortcut. Direct comparison pending."
     },
     {
       "id": "documents.collapse-tree",
@@ -1177,13 +1227,14 @@
       "acceptanceCriteria": [
         "The export panel copies JSX and a valid image to the system clipboard.",
         "Alt or Option with R copies the React snippet for the current selection.",
+        "Command or Ctrl with Shift and C copies the selected layer as a PNG at the active scale, including with the copy menu open.",
         "Copying leaves the selection, canvas and history intact."
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/export.spec.ts",
         "parityComparison": null
       },
-      "notes": "Chromium reads back inline JSX and a 3× clipboard image. Alt or Option with R uses the selected layer’s measured dimensions. Tests also cover editing focus, multiple selections and clipboard denial. Compare against https://paper.design/build-log on the same fixture in a live session."
+      "notes": "Chromium reads back inline JSX and compares the 3× PNG from the inspector with both shortcut paths. https://paper.design/docs/support documents the PNG shortcut. Alt or Option with R uses the selected layer’s measured dimensions. Tests also cover editing focus, multiple selections and clipboard denial. Compare against https://paper.design/build-log on the same fixture in a live session."
     },
     {
       "id": "output.copy-tailwind",
@@ -1522,6 +1573,54 @@
       "notes": ""
     },
     {
+      "id": "import.generate-images",
+      "area": "import",
+      "title": "Create and edit images from the editor",
+      "status": "open",
+      "scenario": "Open the image creation panel and use an original prompt and selected artwork for a new image or an edit.",
+      "acceptanceCriteria": [
+        "Compare prompt retention, selection context, aspect ratio choices and dimensions across edits.",
+        "Check insertion, cancellation, provider errors, undo and persistence with an authorized test provider."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/docs/support lists Command+Shift+I. https://paper.design/build-log describes prompt references, edit sizing and aspect ratios. Do not spend credits for comparisons."
+    },
+    {
+      "id": "import.generate-svg",
+      "area": "import",
+      "title": "Create editable SVG artwork from a prompt",
+      "status": "open",
+      "scenario": "Open the SVG creation panel and add an original vector design to the document.",
+      "acceptanceCriteria": [
+        "Check placement, available vector edits and the saved result.",
+        "Compare undo and the state after a cancelled or failed request."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/docs/support lists Command+Shift+J. https://paper.design/build-log describes editing generated paths. Compare using an authorized no-cost fixture."
+    },
+    {
+      "id": "import.generate-gif",
+      "area": "import",
+      "title": "Generate animated GIF artwork",
+      "status": "open",
+      "scenario": "Use an original abstract fixture to check the GIF generation workflow and its output.",
+      "acceptanceCriteria": [
+        "Identify the generation controls and compare preview, playback, dimensions and save behavior.",
+        "Check cancellation and errors without losing existing artwork."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/build-log lists GIF generation. Confirm the supported editing and output surfaces with a no-cost fixture."
+    },
+    {
       "id": "import.raster-images",
       "area": "import",
       "title": "Import PNG, JPEG, and WebP raster images",
@@ -1529,6 +1628,7 @@
       "scenario": "Dragging, dropping, or pasting raster images creates image-filled layers with preserved natural aspect ratios and durable asset references across save and reload.",
       "acceptanceCriteria": [
         "Dropping an image creates a layer sized to the image's natural aspect ratio and renders it immediately.",
+        "Use Command, Shift and K to choose an image and verify that cancelling leaves the document unchanged.",
         "Image fill fit modes (cover, contain, fill) behave consistently with CSS object-fit.",
         "Saving and reloading the document preserves imported image assets without broken links."
       ],
@@ -1536,7 +1636,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "https://paper.design/docs/support documents the image upload shortcut."
     },
     {
       "id": "import.html-css-paste",
@@ -1704,6 +1804,22 @@
         "parityComparison": null
       },
       "notes": "Paper lists WebMCP support separately from its desktop integration. The browser tool set needs investigation. Source https://paper.design/build-log. Confirm the interaction on an original fixture."
+    },
+    {
+      "id": "mcp.image-generation",
+      "area": "mcp",
+      "title": "Request image generation through MCP",
+      "status": "open",
+      "scenario": "An authorized MCP client submits an original image request and checks the returned result.",
+      "acceptanceCriteria": [
+        "Confirm the tool contract and how a result is identified, placed or retrieved.",
+        "Check permission failures, invalid requests and document history when an image is inserted."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/build-log describes image generation from MCP. Confirm behavior with an isolated client and no paid calls."
     },
     {
       "id": "mcp.file-management",

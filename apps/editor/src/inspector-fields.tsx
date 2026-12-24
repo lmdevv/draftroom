@@ -15,11 +15,13 @@ export function SelectField<T extends string>({
   label,
   value,
   options,
+  shortcut,
   onChange,
 }: {
   label: string;
   value: T;
   options: readonly Choice<T>[];
+  shortcut?: string;
   onChange: (next: T) => void;
 }) {
   return (
@@ -27,6 +29,8 @@ export function SelectField<T extends string>({
       <span>{label}</span>
       <select
         aria-label={label}
+        aria-keyshortcuts={shortcut}
+        title={shortcut}
         value={value}
         onChange={(e) => {
           const picked = options.find((option) => option.value === e.currentTarget.value);

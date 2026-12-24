@@ -20,8 +20,19 @@ export const codeChoices = [
   { format: "tailwind", name: "Tailwind", key: "T" },
 ] as const;
 
-/** Match the physical keys even when Option changes the typed character. */
-export function copyShortcut(event: KeyboardEvent) {
+/** ARIA key shortcuts for copying the selected layer as a PNG. */
+export const pngKeyShortcuts = "Control+Shift+C Meta+Shift+C";
+
+/** Accessible tooltip for PNG clipboard buttons at the active export scale. */
+export function pngCopyTitle(scale: 1 | 2 | 3): string {
+  return "Copy PNG at " + String(scale) + "× (Ctrl or Command + Shift + C)";
+}
+
+/** Match physical copy shortcuts for PNG and code formats regardless of modifier-shifted characters. */
+export function copyShortcut(event: KeyboardEvent): "png" | "tailwind" | "react" | undefined {
+  if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey)
+    return event.code === "KeyC" ? "png" : undefined;
+
   if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return undefined;
 
   return codeChoices.find(({ key }) => event.code === "Key" + key)?.format;
@@ -103,8 +114,9 @@ export function ExportControls({ scale, setScale, onExport }: ExportControlsProp
           <button
             type="button"
             aria-label="Copy PNG"
+            aria-keyshortcuts={pngKeyShortcuts}
             disabled={pending}
-            title={"Copy PNG at " + scale + "×"}
+            title={pngCopyTitle(size)}
             onClick={() => {
               void send({ destination: "clipboard", format: "png", scale: size });
             }}

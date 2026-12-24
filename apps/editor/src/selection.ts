@@ -94,6 +94,18 @@ export function navigate(scene: Scene, selection: ReadonlySet<LayerId>, action: 
   return result;
 }
 
+/** Only editable frame roots have an overflow control. Scrolling also clips children. */
+export function clippingEdits(members: readonly Layer[]) {
+  const edits = new Map<LayerId, Patch>();
+
+  for (const layer of members) {
+    if (layer.kind === "Frame" && layer.group !== true)
+      edits.set(layer.id, { overflow: layer.overflow === "visible" ? "hidden" : "visible" });
+  }
+
+  return edits;
+}
+
 /** A mixed selection locks or hides together. A fully protected selection toggles back. */
 export function protectionEdits(
   nodes: readonly Layer[],

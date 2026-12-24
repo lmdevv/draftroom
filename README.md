@@ -45,7 +45,7 @@ Select three or more layers and press Control+Alt+H or Control+Alt+V to make the
 
 Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. Alt+Shift+A removes flex and keeps the current positions. Use Show fill in the inspector to add a background.
 
-Select a frame and set Direction to Row or Column to arrange its children. Adjust Gap, Padding, Align and Justify, then drag children to reorder. Choose Free to restore their saved coordinates. Overflow controls whether children clip, extend past the frame, or scroll.
+Select a frame and set Direction to Row or Column to arrange its children. Adjust Gap, Padding, Align and Justify, then drag children to reorder. Choose Free to restore their saved coordinates. Overflow controls whether children clip, extend past the frame, or scroll. Press **Alt/Option+C** to toggle clipping. On a scrolling frame this shows overflowing children. Undo restores scrolling.
 
 Choose Width sizing and Height sizing separately. Hug fits text or a stack to its content. Fill shares available space with other Fill layers along the stack and stretches across it. Use Size limits to set optional minimums and maximums. Fixed restores the saved dimension. Dragging a resize handle sets the axes you change to Fixed.
 
@@ -57,7 +57,7 @@ Select a child in a row or column and choose Absolute to take it out of the flow
 
 Drag a layer into a frame or back onto the canvas. In Layers, drop on the center of a frame row to nest the layer, at the edge of a sibling row to reorder it, or on Move to canvas to lift it out. A move in Layers keeps the layer in place on screen, so a clipping frame can hide it.
 
-Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctrl or Command with G to group them. Add Shift to ungroup. Select a group member in Layers to edit it individually.
+Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctrl or Command with G to group them. Add Shift to ungroup, or press Ctrl or Command with Backspace. Select a group member in Layers to edit it individually.
 
 Use **+** beside **Pages** to add a page. Double-click a page name to rename it. Open **Page actions** on the active page to rename, move or delete it. Choose an icon in the same menu or use **Reset** to restore the default. **Add divider** places a separator below the active page. Move a page up or down to cross a divider. Hover over a divider or tab to it to reveal its remove button.
 
@@ -77,7 +77,7 @@ Press Shift+X or click Swap fill and stroke to exchange solid colors and visibil
 
 Select a single editable layer and scroll to **Export** in the inspector. Choose PNG or WebP for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, then click the download button. The default is 2×. Canvas zoom has no effect on output size.
 
-Right-click the selected layer on the canvas or use **Copy as** in the inspector. **PNG** copies an image at the last export scale. **React** or Alt/Option+R copies JSX with inline styles. **Tailwind** or Alt/Option+T copies JSX with static utility classes. Both snippets use fonts from your project. If the browser denies clipboard access, use the download button.
+Right-click the selected layer on the canvas or use **Copy as** in the inspector. **PNG** or Ctrl/Command+Shift+C copies an image at the last export scale. **React** or Alt/Option+R copies JSX with inline styles. **Tailwind** or Alt/Option+T copies JSX with static utility classes. Both snippets use fonts from your project. If the browser denies clipboard access, use the download button.
 
 Choose **Copy as → Clone tag** to reuse a layer on any page of the same file. Paste the tag on the canvas, include it in an HTML file, or pass it to MCP `write_html`. For example, this snippet uses the starter poster’s title twice.
 

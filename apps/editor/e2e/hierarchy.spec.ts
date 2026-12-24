@@ -207,3 +207,47 @@ test("dropping at the top of a sibling brings the whole branch forward in one st
   await expect(roots.first()).toHaveAttribute("data-id", "left");
   await expect(roots).toHaveCount(2);
 });
+
+test("Command or Ctrl with Backspace ungroups without deleting layers or intercepting text edits", async ({
+  page,
+}, info) => {
+  await open(page);
+  const badge = page.locator('[data-id="first"]');
+  const circle = page.locator('[data-id="second"]');
+  await badge.click();
+  await circle.click({ modifiers: ["Shift"] });
+  await page.keyboard.press("Control+g");
+  const group = page.locator("[data-group=true]");
+  await expect(group).toHaveCount(1);
+  const rotation = page.getByLabel("rotation", { exact: true });
+  await rotation.fill("23");
+  await rotation.press("Enter");
+  const label = page.getByLabel("Layer name", { exact: true });
+  await label.fill("Two words");
+  await label.press("Control+Backspace");
+  await expect(group).toHaveCount(1);
+  await expect(label).toHaveValue("Two ");
+  await label.press("Escape");
+  const before = await bounds(badge);
+  await page.keyboard.press("Meta+Backspace");
+  await expect(group).toHaveCount(0);
+  expect((await bounds(badge)).x).toBeCloseTo(before.x, 1);
+  expect((await bounds(badge)).y).toBeCloseTo(before.y, 1);
+  await expect(button(page, "Badge")).toHaveAttribute("aria-pressed", "true");
+  await expect(button(page, "Circle")).toHaveAttribute("aria-pressed", "true");
+  await page.screenshot({ path: info.outputPath("keys-ungroup.png") });
+  await button(page, "Undo").click();
+  await expect(group.locator("[data-id]")).toHaveCount(2);
+  await button(page, "Group").first().click();
+  await page.keyboard.press("Control+Backspace");
+  await expect(group).toHaveCount(0);
+  await badge.click();
+  await page.keyboard.press("Control+Backspace");
+  await expect(badge).toBeVisible();
+  await button(page, "Undo").click();
+  await expect(group.locator("[data-id]")).toHaveCount(2);
+  await button(page, "Group").first().click();
+  await page.keyboard.press("Control+Shift+g");
+  await expect(group).toHaveCount(0);
+  await expect(button(page, "Circle")).toHaveAttribute("aria-pressed", "true");
+});

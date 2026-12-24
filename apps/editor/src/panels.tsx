@@ -440,6 +440,7 @@ function FrameControls({ layer }: { layer: Layer }) {
         ) : null}
         <SelectField
           label="Overflow"
+          shortcut="Alt+C"
           value={overflow}
           options={overflowOptions}
           onChange={(next) => update(layer.id, { overflow: next })}
@@ -798,7 +799,12 @@ export function Inspector({
             </button>
           ) : null}
           {ungroup !== undefined ? (
-            <button title="Ungroup" aria-label="Ungroup" onClick={ungroup}>
+            <button
+              title="Ungroup (Ctrl or Command + Backspace)"
+              aria-label="Ungroup"
+              aria-keyshortcuts="Meta+Backspace Control+Backspace Meta+Shift+G Control+Shift+G"
+              onClick={ungroup}
+            >
               <Ungroup />
             </button>
           ) : null}

@@ -311,3 +311,93 @@ test("an absolute sibling cannot take a flow insertion slot", async ({ page }) =
   await metric(page, "height", "400");
   expect(await bounds(fixed)).toEqual({ ...at, y: at.y + 100 });
 });
+
+test("clip shortcut updates rounded overflow, hit testing and history without intercepting input", async ({
+  page,
+}, info) => {
+  await open(page, {
+    ...art,
+    layers: [
+      { ...frame, radius: 46, fill: "#f7e5ba" },
+      { ...tile, x: 0, y: 0 },
+      { ...card, x: 325, y: 139, width: 155, height: 112, fill: "#d54e34" },
+      dot,
+    ],
+  });
+  const box = await bounds(page.locator('[data-id="board"]'));
+  const overflow = page.getByLabel("Overflow", { exact: true });
+
+  const hit = () =>
+    page.evaluate(
+      ({ x, y }) =>
+        document
+          .elementFromPoint(x + 432, y + 180)
+          ?.closest("[data-id]")
+          ?.getAttribute("data-id"),
+      box,
+    );
+
+  expect(await hit()).toBeUndefined();
+  await page.keyboard.press("Alt+c");
+  await expect(overflow).toHaveValue("visible");
+  expect(await hit()).toBe("card");
+  await page.screenshot({ path: info.outputPath("keys-clip.png") });
+  await page.mouse.move(box.x + 200, box.y + 267);
+  await page.mouse.down();
+  await expect(page.getByTestId("canvas")).toHaveAttribute("data-gesture", /.+/);
+  await page.keyboard.press("Alt+c");
+  await page.mouse.up();
+  await expect(overflow).toHaveValue("visible");
+  const name = page.getByLabel("Layer name", { exact: true });
+  await name.press("Alt+c");
+  await expect(overflow).toHaveValue("visible");
+  await name.press("Escape");
+  await page.getByRole("button", { name: "Gallery", exact: true }).click();
+  await page.keyboard.down("Alt");
+  await page.keyboard.down("c");
+  await page.keyboard.down("c");
+  await page.keyboard.up("c");
+  await page.keyboard.up("Alt");
+  await expect(overflow).toHaveValue("hidden");
+  expect(await hit()).toBeUndefined();
+  await page.keyboard.press("Control+z");
+  expect(await hit()).toBe("card");
+  await page.keyboard.press("Control+Shift+z");
+  await page.reload();
+  await expect(page.locator('[data-id="board"] > .contents')).toHaveCSS("overflow", "hidden");
+});
+
+test("clip shortcut skips protected and non-frame roots in a single undoable edit", async ({
+  page,
+}) => {
+  const strip = {
+    ...frame,
+    id: LayerId.make("strip"),
+    x: 412,
+    width: 90,
+    name: "Strip",
+    overflow: "scroll",
+  } as const;
+
+  const sealed = { ...strip, id: LayerId.make("sealed"), name: "Sealed", x: 520, locked: true };
+  const chip = { ...tile, name: "Chip", x: 625, parent: null };
+  await open(page, { ...art, layers: [frame, card, strip, sealed, chip] });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const contents = (id: string) => page.locator('[data-id="' + id + '"] > .contents');
+  await button("Card").click({ modifiers: ["Shift"] });
+  await button("Strip").click({ modifiers: ["Shift"] });
+  await button("Sealed").click({ modifiers: ["Shift"] });
+  await button("Chip").click({ modifiers: ["Shift"] });
+  await page.keyboard.press("Alt+c");
+  await expect(contents("board")).toHaveCSS("overflow", "visible");
+  await expect(contents("card")).toHaveCSS("overflow", "hidden");
+  await expect(contents("strip")).toHaveCSS("overflow", "visible");
+  await expect(contents("sealed")).toHaveCSS("overflow", "auto");
+  await button("Undo").click();
+  await expect(contents("board")).toHaveCSS("overflow", "hidden");
+  await expect(contents("strip")).toHaveCSS("overflow", "auto");
+  await button("Chip").click();
+  await page.keyboard.press("Alt+c");
+  await button("Undo").click();
+  await expect(button("FORMA")).toBeVisible();
+});

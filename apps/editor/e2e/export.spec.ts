@@ -509,11 +509,15 @@ test("copy shortcuts respect text editing and selection boundaries, and denied w
   const editing = page.getByLabel("Edit on canvas");
   await editing.press("Alt+r");
   await editing.press("Alt+t");
+  await editing.press("Control+Shift+c");
+  await editing.press("Meta+Shift+c");
   await editing.press("Escape");
   await page.getByRole("button", { name: "Ink", exact: true }).click({ modifiers: ["Shift"] });
   await expect(page.getByRole("button", { name: "Copy React" })).toHaveCount(0);
   await page.keyboard.press("Alt+r");
   await page.keyboard.press("Alt+t");
+  await page.keyboard.press("Control+Shift+c");
+  await page.keyboard.press("Meta+Shift+c");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("untouched");
   await page.route("/", async (route) => {
     const response = await route.fetch();
@@ -535,4 +539,81 @@ test("copy shortcuts respect text editing and selection boundaries, and denied w
   });
   await page.getByRole("button", { name: "Copy PNG", exact: true }).click();
   await expect(status).toHaveText("Clipboard unavailable. Download the layer instead.");
+});
+
+test("PNG copy shortcut uses the selected scale on canvas and from the copy menu", async ({
+  page,
+  context,
+}, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const status = page.locator("output.status");
+  const stampLayer = page.locator('[data-id="stamp"]');
+  const menu = page.getByRole("group", { name: "Copy selection" });
+  const inspectorPng = page.getByRole("button", { name: "Copy PNG", exact: true });
+  const pngTitle = "Copy PNG at 3× (Ctrl or Command + Shift + C)";
+  const pngShortcuts = "Control+Shift+C Meta+Shift+C";
+
+  const hasClipboardPng = () =>
+    page.evaluate(async () => {
+      const [item] = await navigator.clipboard.read();
+
+      return item?.types.includes("image/png") ?? false;
+    });
+
+  await scale(page).selectOption("3");
+  await expect(inspectorPng).toHaveAttribute("aria-keyshortcuts", pngShortcuts);
+  await expect(inspectorPng).toHaveAttribute("title", pngTitle);
+  await inspectorPng.click();
+  await expect(status).toHaveText("Copied PNG");
+  const expected = await clipboardPng(page);
+  expect(expected.readUInt32BE(16)).toBe(card.width * 3);
+  expect(expected.readUInt32BE(20)).toBe(card.height * 3);
+
+  await page.evaluate(() => navigator.clipboard.writeText("before shortcut"));
+  await page.keyboard.press("Control+Shift+c");
+  await expect.poll(hasClipboardPng).toBe(true);
+  await expect(status).toHaveText("Copied PNG");
+  expect((await clipboardPng(page)).equals(expected)).toBe(true);
+
+  await page.evaluate(() => navigator.clipboard.writeText("before menu shortcut"));
+  await page.keyboard.press("Control+Alt+Shift+c");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("before menu shortcut");
+
+  await stampLayer.click({ button: "right" });
+  await expect(menu).toBeVisible();
+  const menuPng = menu.getByRole("button", { name: "Copy PNG", exact: true });
+  await expect(menuPng).toHaveAttribute("aria-keyshortcuts", pngShortcuts);
+  await expect(menuPng).toHaveAttribute("title", pngTitle);
+  await expect(menuPng).toContainText("PNG");
+  await expect(menuPng).toContainText("3×");
+  await page.screenshot({ path: info.outputPath("keys-png.png") });
+  await page.keyboard.press("Meta+Shift+c");
+  await expect(menu).toBeHidden();
+  await expect.poll(hasClipboardPng).toBe(true);
+  await expect(status).toHaveText("Copied PNG");
+  expect((await clipboardPng(page)).equals(expected)).toBe(true);
+
+  await expect(page.getByRole("button", { name: card.name, exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(saved);
+
+  await page.evaluate(() => navigator.clipboard.writeText("editing guard"));
+  const nameInput = page.getByLabel("Layer name");
+  await nameInput.focus();
+  await nameInput.press("Control+Shift+c");
+  await nameInput.press("Meta+Shift+c");
+  await nameInput.press("Escape");
+  await page.locator('[data-id="title"]').dblclick();
+  const editing = page.getByLabel("Edit on canvas");
+  await editing.press("Control+Shift+c");
+  await editing.press("Meta+Shift+c");
+  await editing.press("Escape");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("editing guard");
+
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator('[data-id="label"]')).toHaveCount(0);
 });
