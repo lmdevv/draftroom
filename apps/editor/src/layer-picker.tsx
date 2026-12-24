@@ -1,9 +1,27 @@
 import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { LayerId, type Layer, type Point } from "@draftroom/core";
 import { Check, Copy, Layers } from "lucide-react";
+import { placementShortcut, type TransferAction } from "./layer-transfer.ts";
 import type { CopyOptions } from "./copy-layer.ts";
 import { codeChoices, copyShortcut, pngCopyTitle, pngKeyShortcuts } from "./export-controls.tsx";
 import { ancestry, type Scene } from "./geometry.ts";
+
+const transferChoices = [
+  { action: "copy", label: "Copy layers", keys: "C", shortcut: "Control+C Meta+C" },
+  { action: "cut", label: "Cut layers", keys: "X", shortcut: "Control+X Meta+X" },
+  {
+    action: "overlay",
+    label: "Paste on top",
+    keys: "Shift V",
+    shortcut: "Control+Shift+V Meta+Shift+V",
+  },
+  {
+    action: "replace",
+    label: "Paste to replace",
+    keys: "Shift R",
+    shortcut: "Control+Shift+R Meta+Shift+R",
+  },
+] as const;
 
 /** Discriminated canvas context menu state for layer picking or copy actions. */
 export type Picker = Point &
@@ -54,7 +72,7 @@ export function LayerPicker({
   readonly selection: ReadonlySet<LayerId>;
   readonly exportScale: 1 | 2 | 3;
   readonly choose: (id: LayerId) => void;
-  readonly transfer: (action: "copy" | "cut") => void;
+  readonly transfer: (action: TransferAction) => void;
   readonly copySelection: (options: CopyOptions) => void;
   readonly dismiss: () => void;
 }) {
@@ -74,7 +92,11 @@ export function LayerPicker({
   }, [picker]);
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    if (picker.kind === "copy" && copyShortcut(event.nativeEvent) !== undefined) {
+    if (
+      picker.kind === "copy" &&
+      (copyShortcut(event.nativeEvent) !== undefined ||
+        placementShortcut(event.nativeEvent) !== undefined)
+    ) {
       dismiss();
 
       return;
@@ -173,18 +195,20 @@ export function LayerPicker({
             <span>Clone tag</span>
           </button>
           <h2>Layers</h2>
-          {(["copy", "cut"] as const).map((action) => (
+          {transferChoices.map(({ action, label, keys, shortcut }) => (
             <button
               type="button"
               key={action}
+              aria-label={label}
+              aria-keyshortcuts={shortcut}
               onKeyDown={onKeyDown}
               onClick={() => {
                 dismiss();
                 transfer(action);
               }}
             >
-              <span>{action === "copy" ? "Copy layers" : "Cut layers"}</span>
-              <kbd>{action === "copy" ? "⌘ / Ctrl C" : "⌘ / Ctrl X"}</kbd>
+              <span>{label}</span>
+              <kbd>⌘ / Ctrl {keys}</kbd>
             </button>
           ))}
         </>

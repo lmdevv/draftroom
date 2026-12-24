@@ -29,6 +29,7 @@ import { relativePose, relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
 import { pointerTarget, marqueeSelection } from "./selection.ts";
 import { typeStyle } from "./typography.ts";
+import type { TransferAction } from "./layer-transfer.ts";
 import type { CopyOptions } from "./copy-layer.ts";
 import { LayerPicker, layersAt, type Picker } from "./layer-picker.tsx";
 import { renderTree, type InlineTextEditor } from "./render-tree.tsx";
@@ -75,7 +76,7 @@ type View = {
   choose: (tool: Tool) => void;
   setCamera: (camera: Camera) => void;
   setSelection: (selection: Set<LayerId>) => void;
-  transfer: (action: "copy" | "cut") => void;
+  transfer: (action: TransferAction) => void;
   copySelection: (options: CopyOptions) => void;
 };
 

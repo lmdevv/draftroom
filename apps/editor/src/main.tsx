@@ -33,7 +33,6 @@ import {
 } from "lucide-react";
 import {
   editableRoots,
-  layerClipboardMarker,
   swapPaints,
   toWorld,
   zoomAt,
@@ -49,7 +48,7 @@ import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
 import { Pages } from "./pages.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
 import { Canvas, fresh } from "./canvas.tsx";
-import { detachBranches } from "./layer-transfer.ts";
+import { detachBranches, placementShortcut, type TransferAction } from "./layer-transfer.ts";
 import { useNudgeSettings } from "./nudge.ts";
 import { freezeFill } from "./sizing.ts";
 import { wrapLayers, removeFlexLayout, relativePose, relocate } from "./hierarchy.ts";
@@ -63,7 +62,7 @@ import { arrangementShortcut } from "./arrange-controls.tsx";
 import { textShortcuts } from "./typography.ts";
 import { McpConnection } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
-import type { CopyOptions } from "./copy-layer.ts";
+import { layerSource, type CopyOptions } from "./copy-layer.ts";
 import { copyShortcut, exportFactors } from "./export-controls.tsx";
 import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
 import { changeInterface, interfaceShortcut, type InterfaceMode } from "./interface-mode.ts";
@@ -374,32 +373,49 @@ function Editor() {
     clear();
   }
 
-  const pendingCut = useRef<symbol | null>(null);
+  const pendingTransfer = useRef<symbol | null>(null);
   useLayoutEffect(
     () => () => {
-      pendingCut.current = null;
+      pendingTransfer.current = null;
     },
     [sheet, selection, sample],
   );
 
-  async function transfer(action: "copy" | "cut") {
+  function selectPasted(roots: readonly LayerId[] | void) {
+    if (roots === undefined) return;
+    setSelection(new Set(roots));
+    choose("Select");
+  }
+
+  async function transfer(action: TransferAction) {
     const stage = main.current;
 
     if (sample !== null || stage === null || members.length === 0 || hasActiveGesture()) return;
     const ticket = Symbol();
-    pendingCut.current = action === "cut" ? ticket : null;
+    pendingTransfer.current = ticket;
+
+    function current() {
+      return (
+        pendingTransfer.current === ticket &&
+        session.get().sheet === sheet &&
+        !hasActiveGesture() &&
+        !isEditing(document.activeElement)
+      );
+    }
+
+    if (action === "overlay" || action === "replace") {
+      const source = await session.readSource();
+
+      if (source !== undefined && current())
+        selectPasted(session.pasteAt(source, action, selection, indexScene(sheet, stage), fresh));
+
+      return;
+    }
+
     const layers = detachBranches(sheet, indexScene(sheet, stage), members);
     const copied = await session.copyBranches(layers);
 
-    // A slow system clipboard must never delete artwork after another interaction.
-    if (
-      copied &&
-      pendingCut.current === ticket &&
-      session.get().sheet === sheet &&
-      !hasActiveGesture() &&
-      !isEditing(document.activeElement)
-    )
-      remove();
+    if (action === "cut" && copied && current()) remove();
   }
 
   function duplicate() {
@@ -442,30 +458,21 @@ function Editor() {
     }
 
     if (data === null) return;
-    const plain = data.getData("text/plain");
+    pendingTransfer.current = null;
+    const source = layerSource(data.getData("text/plain"), data.getData("text/html"));
 
-    if (plain.startsWith(layerClipboardMarker)) {
-      event.preventDefault();
+    if (source.format === "unsupported") return;
+    event.preventDefault();
 
+    if (source.format === "native") {
       if (selection.size > 0 && members.length === 0) return;
       const at = toWorld(camera, { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
-      const roots = session.pasteLayers(plain, indexScene(sheet, stage), members, at, fresh);
-
-      if (roots !== undefined) {
-        setSelection(new Set(roots));
-        choose("Select");
-      }
+      selectPasted(session.pasteLayers(source.text, indexScene(sheet, stage), members, at, fresh));
 
       return;
     }
 
-    const source = /^\s*<(?:!doctype\s+html|[a-z][\w-]*[\s>])/i.test(plain)
-      ? plain
-      : data.getData("text/html");
-
-    if (source.trim() === "") return;
-    event.preventDefault();
-    void addHtml(source, stage);
+    void addHtml(source.text, stage);
   });
 
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
@@ -504,6 +511,16 @@ function Editor() {
       e.preventDefault();
 
       if (!e.repeat) void transfer(key === "x" ? "cut" : "copy");
+
+      return;
+    }
+
+    const placement = placementShortcut(e);
+
+    if (placement !== undefined && selection.size > 0) {
+      e.preventDefault();
+
+      if (!e.repeat) void transfer(placement);
 
       return;
     }

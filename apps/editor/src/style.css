@@ -533,8 +533,8 @@ textarea.inline:focus-visible {
   position: fixed;
   inset: auto;
   margin: 0;
-  width: min(224px, 100vw);
-  max-height: min(360px, 100vh);
+  width: min(244px, 100vw);
+  max-height: min(400px, 100vh);
   border: 1px solid var(--line);
   box-shadow: 0 5px 20px #14122c1c;
   border-radius: 10px;

@@ -3,6 +3,8 @@ import {
   commit,
   encodeLayers,
   decodeLayers,
+  pasteAtTargets,
+  type PasteMode,
   editableRoots,
   activePage,
   changePage,
@@ -20,8 +22,8 @@ import {
   type Point,
 } from "@draftroom/core";
 import { importHtml } from "./import-html.ts";
-import { placeBranches } from "./layer-transfer.ts";
-import { writeClipboardText, copyLayer } from "./copy-layer.ts";
+import { placeBranches, targetedCopies } from "./layer-transfer.ts";
+import { writeClipboardText, copyLayer, type LayerSource, readLayerSource } from "./copy-layer.ts";
 import { exportLayer, type ExportRequest } from "./export-layer.ts";
 import type { Scene } from "./geometry.ts";
 import { opacityValue } from "./numeric-shortcuts.ts";
@@ -348,7 +350,74 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
   );
 });
 
+class PasteSourceError extends Schema.TaggedError<
+  PasteSourceError,
+  { readonly brand: unique symbol }
+>()("PasteSourceError", { reason: Schema.String }) {}
+
+const targetSource = Effect.fn("document.targetSource")(function* (
+  input: LayerSource,
+  design: DesignFile,
+  fresh: () => LayerId,
+) {
+  if (input.format === "native") return yield* decodeLayers(input.text);
+
+  if (input.format === "unsupported")
+    return yield* new PasteSourceError({ reason: "Copy layers or HTML before pasting." });
+  const imported = yield* importHtml(input.text, { x: 0, y: 0 }, fresh, design);
+  const root = imported.layers[0];
+
+  if (imported.skipped || root === undefined || root.hidden || root.locked)
+    return yield* new PasteSourceError({
+      reason: "Cannot paste incomplete or protected HTML here.",
+    });
+
+  return imported.layers;
+});
+
+const pasteAt = Effect.fn("document.pasteAt")(function* (
+  input: LayerSource,
+  mode: PasteMode,
+  selection: ReadonlySet<LayerId>,
+  scene: Scene,
+  fresh: () => LayerId,
+) {
+  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+    Effect.gen(function* () {
+      const source = yield* targetSource(input, current.design, fresh);
+      const copies = targetedCopies(source, scene, mode, fresh);
+      const result = yield* pasteAtTargets(current.sheet, selection, mode, copies);
+      const next = yield* replace(current, result.sheet);
+
+      return [result.roots, next] as const;
+    }),
+  );
+});
+
 export const session = {
+  readSource: () =>
+    Effect.runPromise(
+      readLayerSource().pipe(
+        Effect.catchTag("ClipboardFailure", () => report("Clipboard unavailable. Nothing pasted.")),
+      ),
+    ),
+  pasteAt: (
+    input: LayerSource,
+    mode: PasteMode,
+    selection: ReadonlySet<LayerId>,
+    scene: Scene,
+    fresh: () => LayerId,
+  ) =>
+    Effect.runSync(
+      pasteAt(input, mode, selection, scene, fresh).pipe(
+        Effect.catchTags({
+          PasteTargetError: (error) => report(error.reason),
+          HtmlImportError: (error) => report(error.reason),
+          PasteSourceError: (error) => report(error.reason),
+          SchemaError: () => report("Invalid Draftroom layers. Nothing pasted."),
+        }),
+      ),
+    ),
   copyBranches: (layers: readonly Layer[]) =>
     Effect.runPromise(
       encodeLayers(layers).pipe(

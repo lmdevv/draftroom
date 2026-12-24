@@ -469,17 +469,17 @@
       "id": "input.paste-placement",
       "area": "input",
       "title": "Paste onto or replace selected layers",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Compare Command and Shift with V to paste on top and R to replace selected layers.",
       "acceptanceCriteria": [
         "Check repeated pastes, multiple targets, nested branches and a destination under a transformed frame. Record order, position and the resulting selection.",
         "Check unreadable clipboard data, protected targets, undo, redo and native text entry."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/paste-at.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/docs/support. Compare with original fixtures in the editor."
+      "notes": "https://paper.design/docs/support lists both commands. Draftroom centers each copy in local coordinates, pins overlays in flex layouts and replaces in sibling order. Compare positioning, sizing, protection and multi-selection directly."
     },
     {
       "id": "input.lock-hide-guards",

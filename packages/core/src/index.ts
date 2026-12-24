@@ -6,6 +6,8 @@ export { copyLayers, indexBranches } from "./copy.ts";
 
 export { decodeLayers, encodeLayers, layerClipboardMarker } from "./transfer.ts";
 
+export { pasteAtTargets, type PasteMode } from "./paste-at.ts";
+
 export {
   paintEdits,
   type PaintChannel,

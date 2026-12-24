@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import type { Layer } from "@draftroom/core";
+import { layerClipboardMarker, type Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { renderBranch } from "./export-html.ts";
 import { exportJsx } from "./export-jsx.ts";
@@ -17,6 +17,47 @@ export function writeClipboardText(text: string) {
     catch: () => new ClipboardFailure(),
   });
 }
+
+export type LayerSource = {
+  readonly format: "native" | "html" | "unsupported";
+  readonly text: string;
+};
+
+/** Prefer native branch snapshots or literal markup over a competing HTML rendition. */
+export function layerSource(plain: string, html = ""): LayerSource {
+  if (plain.startsWith(layerClipboardMarker)) return { format: "native", text: plain };
+
+  if (/^\s*<(?:!doctype\s+html|[a-z][\w-]*[\s>])/i.test(plain))
+    return { format: "html", text: plain };
+
+  return { format: html.trim() === "" ? "unsupported" : "html", text: html };
+}
+
+/** Menu and placement shortcuts have no ClipboardEvent data. Read only on user activation. */
+export const readLayerSource = Effect.fn("layer.readClipboard")(function* () {
+  return yield* Effect.tryPromise({
+    try: async () => {
+      const clipboard: Pick<Clipboard, "readText"> & Partial<Pick<Clipboard, "read">> =
+        navigator.clipboard;
+
+      if (clipboard.read === undefined) return layerSource(await clipboard.readText());
+      const [item] = await clipboard.read();
+
+      if (item === undefined) return layerSource("");
+
+      const plain = item.types.includes("text/plain")
+        ? await (await item.getType("text/plain")).text()
+        : "";
+
+      const source = layerSource(plain);
+
+      if (source.format !== "unsupported" || !item.types.includes("text/html")) return source;
+
+      return layerSource("", await (await item.getType("text/html")).text());
+    },
+    catch: () => new ClipboardFailure(),
+  });
+});
 
 /** Target format for copying a selected layer branch to the clipboard. */
 export type CopyOptions =

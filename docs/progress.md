@@ -266,6 +266,12 @@ The [Canal pass test](../apps/editor/e2e/export.spec.ts) compares the actual PNG
 
 [Paper’s shortcut guide](https://paper.design/docs/support) and [build log](https://paper.design/build-log) exposed seven missing scenarios. The inventory now includes keyboard resizing, the personal file dashboard, Safari viewing, image, SVG and GIF creation, and image generation through MCP. Image upload also needs keyboard coverage. Each new scenario remains open. The independent comparison review remains pending.
 
+## Paste on top and paste to replace
+
+The [Mail room tests](../apps/editor/e2e/paste-at.spec.ts) use a stamp with a text child. I inspected the menu, repeated overlays, two replacements, a flex row and a scrolled postcard rotated 18° at 125% zoom. In a freeform frame, both commands center copies on each outer selected layer. In a flex row, an overlay leaves the next item in place and a replacement takes the old slot. Undo reverses all targets in one step. Redo and reload retain the new branches.
+
+The [core tests](../packages/core/src/paste-at.test.ts) check interleaved descendants, deep nesting and protection before insertion. Browser checks include a delayed read, denied access, malformed data, HTML fallback and native name editing. [Paper’s shortcut guide](https://paper.design/docs/support) identifies the commands. Compare exact placement, flex sizing, pins and protected targets on the same original fixture before marking parity verified.
+
 ## Next
 
-Implement paste on top and paste to replace. Check multiple selections, rotated and scrolled destinations, protected branches, clipboard failures and undo. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.
+Implement the fit content and fill container shortcuts. Check text, freeform and flex frames, pinned children, mixed selections, subsequent edits and undo. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.

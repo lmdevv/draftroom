@@ -65,6 +65,8 @@ Switching pages clears the selection and restores the last pan and zoom for that
 
 Use Ctrl or Command with **C**, **X**, **V** or **D** to copy, cut, paste or duplicate selected layers. You can also right-click a selected layer to copy or cut it. Select a different frame to paste inside it, or clear the selection to paste at the center of the view. Each paste creates independent layers with fresh IDs.
 
+Use Ctrl or Command with **Shift+V** to paste on top or **Shift+R** to replace. You can also right-click a single selected layer for either command. Each selected branch gets its own copy. A locked or hidden child blocks the entire replacement. Undo reverses all the copies together.
+
 The clipboard contains Draftroom text data for the whole branch, including hidden and locked children. You can paste into another Draftroom file. If the browser denies clipboard access or the selection changes during a cut, the source stays in place.
 
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, uniform borders and flex layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.

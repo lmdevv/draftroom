@@ -3,10 +3,12 @@ import {
   descendants,
   type Layer,
   type LayerId,
+  type PasteMode,
   type Point,
   type Sheet,
 } from "@draftroom/core";
-import { contentOffset, duplicateOffset, type Scene } from "./geometry.ts";
+import { axis, contentOffset, duplicateOffset, type Scene } from "./geometry.ts";
+import { freezeFill } from "./sizing.ts";
 import { enclosingBox, relativePose } from "./hierarchy.ts";
 
 /** Detach only the editable roots. Descendants retain their saved layout, pins and protection. */
@@ -94,4 +96,45 @@ export function placeBranches(
     parent: at.parent,
     pins: at.parent === null ? null : (root.pins ?? null),
   }));
+}
+
+export type TransferAction = "copy" | "cut" | PasteMode;
+
+/** Match both shortcuts even when the keyboard layout changes Shift's character. */
+export function placementShortcut(event: KeyboardEvent): PasteMode | undefined {
+  if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey) return undefined;
+
+  if (event.code === "KeyV") return "overlay";
+
+  if (event.code === "KeyR") return "replace";
+
+  return undefined;
+}
+
+/** Place each independent copy in the target's own coordinate system. */
+export function targetedCopies(
+  source: readonly Layer[],
+  scene: Scene,
+  mode: PasteMode,
+  fresh: () => LayerId,
+) {
+  const bounds = enclosingBox(source.filter((layer) => layer.parent === null));
+  const cx = bounds.x + bounds.width / 2;
+  const cy = bounds.y + bounds.height / 2;
+
+  return (target: Layer) => {
+    const measured = scene.byId.get(target.id) ?? target;
+    const parent = target.parent === null ? undefined : scene.byId.get(target.parent);
+    const overlayInStack = mode === "overlay" && axis(parent) !== undefined;
+    const dx = measured.x + measured.width / 2 - cx;
+    const dy = measured.y + measured.height / 2 - cy;
+
+    return copyLayers(source, fresh, (root) => ({
+      ...freezeFill(root),
+      x: root.x + dx,
+      y: root.y + dy,
+      parent: target.parent,
+      pins: target.pins ?? (overlayInStack ? { horizontal: "start", vertical: "start" } : null),
+    }));
+  };
 }
