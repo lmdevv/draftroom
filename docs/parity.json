@@ -659,7 +659,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Uniform solid border width and color are editable. The paste browser tests cover border geometry and round trips. Independent sides, gradients, multiple fills and per-corner controls remain open."
     },
     {
       "id": "rendering.effects-and-blending",
@@ -1056,7 +1056,7 @@
       "id": "import.html-css-paste",
       "area": "import",
       "title": "Import HTML and CSS into native layers",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Importing an HTML/CSS snippet reconstructs nested frames, flex layout properties, typography, colors, borders, and corner radii as editable Draftroom layers.",
       "acceptanceCriteria": [
         "Nested HTML containers with flex/padding/gap map to native layout frames with matching spacing.",
@@ -1064,10 +1064,10 @@
         "Imported layers can be edited immediately on canvas and re-exported cleanly."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/paste.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper documents inline styles, text flattening, input conversion, hidden layers and layer naming at https://paper.design/docs/paste/html. Check CSS and rich text translation limits on identical fixtures."
+      "notes": "Raw clipboard HTML and local files become editable native trees in a single undo step. Tests cover solid borders, flex spacing, type, inert content, locked and hidden nodes, failure recovery and reload. html.spec.ts exercises a round trip. Compare with https://paper.design/docs/paste/html on real fixtures. External images, selector rules, variable padding and advanced CSS are unsupported."
     },
     {
       "id": "import.figma-clipboard",

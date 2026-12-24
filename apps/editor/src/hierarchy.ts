@@ -9,7 +9,7 @@ import {
   type Patch,
 } from "@draftroom/core";
 import { fixedDimensions, freezeFill } from "./sizing.ts";
-import { ancestry, axis, insideParent, type Scene } from "./geometry.ts";
+import { ancestry, axis, contentOffset, insideParent, type Scene } from "./geometry.ts";
 
 type Pose = Pick<Layer, "x" | "y" | "rotation">;
 
@@ -25,9 +25,9 @@ export function relativePose(
   let rotation = item.rotation;
 
   for (const frame of ancestry(scene, item.parent)) {
-    const scroll = scene.scroll.get(frame.id);
-    const dx = x - frame.width / 2 - (scroll?.x ?? 0);
-    const dy = y - frame.height / 2 - (scroll?.y ?? 0);
+    const offset = contentOffset(scene, frame);
+    const dx = x - frame.width / 2 - offset.x;
+    const dy = y - frame.height / 2 - offset.y;
     const angle = (frame.rotation * Math.PI) / 180;
     x = frame.x + frame.width / 2 + dx * Math.cos(angle) - dy * Math.sin(angle);
     y = frame.y + frame.height / 2 + dx * Math.sin(angle) + dy * Math.cos(angle);

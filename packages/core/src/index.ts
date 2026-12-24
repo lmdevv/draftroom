@@ -36,6 +36,7 @@ export const Layer = Schema.Struct({
   widthSizing: Schema.optionalKey(sizing),
   heightSizing: Schema.optionalKey(sizing),
   fillEnabled: Schema.optionalKey(Schema.Boolean),
+  border: Schema.optionalKey(Schema.Struct({ width: spacing, color })),
   group: Schema.optionalKey(Schema.Literal(true)),
   pins: Schema.optionalKey(Schema.NullOr(pins)),
   layout: Schema.optionalKey(layout),

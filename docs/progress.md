@@ -60,6 +60,12 @@ The [export tests](../apps/editor/e2e/html.spec.ts) open the download offline wi
 
 The first Vite build loaded 615 kB of export code and font data on any Inter download. Splitting by font style reduced the normal-only export modules to 300 kB before compression. A cold production build check on the starter poster loaded only the normal and shared modules. The browser test also checks that a normal-only selection skips italic assets.
 
+## HTML paste and local import
+
+Paste HTML on the canvas or choose an HTML file in Open. Draftroom reads an inert template and converts supported inline styles into native layers. The entire branch passes document validation before a single undoable insertion. Hidden and locked nodes stay in Layers. Text fields keep their normal paste behavior. Solid borders are optional in version 1. Older documents without borders still load.
+
+The [import tests](../apps/editor/e2e/paste.spec.ts) exercise the original Field pass design, including nested flex, text editing, rounded corners, border changes, undo and reload. They also check rejected trees and omitted external content. The [ticket round trip](../apps/editor/e2e/html.spec.ts) imports a standalone download and edits the resulting stack. [Paper’s paste guide](https://paper.design/docs/paste/html) describes its handling of inline styles and text. Direct comparison is pending. Draftroom does not fetch external images, apply selector rules or preserve mixed inline styles. Complex transforms, unequal padding and gradients still need work.
+
 ## Next
 
-Paste inline HTML into editable layers. Start with the exported ticket and an independently written snippet. Cover naming, text flattening, hidden content and unsupported styles described in [Paper’s paste guide](https://paper.design/docs/paste/html). Follow with MCP access and investigate remaining selection differences in an isolated Paper session.
+Connect an MCP client to an explicitly enabled local editor session and inspect the active document, selected nodes and measured layer tree. Test changes after canvas edits and invalid IDs. Follow with validated mutations and screenshot inspection. Keep direct Paper comparisons and the independent gap review open.

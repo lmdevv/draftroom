@@ -6,7 +6,10 @@ import {
   type Sheet,
   type Command,
   type Layer,
+  type LayerId,
+  type Point,
 } from "@draftroom/core";
+import { importHtml } from "./import-html.ts";
 import { exportHtml } from "./export-html.ts";
 import type { Scene } from "./geometry.ts";
 import { sample } from "./sample.ts";
@@ -132,6 +135,32 @@ function report(message: string) {
   return SubscriptionRef.update(state, (current) => ({ ...current, message }));
 }
 
+function readFile(file: File) {
+  return Effect.tryPromise({
+    try: () => file.text(),
+    catch: () => new StorageFailure({ reason: "Read failed" }),
+  });
+}
+
+const paste = Effect.fn("document.paste")(function* (
+  source: string | File,
+  center: Point,
+  fresh: () => LayerId,
+) {
+  const html = source instanceof File ? yield* readFile(source) : source;
+  const { layers, root, skipped } = yield* importHtml(html, center, fresh);
+
+  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+    Effect.gen(function* () {
+      const sheet = yield* commit(current.sheet, { kind: "add", layers });
+      const next = yield* replace(current, sheet);
+      const message = skipped ? next.message + " · Some HTML omitted" : next.message;
+
+      return [root, { ...next, message }] as const;
+    }),
+  );
+});
+
 export const session = {
   get: () => Effect.runSync(SubscriptionRef.get(state)),
   subscribe: (listener: () => void) => {
@@ -143,6 +172,16 @@ export const session = {
       Effect.runFork(Fiber.interrupt(fiber));
     };
   },
+  importHtml: (source: string | File, center: Point, fresh: () => LayerId) =>
+    Effect.runPromise(
+      paste(source, center, fresh).pipe(
+        Effect.catchTags({
+          HtmlImportError: (error) => report(error.reason),
+          StorageFailure: (error) => report(error.reason),
+          SchemaError: () => report("Invalid HTML layer properties"),
+        }),
+      ),
+    ),
   dispatch: (command: Command) =>
     Effect.runSync(
       SubscriptionRef.updateEffect(state, (current) =>
@@ -164,10 +203,7 @@ export const session = {
     ),
   open: (file: File) =>
     Effect.runPromise(
-      Effect.tryPromise({
-        try: () => file.text(),
-        catch: () => new StorageFailure({ reason: "Read failed" }),
-      }).pipe(
+      readFile(file).pipe(
         Effect.flatMap(readSheet),
         Effect.matchEffect({
           onFailure: (error) =>

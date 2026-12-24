@@ -307,3 +307,26 @@ it.effect(
       assert.deepEqual(apply(locked, command), locked);
     }),
 );
+
+it.effect("reads earlier documents with no border and round trips solid borders", () =>
+  Effect.gen(function* () {
+    const previous = yield* readSheet(yield* writeSheet(doc));
+    assert.strictEqual(previous.layers[0]?.border, undefined);
+
+    const next = yield* commit(previous, {
+      kind: "change",
+      edits: new Map([[frame.id, { border: { width: 3, color: "#184f45" } }]]),
+    });
+
+    assert.deepEqual(yield* readSheet(yield* writeSheet(next)), next);
+
+    const invalid = yield* Effect.isFailure(
+      commit(next, {
+        kind: "change",
+        edits: new Map([[frame.id, { border: { width: -1, color: "#184f45" } }]]),
+      }),
+    );
+
+    assert.isTrue(invalid);
+  }),
+);

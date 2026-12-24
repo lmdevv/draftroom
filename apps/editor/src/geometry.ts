@@ -26,6 +26,14 @@ export function flowAxis(parent: Layer | undefined, child: Layer): "row" | "colu
   return child.pins == null ? axis(parent) : undefined;
 }
 
+/** The content origin starts inside the border and moves opposite to scrolling. */
+export function contentOffset(scene: Scene, layer: Layer): Point {
+  const scroll = scene.scroll.get(layer.id);
+  const inset = layer.border?.width ?? 0;
+
+  return { x: (scroll?.x ?? 0) - inset, y: (scroll?.y ?? 0) - inset };
+}
+
 /** Optional geometry comes from the rendered parent before a gesture changes its tree. */
 export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
   const children = new Map<LayerId | null, Layer[]>();
@@ -76,6 +84,7 @@ export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
 
       if (frame === undefined) continue;
       // offsetLeft and offsetTop round half-pixel positions. Project rendered centers instead.
+      const offset = contentOffset(scene, frame);
       const bounds = container.getBoundingClientRect();
       const rotation = ancestry(scene, id).reduce((total, node) => total + node.rotation, 0);
       const toLocal = localPoint({ ...frame, x: -frame.width / 2, y: -frame.height / 2, rotation });
@@ -94,8 +103,8 @@ export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
 
         byId.set(layer.id, {
           ...layer,
-          x: center.x + element.scrollLeft - layer.width / 2,
-          y: center.y + element.scrollTop - layer.height / 2,
+          x: center.x + offset.x - layer.width / 2,
+          y: center.y + offset.y - layer.height / 2,
         });
       }
     }
@@ -148,8 +157,8 @@ export function insideParent(scene: Scene, parent: LayerId | null, world: Point)
 
   for (const group of ancestry(scene, parent).toReversed()) {
     const local = localPoint(group)(point);
-    const offset = scene.scroll.get(group.id);
-    point = offset === undefined ? local : { x: local.x + offset.x, y: local.y + offset.y };
+    const offset = contentOffset(scene, group);
+    point = { x: local.x + offset.x, y: local.y + offset.y };
   }
 
   return point;

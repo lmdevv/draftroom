@@ -15,6 +15,10 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
     top: free ? node.y : undefined,
     transform: "rotate(" + String(node.rotation) + "deg)",
     opacity: node.opacity,
+    border:
+      node.border === undefined
+        ? undefined
+        : String(node.border.width) + "px solid " + node.border.color,
     borderRadius: node.kind === "Ellipse" ? "50%" : node.radius,
     background:
       node.kind === "Text" || node.group === true || node.fillEnabled === false

@@ -262,3 +262,44 @@ test("a failed download leaves selection, autosave and history intact", async ({
   await page.keyboard.press("Control+z");
   await expect(page.locator('[data-id="ticket"]')).toHaveCount(0);
 });
+
+test("an exported poster pastes back as independent editable native layers", async ({
+  page,
+}, info) => {
+  await open(page);
+  const output = await download(page, "Night market");
+  const source = await output.content();
+  await output.close();
+  await page.getByRole("button", { name: "New document" }).click();
+  await page.evaluate((markup) => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", markup);
+    window.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  }, source);
+  const card = page.locator('[data-name="Night market"]');
+  await expect(card).toBeVisible();
+  await expect(page.locator(".camera [data-id]")).toHaveCount(6);
+  await expect(page.locator('[data-name="Seal"]')).toHaveAttribute("data-kind", "Ellipse");
+  await expect(page.locator('[data-name="Details"]')).toHaveCSS("width", "308px");
+  await expect(page.locator('[data-name="Dates"] .copy')).toHaveCSS("font-style", "italic");
+  await expect(page.locator('[data-name="Dates"] .copy')).toHaveCSS("letter-spacing", "0.5px");
+  await expect(page.locator('[data-name="Headline"] .copy')).toHaveCSS("font-weight", "800");
+  await expect(page.locator('[data-name="Dates"]')).toHaveText(caption.text);
+  await expect(page.locator('[data-name="Details"]')).toHaveCSS("height", "106px");
+  await page.screenshot({ path: info.outputPath("roundtrip.png") });
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await expect(page.getByLabel("Width sizing")).toHaveValue("fill");
+  await expect(page.getByLabel("Height sizing")).toHaveValue("hug");
+  await page.getByLabel("Direction").selectOption("row");
+  await expect(page.locator('[data-name="Details"] > .contents')).toHaveCSS(
+    "flex-direction",
+    "row",
+  );
+  await page.keyboard.press("Control+z");
+  await expect(page.locator('[data-name="Details"] > .contents')).toHaveCSS(
+    "flex-direction",
+    "column",
+  );
+  await page.keyboard.press("Control+z");
+  await expect(card).toHaveCount(0);
+});

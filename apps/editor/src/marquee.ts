@@ -1,5 +1,5 @@
 import type { LayerId, Point } from "@draftroom/core";
-import { localPoint, type Scene } from "./geometry.ts";
+import { contentOffset, localPoint, type Scene } from "./geometry.ts";
 
 // Ignore slivers left by floating-point rotation when two edges merely touch.
 const MIN_AREA = 1e-9;
@@ -122,13 +122,13 @@ export function marqueeHits(scene: Scene, start: Point, end: Point): Set<LayerId
 
       if (layer.overflow !== "visible" && !hit) continue;
       const next = layer.overflow === "visible" ? local : clipped;
-      const scroll = scene.scroll.get(layer.id);
+      const offset = contentOffset(scene, layer);
 
       visit(
         layer.id,
-        scroll === undefined || (scroll.x === 0 && scroll.y === 0)
+        offset.x === 0 && offset.y === 0
           ? next
-          : next.map((point) => ({ x: point.x + scroll.x, y: point.y + scroll.y })),
+          : next.map((point) => ({ x: point.x + offset.x, y: point.y + offset.y })),
       );
     }
   }

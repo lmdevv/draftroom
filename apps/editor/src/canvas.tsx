@@ -129,6 +129,7 @@ function renderTree(
     const selected = selection.has(node.id);
     const frame = node.kind === "Frame";
     const direction = axis(node);
+    const border = node.border?.width ?? 0;
 
     return (
       <div
@@ -157,7 +158,11 @@ function renderTree(
         {frame && parent === null && node.group !== true ? (
           <span
             className="caption"
-            style={{ fontSize: 11 / zoom, bottom: "calc(100% + " + String(7 / zoom) + "px)" }}
+            style={{
+              fontSize: 11 / zoom,
+              left: -border,
+              bottom: "calc(100% + " + String(7 / zoom + border) + "px)",
+            }}
           >
             {node.name}
           </span>
@@ -189,7 +194,7 @@ function renderTree(
           </div>
         ) : null}
         {selected ? (
-          <span className="bounds" style={{ outlineWidth: 1.6 / zoom }}>
+          <span className="bounds" style={{ outlineWidth: 1.6 / zoom, inset: -border }}>
             {node.locked ? null : (
               <span
                 className="grip"

@@ -384,7 +384,7 @@ function SpacingInput({
   value,
   onCommit,
 }: {
-  label: "Gap" | "Padding";
+  label: "Gap" | "Padding" | "Border width";
   value: number;
   onCommit: (next: number) => void;
 }) {
@@ -392,7 +392,7 @@ function SpacingInput({
 
   return (
     <label className="field">
-      <span>{label}</span>
+      <span>{label === "Border width" ? "Width" : label}</span>
       <input
         type="number"
         min={0}
@@ -757,6 +757,7 @@ export function Inspector({
   const widthMode = effectiveSizingMode(first.widthSizing, canHug, canFill);
   const heightMode = effectiveSizingMode(first.heightSizing, canHug, canFill);
   const isFrame = kind === "Frame" && first.group !== true;
+  const border = first.border ?? { width: 0, color: "#202124" };
   const fillEnabled = first.fillEnabled !== false;
 
   return (
@@ -964,6 +965,31 @@ export function Inspector({
               <MetricInput label="α" field="opacity" layer={first} />
             </div>
           </section>
+          {kind !== "Text" && first.group !== true ? (
+            <section>
+              <h2>Border</h2>
+              <div className="fields">
+                <label className="field">
+                  <input
+                    type="color"
+                    aria-label="Border color"
+                    value={border.color}
+                    onChange={(event) =>
+                      update(id, {
+                        border: { color: event.currentTarget.value, width: border.width || 1 },
+                      })
+                    }
+                  />
+                  {border.color.slice(1).toUpperCase()}
+                </label>
+                <SpacingInput
+                  label="Border width"
+                  value={border.width}
+                  onCommit={(width) => update(id, { border: { ...border, width } })}
+                />
+              </div>
+            </section>
+          ) : null}
           {kind === "Text" ? <TypographyControls layer={first} /> : null}
         </>
       ) : null}

@@ -132,6 +132,7 @@ test("hugged text grows its frame on inline edits and reverts in one undo", asyn
     layers: [{ ...strip, widthSizing: hug, heightSizing: hug }, label],
   });
   const frame = page.locator('[data-id="strip"]');
+  await page.evaluate(() => document.fonts.ready);
   const before = await size(frame);
   const text = page.locator('[data-id="card"]');
   await text.dblclick();

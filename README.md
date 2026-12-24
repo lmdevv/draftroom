@@ -35,9 +35,11 @@ Drag a layer into a frame or back onto the canvas. In Layers, drop on the center
 
 Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctrl or Command with G to group them. Add Shift to ungroup. Select a group member in Layers to edit it individually.
 
+To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, uniform borders and flex layout. Select a frame or shape to change its border color and width. A width of zero hides the border.
+
 To export a web page, select one editable layer and choose Export HTML in the inspector. Open the downloaded file in a browser. It includes visible descendants, inline CSS and embedded Inter fonts when needed. The selected root keeps its current size. Use Download in the top bar for an editable Draftroom copy.
 
-**Storage**. The editor keeps one current document in this browser's local storage. New and Open replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If local storage is unreadable, download a copy before leaving.
+**Storage**. The editor keeps one current document in this browser's local storage. New and opening a Draftroom JSON file replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If local storage is unreadable, download a copy before leaving.
 
 ## Verify a change
 

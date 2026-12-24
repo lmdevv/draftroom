@@ -22,7 +22,14 @@ import {
   Undo2,
   GalleryVerticalEnd,
 } from "lucide-react";
-import { zoomAt, type Camera, type Layer, type LayerId, type Patch } from "@draftroom/core";
+import {
+  toWorld,
+  zoomAt,
+  type Camera,
+  type Layer,
+  type LayerId,
+  type Patch,
+} from "@draftroom/core";
 import { Canvas, fresh } from "./canvas.tsx";
 import { useNudgeSettings } from "./nudge.ts";
 import { freezeFill } from "./sizing.ts";
@@ -39,6 +46,15 @@ const offsets = new Map([
   ["ArrowLeft", { x: -1, y: 0 }],
   ["ArrowRight", { x: 1, y: 0 }],
 ]);
+
+function isEditing(target: EventTarget | null) {
+  return (
+    target instanceof HTMLSelectElement ||
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    (target instanceof HTMLElement && target.isContentEditable)
+  );
+}
 
 function Editor() {
   const { sheet, message, past, future } = useSyncExternalStore(session.subscribe, session.get);
@@ -184,15 +200,35 @@ function Editor() {
     setSelection(new Set(roots));
   }
 
-  const shortcut = useEffectEvent((e: KeyboardEvent) => {
-    if (
-      e.defaultPrevented ||
-      e.target instanceof HTMLSelectElement ||
-      e.target instanceof HTMLInputElement ||
-      e.target instanceof HTMLTextAreaElement ||
-      e.isComposing
-    )
+  async function addHtml(source: string | File, stage: HTMLElement) {
+    const at = toWorld(camera, { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
+    const id = await session.importHtml(source, at, fresh);
+
+    if (id !== undefined) {
+      setSelection(new Set([id]));
+      choose("Select");
+    }
+  }
+
+  const paste = useEffectEvent((event: ClipboardEvent) => {
+    const stage = main.current;
+    const data = event.clipboardData;
+
+    if (stage === null || data === null || event.defaultPrevented || isEditing(event.target))
       return;
+    const plain = data.getData("text/plain");
+
+    const source = /^\s*<(?:!doctype\s+html|[a-z][\w-]*[\s>])/i.test(plain)
+      ? plain
+      : data.getData("text/html");
+
+    if (source.trim() === "") return;
+    event.preventDefault();
+    void addHtml(source, stage);
+  });
+
+  const shortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (e.defaultPrevented || isEditing(e.target) || e.isComposing) return;
 
     const key = e.key.toLowerCase();
     const command = e.ctrlKey || e.metaKey;
@@ -309,11 +345,17 @@ function Editor() {
       setSpace(false);
     }
 
+    function pasteLayers(event: ClipboardEvent) {
+      paste(event);
+    }
+
+    window.addEventListener("paste", pasteLayers);
     window.addEventListener("keydown", press);
     window.addEventListener("keyup", release);
     window.addEventListener("blur", blur);
 
     return () => {
+      window.removeEventListener("paste", pasteLayers);
       window.removeEventListener("keydown", press);
       window.removeEventListener("keyup", release);
       window.removeEventListener("blur", blur);
@@ -373,7 +415,7 @@ function Editor() {
           <FilePlus2 />
         </button>
         <button
-          title="Open document"
+          title="Open a Draftroom document or import HTML"
           aria-label="Open document"
           onClick={() => input.current?.click()}
         >
@@ -384,12 +426,16 @@ function Editor() {
           aria-label="Open file"
           hidden
           ref={input}
-          accept=".json"
+          accept=".json,.html,.htm"
           onChange={(e) => {
             const file = e.currentTarget.files?.[0];
             e.currentTarget.value = "";
 
-            if (file !== undefined)
+            if (file === undefined) return;
+
+            if (/\.html?$/i.test(file.name) && main.current !== null)
+              void addHtml(file, main.current);
+            else
               void session.open(file).then(() => {
                 clear();
 
