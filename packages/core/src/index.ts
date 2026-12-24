@@ -6,6 +6,12 @@ export type LayerId = typeof LayerId.Type;
 
 const dimension = Schema.Finite.check(Schema.isGreaterThan(0));
 
+const sizing = Schema.Struct({
+  mode: Schema.Literals(["fixed", "hug", "fill"]),
+  min: Schema.NullOr(dimension),
+  max: Schema.NullOr(dimension),
+}).check(Schema.makeFilter(({ min, max }) => min === null || max === null || min <= max));
+
 const color = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i));
 
 const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
@@ -24,6 +30,8 @@ const layout = Schema.Struct({
 
 /** Freeform layer coordinates are retained while a parent arranges its children in flow. */
 export const Layer = Schema.Struct({
+  widthSizing: Schema.optionalKey(sizing),
+  heightSizing: Schema.optionalKey(sizing),
   group: Schema.optionalKey(Schema.Literal(true)),
   pins: Schema.optionalKey(Schema.NullOr(pins)),
   layout: Schema.optionalKey(layout),
@@ -63,16 +71,30 @@ const sheet = Schema.Struct({
 
 export type Sheet = typeof sheet.Type;
 
+export type DimensionPatch = Partial<
+  Pick<Layer, "width" | "height" | "widthSizing" | "heightSizing">
+>;
+
 export type Patch = Partial<Omit<Layer, "id" | "parent" | "kind">>;
 
 /** An insertion moves a subtree before a sibling, or to the end for a null target. */
 export type Command =
-  | ({ readonly kind: "reparent" } & Pick<Layer, "id" | "parent" | "x" | "y" | "rotation">)
-  | { readonly kind: "group"; readonly frame: Layer; readonly ids: ReadonlySet<LayerId> }
+  | ({ readonly kind: "reparent"; readonly dimensions?: DimensionPatch } & Pick<
+      Layer,
+      "id" | "parent" | "x" | "y" | "rotation"
+    >)
+  | {
+      readonly kind: "group";
+      readonly frame: Layer;
+      readonly members: ReadonlyMap<LayerId, DimensionPatch>;
+    }
   | {
       readonly kind: "ungroup";
       readonly id: LayerId;
-      readonly placements: ReadonlyMap<LayerId, Pick<Layer, "x" | "y" | "rotation">>;
+      readonly placements: ReadonlyMap<
+        LayerId,
+        Pick<Layer, "x" | "y" | "rotation"> & DimensionPatch
+      >;
     }
   | { readonly kind: "insert"; readonly id: LayerId; readonly before: LayerId | null }
   | { readonly kind: "add"; readonly layers: readonly Layer[] }
@@ -133,6 +155,11 @@ function pinnedAxis(mode: typeof pin.Type, origin: number, length: number, delta
   return mode satisfies never;
 }
 
+/** Fixed dimensions remain editable even when the resulting size is clamped. */
+export function constrained(value: number, limits: typeof sizing.Type | undefined) {
+  return Math.min(limits?.max ?? Infinity, Math.max(limits?.min ?? 1, value));
+}
+
 function change(doc: Sheet, edits: ReadonlyMap<LayerId, Patch>): Sheet {
   const resized = new Map<LayerId, { width: number; height: number }>();
 
@@ -155,10 +182,19 @@ function change(doc: Sheet, edits: ReadonlyMap<LayerId, Patch>): Sheet {
 
     if (edit !== undefined) next = { ...next, ...edit };
 
-    if (layer.kind === "Frame" && (next.width !== layer.width || next.height !== layer.height)) {
+    if (
+      layer.kind === "Frame" &&
+      (next.width !== layer.width ||
+        next.height !== layer.height ||
+        next.widthSizing !== layer.widthSizing ||
+        next.heightSizing !== layer.heightSizing)
+    ) {
       resized.set(layer.id, {
-        width: next.width - layer.width,
-        height: next.height - layer.height,
+        width:
+          constrained(next.width, next.widthSizing) - constrained(layer.width, layer.widthSizing),
+        height:
+          constrained(next.height, next.heightSizing) -
+          constrained(layer.height, layer.heightSizing),
       });
     }
 
@@ -207,14 +243,15 @@ function reparent(doc: Sheet, command: Extract<Command, { kind: "reparent" }>): 
       ? null
       : (original.pins ?? (inStack ? ({ horizontal: "start", vertical: "start" } as const) : null));
 
-  const root = { ...original, parent, x, y, rotation, pins: nextPins };
+  const root = { ...original, ...command.dimensions, parent, x, y, rotation, pins: nextPins };
   const remaining = doc.layers.filter((layer) => !subtree.has(layer.id));
   const children = doc.layers.filter((layer) => layer.id !== id && subtree.has(layer.id));
 
   return { ...doc, layers: [...remaining, root, ...children] };
 }
 
-function wrapGroup(doc: Sheet, frame: Layer, ids: ReadonlySet<LayerId>): Sheet {
+function wrapGroup(doc: Sheet, frame: Layer, sizes: ReadonlyMap<LayerId, DimensionPatch>): Sheet {
+  const ids = new Set(sizes.keys());
   const members = doc.layers.filter((layer) => ids.has(layer.id));
   const last = members.at(-1);
 
@@ -233,7 +270,13 @@ function wrapGroup(doc: Sheet, frame: Layer, ids: ReadonlySet<LayerId>): Sheet {
   for (const layer of doc.layers) {
     if (!tree.has(layer.id)) layers.push(layer);
     else if (ids.has(layer.id))
-      moved.push({ ...layer, parent: frame.id, x: layer.x - frame.x, y: layer.y - frame.y });
+      moved.push({
+        ...layer,
+        ...sizes.get(layer.id),
+        parent: frame.id,
+        x: layer.x - frame.x,
+        y: layer.y - frame.y,
+      });
     else moved.push(layer);
 
     if (layer.id === last.id) layers.push(frame);
@@ -278,7 +321,7 @@ export function apply(doc: Sheet, command: Command): Sheet {
     case "reparent":
       return reparent(doc, command);
     case "group":
-      return wrapGroup(doc, command.frame, command.ids);
+      return wrapGroup(doc, command.frame, command.members);
     case "ungroup":
       return ungroup(doc, command);
     case "rename":

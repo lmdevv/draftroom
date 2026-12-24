@@ -17,6 +17,8 @@ Drag with Space held to pan. Use Ctrl or Command with the wheel to zoom at the p
 
 Select a frame and set Direction to Row or Column to arrange its children. Adjust Gap, Padding, Align and Justify, then drag children to reorder. Choose Free to restore their saved coordinates. Overflow controls whether children clip, extend past the frame, or scroll.
 
+Choose Width sizing and Height sizing separately. Hug fits text or a stack to its content. Fill shares available space with other Fill layers along the stack and stretches across it. Use Size limits to set optional minimums and maximums. Fixed restores the saved dimension. Dragging a resize handle sets the axes you change to Fixed.
+
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
 
 Drag a layer into a frame or back onto the canvas. In Layers, drop on the center of a frame row to nest the layer, at the edge of a sibling row to reorder it, or on Move to canvas to lift it out. A move in Layers keeps the layer in place on screen, so a clipping frame can hide it.
@@ -34,7 +36,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build and browser tests. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include responsive sizing, rich text, vector and image tools, code export, collaboration, MCP and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, code export, collaboration, MCP and the desktop app.
 
 ## Project structure
 

@@ -8,6 +8,7 @@ import {
 } from "react";
 import {
   apply,
+  constrained,
   LayerId,
   newLayer,
   toWorld,
@@ -20,6 +21,7 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import { ancestry, axis, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
+import { sizeStyle, fixedDimensions } from "./sizing.ts";
 import { relocate } from "./hierarchy.ts";
 import { editable, type Tool } from "./panels.tsx";
 import { session } from "./session.ts";
@@ -52,34 +54,44 @@ type TextEditor = { id: LayerId; finish: () => void };
 
 function InlineText({ layer, finish }: { layer: Layer; finish: () => void }) {
   const input = useRef<HTMLTextAreaElement>(null);
+  const [draft, setDraft] = useState(layer.text);
   useLayoutEffect(() => {
     input.current?.focus();
     input.current?.select();
   }, []);
 
   return (
-    <textarea
-      ref={input}
-      aria-label="Edit on canvas"
-      className="copy inline"
-      defaultValue={layer.text}
-      onKeyDown={(event) => {
-        if (event.nativeEvent.isComposing) return;
+    <>
+      <span className="copy" aria-hidden="true" style={{ visibility: "hidden" }}>
+        {draft + "\u200b"}
+      </span>
+      <textarea
+        ref={input}
+        aria-label="Edit on canvas"
+        className="copy inline"
+        value={draft}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
 
-        if (event.key === "Escape" || (event.key === "Enter" && (event.ctrlKey || event.metaKey))) {
-          event.preventDefault();
-          event.stopPropagation();
-          event.currentTarget.blur();
-        }
-      }}
-      onBlur={(event) => {
-        const text = event.currentTarget.value;
+          if (
+            event.key === "Escape" ||
+            (event.key === "Enter" && (event.ctrlKey || event.metaKey))
+          ) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.blur();
+          }
+        }}
+        onBlur={(event) => {
+          const text = event.currentTarget.value;
 
-        if (text !== layer.text)
-          session.dispatch({ kind: "change", edits: new Map([[layer.id, { text }]]) });
-        finish();
-      }}
-    />
+          if (text !== layer.text)
+            session.dispatch({ kind: "change", edits: new Map([[layer.id, { text }]]) });
+          finish();
+        }}
+      />
+    </>
   );
 }
 
@@ -105,6 +117,9 @@ function renderTree(
       <div
         key={node.id}
         className={"object" + (frame ? " frame" : "")}
+        data-responsive={
+          node.widthSizing !== undefined || node.heightSizing !== undefined ? true : undefined
+        }
         data-group={node.group}
         data-drop-target={
           pending?.kind === "reparent" && pending.parent === node.id ? true : undefined
@@ -115,12 +130,10 @@ function renderTree(
         data-name={node.name}
         style={{
           position: flow === undefined ? "absolute" : "relative",
-          flex: "none",
+          ...sizeStyle(node, container),
           zIndex: node.pins != null && axis(container) !== undefined ? 1 : undefined,
           left: flow === undefined ? node.x : undefined,
           top: flow === undefined ? node.y : undefined,
-          width: node.width,
-          height: node.height,
           transform: "rotate(" + String(node.rotation) + "deg)",
           opacity: node.opacity,
           pointerEvents: node.locked ? "none" : undefined,
@@ -150,6 +163,9 @@ function renderTree(
             data-layout={direction}
             data-overflow={node.overflow}
             style={{
+              position: direction === undefined ? "absolute" : "relative",
+              height:
+                direction === undefined || node.heightSizing?.mode === "hug" ? undefined : "100%",
               overflow: node.overflow === "scroll" ? "auto" : node.overflow,
               display: direction === undefined ? undefined : "flex",
               flexDirection: direction,
@@ -249,11 +265,17 @@ function movement(
     const { layer } = gesture;
     const from = insideParent(scene, layer.id, gesture.start);
     const to = insideParent(scene, layer.id, end);
-    const width = Math.max(1, Math.round(layer.width + to.x - from.x));
+    const width = constrained(Math.round(layer.width + to.x - from.x), layer.widthSizing);
 
-    const height = Math.max(
-      1,
+    const height = constrained(
       Math.round(square ? (width * layer.height) / layer.width : layer.height + to.y - from.y),
+      layer.heightSizing,
+    );
+
+    const dimensions = fixedDimensions(
+      layer,
+      width === Math.round(layer.width) ? undefined : width,
+      height === Math.round(layer.height) ? undefined : height,
     );
 
     const angle = (layer.rotation * Math.PI) / 180;
@@ -261,11 +283,10 @@ function movement(
     const dh = (height - layer.height) / 2;
 
     if (layer.parent !== null && flowAxis(scene.byId.get(layer.parent), layer) !== undefined)
-      edits.set(layer.id, { width, height });
+      edits.set(layer.id, dimensions);
     else
       edits.set(layer.id, {
-        width,
-        height,
+        ...dimensions,
         x: layer.x + dw * (Math.cos(angle) - 1) - dh * Math.sin(angle),
         y: layer.y + dh * (Math.cos(angle) - 1) + dw * Math.sin(angle),
       });

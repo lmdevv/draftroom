@@ -307,7 +307,7 @@
       "id": "layout.sizing-modes",
       "area": "layout",
       "title": "Fixed, hug-contents, and fill-container sizing",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Layers inside and outside layout frames support fixed, hug-contents, and fill-container width/height behaviors along with min/max width and height bounds.",
       "acceptanceCriteria": [
         "A hug-contents frame shrinks or grows automatically when children are added, resized, or edited.",
@@ -315,10 +315,27 @@
         "Min/max width and height constraints clamp computed sizes during parent resizing."
       ],
       "evidence": {
+        "productTest": "apps/editor/e2e/sizing.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "Stack frames and text support Hug. Children support Fill. Fixed sizes persist under automatic sizing and min/max limits. Freeform parents have no intrinsic flow to hug. A live comparison is pending."
+    },
+    {
+      "id": "layout.wrap-selection",
+      "area": "layout",
+      "title": "Wrap a selection in flex",
+      "status": "open",
+      "scenario": "Turn selected sibling layers into a new flex frame, including selections of existing flex frames.",
+      "acceptanceCriteria": [
+        "The new frame contains the selected branches with intact children.",
+        "Changing direction and gap arranges the wrapped selection.",
+        "Undo restores the previous tree and positions."
+      ],
+      "evidence": {
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Paper mentions Wrap in flex for multiple flex parents. Source https://paper.design/build-log. Confirm the interaction on an original fixture."
     },
     {
       "id": "layout.wrap-and-grid",
@@ -1119,6 +1136,23 @@
         "parityComparison": null
       },
       "notes": ""
+    },
+    {
+      "id": "mcp.browser-tools",
+      "area": "mcp",
+      "title": "WebMCP in the browser editor",
+      "status": "open",
+      "scenario": "An authorized browser agent discovers tools exposed by the active document and uses them on a test fixture.",
+      "acceptanceCriteria": [
+        "Compare the advertised tools in an eligible browser session.",
+        "Repeat a supported action on the same original fixture and compare results.",
+        "Changing documents does not leak stale context."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Paper lists WebMCP support separately from its desktop integration. The browser tool set needs investigation. Source https://paper.design/build-log. Confirm the interaction on an original fixture."
     },
     {
       "id": "desktop.window-and-menus",

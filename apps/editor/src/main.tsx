@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { zoomAt, type Camera, type Layer, type LayerId, type Patch } from "@draftroom/core";
 import { Canvas, fresh } from "./canvas.tsx";
+import { freezeFill } from "./sizing.ts";
 import { groupFrame, relativePose, relocate } from "./hierarchy.ts";
 import { axis, flowAxis, copies, fit, indexScene } from "./geometry.ts";
 import { editable, Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
@@ -48,7 +49,9 @@ function Editor() {
     const element = main.current;
 
     if (element !== null)
-      setCamera(fit(session.get().sheet, element.clientWidth, element.clientHeight));
+      setCamera(
+        fit(indexScene(session.get().sheet, element), element.clientWidth, element.clientHeight),
+      );
   }
 
   useLayoutEffect(center, []);
@@ -88,7 +91,12 @@ function Editor() {
     const patch: Patch =
       mode === "flow"
         ? { pins: null }
-        : { pins: { horizontal: "start", vertical: "start" }, x: measured.x, y: measured.y };
+        : {
+            ...freezeFill(measured),
+            pins: { horizontal: "start", vertical: "start" },
+            x: measured.x,
+            y: measured.y,
+          };
 
     session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
   }
@@ -122,8 +130,14 @@ function Editor() {
 
   function group() {
     if (!canGroup) return;
-    const frame = groupFrame(members, fresh(), common);
-    session.dispatch({ kind: "group", frame, ids: selection });
+    const scene = indexScene(sheet, main.current ?? undefined);
+    const measured = members.map((layer) => scene.byId.get(layer.id) ?? layer);
+    const frame = groupFrame(measured, fresh(), common);
+    session.dispatch({
+      kind: "group",
+      frame,
+      members: new Map(measured.map((layer) => [layer.id, freezeFill(layer)])),
+    });
     setSelection(new Set([frame.id]));
   }
 
@@ -133,10 +147,11 @@ function Editor() {
     const placements = new Map<LayerId, Pick<Layer, "x" | "y" | "rotation">>();
 
     for (const child of scene.children.get(first.id) ?? []) {
-      placements.set(
-        child.id,
-        relativePose(scene, scene.byId.get(child.id) ?? child, common, { x: 0, y: 0 }),
-      );
+      const measured = scene.byId.get(child.id) ?? child;
+      placements.set(child.id, {
+        ...relativePose(scene, measured, common, { x: 0, y: 0 }),
+        ...freezeFill(measured),
+      });
     }
 
     session.dispatch({ kind: "ungroup", id: first.id, placements });

@@ -197,3 +197,18 @@ it.effect("moves a subtree without cycles or orphaning descendants", () =>
     assert.deepEqual(yield* readSheet(yield* writeSheet(lifted)), lifted);
   }),
 );
+
+it.effect("round trips responsive dimensions and rejects contradictory sizing rules", () =>
+  Effect.gen(function* () {
+    const widthSizing = { mode: "fill", min: 30, max: 80 } as const;
+    const responsive = { ...doc, layers: [frame, { ...text, widthSizing }] };
+    assert.deepEqual(yield* readSheet(yield* writeSheet(responsive)), responsive);
+
+    for (const limits of [{ min: 81 }, { max: 0 }, { mode: "unknown" }]) {
+      const invalid = { ...text, widthSizing: { ...widthSizing, ...limits } };
+      assert.isTrue(
+        yield* Effect.isFailure(readSheet(JSON.stringify({ ...doc, layers: [frame, invalid] }))),
+      );
+    }
+  }),
+);

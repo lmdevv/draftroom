@@ -26,6 +26,12 @@ Choose Absolute on a stack child to keep its current location while adjacent lay
 
 Drag a single layer across frames on the canvas or in Layers. A drop on the center of a frame row changes the parent. A drop at a sibling’s edge changes the paint order. Grouping wraps freeform siblings in a transparent frame. The [hierarchy tests](../apps/editor/e2e/hierarchy.spec.ts) check screen position across zoom, rotation and scroll, cycle and lock guards, deletion, undo and reload. Grouping inside stacks and moving multiple layers between parents remain open. Paper comparison is pending.
 
+## Responsive sizing
+
+Fixed keeps the saved dimensions. Hug follows the content of a stack or text layer. Fill divides available space in a stack and uses the parent dimension outside flow. Size limits clamp the result. The [sizing tests](../apps/editor/e2e/sizing.spec.ts) check reflow, inline text, manual resizing, fit, absolute placement, undo and reload. Freeform frames cannot hug positioned children. Live comparison remains open.
+
+[Paper’s build log](https://paper.design/build-log) mentions wrapping selections of flex frames and WebMCP in the browser. Both have separate open scenarios in the inventory. Tool availability and exact interaction details need direct comparison.
+
 ## Next
 
-Implement fixed, hug and fill sizing with min/max bounds. Exercise changing content, resizing the parent, returning to fixed sizing and reloading. Continue with selection, HTML import and export, and MCP access.
+Finish text auto-sizing with wrapping and optional truncation. Exercise inline edits and undo in a constrained text box. Continue with selection, wrapping layers in flex, HTML import and export, and MCP access.

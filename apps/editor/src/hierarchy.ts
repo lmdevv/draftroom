@@ -6,6 +6,7 @@ import {
   type Point,
   type Command,
 } from "@draftroom/core";
+import { freezeFill } from "./sizing.ts";
 import { ancestry, insideParent, type Scene } from "./geometry.ts";
 
 type Pose = Pick<Layer, "x" | "y" | "rotation">;
@@ -49,7 +50,13 @@ export function relocate(
 
   if (item === undefined) return null;
 
-  return { kind: "reparent", id, parent, ...relativePose(scene, item, parent, delta) };
+  return {
+    kind: "reparent",
+    id,
+    parent,
+    dimensions: freezeFill(item),
+    ...relativePose(scene, item, parent, delta),
+  };
 }
 
 /** A group encloses the rotated bounds of siblings in their shared coordinate system. */

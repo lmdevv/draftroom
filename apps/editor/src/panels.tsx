@@ -1,6 +1,6 @@
 import "./frame-controls.css";
 import "./layer-tree.css";
-import { useState, type DragEvent, type ReactNode } from "react";
+import { useId, useState, type DragEvent, type ReactNode } from "react";
 import {
   ArrowDownToLine,
   ArrowUpToLine,
@@ -285,11 +285,51 @@ type LayerPins = NonNullable<Layer["pins"]>;
 
 type Pin = LayerPins["horizontal"];
 
+type LayerSizing = NonNullable<Layer["widthSizing"]>;
+
+type SizingMode = LayerSizing["mode"];
+
 type PositionMode = "flow" | "absolute";
 
 type Choice<T extends string> = { readonly value: T; readonly label: string };
 
 const defaultPins: LayerPins = { horizontal: "start", vertical: "start" };
+
+const defaultSizing: LayerSizing = { mode: "fixed", min: null, max: null };
+
+const allSizingOptions: readonly Choice<SizingMode>[] = [
+  { value: "fixed", label: "Fixed" },
+  { value: "hug", label: "Hug" },
+  { value: "fill", label: "Fill" },
+];
+
+function sizingOptions(canHug: boolean, canFill: boolean): readonly Choice<SizingMode>[] {
+  return allSizingOptions.filter(
+    (option) =>
+      option.value === "fixed" ||
+      (option.value === "hug" && canHug) ||
+      (option.value === "fill" && canFill),
+  );
+}
+
+/** Stored hug/fill modes fall back to fixed whenever the layer cannot use them. */
+function effectiveSizingMode(
+  sizing: LayerSizing | undefined,
+  canHug: boolean,
+  canFill: boolean,
+): SizingMode {
+  const mode = sizing?.mode ?? "fixed";
+
+  if ((mode === "hug" && !canHug) || (mode === "fill" && !canFill)) return "fixed";
+
+  return mode;
+}
+
+function formatLimit(value: number | null) {
+  if (value === null) return "";
+
+  return String(value < 0.01 ? value : Number(value.toFixed(2)));
+}
 
 const positionOptions: readonly Choice<PositionMode>[] = [
   { value: "flow", label: "Flow" },
@@ -521,6 +561,148 @@ function MetricInput({ label, field, layer }: { label: string; field: Metric; la
   );
 }
 
+function LimitInput({
+  label,
+  ariaLabel,
+  value,
+  bound,
+  other,
+  onCommit,
+}: {
+  label: string;
+  ariaLabel: string;
+  value: number | null;
+  bound: "min" | "max";
+  other: number | null;
+  onCommit: (next: number | null) => void;
+}) {
+  const formatted = formatLimit(value);
+
+  return (
+    <label className="field limit-field">
+      <span>{label}</span>
+      <input
+        type="number"
+        step="any"
+        aria-label={ariaLabel}
+        placeholder="—"
+        key={value ?? "none"}
+        defaultValue={formatted}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        onBlur={(e) => {
+          // Browsers report empty value for malformed numeric text, so check badInput before clearing.
+          if (e.currentTarget.validity.badInput) {
+            e.currentTarget.value = formatted;
+
+            return;
+          }
+
+          const raw = e.currentTarget.value.trim();
+
+          if (raw === "") {
+            e.currentTarget.value = "";
+
+            if (value !== null) onCommit(null);
+
+            return;
+          }
+
+          const next = Number(raw);
+          const outOfOrder = other !== null && (bound === "min" ? next > other : next < other);
+
+          if (!Number.isFinite(next) || next <= 0 || outOfOrder) {
+            e.currentTarget.value = formatted;
+
+            return;
+          }
+
+          if (value !== null && next === Number(formatted)) {
+            e.currentTarget.value = formatted;
+
+            return;
+          }
+
+          e.currentTarget.value = formatLimit(next);
+
+          if (next !== value) onCommit(next);
+        }}
+      />
+    </label>
+  );
+}
+
+function SizeLimits({
+  id,
+  widthSizing,
+  heightSizing,
+}: {
+  id: LayerId;
+  widthSizing: LayerSizing;
+  heightSizing: LayerSizing;
+}) {
+  const hasLimits =
+    widthSizing.min !== null ||
+    widthSizing.max !== null ||
+    heightSizing.min !== null ||
+    heightSizing.max !== null;
+
+  const [open, setOpen] = useState(hasLimits);
+  const limitsId = useId();
+
+  return (
+    <div className="size-limits">
+      <button
+        type="button"
+        className="size-limits-toggle"
+        aria-expanded={open}
+        aria-controls={open ? limitsId : undefined}
+        onClick={() => setOpen((current) => !current)}
+      >
+        <span>Size limits</span>
+        {open ? <ChevronDown aria-hidden="true" /> : <ChevronRight aria-hidden="true" />}
+      </button>
+      {open ? (
+        <div className="fields" id={limitsId}>
+          <LimitInput
+            label="Min W"
+            ariaLabel="Min width"
+            value={widthSizing.min}
+            bound="min"
+            other={widthSizing.max}
+            onCommit={(min) => update(id, { widthSizing: { ...widthSizing, min } })}
+          />
+          <LimitInput
+            label="Max W"
+            ariaLabel="Max width"
+            value={widthSizing.max}
+            bound="max"
+            other={widthSizing.min}
+            onCommit={(max) => update(id, { widthSizing: { ...widthSizing, max } })}
+          />
+          <LimitInput
+            label="Min H"
+            ariaLabel="Min height"
+            value={heightSizing.min}
+            bound="min"
+            other={heightSizing.max}
+            onCommit={(min) => update(id, { heightSizing: { ...heightSizing, min } })}
+          />
+          <LimitInput
+            label="Max H"
+            ariaLabel="Max height"
+            value={heightSizing.max}
+            bound="max"
+            other={heightSizing.min}
+            onCommit={(max) => update(id, { heightSizing: { ...heightSizing, max } })}
+          />
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function editable(nodes: readonly Layer[], selected: ReadonlySet<LayerId>) {
   const blocked = new Set<LayerId>();
   const result: Layer[] = [];
@@ -603,6 +785,13 @@ export function Inspector({
   const inStack = axis(parent) !== undefined;
   const inFlow = flowAxis(parent, first) !== undefined;
   const pins = first.pins ?? defaultPins;
+  const widthSizing = first.widthSizing ?? defaultSizing;
+  const heightSizing = first.heightSizing ?? defaultSizing;
+  const canHug = kind === "Text" || axis(first) !== undefined;
+  const canFill = first.parent !== null;
+  const sizingChoices = sizingOptions(canHug, canFill);
+  const widthMode = effectiveSizingMode(first.widthSizing, canHug, canFill);
+  const heightMode = effectiveSizingMode(first.heightSizing, canHug, canFill);
 
   return (
     <aside className="right" key={id}>
@@ -686,8 +875,23 @@ export function Inspector({
                   <MetricInput label="Y" field="y" layer={first} />
                 </>
               )}
-              <MetricInput label="W" field="width" layer={first} />
-              <MetricInput label="H" field="height" layer={first} />
+              {widthMode === "fixed" ? <MetricInput label="W" field="width" layer={first} /> : null}
+              {heightMode === "fixed" ? (
+                <MetricInput label="H" field="height" layer={first} />
+              ) : null}
+              <SelectField
+                label="Width sizing"
+                value={widthMode}
+                options={sizingChoices}
+                onChange={(mode) => update(id, { widthSizing: { ...widthSizing, mode } })}
+              />
+              <SelectField
+                label="Height sizing"
+                value={heightMode}
+                options={sizingChoices}
+                onChange={(mode) => update(id, { heightSizing: { ...heightSizing, mode } })}
+              />
+              <SizeLimits id={id} widthSizing={widthSizing} heightSizing={heightSizing} />
               <MetricInput label="°" field="rotation" layer={first} />
               {kind === "Ellipse" || first.group === true ? null : (
                 <MetricInput label="Radius" field="radius" layer={first} />

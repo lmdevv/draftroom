@@ -42,6 +42,19 @@ export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
   const scroll = new Map<LayerId, Point>();
 
   if (stage !== undefined) {
+    for (const element of stage.querySelectorAll<HTMLElement>("[data-responsive]")) {
+      if (element.dataset.id === undefined) continue;
+      const layer = byId.get(LayerId.make(element.dataset.id));
+
+      if (layer === undefined) continue;
+      const style = getComputedStyle(element);
+      const width = Number.parseFloat(style.width);
+      const height = Number.parseFloat(style.height);
+
+      if (Number.isFinite(width) && Number.isFinite(height))
+        byId.set(layer.id, { ...layer, width, height });
+    }
+
     for (const element of stage.querySelectorAll<HTMLElement>(
       ".contents[data-layout],.contents[data-overflow=scroll]",
     )) {
@@ -97,8 +110,8 @@ export function insideParent(scene: Scene, parent: LayerId | null, world: Point)
   return { x, y };
 }
 
-export function fit(doc: Sheet, width: number, height: number): Camera {
-  const roots = doc.layers.filter((item) => item.parent === null && !item.hidden);
+export function fit(scene: Scene, width: number, height: number): Camera {
+  const roots = [...scene.byId.values()].filter((item) => item.parent === null && !item.hidden);
 
   if (roots.length === 0) return { x: width / 2, y: height / 2, zoom: 1 };
   const left = Math.min(...roots.map((item) => item.x));
