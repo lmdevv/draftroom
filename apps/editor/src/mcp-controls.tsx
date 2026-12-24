@@ -8,13 +8,15 @@ import {
   type ReactElement,
   type ToggleEvent,
 } from "react";
-import { Copy, Plug, Unplug } from "lucide-react";
+import { Copy, Pencil, Plug, TriangleAlert, Unplug } from "lucide-react";
 
-export type McpStatus = "off" | "connecting" | "connected" | "failed";
+/** Connection lifecycle state for a tab-scoped local MCP session. */
+type McpStatus = "off" | "connecting" | "connected" | "failed";
 
 type McpControlsProps = {
   readonly status: McpStatus;
-  readonly enable: () => void;
+  readonly editing: boolean;
+  readonly enable: (editing: boolean) => void;
   readonly disable: () => void;
   readonly copyToken: () => Promise<boolean>;
   readonly endpoint: string;
@@ -22,29 +24,57 @@ type McpControlsProps = {
 
 type CopyResult = "copied" | "failed" | null;
 
-type StatusCopy = {
-  readonly label: string;
+type SessionMode = "read-only" | "editing";
+
+type StatusPresentation = {
+  readonly badge: string;
+  readonly title: string;
   readonly summary: string;
 };
 
-const statusCopy: Record<McpStatus, StatusCopy> = {
+const readOnlyStatusCopy: Record<McpStatus, StatusPresentation> = {
   off: {
-    label: "Off",
-    summary: "Enable read-only access for a local MCP client.",
+    badge: "Off",
+    title: "MCP connection: Off",
+    summary: "Connect a local MCP client to this tab.",
   },
   connecting: {
-    label: "Connecting",
-    summary: "Connecting this tab…",
+    badge: "Connecting",
+    title: "MCP connection: Connecting (read-only)",
+    summary: "Connecting this tab in read-only mode…",
   },
   connected: {
-    label: "Connected",
-    summary: "Disconnect or reload this tab to revoke access.",
+    badge: "Connected",
+    title: "MCP connection: Connected (read-only)",
+    summary: "Disconnect or reload this tab to revoke read access.",
   },
   failed: {
-    label: "Failed",
-    summary: "Connection lost. Enable MCP again to get a new token.",
+    badge: "Failed",
+    title: "MCP connection: Failed",
+    summary: "Connection lost. Reconnect for a new token.",
   },
 };
+
+const editingStatusCopy: Record<"connecting" | "connected", StatusPresentation> = {
+  connecting: {
+    badge: "Connecting",
+    title: "MCP connection: Connecting (editing)",
+    summary: "Connecting this file with editing enabled…",
+  },
+  connected: {
+    badge: "Editing",
+    title: "MCP connection: Editing",
+    summary: "Disconnect or reload this tab to revoke access.",
+  },
+};
+
+function describeStatus(status: McpStatus, editing: boolean): StatusPresentation {
+  if (editing && (status === "connecting" || status === "connected")) {
+    return editingStatusCopy[status];
+  }
+
+  return readOnlyStatusCopy[status];
+}
 
 const copyFeedbackText: Record<Exclude<CopyResult, null>, string> = {
   copied: "Token copied to clipboard.",
@@ -57,10 +87,11 @@ const PANEL_GAP = 8;
 
 /**
  * Header trigger and anchored native popover for opt-in local Draftroom MCP access.
- * Session tokens stay outside the DOM and are only copied on explicit user action.
+ * Sessions default to read-only, require explicit opt-in for editing, and keep tokens out of the DOM.
  */
 export function McpControls({
   status,
+  editing,
   enable,
   disable,
   copyToken,
@@ -69,14 +100,22 @@ export function McpControls({
   const panelId = useId();
   const titleId = useId();
   const scopeId = useId();
+  const allowEditingId = useId();
+  const editScopeId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDialogElement>(null);
   const copyRequest = useRef(0);
   const [open, setOpen] = useState(false);
+  const [allowEditing, setAllowEditing] = useState(false);
   const [copying, setCopying] = useState(false);
   const [copyResult, setCopyResult] = useState<CopyResult>(null);
 
-  const meta = statusCopy[status];
+  const canEnable = status === "off" || status === "failed";
+  const isActive = status === "connecting" || status === "connected";
+  const activeEditing = isActive && editing;
+  const mode: SessionMode = activeEditing ? "editing" : "read-only";
+  const allowEditingChecked = canEnable && allowEditing;
+  const meta = describeStatus(status, activeEditing);
   const activeCopyResult: CopyResult = status === "connected" ? copyResult : null;
 
   function positionPanel() {
@@ -121,7 +160,7 @@ export function McpControls({
     if (panel !== null && document.activeElement === document.body) {
       panel.focus({ preventScroll: true });
     }
-  }, [open, status, activeCopyResult]);
+  }, [open, status, activeEditing, allowEditingChecked, activeCopyResult]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -174,16 +213,20 @@ export function McpControls({
       }
     } else {
       resetCopyState();
+      setAllowEditing(false);
     }
   }
 
   function handleEnable() {
+    const nextEditing = allowEditingChecked;
     resetCopyState();
-    enable();
+    setAllowEditing(false);
+    enable(nextEditing);
   }
 
   function handleDisable() {
     resetCopyState();
+    setAllowEditing(false);
     disable();
   }
 
@@ -215,11 +258,12 @@ export function McpControls({
         popoverTarget={panelId}
         popoverTargetAction="toggle"
         data-status={status}
-        title={`MCP connection: ${meta.label}`}
+        data-mode={mode}
+        title={meta.title}
       >
         <span className="mcp-indicator" aria-hidden="true" />
         <span className="mcp-trigger-label" aria-hidden="true">
-          MCP
+          {activeEditing ? "MCP · Edit" : "MCP"}
         </span>
       </button>
 
@@ -232,6 +276,7 @@ export function McpControls({
         aria-describedby={scopeId}
         tabIndex={-1}
         data-status={status}
+        data-mode={mode}
         onToggle={handleToggle}
       >
         <div className="mcp-header">
@@ -239,13 +284,28 @@ export function McpControls({
             <Plug aria-hidden="true" />
             Local MCP
           </h2>
-          <span className="mcp-status-badge" data-status={status}>
+          <span className="mcp-status-badge" data-status={status} data-mode={mode}>
             <span className="mcp-indicator" aria-hidden="true" />
-            {meta.label}
+            {meta.badge}
           </span>
         </div>
 
         <p className="mcp-summary">{meta.summary}</p>
+
+        {activeEditing ? (
+          <div className="mcp-warning" role="note">
+            <TriangleAlert aria-hidden="true" />
+            <p id={scopeId}>
+              <strong>
+                {status === "connected"
+                  ? "Editing is active for this file."
+                  : "Editing requested for this file."}
+              </strong>{" "}
+              Anyone with the token can read all layers (including hidden ones) and modify or delete
+              editable content. Access disconnects automatically if you change files.
+            </p>
+          </div>
+        ) : null}
 
         <div className="mcp-details">
           <div className="mcp-detail">
@@ -253,13 +313,17 @@ export function McpControls({
             <code className="mcp-endpoint">{endpoint}</code>
           </div>
 
-          <div className="mcp-detail">
-            <span className="mcp-detail-label">Read-only access</span>
-            <p id={scopeId} className="mcp-detail-copy">
-              Anyone with the token can read your selection and all layers, including hidden ones,
-              in any file you open in this tab.
-            </p>
-          </div>
+          {activeEditing ? null : (
+            <div className="mcp-detail">
+              <span className="mcp-detail-label">
+                {allowEditingChecked ? "Current file" : "Read-only access"}
+              </span>
+              <p id={scopeId} className="mcp-detail-copy">
+                Anyone with the token can read all layers, including hidden ones,{" "}
+                {allowEditingChecked ? "in this file." : "in any file you open in this tab."}
+              </p>
+            </div>
+          )}
 
           <div className="mcp-detail">
             <span className="mcp-detail-label">Authentication</span>
@@ -270,11 +334,39 @@ export function McpControls({
           </div>
         </div>
 
+        {canEnable ? (
+          <div className="mcp-opt-in" data-checked={allowEditingChecked ? "true" : "false"}>
+            <label className="mcp-opt-in-label" htmlFor={allowEditingId}>
+              <input
+                id={allowEditingId}
+                type="checkbox"
+                checked={allowEditingChecked}
+                aria-describedby={editScopeId}
+                onChange={(event) => {
+                  setAllowEditing(event.currentTarget.checked);
+                }}
+              />
+              <span>Allow edits to this file</span>
+            </label>
+            <p id={editScopeId} className="mcp-opt-in-copy">
+              The client can change and delete editable layers. Switching files disconnects it.
+            </p>
+          </div>
+        ) : null}
+
         <div className="mcp-actions">
-          {status === "off" || status === "failed" ? (
-            <button type="button" className="mcp-button mcp-button-primary" onClick={handleEnable}>
-              <Plug aria-hidden="true" />
-              Enable MCP
+          {canEnable ? (
+            <button
+              type="button"
+              className={
+                allowEditingChecked
+                  ? "mcp-button mcp-button-warning"
+                  : "mcp-button mcp-button-primary"
+              }
+              onClick={handleEnable}
+            >
+              {allowEditingChecked ? <Pencil aria-hidden="true" /> : <Plug aria-hidden="true" />}
+              {allowEditingChecked ? "Enable editing" : "Enable MCP"}
             </button>
           ) : null}
 
@@ -292,7 +384,7 @@ export function McpControls({
             </button>
           ) : null}
 
-          {status === "connecting" || status === "connected" ? (
+          {isActive ? (
             <button type="button" className="mcp-button mcp-button-danger" onClick={handleDisable}>
               <Unplug aria-hidden="true" />
               Disconnect MCP

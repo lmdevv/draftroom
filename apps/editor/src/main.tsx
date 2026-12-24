@@ -60,7 +60,14 @@ function isEditing(target: EventTarget | null) {
 }
 
 function Editor() {
-  const { sheet, message, past, future } = useSyncExternalStore(session.subscribe, session.get);
+  const {
+    sheet,
+    message,
+    past,
+    future,
+    file: activeFile,
+  } = useSyncExternalStore(session.subscribe, session.get);
+
   const nudge = useNudgeSettings();
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [tool, choose] = useState<Tool>("Select");
@@ -410,7 +417,20 @@ function Editor() {
         {import.meta.env.DEV &&
         location.protocol === "http:" &&
         ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) ? (
-          <McpConnection sheet={sheet} selection={selection} camera={camera} stage={main} />
+          <McpConnection
+            file={activeFile}
+            busy={() =>
+              isEditing(document.activeElement) ||
+              main.current?.querySelector("[data-gesture]") != null
+            }
+            removeFromSelection={(removed) =>
+              setSelection((current) => current.difference(removed))
+            }
+            sheet={sheet}
+            selection={selection}
+            camera={camera}
+            stage={main}
+          />
         ) : null}
         <div className="group">
           <button

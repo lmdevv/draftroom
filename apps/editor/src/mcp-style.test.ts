@@ -1,0 +1,349 @@
+import { assert, describe, it } from "vitest";
+import { Effect, Predicate, Schema } from "effect";
+import { commit, LayerId, newLayer, type Layer, type Patch, type Sheet } from "@draftroom/core";
+import { InvalidStyle, stylePatch } from "./mcp-style.ts";
+
+const rect = newLayer(LayerId.make("rect"), "Rectangle", { x: 10, y: 20, width: 120, height: 80 });
+
+const frame = newLayer(LayerId.make("frame"), "Frame", { x: 0, y: 0, width: 400, height: 300 });
+
+const ellipse = newLayer(LayerId.make("ellipse"), "Ellipse", {
+  x: 4,
+  y: 8,
+  width: 64,
+  height: 64,
+});
+
+const text = newLayer(LayerId.make("label"), "Text", { x: 12, y: 16, width: 160, height: 32 });
+
+const group: Layer = { ...frame, id: LayerId.make("group"), group: true };
+
+function succeedPatch(layer: Layer, styles: Readonly<Record<string, string | number>>): Patch {
+  return Effect.runSync(stylePatch(layer, styles));
+}
+
+function failStyle(layer: Layer, styles: Readonly<Record<string, string | number>>): InvalidStyle {
+  return Effect.runSync(Effect.flip(stylePatch(layer, styles)));
+}
+
+describe("stylePatch grammar and camelCase/kebab-case mapping", () => {
+  it("parses pixel strings, numbers, opacity, and hex colors on non-Text layers", () => {
+    const patch = succeedPatch(rect, {
+      width: "240.5px",
+      height: 96,
+      left: "-12.25px",
+      top: -0,
+      borderRadius: "12PX",
+      opacity: " 0.75 ",
+      backgroundColor: " #A1b2C3 ",
+    });
+
+    assert.deepEqual(patch, {
+      width: 240.5,
+      height: 96,
+      x: -12.25,
+      y: 0,
+      radius: 12,
+      opacity: 0.75,
+      fill: "#a1b2c3",
+    });
+
+    const doc: Sheet = { version: 1, name: "Sheet", layers: [rect] };
+
+    const next = Effect.runSync(
+      commit(doc, { kind: "change", edits: new Map([[rect.id, patch]]) }),
+    );
+
+    assert.equal(next.layers[0]?.fill, "#a1b2c3");
+    assert.equal(next.layers[0]?.radius, 12);
+  });
+
+  it("supports kebab-case property names, zero border radius, and decimal shorthands", () => {
+    const patch = succeedPatch(frame, {
+      "border-radius": "0px",
+      "background-color": "#000000",
+      opacity: ".5",
+      left: "+8px",
+      top: ".25px",
+    });
+
+    assert.deepEqual(patch, {
+      radius: 0,
+      fill: "#000000",
+      opacity: 0.5,
+      x: 8,
+      y: 0.25,
+    });
+  });
+
+  it("supports Text color, fontSize, and fontWeight while preserving existing typography", () => {
+    const styledText: Layer = {
+      ...text,
+      typography: {
+        family: "monospace",
+        weight: 400,
+        italic: true,
+        lineHeight: "1.4",
+        letterSpacing: "2px",
+        align: "center",
+        transform: "uppercase",
+        decoration: "underline",
+        overflow: "ellipsis",
+        lines: 3,
+      },
+    };
+
+    const patch = succeedPatch(styledText, {
+      color: "#112233",
+      "font-size": "18.5px",
+      "font-weight": "bold",
+    });
+
+    assert.deepEqual(patch, {
+      fill: "#112233",
+      fontSize: 18.5,
+      bold: true,
+      typography: {
+        family: "monospace",
+        weight: 700,
+        italic: true,
+        lineHeight: "1.4",
+        letterSpacing: "2px",
+        align: "center",
+        transform: "uppercase",
+        decoration: "underline",
+        overflow: "ellipsis",
+        lines: 3,
+      },
+    });
+
+    const doc: Sheet = { version: 1, name: "Sheet", layers: [styledText] };
+
+    const next = Effect.runSync(
+      commit(doc, { kind: "change", edits: new Map([[styledText.id, patch]]) }),
+    );
+
+    assert.equal(next.layers[0]?.fontSize, 18.5);
+    assert.equal(next.layers[0]?.bold, true);
+    assert.equal(next.layers[0]?.typography?.weight, 700);
+  });
+
+  it("handles numeric, string, and keyword fontWeight values and initializes default typography", () => {
+    const normalPatch = succeedPatch(text, { fontWeight: "NORMAL" });
+    assert.equal(normalPatch.bold, false);
+    assert.equal(normalPatch.typography?.weight, 400);
+    assert.equal(normalPatch.typography?.family, "Inter Variable");
+
+    const numericPatch = succeedPatch(text, { fontWeight: 699 });
+    assert.equal(numericPatch.bold, false);
+    assert.equal(numericPatch.typography?.weight, 699);
+
+    const minPatch = succeedPatch(text, { fontWeight: 1 });
+    assert.equal(minPatch.bold, false);
+    assert.equal(minPatch.typography?.weight, 1);
+
+    const maxPatch = succeedPatch(text, { fontWeight: 1000 });
+    assert.equal(maxPatch.bold, true);
+    assert.equal(maxPatch.typography?.weight, 1000);
+
+    const stringPatch = succeedPatch(text, { "font-weight": " 800 " });
+    assert.equal(stringPatch.bold, true);
+    assert.equal(stringPatch.typography?.weight, 800);
+  });
+
+  it("re-enables fill on transparent frames without adding fillEnabled to non-frames", () => {
+    const transparentFrame: Layer = { ...frame, fillEnabled: false };
+    const framePatch = succeedPatch(transparentFrame, { backgroundColor: "#ff00aa" });
+    assert.deepEqual(framePatch, { fill: "#ff00aa", fillEnabled: true });
+
+    const ellipsePatch = succeedPatch(ellipse, { backgroundColor: "#00ffaa" });
+    assert.deepEqual(ellipsePatch, { fill: "#00ffaa" });
+
+    const doc: Sheet = { version: 1, name: "Sheet", layers: [transparentFrame, ellipse] };
+
+    const next = Effect.runSync(
+      commit(doc, {
+        kind: "change",
+        edits: new Map([
+          [transparentFrame.id, framePatch],
+          [ellipse.id, ellipsePatch],
+        ]),
+      }),
+    );
+
+    assert.equal(next.layers[0]?.fillEnabled, true);
+    assert.equal(next.layers[1]?.fillEnabled, undefined);
+  });
+
+  it("rejects malformed pixel values, non-finite numbers, and domain violations", () => {
+    const invalidWidths: readonly (string | number)[] = [
+      0,
+      -10,
+      "0px",
+      "-5px",
+      "100",
+      "100%",
+      "2rem",
+      "10 px",
+      "10px 20px",
+      "10.px",
+      "auto",
+      "",
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      "1e309px",
+    ];
+
+    for (const width of invalidWidths) {
+      assert.equal(failStyle(rect, { width }).property, "width");
+    }
+
+    assert.equal(failStyle(rect, { height: 0 }).property, "height");
+    assert.equal(failStyle(rect, { left: "10" }).property, "left");
+    assert.equal(failStyle(rect, { top: Number.NaN }).property, "top");
+    assert.equal(failStyle(rect, { "border-radius": "-1px" }).property, "border-radius");
+    assert.equal(failStyle(rect, { borderRadius: -0.5 }).property, "borderRadius");
+    assert.equal(failStyle(text, { fontSize: "0px" }).property, "fontSize");
+    assert.equal(failStyle(text, { "font-size": -12 }).property, "font-size");
+  });
+
+  it("rejects invalid opacity, color, and fontWeight values", () => {
+    for (const opacity of [-0.01, 1.01, Number.NaN, Number.POSITIVE_INFINITY, "", "0.5px", "50%"]) {
+      assert.equal(failStyle(rect, { opacity }).property, "opacity");
+    }
+
+    for (const color of [
+      0xff0000,
+      "",
+      "#fff",
+      "#ffffffff",
+      "ff0000",
+      "#gggggg",
+      "rgb(255, 0, 0)",
+      "red",
+      "transparent",
+    ]) {
+      assert.equal(failStyle(rect, { backgroundColor: color }).property, "backgroundColor");
+      assert.equal(failStyle(text, { color }).property, "color");
+    }
+
+    for (const fontWeight of [
+      0,
+      -400,
+      1001,
+      400.5,
+      Number.NaN,
+      "",
+      "0",
+      "0400",
+      "400px",
+      "400.5",
+      "1001",
+      "bolder",
+      "semibold",
+    ]) {
+      assert.equal(failStyle(text, { fontWeight }).property, "fontWeight");
+    }
+  });
+});
+
+describe("stylePatch layer-kind constraints and atomic failures", () => {
+  it("enforces layer-kind rules for color, backgroundColor, typography, and borderRadius", () => {
+    assert.equal(failStyle(text, { backgroundColor: "#112233" }).property, "backgroundColor");
+    assert.equal(failStyle(group, { backgroundColor: "#112233" }).property, "backgroundColor");
+    assert.equal(failStyle(rect, { color: "#112233" }).property, "color");
+    assert.equal(failStyle(frame, { color: "#112233" }).property, "color");
+    assert.equal(failStyle(rect, { fontSize: 16 }).property, "fontSize");
+    assert.equal(failStyle(rect, { fontWeight: 700 }).property, "fontWeight");
+    assert.equal(failStyle(ellipse, { borderRadius: 8 }).property, "borderRadius");
+    assert.equal(failStyle(text, { borderRadius: 8 }).property, "borderRadius");
+    assert.equal(failStyle(group, { borderRadius: 8 }).property, "borderRadius");
+  });
+
+  it("rejects empty style maps, empty keys, unknown properties, and duplicate aliases", () => {
+    assert.equal(failStyle(rect, {}).property, "styles");
+    assert.equal(failStyle(rect, { "": 10 }).property, "");
+    assert.equal(failStyle(rect, { display: "flex" }).property, "display");
+    assert.equal(failStyle(rect, { background: "#ffffff" }).property, "background");
+    assert.equal(failStyle(rect, { WIDTH: 100 }).property, "WIDTH");
+    assert.equal(
+      failStyle(rect, { borderRadius: 4, "border-radius": 8 }).property,
+      "border-radius",
+    );
+    assert.equal(failStyle(text, { fontSize: 16, "font-size": 16 }).property, "font-size");
+  });
+
+  it("fails atomically when any property in a multi-property payload is invalid", () => {
+    const before = structuredClone(rect);
+
+    const error = failStyle(rect, {
+      width: "200px",
+      opacity: 0.8,
+      backgroundColor: "#224466",
+      zIndex: 4,
+    });
+
+    assert.isTrue(Schema.is(InvalidStyle)(error));
+    assert.isTrue(Predicate.isTagged("InvalidStyle")(error));
+    assert.equal(error.property, "zIndex");
+    assert.deepEqual(rect, before);
+
+    const caught = Effect.runSync(
+      stylePatch(text, { fontSize: "20px", backgroundColor: "#111111" }).pipe(
+        Effect.catchTag("InvalidStyle", ({ property }) => Effect.succeed(property)),
+      ),
+    );
+
+    assert.equal(caught, "backgroundColor");
+  });
+});
+
+describe("stylePatch sizing behavior", () => {
+  it("switches only the changed axis sizing mode to fixed while preserving limits", () => {
+    const responsive: Layer = {
+      ...frame,
+      widthSizing: { mode: "hug", min: 40, max: 320 },
+      heightSizing: { mode: "fill", min: 24, max: null },
+    };
+
+    const widthOnly = succeedPatch(responsive, { width: "180px" });
+    assert.deepEqual(widthOnly, {
+      width: 180,
+      widthSizing: { mode: "fixed", min: 40, max: 320 },
+    });
+
+    const heightOnly = succeedPatch(responsive, { height: 90 });
+    assert.deepEqual(heightOnly, {
+      height: 90,
+      heightSizing: { mode: "fixed", min: 24, max: null },
+    });
+
+    const both = succeedPatch(responsive, { width: 220, height: "110px" });
+    assert.deepEqual(both, {
+      width: 220,
+      widthSizing: { mode: "fixed", min: 40, max: 320 },
+      height: 110,
+      heightSizing: { mode: "fixed", min: 24, max: null },
+    });
+
+    const nonSize = succeedPatch(responsive, { opacity: 0.5, left: 20 });
+    assert.deepEqual(nonSize, { opacity: 0.5, x: 20 });
+
+    const doc: Sheet = { version: 1, name: "Sheet", layers: [responsive] };
+
+    const committed = Effect.runSync(
+      commit(doc, { kind: "change", edits: new Map([[responsive.id, widthOnly]]) }),
+    );
+
+    assert.deepEqual(committed.layers[0]?.widthSizing, { mode: "fixed", min: 40, max: 320 });
+    assert.deepEqual(committed.layers[0]?.heightSizing, { mode: "fill", min: 24, max: null });
+  });
+
+  it("omits sizing objects when the layer has no stored sizing config", () => {
+    const patch = succeedPatch(rect, { width: 150, height: "90px" });
+    assert.deepEqual(patch, { width: 150, height: 90 });
+    assert.isFalse("widthSizing" in patch);
+    assert.isFalse("heightSizing" in patch);
+  });
+});

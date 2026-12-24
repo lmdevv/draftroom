@@ -110,6 +110,14 @@ The [Canal pass test](../apps/editor/e2e/export.spec.ts) right-clicks the stamp 
 
 The connected Paper MCP tool list exposed ten workflows that needed separate coverage. The inventory now tracks subtree search, comment review, font lookup, token changes, markup insertion, component modules, component links, working indicators, page management and desktop PDF assembly. This review used tool descriptions. It did not open or modify a team file. These cases need original fixtures and direct comparison.
 
+## File-scoped MCP edits
+
+The local development server now offers seven edit tools behind a separate opt-in. The [SDK tests](../apps/editor/e2e/mcp.spec.ts) create a Harbor artboard and insert a timetable. A two-layer style batch narrows the flag and grows the Fill label from 200 to 236 pixels. Undo restores both layers together. The tests also cover moving, replacing, deleting, reloading and editing text on a second artboard without changing the first. The [style tests](../apps/editor/src/mcp-style.test.ts) cover supported CSS values, layer kinds and sizing limits.
+
+Read-only clients cannot call edit tools. A fresh token grants editing for the current file and expires on file changes, including undo and redo across file boundaries. The tests cover rejected batches, locked descendants, inline typing and pointer conflicts. A lost reply leaves the outcome uncertain. Clients should read back the document before retrying.
+
+Paper MCP tool descriptions informed the command names and inputs. The file is implicit in the Draftroom connection. Text edits accept escaped text and line breaks. HTML uses the existing importer. Rich ranges, JSX input, general CSS and direct comparison remain open.
+
 ## Next
 
-Add validated, undoable MCP edits behind separate write permission. Preserve the read-only connection and revoke write access when the active file changes. Do not test invitations or file management on a shared team.
+Implement MCP layer search by name, text and style within a subtree or page. Check the advertised scope rules and keep component and multi-page search open until supported. Do not test invitations or file management on a shared team.

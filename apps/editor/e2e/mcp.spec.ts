@@ -8,11 +8,15 @@ function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
 }
 
-async function enable(page: Page) {
+async function enable(page: Page, editing = false) {
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.bringToFront();
   await button(page, "MCP connection").click();
-  await button(page, "Enable MCP").click();
+  const permission = page.getByRole("checkbox", { name: "Allow edits to this file" });
+  await expect(permission).not.toBeChecked();
+
+  if (editing) await permission.check();
+  await button(page, editing ? "Enable editing" : "Enable MCP").click();
   await button(page, "Copy token").click();
   await expect(page.getByText(/token copied/i)).toBeVisible();
   const secret = Redacted.make(await page.evaluate(() => navigator.clipboard.readText()));
@@ -40,6 +44,14 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toBeHidden();
     const tools = await client.listTools();
+    expect(tools.tools.every((item) => item.annotations?.readOnlyHint === true)).toBe(true);
+
+    const denied = await client.callTool({
+      name: "delete_nodes",
+      arguments: { nodeIds: ["poster"] },
+    });
+
+    expect(denied.isError).toBe(true);
     expect(tools.tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "get_basic_info",
@@ -432,5 +444,379 @@ test("MCP images reflect the current scroll position without changing it", async
     expect(await contents.evaluate((node) => node.scrollTop)).toBe(80);
   } finally {
     await client.close();
+  }
+});
+
+async function invoke(client: Client, name: string, args: Schema.JsonObject = {}) {
+  const reply = await client.callTool({ name, arguments: args });
+  expect(reply.isError, JSON.stringify(reply.structuredContent)).toBe(false);
+
+  return reply.structuredContent;
+}
+
+const changedIds = Schema.decodeUnknownSync(
+  Schema.Struct({
+    nodes: Schema.Array(Schema.Struct({ id: Schema.NonEmptyString })),
+    measured: Schema.Literal(true),
+  }),
+);
+
+test("MCP edits an artboard, reports rendered bounds and undoes each batch in one step", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+  const { client } = await enable(page, true);
+
+  try {
+    await page.screenshot({ path: info.outputPath("editing-mcp.png") });
+    await page.keyboard.press("Escape");
+    const { tools } = await client.listTools();
+    expect(
+      tools.filter((item) => item.annotations?.readOnlyHint === false).map((item) => item.name),
+    ).toEqual(
+      expect.arrayContaining([
+        "create_artboard",
+        "write_html",
+        "rename_nodes",
+        "set_text_content",
+        "move_nodes",
+        "update_styles",
+        "delete_nodes",
+      ]),
+    );
+
+    const created = await invoke(client, "create_artboard", {
+      name: "Harbor",
+      styles: { width: "348px", height: "100px", backgroundColor: "#f6eaca" },
+    });
+
+    expect(created).toMatchObject({
+      nodes: [{ name: "Harbor", kind: "Frame", geometry: { x: 0, y: 0, width: 348, height: 100 } }],
+    });
+    const artboard = changedIds(created).nodes[0]?.id;
+
+    if (artboard === undefined) throw new Error("Missing artboard");
+
+    const branch = await invoke(client, "write_html", {
+      mode: "insert-children",
+      targetNodeId: artboard,
+      html: '<article layer-name="Timetable" style="display:flex;width:348px;height:100px;padding:20px;gap:8px;align-items:center"><div layer-name="Route" style="background:#128866;width:100px;height:40px"></div><p layer-name="Time" style="flex:1;font-size:20px;color:#223344">Morning</p></article>',
+    });
+
+    const [stack, badge, label] = changedIds(branch).nodes;
+
+    if (stack === undefined || badge === undefined || label === undefined)
+      throw new Error("Missing children");
+    expect(branch).toMatchObject({
+      nodes: [
+        { parent: artboard },
+        { parent: stack.id, geometry: { x: 20, width: 100 } },
+        { parent: stack.id, geometry: { x: 128, width: 200 } },
+      ],
+    });
+    const time = page.locator('[data-name="Time"]');
+    await expect(time).toHaveCSS("width", "200px");
+    const updates = [{ nodeId: label.id, html: "Dock &amp; pier<br>08:00" }];
+    await invoke(client, "set_text_content", { updates });
+    await expect(time.locator(".copy")).toHaveText("Dock & pier\n08:00");
+    await invoke(client, "rename_nodes", {
+      updates: [
+        { nodeId: badge.id, name: "Flag" },
+        { nodeId: stack.id, name: "Departure" },
+      ],
+    });
+    await expect(button(page, "Flag")).toBeVisible();
+    const flag = page.locator('[data-name="Flag"]');
+    await invoke(client, "update_styles", {
+      updates: [
+        {
+          nodeIds: [badge.id],
+          styles: { width: 64, backgroundColor: "#ed6335", "border-radius": "12px" },
+        },
+        { nodeIds: [label.id], styles: { fontSize: "22px", color: "#124532" } },
+      ],
+    });
+    await expect(flag).toHaveCSS("width", "64px");
+    await expect(flag).toHaveCSS("background-color", "rgb(237, 99, 53)");
+    await expect(time).toHaveCSS("width", "236px");
+    await expect(time.locator(".copy")).toHaveCSS("font-size", "22px");
+    await page.keyboard.press("Control+z");
+    await expect(flag).toHaveCSS("width", "100px");
+    await expect(time.locator(".copy")).toHaveCSS("font-size", "20px");
+    await page.keyboard.press("Control+Shift+z");
+    await expect(flag).toHaveCSS("width", "64px");
+    await page.screenshot({ path: info.outputPath("mcp-timetable.png") });
+
+    const moved = await invoke(client, "move_nodes", {
+      moves: [{ nodeId: badge.id, after: label.id }],
+    });
+
+    expect(moved).toMatchObject({
+      measured: true,
+      nodes: [{ id: badge.id, geometry: { x: 264, width: 64 } }],
+    });
+
+    const relocated = await invoke(client, "move_nodes", {
+      moves: [{ nodeId: badge.id, parentId: artboard, index: 0 }],
+    });
+
+    expect(relocated).toMatchObject({ nodes: [{ parent: artboard }] });
+    await page.keyboard.press("Control+z");
+
+    const replacement = await invoke(client, "write_html", {
+      targetNodeId: label.id,
+      mode: "replace",
+      html: '<p layer-name="Evening">18:00</p>',
+    });
+
+    expect(replacement).toMatchObject({
+      removed: [label.id],
+      nodes: [{ name: "Evening", parent: stack.id }],
+    });
+    await expect(time).toHaveCount(0);
+    await page.keyboard.press("Control+z");
+    await expect(time).toBeVisible();
+    const deleted = await invoke(client, "delete_nodes", { nodeIds: [stack.id] });
+    expect(deleted).toMatchObject({ removed: [stack.id, label.id, badge.id] });
+    await expect(flag).toHaveCount(0);
+    await expect(time).toHaveCount(0);
+    await page.keyboard.press("Control+z");
+    await expect(flag).toBeVisible();
+    await page.reload();
+    await expect(time).toHaveCSS("width", "236px");
+    await expect(flag).toHaveCSS("border-radius", "12px");
+  } finally {
+    await client.close();
+  }
+});
+
+test("MCP scopes an edit to the selected text and rejects partial writes", async ({ page }) => {
+  await page.goto("/");
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    const before = await invoke(client, "get_node_info", { nodeIds: ["poster"] });
+    const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    const original = await saved();
+
+    async function invalid(name: string, args: Schema.JsonObject) {
+      const response = await client.callTool({ name, arguments: args });
+      expect(response.isError).toBe(true);
+      expect(await saved()).toBe(original);
+      await expect(button(page, "Undo")).toBeDisabled();
+    }
+
+    await invalid("update_styles", {
+      updates: [
+        { nodeIds: ["ring0"], styles: { width: 17 } },
+        { nodeIds: ["ring1"], styles: { backgroundColor: "#aa33gg" } },
+      ],
+    });
+    await invalid("create_artboard", {
+      name: "Invalid",
+      styles: { width: "-5px", height: "10px" },
+    });
+    await invalid("rename_nodes", {
+      updates: [
+        { nodeId: "poster", name: "Other" },
+        { nodeId: "absent", name: "Missing" },
+      ],
+    });
+    await invalid("move_nodes", {
+      moves: [
+        { nodeId: "ring0", before: "FORMA" },
+        { nodeId: "ring1", parentId: "missing" },
+      ],
+    });
+    await invalid("move_nodes", { moves: [{ nodeId: "poster", parentId: "poster" }] });
+    await invalid("delete_nodes", { nodeIds: ["ring0", "missing"] });
+    await invalid("set_text_content", {
+      updates: [
+        { nodeId: "FORMA", html: "One" },
+        { nodeId: "ring0", html: "Two" },
+      ],
+    });
+    await invalid("set_text_content", {
+      updates: [{ nodeId: "FORMA", html: "<strong>Rich</strong>" }],
+    });
+    await invalid("delete_nodes", { nodeIds: ["ring0"], extra: true });
+    expect(await invoke(client, "get_node_info", { nodeIds: ["poster"] })).toEqual(before);
+
+    const extra = await invoke(client, "create_artboard", {
+      name: "Other",
+      styles: { width: 200, height: 120 },
+    });
+
+    const other = changedIds(extra).nodes[0];
+
+    if (other === undefined) throw new Error("Missing adjacent artboard");
+
+    const insert = await invoke(client, "write_html", {
+      mode: "insert-children",
+      targetNodeId: other.id,
+      html: '<p layer-name="Destination">Lisbon</p>',
+    });
+
+    const text = changedIds(insert).nodes[0];
+
+    if (text === undefined) throw new Error("Missing destination");
+    expect(await invoke(client, "get_selection")).toMatchObject({
+      page: { name: "Canvas" },
+      selection: [],
+      viewport: { zoom: 1 },
+    });
+    const unaffected = await invoke(client, "get_node_info", { nodeIds: ["poster"] });
+    await button(page, "Destination").click();
+    const selected = await invoke(client, "get_selection");
+    expect(selected).toMatchObject({ selection: [{ id: text.id, name: "Destination" }] });
+
+    const selection = Schema.decodeUnknownSync(
+      Schema.Struct({ selection: Schema.Array(Schema.Struct({ id: Schema.String })) }),
+    )(selected);
+
+    await invoke(client, "set_text_content", {
+      updates: selection.selection.map((node) => ({ nodeId: node.id, html: "Porto" })),
+    });
+    await expect(page.locator('[data-name="Destination"] .copy')).toHaveText("Porto");
+    expect(await invoke(client, "get_node_info", { nodeIds: ["poster"] })).toEqual(unaffected);
+    await page.keyboard.press("Shift+Escape");
+    expect(await invoke(client, "get_selection")).toMatchObject({ selection: [] });
+  } finally {
+    await client.close();
+  }
+});
+
+test("editing credentials expire on document changes including undo and redo", async ({
+  page,
+  request,
+}) => {
+  await page.goto("/");
+  const url = new URL("/mcp", page.url()).href;
+
+  async function crossBoundary(change: () => Promise<void>) {
+    const { client, secret } = await enable(page, true);
+
+    try {
+      await page.keyboard.press("Escape");
+      await change();
+      await expect
+        .poll(async () =>
+          (
+            await request.post(url, {
+              headers: { Authorization: "Bearer " + Redacted.value(secret) },
+            })
+          ).status(),
+        )
+        .toBe(401);
+    } finally {
+      await client.close();
+    }
+  }
+
+  await crossBoundary(() => button(page, "New document").click());
+  await crossBoundary(() => button(page, "Undo").click());
+  await crossBoundary(() => button(page, "Redo").click());
+  await crossBoundary(() =>
+    page.getByLabel("Open file").setInputFiles({
+      name: "harbor.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ version: 1, name: "Harbor", layers: [] })),
+    }),
+  );
+});
+
+test("MCP respects active edits, locked descendants and surviving selections", async ({ page }) => {
+  await page.goto("/");
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    const label = page.locator('[data-id="FORMA"]');
+    await label.dblclick();
+    const input = page.getByLabel("Edit on canvas");
+    await input.fill("Draft");
+
+    const conflict = await client.callTool({
+      name: "set_text_content",
+      arguments: { updates: [{ nodeId: "FORMA", html: "Remote" }] },
+    });
+
+    expect(conflict.structuredContent).toMatchObject({ code: "EditorBusy" });
+    await input.press("Escape");
+    await expect(label.locator(".copy")).toHaveText("Draft");
+    await label.hover();
+    await page.mouse.down();
+
+    const interrupted = await client.callTool({
+      name: "delete_nodes",
+      arguments: { nodeIds: ["FORMA"] },
+    });
+
+    await page.mouse.up();
+    expect(interrupted.structuredContent).toMatchObject({ code: "EditorBusy" });
+    await button(page, "Orbit 1").click();
+    await page.keyboard.press("Control+Shift+l");
+
+    const blocked = await client.callTool({
+      name: "delete_nodes",
+      arguments: { nodeIds: ["poster"] },
+    });
+
+    expect(blocked.isError).toBe(true);
+    await expect(label).toBeVisible();
+    await button(page, "FORMA").click();
+    await button(page, "Orbit 2").click({ modifiers: ["Shift"] });
+    await invoke(client, "delete_nodes", { nodeIds: ["ring1"] });
+    await expect(page.getByLabel("Export format")).toBeVisible();
+    expect(await invoke(client, "get_selection")).toMatchObject({ selection: [{ id: "FORMA" }] });
+  } finally {
+    await client.close();
+  }
+});
+
+test("MCP requires fresh consent and a fresh token for edits", async ({ page, request }, info) => {
+  await page.goto("/");
+  const first = await enable(page);
+
+  try {
+    await button(page, "Disconnect MCP").click();
+    const option = page.getByRole("checkbox", { name: "Allow edits to this file" });
+    await option.check();
+    await page.screenshot({ path: info.outputPath("edit-opt-in.png") });
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toBeHidden();
+    const writer = await enable(page, true);
+
+    try {
+      expect(Redacted.value(first.secret) === Redacted.value(writer.secret)).toBe(false);
+      const endpoint = new URL("/mcp", page.url()).href;
+      await expect
+        .poll(async () =>
+          (
+            await request.post(endpoint, {
+              headers: { Authorization: "Bearer " + Redacted.value(first.secret) },
+            })
+          ).status(),
+        )
+        .toBe(401);
+      await button(page, "Disconnect MCP").click();
+      await expect(option).not.toBeChecked();
+      await expect(button(page, "Enable MCP")).toBeVisible();
+      await expect
+        .poll(async () =>
+          (
+            await request.post(endpoint, {
+              headers: { Authorization: "Bearer " + Redacted.value(writer.secret) },
+            })
+          ).status(),
+        )
+        .toBe(401);
+    } finally {
+      await writer.client.close();
+    }
+  } finally {
+    await first.client.close();
   }
 });

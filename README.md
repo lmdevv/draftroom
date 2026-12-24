@@ -47,13 +47,31 @@ To export a web page, select one editable layer and choose Export HTML in the in
 
 **Storage**. The editor keeps one current document in this browser's local storage. New and opening a Draftroom JSON file replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If local storage is unreadable, download a copy before leaving.
 
-## Inspect a local tab with MCP
+## Connect a local tab with MCP
 
 Run `pnpm dev` on localhost. Click **MCP** in the top bar, then **Enable MCP** and **Copy token**. Configure your local MCP client for Streamable HTTP at the URL shown in the panel. Send `Authorization: Bearer <token>` with each request. Keep the token private. Anyone with it on this machine can read every layer in files you open in that tab, including hidden layers. **Disconnect MCP**, reloading or closing the tab revokes access.
 
 Start with `get_basic_info` or `get_selection`. Pass a nonempty `nodeIds` array to `get_node_info`, `get_children`, `get_tree_summary` or `get_computed_styles`. The tree summary accepts an optional `depth`. Zero returns only the requested layers.
 
-Pass a single `nodeId` to `get_screenshot` for a PNG or `get_jsx` for React markup. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. The local connection is read-only and available only on the development server.
+Pass a single `nodeId` to `get_screenshot` for a PNG or `get_jsx` for React markup. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. MCP is available only on the development server.
+
+### Edit the current file
+
+The connection starts read-only. To grant edit access, disconnect, check **Allow edits to this file**, choose **Enable editing** and copy the new token. The orange **MCP · Edit** indicator stays visible while editing is active. Anyone with this token can read all layers in this file, including hidden ones, and change or delete editable layers. Opening another file, creating a document or crossing a file boundary in undo or redo disconnects the client. Importing HTML adds layers to the current file.
+
+Each successful call is one undo step. Invalid updates reject the whole batch. Finish any active input or gesture before editing. A lost reply or `OutcomeUnknown` means the edit may have landed. Inspect the file before sending another request.
+
+| Tool               | Input                                                                                                                                   |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_artboard`  | `name` and `styles` with positive width and height                                                                                      |
+| `write_html`       | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Uses the editor’s HTML importer                                    |
+| `rename_nodes`     | `updates` with `nodeId` and `name`                                                                                                      |
+| `set_text_content` | `updates` with `nodeId` and `html`. Use escaped text and optional `<br>` breaks                                                         |
+| `update_styles`    | `updates` with `nodeIds` and `styles`                                                                                                   |
+| `move_nodes`       | `moves` with `nodeId` and either `before`, `after` or `parentId` with an optional zero-based `index`. A null parent moves to the canvas |
+| `delete_nodes`     | `nodeIds` identifying branches to remove                                                                                                |
+
+Set width, height, left, top, border radius and font size with numbers or pixel strings. Colors use six-digit hex. Use `color` for text and `backgroundColor` for shapes and frames. Opacity ranges from 0 to 1. Weight accepts integers from 1 to 1000, normal or bold. Style keys accept camelCase and kebab-case. The reply lists changed nodes with parent-relative geometry and removed IDs. If a later edit wins the render race, `measured` is false and the response gives stored geometry.
 
 ## Verify a change
 
@@ -64,7 +82,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build, browser tests and a strict type check of the downloaded TSX. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, collaboration, MCP editing and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, collaboration, MCP component tools and the desktop app.
 
 ## Project structure
 

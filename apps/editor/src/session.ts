@@ -41,11 +41,14 @@ const save = Effect.fn("document.save")(function* (sheet: Sheet) {
   });
 });
 
+type Snapshot = { readonly sheet: Sheet; readonly fileChange: boolean };
+
 type State = {
+  readonly file: symbol;
   readonly sheet: Sheet;
   readonly message: string;
-  readonly past: readonly Sheet[];
-  readonly future: readonly Sheet[];
+  readonly past: readonly Snapshot[];
+  readonly future: readonly Snapshot[];
 };
 
 const download = Effect.fn("document.download")(function* (blob: Blob, name: string) {
@@ -92,6 +95,7 @@ const initial = Effect.runSync(
 
 const state = Effect.runSync(
   SubscriptionRef.make<State>({
+    file: Symbol(),
     sheet: initial.sheet,
     message: initial.message,
     past: [],
@@ -114,11 +118,12 @@ const persist = Effect.fn("document.persist")(function* (next: State) {
   return { ...next, message };
 });
 
-function replace(current: State, sheet: Sheet) {
+function replace(current: State, sheet: Sheet, fileChange = false) {
   return persist({
     ...current,
     sheet,
-    past: [...current.past.slice(-99), current.sheet],
+    file: fileChange ? Symbol() : current.file,
+    past: [...current.past.slice(-99), { sheet: current.sheet, fileChange }],
     future: [],
   });
 }
@@ -127,15 +132,17 @@ function step(forward: boolean) {
   Effect.runSync(
     SubscriptionRef.updateEffect(state, (current) => {
       const from = forward ? current.future : current.past;
-      const sheet = from.at(-1);
+      const snapshot = from.at(-1);
 
-      if (sheet === undefined) return Effect.succeed(current);
+      if (snapshot === undefined) return Effect.succeed(current);
+      const previous = { sheet: current.sheet, fileChange: snapshot.fileChange };
 
       return persist({
         ...current,
-        sheet,
-        past: forward ? [...current.past, current.sheet] : from.slice(0, -1),
-        future: forward ? from.slice(0, -1) : [...current.future, current.sheet],
+        sheet: snapshot.sheet,
+        file: snapshot.fileChange ? Symbol() : current.file,
+        past: forward ? [...current.past, previous] : from.slice(0, -1),
+        future: forward ? from.slice(0, -1) : [...current.future, previous],
       });
     }),
   );
@@ -171,7 +178,33 @@ const paste = Effect.fn("document.paste")(function* (
   );
 });
 
+class StaleDocument extends Schema.TaggedError<StaleDocument, { readonly brand: unique symbol }>()(
+  "StaleDocument",
+  {},
+) {}
+
+/** A batch edits a private snapshot. Only publish it if the live file and revision still match. */
+const edit = Effect.fn("document.edit")(function* (
+  file: symbol,
+  before: Sheet,
+  commands: readonly Command[],
+) {
+  let sheet = before;
+
+  for (const command of commands) sheet = yield* commit(sheet, command);
+
+  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+    Effect.gen(function* () {
+      if (current.file !== file || current.sheet !== before) return yield* new StaleDocument();
+      const next = yield* replace(current, sheet);
+
+      return [sheet, next] as const;
+    }),
+  );
+});
+
 export const session = {
+  edit,
   get: () => Effect.runSync(SubscriptionRef.get(state)),
   subscribe: (listener: () => void) => {
     const fiber = Effect.runFork(
@@ -208,7 +241,7 @@ export const session = {
   empty: () =>
     Effect.runSync(
       SubscriptionRef.updateEffect(state, (current) =>
-        replace(current, { version: 1, name: "Untitled", layers: [] }),
+        replace(current, { version: 1, name: "Untitled", layers: [] }, true),
       ),
     ),
   open: (file: File) =>
@@ -221,7 +254,7 @@ export const session = {
               Predicate.isTagged(error, "StorageFailure") ? error.reason : "Invalid Draftroom file",
             ),
           onSuccess: (sheet) =>
-            SubscriptionRef.updateEffect(state, (current) => replace(current, sheet)),
+            SubscriptionRef.updateEffect(state, (current) => replace(current, sheet, true)),
         }),
       ),
     ),

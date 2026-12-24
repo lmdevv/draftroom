@@ -5,7 +5,7 @@ import { relativePose } from "./hierarchy.ts";
 import { renderBranch } from "./export-html.ts";
 import { exportJsx } from "./export-jsx.ts";
 import { screenshot } from "./raster.ts";
-import type { ToolCall } from "./mcp-protocol.ts";
+import type { ReadCall } from "./mcp-protocol.ts";
 
 export type Inspection = {
   sheet: Sheet;
@@ -59,7 +59,7 @@ function renderedStyles(element: HTMLElement | undefined) {
 }
 
 /** Resolve one request from a single committed React render, including CSS layout and scroll. */
-export const inspect = Effect.fn("mcp.inspect")(function* (call: ToolCall, view: Inspection) {
+export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view: Inspection) {
   const { sheet, selection, camera, stage } = view;
   const scene = indexScene(sheet, stage);
   const roots = scene.children.get(null) ?? [];

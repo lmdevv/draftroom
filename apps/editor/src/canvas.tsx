@@ -686,6 +686,7 @@ export function Canvas({
         }}
         ref={stage}
         className="stage"
+        data-gesture={gesture?.kind}
         data-testid="canvas"
         style={{
           cursor,

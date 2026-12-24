@@ -10,18 +10,27 @@ import {
   ListToolsRequestSchema,
   ToolSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { Reply, ToolCall, tools } from "../src/mcp-protocol.ts";
+import { Reply, ReadCall, ToolCall, editTools, tools } from "../src/mcp-protocol.ts";
 
-const manifest = tools.map(({ name, description, args }) =>
-  ToolSchema.parse({
+function describe(
+  { name, description, args }: (typeof tools)[number] | (typeof editTools)[number],
+  readOnlyHint: boolean,
+) {
+  return ToolSchema.parse({
     name,
     description,
-    annotations: { readOnlyHint: true, openWorldHint: false },
+    annotations: { readOnlyHint, openWorldHint: false },
     inputSchema: Schema.toJsonSchemaDocument(args, { onExcessProperty: "error" }).schema,
-  }),
-);
+  });
+}
+
+const manifest = tools.map((entry) => describe(entry, true));
+
+const writable = [...manifest, ...editTools.map((entry) => describe(entry, false))];
 
 const decodeReply = Schema.decodeUnknownOption(Schema.fromJsonString(Reply));
+
+const decodeRead = Schema.decodeUnknownEffect(ReadCall, { onExcessProperty: "error" });
 
 const decodeCall = Schema.decodeUnknownEffect(ToolCall, { onExcessProperty: "error" });
 
@@ -31,7 +40,7 @@ class Offline extends Schema.TaggedError<Offline, { readonly brand: unique symbo
 ) {}
 
 /** Each socket belongs to one enabled tab. Keep no document snapshots on the server. */
-function connection(socket: WebSocket) {
+function connection(socket: WebSocket, editing: boolean) {
   const token = Redacted.make(crypto.randomUUID());
   const pending = new Map<string, (reply: Reply | undefined) => void>();
   socket.on("error", () => socket.terminate());
@@ -74,7 +83,7 @@ function connection(socket: WebSocket) {
     }).pipe(Effect.timeout("10 seconds"));
   }
 
-  return { token, request };
+  return { token, request, editing };
 }
 
 type Tab = ReturnType<typeof connection>;
@@ -97,16 +106,28 @@ function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
     { capabilities: { tools: {} } },
   );
 
-  server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: manifest }));
+  server.setRequestHandler(ListToolsRequestSchema, () => ({
+    tools: tab.editing ? writable : manifest,
+  }));
   server.setRequestHandler(CallToolRequestSchema, ({ params }, { signal }) =>
     Effect.runPromise(
-      decodeCall({ name: params.name, arguments: params.arguments ?? {} }).pipe(
+      (tab.editing ? decodeCall : decodeRead)({
+        name: params.name,
+        arguments: params.arguments ?? {},
+      }).pipe(
         Effect.flatMap(tab.request),
         Effect.match({
-          onFailure: (error) =>
-            result(true, {
-              code: Schema.isSchemaError(error) ? "InvalidArguments" : "EditorUnavailable",
-            }),
+          onFailure: (error) => {
+            if (Schema.isSchemaError(error)) return result(true, { code: "InvalidArguments" });
+
+            if (editTools.some((tool) => tool.name === params.name))
+              return result(true, {
+                code: "OutcomeUnknown",
+                message: "Check the document before repeating this edit.",
+              });
+
+            return result(true, { code: "EditorUnavailable" });
+          },
           onSuccess: (reply) => result(reply.isError, reply.data, reply.png),
         }),
       ),
@@ -146,7 +167,9 @@ export function localMcp(): Plugin {
       const tabs = new Set<Tab>();
 
       http.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-        if (req.url !== "/mcp/editor") return;
+        const editing = req.url === "/mcp/editor/edit";
+
+        if (!editing && req.url !== "/mcp/editor") return;
 
         if (!local(req) || req.headers.origin === undefined) {
           socket.destroy();
@@ -155,7 +178,7 @@ export function localMcp(): Plugin {
         }
 
         sockets.handleUpgrade(req, socket, head, (ws) => {
-          const tab = connection(ws);
+          const tab = connection(ws, editing);
           tabs.add(tab);
           ws.once("close", () => tabs.delete(tab));
         });

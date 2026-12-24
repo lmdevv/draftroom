@@ -1284,7 +1284,7 @@
       "id": "mcp.mutate-canvas-layers",
       "area": "mcp",
       "title": "MCP transactional canvas mutations",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An MCP client can create, update, restyle, reorder, and delete artboards or layers with schema validation so edits appear live in the editor and integrate with undo history.",
       "acceptanceCriteria": [
         "Valid MCP mutation calls update the live canvas immediately and push an undoable history step.",
@@ -1292,10 +1292,10 @@
         "Returned IDs and bounds accurately match the committed document state."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "SDK tests build a Harbor timetable, measure Fill geometry, edit text and styles, reorder, reparent, replace and delete branches. They check atomic rejection, undo, reload, input conflicts, protected descendants and file-scoped permission. Local development server only. Direct comparison pending."
     },
     {
       "id": "mcp.screenshot-and-inspect",
@@ -1318,7 +1318,7 @@
       "id": "mcp.selection-context",
       "area": "mcp",
       "title": "MCP active selection and viewport context",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An MCP client can query the user's currently selected layer IDs, active page, and viewport bounds to perform scoped assistance without disturbing unrelated artboards.",
       "acceptanceCriteria": [
         "Selection context reflects live selection changes made by the user in the editor.",
@@ -1326,10 +1326,10 @@
         "Agent-initiated edits scoped to the selection preserve unrelated artboards untouched."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "The client reads live selection, page and viewport data, updates the selected destination on a second artboard, then compares the original poster tree. Deletion retains other selected layers. Direct comparison pending."
     },
     {
       "id": "mcp.browser-tools",
@@ -1458,7 +1458,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Paper MCP advertises write_html and write_jsx. Live comparison pending."
+      "notes": "The MCP browser tests cover write_html insertion and replacement for a supported subset of inline HTML. JSX input and direct comparison remain open."
     },
     {
       "id": "mcp.component-modules",

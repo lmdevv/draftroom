@@ -72,7 +72,72 @@ export const tools = [
   tool("get_computed_styles", "Read rendered CSS values and dimensions before camera zoom.", batch),
 ] as const;
 
-export const ToolCall = Schema.Union(tools.map((entry) => entry.call));
+const styles = Schema.Record(Schema.NonEmptyString, Schema.Union([Schema.String, Schema.Finite]));
+
+const move = Schema.Union([
+  Schema.Struct({ nodeId: LayerId, before: LayerId }),
+  Schema.Struct({ nodeId: LayerId, after: LayerId }),
+  Schema.Struct({
+    nodeId: LayerId,
+    parentId: Schema.NullOr(LayerId),
+    index: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+  }),
+]);
+
+const textUpdate = Schema.Struct({ nodeId: LayerId, html: Schema.String });
+
+const rename = Schema.Struct({ nodeId: LayerId, name: Schema.NonEmptyString });
+
+const styleUpdate = Schema.Struct({ ...nodes, styles });
+
+/** These calls are only available on a separate file-scoped edit connection. */
+export const editTools = [
+  tool(
+    "create_artboard",
+    "Add a top-level frame. Styles must include width and height in pixels.",
+    Schema.Struct({ name: Schema.NonEmptyString, styles }),
+  ),
+  tool(
+    "write_html",
+    "Insert or replace a branch from inline HTML and CSS. Returns created IDs.",
+    Schema.Struct({
+      targetNodeId: LayerId,
+      html: Schema.NonEmptyString,
+      mode: Schema.Literals(["insert-children", "replace"]),
+    }),
+  ),
+  tool(
+    "rename_nodes",
+    "Rename editable layers in one undo step.",
+    Schema.Struct({ updates: Schema.NonEmptyArray(rename) }),
+  ),
+  tool(
+    "set_text_content",
+    "Set text content with escaped HTML text and optional br elements.",
+    Schema.Struct({ updates: Schema.NonEmptyArray(textUpdate) }),
+  ),
+  tool(
+    "update_styles",
+    "Apply pixel size, position, radius, opacity, font size and hex colors to editable nodes.",
+    Schema.Struct({ updates: Schema.NonEmptyArray(styleUpdate) }),
+  ),
+  tool(
+    "move_nodes",
+    "Move layers before or after a sibling or to a parent at a zero-based index. A null parent means canvas.",
+    Schema.Struct({ moves: Schema.NonEmptyArray(move) }),
+  ),
+  tool("delete_nodes", "Delete editable nodes and their descendants.", batch),
+] as const;
+
+export const ReadCall = Schema.Union(tools.map((entry) => entry.call));
+
+export type ReadCall = typeof ReadCall.Type;
+
+export const EditCall = Schema.Union(editTools.map((entry) => entry.call));
+
+export type EditCall = typeof EditCall.Type;
+
+export const ToolCall = Schema.Union([ReadCall, EditCall]);
 
 export type ToolCall = typeof ToolCall.Type;
 

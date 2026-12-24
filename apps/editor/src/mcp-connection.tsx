@@ -1,7 +1,11 @@
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Effect, Redacted, Schema, Option, Match } from "effect";
-import { Greeting, Query, type Reply } from "./mcp-protocol.ts";
-import { McpControls, type McpStatus } from "./mcp-controls.tsx";
+import type { LayerId } from "@draftroom/core";
+import { EditCall, Greeting, Query, type Reply } from "./mcp-protocol.ts";
+import { planEdit } from "./mcp-edit.ts";
+import { indexScene } from "./geometry.ts";
+import { session } from "./session.ts";
+import { McpControls } from "./mcp-controls.tsx";
 import { inspect, type Inspection } from "./mcp-inspect.ts";
 
 const decodeGreeting = Schema.decodeUnknownOption(Schema.fromJsonString(Greeting));
@@ -10,21 +14,87 @@ const decodeQuery = Schema.decodeUnknownOption(Schema.fromJsonString(Query), {
   onExcessProperty: "error",
 });
 
-type LiveEditor = Omit<Inspection, "stage"> & { stage: { readonly current: HTMLElement | null } };
+const isEdit = Schema.is(EditCall);
+
+class ReadOnly extends Schema.TaggedError<ReadOnly, { readonly brand: unique symbol }>()(
+  "ReadOnly",
+  {},
+) {}
+
+type Connection =
+  | { readonly status: "off" | "failed"; readonly file: null }
+  | { readonly status: "connecting" | "connected"; readonly file: symbol | null };
+
+type LiveEditor = Omit<Inspection, "stage"> & {
+  file: symbol;
+  busy: () => boolean;
+  removeFromSelection: (removed: ReadonlySet<LayerId>) => void;
+  stage: { readonly current: HTMLElement | null };
+};
 
 /** A session is bound to the current tab and is never restored from storage. */
 export function McpConnection(editor: LiveEditor) {
-  const [status, setStatus] = useState<McpStatus>("off");
+  const [connection, setConnection] = useState<Connection>({ status: "off", file: null });
+  const access = connection.file;
+  const expired = access !== null && access !== editor.file;
+  const status = expired ? "off" : connection.status;
   const active = status === "connecting" || status === "connected";
+  const editing = active && access !== null;
   const credential = useRef<Redacted.Redacted | null>(null);
+  const rendered = useRef(editor.sheet);
+  const waiting = useRef(new Set<() => void>());
+
+  useLayoutEffect(() => {
+    rendered.current = editor.sheet;
+
+    for (const notify of waiting.current) notify();
+    waiting.current.clear();
+  }, [editor.sheet]);
 
   const answer = useEffectEvent(({ id, call }: typeof Query.Type): Effect.Effect<Reply> => {
     const stage = editor.stage.current;
 
-    if (stage === null)
+    if (!active || stage === null || (editing && session.get().file !== access))
       return Effect.succeed({ id, isError: true, data: { code: "EditorUnavailable" } });
 
-    return inspect(call, { ...editor, stage }).pipe(
+    if (isEdit(call) && editor.busy())
+      return Effect.succeed({ id, isError: true, data: { code: "EditorBusy" } });
+
+    const action = Effect.gen(function* () {
+      if (!isEdit(call)) return yield* inspect(call, { ...editor, stage });
+
+      if (access === null) return yield* new ReadOnly();
+      const batch = yield* planEdit(call, editor.sheet, stage);
+      const next = yield* session.edit(access, editor.sheet, batch.commands);
+
+      if (batch.removed.length > 0) editor.removeFromSelection(new Set(batch.removed));
+
+      // A commit can precede React's layout pass. Only measure the exact committed revision.
+      if (rendered.current === editor.sheet)
+        yield* Effect.callback<void>((resume) => {
+          const notify = () => resume(Effect.void);
+          waiting.current.add(notify);
+
+          return Effect.sync(() => {
+            waiting.current.delete(notify);
+          });
+        });
+      const measured = rendered.current === next;
+      const scene = indexScene(next, measured ? stage : undefined);
+
+      const nodes = batch.changed.flatMap((nodeId) => {
+        const node = scene.byId.get(nodeId);
+
+        if (node === undefined) return [];
+        const { name, parent, kind, x, y, width, height, rotation } = node;
+
+        return [{ id: nodeId, name, parent, kind, geometry: { x, y, width, height, rotation } }];
+      });
+
+      return { data: { nodes, removed: [...batch.removed], measured } };
+    });
+
+    return action.pipe(
       Effect.match({
         onFailure: (error): Reply => ({
           id,
@@ -35,6 +105,12 @@ export function McpConnection(editor: LiveEditor) {
               NodeNotFound: ({ nodeId }) => ({ code: "NodeNotFound", nodeId }),
               RasterFailure: ({ reason }) => ({ code: reason }),
               HtmlFailure: () => ({ code: "RenderFailed" }),
+              HtmlImportError: ({ reason }) => ({ code: "InvalidHTML", reason }),
+              InvalidEdit: ({ reason }) => ({ code: "InvalidEdit", reason }),
+              InvalidStyle: ({ property }) => ({ code: "InvalidStyle", property }),
+              SchemaError: () => ({ code: "InvalidEdit" }),
+              StaleDocument: () => ({ code: "StaleDocument" }),
+              ReadOnly: () => ({ code: "ReadOnly" }),
             }),
           ),
         }),
@@ -46,7 +122,10 @@ export function McpConnection(editor: LiveEditor) {
   useEffect(() => {
     if (!active) return undefined;
     const lifetime = new AbortController();
-    const socket = new WebSocket("ws://" + location.host + "/mcp/editor");
+
+    const socket = new WebSocket(
+      "ws://" + location.host + (editing ? "/mcp/editor/edit" : "/mcp/editor"),
+    );
 
     function close() {
       lifetime.abort();
@@ -58,7 +137,7 @@ export function McpConnection(editor: LiveEditor) {
 
     function fail() {
       close();
-      setStatus("failed");
+      setConnection({ status: "failed", file: null });
     }
 
     function receive(event: MessageEvent<string>) {
@@ -67,7 +146,9 @@ export function McpConnection(editor: LiveEditor) {
 
         if (Option.isNone(hello)) return fail();
         credential.current = hello.value.token;
-        setStatus("connected");
+        setConnection((current) =>
+          current.status === "connecting" ? { ...current, status: "connected" } : current,
+        );
 
         return;
       }
@@ -92,7 +173,7 @@ export function McpConnection(editor: LiveEditor) {
     socket.addEventListener("message", receive);
 
     return close;
-  }, [active]);
+  }, [active, editing]);
 
   function copyToken() {
     const token = credential.current;
@@ -114,8 +195,9 @@ export function McpConnection(editor: LiveEditor) {
       status={status}
       copyToken={copyToken}
       endpoint={location.origin + "/mcp"}
-      enable={() => setStatus("connecting")}
-      disable={() => setStatus("off")}
+      editing={editing}
+      enable={(write) => setConnection({ status: "connecting", file: write ? editor.file : null })}
+      disable={() => setConnection({ status: "off", file: null })}
     />
   );
 }

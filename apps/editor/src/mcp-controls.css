@@ -16,6 +16,7 @@
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.01em;
+  white-space: nowrap;
 }
 
 .mcp-trigger:hover:not(:disabled) {
@@ -52,6 +53,18 @@
   border-color: #7fd49f;
 }
 
+.mcp-trigger[data-status="connected"][data-mode="editing"] {
+  background: #fff1e6;
+  border-color: #f3a661;
+  color: #9a3412;
+}
+
+.mcp-trigger[data-status="connected"][data-mode="editing"]:hover:not(:disabled),
+.mcp-trigger[data-status="connected"][data-mode="editing"][aria-expanded="true"] {
+  background: #ffe4cc;
+  border-color: #e58534;
+}
+
 .mcp-trigger[data-status="failed"] {
   background: #fef2f2;
   border-color: #f5c2c2;
@@ -83,6 +96,11 @@
   border-color: transparent;
   background: #16a34a;
   box-shadow: 0 0 0 2.5px #16a34a2e;
+}
+
+[data-status="connected"][data-mode="editing"] > .mcp-indicator {
+  background: #ea580c;
+  box-shadow: 0 0 0 2.5px #ea580c30;
 }
 
 [data-status="failed"] > .mcp-indicator {
@@ -181,6 +199,11 @@
   color: #136135;
 }
 
+.mcp-status-badge[data-status="connected"][data-mode="editing"] {
+  background: #fff1e6;
+  color: #9a3412;
+}
+
 .mcp-status-badge[data-status="failed"] {
   background: #fef2f2;
   color: #a61b1b;
@@ -189,6 +212,34 @@
 .mcp-summary {
   line-height: 1.5;
   color: #52525e;
+}
+
+.mcp-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid #f3a661;
+  background: #fff7ed;
+}
+
+.mcp-warning svg {
+  width: 15px;
+  height: 15px;
+  margin-top: 1px;
+  color: #c2410c;
+}
+
+.mcp-warning p {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #7c2d12;
+}
+
+.mcp-warning strong {
+  font-weight: 650;
+  color: #9a3412;
 }
 
 .mcp-details {
@@ -244,6 +295,56 @@
   white-space: nowrap;
 }
 
+.mcp-opt-in {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: white;
+}
+
+.mcp-opt-in[data-checked="true"] {
+  border-color: #f3a661;
+  background: #fff7ed;
+}
+
+.mcp-opt-in-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: #242429;
+  user-select: none;
+}
+
+.mcp-opt-in[data-checked="true"] .mcp-opt-in-label {
+  color: #9a3412;
+}
+
+.mcp-opt-in-label input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  flex-shrink: 0;
+  accent-color: #c2410c;
+  cursor: pointer;
+}
+
+.mcp-opt-in-copy {
+  padding-left: 22px;
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+
+.mcp-opt-in[data-checked="true"] .mcp-opt-in-copy {
+  color: #7c2d12;
+}
+
 .mcp-actions {
   display: flex;
   align-items: center;
@@ -272,6 +373,15 @@
 
 .mcp-button-primary:hover:not(:disabled) {
   background: #40404c;
+}
+
+.mcp-button-warning {
+  background: #c2410c;
+  color: white;
+}
+
+.mcp-button-warning:hover:not(:disabled) {
+  background: #9a3412;
 }
 
 .mcp-button-secondary {
