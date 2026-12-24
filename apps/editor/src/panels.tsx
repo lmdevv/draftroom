@@ -23,12 +23,12 @@ import {
   Type,
   Ungroup,
 } from "lucide-react";
-import { movableLayer, type Layer, type LayerId, type Sheet } from "@draftroom/core";
+import { movableLayer, type Layer, type LayerId } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
+import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
 import { MetricInput, SelectField, update, type Choice } from "./inspector-fields.tsx";
-import { editable } from "./selection.ts";
 import { session } from "./session.ts";
 import { isNudgeDistance, type NudgeSettings } from "./nudge.ts";
 
@@ -673,8 +673,10 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  arrangement: ArrangeControlsProps | undefined;
   exportControls: ExportControlsProps;
-  doc: Sheet;
+  scene: Scene;
+  layers: readonly Layer[];
   selection: ReadonlySet<LayerId>;
   nudge: NudgeSettings;
   duplicate: () => void;
@@ -688,8 +690,10 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
+  arrangement,
   exportControls,
-  doc,
+  scene,
+  layers,
   selection,
   nudge,
   duplicate,
@@ -700,11 +704,10 @@ export function Inspector({
   wrap,
   removeFlex,
 }: Details) {
-  const layers = editable(doc.layers, selection);
   const first = layers[0];
 
   if (first === undefined) {
-    const concealed = doc.layers.some((layer) => selection.has(layer.id) && layer.hidden);
+    const concealed = [...selection].some((id) => scene.byId.get(id)?.hidden === true);
 
     return (
       <aside className="right">
@@ -746,8 +749,7 @@ export function Inspector({
   const { id, kind } = first;
   const Icon = first.group === true ? Group : icons[kind];
 
-  const parent =
-    first.parent === null ? undefined : doc.layers.find((layer) => layer.id === first.parent);
+  const parent = first.parent === null ? undefined : scene.byId.get(first.parent);
 
   const inStack = axis(parent) !== undefined;
   const inFlow = flowAxis(parent, first) !== undefined;
@@ -837,6 +839,7 @@ export function Inspector({
             </>
           ) : null}
         </div>
+        {arrangement !== undefined ? <ArrangeControls {...arrangement} /> : null}
         {wrap !== undefined || removeFlex !== undefined ? (
           <div className="wrap-actions">
             {wrap !== undefined ? (

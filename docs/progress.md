@@ -1,5 +1,7 @@
 # Progress
 
+Version one focuses on individual design work. Keep themes in scope. Defer team workspaces and collaboration, including MCP comment threads, until after version one. See [release scope](parity.md#version-one).
+
 ## Browser canvas
 
 The first working slice supports an editable poster, new documents, nested frames, rectangles, ellipses, text, pan and zoom, selection, dragging, one corner resize handle, numeric properties, layer order, lock and visibility, duplication, undo, redo, autosave and JSON files. The editor stores one document and keeps up to 100 undo steps in memory.
@@ -182,6 +184,14 @@ The [measurement tests](../apps/editor/e2e/distances.spec.ts) use two tags separ
 
 [Paper’s shortcut guide](https://paper.design/docs/support) describes the hover command. Verify rounding, overlaps and rotated bounds against an original fixture in Paper. The guide also identifies three more cases to compare. The inventory now tracks distribution, deep hover settings and collapsing the layer tree.
 
+## Alignment and distribution
+
+The inspector and keyboard share the same arrangement commands. A single child aligns to the inside of its parent’s border. Siblings use their parent’s axes. A selection in different parents uses canvas axes. Locked layers, hidden branches and children positioned by flex stay out of the calculation. An absolutely positioned child in a stack can still move. Distribution sorts by the leading visual edge and leaves the two outer layers in place. Negative gaps represent overlap. When equal gaps would change the order of the layers, the editor spaces their leading edges evenly.
+
+The [browser fixture](../apps/editor/e2e/arrange.spec.ts) uses a 480 × 320 frame with a four-pixel border. The widths of the three rectangles from left to right are 64, 112 and 80. Horizontal distribution moves the middle rectangle from X 135 to 167, leaving a 75-pixel gap on each side. Compare that with equal center spacing, which would put it at 171. The tests also exercise 90° rotations, unequal heights, a Hug parent, protected branches, inspector focus and document history.
+
+[Paper’s shortcut guide](https://paper.design/docs/support) confirms the commands. Compare the distribution rule, rotated axes, mixed eligibility and parent alignment in a live editor. The guide also identifies separate gaps for stacking shortcuts, interface visibility, paste placement and transferring styles.
+
 ## Next
 
-Align siblings and individual layers to edges or centers. Check rotated selections, locked layers, flex layout, history and shortcuts. Direct Paper comparison still needs an isolated workspace for original fixtures.
+Move layers through the paint order with brackets and modifier keys. Preserve selected branches and their internal order. Check adjacent and separated siblings, locked layers, multiple parent frames, history and focus. Direct Paper comparisons need a workspace for original fixtures.

@@ -42,9 +42,11 @@ import { useNudgeSettings } from "./nudge.ts";
 import { freezeFill } from "./sizing.ts";
 import { wrapLayers, removeFlexLayout, relativePose, relocate } from "./hierarchy.ts";
 import { fit } from "./viewport.ts";
-import { axis, copies, indexScene } from "./geometry.ts";
+import { axis, copies, flowAxis, indexScene } from "./geometry.ts";
 import { arrowEdits, editable, navigate, protectionEdits } from "./selection.ts";
 import { Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
+import { arrangementEdits, type Arrangement } from "./arrange.ts";
+import { arrangementShortcut } from "./arrange-controls.tsx";
 import { textShortcuts } from "./typography.ts";
 import { McpConnection } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
@@ -182,7 +184,7 @@ function Editor() {
   }
 
   function selected() {
-    return new Set(editable(sheet.layers, selection).map((layer) => layer.id));
+    return new Set(members.map((layer) => layer.id));
   }
 
   function reparent(id: LayerId, parent: LayerId | null) {
@@ -195,10 +197,28 @@ function Editor() {
     setSelection(new Set([id]));
   }
 
+  const tree = indexScene(sheet);
   const members = editable(sheet.layers, selection);
   const first = members[0];
   const common = first?.parent ?? null;
-  const parent = common === null ? undefined : sheet.layers.find((layer) => layer.id === common);
+  const parent = common === null ? undefined : tree.byId.get(common);
+
+  const movable = members.filter(
+    (layer) => layer.parent === null || flowAxis(tree.byId.get(layer.parent), layer) === undefined,
+  );
+
+  const canAlign =
+    movable.length > 1 || (selection.size === 1 && movable.length === 1 && parent !== undefined);
+
+  const canDistribute = movable.length >= 3;
+
+  function arrange(action: Arrangement) {
+    if (!canAlign || (action.mode === "distribute" && !canDistribute) || hasActiveGesture()) return;
+    const scene = indexScene(sheet, main.current ?? undefined);
+    const edits = arrangementEdits(scene, movable, action);
+
+    if (edits.size > 0) session.dispatch({ kind: "change", edits });
+  }
 
   const canWrap =
     members.length > 0 &&
@@ -348,6 +368,16 @@ function Editor() {
       return;
     }
 
+    const action = arrangementShortcut(e);
+
+    if (action !== undefined && canAlign) {
+      e.preventDefault();
+
+      if (!e.repeat) arrange(action);
+
+      return;
+    }
+
     const format = copyShortcut(e);
 
     if (format !== undefined) {
@@ -382,7 +412,7 @@ function Editor() {
         if (command) return;
         setCamera((current) => ({ ...current, x: current.x - delta.x, y: current.y - delta.y }));
       } else {
-        const scene = indexScene(sheet, command ? (main.current ?? undefined) : undefined);
+        const scene = command ? indexScene(sheet, main.current ?? undefined) : tree;
         const edits = arrowEdits(scene, members, command ? "resize" : "move", delta);
 
         if (edits.size > 0) session.dispatch({ kind: "change", edits });
@@ -403,8 +433,7 @@ function Editor() {
       } else if (key === "0") zoom(1 / camera.zoom);
       else if (key === "d") duplicate();
       else if (key === "z" || key === "y") step(key === "y" || e.shiftKey);
-      else if (key === "a")
-        setSelection(navigate(indexScene(sheet), selection, e.shiftKey ? "others" : "all"));
+      else if (key === "a") setSelection(navigate(tree, selection, e.shiftKey ? "others" : "all"));
       else if (key === "s") session.download();
       else return;
     } else {
@@ -412,17 +441,13 @@ function Editor() {
 
       if (key === "escape" || key === "\\" || (key === "enter" && e.shiftKey)) {
         if (tool !== "Select") clear();
-        else setSelection(navigate(indexScene(sheet), selection, "parent"));
+        else setSelection(navigate(tree, selection, "parent"));
       } else if (key === "enter" && selection.size > 0 && tool === "Select") {
-        const children = navigate(indexScene(sheet), selection, "children");
+        const children = navigate(tree, selection, "children");
 
         if (children.size > 0) setSelection(children);
       } else if (key === "tab" && selection.size > 0 && tool === "Select") {
-        const nextSelection = navigate(
-          indexScene(sheet),
-          selection,
-          e.shiftKey ? "previous" : "next",
-        );
+        const nextSelection = navigate(tree, selection, e.shiftKey ? "previous" : "next");
 
         if (nextSelection.size === 0) return;
         setSelection(nextSelection);
@@ -598,7 +623,7 @@ function Editor() {
         ) : (
           <Layers
             key={design.activePageId}
-            scene={indexScene(sheet)}
+            scene={tree}
             selected={selection}
             select={select}
             reparent={reparent}
@@ -678,12 +703,14 @@ function Editor() {
       <Inspector
         exportControls={{ scale, setScale, onExport: exportSelection }}
         nudge={nudge}
+        arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
         wrap={canWrap ? wrap : undefined}
         removeFlex={canRemoveFlex ? removeFlex : undefined}
         group={canGroup ? () => wrap("group") : undefined}
         ungroup={canUngroup ? ungroup : undefined}
         setAbsolute={setAbsolute}
-        doc={sheet}
+        scene={tree}
+        layers={members}
         selection={selection}
         duplicate={duplicate}
         remove={remove}

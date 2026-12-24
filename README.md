@@ -1,6 +1,6 @@
 # Draftroom
 
-Draftroom is an independent, MIT-licensed design editor built with TypeScript, Effect and React. It runs in a browser. The first version focuses on freeform layout and nested frames.
+Draftroom is an independent, MIT-licensed design editor built with TypeScript, Effect and React. It runs in a browser. Version one focuses on individual design work, including reusable styles and themes. Team workspaces and collaboration are planned for later.
 
 ## Run locally
 
@@ -28,6 +28,10 @@ At 600% zoom and above, **Pixel grid** shows individual document pixels. Toggle 
 Select one or more layers and hold Alt or Option while hovering over another layer to measure the gap in document pixels. Hover over the surrounding frame to check the insets. Release the key to hide the measurements.
 
 With nothing selected, arrows pan the canvas. With a selection, they move layers by one pixel, or eight with Shift. Hold Ctrl or Command to resize instead. Clear the selection to change either distance in Nudge settings. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes.
+
+Use the alignment buttons in the inspector or hold Alt or Option and press A, W, D or S for left, top, right or bottom. H and V center the selection horizontally or vertically. One layer aligns to its parent. Multiple layers align to their combined bounds.
+
+Select three or more layers and press Control+Alt+H or Control+Alt+V to make the horizontal or vertical gaps equal. On Mac use Control+Option. The two outside layers stay put. For heavy overlap, the editor spaces the leading edges evenly to preserve layer order. It skips locked layers, hidden layers and children positioned by flex layout.
 
 Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. Alt+Shift+A removes flex and keeps the current positions. Use Show fill in the inspector to add a background.
 
@@ -117,7 +121,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build, browser tests and a strict type check of the downloaded TSX. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, collaboration, MCP component tools and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, themes, MCP component tools and the desktop app.
 
 ## Project structure
 

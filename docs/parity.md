@@ -2,6 +2,12 @@
 
 [The inventory](parity.json) is a working list of scenarios to investigate. It includes candidate workflows that still need to be confirmed against Paper. Update the target as reference behavior becomes clearer. Document corrections and add missing cases.
 
+## Version one
+
+Version one targets individual design work. Keep themes, design tokens, desktop tools and single-user MCP workflows in scope. Defer team workspaces and collaboration, including shared editing, presence, sharing permissions, invitations and comment threads in the editor and MCP. The inventory marks the collaboration area and `mcp.comment-threads` for after version one. They remain open in the full parity check.
+
+## Evidence
+
 Run `pnpm parity` for current counts. The [checker](../scripts/check-parity.ts) validates IDs, area coverage, required fields and evidence paths. Run `pnpm check` to execute the product tests.
 
 | State       | Required evidence                                                                                                                             |

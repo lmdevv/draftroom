@@ -203,27 +203,59 @@
       "id": "canvas.align-selection",
       "area": "canvas",
       "title": "Align selected layers",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Align selected layers along a shared edge or center using the keyboard.",
       "acceptanceCriteria": [
         "Compare Option with W, A, S and D for edges and H and V for centers. Include one layer in a frame and a selection of siblings.",
         "Verify nested and rotated layers, locked targets, one undo step and persistence."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/arrange.spec.ts",
         "parityComparison": null
       },
-      "notes": "Shortcuts documented at https://paper.design/docs/support. Confirm the details in the editor."
+      "notes": "Chromium covers six alignments inside a bordered and rotated frame, cross-frame selections, a Hug parent, input focus and locked branches. https://paper.design/docs/support confirms the commands. Live comparison pending."
     },
     {
       "id": "canvas.distribute-selection",
       "area": "canvas",
       "title": "Distribute layers across a selection",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Use Control with Option and H or V to distribute three or more layers on either axis.",
       "acceptanceCriteria": [
         "Compare unequal widths and heights to determine whether the command equalizes gaps or center distances. Check the outer layers and any overlap.",
         "Check protected layers, transformed parents, undo and redo."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/arrange.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "Chromium tests cover both axes, uneven widths, reversed paint order and overlap. Equal clear gaps would place the middle tile at X 167. Equal center spacing would put it at 171. Draftroom uses 167 and falls back to equal leading-edge spacing if the order would change. https://paper.design/docs/support confirms the commands. Live comparison pending."
+    },
+    {
+      "id": "canvas.stack-order",
+      "area": "canvas",
+      "title": "Move a selection through the stacking order",
+      "status": "open",
+      "scenario": "Change paint order with the bracket keys. Use Command with brackets or Command and Option with vertical arrows for one step.",
+      "acceptanceCriteria": [
+        "Check overlapping siblings, adjacent and separated selections, nested branches and selections in different parents. Compare movement at each boundary.",
+        "Verify selection, visible paint order, tree order, undo, redo and reload. Test protected branches and editing focus."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/docs/support. Compare with original fixtures in the editor."
+    },
+    {
+      "id": "canvas.interface-visibility",
+      "area": "canvas",
+      "title": "Hide or minimize editor controls",
+      "status": "open",
+      "scenario": "Use Command and period to toggle the interface. Compare with Shift and period or Shift and backslash to minimize it.",
+      "acceptanceCriteria": [
+        "Record which panels, tools and controls remain available in each mode. Check the canvas position and viewport after restoring.",
+        "Check keyboard navigation, document history and shortcuts inside a text editor."
       ],
       "evidence": {
         "productTest": null,
@@ -415,6 +447,22 @@
         "parityComparison": null
       },
       "notes": ""
+    },
+    {
+      "id": "input.paste-placement",
+      "area": "input",
+      "title": "Paste onto or replace selected layers",
+      "status": "open",
+      "scenario": "Compare Command and Shift with V to paste on top and R to replace selected layers.",
+      "acceptanceCriteria": [
+        "Check repeated pastes, multiple targets, nested branches and a destination under a transformed frame. Record order, position and the resulting selection.",
+        "Check unreadable clipboard data, protected targets, undo, redo and native text entry."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/docs/support. Compare with original fixtures in the editor."
     },
     {
       "id": "input.lock-hide-guards",
@@ -1122,6 +1170,22 @@
       "notes": "Paper MCP advertises export_combined_pdf. Live comparison pending."
     },
     {
+      "id": "styles.transfer",
+      "area": "styles",
+      "title": "Copy and paste layer styles",
+      "status": "open",
+      "scenario": "Use Command and Option with C and V to transfer styles between existing layers.",
+      "acceptanceCriteria": [
+        "Compare color, typography, borders, effects, sizing and layout when applying styles to the same and different layer types.",
+        "Check protected layers, a multiple selection, undo, redo and preserved content."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/docs/support. Compare with original fixtures in the editor."
+    },
+    {
       "id": "styles.color-and-type-tokens",
       "area": "styles",
       "title": "Reusable color and typography tokens",
@@ -1273,7 +1337,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "After version one."
     },
     {
       "id": "collaboration.concurrent-editing",
@@ -1290,7 +1354,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "After version one."
     },
     {
       "id": "collaboration.canvas-comments",
@@ -1307,7 +1371,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "After version one."
     },
     {
       "id": "collaboration.share-and-permissions",
@@ -1324,7 +1388,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "After version one."
     },
     {
       "id": "collaboration.bulk-invite",
@@ -1340,7 +1404,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+      "notes": "After version one. Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
     },
     {
       "id": "import.svg-paste-and-drop",
@@ -1589,7 +1653,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Paper MCP advertises list_comment_threads, get_comment_thread and set_comment_thread_status. Live comparison pending."
+      "notes": "After version one. Paper MCP advertises list_comment_threads, get_comment_thread and set_comment_thread_status. Live comparison pending."
     },
     {
       "id": "mcp.font-lookup",
