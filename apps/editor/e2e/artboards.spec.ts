@@ -74,14 +74,18 @@ async function bounds(locator: Locator) {
   return box;
 }
 
-async function open(page: Page, sheet: Sheet = notebook) {
-  await page.goto("/");
+async function loadNotebook(page: Page, sheet: Sheet) {
   await page.getByLabel("Open file").setInputFiles({
     name: "notebook.json",
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(sheet)),
   });
   await expect(layer(page, "north")).toBeVisible();
+}
+
+async function open(page: Page, sheet: Sheet = notebook) {
+  await page.goto("/");
+  await loadNotebook(page, sheet);
 }
 
 test("a title drag over a second artboard moves the whole branch without nesting", async ({
@@ -371,4 +375,41 @@ test("a long artboard list scrolls the keyboard target into view", async ({ page
   await expect(button(page, "Chapter 30")).toHaveAttribute("aria-pressed", "true");
   await button(page, "New document").click();
   await expect(button(page, "Artboards")).toBeDisabled();
+});
+
+test("the last focused artboard stays fully visible when the interface font arrives", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1024, height: 540 });
+  const fonts = Promise.withResolvers<void>();
+  await page.route(/\.woff2/, async (route) => {
+    if (route.request().resourceType() === "font") await fonts.promise;
+    await route.continue();
+  });
+
+  const chapters = Array.from({ length: 15 }, (_, i) => ({
+    ...north,
+    id: LayerId.make("deck-" + String(i)),
+    name: "Deck " + String(i),
+    x: 500 * (i + 1),
+  }));
+
+  const last = button(page, "Go to Deck 14");
+
+  try {
+    await page.goto("/", { waitUntil: "domcontentloaded" });
+    await loadNotebook(page, { ...notebook, layers: [north, ...chapters] });
+    await button(page, "Artboards").click();
+    await page.keyboard.press("End");
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport({ ratio: 1 });
+  } finally {
+    fonts.resolve();
+  }
+
+  await page.evaluate(async () => {
+    await document.fonts.ready;
+  });
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport({ ratio: 1 });
 });

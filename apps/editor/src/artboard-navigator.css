@@ -64,6 +64,7 @@ button.artboard-navigator-trigger svg {
   border-bottom: 1px solid var(--line);
   margin-bottom: 2px;
   font-size: 11px;
+  line-height: 14px;
   font-weight: 600;
   color: var(--muted);
 }
