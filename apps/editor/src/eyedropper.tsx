@@ -1,0 +1,190 @@
+import "./eyedropper.css";
+import { Effect, Fiber } from "effect";
+import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { Pipette } from "lucide-react";
+import {
+  paintEdits,
+  type Camera,
+  type Layer,
+  type PaintChannel,
+  type Point,
+  type Sheet,
+} from "@draftroom/core";
+import type { Scene } from "./geometry.ts";
+import { sampleSurface } from "./raster.ts";
+import { session } from "./session.ts";
+
+export type SampleTarget = PaintChannel | "clipboard";
+
+export interface SampleRequest {
+  readonly sheet: Sheet;
+  readonly layers: readonly Layer[];
+  readonly target: SampleTarget;
+  readonly scene: Scene;
+  readonly rect: DOMRect;
+  readonly camera: Camera;
+  readonly background: string;
+}
+
+function atPixel(image: ImageData, rect: DOMRect, point: Point) {
+  const x = Math.floor((point.x * image.width) / rect.width);
+  const y = Math.floor((point.y * image.height) / rect.height);
+
+  if (x < 0 || x >= image.width || y < 0 || y >= image.height) return undefined;
+  const offset = (y * image.width + x) * 4;
+
+  const hex =
+    "#" +
+    Array.from(image.data.subarray(offset, offset + 3), (c) => c.toString(16).padStart(2, "0"))
+      .join("")
+      .toUpperCase();
+
+  return { x, y, hex };
+}
+
+function Loupe({ image, point, rect }: { image: ImageData; point: Point; rect: DOMRect }) {
+  const preview = useRef<HTMLCanvasElement>(null);
+  const pixel = atPixel(image, rect, point);
+  const x = pixel?.x;
+  const y = pixel?.y;
+  useLayoutEffect(() => {
+    const context = preview.current?.getContext("2d");
+
+    if (!context || x === undefined || y === undefined) return;
+    context.clearRect(0, 0, 9, 9);
+    context.putImageData(image, 4 - x, 4 - y, x - 4, y - 4, 9, 9);
+  }, [image, x, y]);
+
+  if (pixel === undefined) return null;
+  const left = point.x + (point.x + 134 > rect.width ? -134 : 18);
+  const top = point.y + (point.y + 159 > rect.height ? -159 : 18);
+
+  return (
+    <div className="loupe" style={{ left, top }}>
+      <div className="sample-detail">
+        <canvas aria-hidden="true" ref={preview} width={9} height={9} />
+      </div>
+      <div className="sample-value">
+        <span style={{ background: pixel.hex }} />
+        {pixel.hex}
+      </div>
+    </div>
+  );
+}
+
+const prompts = { fill: "Sample fill", stroke: "Sample stroke", clipboard: "Copy hex" };
+
+export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismiss: () => void }) {
+  const { rect, scene, camera, background, target } = request;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [image, setImage] = useState<ImageData>();
+
+  const [point, setPoint] = useState<Point>({
+    x: Math.floor(rect.width / 2),
+    y: Math.floor(rect.height / 2),
+  });
+
+  const cancel = useEffectEvent(dismiss);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+
+    if (element === null) return undefined;
+    element.showModal();
+    const resize = () => cancel();
+    window.addEventListener("resize", resize);
+
+    const fiber = Effect.runFork(
+      sampleSurface(scene, {
+        camera,
+        background,
+        width: rect.width,
+        height: rect.height,
+        ratio: window.devicePixelRatio,
+      }).pipe(
+        Effect.match({
+          onSuccess: setImage,
+          onFailure: () => {
+            cancel();
+            session.sampleFailed();
+          },
+        }),
+      ),
+    );
+
+    return () => {
+      window.removeEventListener("resize", resize);
+      element.close();
+      Effect.runFork(Fiber.interrupt(fiber));
+    };
+  }, [scene, rect, camera, background]);
+
+  function local(event: { clientX: number; clientY: number }) {
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  function pick(at: Point) {
+    if (image === undefined) return;
+    const pixel = atPixel(image, rect, at);
+    dismiss();
+
+    if (!pixel || session.get().sheet !== request.sheet) return;
+
+    if (target === "clipboard") {
+      void session.copyColor(pixel.hex);
+
+      return;
+    }
+
+    const edits = paintEdits(request.layers, target, pixel.hex.toLowerCase());
+
+    if (edits.size > 0) session.dispatch({ kind: "change", edits });
+  }
+
+  function nudge(key: string) {
+    const dx = Number(key === "ArrowRight") - Number(key === "ArrowLeft");
+    const dy = Number(key === "ArrowDown") - Number(key === "ArrowUp");
+
+    if (dx !== 0 || dy !== 0)
+      setPoint((previous) => ({
+        x: Math.max(0, Math.min(rect.width - 1, previous.x + dx)),
+        y: Math.max(0, Math.min(rect.height - 1, previous.y + dy)),
+      }));
+  }
+
+  return (
+    <dialog
+      ref={dialog}
+      className="eyedropper"
+      aria-label="Eyedropper"
+      aria-busy={image === undefined}
+      onCancel={dismiss}
+    >
+      <button
+        type="button"
+        className="sample-target"
+        aria-label={prompts[target]}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          dismiss();
+        }}
+        onPointerMove={(e) => setPoint(local(e))}
+        onClick={(e) => pick(e.detail === 0 ? point : local(e))}
+        onKeyDown={(e) => nudge(e.key)}
+      />
+      <div
+        className="sample-region"
+        style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
+      >
+        {image !== undefined ? <Loupe image={image} rect={rect} point={point} /> : null}
+        <div
+          className="sample-hint"
+          style={point.y > rect.height - 80 ? { top: 20, bottom: "auto" } : undefined}
+        >
+          <Pipette size={15} aria-hidden="true" />
+          {image === undefined ? "Preparing colors…" : prompts[target]}
+          <kbd>Esc</kbd>
+        </div>
+      </div>
+    </dialog>
+  );
+}

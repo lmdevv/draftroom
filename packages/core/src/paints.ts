@@ -55,3 +55,33 @@ export function swapPaints(layers: readonly Layer[]): ReadonlyMap<LayerId, Patch
 
   return edits;
 }
+
+export type PaintChannel = "fill" | "stroke";
+
+/** Set one solid color across editable roots without changing unrelated paint settings. */
+export function paintEdits(
+  layers: readonly Layer[],
+  channel: PaintChannel,
+  color: string,
+): ReadonlyMap<LayerId, Patch> {
+  const edits = new Map<LayerId, Patch>();
+
+  for (const layer of layers) {
+    if (layer.group === true || layer.hidden || layer.locked) continue;
+
+    if (channel === "fill") {
+      if (layer.fillEnabled === false || layer.fill.toLowerCase() !== color.toLowerCase())
+        edits.set(layer.id, { fill: color, fillEnabled: true });
+    } else {
+      const stroke = strokeOf(layer);
+
+      if (visibleStroke(stroke)?.color.toLowerCase() !== color.toLowerCase())
+        edits.set(
+          layer.id,
+          strokePatch(layer, { width: stroke.width > 0 ? stroke.width : 1, color }),
+        );
+    }
+  }
+
+  return edits;
+}

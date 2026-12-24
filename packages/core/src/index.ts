@@ -4,7 +4,14 @@ import { documentSchema, type Sheet, type Layer, type LayerId } from "./model.ts
 
 export { copyLayers, indexBranches } from "./copy.ts";
 
-export { visibleStroke, strokeOf, strokePatch, swapPaints } from "./paints.ts";
+export {
+  paintEdits,
+  type PaintChannel,
+  visibleStroke,
+  strokeOf,
+  strokePatch,
+  swapPaints,
+} from "./paints.ts";
 
 export type { LayerOrder } from "./order.ts";
 

@@ -2,7 +2,7 @@ import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import { commit, editableRoots, LayerId, newLayer, readSheet, writeSheet } from "./index.ts";
 import type { Layer, Sheet } from "./model.ts";
-import { strokeOf, strokePatch, swapPaints, visibleStroke } from "./paints.ts";
+import { paintEdits, strokeOf, strokePatch, swapPaints, visibleStroke } from "./paints.ts";
 
 const box = { x: 0, y: 0, width: 80, height: 40 };
 
@@ -365,3 +365,22 @@ it.effect(
       }
     }),
 );
+
+it("sampling skips unchanged and protected paints, and restores a hidden glyph stroke at its original width", () => {
+  const color = "#acdd24";
+
+  const title = make("title", "Text", {
+    textStroke: { color, width: 4, enabled: false },
+    border: { width: 1, color: "#111111" },
+    fill: color.toUpperCase(),
+  });
+
+  const locked = make("lock", "Ellipse", { locked: true });
+  const group = make("group", "Frame", { group: true });
+  const hidden = make("hidden", "Rectangle", { hidden: true });
+  const layers = [title, locked, group, hidden];
+  assert.strictEqual(paintEdits(layers, "fill", color).size, 0);
+  const edits = paintEdits(layers, "stroke", color);
+  assert.strictEqual(edits.size, 1);
+  assert.deepStrictEqual(edits.get(title.id), { textStroke: { width: 4, color } });
+});

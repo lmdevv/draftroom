@@ -1,6 +1,24 @@
-import { ArrowLeftRight, Eye, EyeOff } from "lucide-react";
-import { strokeOf, strokePatch, visibleStroke, type Layer, type LayerId } from "@draftroom/core";
+import { ArrowLeftRight, Eye, EyeOff, Pipette } from "lucide-react";
+import {
+  paintEdits,
+  type PaintChannel,
+  strokeOf,
+  strokePatch,
+  visibleStroke,
+  type Layer,
+  type LayerId,
+} from "@draftroom/core";
 import { OpacityInput, SpacingInput, update } from "./inspector-fields.tsx";
+
+import { session } from "./session.ts";
+
+export function SampleButton({ name, sample }: { name: string; sample: () => void }) {
+  return (
+    <button type="button" className="fill-toggle" aria-label={name} title={name} onClick={sample}>
+      <Pipette aria-hidden="true" />
+    </button>
+  );
+}
 
 function PaintToggle({
   name,
@@ -30,10 +48,12 @@ export function PaintControls({
   layers,
   selection,
   swap,
+  sample,
 }: {
   layers: readonly Layer[];
   selection: ReadonlySet<LayerId>;
   swap: () => void;
+  sample: (channel: PaintChannel) => void;
 }) {
   const first = layers[0];
 
@@ -44,13 +64,21 @@ export function PaintControls({
   const stroke = strokeOf(first);
   const enabled = visibleStroke(stroke) !== undefined;
   const width = stroke.width > 0 ? stroke.width : 1;
+  const editable = layers.some((layer) => layer.group !== true);
+
+  function setColor(channel: PaintChannel, color: string) {
+    const edits = paintEdits(layers, channel, color);
+
+    if (edits.size > 0) session.dispatch({ kind: "change", edits });
+  }
 
   return (
     <>
       <section>
         <div className="fill-head">
           <h2>{single ? (text ? "Color" : "Fill") : "Opacity"}</h2>
-          {layers.some((layer) => layer.group !== true) ? (
+          {editable ? <SampleButton name="Sample fill" sample={() => sample("fill")} /> : null}
+          {editable ? (
             <button
               type="button"
               className="fill-toggle"
@@ -77,9 +105,7 @@ export function PaintControls({
                 type="color"
                 aria-label="Color"
                 value={first.fill}
-                onChange={(e) =>
-                  update(first.id, { fill: e.currentTarget.value, fillEnabled: true })
-                }
+                onChange={(e) => setColor("fill", e.currentTarget.value)}
               />
               {first.fill.slice(1).toUpperCase()}
             </label>
@@ -91,6 +117,10 @@ export function PaintControls({
         <section>
           <div className="fill-head">
             <h2>{text ? "Text stroke" : "Border"}</h2>
+            <SampleButton
+              name={text ? "Sample text stroke" : "Sample border"}
+              sample={() => sample("stroke")}
+            />
             <PaintToggle
               name={text ? "text stroke" : "border"}
               enabled={enabled}
@@ -105,9 +135,7 @@ export function PaintControls({
                 type="color"
                 aria-label={text ? "Text stroke color" : "Border color"}
                 value={stroke.color}
-                onChange={(e) =>
-                  update(first.id, strokePatch(first, { color: e.currentTarget.value, width }))
-                }
+                onChange={(e) => setColor("stroke", e.currentTarget.value)}
               />
               {stroke.color.slice(1).toUpperCase()}
             </label>

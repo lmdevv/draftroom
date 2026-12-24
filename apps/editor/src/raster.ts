@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import type { Box, Layer } from "@draftroom/core";
-import { standalone } from "./export-html.ts";
+import { standalone, type SampleViewport } from "./export-html.ts";
 import type { Scene } from "./geometry.ts";
 import { enclosingBox } from "./hierarchy.ts";
 
@@ -12,7 +12,113 @@ class RasterFailure extends Schema.TaggedError<RasterFailure, { readonly brand: 
 // Bound each RGBA surface to 64 MiB before asking the browser for a backing store.
 const maxPixels = 16 * 1024 * 1024;
 
+const maxDimension = 16384;
+
 export type ImageFormat = "png" | "jpeg" | "webp";
+
+type DrawSurface = {
+  readonly css: HTMLStyleElement;
+  readonly selected: HTMLElement;
+  readonly width: number;
+  readonly height: number;
+  readonly area: Box;
+  readonly bounds: Pick<Box, "width" | "height">;
+  readonly backdrop: string | undefined;
+};
+
+function drawSurface(options: DrawSurface) {
+  return Effect.tryPromise({
+    try: async () => {
+      const xml = new XMLSerializer();
+
+      const viewBox = [
+        options.area.x,
+        options.area.y,
+        options.area.width,
+        options.area.height,
+      ].join(" ");
+
+      const svg = [
+        `<svg xmlns="http://www.w3.org/2000/svg" width="${String(options.width)}" height="${String(options.height)}" viewBox="${viewBox}" preserveAspectRatio="none">`,
+        `<foreignObject width="${String(options.bounds.width)}" height="${String(options.bounds.height)}">`,
+        xml.serializeToString(options.css),
+        xml.serializeToString(options.selected),
+        "</foreignObject></svg>",
+      ].join("");
+
+      const image = new Image();
+      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+      await image.decode();
+      const output = document.createElement("canvas");
+      output.width = options.width;
+      output.height = options.height;
+      const context = output.getContext("2d");
+
+      if (context === null) throw new Error("No 2D context");
+
+      if (options.backdrop !== undefined) {
+        context.fillStyle = options.backdrop;
+        context.fillRect(0, 0, options.width, options.height);
+      }
+
+      context.drawImage(image, 0, 0);
+
+      return output;
+    },
+    catch: () => new RasterFailure({ reason: "RenderFailed" }),
+  });
+}
+
+function viewportSize(viewport: SampleViewport) {
+  const { camera, width, height, ratio, background } = viewport;
+
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    !Number.isFinite(ratio) ||
+    !Number.isFinite(camera.x) ||
+    !Number.isFinite(camera.y) ||
+    !Number.isFinite(camera.zoom) ||
+    width <= 0 ||
+    height <= 0 ||
+    ratio <= 0 ||
+    camera.zoom <= 0 ||
+    background.trim().length === 0
+  )
+    return undefined;
+
+  let surfaceWidth = Math.round(width * ratio);
+  let surfaceHeight = Math.round(height * ratio);
+
+  if (surfaceWidth < 1 || surfaceHeight < 1) return undefined;
+
+  if (
+    surfaceWidth * surfaceHeight > maxPixels ||
+    surfaceWidth > maxDimension ||
+    surfaceHeight > maxDimension
+  ) {
+    const scale = Math.min(
+      ratio,
+      maxDimension / width,
+      maxDimension / height,
+      Math.sqrt(maxPixels / (width * height)),
+    );
+
+    surfaceWidth = Math.min(maxDimension, Math.floor(width * scale));
+    surfaceHeight = Math.min(maxDimension, Math.floor(height * scale));
+  }
+
+  if (
+    surfaceWidth < 1 ||
+    surfaceHeight < 1 ||
+    surfaceWidth * surfaceHeight > maxPixels ||
+    surfaceWidth > maxDimension ||
+    surfaceHeight > maxDimension
+  )
+    return "too-large" as const;
+
+  return { width: surfaceWidth, height: surfaceHeight };
+}
 
 const raster = Effect.fn("raster.render")(function* (
   scene: Scene,
@@ -34,47 +140,55 @@ const raster = Effect.fn("raster.render")(function* (
   )
     return yield* new RasterFailure({ reason: "InvalidRegion" });
 
-  if (width * height > maxPixels || width > 16384 || height > 16384)
+  if (width * height > maxPixels || width > maxDimension || height > maxDimension)
     return yield* new RasterFailure({ reason: "ImageTooLarge" });
 
   const { css, selected } = yield* standalone(scene, node, "image");
 
-  const canvas = yield* Effect.tryPromise({
-    try: async () => {
-      const xml = new XMLSerializer();
-      const viewBox = [area.x, area.y, area.width, area.height].join(" ");
+  return yield* drawSurface({
+    css,
+    selected,
+    width,
+    height,
+    area,
+    bounds,
+    backdrop: format === "jpeg" ? "white" : undefined,
+  });
+});
 
-      const svg = [
-        `<svg xmlns="http://www.w3.org/2000/svg" width="${String(width)}" height="${String(height)}" viewBox="${viewBox}" preserveAspectRatio="none">`,
-        `<foreignObject width="${String(bounds.width)}" height="${String(bounds.height)}">`,
-        xml.serializeToString(css),
-        xml.serializeToString(selected),
-        "</foreignObject></svg>",
-      ].join("");
+/** Rasterize the visible artwork in one viewport snapshot for color sampling. */
+export const sampleSurface = Effect.fn("raster.sampleSurface")(function* (
+  scene: Scene,
+  viewport: SampleViewport,
+) {
+  const size = viewportSize(viewport);
 
-      const image = new Image();
-      image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
-      await image.decode();
-      const output = document.createElement("canvas");
-      output.width = width;
-      output.height = height;
-      const context = output.getContext("2d");
+  if (size === undefined) return yield* new RasterFailure({ reason: "InvalidRegion" });
 
-      if (context === null) throw new Error("No 2D context");
+  if (size === "too-large") return yield* new RasterFailure({ reason: "ImageTooLarge" });
 
-      if (format === "jpeg") {
-        context.fillStyle = "white";
-        context.fillRect(0, 0, width, height);
-      }
+  const { css, selected } = yield* standalone(scene, viewport, "image");
 
-      context.drawImage(image, 0, 0);
+  const canvas = yield* drawSurface({
+    css,
+    selected,
+    width: size.width,
+    height: size.height,
+    area: { x: 0, y: 0, width: viewport.width, height: viewport.height },
+    bounds: { width: viewport.width, height: viewport.height },
+    backdrop: viewport.background,
+  });
 
-      return output;
+  return yield* Effect.try({
+    try: () => {
+      const context = canvas.getContext("2d");
+
+      if (context === null) throw new Error("Pixels unavailable");
+
+      return context.getImageData(0, 0, canvas.width, canvas.height);
     },
     catch: () => new RasterFailure({ reason: "RenderFailed" }),
   });
-
-  return canvas;
 });
 
 export const screenshot = Effect.fn("raster.screenshot")(function* (

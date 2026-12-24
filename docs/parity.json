@@ -165,7 +165,7 @@
         "productTest": "apps/editor/e2e/navigation.spec.ts",
         "parityComparison": null
       },
-      "notes": "Chromium tests check the threshold, individual grid lines at fractional zoom, intersections, input at device scale 2 and the selection outline. apps/editor/e2e/mcp.spec.ts compares PNG downloads and MCP captures. https://paper.design/build-log documents the threshold. Direct comparison and the separate eyedropper workflow remain open."
+      "notes": "Chromium tests check the threshold, individual grid lines at fractional zoom, intersections, input at device scale 2 and the selection outline. apps/editor/e2e/mcp.spec.ts compares PNG downloads and MCP captures. https://paper.design/build-log documents the threshold. The eyedropper hides the grid during sampling. Direct comparison remains open."
     },
     {
       "id": "canvas.pixel-snapping",
@@ -1003,17 +1003,18 @@
       "id": "rendering.eyedropper",
       "area": "rendering",
       "title": "Sample colors without the pixel grid",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Use the eyedropper to sample a canvas color at high magnification and apply it to the active paint.",
       "acceptanceCriteria": [
         "Activate the color picker with I. While sampling, hide the pixel grid so its lines do not affect the color.",
-        "Apply to the active paint, restore the previous grid setting and verify undo. Cancel without changing the paint."
+        "Apply to the active paint, restore the previous grid setting and verify undo. Cancel without changing the paint.",
+        "With no selection, copy the sampled hex value without changing history."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/eyedropper.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper documents the shortcut and grid interaction at https://paper.design/build-log. Confirm sampling scope, selection behavior and cancellation in the editor."
+      "notes": "https://paper.design/docs/support describes I for fill and hex copy. https://paper.design/build-log describes hiding the grid. Garden compares sRGB samples with Chromium screenshot pixels at 800% and with composited artwork. Tests cover scrolling, high density, locked sources, cancellation and undo. Compare destinations, clipping and precision in Paper. Display P3 remains open."
     },
     {
       "id": "rendering.color-gamut",

@@ -1,5 +1,5 @@
 import { Effect, Predicate, Schema } from "effect";
-import { typographyOf, type Layer } from "@draftroom/core";
+import { typographyOf, type Camera, type Layer } from "@draftroom/core";
 import type { CSSProperties } from "react";
 import type { Scene } from "./geometry.ts";
 import { enclosingBox } from "./hierarchy.ts";
@@ -25,8 +25,25 @@ export function* declarations(properties: CSSProperties) {
 
 type Target = "html" | "jsx" | "image" | "tsx";
 
-function render(scene: Scene, root: Layer, target: Target) {
-  const doc = document.implementation.createHTMLDocument(root.name);
+/** Visible canvas viewport captured into an offscreen surface for color sampling. */
+export type SampleViewport = {
+  /** Stage camera transform mapping world artwork coordinates into CSS viewport pixels. */
+  readonly camera: Camera;
+  /** Viewport width in CSS pixels. */
+  readonly width: number;
+  /** Viewport height in CSS pixels. */
+  readonly height: number;
+  /** Requested device pixel ratio before texture-limit capping. */
+  readonly ratio: number;
+  /** Opaque CSS color painted behind the visible artwork. */
+  readonly background: string;
+};
+
+function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
+  const doc = document.implementation.createHTMLDocument(
+    "camera" in source ? "Viewport" : source.name,
+  );
+
   const charset = doc.createElement("meta");
   charset.setAttribute("charset", "utf-8");
   doc.head.prepend(charset);
@@ -91,34 +108,73 @@ function render(scene: Scene, root: Layer, target: Target) {
     return element;
   }
 
-  // A selected child has no parent in the download. Preserve its visible size and rotation.
-  const box = enclosingBox([root]);
-  const selected = branch(root);
-  style(selected, {
-    position: "relative",
-    left: root.x - box.x,
-    top: root.y - box.y,
-    width: root.width,
-    height: root.height,
-  });
+  let selected: HTMLElement;
+
+  if ("camera" in source) {
+    selected = doc.createElement("div");
+    style(selected, {
+      position: "relative",
+      width: source.width,
+      height: source.height,
+      overflow: "hidden",
+      background: source.background,
+    });
+
+    const camera = doc.createElement("div");
+    style(camera, {
+      position: "absolute",
+      left: 0,
+      top: 0,
+      transformOrigin: "0 0",
+      transform:
+        "translate(" +
+        String(source.camera.x) +
+        "px," +
+        String(source.camera.y) +
+        "px) scale(" +
+        String(source.camera.zoom) +
+        ")",
+    });
+
+    for (const root of scene.children.get(null) ?? []) {
+      if (root.hidden) continue;
+      camera.append(branch(root));
+    }
+
+    selected.append(camera);
+  } else {
+    // A selected child has no parent in the download. Preserve its visible size and rotation.
+    const box = enclosingBox([source]);
+    selected = branch(source);
+    style(selected, {
+      position: "relative",
+      left: source.x - box.x,
+      top: source.y - box.y,
+      width: source.width,
+      height: source.height,
+    });
+  }
+
   doc.body.append(selected);
 
   return { doc, styles, selected, props };
 }
 
-export function renderBranch(scene: Scene, root: Layer, target: Target) {
+/** Render one layer subtree or visible viewport into an isolated HTML document. */
+export function renderBranch(scene: Scene, source: Layer | SampleViewport, target: Target) {
   return Effect.try({
-    try: () => render(scene, root, target),
+    try: () => render(scene, source, target),
     catch: () => new HtmlFailure({ reason: "Could not render HTML" }),
   });
 }
 
+/** Render a layer subtree or viewport together with its embedded font stylesheet. */
 export const standalone = Effect.fn("html.standalone")(function* (
   scene: Scene,
-  root: Layer,
+  source: Layer | SampleViewport,
   target: "image" | "html" | "tsx",
 ) {
-  const { doc, styles, selected, props } = yield* renderBranch(scene, root, target);
+  const { doc, styles, selected, props } = yield* renderBranch(scene, source, target);
   const css = doc.createElement("style");
 
   const fonts = yield* Effect.forEach(

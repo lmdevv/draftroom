@@ -43,6 +43,7 @@ import {
   type PageId,
   type Patch,
 } from "@draftroom/core";
+import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
 import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
 import { Pages } from "./pages.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
@@ -99,6 +100,7 @@ function Editor() {
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [folds, fold] = useReducer(foldLayers, initialFolds);
   const [tool, choose] = useState<Tool>("Select");
+  const [sample, setSample] = useState<SampleRequest | null>(null);
   const [showGrid, setShowGrid] = useState(true);
   const [measuring, setMeasuring] = useState(false);
   const [snapPixels, setSnapPixels] = useState(true);
@@ -189,6 +191,7 @@ function Editor() {
   }
 
   function clear() {
+    setSample(null);
     setSelection(new Set());
     choose("Select");
   }
@@ -250,6 +253,32 @@ function Editor() {
   }
 
   const members = editableRoots(sheet.layers, selection);
+
+  function beginSample(target: SampleTarget) {
+    const stage = main.current;
+
+    if (
+      stage === null ||
+      hasActiveGesture() ||
+      temporaryNavigation !== null ||
+      document.querySelector("dialog[open], :popover-open") !== null ||
+      (target !== "clipboard" && !members.some((layer) => layer.group !== true))
+    )
+      return;
+    const surface = stage.querySelector(".stage");
+
+    if (surface === null) return;
+    setSample({
+      sheet,
+      layers: members,
+      target,
+      camera,
+      scene: indexScene(sheet, stage),
+      rect: stage.getBoundingClientRect(),
+      background: getComputedStyle(surface).backgroundColor,
+    });
+  }
+
   const first = members[0];
   const common = first?.parent ?? null;
   const parent = common === null ? undefined : tree.byId.get(common);
@@ -364,7 +393,13 @@ function Editor() {
     const stage = main.current;
     const data = event.clipboardData;
 
-    if (stage === null || data === null || event.defaultPrevented || isEditing(event.target))
+    if (
+      sample !== null ||
+      stage === null ||
+      data === null ||
+      event.defaultPrevented ||
+      isEditing(event.target)
+    )
       return;
     const plain = data.getData("text/plain");
 
@@ -382,10 +417,25 @@ function Editor() {
 
     if (!e.repeat) opacityEntry.current = undefined;
 
-    if (e.defaultPrevented || isEditing(e.target) || e.isComposing || e.key === "Process") return;
+    if (
+      sample !== null ||
+      e.defaultPrevented ||
+      isEditing(e.target) ||
+      e.isComposing ||
+      e.key === "Process"
+    )
+      return;
 
     const key = e.key.toLowerCase();
     const command = e.ctrlKey || e.metaKey;
+
+    if (!command && !e.altKey && !e.shiftKey && e.code === "KeyI") {
+      e.preventDefault();
+
+      if (!e.repeat) beginSample(selection.size === 0 ? "clipboard" : "fill");
+
+      return;
+    }
 
     const reserved = navigationShortcut(e);
     const modifier = key === "alt" || key === "control" || key === "meta" || key === "altgraph";
@@ -610,6 +660,7 @@ function Editor() {
 
     function resetNavigation() {
       endOpacityEntry();
+      setSample(null);
       setMeasuring(false);
       navigateWithKey(null);
     }
@@ -676,7 +727,7 @@ function Editor() {
           <McpConnection
             design={design}
             file={activeFile}
-            busy={() => isEditing(document.activeElement) || hasActiveGesture()}
+            busy={() => sample !== null || isEditing(document.activeElement) || hasActiveGesture()}
             removeFromSelection={(removed) =>
               setSelection((current) => current.difference(removed))
             }
@@ -784,6 +835,7 @@ function Editor() {
       </aside>
       <main
         ref={main}
+        data-sampling={sample === null ? undefined : true}
         data-interface={
           interfaceMode === "full" || interfaceMode === "minimal" ? interfaceMode : "hidden"
         }
@@ -805,7 +857,9 @@ function Editor() {
           setCamera={setCamera}
           choose={choose}
         />
-        {showGrid && camera.zoom >= pixelGridThreshold ? <PixelGrid camera={camera} /> : null}
+        {showGrid && sample === null && camera.zoom >= pixelGridThreshold ? (
+          <PixelGrid camera={camera} />
+        ) : null}
         <div className="zoom">
           <button title="Zoom out" aria-label="Zoom out" onClick={() => zoom(0.8)}>
             <Minus />
@@ -867,7 +921,9 @@ function Editor() {
         </div>
         <Toolbar tool={temporaryNavigation === "pan" ? "Hand" : tool} choose={choose} />
       </main>
+      {sample === null ? null : <Eyedropper request={sample} dismiss={() => setSample(null)} />}
       <Inspector
+        sample={beginSample}
         nameRef={layerName}
         swap={swapSelectionPaints}
         exportControls={{ scale, setScale, onExport: exportSelection }}

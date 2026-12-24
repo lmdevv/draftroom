@@ -2129,3 +2129,28 @@ test("MCP clones replace a pinned target without disturbing adjacent flow layers
     await client.close();
   }
 });
+
+test("MCP cannot change the artwork during a color pick", async ({ page }) => {
+  await page.goto("/");
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("i");
+    await expect(page.getByRole("dialog", { name: "Eyedropper" })).toHaveAttribute(
+      "aria-busy",
+      "false",
+    );
+    const edit = { updates: [{ nodeIds: ["ring0"], styles: { opacity: 0.25 } }] };
+    const response = await client.callTool({ name: "update_styles", arguments: edit });
+    expect(response.isError).toBe(true);
+    await page.keyboard.press("Escape");
+    const circle = page.locator('[data-id="ring0"]');
+    await expect(circle).toHaveCSS("opacity", "1");
+    await expect(button(page, "Undo")).toBeDisabled();
+    await invoke(client, "update_styles", edit);
+    await expect(circle).toHaveCSS("opacity", "0.25");
+  } finally {
+    await client.close();
+  }
+});

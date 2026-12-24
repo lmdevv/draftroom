@@ -10,6 +10,14 @@ class ClipboardFailure extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ClipboardFailure", {}) {}
 
+/** Copy an sRGB value on the original user activation. */
+export function copyHex(hex: string) {
+  return Effect.tryPromise({
+    try: () => navigator.clipboard.writeText(hex),
+    catch: () => new ClipboardFailure(),
+  });
+}
+
 /** Target format for copying a selected layer branch to the clipboard. */
 export type CopyOptions =
   | { readonly format: "react" | "tailwind" | "clone" }

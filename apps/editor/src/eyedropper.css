@@ -1,0 +1,113 @@
+main[data-sampling] :is(.zoom, .toolbar, .bounds, .caption, .selection-overlay, .measurements) {
+  visibility: hidden;
+}
+main[data-sampling] .stage {
+  background-image: none;
+}
+main[data-sampling] .camera > .object.frame {
+  box-shadow: none;
+}
+dialog.eyedropper {
+  position: fixed;
+  margin: 0;
+  width: 100vw;
+  height: 100vh;
+  inset: 0;
+  max-width: none;
+  max-height: none;
+  border: none;
+  background: transparent;
+  padding: 0;
+  cursor: crosshair;
+  outline: none;
+  touch-action: none;
+  overflow: hidden;
+  user-select: none;
+}
+dialog.eyedropper::backdrop {
+  background: transparent;
+}
+.eyedropper button.sample-target,
+.eyedropper button.sample-target:hover {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  background: transparent;
+  outline: none;
+}
+.sample-region {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+}
+.eyedropper[aria-busy="true"] button.sample-target {
+  cursor: progress;
+}
+.loupe,
+.sample-hint {
+  position: absolute;
+  pointer-events: none;
+  background: #23232a;
+  color: white;
+  box-shadow:
+    0 4px 14px #15142135,
+    0 0 0 1px #0001;
+}
+.loupe {
+  padding: 4px;
+  border-radius: 13px;
+}
+.sample-detail {
+  position: relative;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.sample-detail canvas {
+  display: block;
+  width: 108px;
+  height: 108px;
+  image-rendering: pixelated;
+}
+.sample-detail::after {
+  content: "";
+  position: absolute;
+  inset: 48px;
+  box-shadow:
+    0 0 0 2px white,
+    0 0 0 3px #0009;
+}
+.sample-value,
+.sample-hint {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.sample-value {
+  font: 600 13px monospace;
+  padding: 8px 0 4px;
+}
+.sample-value span {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1px #fff6;
+}
+.sample-hint {
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 12px;
+  border-radius: 12px;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+.sample-hint kbd {
+  font-size: 11px;
+  background: #ffffff24;
+  padding: 2px 5px;
+  border-radius: 4px;
+}

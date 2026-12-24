@@ -67,6 +67,8 @@ To import HTML, paste a snippet on the canvas or choose an HTML file with Open. 
 
 Select a frame or shape to change its border color and width. For text, Text stroke outlines the letters and leaves any imported box border alone. A width of zero hides the stroke.
 
+Press **I** to sample a canvas color into the selected fills. With nothing selected, it copies the sRGB hex value. Use the eyedropper beside a border or text stroke to target that paint. Move the pointer or use the arrow keys. Click or press Enter to pick, or press Escape to cancel. The pixel grid hides while you sample.
+
 Press Shift+X or click Swap fill and stroke to exchange solid colors and visibility across the selection. Undo restores the selection’s paints in one step. Use the eye buttons to hide a paint and keep its settings. Turning a fill into a stroke reuses its previous positive width or starts at one pixel.
 
 Select a single editable layer and scroll to **Export** in the inspector. Choose PNG or WebP for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, then click the download button. The default is 2×. Canvas zoom has no effect on output size.

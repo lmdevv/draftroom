@@ -162,7 +162,7 @@ The [navigation tests](../apps/editor/e2e/navigation.spec.ts) compare the Aprico
 
 A browser screenshot exposed a selection outline that grew to six screen pixels at 600%. Using a shadow with fractional spread keeps the outline within two pixels in the test. I inspected the swatch and selected type at 625% and 800%. The grid permits dragging at device scale 2. The [SDK test](../apps/editor/e2e/mcp.spec.ts) checks that downloaded PNGs and MCP screenshots each retain identical bytes with the grid on or off.
 
-The [build log](https://paper.design/build-log) also describes hiding the grid while sampling colors and detecting color spaces in the picker. The inventory tracks both gaps separately.
+The [build log](https://paper.design/build-log) also describes hiding the grid while sampling colors and detecting color spaces in the picker. The inventory tracks sampling and color spaces separately.
 
 ## Temporary zoom
 
@@ -246,6 +246,12 @@ Use **Copy as → Clone tag** to place an HTML reference on the clipboard. Paste
 
 The [Schedule and Field pass tests](../apps/editor/e2e/paste.spec.ts) check independent copies, HTML escaping, cross-page references, locked and hidden descendants, failed imports, undo and reload. [MCP tests](../apps/editor/e2e/mcp.spec.ts) cover inactive source pages, replacement from the target itself and adjacent layout. [Paper’s HTML guide](https://paper.design/docs/paste/html) documents cloning by node ID. Compare placement, protected layers and malformed markup directly. Draftroom rejects the full import on an invalid reference.
 
+## Canvas eyedropper
+
+The [Garden tests](../apps/editor/e2e/eyedropper.spec.ts) sample an opaque green leaf at 800% and a rotated, half-opacity leaf over a cream frame. The latter produced the same #8BAC90 as a Chromium screenshot. I inspected the preview, a scrolled swatch at 125% on a double-density display and an outlined title. The tests cover mixed selections, undo, reload, cancellation with the grid disabled and clipboard denial. The [MCP test](../apps/editor/e2e/mcp.spec.ts) checks that edits resume after cancellation.
+
+[Paper’s shortcuts](https://paper.design/docs/support) describe I for fill and hex copy. Its [build log](https://paper.design/build-log) describes grid suppression. Draftroom takes one sRGB snapshot of the visible canvas per activation and limits its backing store to 16 megapixels. The inspector can also target borders and glyph outlines. Compare these destinations, sampling outside artwork, antialiasing and wide color directly.
+
 ## Next
 
-Sample artwork colors at high zoom. Check pixel grid interference, transparent artwork, active fill and stroke destinations, cancellation and undo. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.
+Copy and cut native layer trees. Test paste into selected frames, fresh IDs, nested layout, protected descendants, failure recovery and undo. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.

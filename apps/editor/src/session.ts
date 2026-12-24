@@ -18,7 +18,7 @@ import {
   type Point,
 } from "@draftroom/core";
 import { importHtml } from "./import-html.ts";
-import { copyLayer } from "./copy-layer.ts";
+import { copyHex, copyLayer } from "./copy-layer.ts";
 import { exportLayer, type ExportRequest } from "./export-layer.ts";
 import type { Scene } from "./geometry.ts";
 import { opacityValue } from "./numeric-shortcuts.ts";
@@ -326,6 +326,14 @@ const edit = Effect.fn("document.edit")(function* (
 });
 
 export const session = {
+  sampleFailed: () => Effect.runSync(report("Could not sample canvas colors.")),
+  copyColor: (hex: string) =>
+    Effect.runPromise(
+      copyHex(hex).pipe(
+        Effect.flatMap(() => report("Copied " + hex)),
+        Effect.catchTag("ClipboardFailure", () => report("Clipboard unavailable. Color " + hex)),
+      ),
+    ),
   edit,
   setOpacity: (selection: ReadonlySet<LayerId>, input: OpacityInput) =>
     Effect.runSync(setOpacity(selection, input)),
