@@ -1262,7 +1262,7 @@
         "productTest": "apps/editor/e2e/mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": "get_basic_info lists pages and reads artboards and fonts by page ID. Inactive pages report stored geometry. Detailed trees use the active page. Design token bindings and direct comparison remain open."
+      "notes": "The SDK reads layers and page roots throughout the file, including measured geometry, saved geometry, styles and partial results for missing IDs. Token bindings, large response limits and live comparison remain open."
     },
     {
       "id": "mcp.read-token-bindings",
@@ -1295,7 +1295,7 @@
         "productTest": "apps/editor/e2e/mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": "SDK tests build a Harbor timetable, measure Fill geometry, edit text and styles, reorder, reparent, replace and delete branches. They check atomic rejection, undo, reload, input conflicts, protected descendants and file-scoped permission. Local development server only. Direct comparison pending."
+      "notes": "SDK tests build a Harbor timetable, measure Fill geometry, edit text and styles, reorder, reparent, replace and delete branches. They check atomic rejection, undo, reload, input conflicts, protected descendants and file-scoped permission. Local development server only. Direct comparison pending. The Quay tests cover mixed-page updates, rollback, undo, redo and measurement failure after a successful edit."
     },
     {
       "id": "mcp.screenshot-and-inspect",
@@ -1528,17 +1528,50 @@
       "id": "mcp.inactive-page-operations",
       "area": "mcp",
       "title": "Read and edit layers on other pages",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An agent uses a search result on another page to inspect and edit that layer without interrupting the current view.",
       "acceptanceCriteria": [
         "Read a nested layer, its computed layout and a screenshot on an inactive page. Compare them with the same layer after switching pages.",
         "Create an artboard on a specified page, edit its descendants and confirm the active page, selection and camera stay unchanged."
       ],
       "evidence": {
+        "productTest": "apps/editor/e2e/mcp.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "The Quay fixture checks a 228 px Fill layer, CSS, JSX, full PNG bytes and a scaled crop before and after opening its page. FORMA stays selected at 125% on Canvas. Paper describes unmeasured fields on inactive pages. Compare when these occur and how they are reported."
+    },
+    {
+      "id": "mcp.cross-page-moves",
+      "area": "mcp",
+      "title": "Move layer branches between pages",
+      "status": "implemented",
+      "scenario": "Move a frame to another page and move one of its children again in the same batch.",
+      "acceptanceCriteria": [
+        "Resolve parent, sibling and page root IDs in sequence. Keep IDs, preserve freeform positions and constrain indices to the available slots.",
+        "Return resolved moves and the final order for each affected parent. Reject a cycle without changing either page and undo the successful batch in one step."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/mcp.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "The SDK moves Pass and Stop from Quay into the poster, then sends FORMA to another page and back by sibling ID. It checks selection, Fill width and serialized state after undo. Direct comparison pending."
+    },
+    {
+      "id": "mcp.large-tree-responses",
+      "area": "mcp",
+      "title": "Bound large MCP tree reads across multiple roots",
+      "status": "open",
+      "scenario": "Inspect wide and deep trees with a mixture of valid and missing IDs without returning an unbounded response.",
+      "acceptanceCriteria": [
+        "Enforce request limits of 100 node IDs for node information, 50 parents for direct children and 20 roots for summaries.",
+        "Share the 500 child ID or child limit across each information or children request and the 1,000 node limit across summaries. Surface omissions, partial misses and all-missing errors.",
+        "Compare the response structure and text previews with Paper on a wide fixture and a nested fixture."
+      ],
+      "evidence": {
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Paper MCP describes page-scoped artboard creation and operations by node ID across the file. Confirm inactive layout, multi-page batches and image output with original fixtures."
+      "notes": "The connected Paper tools describe these limits. Check truncation at the boundary, including previews of text with line breaks."
     },
     {
       "id": "desktop.window-and-menus",

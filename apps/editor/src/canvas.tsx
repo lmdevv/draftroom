@@ -21,15 +21,15 @@ import {
   type Point,
   type Sheet,
 } from "@draftroom/core";
-import { ancestry, axis, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
-import { layerStyle, frameStyle } from "./layer-style.ts";
+import { ancestry, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
 import { resizeFromCorner } from "./sizing.ts";
 import { relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
 import { editable, pointerTarget, marqueeSelection } from "./selection.ts";
-import { typeStyle, textBox } from "./typography.ts";
+import { typeStyle } from "./typography.ts";
 import type { CopyOptions } from "./copy-layer.ts";
 import { LayerPicker, layersAt, type Picker } from "./layer-picker.tsx";
+import { renderTree, type InlineTextEditor } from "./render-tree.tsx";
 import { session } from "./session.ts";
 
 export function fresh() {
@@ -66,8 +66,6 @@ type View = {
   setSelection: (selection: Set<LayerId>) => void;
   copySelection: (options: CopyOptions) => void;
 };
-
-type TextEditor = { id: LayerId; finish: () => void };
 
 function InlineText({ layer, finish }: { layer: Layer; finish: () => void }) {
   const input = useRef<HTMLTextAreaElement>(null);
@@ -112,104 +110,6 @@ function InlineText({ layer, finish }: { layer: Layer; finish: () => void }) {
       />
     </>
   );
-}
-
-function renderTree(
-  scene: Scene,
-  parent: LayerId | null,
-  selection: ReadonlySet<LayerId>,
-  zoom: number,
-  editor: TextEditor | null,
-  pending: Command | null,
-) {
-  const container = parent === null ? undefined : scene.byId.get(parent);
-
-  return scene.children.get(parent)?.map((node) => {
-    if (node.hidden) return null;
-    const flow = flowAxis(container, node);
-    const text = node.kind === "Text";
-    const type = text ? typographyOf(node) : undefined;
-    const selected = selection.has(node.id);
-    const frame = node.kind === "Frame";
-    const direction = axis(node);
-    const border = node.border?.width ?? 0;
-
-    return (
-      <div
-        key={node.id}
-        className={"object" + (frame ? " frame" : "")}
-        data-responsive={
-          node.widthSizing !== undefined || node.heightSizing !== undefined ? true : undefined
-        }
-        data-transparent={node.fillEnabled === false ? true : undefined}
-        data-group={node.group}
-        data-drop-target={
-          pending?.kind === "reparent" && pending.parent === node.id ? true : undefined
-        }
-        data-insertion={pending?.kind === "insert" && pending.id === node.id ? flow : undefined}
-        data-id={node.id}
-        data-kind={node.kind}
-        data-name={node.name}
-        style={{
-          ...layerStyle(node, container),
-          pointerEvents: node.locked ? "none" : undefined,
-          color: node.fill,
-          fontSize: node.fontSize,
-          fontWeight: node.bold ? 800 : 400,
-        }}
-      >
-        {frame && parent === null && node.group !== true ? (
-          <span
-            className="caption"
-            style={{
-              fontSize: 11 / zoom,
-              left: -border,
-              bottom: "calc(100% + " + String(7 / zoom + border) + "px)",
-            }}
-          >
-            {node.name}
-          </span>
-        ) : null}
-        {editor?.id === node.id ? (
-          <InlineText layer={node} finish={editor.finish} />
-        ) : type !== undefined ? (
-          <span
-            className="copy"
-            data-final-line={node.text === "" || node.text.endsWith("\n") ? true : undefined}
-            style={{ ...typeStyle(type), ...textBox(type) }}
-          >
-            {node.text}
-          </span>
-        ) : null}
-        {frame ? (
-          <div
-            className="contents"
-            data-layout={direction}
-            data-overflow={node.overflow}
-            style={{
-              position: direction === undefined ? "absolute" : "relative",
-              height:
-                direction === undefined || node.heightSizing?.mode === "hug" ? undefined : "100%",
-              ...frameStyle(node),
-            }}
-          >
-            {renderTree(scene, node.id, selection, zoom, editor, pending)}
-          </div>
-        ) : null}
-        {selected ? (
-          <span className="bounds" style={{ outlineWidth: 1.6 / zoom, inset: -border }}>
-            {node.locked ? null : (
-              <span
-                className="grip"
-                data-resize=""
-                style={{ transform: "translate(50%,50%) scale(" + String(1 / zoom) + ")" }}
-              />
-            )}
-          </span>
-        ) : null}
-      </div>
-    );
-  });
 }
 
 function movement(
@@ -364,7 +264,15 @@ export function Canvas({
   const [picker, setPicker] = useState<Picker | null>(null);
   const [pending, preview] = useState<Command | null>(null);
   const [editing, setEditing] = useState<LayerId | null>(null);
-  const editor = editing === null ? null : { id: editing, finish: () => setEditing(null) };
+
+  const editor: InlineTextEditor | null =
+    editing === null
+      ? null
+      : {
+          id: editing,
+          render: (layer) => <InlineText layer={layer} finish={() => setEditing(null)} />,
+        };
+
   const active = indexScene(pending === null ? doc : apply(doc, pending));
   const panning = space || tool === "Hand";
 

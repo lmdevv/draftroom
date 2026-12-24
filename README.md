@@ -57,13 +57,13 @@ The editor keeps one current document in this browser's local storage. New and o
 
 Run `pnpm dev` on localhost. Click **MCP** in the top bar, then **Enable MCP** and **Copy token**. Configure your local MCP client for Streamable HTTP at the URL shown in the panel. Send `Authorization: Bearer <token>` with each request. Keep the token private. Anyone with it on this machine can read every layer in files you open in that tab, including hidden layers. **Disconnect MCP**, reloading or closing the tab revokes access.
 
-Use `get_basic_info` to list pages. Pass a `pageId` to read another page’s artboards and fonts without switching. Inactive pages report saved dimensions. Use `get_selection` for the current view.
+Use `get_basic_info` to list pages. Pass a `pageId` to read another page’s artboards and fonts without switching. Draftroom measures inactive pages offscreen. A layer can have `measured: true` even when `rendered: false` indicates it is absent from the active canvas. Use `get_selection` for the current view.
 
 Use `find_nodes` with a `name`, `textValue` or an array of `filters` containing `styleName`, `styleValue` or both. All conditions must match. Searches ignore case and match the whole value unless you use `*` as a wildcard. For example, `{"name":"Fare*","filters":[{"styleName":"color","styleValue":"#ff6600"}]}` finds matching layers by name and saved color across all pages. Supply `pageId` for one page or `nodeId` for a layer and its descendants. A node takes precedence over a page.
 
-For layers on the active page, pass a nonempty `nodeIds` array to `get_node_info`, `get_children`, `get_tree_summary` or `get_computed_styles`. The tree summary accepts an optional `depth`. Zero returns only the requested layers.
+Pass a nonempty `nodeIds` array from one or more pages to `get_node_info`, `get_children`, `get_tree_summary` or `get_computed_styles`. Use a page’s `rootNodeId` to start at the canvas. Results follow request order and list missing IDs in `notFound`. If all IDs are missing, the request fails. Compare `savedGeometry` with `geometry` in `get_node_info` to see how layout affected a layer. The tree summary accepts an optional `depth`. Zero returns only the requested layers.
 
-Pass a single `nodeId` to `get_screenshot` for a PNG or `get_jsx` for React markup. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. MCP is available only on the development server.
+Pass a single `nodeId` from any page to `get_screenshot` for a PNG or `get_jsx` for React markup. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. MCP is available only on the development server.
 
 ### Edit the current file
 
@@ -76,7 +76,7 @@ Each batch that changes the file takes one undo step. Invalid updates reject the
 | `create_page`      | Optional `name` and `icon`. Returns the `pageId` of a new page after the current one.                                                     |
 | `update_pages`     | `updates` with a `pageId` and a new `name`, `icon` or both. Use `null` to reset the icon.                                                 |
 | `arrange_pages`    | Complete `order` of page and divider IDs. Insert `{"type":"divider"}` for each new separator. Omit dividers listed in `removeDividerIds`. |
-| `create_artboard`  | `name` and `styles` with positive width and height                                                                                        |
+| `create_artboard`  | `name` and `styles` with positive width and height. Supply `pageId` to target another page                                                |
 | `write_html`       | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Uses the editor’s HTML importer                                      |
 | `rename_nodes`     | `updates` with `nodeId` and `name`                                                                                                        |
 | `set_text_content` | `updates` with `nodeId` and `html`. Use escaped text and optional `<br>` breaks                                                           |
@@ -86,7 +86,11 @@ Each batch that changes the file takes one undo step. Invalid updates reject the
 
 Page tools preserve the active view and return the resulting page list. Use the IDs from `get_basic_info`. Each page and retained divider must appear exactly once. If someone changed the list, read it again before retrying. Dividers have no canvas. A padlock icon is decorative and does not restrict editing.
 
-Set width, height, left, top, border radius and font size with numbers or pixel strings. Colors use six-digit hex. Use `color` for text and `backgroundColor` for shapes and frames. Opacity ranges from 0 to 1. Weight accepts integers from 1 to 1000, normal or bold. Style keys accept camelCase and kebab-case. The reply lists changed nodes with parent-relative geometry and removed IDs. If a later edit wins the render race, `measured` is false and the response gives stored geometry.
+Layer tools resolve IDs throughout the file. A batch can change several pages without switching views. Moving a selected layer off the active page clears it from the selection.
+
+Moves run in order. Use another page’s `rootNodeId` as the parent to move a branch to that canvas. Use `null` for the layer’s own canvas. The alias `"root"` also works unless a real layer has that ID. An index outside the available range puts the layer first or last. The reply includes each resolved move and the final child order of each affected parent in `affectedParents`.
+
+Set width, height, left, top, border radius and font size with numbers or pixel strings. Colors use six-digit hex. Use `color` for text and `backgroundColor` for shapes and frames. Opacity ranges from 0 to 1. Weight accepts integers from 1 to 1000, normal or bold. Style keys accept camelCase and kebab-case. The reply lists changed nodes with parent-relative geometry and removed IDs. If the editor cannot measure every changed layer, the reply reports `measured: false` and falls back to stored geometry for those layers. The edit still succeeded. Read the layer again to refresh its dimensions.
 
 ## Verify a change
 

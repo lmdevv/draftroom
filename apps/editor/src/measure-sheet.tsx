@@ -1,0 +1,92 @@
+import { Effect, Schema } from "effect";
+import { flushSync } from "react-dom";
+import { createRoot } from "react-dom/client";
+import type { LayerId, Sheet } from "@draftroom/core";
+import { indexScene, type Scene } from "./geometry.ts";
+import { renderTree } from "./render-tree.tsx";
+
+/** CSS and geometry from one canvas render. DOM references live only inside the request scope. */
+export type MeasuredSheet = {
+  readonly scene: Scene;
+  readonly elements: ReadonlyMap<string, HTMLElement>;
+};
+
+class MeasurementFailed extends Schema.TaggedError<
+  MeasurementFailed,
+  { readonly brand: unique symbol }
+>()("MeasurementFailed", {}) {}
+
+const emptySelection: ReadonlySet<LayerId> = new Set();
+
+const mount = Effect.try({
+  try: () => {
+    const host = document.createElement("div");
+    host.setAttribute("data-sheet-measure", "");
+    host.setAttribute("aria-hidden", "true");
+    host.inert = true;
+    Object.assign(host.style, {
+      position: "fixed",
+      left: "0",
+      top: "0",
+      width: "0",
+      height: "0",
+      overflow: "hidden",
+      visibility: "hidden",
+      pointerEvents: "none",
+    });
+    const root = createRoot(host);
+    document.body.append(host);
+
+    return { host, root };
+  },
+  catch: () => new MeasurementFailed(),
+});
+
+const offscreen = Effect.fn("sheet.offscreen")(function* (sheet: Sheet) {
+  const { host, root } = yield* Effect.acquireRelease(mount, (mounted) =>
+    Effect.sync(() => mounted.root.unmount()).pipe(
+      Effect.ensuring(Effect.sync(() => mounted.host.remove())),
+    ),
+  );
+
+  yield* Effect.tryPromise({
+    try: async () => {
+      const scene = indexScene(sheet);
+      flushSync(() => {
+        root.render(
+          <div className="camera" style={{ transform: "scale(1)" }}>
+            {renderTree(scene, null, emptySelection, 1, null, null)}
+          </div>,
+        );
+      });
+      // Start lazy font loads before waiting for their metrics.
+      host.getBoundingClientRect();
+      await document.fonts.ready;
+    },
+    catch: () => new MeasurementFailed(),
+  });
+
+  return host;
+});
+
+/** Read the active canvas in place or mount an inert copy of an inactive page for this request. */
+export const measureSheet = Effect.fn("sheet.measure")(function* (
+  sheet: Sheet,
+  stage: HTMLElement | undefined,
+) {
+  const container = stage ?? (yield* offscreen(sheet));
+
+  return yield* Effect.try({
+    try: (): MeasuredSheet => {
+      const scene = indexScene(sheet, container);
+      const elements = new Map<string, HTMLElement>();
+
+      for (const element of container.querySelectorAll<HTMLElement>(".camera [data-id]")) {
+        if (element.dataset.id !== undefined) elements.set(element.dataset.id, element);
+      }
+
+      return { scene, elements };
+    },
+    catch: () => new MeasurementFailed(),
+  });
+});

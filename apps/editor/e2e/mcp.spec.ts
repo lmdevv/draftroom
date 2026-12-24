@@ -1178,3 +1178,420 @@ test("MCP manages page icons and dividers atomically without changing the active
     await reader.client.close();
   }
 });
+
+async function remoteBoard(client: Client) {
+  const { pageId } = Schema.decodeUnknownSync(Schema.Struct({ pageId: Schema.NonEmptyString }))(
+    await invoke(client, "create_page", { name: "Quay" }),
+  );
+
+  const result = await invoke(client, "create_artboard", {
+    name: "Ferry",
+    pageId,
+    styles: { width: 360, height: 100, backgroundColor: "#e9f1fd" },
+  });
+
+  expect(result).toMatchObject({
+    nodes: [{ pageId, name: "Ferry", geometry: { x: 0, y: 0, width: 360, height: 100 } }],
+  });
+  const board = changedIds(result).nodes[0]?.id;
+
+  if (board === undefined) throw new Error("Missing ferry board");
+
+  const branch = await invoke(client, "write_html", {
+    mode: "insert-children",
+    targetNodeId: board,
+    html: '<section layer-name="Pass" style="display:flex;width:360px;height:100px;padding:20px;gap:12px;align-items:center"><div layer-name="Mark" style="width:80px;height:56px;background:#016c68;border-radius:8px"></div><p layer-name="Stop" style="flex:1;font-size:22px;color:#183965">South pier</p></section>',
+  });
+
+  const [pass, mark, stop] = changedIds(branch).nodes;
+
+  if (pass === undefined || mark === undefined || stop === undefined)
+    throw new Error("Missing pass");
+  expect(branch).toMatchObject({
+    nodes: [
+      { parent: board, pageId },
+      { parent: pass.id, geometry: { x: 20, y: 22, width: 80 } },
+      { parent: pass.id, geometry: { x: 112, width: 228 } },
+    ],
+  });
+
+  return { pageId, board, pass: pass.id, mark: mark.id, stop: stop.id };
+}
+
+test("inactive MCP layout, JSX and PNG match the opened canvas and release the temporary render", async ({
+  page,
+}, info) => {
+  const renderErrors: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "error" && /flushSync|unmount|React|rendering/i.test(message.text()))
+      renderErrors.push(message.text());
+  });
+  await page.goto("/");
+  await button(page, "Zoom in").click();
+  await button(page, "FORMA").click();
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    const view = await invoke(client, "get_selection");
+    const { pageId, board, pass, mark, stop } = await remoteBoard(client);
+    const search = await invoke(client, "find_nodes", { textValue: "South pier" });
+
+    const found = Schema.decodeUnknownSync(
+      Schema.Struct({
+        nodes: Schema.NonEmptyArray(Schema.Struct({ id: Schema.String, pageId: Schema.String })),
+      }),
+    )(search).nodes[0];
+
+    expect(found).toEqual({ id: stop, pageId });
+    await invoke(client, "set_text_content", {
+      updates: [{ nodeId: found.id, html: "North pier" }],
+    });
+    const before = await page.locator("main").screenshot();
+
+    const activeElement = await page.evaluate(() =>
+      document.activeElement?.getAttribute("aria-label"),
+    );
+
+    const basic = await invoke(client, "get_basic_info", { pageId });
+
+    const root = Schema.decodeUnknownSync(
+      Schema.Struct({ page: Schema.Struct({ rootNodeId: Schema.String }) }),
+    )(basic).page.rootNodeId;
+
+    expect(basic).toMatchObject({ artboards: [{ id: board, rendered: false, measured: true }] });
+    expect(await invoke(client, "get_children", { nodeIds: [root, pass] })).toMatchObject({
+      nodes: [
+        { id: root, children: [{ id: board }] },
+        { id: pass, children: [{ id: mark }, { id: stop }] },
+      ],
+    });
+
+    const mixed = await invoke(client, "get_node_info", {
+      nodeIds: [stop, "poster", "missing", mark],
+    });
+
+    expect(mixed).toMatchObject({
+      page: null,
+      notFound: ["missing"],
+      nodes: [
+        {
+          id: stop,
+          pageId,
+          text: "North pier",
+          geometry: { x: 112, width: 228 },
+          rendered: false,
+          measured: true,
+        },
+        { id: "poster", pageId: "canvas", rendered: true },
+        { id: mark, pageId, world: { x: 20, y: 22 } },
+      ],
+    });
+    expect(await invoke(client, "get_tree_summary", { nodeIds: [board], depth: 1 })).toMatchObject({
+      nodes: [{ id: board, children: [{ id: pass, childCount: 2 }] }],
+    });
+    const styles = await invoke(client, "get_computed_styles", { nodeIds: [stop, mark] });
+    expect(styles).toMatchObject({
+      nodes: [
+        { id: stop, styles: { fontSize: "22px", width: "228px" } },
+        { id: mark, styles: { width: "80px" } },
+      ],
+    });
+    const jsx = await invoke(client, "get_jsx", { nodeId: board });
+    const png = await capture(client, board);
+    expect(png.readUInt32BE(16)).toBe(360);
+    expect(png.readUInt32BE(20)).toBe(100);
+    const crop = { region: { x: 20, y: 22, width: 80, height: 56 }, scale: 2 };
+    const part = await capture(client, board, crop);
+    expect(part.readUInt32BE(16)).toBe(160);
+
+    const failed = await client.callTool({
+      name: "get_screenshot",
+      arguments: { nodeId: board, region: { x: 359, y: 0, width: 10, height: 10 } },
+    });
+
+    expect(failed.structuredContent).toMatchObject({ code: "InvalidRegion" });
+    expect(await invoke(client, "get_selection")).toEqual(view);
+    expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toEqual(
+      activeElement,
+    );
+    await expect(page.locator("[data-sheet-measure]")).toHaveCount(0);
+    await expect(page.locator('[data-name="Ferry"]')).toHaveCount(0);
+    expect((await page.locator("main").screenshot()).equals(before)).toBe(true);
+    await button(page, "Switch to Quay").click();
+    await expect(page.locator('[data-name="Stop"]')).toHaveCSS("width", "228px");
+    const shown = await invoke(client, "get_computed_styles", { nodeIds: [stop, mark] });
+
+    const readStyles = Schema.decodeUnknownSync(
+      Schema.Struct({ nodes: Schema.Array(Schema.JsonObject) }),
+    );
+
+    expect(readStyles(shown)).toEqual(readStyles(styles));
+    expect(await invoke(client, "get_node_info", { nodeIds: [stop] })).toMatchObject({
+      nodes: [
+        { id: stop, pageId, text: "North pier", rendered: true, geometry: { x: 112, width: 228 } },
+      ],
+    });
+    expect(await invoke(client, "get_jsx", { nodeId: board })).toEqual(jsx);
+    expect((await capture(client, board)).equals(png)).toBe(true);
+    expect((await capture(client, board, crop)).equals(part)).toBe(true);
+    await page.screenshot({ path: info.outputPath("quay-active.png") });
+    await button(page, "Switch to Canvas").click();
+    await expect(button(page, "Actual size")).toHaveText("125%");
+    await page.screenshot({ path: info.outputPath("quay-inactive.png") });
+    expect(renderErrors).toEqual([]);
+  } finally {
+    await client.close();
+  }
+});
+
+test("mixed-page batches reject partial changes and undo text, styles and deletion together", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "FORMA").click();
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    const { pageId, stop, mark } = await remoteBoard(client);
+    const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    const first = await saved();
+
+    const invalid = async (name: string, args: Schema.JsonObject) => {
+      const response = await client.callTool({ name, arguments: args });
+      expect(response.isError).toBe(true);
+      expect(await saved()).toBe(first);
+      await expect(page.locator("[data-sheet-measure]")).toHaveCount(0);
+    };
+
+    await invalid("create_artboard", {
+      name: "Lost",
+      pageId: "absent",
+      styles: { width: 200, height: 100 },
+    });
+    await invalid("update_styles", {
+      updates: [{ nodeIds: [stop, "ring0"], styles: { fontSize: 40 } }],
+    });
+    await invalid("set_text_content", {
+      updates: [
+        { nodeId: "FORMA", html: "Rejected" },
+        { nodeId: mark, html: "No text" },
+      ],
+    });
+    await invalid("delete_nodes", { nodeIds: [mark, "FORMA", "absent"] });
+
+    const changed = await invoke(client, "set_text_content", {
+      updates: [
+        { nodeId: stop, html: "Terminal" },
+        { nodeId: "FORMA", html: "PIER" },
+      ],
+    });
+
+    expect(changed).toMatchObject({
+      measured: true,
+      nodes: [
+        { id: stop, pageId },
+        { id: "FORMA", pageId: "canvas" },
+      ],
+    });
+    const copy = page.locator('[data-id="FORMA"] .copy');
+    await expect(copy).toHaveText("PIER");
+    const updated = await saved();
+    await button(page, "Undo").click();
+    await expect(copy).toHaveText("FORMA");
+    expect(await saved()).toBe(first);
+    await button(page, "Redo").click();
+    await expect(copy).toHaveText("PIER");
+    expect(await saved()).toBe(updated);
+
+    const styles = await invoke(client, "update_styles", {
+      updates: [
+        { nodeIds: [mark], styles: { width: 108 } },
+        { nodeIds: ["FORMA", stop], styles: { color: "#336699" } },
+      ],
+    });
+
+    expect(styles).toMatchObject({
+      measured: true,
+      nodes: [
+        { id: mark, pageId },
+        { id: "FORMA", pageId: "canvas" },
+        { id: stop, geometry: { width: 200 } },
+      ],
+    });
+    expect(await invoke(client, "get_computed_styles", { nodeIds: [stop, "FORMA"] })).toMatchObject(
+      {
+        nodes: [
+          { styles: { width: "200px", color: "rgb(51, 102, 153)" } },
+          { styles: { color: "rgb(51, 102, 153)" } },
+        ],
+      },
+    );
+
+    const renamed = await invoke(client, "rename_nodes", {
+      updates: [
+        { nodeId: "poster", name: "Departure" },
+        { nodeId: stop, name: "Pier" },
+      ],
+    });
+
+    expect(renamed).toMatchObject({ nodes: [{ name: "Departure" }, { name: "Pier" }] });
+    await button(page, "FORMA").click();
+    const beforeDelete = await saved();
+    await invoke(client, "delete_nodes", { nodeIds: ["FORMA", mark] });
+    await expect(copy).toHaveCount(0);
+    expect(await invoke(client, "get_selection")).toMatchObject({
+      selection: [],
+      page: { id: "canvas" },
+    });
+    expect(await invoke(client, "get_node_info", { nodeIds: [stop] })).toMatchObject({
+      nodes: [{ name: "Pier", geometry: { width: 320 } }],
+    });
+    await button(page, "Undo").click();
+    await expect(copy).toHaveText("PIER");
+    expect(await saved()).toBe(beforeDelete);
+    await page.reload();
+    await button(page, "Switch to Quay").click();
+    await expect(page.locator('[data-name="Pier"]')).toHaveCSS("width", "200px");
+    await expect(page.locator('[data-name="Pier"] .copy')).toHaveText("Terminal");
+  } finally {
+    await client.close();
+  }
+});
+
+test("cross-page moves keep branch IDs, resolve later moves in order and preserve freeform positions", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "FORMA").click();
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    const { pageId, board, pass, stop, mark } = await remoteBoard(client);
+    const basic = await invoke(client, "get_basic_info", { pageId });
+
+    const { rootNodeId } = Schema.decodeUnknownSync(
+      Schema.Struct({ page: Schema.Struct({ rootNodeId: Schema.String }) }),
+    )(basic).page;
+
+    const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    const original = await saved();
+
+    const failed = await client.callTool({
+      name: "move_nodes",
+      arguments: {
+        moves: [
+          { nodeId: pass, parentId: "poster" },
+          { nodeId: pass, parentId: mark },
+        ],
+      },
+    });
+
+    expect(failed.isError).toBe(true);
+    expect(await saved()).toBe(original);
+    await expect(page.locator("[data-sheet-measure]")).toHaveCount(0);
+
+    const moved = await invoke(client, "move_nodes", {
+      moves: [
+        { nodeId: pass, parentId: "poster", index: -8 },
+        { nodeId: stop, after: pass },
+      ],
+    });
+
+    expect(moved).toMatchObject({
+      nodes: [
+        { id: pass, parent: "poster", pageId: "canvas" },
+        { id: stop, parent: "poster", pageId: "canvas", geometry: { x: 112, width: 228 } },
+      ],
+      moves: [
+        { nodeId: pass, parentId: "poster", index: 0 },
+        { nodeId: stop, parentId: "poster", index: 1 },
+      ],
+      affectedParents: [
+        { parentId: board, children: [] },
+        { parentId: "poster" },
+        { parentId: pass, children: [mark] },
+      ],
+    });
+    expect(await invoke(client, "get_node_info", { nodeIds: [mark, stop] })).toMatchObject({
+      nodes: [
+        { pageId: "canvas", parent: pass, world: { x: 20, y: 22 } },
+        { pageId: "canvas", world: { x: 112, width: 228 } },
+      ],
+    });
+    await expect(page.locator('[data-name="Stop"]')).toHaveCSS("width", "228px");
+    await button(page, "Undo").click();
+    await expect(page.locator('[data-name="Pass"]')).toHaveCount(0);
+    expect(await saved()).toBe(original);
+
+    const away = await invoke(client, "move_nodes", {
+      moves: [{ nodeId: "FORMA", parentId: rootNodeId, index: 100 }],
+    });
+
+    expect(away).toMatchObject({
+      moves: [{ nodeId: "FORMA", parentId: rootNodeId, index: 1 }],
+      nodes: [{ id: "FORMA", pageId, parent: null, geometry: { x: 20, y: 5 } }],
+    });
+    expect(await invoke(client, "get_selection")).toMatchObject({
+      selection: [],
+      page: { id: "canvas" },
+    });
+    expect(await invoke(client, "get_children", { nodeIds: [rootNodeId] })).toMatchObject({
+      nodes: [{ children: [{ id: board }, { id: "FORMA" }] }],
+    });
+
+    const back = await invoke(client, "move_nodes", {
+      moves: [{ nodeId: "FORMA", before: "poster" }],
+    });
+
+    expect(back).toMatchObject({
+      nodes: [{ id: "FORMA", pageId: "canvas", parent: null, geometry: { x: 20, y: 5 } }],
+    });
+    await expect(page.locator('[data-id="FORMA"]')).toHaveCount(1);
+    await expect(page.locator("[data-sheet-measure]")).toHaveCount(0);
+  } finally {
+    await client.close();
+  }
+});
+
+test("inactive measurement failure releases the render and reports committed edits separately", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    const { stop } = await remoteBoard(client);
+    await page.evaluate(() => {
+      Object.defineProperty(document.fonts, "ready", {
+        configurable: true,
+        get: () => Promise.reject(new Error("Font loading failed")),
+      });
+    });
+    const failed = await client.callTool({ name: "get_node_info", arguments: { nodeIds: [stop] } });
+    expect(failed.isError).toBe(true);
+    expect(failed.structuredContent).toMatchObject({ code: "MeasurementFailed" });
+    await expect(page.locator("[data-sheet-measure]")).toHaveCount(0);
+
+    const changed = await invoke(client, "rename_nodes", {
+      updates: [{ nodeId: stop, name: "Jetty" }],
+    });
+
+    expect(changed).toMatchObject({ measured: false, nodes: [{ id: stop, name: "Jetty" }] });
+    await expect(page.locator("[data-sheet-measure]")).toHaveCount(0);
+    await page.evaluate(() => Reflect.deleteProperty(document.fonts, "ready"));
+    expect(await invoke(client, "get_node_info", { nodeIds: [stop] })).toMatchObject({
+      nodes: [{ id: stop, name: "Jetty", measured: true }],
+    });
+    await button(page, "Undo").click();
+    await expect
+      .poll(() => invoke(client, "get_node_info", { nodeIds: [stop] }))
+      .toMatchObject({ nodes: [{ id: stop, name: "Stop" }] });
+    await expect(page.locator("[data-sheet-measure]")).toHaveCount(0);
+  } finally {
+    await client.close();
+  }
+});

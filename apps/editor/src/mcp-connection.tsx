@@ -4,7 +4,7 @@ import type { LayerId } from "@draftroom/core";
 import { EditCall, Greeting, Query, type Reply } from "./mcp-protocol.ts";
 import { describePages } from "./mcp-search.ts";
 import { planEdit } from "./mcp-edit.ts";
-import { indexScene } from "./geometry.ts";
+import { indexFile, layoutsFor } from "./mcp-pages.ts";
 import { session } from "./session.ts";
 import { McpControls } from "./mcp-controls.tsx";
 import { inspect, type Inspection } from "./mcp-inspect.ts";
@@ -48,7 +48,8 @@ export function McpConnection(editor: LiveEditor) {
   useLayoutEffect(() => {
     rendered.current = editor.sheet;
 
-    for (const notify of waiting.current) notify();
+    // Inactive page readback mounts another React root after this commit exits.
+    for (const notify of waiting.current) queueMicrotask(notify);
     waiting.current.clear();
   }, [editor.sheet]);
 
@@ -65,11 +66,15 @@ export function McpConnection(editor: LiveEditor) {
       if (!isEdit(call)) return yield* inspect(call, { ...editor, stage });
 
       if (access === null) return yield* new ReadOnly();
-      const batch = yield* planEdit(call, editor.design, editor.sheet, stage);
+      const batch = yield* planEdit(call, editor.design, stage);
       const next = yield* session.edit(access, editor.design, batch.design);
 
-      if (batch.kind === "layers" && batch.removed.length > 0)
-        editor.removeFromSelection(new Set(batch.removed));
+      if (batch.kind !== "pages") {
+        const remaining = new Set(next.layers.map((item) => item.id));
+        const missing = editor.selection.difference(remaining);
+
+        if (missing.size > 0) editor.removeFromSelection(missing);
+      }
 
       // A commit can precede React's layout pass. Only measure the exact committed revision.
       if (next !== editor.sheet && rendered.current === editor.sheet)
@@ -88,28 +93,53 @@ export function McpConnection(editor: LiveEditor) {
         return { data: "pageId" in batch ? { pages, pageId: batch.pageId } : { pages } };
       }
 
-      const measured = rendered.current === next;
-      const scene = indexScene(next, measured ? stage : undefined);
+      // A readback failure cannot turn a committed edit into a rejected batch.
+      const { owners, layers } = indexFile(batch.design);
+      const layout = layoutsFor(batch.design, stage);
+      const nodes: Schema.JsonObject[] = [];
+      let measured = rendered.current === next;
 
-      const nodes = batch.changed.flatMap((nodeId) => {
-        const node = scene.byId.get(nodeId);
+      for (const nodeId of batch.changed) {
+        const source = owners.get(nodeId);
 
-        if (node === undefined) return [];
+        if (source === undefined) continue;
+
+        const result =
+          rendered.current === next ? yield* Effect.option(layout(source)) : Option.none();
+
+        const live = Option.getOrUndefined(result);
+        const node = live?.scene.byId.get(nodeId) ?? layers.get(nodeId);
+
+        if (node === undefined) continue;
+
+        if (live?.elements.has(nodeId) !== true) measured = false;
         const { name, parent, kind, x, y, width, height, rotation } = node;
+        nodes.push({
+          id: nodeId,
+          pageId: source.id,
+          name,
+          parent,
+          kind,
+          geometry: { x, y, width, height, rotation },
+        });
+      }
 
-        return [{ id: nodeId, name, parent, kind, geometry: { x, y, width, height, rotation } }];
-      });
+      const data = { nodes, removed: [...batch.removed], measured };
 
-      return { data: { nodes, removed: [...batch.removed], measured } };
+      if (batch.kind === "move")
+        return { data: { ...data, moves: batch.moves, affectedParents: batch.affectedParents } };
+
+      return { data };
     });
 
-    return action.pipe(
+    return Effect.scoped(action).pipe(
       Effect.match({
         onFailure: (error): Reply => ({
           id,
           isError: true,
           data: Match.value(error).pipe(
             Match.tagsExhaustive({
+              MeasurementFailed: () => ({ code: "MeasurementFailed" }),
               SearchScopeNotFound: () => ({ code: "SearchScopeNotFound" }),
               NodeHidden: ({ nodeId }) => ({ code: "NodeHidden", nodeId }),
               NodeNotFound: ({ nodeId }) => ({ code: "NodeNotFound", nodeId }),

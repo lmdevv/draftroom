@@ -134,6 +134,14 @@ The [SDK fixture](../apps/editor/e2e/mcp.spec.ts) keeps FORMA selected at 125% w
 
 The [recovery test](../apps/editor/e2e/pages.spec.ts) simulates a browser quota error during document writes. The highlighted download action saves the latest three pages, including the new icon and divider. Reloading recovers the previous two pages from local storage. Opening the downloaded copy restores all three and saves normally. I inspected the warning in Chromium.
 
+## Inspect and edit other pages
+
+The [MCP browser tests](../apps/editor/e2e/mcp.spec.ts) build a 360 × 100 ferry pass on Quay while FORMA stays selected at 125% on Canvas. Searching for South pier and changing it to North pier leaves the active canvas pixels, focus and viewport unchanged. Opening Quay produces the same 228 px Fill width, computed styles, JSX, PNG bytes and 2× crop as the offscreen render. I inspected both views in Chromium.
+
+Draftroom uses the canvas renderer for inactive pages and releases its temporary DOM when the request ends. A simulated font failure returns a measurement error for a read. A rename that already succeeded reports missing measurements and remains undoable.
+
+Mixed-page edits share one history step. Tests move Pass to the poster, take Stop out of its flex row and check its world position and width. Moving FORMA to the other page clears its selection. An invalid second move leaves both pages unchanged. These checks cover Draftroom. Live comparison with Paper still needs an isolated workspace for original fixtures.
+
 ## Next
 
-Support MCP layer reads and edits on inactive pages, including creating an artboard by page ID. Verify geometry, screenshots and mixed-page batches without switching the user’s page. Paper comparisons still need an isolated workspace for original fixtures.
+Bound MCP tree reads and check truncation across several roots, including partial misses and long text. Compare how Paper reports inactive dimensions when a layer has no measurement.

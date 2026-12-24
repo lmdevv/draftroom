@@ -61,7 +61,7 @@ function tool<const Name extends string, Args extends Schema.Constraint>(
 export const tools = [
   tool(
     "get_basic_info",
-    "List pages, root layers, artboards and fonts. Supply pageId to inspect a different page without switching. Inactive pages report saved sizes.",
+    "List pages, root layers, artboards and fonts. Supply pageId to inspect a different page without switching. Inactive pages are measured offscreen.",
     Schema.Struct({ pageId: Schema.optionalKey(PageId) }),
   ),
   tool(
@@ -72,7 +72,7 @@ export const tools = [
   tool("get_selection", "Read selected layers and the viewport in canvas coordinates.", empty),
   tool(
     "get_node_info",
-    "Inspect saved properties, rendered geometry and complete descendant trees.",
+    "Inspect saved properties and measured layout across pages. Missing IDs are listed in notFound when other IDs resolve.",
     batch,
   ),
   tool("get_children", "List direct children in painting order for each given node.", batch),
@@ -105,7 +105,7 @@ const move = Schema.Union([
   Schema.Struct({
     nodeId: LayerId,
     parentId: Schema.NullOr(LayerId),
-    index: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+    index: Schema.optionalKey(Schema.Int),
   }),
 ]);
 
@@ -139,8 +139,8 @@ export const editTools = [
   ),
   tool(
     "create_artboard",
-    "Add a top-level frame. Styles must include width and height in pixels.",
-    Schema.Struct({ name: Schema.NonEmptyString, styles }),
+    "Add a top-level frame to pageId or the active page. Styles must include width and height in pixels.",
+    Schema.Struct({ pageId: Schema.optionalKey(PageId), name: Schema.NonEmptyString, styles }),
   ),
   tool(
     "write_html",
@@ -168,7 +168,7 @@ export const editTools = [
   ),
   tool(
     "move_nodes",
-    "Move layers before or after a sibling or to a parent at a zero-based index. A null parent means canvas.",
+    "Move layers across pages in order. Use before, after, or parentId with an optional clamped index. Use a page rootNodeId for its canvas. A null parent keeps the current page.",
     Schema.Struct({ moves: Schema.NonEmptyArray(move) }),
   ),
   tool("delete_nodes", "Delete editable nodes and their descendants.", batch),

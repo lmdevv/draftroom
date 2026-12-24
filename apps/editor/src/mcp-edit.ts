@@ -1,8 +1,7 @@
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Predicate, Array as Arr } from "effect";
 import {
-  apply,
+  type Layer,
   commit,
-  withSheet,
   PageId,
   DividerId,
   type DesignFile,
@@ -17,20 +16,11 @@ import {
   type Patch,
   type Sheet,
 } from "@draftroom/core";
-import { ancestry, indexScene } from "./geometry.ts";
-import { relocate } from "./hierarchy.ts";
+import { editable, indexFile, pageSheet, reject, replaceLayers, type Page } from "./mcp-pages.ts";
+import { reorder } from "./mcp-move.ts";
 import { importHtml } from "./import-html.ts";
 import { stylePatch } from "./mcp-style.ts";
 import type { EditCall } from "./mcp-protocol.ts";
-
-class InvalidEdit extends Schema.TaggedError<InvalidEdit, { readonly brand: unique symbol }>()(
-  "InvalidEdit",
-  { reason: Schema.String },
-) {}
-
-function reject(reason: string) {
-  return new InvalidEdit({ reason });
-}
 
 function fresh() {
   return LayerId.make(crypto.randomUUID());
@@ -44,21 +34,6 @@ type Batch = {
 
 function changes(edits: ReadonlyMap<LayerId, Patch>): Batch {
   return { commands: [{ kind: "change", edits }], changed: [...edits.keys()], removed: [] };
-}
-
-function editable(sheet: Sheet) {
-  const scene = indexScene(sheet);
-
-  return (id: LayerId) => {
-    const node = scene.byId.get(id);
-
-    if (node === undefined) return Effect.fail(reject("Missing layer"));
-
-    if (ancestry(scene, id).some((item) => item.hidden || item.locked))
-      return Effect.fail(reject("Protected layer"));
-
-    return Effect.succeed(node);
-  };
 }
 
 function textContent(html: string) {
@@ -75,56 +50,6 @@ function textContent(html: string) {
   return Effect.succeed(value);
 }
 
-type Move = Extract<EditCall, { name: "move_nodes" }>["arguments"]["moves"][number];
-
-/** Resolve each destination against the result of the preceding moves, before publishing any. */
-const reorder = Effect.fn("mcp.reorder")(function* (
-  sheet: Sheet,
-  stage: HTMLElement,
-  moves: readonly Move[],
-) {
-  let draft = sheet;
-  const commands: Command[] = [];
-  const changed = new Set<LayerId>();
-
-  function append(command: Command) {
-    commands.push(command);
-    draft = apply(draft, command);
-  }
-
-  for (const move of moves) {
-    const lookup = editable(draft);
-    const id = move.nodeId;
-    const layer = yield* lookup(id);
-
-    const target =
-      "parentId" in move ? null : yield* lookup("before" in move ? move.before : move.after);
-
-    if (target?.id === id) return yield* reject("Cannot position relative to self");
-    const parent = "parentId" in move ? move.parentId : (target?.parent ?? null);
-    const siblings = draft.layers.filter((item) => item.parent === parent && item.id !== id);
-
-    const index =
-      "parentId" in move
-        ? (move.index ?? siblings.length)
-        : siblings.findIndex((item) => item.id === target?.id) + ("after" in move ? 1 : 0);
-
-    if (index > siblings.length) return yield* reject("Invalid sibling index");
-
-    if (layer.parent !== parent) {
-      const command = relocate(indexScene(draft, stage), id, parent, { x: 0, y: 0 });
-
-      if (command === null) return yield* reject("Invalid parent");
-      append(command);
-    }
-
-    append({ kind: "insert", id, before: siblings[index]?.id ?? null });
-    changed.add(id);
-  }
-
-  return { commands, changed: [...changed], removed: [] };
-});
-
 function removal(sheet: Sheet, ids: readonly LayerId[]) {
   const all = descendants(sheet, new Set(ids));
 
@@ -136,9 +61,11 @@ function removal(sheet: Sheet, ids: readonly LayerId[]) {
 
 /** Plan the complete edit without publishing intermediate sheets or mutating selection. */
 const planLayers = Effect.fn("mcp.planLayers")(function* (
-  call: Exclude<EditCall, { name: "create_page" | "update_pages" | "arrange_pages" }>,
+  call: Exclude<
+    EditCall,
+    { name: "create_page" | "update_pages" | "arrange_pages" | "move_nodes" }
+  >,
   sheet: Sheet,
-  stage: HTMLElement,
 ) {
   const lookup = editable(sheet);
   const edits = new Map<LayerId, Patch>();
@@ -230,8 +157,6 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       }
 
       return changes(edits);
-    case "move_nodes":
-      return yield* reorder(sheet, stage, call.arguments.moves);
     case "delete_nodes": {
       for (const id of call.arguments.nodeIds) yield* lookup(id);
       const removed = yield* removal(sheet, call.arguments.nodeIds);
@@ -251,7 +176,6 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
 export const planEdit = Effect.fn("mcp.planEdit")(function* (
   call: EditCall,
   file: DesignFile,
-  before: Sheet,
   stage: HTMLElement,
 ) {
   if (call.name === "create_page") {
@@ -286,15 +210,77 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
     return { kind: "pages", design } as const;
   }
 
-  const batch = yield* planLayers(call, before, stage);
-  let sheet = before;
+  if (call.name === "move_nodes") return yield* reorder(file, stage, call.arguments.moves);
+
+  const { owners, sources } = indexFile(file);
+  const involved = new Set<Page>();
+
+  if (call.name === "create_artboard") {
+    const page = sources.get(call.arguments.pageId ?? file.activePageId);
+
+    if (page === undefined) return yield* reject("Missing page");
+    involved.add(page);
+  } else {
+    const ids =
+      "targetNodeId" in call.arguments
+        ? [call.arguments.targetNodeId]
+        : "nodeIds" in call.arguments
+          ? call.arguments.nodeIds
+          : call.arguments.updates.flatMap((update) =>
+              "nodeIds" in update ? update.nodeIds : [update.nodeId],
+            );
+
+    for (const id of ids) {
+      const page = owners.get(id);
+
+      if (page === undefined) return yield* reject("Missing layer");
+      involved.add(page);
+    }
+  }
+
+  const [first] = involved;
+
+  if (first === undefined) return yield* reject("No targets");
+
+  // Only property changes and deletions span multiple pages. Both preserve layer ownership.
+  let sheet: Sheet =
+    involved.size === 1
+      ? pageSheet(file, first)
+      : {
+          version: 1,
+          name: file.name,
+          layers: Array.from(involved).flatMap((page) => page.layers),
+        };
+
+  const batch = yield* planLayers(call, sheet);
 
   for (const command of batch.commands) sheet = yield* commit(sheet, command);
+  const { changed, removed } = batch;
 
-  return {
-    kind: "layers",
-    design: withSheet(file, sheet),
-    changed: batch.changed,
-    removed: batch.removed,
-  } as const;
+  if (involved.size === 1)
+    return {
+      kind: "layers",
+      design: replaceLayers(file, first.id, sheet.layers),
+      changed,
+      removed,
+    } as const;
+  const groups = new Map<Page, Layer[]>();
+
+  for (const page of involved) groups.set(page, []);
+
+  for (const layer of sheet.layers) {
+    const owner = owners.get(layer.id);
+    const group = owner === undefined ? undefined : groups.get(owner);
+
+    if (group === undefined) return yield* reject("Missing page");
+    group.push(layer);
+  }
+
+  const pages = Arr.map(file.pages, (page) => {
+    const layers = groups.get(page);
+
+    return layers === undefined ? page : { ...page, layers };
+  });
+
+  return { kind: "layers", design: { ...file, pages }, changed, removed } as const;
 });
