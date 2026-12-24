@@ -330,6 +330,23 @@
       "notes": ""
     },
     {
+      "id": "canvas.drag-duplicate",
+      "area": "canvas",
+      "title": "Duplicate while dragging",
+      "status": "open",
+      "scenario": "Hold Alt or Option during a canvas drag to leave the source artwork in place and move independent copies.",
+      "acceptanceCriteria": [
+        "Duplicate an individual layer, multiple selected siblings and nested branches. Preserve offsets, descendant order, styles and visibility with fresh IDs.",
+        "Compare pressing and releasing the modifier before and during a drag, canceling with Escape, switching parents and undoing the drop.",
+        "Compare repeated duplicates after translating and rotating a copy, including whether each successive copy compounds the previous transform."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "https://paper.design/build-log mentions Alt-drag duplication, hidden layers and repeated rotation. On 7bf0433 the Flags fixture retained only the original tag, moved 132 px. Confirm modifier timing and repeat behavior in Paper."
+    },
+    {
       "id": "canvas.resize-rotate",
       "area": "canvas",
       "title": "Resize and rotate selection handles",
@@ -972,18 +989,20 @@
       "id": "artboards.isolation-and-nesting",
       "area": "artboards",
       "title": "Automatic artboard parenting and spatial isolation",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Dragging a layer into an artboard automatically parents it to that artboard, and dragging it outside detaches it cleanly while preserving visual coordinates.",
       "acceptanceCriteria": [
         "Dropping a top-level layer over an artboard updates its parent to that artboard without jumping visually.",
         "Dragging a child completely outside its artboard reparents it to the canvas or target artboard accurately.",
-        "Clipped artboard descendants do not bleed visually into neighboring artboards."
+        "Clipped artboard descendants do not bleed visually into neighboring artboards.",
+        "Dropping multiple selected branches keeps their sibling order, relative offsets and descendants intact in one undo step.",
+        "Compare retaining the original parent with a modifier during a drag and dropping into a flex container."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/artboard-drop.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Harbor covers a single clipped drop, two-layer entry and exit at 18 degrees, mixed parents, a nested branch entering a stack, cancellation, Space during a drag, undo and reload. Compare modifier timing, clipping, nesting and stack placement in Paper."
     },
     {
       "id": "rendering.fills-strokes-corners",

@@ -67,7 +67,9 @@ Typography applies to the whole text layer. Line height accepts a multiplier, pi
 
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
 
-Drag a layer into a frame or back onto the canvas. In Layers, drop on the center of a frame row to nest the layer, at the edge of a sibling row to reorder it, or on Move to canvas to lift it out. A move in Layers keeps the layer in place on screen, so a clipping frame can hide it.
+Drag a layer or a selection of freely positioned layers into a frame or back onto the canvas. The layer you grab determines when the selection changes parents. Layers dropped into a stack keep their positions as absolute children. To keep the original parents, hold Space after starting the drag. Release Space to resume normal dropping. Escape cancels.
+
+In Layers, drop on the center of a frame row to nest the layer, at the edge of a sibling row to reorder it, or on Move to canvas to lift it out. A move in Layers keeps the layer in place on screen, so a clipping frame can hide it.
 
 Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctrl or Command with G to group them. Add Shift to ungroup, or press Ctrl or Command with Backspace. Select a group member in Layers to edit it individually.
 

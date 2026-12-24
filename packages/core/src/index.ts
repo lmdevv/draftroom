@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import { orderLayers, type LayerOrder } from "./order.ts";
-import { documentSchema, type Sheet, type Layer, type LayerId } from "./model.ts";
+import { documentSchema, editableRoots, type Sheet, type Layer, type LayerId } from "./model.ts";
 
 export { copyLayers, indexBranches } from "./copy.ts";
 
@@ -55,14 +55,18 @@ export type DimensionPatch = Partial<
   Pick<Layer, "width" | "height" | "widthSizing" | "heightSizing">
 >;
 
+/** Target pose and optional dimension updates for each root moved by a reparent command. */
+export type ReparentPlacement = Pick<Layer, "x" | "y" | "rotation"> & DimensionPatch;
+
 export type Patch = Partial<Omit<Layer, "id" | "parent" | "kind">>;
 
 /** An insertion moves a subtree before a sibling, or to the end for a null target. */
 export type Command =
-  | ({ readonly kind: "reparent"; readonly dimensions?: DimensionPatch } & Pick<
-      Layer,
-      "id" | "parent" | "x" | "y" | "rotation"
-    >)
+  | {
+      readonly kind: "reparent";
+      readonly parent: LayerId | null;
+      readonly placements: ReadonlyMap<LayerId, ReparentPlacement>;
+    }
   | {
       readonly kind: "wrap";
       readonly frame: Layer;
@@ -207,26 +211,66 @@ export function movableLayer(
   return source;
 }
 
-function reparent(doc: Sheet, command: Extract<Command, { kind: "reparent" }>): Sheet {
-  const { id, parent, x, y, rotation } = command;
-  const layers = new Map(doc.layers.map((layer) => [layer.id, layer]));
-  const original = movableLayer(layers, id, parent);
-
-  if (original === undefined) return doc;
-  const target = parent === null ? undefined : layers.get(parent);
-  const subtree = descendants(doc, new Set([id]));
-  const inStack = target?.layout !== undefined && target.layout.direction !== "free";
-
-  const nextPins =
+function applyPlacement(
+  layer: Layer,
+  parent: LayerId | null,
+  placement: ReparentPlacement,
+  inStack: boolean,
+): Layer {
+  const pins =
     parent === null
       ? null
-      : (original.pins ?? (inStack ? ({ horizontal: "start", vertical: "start" } as const) : null));
+      : (layer.pins ?? (inStack ? ({ horizontal: "start", vertical: "start" } as const) : null));
 
-  const root = { ...original, ...command.dimensions, parent, x, y, rotation, pins: nextPins };
-  const remaining = doc.layers.filter((layer) => !subtree.has(layer.id));
-  const children = doc.layers.filter((layer) => layer.id !== id && subtree.has(layer.id));
+  let next: Layer = {
+    ...layer,
+    parent,
+    x: placement.x,
+    y: placement.y,
+    rotation: placement.rotation,
+    width: placement.width ?? layer.width,
+    height: placement.height ?? layer.height,
+    pins,
+  };
 
-  return { ...doc, layers: [...remaining, root, ...children] };
+  if (placement.widthSizing !== undefined) next = { ...next, widthSizing: placement.widthSizing };
+
+  if (placement.heightSizing !== undefined)
+    next = { ...next, heightSizing: placement.heightSizing };
+
+  return next;
+}
+
+function reparent(doc: Sheet, command: Extract<Command, { kind: "reparent" }>): Sheet {
+  const { parent, placements } = command;
+
+  if (placements.size === 0) return doc;
+
+  const ids = new Set(placements.keys());
+  const roots = editableRoots(doc.layers, ids);
+
+  // A protected, missing or overlapping selection invalidates the entire gesture.
+  if (roots.length !== ids.size || roots.every((layer) => layer.parent === parent)) return doc;
+
+  const subtree = descendants(doc, ids);
+  const target = parent === null ? undefined : editableRoots(doc.layers, new Set([parent]))[0];
+
+  if (parent !== null && (target?.kind !== "Frame" || subtree.has(parent))) return doc;
+
+  const inStack = target?.layout !== undefined && target.layout.direction !== "free";
+  const remaining: Layer[] = [];
+  const moved: Layer[] = [];
+
+  // Document order keeps each parent before its children even with a reverse selection.
+  for (const layer of doc.layers) {
+    const placement = placements.get(layer.id);
+
+    if (placement !== undefined) moved.push(applyPlacement(layer, parent, placement, inStack));
+    else if (subtree.has(layer.id)) moved.push(layer);
+    else remaining.push(layer);
+  }
+
+  return { ...doc, layers: [...remaining, ...moved] };
 }
 
 function wrap(doc: Sheet, command: Extract<Command, { kind: "wrap" }>): Sheet {

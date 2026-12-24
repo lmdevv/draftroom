@@ -312,6 +312,14 @@ I inspected the [preset panel, four artboards at 21% and the 540 × 360 Orchard 
 
 The [Greenhouse MCP test](../apps/editor/e2e/mcp.spec.ts) reproduced a collision on an inactive page. Fern had a saved width of 60 but measured 200 × 400 before rotation. At 90° its right edge was 300. The old command placed Maple at x = 100. [Shared placement](../apps/editor/src/artboard.ts) now reserves a 40 px gap and puts it at x = 340. Explicit MCP coordinates still take priority.
 
+## Dragging across artboard edges
+
+On 7bf0433 the [Harbor regression](../apps/editor/e2e/artboard-drop.spec.ts) found zero children after dropping two selected rectangles into an 18° frame. A single rectangle worked. The pointer handler skipped destination checks for multiple layers. The [document command](../packages/core/src/index.ts) now applies all placements together, keeping branches in paint order even when selected in reverse. The [core tests](../packages/core/src/editor.test.ts) cover protected and overlapping branches, cycles and file round trips.
+
+I checked the preview and the committed drop, the clipped edge beside Pier and a frame entering a stack with its inset intact. Snapping the grabbed layer shifts both rectangles together. Their centers stayed 105 px apart. Chromium rounded the vertical difference to about 0.007 px. The test checks both rendered distance and the saved offsets projected onto the frame’s axes.
+
+[Paper’s build log](https://paper.design/build-log) mentions keeping absolute placement in flex and a modifier that prevents changing parents. Draftroom uses Space during a drag. Pressing Space before a drag still pans. Compare the key, mixed selections and the crossing threshold directly in Paper.
+
 ## Next
 
-Fix dragging multiple layers into an artboard. In a production check with the Harbor fixture, a single 80 × 70 rectangle dropped into an 18° frame became a child and returned to the canvas on drag out. Two selected rectangles dropped at the same point stayed behind the frame. Check clipping, sibling order, rotated destinations, undo and title drags. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.
+Implement Alt or Option drag duplication. In Flags on 7bf0433 the original tag moved 132 px and no copy appeared. Check the modifier during a drag, independent branch IDs, repeated rotation, cancel and undo. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.

@@ -1,4 +1,5 @@
-import { LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { Effect } from "effect";
+import { activePage, readDesign, LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page, type Locator } from "@playwright/test";
 
 const harbor = {
@@ -67,9 +68,22 @@ test("two selected layers enter and leave a rotated artboard together in documen
   await expect(inside.last()).toHaveAttribute("data-id", "stamp");
   const a = await center(first);
   const b = await center(second);
-  expect(Math.hypot(a.x - drop.x, a.y - drop.y)).toBeLessThan(0.71);
-  expect(b.x - a.x).toBeCloseTo(105, 2);
-  expect(b.y - a.y).toBeCloseTo(0, 2);
+  // Each snapped axis can move by half a pixel. Chromium rounds the rendered offsets again.
+  expect(Math.hypot(a.x - drop.x, a.y - drop.y)).toBeLessThanOrEqual(Math.SQRT1_2);
+  expect(Math.hypot(b.x - a.x - stamp.x, b.y - a.y)).toBeLessThan(Math.SQRT2 / 64);
+  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+
+  if (raw === null) throw new Error("Missing Harbor file");
+  const { layers } = activePage(await Effect.runPromise(readDesign(raw)));
+  const left = layers.find((layer) => layer.id === tag.id);
+  const right = layers.find((layer) => layer.id === stamp.id);
+
+  if (!left || !right) throw new Error("Missing Harbor pair");
+  const angle = (harbor.rotation * Math.PI) / 180;
+  expect(right.x - left.x).toBeCloseTo(stamp.x * Math.cos(angle), 10);
+  expect(right.y - left.y).toBeCloseTo(-stamp.x * Math.sin(angle), 10);
+  expect(left.rotation).toBe(-harbor.rotation);
+  expect(right.rotation).toBe(left.rotation);
   await page.screenshot({ path: info.outputPath("drop-inside.png") });
   await drag(page, first, from);
   await page.mouse.up();
@@ -84,4 +98,160 @@ test("two selected layers enter and leave a rotated artboard together in documen
   await page.keyboard.press("Control+Shift+z");
   await page.reload();
   await expect(inside).toHaveCount(2);
+});
+
+test("a clipped single drop stops at the artboard edge and detaches at the pointer", async ({
+  page,
+}, info) => {
+  const target = { ...harbor, rotation: 0 };
+
+  const neighbor = {
+    ...target,
+    id: LayerId.make("pier"),
+    name: "Pier",
+    x: 610,
+    width: 130,
+    fill: "#37475d",
+  };
+
+  const { board, first } = await open(page, [tag, target, neighbor]);
+  const from = await center(first);
+  const middle = await center(board);
+  const drop = { x: middle.x + target.width / 2 - 20, y: middle.y };
+  await drag(page, first, drop);
+  await expect(board).toHaveAttribute("data-drop-target", "true");
+  await page.mouse.up();
+  await expect(board.locator('[data-id="tag"]')).toHaveCount(1);
+  expect((await center(first)).x).toBeCloseTo(drop.x, 2);
+
+  const hit = await page.evaluate(
+    ({ x, y }) =>
+      [x, x + 30].map(
+        (left) => document.elementFromPoint(left, y)?.closest<HTMLElement>("[data-id]")?.dataset.id,
+      ),
+    drop,
+  );
+
+  expect(hit).toEqual(["tag", "pier"]);
+  await page.screenshot({ path: info.outputPath("drop-clip.png") });
+  await drag(page, first, from);
+  await page.mouse.up();
+  await expect(page.locator('.camera > [data-id="tag"]')).toHaveCount(1);
+  expect((await center(first)).x).toBeCloseTo(from.x, 2);
+  expect((await center(first)).y).toBeCloseTo(from.y, 2);
+});
+
+test("canceling a group drop restores the roots and leaves the previous edit next to undo", async ({
+  page,
+}) => {
+  const { board, first, second } = await open(page);
+  await first.click();
+  await page.keyboard.press("ArrowRight");
+  const start = await center(first);
+  await second.click({ modifiers: ["Shift"] });
+  await drag(page, first, await center(board));
+  await expect(board.locator("[data-id]")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(board.locator("[data-id]")).toHaveCount(0);
+  expect(await center(first)).toEqual(start);
+  await page.keyboard.press("Control+z");
+  expect((await center(first)).x).toBeCloseTo(start.x - 1, 2);
+});
+
+test("crossing into a selected sibling's frame keeps fractional offsets and one copy of each layer", async ({
+  page,
+}) => {
+  const target = { ...harbor, x: 100, rotation: 0, width: 560 };
+  const local = { ...stamp, x: 12.375, parent: target.id };
+  const { board, first, second } = await open(page, [tag, target, local]);
+  await first.click();
+  await second.click({ modifiers: ["Shift"] });
+  const dx = (await center(second)).x - (await center(first)).x;
+  await drag(page, first, await center(board));
+  await page.mouse.up();
+  await expect(board.locator("[data-id]")).toHaveCount(2);
+  await expect(first).toHaveCount(1);
+  await expect(second).toHaveCount(1);
+  expect((await center(second)).x - (await center(first)).x).toBeCloseTo(dx, 2);
+  await page.keyboard.press("Control+z");
+  await expect(board.locator("[data-id]")).toHaveCount(1);
+  await expect(page.locator('.camera > [data-id="tag"]')).toHaveCount(1);
+});
+
+test("holding Space during a drag keeps the parent and releasing restores the drop at rest", async ({
+  page,
+}, info) => {
+  const { board, first } = await open(page, [{ ...harbor, rotation: 0 }, tag]);
+  const target = await center(board);
+  await drag(page, first, target);
+  await expect(board.locator("[data-id]")).toHaveCount(1);
+  await page.keyboard.down("Space");
+  await expect(board.locator("[data-id]")).toHaveCount(0);
+  await expect(board).not.toHaveAttribute("data-drop-target", "true");
+  expect(await center(first)).toEqual(target);
+  await page.screenshot({ path: info.outputPath("drop-space.png") });
+  await page.keyboard.up("Space");
+  await expect(board.locator("[data-id]")).toHaveCount(1);
+  await page.keyboard.down("Space");
+  await page.mouse.move(target.x + 10, target.y + 10);
+  await page.mouse.up();
+  await page.keyboard.up("Space");
+  await expect(page.locator('.camera > [data-id="tag"]')).toHaveCount(1);
+  expect(await center(first)).toEqual({ x: target.x + 10, y: target.y + 10 });
+  await page.keyboard.press("Control+z");
+  await drag(page, first, target);
+  await page.mouse.up();
+  await expect(board.locator("[data-id]")).toHaveCount(1);
+});
+
+test("dropping a frame and shape into a stack keeps the subtree intact and existing flow still", async ({
+  page,
+}, info) => {
+  const stack = {
+    ...harbor,
+    rotation: 0,
+    layout: { direction: "row", gap: 10, padding: 20, align: "start", justify: "start" } as const,
+  };
+
+  const tile = {
+    ...tag,
+    id: LayerId.make("flow"),
+    name: "Flow",
+    parent: harbor.id,
+    fill: "#254065",
+  };
+
+  const branch = { ...stamp, kind: "Frame" as const };
+
+  const inset = {
+    ...tag,
+    id: LayerId.make("inset"),
+    parent: branch.id,
+    x: 10,
+    y: 10,
+    width: 20,
+    height: 20,
+    name: "Inset",
+    fill: "#fff6de",
+  };
+
+  const { board, first, second } = await open(page, [stack, tile, tag, branch, inset]);
+  const flow = page.locator('[data-id="flow"]');
+  const initial = await center(flow);
+  await first.click();
+  await second.click({ modifiers: ["Shift"] });
+  const drop = await center(board);
+  await drag(page, second, drop);
+  await page.mouse.up();
+  await expect(board.locator('[data-id="stamp"] [data-id="inset"]')).toHaveCount(1);
+  await expect(first).toHaveCSS("position", "absolute");
+  await expect(second).toHaveCSS("position", "absolute");
+  expect(await center(flow)).toEqual(initial);
+  expect(await center(second)).toEqual(drop);
+  expect((await center(first)).x).toBeCloseTo(drop.x - 105, 2);
+  await page.screenshot({ path: info.outputPath("drop-stack.png") });
+  await page.keyboard.press("Control+z");
+  await expect(board.locator("[data-id]")).toHaveCount(1);
+  await expect(second.locator('[data-id="inset"]')).toHaveCount(1);
 });

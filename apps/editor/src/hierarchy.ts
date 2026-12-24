@@ -7,6 +7,7 @@ import {
   type Box,
   type Command,
   type Patch,
+  type ReparentPlacement,
 } from "@draftroom/core";
 import { fixedDimensions, freezeFill } from "./sizing.ts";
 import { ancestry, axis, contentOffset, insideParent, type Scene } from "./geometry.ts";
@@ -41,24 +42,41 @@ export function relativePose(
   return { x: local.x - item.width / 2, y: local.y - item.height / 2, rotation };
 }
 
-/** Locked, hidden and cyclic destinations cannot accept moves. */
+type Drop = {
+  readonly moving: Iterable<LayerId>;
+  readonly snap: (position: Point) => Point;
+};
+
+/** The grabbed layer determines when a drag crosses a parent boundary and how the set snaps. */
 export function relocate(
   scene: Scene,
   id: LayerId,
   parent: LayerId | null,
   delta: Point,
+  drop?: Drop,
 ): Extract<Command, { kind: "reparent" }> | null {
-  const item = movableLayer(scene.byId, id, parent);
+  const grabbed = movableLayer(scene.byId, id, parent);
 
-  if (item === undefined) return null;
+  if (grabbed === undefined) return null;
 
-  return {
-    kind: "reparent",
-    id,
-    parent,
-    dimensions: freezeFill(item),
-    ...relativePose(scene, item, parent, delta),
-  };
+  const anchor = relativePose(scene, grabbed, parent, delta);
+  const snapped = drop?.snap(anchor) ?? anchor;
+  const dx = snapped.x - anchor.x;
+  const dy = snapped.y - anchor.y;
+  const placements = new Map<LayerId, ReparentPlacement>();
+  placements.set(id, { ...freezeFill(grabbed), ...anchor, x: snapped.x, y: snapped.y });
+
+  for (const other of drop?.moving ?? []) {
+    if (other === id) continue;
+    const item = scene.byId.get(other);
+
+    if (item === undefined) return null;
+    const pose = relativePose(scene, item, parent, delta);
+    const placed = { x: pose.x + dx, y: pose.y + dy, rotation: pose.rotation };
+    placements.set(other, item.parent === parent ? placed : { ...freezeFill(item), ...placed });
+  }
+
+  return { kind: "reparent", parent, placements };
 }
 
 /** Axis-aligned envelope of rotated rectangles in the same coordinate system. */

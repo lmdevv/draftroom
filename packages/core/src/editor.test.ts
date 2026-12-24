@@ -4,11 +4,14 @@ import {
   apply,
   commit,
   LayerId,
+  movableLayer,
   readSheet,
   newLayer,
   toWorld,
   writeSheet,
   zoomAt,
+  type Layer,
+  type ReparentPlacement,
   type Typography,
   type Sheet,
 } from "./index.ts";
@@ -173,14 +176,12 @@ it.effect("moves a subtree without cycles or orphaning descendants", () =>
     };
 
     const sheet = { ...doc, layers: [frame, text, target] };
+    const placement: ReparentPlacement = { x: 7, y: 21, rotation: -30 };
 
     const move = {
       kind: "reparent",
-      id: frame.id,
       parent: target.id,
-      x: 7,
-      y: 21,
-      rotation: -30,
+      placements: new Map([[frame.id, placement]]),
     } as const;
 
     const moved = yield* commit(sheet, move);
@@ -189,13 +190,168 @@ it.effect("moves a subtree without cycles or orphaning descendants", () =>
       [target.id, frame.id, text.id],
     );
     assert.deepEqual(moved.layers[1]?.pins, { horizontal: "start", vertical: "start" });
-    assert.deepEqual(apply(moved, { ...move, id: target.id, parent: frame.id }), moved);
-    assert.deepEqual(apply(moved, { ...move, parent: text.id }), moved);
-    assert.deepEqual(apply(moved, { ...move, parent: frame.id }), moved);
+    assert.strictEqual(
+      apply(moved, {
+        kind: "reparent",
+        parent: frame.id,
+        placements: new Map([[target.id, placement]]),
+      }),
+      moved,
+    );
+    assert.strictEqual(apply(moved, { ...move, parent: text.id }), moved);
+    assert.strictEqual(apply(moved, { ...move, parent: frame.id }), moved);
     const lifted = yield* commit(moved, { ...move, parent: null });
     assert.isNull(lifted.layers[1]?.parent);
     assert.isNull(lifted.layers[1].pins);
     assert.deepEqual(yield* readSheet(yield* writeSheet(lifted)), lifted);
+  }),
+);
+
+it.effect("reparents whole branches in paint order, including protected descendants", () =>
+  Effect.gen(function* () {
+    const target = { ...frame, id: LayerId.make("harbor") };
+    const child = { ...text, locked: true };
+    const resident = { ...text, id: LayerId.make("resident"), parent: target.id };
+    const stamp = { ...frame, id: LayerId.make("stamp") };
+    const sheet = { ...doc, layers: [frame, child, stamp, target, resident] };
+    const fixed = { mode: "fixed", min: 20, max: 140 } as const;
+    const pose = { x: 15, y: 88, rotation: -18 };
+    const placed = { ...pose, width: 96, height: 84, widthSizing: fixed, heightSizing: fixed };
+
+    const command = {
+      kind: "reparent",
+      parent: target.id,
+      placements: new Map<LayerId, ReparentPlacement>([
+        [stamp.id, { ...pose, x: 120 }],
+        [frame.id, placed],
+      ]),
+    } as const;
+
+    const moved = yield* commit(sheet, command);
+
+    assert.deepEqual(moved.layers, [
+      target,
+      resident,
+      { ...frame, ...placed, parent: target.id, pins: null },
+      child,
+      { ...stamp, ...pose, x: 120, parent: target.id, pins: null },
+    ]);
+    assert.strictEqual(apply(sheet, command).layers[3], child);
+    assert.deepEqual(yield* readSheet(yield* writeSheet(moved)), moved);
+  }),
+);
+
+function reparentCommand(parent: LayerId, ...sources: LayerId[]) {
+  return {
+    kind: "reparent",
+    parent,
+    placements: new Map(sources.map((id) => [id, { x: 1, y: 2, rotation: 3 }])),
+  } as const;
+}
+
+it.effect("rejects an invalid source or destination without moving the rest", () =>
+  Effect.gen(function* () {
+    const nested = { ...frame, id: LayerId.make("nested"), parent: frame.id };
+    const leaf = { ...text, parent: nested.id };
+    const locked = { ...frame, id: LayerId.make("locked"), locked: true };
+    const hidden = { ...frame, id: LayerId.make("hidden"), hidden: true };
+    const inLocked = { ...nested, id: LayerId.make("in-locked"), parent: locked.id };
+    const inHidden = { ...nested, id: LayerId.make("in-hidden"), parent: hidden.id };
+    const target = { ...frame, id: LayerId.make("target") };
+    const sibling = { ...frame, id: LayerId.make("sibling") };
+    const layers = [frame, nested, leaf, locked, inLocked, hidden, inHidden, sibling, target];
+    const sheet = { ...doc, layers };
+    const missing = LayerId.make("missing");
+
+    const protectedIds = [missing, locked.id, hidden.id, inLocked.id, inHidden.id];
+
+    const rejected = [
+      reparentCommand(target.id),
+      reparentCommand(leaf.id, sibling.id),
+      reparentCommand(target.id, frame.id, nested.id),
+      reparentCommand(target.id, frame.id, leaf.id),
+      reparentCommand(frame.id, sibling.id, frame.id),
+      reparentCommand(nested.id, sibling.id, frame.id),
+      ...protectedIds.map((id) => reparentCommand(target.id, sibling.id, id)),
+      ...protectedIds.map((id) => reparentCommand(id, sibling.id)),
+    ];
+
+    for (const command of rejected) {
+      assert.strictEqual(apply(sheet, command), sheet);
+      assert.strictEqual(yield* commit(sheet, command), sheet);
+    }
+
+    const byId = new Map(layers.map((layer) => [layer.id, layer]));
+    assert.strictEqual(movableLayer(byId, sibling.id, target.id), sibling);
+    assert.isUndefined(movableLayer(byId, sibling.id, null));
+    assert.isUndefined(movableLayer(byId, frame.id, nested.id));
+
+    for (const id of protectedIds) {
+      assert.isUndefined(movableLayer(byId, id, target.id));
+      assert.isUndefined(movableLayer(byId, sibling.id, id));
+    }
+  }),
+);
+
+it.effect("mixed drops preserve pins, pin new stack children and clear pins on lift", () =>
+  Effect.gen(function* () {
+    const stack = {
+      ...frame,
+      layout: { direction: "row", padding: 8, gap: 8, align: "start", justify: "start" } as const,
+    };
+
+    const pinned = { ...text, pins: { horizontal: "end", vertical: "center" } as const };
+    const incoming = { ...frame, id: LayerId.make("incoming") };
+    const other = { ...frame, id: LayerId.make("other") };
+    const sheet = { ...doc, layers: [stack, pinned, incoming, other] };
+
+    const placements = new Map([
+      [incoming.id, { x: 50, y: 10, rotation: 0 }],
+      [pinned.id, { x: 10, y: 10, rotation: 0 }],
+    ]);
+
+    const move = { kind: "reparent", parent: stack.id, placements } as const;
+    const moved = yield* commit(sheet, move);
+    assert.strictEqual(apply(moved, move), moved);
+    assert.deepEqual(
+      moved.layers.map((layer) => layer.id),
+      [stack.id, other.id, pinned.id, incoming.id],
+    );
+    assert.deepEqual(moved.layers[2]?.pins, pinned.pins);
+    assert.deepEqual(moved.layers[3]?.pins, { horizontal: "start", vertical: "start" });
+    const lifted = yield* commit(moved, { ...move, parent: null });
+    assert.isNull(lifted.layers[2]?.pins);
+    assert.isNull(lifted.layers[3]?.pins);
+    assert.deepEqual(yield* readSheet(yield* writeSheet(lifted)), lifted);
+  }),
+);
+
+it.effect("a placement only supplies geometry, even when given a whole layer", () =>
+  Effect.gen(function* () {
+    const source = { ...frame, id: LayerId.make("source") };
+    const sheet = { ...doc, layers: [source, frame] };
+    const placement: Layer = { ...text, locked: true, fill: "#112233", rotation: 25 };
+
+    const move = {
+      kind: "reparent",
+      parent: frame.id,
+      placements: new Map([[source.id, placement]]),
+    } as const;
+
+    const result = yield* commit(sheet, move);
+    const { x, y, width, height, rotation } = placement;
+    assert.deepEqual(result.layers[1], {
+      ...source,
+      parent: frame.id,
+      pins: null,
+      x,
+      y,
+      width,
+      height,
+      rotation,
+    });
+    const invalid = { ...move, placements: new Map([[source.id, { ...placement, width: -5 }]]) };
+    assert.isTrue(yield* Effect.isFailure(commit(sheet, invalid)));
   }),
 );
 

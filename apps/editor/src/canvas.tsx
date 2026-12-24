@@ -64,12 +64,20 @@ type Gesture =
       click: LayerId | undefined;
     }
   | ({ scene: Scene; pixels: ReturnType<typeof pixelSnapping> } & (
-      | { kind: "reorder"; start: Point; id: LayerId; parent: LayerId; direction: "row" | "column" }
+      | {
+          kind: "reorder";
+          start: Point;
+          id: LayerId;
+          moving: ReadonlyMap<LayerId, Layer>;
+          parent: LayerId;
+          direction: "row" | "column";
+        }
       | { kind: "draw"; start: Point; draft: Layer; zoom: number }
       | {
           kind: "move" | "title";
           start: Point;
-          layers: readonly Layer[];
+          id: LayerId;
+          moving: ReadonlyMap<LayerId, Layer>;
           anchor: Point;
           parent: LayerId | null;
         }
@@ -210,7 +218,7 @@ function movement(
     if (delta.x === 0 && delta.y === 0) return null;
 
     // A shared displacement preserves the offsets within a multi-selection.
-    for (const item of gesture.layers) {
+    for (const item of gesture.moving.values()) {
       const { x, y } =
         item.parent === parent
           ? { x: item.x + delta.x, y: item.y + delta.y }
@@ -223,13 +231,18 @@ function movement(
   return edits.size === 0 ? null : { kind: "change", edits };
 }
 
-function location(e: PointerEvent<HTMLDivElement>) {
+type DragPointer = Pick<
+  PointerEvent<HTMLDivElement>,
+  "currentTarget" | "clientX" | "clientY" | "shiftKey"
+>;
+
+function location(e: DragPointer) {
   const rect = e.currentTarget.getBoundingClientRect();
 
   return { x: e.clientX - rect.left, y: e.clientY - rect.top };
 }
 
-function destination(e: PointerEvent<HTMLDivElement>, moving: LayerId) {
+function destination(e: DragPointer, moving: ReadonlyMap<LayerId, Layer>) {
   for (const element of document.elementsFromPoint(e.clientX, e.clientY)) {
     if (element === e.currentTarget) return null;
 
@@ -240,7 +253,7 @@ function destination(e: PointerEvent<HTMLDivElement>, moving: LayerId) {
     let ancestor = element.closest<HTMLElement>("[data-id]");
 
     while (ancestor !== null) {
-      if (ancestor.dataset.id === moving) {
+      if (ancestor.dataset.id !== undefined && moving.has(LayerId.make(ancestor.dataset.id))) {
         frame = null;
         break;
       }
@@ -388,12 +401,37 @@ export function Canvas({
     if (edit()) event.preventDefault();
   });
 
+  const lastDrag = useRef<DragPointer | null>(null);
+  const keepParent = useRef(false);
+
   function cancel() {
+    lastDrag.current = null;
+    keepParent.current = false;
     start(null);
     preview(null);
   }
 
-  const escape = useEffectEvent((e: KeyboardEvent) => {
+  const gestureKey = useEffectEvent((e: KeyboardEvent) => {
+    const pressed = e.type === "keydown";
+
+    if (
+      (e.key === " " || e.code === "Space") &&
+      (gesture?.kind === "move" || gesture?.kind === "reorder")
+    ) {
+      e.preventDefault();
+
+      if (keepParent.current === pressed) return;
+      keepParent.current = pressed;
+
+      // Recompute the preview even when the pointer stays still over the destination.
+      if (lastDrag.current !== null)
+        preview(drag(gesture, { ...lastDrag.current, shiftKey: e.shiftKey }));
+
+      return;
+    }
+
+    if (!pressed) return;
+
     if (e.key === "Escape" && gesture !== null) {
       e.preventDefault();
       cancel();
@@ -401,15 +439,17 @@ export function Canvas({
   });
 
   useEffect(() => {
-    function keydown(e: KeyboardEvent) {
-      escape(e);
+    function handleKey(e: KeyboardEvent) {
+      gestureKey(e);
     }
 
-    window.addEventListener("keydown", keydown, true);
+    window.addEventListener("keydown", handleKey, true);
+    window.addEventListener("keyup", handleKey, true);
     window.addEventListener("blur", cancel);
 
     return () => {
-      window.removeEventListener("keydown", keydown, true);
+      window.removeEventListener("keydown", handleKey, true);
+      window.removeEventListener("keyup", handleKey, true);
       window.removeEventListener("blur", cancel);
     };
   }, []);
@@ -559,6 +599,7 @@ export function Canvas({
           scene,
           pixels,
           id: hit.id,
+          moving: new Map([[hit.id, hit]]),
           parent: hit.parent,
           direction,
         });
@@ -583,40 +624,41 @@ export function Canvas({
         ? { x: grabbed.x, y: grabbed.y }
         : relativePose(scene, grabbed, null, { x: 0, y: 0 });
 
-    start({ kind: title ? "title" : "move", layers, start: at, scene, pixels, parent, anchor });
+    start({
+      kind: title ? "title" : "move",
+      id: grabbed.id,
+      moving: new Map(layers.map((item) => [item.id, item])),
+      start: at,
+      scene,
+      pixels,
+      parent,
+      anchor,
+    });
   }
 
-  function drag(
-    current: Exclude<Gesture, { kind: "pan" | "marquee" }>,
-    e: PointerEvent<HTMLDivElement>,
-  ) {
+  function drag(current: Exclude<Gesture, { kind: "pan" | "marquee" }>, e: DragPointer) {
     const end = toWorld(camera, location(e));
 
-    if ((current.kind === "move" || current.kind === "reorder") && !e.shiftKey) {
-      const id =
-        current.kind === "reorder"
-          ? current.id
-          : current.layers.length === 1
-            ? current.layers[0]?.id
-            : undefined;
+    if (
+      (current.kind === "move" || current.kind === "reorder") &&
+      !e.shiftKey &&
+      !keepParent.current
+    ) {
+      const parent = destination(e, current.moving);
 
-      if (id !== undefined) {
-        const parent = destination(e, id);
+      if (
+        parent !== undefined &&
+        (current.kind !== "reorder" ||
+          !ancestry(current.scene, parent).some((frame) => frame.id === current.parent))
+      ) {
+        const delta = { x: end.x - current.start.x, y: end.y - current.start.y };
 
-        if (
-          parent !== undefined &&
-          (current.kind !== "reorder" ||
-            !ancestry(current.scene, parent).some((frame) => frame.id === current.parent))
-        ) {
-          const delta = { x: end.x - current.start.x, y: end.y - current.start.y };
-          const command = relocate(current.scene, id, parent, delta);
+        const command = relocate(current.scene, current.id, parent, delta, {
+          moving: current.moving.keys(),
+          snap: current.pixels.point,
+        });
 
-          if (command !== null) {
-            const position = current.pixels.point({ x: command.x, y: command.y });
-
-            return { ...command, ...position };
-          }
-        }
+        if (command !== null) return command;
       }
     }
 
@@ -634,7 +676,14 @@ export function Canvas({
         y: gesture.camera.y + point.y - gesture.start.y,
       });
     } else if (gesture.kind === "marquee") start({ ...gesture, end: point });
-    else preview(drag(gesture, e));
+    else {
+      if (gesture.kind === "move" || gesture.kind === "reorder") {
+        const { currentTarget, clientX, clientY, shiftKey } = e;
+        lastDrag.current = { currentTarget, clientX, clientY, shiftKey };
+      }
+
+      preview(drag(gesture, e));
+    }
   }
 
   function finish(e: PointerEvent<HTMLDivElement>) {
