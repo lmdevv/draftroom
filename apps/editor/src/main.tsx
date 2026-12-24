@@ -38,6 +38,7 @@ import { axis, copies, fit, indexScene } from "./geometry.ts";
 import { arrowEdits, editable, navigate, protectionEdits } from "./selection.ts";
 import { Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
 import { textShortcuts } from "./typography.ts";
+import { McpConnection } from "./mcp-connection.tsx";
 import { session } from "./session.ts";
 
 const offsets = new Map([
@@ -385,6 +386,11 @@ function Editor() {
           }}
         />
         <output className="status">{message}</output>
+        {import.meta.env.DEV &&
+        location.protocol === "http:" &&
+        ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) ? (
+          <McpConnection sheet={sheet} selection={selection} camera={camera} stage={main} />
+        ) : null}
         <div className="group">
           <button
             title="Undo"

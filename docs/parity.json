@@ -1090,7 +1090,7 @@
       "id": "mcp.read-document-tree",
       "area": "mcp",
       "title": "MCP read access to pages, artboards, and layers",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An MCP client connects to Draftroom's MCP server to list pages/artboards and read structured layer trees, geometry, styles, and tokens.",
       "acceptanceCriteria": [
         "MCP tools return valid structured JSON describing the active document's pages, artboards, and nested layer properties.",
@@ -1098,10 +1098,26 @@
         "Read responses stay synchronized with live edits made in the editor."
       ],
       "evidence": {
+        "productTest": "apps/editor/e2e/mcp.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "The local development server reads one Canvas page per document. Saved properties and rendered geometry are separate. Multi-page documents and design token bindings remain open."
+    },
+    {
+      "id": "mcp.read-token-bindings",
+      "area": "mcp",
+      "title": "Read design token bindings through MCP",
+      "status": "open",
+      "scenario": "An agent distinguishes token references from literal style values and reads the active theme.",
+      "acceptanceCriteria": [
+        "Layer inspection returns a stable reference for each bound property and the current resolved value.",
+        "A change of theme updates the resolved values without losing token references."
+      ],
+      "evidence": {
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Candidate dependent on token support. Confirm the reference tool shape."
     },
     {
       "id": "mcp.mutate-canvas-layers",

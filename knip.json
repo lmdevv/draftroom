@@ -3,7 +3,7 @@
   "ignore": ["tools/oxlint/**"],
   "workspaces": {
     ".": {},
-    "apps/editor": { "project": ["src/**/*.{ts,tsx}", "e2e/**/*.ts"] },
+    "apps/editor": { "project": ["src/**/*.{ts,tsx}", "server/**/*.ts", "e2e/**/*.ts"] },
     "packages/core": { "project": ["src/**/*.ts"] }
   }
 }

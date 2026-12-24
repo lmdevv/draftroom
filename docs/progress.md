@@ -66,6 +66,12 @@ Paste HTML on the canvas or choose an HTML file in Open. Draftroom reads an iner
 
 The [import tests](../apps/editor/e2e/paste.spec.ts) exercise the original Field pass design, including nested flex, text editing, rounded corners, border changes, undo and reload. They also check rejected trees and omitted external content. The [ticket round trip](../apps/editor/e2e/html.spec.ts) imports a standalone download and edits the resulting stack. [Paper’s paste guide](https://paper.design/docs/paste/html) describes its handling of inline styles and text. Direct comparison is pending. Draftroom does not fetch external images, apply selector rules or preserve mixed inline styles. Complex transforms, unequal padding and gradients still need work.
 
+## Local MCP inspection
+
+The development server lets a local MCP client inspect one enabled browser tab. The [client tests](../apps/editor/e2e/mcp.spec.ts) read the original Agenda stack before and after a text edit and undo. They check the measured Fill width and offset, hidden layers, depth limits, missing IDs, camera zoom and selection. Two simultaneous clients see their own tabs. The tests also check origin rejection and token revocation after disconnect or reload.
+
+The [Paper MCP guide](https://paper.design/docs/mcp) and published tool descriptions informed the tool names. The local implementation serves one Canvas page and follows file changes within the tab. Token bindings, multiple pages, browser-native WebMCP and desktop integration still need work. Direct comparison is pending.
+
 ## Next
 
-Connect an MCP client to an explicitly enabled local editor session and inspect the active document, selected nodes and measured layer tree. Test changes after canvas edits and invalid IDs. Follow with validated mutations and screenshot inspection. Keep direct Paper comparisons and the independent gap review open.
+Add screenshot and code inspection to the local connection. Compare an original nested design with the resulting image and exported markup. Follow with validated, undoable mutations behind separate write permission. Keep direct Paper comparisons and the independent gap review open.

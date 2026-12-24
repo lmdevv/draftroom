@@ -41,6 +41,12 @@ To export a web page, select one editable layer and choose Export HTML in the in
 
 **Storage**. The editor keeps one current document in this browser's local storage. New and opening a Draftroom JSON file replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If local storage is unreadable, download a copy before leaving.
 
+## Inspect a local tab with MCP
+
+Run `pnpm dev` on localhost. Click **MCP** in the top bar, then **Enable MCP** and **Copy token**. Configure your local MCP client for Streamable HTTP at the URL shown in the panel. Send `Authorization: Bearer <token>` with each request. Keep the token private. Anyone with it on this machine can read every layer in files you open in that tab, including hidden layers. **Disconnect MCP**, reloading or closing the tab revokes access.
+
+Start with `get_basic_info` or `get_selection`. Pass a nonempty `nodeIds` array to `get_node_info`, `get_children`, `get_tree_summary` or `get_computed_styles`. The tree summary accepts an optional `depth`. Zero returns only the requested layers. The local connection is read-only and available only on the development server.
+
 ## Verify a change
 
 ```sh
@@ -50,7 +56,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build and browser tests. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, JSX export, collaboration, MCP and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, JSX export, collaboration, MCP editing and the desktop app.
 
 ## Project structure
 
