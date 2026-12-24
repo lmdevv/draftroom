@@ -1,6 +1,7 @@
 import type { CSSProperties } from "react";
 import { Predicate } from "effect";
 import { visibleStroke, type Layer } from "@draftroom/core";
+import { shadowCss } from "./paint-css.ts";
 import { gradientCss } from "./gradients.ts";
 import { radiusStyle } from "./corners.ts";
 import { axis, flowAxis } from "./geometry.ts";
@@ -23,6 +24,7 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
     top: free ? node.y : undefined,
     transform: "rotate(" + String(node.rotation) + "deg)",
     opacity: node.opacity,
+    boxShadow: shadowCss(node.shadows),
     border: border === undefined ? undefined : String(border.width) + "px solid " + border.color,
     color: text ? (Predicate.isString(fill) ? fill : "transparent") : undefined,
     backgroundImage: gradient,

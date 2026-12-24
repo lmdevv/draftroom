@@ -94,7 +94,7 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
     expect(missing.structuredContent).toMatchObject({ code: "NodeNotFound", nodeId: "poster" });
 
     const markup =
-      '<article layer-name="Agenda" style="display:flex;width:348px;height:100px;padding:20px;flex-wrap:wrap;align-content:start;gap:16px 8px"><div layer-name="Badge" style="background:#128866;width:100px;height:40px"></div><p layer-name="Talk" style="flex:1;font-size:20px;color:#223344">New tools</p></article>';
+      '<article layer-name="Agenda" style="display:flex;width:348px;height:100px;padding:20px;flex-wrap:wrap;align-content:start;gap:16px 8px"><div layer-name="Badge" style="background:#128866;width:100px;height:40px"></div><p layer-name="Talk" style="flex:1;font-size:20px;color:#223344;box-shadow:inset 1px 2px 3px rgba(10,20,30,.5)">New tools</p></article>';
 
     await page
       .getByLabel("Open file")
@@ -110,7 +110,13 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
       nodes: [
         {
           id: root,
-          styles: { flexWrap: "wrap", alignContent: "start", rowGap: "16px", columnGap: "8px" },
+          styles: {
+            boxShadow: "none",
+            flexWrap: "wrap",
+            alignContent: "start",
+            rowGap: "16px",
+            columnGap: "8px",
+          },
         },
       ],
     });
@@ -140,7 +146,15 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
     const args = { nodeIds: [talkId] };
     expect(await get("get_computed_styles", args)).toMatchObject({
       nodes: [
-        { id: talkId, styles: { fontSize: "20px", width: "200px", color: "rgb(34, 51, 68)" } },
+        {
+          id: talkId,
+          styles: {
+            boxShadow: "rgba(10, 20, 30, 0.5) 1px 2px 3px 0px inset",
+            fontSize: "20px",
+            width: "200px",
+            color: "rgb(34, 51, 68)",
+          },
+        },
       ],
     });
     const shallow = await get("get_tree_summary", { ...infoArgs, depth: 0 });

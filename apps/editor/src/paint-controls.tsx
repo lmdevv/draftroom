@@ -9,6 +9,7 @@ import {
   type Layer,
   type LayerId,
 } from "@draftroom/core";
+import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
 import { changeFill, gradientCss, type Gradient } from "./gradients.ts";
 import {
@@ -224,6 +225,7 @@ export function PaintControls({
           </div>
         </section>
       ) : null}
+      {single ? <ShadowControls layer={first} /> : null}
     </>
   );
 }

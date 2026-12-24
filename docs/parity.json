@@ -1169,13 +1169,30 @@
       "notes": "Paper describes automatic gamut detection at https://paper.design/build-log. Draftroom currently stores hex colors."
     },
     {
-      "id": "rendering.effects-and-blending",
+      "id": "rendering.box-shadows",
       "area": "rendering",
-      "title": "Shadows, blurs, opacity, and blend modes",
-      "status": "open",
-      "scenario": "Drop shadows, inner shadows, layer blur, backdrop blur, layer opacity, and CSS blend modes render accurately without clipping or stacking-context bugs.",
+      "title": "Ordered drop and inner shadows",
+      "status": "implemented",
+      "scenario": "Import, edit, hide, reorder and reuse shadows on shapes, frames and text boxes.",
       "acceptanceCriteria": [
         "Multiple stacked drop and inner shadows render with accurate x/y offset, blur, spread, and alpha color.",
+        "Hidden entries survive reload and style transfer. Removing a shadow takes one undo step.",
+        "Offline HTML keeps visible shadows. Raster output preserves highlights, falloff and clipping inside the exported frame."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/shadows.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "The Clay fixture checks downloaded pixels. Draftroom exports the selected bounds, so a root shadow outside that box is cropped. Compare output bounds, controls and defaults with a permitted reference."
+    },
+    {
+      "id": "rendering.effects-and-blending",
+      "area": "rendering",
+      "title": "Blurs, opacity and blend modes",
+      "status": "open",
+      "scenario": "Layer blur, backdrop blur, opacity and CSS blend modes compose with shadows without clipping or stacking-context bugs.",
+      "acceptanceCriteria": [
+        "Layer blur softens the complete subtree including shadows without clipping at internal layer edges.",
         "Backdrop blur filters underlying canvas layers cleanly through translucent fills.",
         "Layer opacity and blend modes compose child subtrees as a group matching CSS rendering."
       ],

@@ -161,34 +161,35 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
 .stack-controls + .arrange {
   margin-top: 6px;
 }
+.shadow-controls > .fill-head,
 .layout-guides > .fill-head {
   margin: 0;
 }
-.guide-set {
+.inspector-set {
   border: none;
   margin: 0;
   min-width: 0;
   padding: 0;
   margin-top: 14px;
 }
-.guide-set + .guide-set {
+.inspector-set + .inspector-set {
   border-top: 1px solid var(--line);
   padding-top: 14px;
 }
-.guide-set .fill-head {
+.inspector-set .fill-head {
   margin-bottom: 8px;
 }
-.guide-set .frame-select {
+.inspector-set .frame-select {
   flex: 1;
   min-width: 0;
 }
-.guide-set .field {
+.inspector-set .field {
   padding-inline: 8px;
 }
-.guide-set span {
+.inspector-set span {
   flex-shrink: 0;
 }
-.guide-set input[type="number"] {
+.inspector-set input[type="number"] {
   text-align: right;
 }
 .guide-color {
@@ -244,4 +245,16 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
   height: 10px;
   border: 1.5px solid currentColor;
   border-radius: 10px;
+}
+.shadow-controls .fill-head strong {
+  margin-right: auto;
+  font-weight: 550;
+}
+.shadow-controls .fill-head {
+  gap: 4px;
+}
+.shadow-controls .field:has(input[type="color"]) {
+  gap: 4px;
+  padding-inline: 4px;
+  font-size: 11px;
 }

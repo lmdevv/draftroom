@@ -46,6 +46,12 @@ export function renderTree(
     const selected = selection.has(node.id);
     const frame = node.kind === "Frame";
     const direction = axis(node);
+    const style = layerStyle(node, container);
+
+    const paint =
+      style.boxShadow === undefined
+        ? style
+        : { ...style, "--layer-shadow": style.boxShadow, boxShadow: undefined };
 
     return (
       <div
@@ -65,7 +71,7 @@ export function renderTree(
         data-name={node.name}
         style={{
           ...projection,
-          ...layerStyle(node, container),
+          ...paint,
           pointerEvents: node.locked ? "none" : undefined,
           fontSize: node.fontSize,
           fontWeight: node.bold ? 800 : 400,

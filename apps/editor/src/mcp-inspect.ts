@@ -45,6 +45,7 @@ function renderedStyles(element: HTMLElement | undefined) {
     width: box.width,
     height: box.height,
     opacity: box.opacity,
+    boxShadow: box.getPropertyValue("--layer-shadow").trim() || "none",
     backgroundColor: box.backgroundColor,
     backgroundImage: box.backgroundImage,
     backgroundClip: box.backgroundClip,

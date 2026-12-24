@@ -388,8 +388,16 @@ The browser tests compare PNG bytes with editing on and off, check that drag pre
 
 Radial fills use a single ray to the farthest corner for both circle and ellipse. Conic stops near the shared 0% and 100% endpoint clamp small overshoots within five percentage points. A drag uses its starting angle and current pointer position. It does not count turns. For very small rings the five-pixel tolerance can cover a large angle. Use the inspector for exact positions.
 
+## Stacked box shadows
+
+On d157cc5, importing the [Clay fixture](../apps/editor/e2e/shadows.spec.ts) produced a flat tile with a computed shadow of `none`. The tile now has a warm inner highlight and a soft brown shadow. The inspector edits each entry separately and uses the same paint order as CSS. I inspected the two-shadow stack at 1440 pixels and a three-shadow stack with one hidden entry at 900 pixels.
+
+The browser tests reopen a hidden shadow, paste styles onto text and inspect the downloaded HTML offline. They decode the PNG and sample the inset, falloff and both sides of a clipping edge. [MCP tests](../apps/editor/e2e/mcp.spec.ts) check that the computed styles include the artwork’s shadow and omit the editor’s artboard decoration. [Core tests](../packages/core/src/shadows.test.ts) cover saved files, older layers, invalid data and clipboard transfers.
+
+Shadows apply to the text box. HTML import accepts pixel lengths and sRGB paints. An unsupported entry skips the stack with a notice. Raster downloads retain the selected bounds and crop effects outside them. Compare these choices, including the default black shadow at 20% opacity, with a permitted reference.
+
 ## Next
 
-Investigate stacked drop and inset shadows. Check offsets, spread, blur, transparent colors, visibility, layer clipping, undo and output. Keep blur filters, blend modes, multiple fills, image fills and border placement open. Team workspaces and collaboration remain outside version one.
+Investigate layer and backdrop blur, blend modes and opacity on nested artwork. Test stacked shadows, translucent fills, clipping and the effect of editor overlays on sampling and export. Keep multiple fills, image fills and border placement open. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

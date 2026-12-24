@@ -1,4 +1,4 @@
-import { cssColor } from "./import-type.ts";
+import { importColor, paintList } from "./import-paint.ts";
 import type { ColorStop, Gradient } from "./gradients.ts";
 
 type Location = Pick<ColorStop, "color" | "opacity"> & { position: number | undefined };
@@ -21,13 +21,9 @@ function stop(value: string): Location | undefined {
 
   if (position !== undefined && position > 100) return undefined;
 
-  if (name === "transparent") return { color: "#000000", opacity: 0, position };
-  const rgba = /^rgba\((\d+, \d+, \d+), ([\d.]+)\)$/.exec(name);
-  const color = cssColor(rgba ? "rgb(" + rgba[1] + ")" : name, "opaque");
+  const paint = importColor(name);
 
-  if (color === undefined) return undefined;
-
-  return { color, opacity: rgba ? Number(rgba[2]) : 1, position };
+  return paint === undefined ? undefined : { ...paint, position };
 }
 
 // CSS distributes omitted stops evenly between their positioned neighbors.
@@ -73,26 +69,9 @@ export function importGradient(image: string): Gradient | undefined {
   const body = match[2];
 
   if (body === undefined || body === "") return undefined;
-  // Normalized rgb() components contain commas of their own.
-  const parts: string[] = [];
-  let depth = 0;
-  let start = 0;
+  const parts = paintList(body);
 
-  for (let i = 0; i < body.length; i++) {
-    if (body[i] === "(") depth++;
-
-    if (body[i] === ")") depth--;
-
-    if (depth < 0 || depth > 1) return undefined;
-
-    if (body[i] === "," && depth === 0) {
-      parts.push(body.slice(start, i).trim());
-      start = i + 1;
-    }
-  }
-
-  if (depth !== 0) return undefined;
-  parts.push(body.slice(start).trim());
+  if (!parts) return undefined;
   const first = parts[0];
 
   if (first === undefined) return undefined;

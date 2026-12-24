@@ -87,7 +87,7 @@ export function GuideControls({
         const name = "Layout guide " + String(index + 1);
 
         return (
-          <fieldset className="guide-set" aria-label={name} key={name}>
+          <fieldset className="inspector-set" aria-label={name} key={name}>
             <div className="fill-head">
               <SelectField
                 label="Type"

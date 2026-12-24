@@ -8,6 +8,7 @@ import {
   type LayerId,
   type Point,
 } from "@draftroom/core";
+import { importShadows } from "./import-paint.ts";
 import { importGradient } from "./import-gradient.ts";
 import { parseRadius } from "./corners.ts";
 import { cssColor, importedType, textProperties, type ImportedType } from "./import-type.ts";
@@ -283,6 +284,12 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
 
     if (style.fontStyle === "" && (tagName === "EM" || tagName === "I")) style.fontStyle = "italic";
     const type = importedType(style, inherited);
+
+    const shadows = importShadows(
+      style.boxShadow,
+      type.paint.color.kind === "transparent" ? "transparent" : type.fill,
+    );
+
     const gradient = importGradient(style.backgroundImage);
     const gradientText = gradient !== undefined && style.backgroundClip === "text";
     const solid = cssColor(style.backgroundColor);
@@ -362,11 +369,14 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
       heightSizing: sizing(style, "height", parent?.layout, intrinsic),
     };
 
+    if (shadows !== undefined && shadows.length > 0) common = { ...common, shadows };
+
     if (outline !== undefined) common = { ...common, border: outline };
 
     if (positioned) common = { ...common, pins: { horizontal: "start", vertical: "start" } };
 
     if (
+      shadows === undefined ||
       !supportedRadius ||
       (gradient === undefined && !["", "none", "initial"].includes(style.backgroundImage)) ||
       (gradient !== undefined && (solid !== undefined || gradientText !== plain)) ||

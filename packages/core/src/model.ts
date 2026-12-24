@@ -113,6 +113,17 @@ const stroke = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
 });
 
+const shadow = Schema.Struct({
+  inset: Schema.Boolean,
+  visible: Schema.Boolean,
+  x: Schema.Finite,
+  y: Schema.Finite,
+  blur: spacing,
+  spread: Schema.Finite,
+  color,
+  opacity,
+});
+
 const pin = Schema.Literals(["start", "center", "end", "stretch"]);
 
 const pins = Schema.Struct({ horizontal: pin, vertical: pin });
@@ -147,6 +158,7 @@ export const Layer = Schema.Struct({
   fillEnabled: Schema.optionalKey(Schema.Boolean),
   border: Schema.optionalKey(stroke),
   textStroke: Schema.optionalKey(stroke),
+  shadows: Schema.optionalKey(Schema.Array(shadow)),
   group: Schema.optionalKey(Schema.Literal(true)),
   pins: Schema.optionalKey(Schema.NullOr(pins)),
   layout: Schema.optionalKey(layout),
@@ -215,6 +227,9 @@ export function validTree(doc: Pick<Sheet, "layers">) {
       return false;
 
     if (layer.group === true && !Predicate.isString(layer.fill)) return false;
+
+    if (layer.group === true && layer.shadows !== undefined && layer.shadows.length > 0)
+      return false;
 
     if (
       !Predicate.isNumber(layer.radius) &&

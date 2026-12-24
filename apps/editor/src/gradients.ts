@@ -1,17 +1,10 @@
 import { Predicate } from "effect";
 import type { Layer } from "@draftroom/core";
+import { paintColor } from "./paint-css.ts";
 
 export type Gradient = Exclude<Layer["fill"], string>;
 
 export type ColorStop = Gradient["stops"][number];
-
-/** Preserve fractional opacity separately from the editable sRGB color. */
-function stopColor({ color, opacity }: ColorStop): string {
-  if (opacity === 1) return color;
-  const rgb = [1, 3, 5].map((index) => Number.parseInt(color.slice(index, index + 2), 16));
-
-  return "rgba(" + rgb.join(", ") + ", " + String(opacity) + ")";
-}
 
 function geometry(gradient: Gradient) {
   if (gradient.kind === "linear") return String(gradient.angle) + "deg";
@@ -24,7 +17,7 @@ function geometry(gradient: Gradient) {
 
 /** Use the same CSS for the stage, gradient controls and standalone output. */
 export function gradientCss(gradient: Gradient): string {
-  const stops = gradient.stops.map((stop) => stopColor(stop) + " " + String(stop.position) + "%");
+  const stops = gradient.stops.map((stop) => paintColor(stop) + " " + String(stop.position) + "%");
 
   return gradient.kind + "-gradient(" + [geometry(gradient), ...stops].join(", ") + ")";
 }

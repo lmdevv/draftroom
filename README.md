@@ -95,13 +95,15 @@ The clipboard contains Draftroom text data for the whole branch, including hidde
 
 Select one editable layer and choose **Copy styles** in the inspector or right-click menu. Select one or more targets and choose **Paste styles**. Use Command+Option+C or V on macOS and Alt+Shift+C or V on Windows and Linux. Ctrl+Alt+V still distributes vertically.
 
-Styles carry fill, opacity and stroke across layer types. A shape’s border maps to the outline of the letters on a text layer. Text layers also exchange typography and text box borders with each other. Rectangles and frames share corner radius. Pasting preserves content, geometry and layout. Groups, locked layers and hidden branches are skipped.
+Styles carry fill, opacity, shadows and stroke across layer types. A shape’s border maps to the outline of the letters on a text layer. Text layers also exchange typography and text box borders with each other. Rectangles and frames share corner radius. Pasting preserves content, geometry and layout. Groups, locked layers and hidden branches are skipped.
 
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, uniform borders and flex layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 
 Select a frame or rectangle and use **Radius** for all corners. Turn on **Independent corners** to edit them in their canvas positions. Turn it off to apply the top left value everywhere. **Pill corners** sets 9999 px and the browser limits the curves to fit the box. Undo restores the previous radii.
 
 Select a frame or shape to change its border color and width. For text, Text stroke outlines the letters and leaves any imported box border alone. A width of zero hides the stroke.
+
+Use **Shadows** to add drop or inner shadows to a shape, frame or text box. The first shadow sits on top within its type. Use the arrows to reorder shadows and the eye to hide one without losing its settings. X, Y and Spread accept negative values. Blur starts at zero. Inline HTML supports `box-shadow` with pixel lengths and sRGB colors. JSON keeps hidden entries. To include an outer shadow in a raster download, export a parent frame with room around the layer.
 
 Choose **Fill type** to switch between Solid, Linear, Radial and Conic. Set the angle or center, edit each stop’s position and opacity as percentages, or reverse the colors. The plus button splits the widest interval. Select Solid to keep the first color. Use **Show fill** to hide a gradient without losing its settings. Text uses the same controls.
 

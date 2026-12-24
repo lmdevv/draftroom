@@ -345,10 +345,11 @@ main[data-interface="hidden"] {
 .object {
   position: absolute;
   --artboard-shadow: initial;
+  --layer-shadow: initial;
+  box-shadow: var(--layer-shadow, var(--artboard-shadow, none));
 }
 .camera > .frame:not([data-transparent], [data-group]) {
   --artboard-shadow: 0 2px 6px #12112312, 0 0 0 var(--canvas-pixel) #1211230b;
-  box-shadow: var(--artboard-shadow);
 }
 .contents {
   position: absolute;
@@ -406,7 +407,7 @@ main[data-interface="hidden"] {
 .stage .object[data-hovered] {
   box-shadow:
     0 0 0 var(--canvas-pixel) #7353ff88,
-    var(--artboard-shadow, 0 0 transparent);
+    var(--layer-shadow, var(--artboard-shadow, 0 0 transparent));
 }
 .group-bounds,
 .bounds {
