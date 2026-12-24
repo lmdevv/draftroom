@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 import {
   copyLayers,
   indexBranches,
@@ -8,6 +8,7 @@ import {
   type LayerId,
   type Point,
 } from "@draftroom/core";
+import { parseRadius } from "./corners.ts";
 import { cssColor, importedType, textProperties, type ImportedType } from "./import-type.ts";
 
 class HtmlImportError extends Schema.TaggedError<
@@ -331,13 +332,27 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     const base = newLayer(fresh(), kind, { x, y, width: w, height: h }, parent?.id ?? null);
     const rotation = style.transform.match(/^rotate\((-?[\d.]+)deg\)$/)?.[1];
 
+    const radius =
+      kind === "Ellipse" && style.borderRadius === "50%"
+        ? 0
+        : parseRadius([
+            style.borderTopLeftRadius || "0",
+            style.borderTopRightRadius || "0",
+            style.borderBottomRightRadius || "0",
+            style.borderBottomLeftRadius || "0",
+          ]);
+
+    const supportedRadius =
+      radius !== undefined &&
+      (Predicate.isNumber(radius) || kind === "Frame" || kind === "Rectangle");
+
     let common: Layer = {
       ...base,
       name: labelName ?? base.name,
       hidden,
       locked,
       opacity: style.opacity === "" ? 1 : Number(style.opacity),
-      radius: pixels(style.borderRadius) ?? 0,
+      radius: supportedRadius ? radius : 0,
       rotation: rotation === undefined ? 0 : Number(rotation),
       widthSizing: sizing(style, "width", parent?.layout, intrinsic),
       heightSizing: sizing(style, "height", parent?.layout, intrinsic),
@@ -348,6 +363,7 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     if (positioned) common = { ...common, pins: { horizontal: "start", vertical: "start" } };
 
     if (
+      !supportedRadius ||
       !["", "none", "initial"].includes(style.backgroundImage) ||
       (style.borderStyle !== "" && style.borderStyle !== "none" && outline === undefined) ||
       (style.padding !== "" && pixels(style.padding) === undefined) ||

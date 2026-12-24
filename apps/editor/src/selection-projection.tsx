@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { visibleStroke, type LayerId } from "@draftroom/core";
+import { radiusStyle } from "./corners.ts";
 import { axis, type Scene } from "./geometry.ts";
 import { LayoutGuides } from "./guide-overlay.tsx";
 import { SelectionBounds } from "./render-tree.tsx";
@@ -46,7 +47,7 @@ function renderBranch(
           zIndex: node.pins != null && axis(container) !== undefined ? 1 : undefined,
           transform: "rotate(" + String(node.rotation) + "deg)",
           border: border === 0 ? undefined : String(border) + "px solid transparent",
-          borderRadius: hasProjectedDescendant ? node.radius : undefined,
+          borderRadius: hasProjectedDescendant ? radiusStyle(node.radius) : undefined,
         }}
       >
         {hasGuides ? <LayoutGuides frame={node} zoom={zoom} /> : null}

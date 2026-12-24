@@ -1,5 +1,6 @@
 import type { CSSProperties } from "react";
 import { visibleStroke, type Layer } from "@draftroom/core";
+import { radiusStyle } from "./corners.ts";
 import { axis, flowAxis } from "./geometry.ts";
 import { sizeStyle } from "./sizing.ts";
 
@@ -23,7 +24,7 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
     paintOrder: glyphs === undefined ? undefined : "stroke",
     WebkitTextStrokeWidth: glyphs === undefined ? undefined : String(glyphs.width) + "px",
     WebkitTextStrokeColor: glyphs?.color,
-    borderRadius: node.kind === "Ellipse" ? "50%" : node.radius,
+    borderRadius: node.kind === "Ellipse" ? "50%" : radiusStyle(node.radius),
     background:
       node.kind === "Text" || node.group === true || node.fillEnabled === false
         ? undefined

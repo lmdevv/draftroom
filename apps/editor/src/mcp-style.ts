@@ -1,5 +1,6 @@
 import { Effect, Predicate, Schema } from "effect";
 import { typographyOf, type Layer, type Patch } from "@draftroom/core";
+import { expandedCorners, parseRadius } from "./corners.ts";
 import { fixedDimensions } from "./sizing.ts";
 
 /** Failure returned when an MCP style payload is empty, unsupported, or violates layer constraints. */
@@ -13,7 +14,6 @@ type StyleProperty =
   | "height"
   | "left"
   | "top"
-  | "borderRadius"
   | "fontSize"
   | "opacity"
   | "backgroundColor"
@@ -27,8 +27,6 @@ const styleProperties: ReadonlyMap<string, StyleProperty> = new Map([
   ["height", "height"],
   ["left", "left"],
   ["top", "top"],
-  ["borderRadius", "borderRadius"],
-  ["border-radius", "borderRadius"],
   ["fontSize", "fontSize"],
   ["font-size", "fontSize"],
   ["opacity", "opacity"],
@@ -37,6 +35,21 @@ const styleProperties: ReadonlyMap<string, StyleProperty> = new Map([
   ["color", "color"],
   ["fontWeight", "fontWeight"],
   ["font-weight", "fontWeight"],
+]);
+
+type Corner = keyof Exclude<Layer["radius"], number>;
+
+const radiusProperties: ReadonlyMap<string, Corner | "all"> = new Map([
+  ["borderRadius", "all"],
+  ["border-radius", "all"],
+  ["borderTopLeftRadius", "topLeft"],
+  ["border-top-left-radius", "topLeft"],
+  ["borderTopRightRadius", "topRight"],
+  ["border-top-right-radius", "topRight"],
+  ["borderBottomRightRadius", "bottomRight"],
+  ["border-bottom-right-radius", "bottomRight"],
+  ["borderBottomLeftRadius", "bottomLeft"],
+  ["border-bottom-left-radius", "bottomLeft"],
 ]);
 
 const pixelPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i;
@@ -141,11 +154,6 @@ function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Pat
       return { y: px };
     case "fontSize":
       return layer.kind === "Text" && px > 0 ? { fontSize: px } : undefined;
-    case "borderRadius":
-      if (layer.kind === "Ellipse" || layer.kind === "Text" || layer.group === true || px < 0)
-        return undefined;
-
-      return { radius: px };
   }
 
   return key satisfies never;
@@ -157,9 +165,41 @@ export function stylePatch(
   styles: Readonly<Record<string, StyleValue>>,
 ): Effect.Effect<Patch, InvalidStyle> {
   const seen = new Set<StyleProperty>();
+  const corners = new Set<Corner | "all">();
   const patch: Patch = {};
 
   for (const [property, raw] of Object.entries(styles)) {
+    const corner = radiusProperties.get(property);
+
+    if (corner !== undefined) {
+      const parts = Predicate.isNumber(raw) ? [raw] : raw.trim().split(/\s+/);
+      const radius = parseRadius(parts);
+
+      if (
+        layer.kind === "Ellipse" ||
+        layer.kind === "Text" ||
+        layer.group === true ||
+        corners.has("all") ||
+        corners.has(corner) ||
+        radius === undefined
+      )
+        return Effect.fail(new InvalidStyle({ property }));
+
+      if (corner === "all") {
+        if (corners.size > 0) return Effect.fail(new InvalidStyle({ property }));
+        Object.assign(patch, { radius });
+      } else {
+        if (parts.length !== 1 || !Predicate.isNumber(radius))
+          return Effect.fail(new InvalidStyle({ property }));
+        Object.assign(patch, {
+          radius: { ...expandedCorners(patch.radius ?? layer.radius), [corner]: radius },
+        });
+      }
+
+      corners.add(corner);
+      continue;
+    }
+
     const key = styleProperties.get(property);
 
     if (key === undefined || seen.has(key)) return Effect.fail(new InvalidStyle({ property }));
@@ -170,7 +210,8 @@ export function stylePatch(
     seen.add(key);
   }
 
-  if (seen.size === 0) return Effect.fail(new InvalidStyle({ property: "styles" }));
+  if (seen.size === 0 && corners.size === 0)
+    return Effect.fail(new InvalidStyle({ property: "styles" }));
 
   return Effect.succeed(patch);
 }

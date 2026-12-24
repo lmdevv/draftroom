@@ -1023,19 +1023,35 @@
     {
       "id": "rendering.fills-strokes-corners",
       "area": "rendering",
-      "title": "Fills, gradients, strokes, and per-corner radii",
+      "title": "Fills, gradients and strokes",
       "status": "open",
-      "scenario": "Layers render solid fills, linear/radial/conic gradients, image fills, stacked multi-fills, configurable borders, and independent per-corner radii accurately across zoom levels.",
+      "scenario": "Layers render solid fills, linear/radial/conic gradients, image fills, stacked multi-fills and configurable borders accurately across zoom levels.",
       "acceptanceCriteria": [
         "Multi-layer fills composite in declared stack order with per-fill opacity and visibility toggles.",
-        "Borders support independent side widths, styles, colors, and inside/center/outside alignment.",
-        "Independent top-left, top-right, bottom-right, and bottom-left radii (including pill radii) render and clip cleanly."
+        "Borders support independent side widths, styles, colors, and inside/center/outside alignment."
       ],
       "evidence": {
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Uniform solid border width and color are editable. apps/editor/e2e/editor.spec.ts checks that a three-digit radius fits compact inspectors and remains keyboard editable. The paste browser tests cover border geometry and round trips. Independent sides, gradients, multiple fills and per-corner controls remain open."
+      "notes": "Uniform solid border width and color are editable. The paste browser tests cover border geometry and round trips. Independent sides, border placement, gradients, images and multiple fills remain open. See rendering.independent-corners for the corner controls."
+    },
+    {
+      "id": "rendering.independent-corners",
+      "area": "rendering",
+      "title": "Independent corner radii",
+      "status": "implemented",
+      "scenario": "Frames and rectangles keep four circular radii when edited, clipped, resized, copied and exported at different zoom levels.",
+      "acceptanceCriteria": [
+        "Independent top-left, top-right, bottom-right, and bottom-left radii (including pill radii) render and clip cleanly.",
+        "Editing one corner preserves the other three. Switching to a shared radius and pasting styles can be undone.",
+        "Imported and exported pixel radii agree with the visible corners and child hit regions."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/corners.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "Sticker covers clipping at 100% and 125%, compact editing, paste, reload, PNG alpha and offline HTML round trips. Paper documents individual radius controls at https://paper.design/build-log. Compare linking, pill behavior and accepted units directly. Percentage and elliptical corner editing remain unsupported."
     },
     {
       "id": "rendering.opacity-keys",

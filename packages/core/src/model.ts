@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import { Typography } from "./typography.ts";
 
 export const LayerId = Schema.NonEmptyString.pipe(Schema.brand("LayerId"));
@@ -18,6 +18,16 @@ const color = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i));
 const opacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
 const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+const radius = Schema.Union([
+  spacing,
+  Schema.Struct({
+    topLeft: spacing,
+    topRight: spacing,
+    bottomRight: spacing,
+    bottomLeft: spacing,
+  }),
+]);
 
 const guideStyle = {
   visible: Schema.Boolean,
@@ -106,7 +116,7 @@ export const Layer = Schema.Struct({
   rotation: Schema.Finite,
   fill: color,
   opacity,
-  radius: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  radius,
   text: Schema.String,
   typography: Schema.optionalKey(Typography),
   fontSize: dimension,
@@ -155,6 +165,12 @@ export function validTree(doc: Pick<Sheet, "layers">) {
     if (layer.parent === null && layer.pins != null) return false;
 
     if (layer.kind !== "Text" && (layer.typography !== undefined || layer.textStroke !== undefined))
+      return false;
+
+    if (
+      !Predicate.isNumber(layer.radius) &&
+      (layer.group === true || (layer.kind !== "Frame" && layer.kind !== "Rectangle"))
+    )
       return false;
     ids.add(layer.id);
 

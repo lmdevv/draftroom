@@ -99,6 +99,8 @@ Styles carry fill, opacity and stroke across layer types. A shape’s border map
 
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, uniform borders and flex layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 
+Select a frame or rectangle and use **Radius** for all corners. Turn on **Independent corners** to edit them in their canvas positions. Turn it off to apply the top left value everywhere. **Pill corners** sets 9999 px and the browser limits the curves to fit the box. Undo restores the previous radii.
+
 Select a frame or shape to change its border color and width. For text, Text stroke outlines the letters and leaves any imported box border alone. A width of zero hides the stroke.
 
 Press **I** to sample a canvas color into the selected fills. With nothing selected, it copies the sRGB hex value. Use the eyedropper beside a border or text stroke to target that paint. Move the pointer or use the arrow keys. Click or press Enter to pick, or press Escape to cancel. The pixel grid hides while you sample.
@@ -171,7 +173,7 @@ Layer tools resolve IDs throughout the file. A batch can change several pages wi
 
 Moves run in order. Use another page’s `rootNodeId` as the parent to move a branch to that canvas. Use `null` for the layer’s own canvas. The alias `"root"` also works unless a real layer has that ID. An index outside the available range puts the layer first or last. The reply includes each resolved move and the final child order of each affected parent in `affectedParents`.
 
-Set width, height, left, top, border radius and font size with numbers or pixel strings. Colors use six-digit hex. Use `color` for text and `backgroundColor` for shapes and frames. Opacity ranges from 0 to 1. Weight accepts integers from 1 to 1000, normal or bold. Style keys accept camelCase and kebab-case. The reply lists changed nodes with parent-relative geometry and removed IDs. If the editor cannot measure every changed layer, the reply reports `measured: false` and falls back to stored geometry for those layers. The edit still succeeded. Read the layer again to refresh its dimensions.
+Set width, height, left, top, border radius and font size with numbers or pixel strings. For corners, use one to four pixel values in `borderRadius` or individual properties such as `borderTopLeftRadius`. Mixing the shorthand with a corner property rejects the update. Colors use six-digit hex. Use `color` for text and `backgroundColor` for shapes and frames. Opacity ranges from 0 to 1. Weight accepts integers from 1 to 1000, normal or bold. Style keys accept camelCase and kebab-case. The reply lists changed nodes with parent-relative geometry and removed IDs. If the editor cannot measure every changed layer, the reply reports `measured: false` and falls back to stored geometry for those layers. The edit still succeeded. Read the layer again to refresh its dimensions.
 
 ## Verify a change
 

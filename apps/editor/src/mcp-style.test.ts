@@ -347,3 +347,53 @@ describe("stylePatch sizing behavior", () => {
     assert.isFalse("heightSizing" in patch);
   });
 });
+
+describe("corner edits", () => {
+  it("expands CSS shorthand clockwise and preserves untouched corners across edits", () => {
+    const two = succeedPatch(rect, { borderRadius: "10px 4px" });
+    assert.deepEqual(two.radius, { topLeft: 10, topRight: 4, bottomRight: 10, bottomLeft: 4 });
+    assert.deepEqual(succeedPatch(frame, { "border-radius": "8px 0 2.5px" }).radius, {
+      topLeft: 8,
+      topRight: 0,
+      bottomRight: 2.5,
+      bottomLeft: 0,
+    });
+    const four = succeedPatch(rect, { borderRadius: "72px 12px 54px 0" });
+    assert.deepEqual(four.radius, { topLeft: 72, topRight: 12, bottomRight: 54, bottomLeft: 0 });
+    assert.deepEqual(
+      succeedPatch(
+        { ...rect, ...four },
+        { borderTopRightRadius: 17, "border-bottom-left-radius": "9px" },
+      ).radius,
+      { topLeft: 72, topRight: 17, bottomRight: 54, bottomLeft: 9 },
+    );
+    assert.deepEqual(
+      succeedPatch({ ...frame, radius: 7 }, { "border-top-left-radius": 0 }).radius,
+      { topLeft: 0, topRight: 7, bottomRight: 7, bottomLeft: 7 },
+    );
+  });
+
+  it("rejects conflicting or invalid corner declarations atomically", () => {
+    for (const value of ["1px 2px 3px 4px 5px", "1px -1px", "3px / 8px", "40%", "1 2px", ""]) {
+      assert.equal(failStyle(rect, { width: 200, borderRadius: value }).property, "borderRadius");
+    }
+
+    assert.equal(
+      failStyle(rect, { borderTopRightRadius: 2, "border-radius": "4px" }).property,
+      "border-radius",
+    );
+    assert.equal(
+      failStyle(frame, { borderRadius: 2, borderBottomRightRadius: 6 }).property,
+      "borderBottomRightRadius",
+    );
+    assert.equal(
+      failStyle(rect, { borderTopLeftRadius: 2, "border-top-left-radius": 3 }).property,
+      "border-top-left-radius",
+    );
+    assert.equal(
+      failStyle(frame, { borderTopLeftRadius: "2px 2px" }).property,
+      "borderTopLeftRadius",
+    );
+    assert.equal(failStyle(ellipse, { borderTopRightRadius: 4 }).property, "borderTopRightRadius");
+  });
+});

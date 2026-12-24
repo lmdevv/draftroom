@@ -22,6 +22,7 @@ import {
   Ungroup,
 } from "lucide-react";
 import { movableLayer, type Layer, type LayerId, type LayerOrder } from "@draftroom/core";
+import { CornerControls } from "./corner-controls.tsx";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { ResizeControls, RenderedSize } from "./resize-controls.tsx";
 import type { ResizeAction } from "./resize-selection.ts";
@@ -984,7 +985,7 @@ export function Inspector({
               <SizeLimits id={id} widthSizing={widthSizing} heightSizing={heightSizing} />
               <MetricInput label="°" field="rotation" layer={first} />
               {kind === "Ellipse" || kind === "Text" || first.group === true ? null : (
-                <MetricInput label="Radius" field="radius" layer={first} />
+                <CornerControls layer={first} />
               )}
               {parent !== undefined && !inFlow ? (
                 <>

@@ -556,6 +556,17 @@ test("MCP edits an artboard, reports rendered bounds and undoes each batch in on
     await expect(time.locator(".copy")).toHaveCSS("font-size", "20px");
     await page.keyboard.press("Control+Shift+z");
     await expect(flag).toHaveCSS("width", "64px");
+    await invoke(client, "update_styles", {
+      updates: [
+        {
+          nodeIds: [badge.id],
+          styles: { borderTopLeftRadius: 0, "border-bottom-right-radius": "6px" },
+        },
+      ],
+    });
+    await expect(flag).toHaveCSS("border-radius", "0px 12px 6px");
+    await page.keyboard.press("Control+z");
+    await expect(flag).toHaveCSS("border-radius", "12px");
     await page.screenshot({ path: info.outputPath("mcp-timetable.png") });
 
     const moved = await invoke(client, "move_nodes", {

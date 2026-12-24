@@ -1,5 +1,6 @@
 import { useId } from "react";
 import type { Layer } from "@draftroom/core";
+import { radiusStyle } from "./corners.ts";
 import { guideArea, tracks, visibleGuide } from "./layout-guides.ts";
 
 function Grid({ size, zoom }: { size: number; zoom: number }) {
@@ -29,7 +30,7 @@ export function LayoutGuides({ frame, zoom }: { frame: Layer; zoom: number }) {
       aria-label={"Layout guides for " + frame.name}
       width={width}
       height={height}
-      style={{ position: "absolute", inset: 0, borderRadius: frame.radius }}
+      style={{ position: "absolute", inset: 0, borderRadius: radiusStyle(frame.radius) }}
     >
       {frame.layoutGuides?.map((guide, index) => {
         if (!visibleGuide(guide)) return null;

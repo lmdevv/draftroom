@@ -368,6 +368,14 @@ On dea522c, [Print](../apps/editor/e2e/export-size.spec.ts) had scale presets al
 
 Widths and heights follow the measured, rotated layer. A 90° child filling 260 × 160 px exported at 80 × 130 px and became 80 × 49 px at 0°. The PNG shortcut and menu use the same target. Changing export size leaves the document and undo history alone. [Paper’s build log](https://paper.design/build-log) lists AVIF and size presets. The linked dimensions, rounding and encoding settings are Draftroom choices pending comparison.
 
+## Independent corners
+
+On c967260, importing the [Sticker fixture](../apps/editor/e2e/corners.spec.ts) flattened 72, 12, 54 and 0 px to four square corners. The same fixture now clips its child at the top left and keeps the bottom left clickable at 100% and 125% zoom. I inspected both inspector widths and the downloaded PNG. Eight pixels in from each corner, the PNG was transparent, opaque, transparent and opaque in clockwise order. Opening the exported HTML restored editable radii.
+
+[Paper’s build log](https://paper.design/build-log) describes independent controls. Linking from the top left and the 9999 px pill preset are Draftroom choices pending comparison. HTML import reports omitted percentage or elliptical corners except for supported 50% ellipses. MCP accepts individual pixel properties or shorthand and rejects mixed declarations. Existing numeric document radii remain valid.
+
 ## Next
 
-Investigate independent corner radii under rendering.fills-strokes-corners. Check editing, clipping, hit areas, style transfer, import and export. Keep gradients, multiple fills and border placement open. Direct comparisons still need an isolated Paper workspace for original fixtures. Team workspaces and collaboration remain outside version one.
+Add editable gradient fills with color stops, directional controls and a matching export. Check import, style transfer, opacity and undo. Keep multiple fills, image fills and border placement open. Team workspaces and collaboration remain outside version one.
+
+Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

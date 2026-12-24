@@ -213,3 +213,35 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
 .wrap-lines:has(:checked) ~ .field input {
   text-align: right;
 }
+.corner-controls {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 8px;
+}
+.corner-actions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 30px 30px;
+  align-items: center;
+  gap: 6px;
+}
+.corner-actions > span {
+  font-weight: 550;
+}
+.corner-actions button {
+  border-radius: 6px;
+  height: 30px;
+  background: var(--soft);
+}
+.corner-actions button svg {
+  width: 15px;
+  height: 15px;
+}
+.corner-controls .fields span {
+  font-size: 16px;
+}
+.pill-icon {
+  width: 16px;
+  height: 10px;
+  border: 1.5px solid currentColor;
+  border-radius: 10px;
+}

@@ -1,7 +1,7 @@
 import type { Layer, LayerId, Patch } from "@draftroom/core";
 import { session } from "./session.ts";
 
-type Metric = "x" | "y" | "width" | "height" | "rotation" | "radius" | "fontSize";
+type Metric = "x" | "y" | "width" | "height" | "rotation" | "fontSize";
 
 export type Choice<T extends string> = { readonly value: T; readonly label: string };
 
@@ -86,9 +86,7 @@ export function MetricInput({
           const result =
             field === "width" || field === "height" || field === "fontSize"
               ? Math.max(1, next)
-              : field === "radius"
-                ? Math.max(0, next)
-                : next;
+              : next;
 
           e.currentTarget.value = String(result);
 
