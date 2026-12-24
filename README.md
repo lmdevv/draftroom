@@ -4,7 +4,7 @@ Draftroom is an independent, MIT-licensed design editor built with TypeScript, E
 
 ## Run locally
 
-Use Node 24 and pnpm 12.9.0. The optional Nix shell provides development tools.
+Use Node 24 and pnpm 12.9.0. The optional Nix shell provides development tools on Linux (x86-64 and ARM64) and Apple Silicon. Other platforms can use Node and pnpm directly.
 
 ```sh
 pnpm install --frozen-lockfile
