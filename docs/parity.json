@@ -599,21 +599,37 @@
       "notes": "Wrap keeps branch order, infers spacing and wraps existing stacks. Tests cover undo, reload and removing flex under rotation, zoom and scroll. Paper documents wrapping multiple stacks at https://paper.design/build-log. Axis and gap inference need live comparison."
     },
     {
-      "id": "layout.wrap-and-grid",
+      "id": "layout.flex-wrap",
       "area": "layout",
-      "title": "Flex wrapping and CSS grid containers",
-      "status": "open",
-      "scenario": "Containers configured with flex-wrap or CSS grid tracks arrange children across rows and columns with configurable row/column gaps and spans.",
+      "title": "Wrap flex rows and columns",
+      "status": "implemented",
+      "scenario": "Overflowing flex children move to another line and can be reordered across lines.",
       "acceptanceCriteria": [
         "Flex-wrap moves overflowing items onto wrapped lines with accurate row and column gaps when container width narrows.",
+        "Computed canvas bounds and exported HTML match the equivalent flex-wrap rendering in the browser.",
+        "Reorder and copy across lines. Check line packing, pinned children, intrinsic sizing, undo and reload."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/flex-lines.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "Paper documents wrapping at https://paper.design/build-log. Swatches compares the canvas, downloaded HTML and reimport with native CSS in both directions. Compare the controls, defaults and insertion behavior in Paper."
+    },
+    {
+      "id": "layout.css-grid",
+      "area": "layout",
+      "title": "CSS grid containers",
+      "status": "open",
+      "scenario": "Grid containers arrange children across rows and columns with configurable row and column gaps and spans.",
+      "acceptanceCriteria": [
         "Grid containers position children according to explicit column/row track definitions and item spans.",
-        "Computed canvas bounds match the equivalent CSS grid/flex-wrap rendering in the browser."
+        "Computed canvas bounds match the equivalent CSS grid rendering in the browser."
       ],
       "evidence": {
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Listed as planned at https://paper.design/roadmap. Keep this candidate open and check availability separately from shipped flex wrapping."
     },
     {
       "id": "layout.absolute-override",

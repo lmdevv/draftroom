@@ -199,3 +199,17 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
   height: 16px;
   border-radius: 4px;
 }
+
+.wrap-lines {
+  grid-column: 1 / -1;
+  margin: 3px 0;
+}
+.wrap-lines:has(:checked) ~ .field:has(input) {
+  grid-column: 1 / -1;
+}
+.wrap-lines ~ .field span {
+  flex-shrink: 0;
+}
+.wrap-lines:has(:checked) ~ .field input {
+  text-align: right;
+}

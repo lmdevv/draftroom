@@ -33,13 +33,25 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
 
 export function frameStyle(node: Layer): CSSProperties {
   const direction = axis(node);
+  const layout = node.layout;
+  const wrap = direction !== undefined && layout?.wrap?.enabled === true ? layout.wrap : undefined;
+  const gap = layout?.gap;
+
+  const spacing =
+    wrap && gap !== undefined
+      ? (direction === "row" ? [wrap.gap, gap] : [gap, wrap.gap])
+          .map((value) => String(value) + "px")
+          .join(" ")
+      : gap;
 
   return {
     overflow: node.overflow === "scroll" ? "auto" : (node.overflow ?? "hidden"),
     display: direction === undefined ? undefined : "flex",
     flexDirection: direction,
     padding: direction === undefined ? undefined : node.layout?.padding,
-    gap: node.layout?.gap,
+    flexWrap: wrap ? "wrap" : undefined,
+    alignContent: wrap?.align,
+    gap: spacing,
     alignItems: node.layout?.align,
     justifyContent: node.layout?.justify,
   };

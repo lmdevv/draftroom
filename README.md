@@ -61,6 +61,8 @@ Select three or more layers and press Control+Alt+H or Control+Alt+V to make the
 
 Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. Alt+Shift+A removes flex and keeps the current positions. Use Show fill in the inspector to add a background.
 
+Turn on **Wrap lines** in Frame layout to move overflowing children to another row or column. Set **Row gap** and **Column gap** separately. **Pack lines** distributes the lines across the available space. Drag an item to reorder it across lines or hold Alt or Option while dragging to place a copy. Pinned children stay out of the flow.
+
 Select a frame and set Direction to Row or Column to arrange its children. Adjust Gap, Padding, Align and Justify, then drag children to reorder. Choose Free to restore their saved coordinates. Overflow controls whether children clip, extend past the frame, or scroll. Press **Alt/Option+C** to toggle clipping. On a scrolling frame this shows overflowing children. Undo restores scrolling.
 
 Choose Width sizing and Height sizing separately. Hug fits text or a stack to its content. Fill shares available space with other Fill layers along the stack and stretches across it. Use Size limits to set optional minimums and maximums. Fixed restores the saved dimension. Dragging a resize handle sets the axes you change to Fixed.

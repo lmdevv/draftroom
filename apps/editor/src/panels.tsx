@@ -381,6 +381,13 @@ const justifyOptions: readonly Choice<LayoutJustify>[] = [
   { value: "space-between", label: "Space between" },
 ];
 
+const lineOptions: readonly Choice<NonNullable<FrameLayout["wrap"]>["align"]>[] = [
+  ...justifyOptions,
+  { value: "space-around", label: "Space around" },
+  { value: "space-evenly", label: "Space evenly" },
+  { value: "stretch", label: "Stretch" },
+];
+
 const overflowOptions: readonly Choice<FrameOverflow>[] = [
   { value: "hidden", label: "Hidden" },
   { value: "visible", label: "Visible" },
@@ -392,6 +399,9 @@ function FrameControls({ layer }: { layer: Layer }) {
   const direction: LayoutDirection = current?.direction ?? "free";
   const overflow: FrameOverflow = layer.overflow ?? "hidden";
   const stack = current !== undefined && current.direction !== "free" ? current : undefined;
+
+  const wrap = stack?.wrap;
+  const row = direction === "row";
 
   function changeDirection(next: LayoutDirection) {
     const layout: FrameLayout =
@@ -414,16 +424,54 @@ function FrameControls({ layer }: { layer: Layer }) {
         />
         {stack !== undefined ? (
           <>
+            <label className="canvas-option wrap-lines">
+              <input
+                type="checkbox"
+                checked={wrap?.enabled ?? false}
+                onChange={(event) =>
+                  update(layer.id, {
+                    layout: {
+                      ...stack,
+                      wrap: {
+                        enabled: event.currentTarget.checked,
+                        gap: wrap?.gap ?? stack.gap,
+                        align: wrap?.align ?? "start",
+                      },
+                    },
+                  })
+                }
+              />
+              Wrap lines
+            </label>
             <NumberField
-              label="Gap"
+              label={wrap?.enabled === true ? (row ? "Column gap" : "Row gap") : "Gap"}
               value={stack.gap}
               onCommit={(gap) => update(layer.id, { layout: { ...stack, gap } })}
             />
+            {wrap?.enabled === true ? (
+              <NumberField
+                label={row ? "Row gap" : "Column gap"}
+                value={wrap.gap}
+                onCommit={(gap) =>
+                  update(layer.id, { layout: { ...stack, wrap: { ...wrap, gap } } })
+                }
+              />
+            ) : null}
             <NumberField
               label="Padding"
               value={stack.padding}
               onCommit={(padding) => update(layer.id, { layout: { ...stack, padding } })}
             />
+            {wrap?.enabled === true ? (
+              <SelectField
+                label="Pack lines"
+                options={lineOptions}
+                value={wrap.align}
+                onChange={(align) =>
+                  update(layer.id, { layout: { ...stack, wrap: { ...wrap, align } } })
+                }
+              />
+            ) : null}
             <SelectField
               label="Align"
               value={stack.align}

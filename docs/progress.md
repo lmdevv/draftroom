@@ -352,6 +352,16 @@ On 884311b the [Deck fixture](../apps/editor/e2e/layout-guides.spec.ts) had no g
 
 The [file tests](../packages/core/src/layout-guides.test.ts) cover legacy documents, multiple pages, copies, clipboard data and malformed guides. Frame settings survive reload. Shift+G changes visibility for the view without adding a history entry. [Paper documents the shortcut](https://paper.design/docs/support). Guide types, stretch behavior, the 64-track limit, defaults and snapping are Draftroom choices pending direct comparison.
 
+## Wrapped flex lines
+
+On 3c0ae34 all five [Swatches](../apps/editor/e2e/flex-lines.spec.ts) started at y = 20. The importer lost both gaps when CSS supplied two values. At 300 px wide, the row layout now starts lines at y = 20, 100 and 180. The column layout starts columns at x = 20 and 152. The browser test compares each child's bounds in native CSS, the editor, exported HTML and a fresh import. I inspected both layouts, centered lines, a move onto the last row and a copy into the second column.
+
+[Drop tests](../apps/editor/src/flow-insertion.test.ts) cover unequal heights, gaps, excluded siblings and boundaries. The gesture uses line positions measured before the preview so moving the pointer can undo a proposed reorder. [MCP](../apps/editor/e2e/mcp.spec.ts) reports computed wrap, line alignment and both gaps.
+
+The inventory now tracks flex wrapping and CSS Grid separately. [Paper’s build log](https://paper.design/build-log) documents wrapping. The [roadmap](https://paper.design/roadmap) lists CSS Grid as planned. All original layout criteria remain in the completion check. Compare controls, defaults and drag behavior directly. Reverse wrapping remains unsupported.
+
+The [offline export test](../apps/editor/e2e/html.spec.ts) originally looked only for individual font requests. It now checks the production font bundle too and confirms Chromium actually loaded a regular face from the downloaded file while offline. All 63 targeted production checks passed.
+
 ## Next
 
-Investigate layout.wrap-and-grid. Check wrapped flex rows, separate gaps, grid tracks, spans and whether measured bounds and exported layouts agree. Direct comparisons still need an isolated Paper workspace for original fixtures. Team workspaces and collaboration remain outside version one.
+Investigate output.export-presets. Check proportional width and height, target pixel dimensions and AVIF transparency in exported artwork. Direct comparisons still need an isolated Paper workspace for original fixtures. Team workspaces and collaboration remain outside version one.

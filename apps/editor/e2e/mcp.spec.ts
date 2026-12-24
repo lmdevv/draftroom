@@ -94,7 +94,7 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
     expect(missing.structuredContent).toMatchObject({ code: "NodeNotFound", nodeId: "poster" });
 
     const markup =
-      '<article layer-name="Agenda" style="display:flex;width:348px;height:100px;padding:20px;gap:8px"><div layer-name="Badge" style="background:#128866;width:100px;height:40px"></div><p layer-name="Talk" style="flex:1;font-size:20px;color:#223344">New tools</p></article>';
+      '<article layer-name="Agenda" style="display:flex;width:348px;height:100px;padding:20px;flex-wrap:wrap;align-content:start;gap:16px 8px"><div layer-name="Badge" style="background:#128866;width:100px;height:40px"></div><p layer-name="Talk" style="flex:1;font-size:20px;color:#223344">New tools</p></article>';
 
     await page
       .getByLabel("Open file")
@@ -106,6 +106,14 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
 
     if (talkId === null || root === null) throw new Error("Missing imported layer");
     const infoArgs = { nodeIds: [root] };
+    expect(await get("get_computed_styles", infoArgs)).toMatchObject({
+      nodes: [
+        {
+          id: root,
+          styles: { flexWrap: "wrap", alignContent: "start", rowGap: "16px", columnGap: "8px" },
+        },
+      ],
+    });
     expect(await get("get_children", infoArgs)).toMatchObject({
       nodes: [{ id: root, children: [{ name: "Badge" }, { name: "Talk" }] }],
     });

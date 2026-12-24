@@ -60,7 +60,22 @@ const pin = Schema.Literals(["start", "center", "end", "stretch"]);
 
 const pins = Schema.Struct({ horizontal: pin, vertical: pin });
 
+const lineLayout = Schema.Struct({
+  enabled: Schema.Boolean,
+  gap: spacing,
+  align: Schema.Literals([
+    "start",
+    "center",
+    "end",
+    "stretch",
+    "space-between",
+    "space-around",
+    "space-evenly",
+  ]),
+});
+
 const layout = Schema.Struct({
+  wrap: Schema.optionalKey(lineLayout),
   direction: Schema.Literals(["free", "row", "column"]),
   gap: spacing,
   padding: spacing,

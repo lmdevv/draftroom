@@ -32,6 +32,7 @@ import {
   insideParent,
   type Scene,
 } from "./geometry.ts";
+import { flowInsertion } from "./flow-insertion.ts";
 import { transformSelection, type TransformHandle } from "./handle-motion.ts";
 import { TransformHandles, handleAt } from "./transform-handles.tsx";
 import { selectionBounds } from "./viewport.ts";
@@ -76,7 +77,7 @@ type Gesture =
           id: LayerId;
           moving: ReadonlyMap<LayerId, Layer>;
           parent: LayerId;
-          direction: "row" | "column";
+          insert: ReturnType<typeof flowInsertion>;
         }
       | { kind: "draw"; start: Point; draft: Layer; zoom: number }
       | {
@@ -172,35 +173,7 @@ function movement(
   const { scene, pixels } = gesture;
 
   if (gesture.kind === "reorder") {
-    const { parent, id, direction } = gesture;
-    const pointer = insideParent(scene, parent, end);
-    const items = scene.children.get(parent) ?? [];
-    let before: LayerId | null = null;
-    let original: LayerId | null = null;
-    let passed = false;
-
-    for (const sibling of items) {
-      if (sibling.hidden || sibling.pins != null) continue;
-
-      if (!alt && sibling.id === id) {
-        passed = true;
-        continue;
-      }
-
-      if (passed && original === null) original = sibling.id;
-      const item = scene.byId.get(sibling.id);
-
-      if (item === undefined || before !== null) continue;
-
-      const precedes =
-        direction === "row"
-          ? pointer.x < item.x + item.width / 2
-          : pointer.y < item.y + item.height / 2;
-
-      if (precedes) before = item.id;
-    }
-
-    return !alt && before === original ? null : { kind: "insert", id, before };
+    return gesture.insert(insideParent(scene, gesture.parent, end), alt);
   }
 
   if (gesture.kind === "draw") {
@@ -670,7 +643,11 @@ export function Canvas({
           id: hit.id,
           moving: new Map([[hit.id, hit]]),
           parent: hit.parent,
-          direction,
+          insert: flowInsertion(
+            (scene.children.get(hit.parent) ?? []).map((item) => scene.byId.get(item.id) ?? item),
+            direction,
+            hit.id,
+          ),
         });
 
         return;

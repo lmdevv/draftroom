@@ -94,25 +94,49 @@ function alignment(value: string): Layout["align"] {
   return value === "end" || value === "flex-end" ? "end" : "start";
 }
 
+function lineAlignment(value: string): NonNullable<Layout["wrap"]>["align"] {
+  switch (value) {
+    case "space-around":
+    case "space-between":
+    case "space-evenly":
+      return value;
+    case "normal":
+    case "stretch":
+    case "":
+      return "stretch";
+    default:
+      return alignment(value);
+  }
+}
+
 function layoutOf(style: CSSStyleDeclaration, children: readonly HTMLElement[]): Layout {
   const flex = style.display === "flex" || style.display === "inline-flex";
 
   const positioned =
     children.length > 0 && children.every((child) => child.style.position === "absolute");
 
-  return {
-    direction: flex
-      ? style.flexDirection === "column"
-        ? "column"
-        : "row"
-      : positioned
-        ? "free"
-        : "column",
+  const column = flex ? style.flexDirection === "column" : !positioned;
+  const rowGap = pixels(style.rowGap) ?? 0;
+  const columnGap = pixels(style.columnGap) ?? 0;
+
+  const layout: Layout = {
+    direction: column ? "column" : flex ? "row" : "free",
     align: alignment(style.alignItems),
     justify:
       style.justifyContent === "space-between" ? "space-between" : alignment(style.justifyContent),
-    gap: pixels(style.gap) ?? 0,
+    gap: column ? rowGap : columnGap,
     padding: pixels(style.padding) ?? 0,
+  };
+
+  if (!flex || style.flexWrap !== "wrap") return layout;
+
+  return {
+    ...layout,
+    wrap: {
+      enabled: true,
+      gap: column ? columnGap : rowGap,
+      align: lineAlignment(style.alignContent),
+    },
   };
 }
 
@@ -328,6 +352,7 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
       (style.borderStyle !== "" && style.borderStyle !== "none" && outline === undefined) ||
       (style.padding !== "" && pixels(style.padding) === undefined) ||
       (style.transform !== "" && style.transform !== "none" && rotation === undefined) ||
+      style.flexWrap === "wrap-reverse" ||
       style.display === "grid" ||
       style.display === "inline-grid"
     )

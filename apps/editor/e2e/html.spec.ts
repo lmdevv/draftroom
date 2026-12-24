@@ -187,7 +187,11 @@ test("exporting a nested Fill layer uses its actual size and escapes names and t
   page.on("request", (request) => {
     const url = new URL(request.url());
 
-    if (url.pathname.endsWith(".woff2") && url.searchParams.has("inline")) fonts.push(url.pathname);
+    // Vite serves inline font requests in development and bundles them by style in production.
+    const inline = url.pathname.endsWith(".woff2") && url.searchParams.has("inline");
+    const bundled = /\/inter-(normal|italic)-[^/]+\.js$/.test(url.pathname);
+
+    if (inline || bundled) fonts.push(url.pathname);
   });
   const output = await download(page, "Details");
 
@@ -202,6 +206,13 @@ test("exporting a nested Fill layer uses its actual size and escapes names and t
     expect(html).not.toContain("Night market");
     expect(html).toContain("@font-face");
     expect(html).not.toContain("font-style: italic");
+    expect(
+      await output.evaluate(() =>
+        Array.from(document.fonts).some(
+          (face) => face.style === "normal" && face.status === "loaded",
+        ),
+      ),
+    ).toBe(true);
     expect(fonts.some((url) => url.includes("normal"))).toBe(true);
     expect(fonts.some((url) => url.includes("italic"))).toBe(false);
   } finally {
