@@ -5,7 +5,8 @@ import {
   Layer,
   validTree,
   validFillToken,
-  type ColorTokenId,
+  TypographyToken,
+  validTypographyToken,
   type LayerId,
   type Sheet,
 } from "./model.ts";
@@ -56,6 +57,21 @@ const page = Schema.Struct({
   layers: Schema.Array(Layer),
 }).check(Schema.makeFilter((value) => validTree(value)));
 
+function tokenIndex<T extends { id: string; name: string }>(items: readonly T[]) {
+  const byId = new Map<T["id"], T>();
+  const names = new Set<string>();
+
+  for (const item of items) {
+    const name = item.name.toLowerCase();
+
+    if (byId.has(item.id) || names.has(name)) return undefined;
+    byId.set(item.id, item);
+    names.add(name);
+  }
+
+  return byId;
+}
+
 const design = Schema.Struct({
   version: Schema.Literal(2),
   name: Schema.String,
@@ -63,44 +79,41 @@ const design = Schema.Struct({
   pages: Schema.NonEmptyArray(page),
   dividers: Schema.optionalKey(Schema.Array(divider)),
   colorTokens: Schema.optionalKey(Schema.Array(ColorToken)),
+  typographyTokens: Schema.optionalKey(Schema.Array(TypographyToken)),
 }).check(
-  Schema.makeFilter(({ pages, activePageId, dividers = [], colorTokens = [] }) => {
-    const ids = new Set<string>();
-    const layers = new Set<LayerId>();
-    const tokens = new Map<ColorTokenId, ColorToken>();
-    const tokenNames = new Set<string>();
+  Schema.makeFilter(
+    ({ pages, activePageId, dividers = [], colorTokens = [], typographyTokens = [] }) => {
+      const ids = new Set<string>();
+      const layers = new Set<LayerId>();
+      const colors = tokenIndex(colorTokens);
+      const types = tokenIndex(typographyTokens);
 
-    for (const token of colorTokens) {
-      const normalized = token.name.toLowerCase();
+      if (!colors || !types) return false;
 
-      if (tokens.has(token.id) || tokenNames.has(normalized)) return false;
-      tokens.set(token.id, token);
-      tokenNames.add(normalized);
-    }
+      for (const item of pages) {
+        if (ids.has(item.id)) return false;
+        ids.add(item.id);
 
-    for (const item of pages) {
-      if (ids.has(item.id)) return false;
-      ids.add(item.id);
+        for (const layer of item.layers) {
+          if (layers.has(layer.id)) return false;
+          layers.add(layer.id);
 
-      for (const layer of item.layers) {
-        if (layers.has(layer.id)) return false;
-        layers.add(layer.id);
-
-        if (!validFillToken(layer, tokens)) return false;
+          if (!validFillToken(layer, colors) || !validTypographyToken(layer, types)) return false;
+        }
       }
-    }
 
-    if (!ids.has(activePageId)) return false;
-    let last = -1;
+      if (!ids.has(activePageId)) return false;
+      let last = -1;
 
-    for (const { id, index } of dividers) {
-      if (ids.has(id) || index <= last || index >= pages.length + dividers.length) return false;
-      ids.add(id);
-      last = index;
-    }
+      for (const { id, index } of dividers) {
+        if (ids.has(id) || index <= last || index >= pages.length + dividers.length) return false;
+        ids.add(id);
+        last = index;
+      }
 
-    return true;
-  }),
+      return true;
+    },
+  ),
 );
 
 export type DesignFile = typeof design.Type;
@@ -120,13 +133,17 @@ export type PageCommand =
   | { readonly kind: "select" | "delete"; readonly id: PageId }
   | { readonly kind: "move"; readonly id: PageId; readonly index: number };
 
-/** The original one-page format had no page name, identity, or color token table. */
+function hasBinding(layer: Layer) {
+  return layer.fillToken !== undefined || layer.typographyToken !== undefined;
+}
+
+/** The original one-page format had no page name, identity, or token table. */
 export function fromSheet(sheet: Sheet): DesignFile {
   const id = PageId.make("canvas");
 
-  const layers = sheet.layers.some((layer) => layer.fillToken !== undefined)
+  const layers = sheet.layers.some(hasBinding)
     ? sheet.layers.map((layer) =>
-        layer.fillToken === undefined ? layer : Struct.omit(layer, ["fillToken"]),
+        hasBinding(layer) ? Struct.omit(layer, ["fillToken", "typographyToken"]) : layer,
       )
     : sheet.layers;
 
@@ -139,7 +156,7 @@ export function fromSheet(sheet: Sheet): DesignFile {
 }
 
 const legacyDocument = documentSchema.check(
-  Schema.makeFilter((doc) => doc.layers.every((layer) => layer.fillToken === undefined)),
+  Schema.makeFilter((doc) => !doc.layers.some(hasBinding)),
 );
 
 const decode = Schema.decodeUnknownEffect(

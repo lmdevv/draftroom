@@ -694,6 +694,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  typographyTokens: DesignFile["typographyTokens"];
   colorTokens: DesignFile["colorTokens"];
   cssHostRef: Ref<HTMLDivElement>;
   gradientMode: GradientMode;
@@ -724,6 +725,7 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
+  typographyTokens,
   colorTokens,
   cssHostRef,
   gradientMode,
@@ -1060,7 +1062,9 @@ export function Inspector({
         selection={selection}
         swap={swap}
       />
-      {layers.length === 1 && kind === "Text" ? <TypographyControls layer={first} /> : null}
+      {layers.length === 1 && kind === "Text" ? (
+        <TypographyControls layer={first} tokens={typographyTokens ?? []} />
+      ) : null}
       {selection.size === 1 ? (
         <ExportControls {...exportControls} stage={stage} layer={first} />
       ) : null}

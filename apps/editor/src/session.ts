@@ -11,8 +11,8 @@ import {
   activePage,
   changePage,
   changeColorToken,
-  reconcileColorTokens,
-  type ColorTokenCommand,
+  reconcileTokens,
+  changeTypographyToken,
   fromSheet,
   readDesign,
   withSheet,
@@ -172,7 +172,7 @@ function record(current: State, design: DesignFile, fileChange = false) {
 }
 
 function replace(current: State, sheet: Sheet) {
-  return record(current, reconcileColorTokens(withSheet(current.design, sheet), current.design));
+  return record(current, reconcileTokens(withSheet(current.design, sheet), current.design));
 }
 
 /** A second digit can replace the first only while its exact revision is current. */
@@ -244,20 +244,24 @@ const setOpacity = Effect.fn("document.setOpacity")(function* (
   );
 });
 
-function colorToken(command: ColorTokenCommand) {
-  return Effect.runSync(
-    SubscriptionRef.modifyEffect(state, (current) =>
-      changeColorToken(current.design, command).pipe(
-        Effect.matchEffect({
-          onFailure: ({ reason }) => Effect.succeed([reason, current] as const),
-          onSuccess: (design) =>
-            (design === current.design ? Effect.succeed(current) : record(current, design)).pipe(
-              Effect.map((next) => [undefined, next] as const),
-            ),
-        }),
+function tokenAction<Action, Failure extends { readonly reason: string }>(
+  change: (design: DesignFile, command: Action) => Effect.Effect<DesignFile, Failure>,
+) {
+  return (command: Action) => {
+    return Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
+        change(current.design, command).pipe(
+          Effect.matchEffect({
+            onFailure: ({ reason }) => Effect.succeed([reason, current] as const),
+            onSuccess: (design) =>
+              (design === current.design ? Effect.succeed(current) : record(current, design)).pipe(
+                Effect.map((next) => [undefined, next] as const),
+              ),
+          }),
+        ),
       ),
-    ),
-  );
+    );
+  };
 }
 
 function pageCommand(command: PageCommand) {
@@ -352,7 +356,7 @@ const edit = Effect.fn("document.edit")(function* (
       if (current.file !== file || current.design !== before) return yield* new StaleDocument();
 
       const next =
-        design === before ? current : yield* record(current, reconcileColorTokens(design, before));
+        design === before ? current : yield* record(current, reconcileTokens(design, before));
 
       return [next.sheet, next] as const;
     }),
@@ -519,7 +523,8 @@ export const session = {
   setOpacity: (selection: ReadonlySet<LayerId>, input: OpacityInput) =>
     Effect.runSync(setOpacity(selection, input)),
   pageCommand,
-  colorToken,
+  colorToken: tokenAction(changeColorToken),
+  typographyToken: tokenAction(changeTypographyToken),
   get: () => Effect.runSync(SubscriptionRef.get(state)),
   subscribe: (listener: () => void) => {
     const fiber = Effect.runFork(

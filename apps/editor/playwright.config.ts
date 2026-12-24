@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs";
+import { availableParallelism } from "node:os";
 import { defineConfig } from "@playwright/test";
 
 const system = "/run/current-system/sw/bin/chromium";
@@ -7,6 +8,8 @@ const baseURL = "http://127.0.0.1:4175";
 
 export default defineConfig({
   testDir: "e2e",
+  // Sixteen concurrent browsers caused heavy swapping on a 32 GB development host.
+  workers: Math.min(8, Math.ceil(availableParallelism() / 2)),
   use: {
     baseURL,
     viewport: { width: 1440, height: 900 },

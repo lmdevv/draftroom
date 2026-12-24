@@ -1,5 +1,5 @@
 import { Predicate, Schema } from "effect";
-import { Typography } from "./typography.ts";
+import { Typography, typographyOf } from "./typography.ts";
 
 export const LayerId = Schema.NonEmptyString.pipe(Schema.brand("LayerId"));
 
@@ -16,24 +16,36 @@ const sizing = Schema.Struct({
 const color = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i));
 
 /** The ID also forms the suffix of a CSS custom property. */
-export const ColorTokenId = Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/)).pipe(
-  Schema.brand("ColorTokenId"),
-);
+const tokenId = Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/));
+
+export const ColorTokenId = tokenId.pipe(Schema.brand("ColorTokenId"));
 
 export type ColorTokenId = typeof ColorTokenId.Type;
 
-const colorTokenName = Schema.NonEmptyString.check(
-  Schema.makeFilter((name) => name === name.trim()),
-);
+const tokenName = Schema.NonEmptyString.check(Schema.makeFilter((name) => name === name.trim()));
 
 /** File-scoped solid fill color token with a trimmed nonblank name and six-digit hex value. */
 export const ColorToken = Schema.Struct({
   id: ColorTokenId,
-  name: colorTokenName,
+  name: tokenName,
   value: color,
 });
 
 export type ColorToken = typeof ColorToken.Type;
+
+export const TypographyTokenId = tokenId.pipe(Schema.brand("TypographyTokenId"));
+
+export type TypographyTokenId = typeof TypographyTokenId.Type;
+
+export const TypographyToken = Schema.Struct({
+  id: TypographyTokenId,
+  name: tokenName,
+  value: Schema.Struct({ fontSize: dimension, typography: Typography }),
+});
+
+export type TypographyToken = typeof TypographyToken.Type;
+
+export const sameTypeStyle = Schema.toEquivalence(TypographyToken.fields.value);
 
 const opacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
@@ -225,6 +237,7 @@ export const Layer = Schema.Struct({
   radius,
   text: Schema.String,
   typography: Schema.optionalKey(Typography),
+  typographyToken: Schema.optionalKey(TypographyTokenId),
   fontSize: dimension,
   bold: Schema.Boolean,
   hidden: Schema.Boolean,
@@ -240,6 +253,22 @@ export function validFillToken(layer: Layer, tokens: ReadonlyMap<ColorTokenId, C
     (layer.group !== true &&
       Predicate.isString(layer.fill) &&
       tokens.get(layer.fillToken)?.value.toLowerCase() === layer.fill.toLowerCase())
+  );
+}
+
+export function typeStyleOf(layer: Layer): TypographyToken["value"] {
+  return { fontSize: layer.fontSize, typography: typographyOf(layer) };
+}
+
+export function validTypographyToken(
+  layer: Layer,
+  tokens: ReadonlyMap<TypographyTokenId, TypographyToken>,
+) {
+  if (layer.typographyToken === undefined) return true;
+  const token = tokens.get(layer.typographyToken);
+
+  return (
+    layer.kind === "Text" && token !== undefined && sameTypeStyle(typeStyleOf(layer), token.value)
   );
 }
 
@@ -280,7 +309,12 @@ export function validTree(doc: Pick<Sheet, "layers">) {
 
     if (layer.parent === null && layer.pins != null) return false;
 
-    if (layer.kind !== "Text" && (layer.typography !== undefined || layer.textStroke !== undefined))
+    if (
+      layer.kind !== "Text" &&
+      (layer.typographyToken !== undefined ||
+        layer.typography !== undefined ||
+        layer.textStroke !== undefined)
+    )
       return false;
 
     if (layer.group === true && (!Predicate.isString(layer.fill) || layer.fillToken !== undefined))

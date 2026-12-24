@@ -12,7 +12,7 @@ import {
   PageId,
   readDesign,
   readSheet,
-  reconcileColorTokens,
+  reconcileTokens,
   withSheet,
   writeDesign,
   writeSheet,
@@ -235,7 +235,7 @@ it.effect("raw paint edits and foreign pastes detach stale links but keep matchi
 
     assert.deepEqual(yield* readSheet(yield* writeSheet(moved)), moved);
     const movedFile = withSheet(file, moved);
-    assert.strictEqual(reconcileColorTokens(movedFile, file), movedFile);
+    assert.strictEqual(reconcileTokens(movedFile, file), movedFile);
     assert.strictEqual(activePage(movedFile).layers[0]?.fillToken, brand.id);
 
     for (const fill of ["#123456", linearGradient]) {
@@ -244,7 +244,7 @@ it.effect("raw paint edits and foreign pastes detach stale links but keep matchi
         edits: new Map([[primary.id, { fill }]]),
       });
 
-      const detached = reconcileColorTokens(withSheet(file, updated), file);
+      const detached = reconcileTokens(withSheet(file, updated), file);
       assert.deepEqual(activePage(detached).layers[0], { ...primary, x: 17, fill });
       assert.deepEqual(yield* readDesign(yield* writeDesign(detached)), detached);
     }
@@ -269,10 +269,10 @@ it.effect("raw paint edits and foreign pastes detach stale links but keep matchi
       ],
     };
 
-    const repaired = reconcileColorTokens(pasted, file);
+    const repaired = reconcileTokens(pasted, file);
     assert.strictEqual(repaired.pages[0], file.pages[0]);
     assert.deepEqual(repaired.pages[1]?.layers, [dangling, mismatch, matching]);
-    assert.strictEqual(reconcileColorTokens(repaired), repaired);
+    assert.strictEqual(reconcileTokens(repaired), repaired);
     assert.deepEqual(activePage(fromSheet(original)).layers[0], { ...primary, fill: brand.value });
   }),
 );

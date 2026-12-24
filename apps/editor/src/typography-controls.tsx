@@ -1,6 +1,15 @@
 import "./typography.css";
-import { isTypeMetric, typographyOf, type Layer, type Typography } from "@draftroom/core";
-import { MetricInput, SelectField, update, type Choice } from "./inspector-fields.tsx";
+import {
+  isTypeMetric,
+  typeStyleOf,
+  TypographyTokenId,
+  type TypographyToken,
+  type Layer,
+  type Typography,
+} from "@draftroom/core";
+import { TokenControls } from "./token-controls.tsx";
+import { session } from "./session.ts";
+import { MetricInput, NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
 
 const familyOptions: readonly Choice<Typography["family"]>[] = [
   { value: "Inter Variable", label: "Inter" },
@@ -129,9 +138,18 @@ function MaxLinesInput({ value, onCommit }: { value: number; onCommit: (next: nu
   );
 }
 
-/** Controls the complete text layer. Truncation never alters the source text. */
-export function TypographyControls({ layer }: { layer: Layer }) {
-  const typography = typographyOf(layer);
+type TypeValue = TypographyToken["value"];
+
+function TypeFields({
+  value,
+  change,
+  size,
+}: {
+  value: TypeValue;
+  change: (next: Typography) => void;
+  size: React.ReactNode;
+}) {
+  const { typography } = value;
   const isBold = typography.weight >= 700;
   const weight = String(typography.weight);
 
@@ -139,17 +157,101 @@ export function TypographyControls({ layer }: { layer: Layer }) {
     ? weightOptions
     : [...weightOptions, { label: weight, value: weight, weight: typography.weight }];
 
-  function change(next: Typography) {
-    update(layer.id, { typography: next });
-  }
-
   function setWeight(next: number) {
-    update(layer.id, {
-      bold: next >= 700,
-      typography: { ...typography, weight: next },
-    });
+    change({ ...typography, weight: next });
   }
 
+  return (
+    <div className="fields">
+      <SelectField
+        label="Font family"
+        value={typography.family}
+        options={familyOptions}
+        onChange={(family) => change({ ...typography, family })}
+      />
+      <SelectField
+        label="Font weight"
+        value={weight}
+        options={weights}
+        onChange={(next) => {
+          const picked = weights.find((option) => option.value === next);
+
+          if (picked !== undefined) setWeight(picked.weight);
+        }}
+      />
+      {size}
+      <div className="type-emphasis">
+        <button
+          type="button"
+          className="field"
+          aria-pressed={isBold}
+          onClick={() => setWeight(isBold ? 400 : 800)}
+        >
+          Bold
+        </button>
+        <button
+          type="button"
+          className="field"
+          aria-pressed={typography.italic === true}
+          onClick={() => change({ ...typography, italic: typography.italic !== true })}
+        >
+          Italic
+        </button>
+      </div>
+      <TypeMetricInput
+        label="Line height"
+        field="lineHeight"
+        value={typography.lineHeight}
+        onCommit={(lineHeight) => change({ ...typography, lineHeight })}
+      />
+      <TypeMetricInput
+        label="Letter spacing"
+        field="letterSpacing"
+        value={typography.letterSpacing}
+        onCommit={(letterSpacing) => change({ ...typography, letterSpacing })}
+      />
+      <SelectField
+        label="Text align"
+        value={typography.align}
+        options={textAlignOptions}
+        onChange={(align) => change({ ...typography, align })}
+      />
+      <SelectField
+        label="Text transform"
+        value={typography.transform}
+        options={textTransformOptions}
+        onChange={(transform) => change({ ...typography, transform })}
+      />
+      <SelectField
+        label="Text decoration"
+        value={typography.decoration}
+        options={textDecorationOptions}
+        onChange={(decoration) => change({ ...typography, decoration })}
+      />
+      <SelectField
+        label="Text overflow"
+        value={typography.overflow}
+        options={textOverflowOptions}
+        onChange={(overflow) => change({ ...typography, overflow })}
+      />
+      {typography.overflow === "clamp" ? (
+        <MaxLinesInput
+          value={typography.lines}
+          onCommit={(lines) => change({ ...typography, lines })}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** Local edits detach just this layer. Token edits stage the same fields until Save. */
+export function TypographyControls({
+  layer,
+  tokens,
+}: {
+  layer: Layer;
+  tokens: readonly TypographyToken[];
+}) {
   return (
     <section>
       <h2>Typography</h2>
@@ -163,85 +265,36 @@ export function TypographyControls({ layer }: { layer: Layer }) {
           if (text !== layer.text) update(layer.id, { text });
         }}
       />
-      <div className="fields">
-        <SelectField
-          label="Font family"
-          value={typography.family}
-          options={familyOptions}
-          onChange={(family) => change({ ...typography, family })}
-        />
-        <SelectField
-          label="Font weight"
-          value={weight}
-          options={weights}
-          onChange={(next) => {
-            const picked = weights.find((option) => option.value === next);
-
-            if (picked !== undefined) setWeight(picked.weight);
-          }}
-        />
-        <MetricInput field="fontSize" label="Size" layer={layer} />
-        <div className="type-emphasis">
-          <button
-            type="button"
-            className="field"
-            aria-pressed={isBold}
-            onClick={() => setWeight(isBold ? 400 : 800)}
-          >
-            Bold
-          </button>
-          <button
-            type="button"
-            className="field"
-            aria-pressed={typography.italic === true}
-            onClick={() => change({ ...typography, italic: typography.italic !== true })}
-          >
-            Italic
-          </button>
-        </div>
-        <TypeMetricInput
-          label="Line height"
-          field="lineHeight"
-          value={typography.lineHeight}
-          onCommit={(lineHeight) => change({ ...typography, lineHeight })}
-        />
-        <TypeMetricInput
-          label="Letter spacing"
-          field="letterSpacing"
-          value={typography.letterSpacing}
-          onCommit={(letterSpacing) => change({ ...typography, letterSpacing })}
-        />
-        <SelectField
-          label="Text align"
-          value={typography.align}
-          options={textAlignOptions}
-          onChange={(align) => change({ ...typography, align })}
-        />
-        <SelectField
-          label="Text transform"
-          value={typography.transform}
-          options={textTransformOptions}
-          onChange={(transform) => change({ ...typography, transform })}
-        />
-        <SelectField
-          label="Text decoration"
-          value={typography.decoration}
-          options={textDecorationOptions}
-          onChange={(decoration) => change({ ...typography, decoration })}
-        />
-        <SelectField
-          label="Text overflow"
-          value={typography.overflow}
-          options={textOverflowOptions}
-          onChange={(overflow) => change({ ...typography, overflow })}
-        />
-        {typography.overflow === "clamp" ? (
-          <MaxLinesInput
-            value={typography.lines}
-            onCommit={(lines) => change({ ...typography, lines })}
+      <TokenControls<TypographyTokenId, TypeValue>
+        key={JSON.stringify([layer.id, layer.typographyToken])}
+        kind="typography"
+        layerId={layer.id}
+        binding={layer.typographyToken}
+        tokens={tokens}
+        identify={(id) => TypographyTokenId.make(id)}
+        dispatch={session.typographyToken}
+        renderFields={(value, change) => (
+          <TypeFields
+            value={value}
+            change={(typography) => change({ ...value, typography })}
+            size={
+              <NumberField
+                label="Token font size"
+                caption="Size"
+                value={value.fontSize}
+                min={1}
+                onCommit={(fontSize) => change({ ...value, fontSize })}
+              />
+            }
           />
-        ) : null}
-      </div>
+        )}
+      >
+        <TypeFields
+          value={typeStyleOf(layer)}
+          change={(typography) => update(layer.id, { typography, bold: typography.weight >= 700 })}
+          size={<MetricInput field="fontSize" label="Size" layer={layer} />}
+        />
+      </TokenControls>
     </section>
   );
 }

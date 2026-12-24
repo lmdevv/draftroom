@@ -420,8 +420,16 @@ The [Cove browser tests](../apps/editor/e2e/color-tokens.spec.ts) exercise editi
 
 Copied CSS uses a stable custom property with the resolved fallback. In a fresh offline document the default sail rendered in teal. Defining the property in red changed both the sail and the label while preserving the label’s 40% fill opacity. Only solid fill and text color are bindable. This check uses Chromium. Direct comparisons remain pending.
 
+## Typography tokens
+
+At `bf80c26`, selecting the masthead on the Quay fixture showed only local typography controls. Text layers now support named type styles. The pencil edits a draft. Save applies one revision to every use across pages. Local edits detach the affected style independently of the color token. Changing words keeps both links. Detaching or deleting a style leaves the last resolved typography in place.
+
+The [Quay browser tests](../apps/editor/e2e/typography-tokens.spec.ts) bind a 46 px serif heading to a label on another page. One save changes both to 27 px italic monospace with custom tracking, line height, alignment and weight. Undo, redo, reload and reopening a downloaded document preserve the expected state. An offline stylesheet check renders the original size, family, weight and tracking, then overrides size, family and weight via CSS variables. [Core tests](../packages/core/src/typography-tokens.test.ts) cover protected uses, validation, legacy files, copy reconciliation and invalid definitions.
+
+I inspected the controls at 1440 and 900 pixels. The first narrow screenshot clipped the selected name to three letters. Stacking the label above the value fits “Harbour title” at that width. Shared typography applies to whole text layers. External fonts remain the consumer’s responsibility. Direct comparisons remain open.
+
 ## Next
 
-Build typography tokens that bind a type style across pages and retain resolved text styling on detachment. Exercise file round trips, manual overrides, history and CSS output. Keep numeric variables, themes, multi-fill editing, image fills and border placement open. Team workspaces and collaboration remain outside version one.
+Add numeric variables for spacing, sizing and corner radii, with local overrides, cross-page edits and CSS references. Follow with theme modes and token export. Keep multi-fill editing, image fills and border placement open. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

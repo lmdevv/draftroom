@@ -2,6 +2,7 @@ import { Predicate } from "effect";
 import { ArrowLeftRight, Eye, EyeOff, Pipette } from "lucide-react";
 import {
   blendModes,
+  ColorTokenId,
   paintEdits,
   type PaintChannel,
   type DesignFile,
@@ -11,7 +12,7 @@ import {
   type Layer,
   type LayerId,
 } from "@draftroom/core";
-import { ColorTokenControls } from "./color-token-controls.tsx";
+import { TokenControls } from "./token-controls.tsx";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
 import { changeFill, gradientCss, type Gradient } from "./gradients.ts";
@@ -193,10 +194,25 @@ export function PaintControls({
           ) : null}
         </div>
         {single && Predicate.isString(first.fill) ? (
-          <ColorTokenControls
+          <TokenControls<ColorTokenId, string>
             key={JSON.stringify([first.id, first.fillToken])}
-            layer={first}
+            layerId={first.id}
+            binding={first.fillToken}
+            kind="color"
             tokens={colorTokens ?? []}
+            identify={(id) => ColorTokenId.make(id)}
+            dispatch={session.colorToken}
+            renderFields={(value, change) => (
+              <label className="field">
+                <input
+                  type="color"
+                  aria-label="Token color"
+                  value={value}
+                  onChange={(e) => change(e.currentTarget.value)}
+                />
+                {value.toUpperCase()}
+              </label>
+            )}
           />
         ) : null}
         {editable ? (

@@ -1,15 +1,19 @@
-import "./color-token-controls.css";
-import { useState, type KeyboardEvent } from "react";
+import "./token-controls.css";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import { ColorTokenId, type ColorToken, type ColorTokenCommand, type Layer } from "@draftroom/core";
+import type { LayerId, TokenCommand } from "@draftroom/core";
 import { SelectField } from "./inspector-fields.tsx";
-import { session } from "./session.ts";
 
-type Props = { layer: Layer; tokens: readonly ColorToken[] };
-
-type Draft =
-  | { kind: "create"; name: string }
-  | { kind: "edit"; id: ColorTokenId; name: string; value: string };
+type Props<Id extends string, Value> = {
+  layerId: LayerId;
+  binding: Id | undefined;
+  kind: "color" | "typography";
+  tokens: readonly { readonly id: Id; readonly name: string; readonly value: Value }[];
+  identify: (id: string) => Id;
+  dispatch: (command: TokenCommand<Id, Value>) => string | undefined;
+  renderFields: (value: Value, update: (next: Value) => void) => ReactNode;
+  children?: ReactNode;
+};
 
 /** Keep a readable, stable CSS property even when the token is renamed. */
 function tokenId(name: string) {
@@ -17,9 +21,9 @@ function tokenId(name: string) {
     name
       .toLowerCase()
       .match(/[a-z0-9]+/g)
-      ?.join("-") ?? "swatch";
+      ?.join("-") ?? "token";
 
-  return ColorTokenId.make(slug + "-" + crypto.randomUUID().slice(0, 8));
+  return slug + "-" + crypto.randomUUID().slice(0, 8);
 }
 
 function focusName(input: HTMLInputElement | null) {
@@ -33,11 +37,24 @@ function revealError(alert: HTMLParagraphElement | null) {
   alert.scrollIntoView({ block: "nearest" });
 }
 
-export function ColorTokenControls({ layer, tokens }: Props) {
-  const bound = tokens.find((token) => token.id === layer.fillToken);
+export function TokenControls<Id extends string, Value>({
+  layerId,
+  binding,
+  kind,
+  tokens,
+  identify,
+  dispatch,
+  renderFields,
+  children,
+}: Props<Id, Value>) {
+  type Draft =
+    | Extract<TokenCommand<Id, Value>, { kind: "edit" }>
+    | { kind: "create"; name: string };
+
+  const nameLabel = kind === "color" ? "Color token name" : "Typography token name";
+  const bound = tokens.find((token) => token.id === binding);
   const [draft, setDraft] = useState<Draft>();
   const [error, setError] = useState<string>();
-  const layerId = layer.id;
 
   function close() {
     setDraft(undefined);
@@ -50,20 +67,20 @@ export function ColorTokenControls({ layer, tokens }: Props) {
     close();
   }
 
-  function commit(command: ColorTokenCommand) {
-    const errorMessage = session.colorToken(command);
+  function commit(command: TokenCommand<Id, Value>) {
+    const errorMessage = dispatch(command);
 
     if (errorMessage !== undefined) setError(errorMessage);
     else close();
   }
 
   return (
-    <div className="color-tokens">
+    <div className="token-controls">
       {draft === undefined ? (
-        <div className="token-row">
+        <div className="token-row" title={bound?.name}>
           {tokens.length > 0 ? (
-            <SelectField<ColorTokenId | "">
-              label="Fill token"
+            <SelectField<Id | "">
+              label={kind === "color" ? "Fill token" : "Type token"}
               value={bound?.id ?? ""}
               options={[
                 { value: "", label: bound ? "Detach" : "None" },
@@ -78,8 +95,8 @@ export function ColorTokenControls({ layer, tokens }: Props) {
             <button
               type="button"
               className="fill-toggle"
-              title="Edit color token"
-              aria-label="Edit color token"
+              title={"Edit " + kind + " token"}
+              aria-label={"Edit " + kind + " token"}
               onClick={() => setDraft({ kind: "edit", ...bound })}
             >
               <Pencil />
@@ -87,13 +104,13 @@ export function ColorTokenControls({ layer, tokens }: Props) {
           ) : null}
           <button
             type="button"
-            title="Create color token"
-            aria-label="Create color token"
+            title={"Create " + kind + " token"}
+            aria-label={"Create " + kind + " token"}
             className={tokens.length > 0 ? "fill-toggle" : "new-token"}
             onClick={() => setDraft({ kind: "create", name: "" })}
           >
             <Plus />
-            {tokens.length === 0 ? "Create color token" : null}
+            {tokens.length === 0 ? "Create " + kind + " token" : null}
           </button>
         </div>
       ) : (
@@ -103,7 +120,7 @@ export function ColorTokenControls({ layer, tokens }: Props) {
             commit(
               draft.kind === "edit"
                 ? draft
-                : { kind: "create", id: tokenId(draft.name), name: draft.name, layerId },
+                : { kind: "create", id: identify(tokenId(draft.name)), name: draft.name, layerId },
             );
           }}
         >
@@ -111,8 +128,8 @@ export function ColorTokenControls({ layer, tokens }: Props) {
             <input
               ref={focusName}
               onKeyDown={cancelOnEscape}
-              aria-label="Color token name"
-              placeholder="Color token name"
+              aria-label={nameLabel}
+              placeholder={nameLabel}
               value={draft.name}
               onChange={(e) => {
                 setError(undefined);
@@ -122,25 +139,16 @@ export function ColorTokenControls({ layer, tokens }: Props) {
           </label>
           {draft.kind === "edit" ? (
             <>
-              <label className="field">
-                <input
-                  onKeyDown={cancelOnEscape}
-                  type="color"
-                  aria-label="Token color"
-                  value={draft.value}
-                  onChange={(e) => setDraft({ ...draft, value: e.currentTarget.value })}
-                />
-                {draft.value.toUpperCase()}
-              </label>
-              <small>Edits apply across all pages. Deleting keeps each layer’s color.</small>
+              <small>Changes apply across all pages. Deleting keeps the current style.</small>
+              {renderFields(draft.value, (value) => setDraft({ ...draft, value }))}
             </>
           ) : null}
           <div className="token-row">
             {draft.kind === "edit" ? (
               <button
                 type="button"
-                title="Delete color token"
-                aria-label="Delete color token"
+                title={"Delete " + kind + " token"}
+                aria-label={"Delete " + kind + " token"}
                 onClick={() => commit({ kind: "delete", id: draft.id })}
               >
                 <Trash2 />
@@ -160,6 +168,7 @@ export function ColorTokenControls({ layer, tokens }: Props) {
           {error}
         </p>
       ) : null}
+      {draft?.kind !== "edit" ? children : null}
     </div>
   );
 }

@@ -73,6 +73,10 @@ From the keyboard, hold Ctrl or Command, Alt or Option, and Shift. Press **R** t
 
 For text, use Hug on both axes to follow explicit lines. Choose Fixed width and Hug height to wrap. Text overflow can clip, show a single line with an ellipsis, or clamp to a line count. Double-click to edit all the text, including hidden lines.
 
+Select a text layer and choose **Create typography token** to save its font, size, emphasis, spacing, alignment, decoration, case and overflow settings. Choose the saved name under **Type token** on another text layer to reuse those settings. Words, fill, position and box dimensions belong to each layer. Text can reflow as the style changes.
+
+Use the pencil to edit the shared style and **Save token** to apply it across pages. Undo restores all affected layers together. Changing a local type setting detaches that layer. **Detach** and deletion keep the last applied style. Copied CSS uses a separate custom property for each supported type declaration with the current value as fallback.
+
 Typography applies to the whole text layer. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B, I or U toggles bold, italic or underline on selected layers. Use Ctrl or Command with Shift and comma or period to change font size.
 
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.

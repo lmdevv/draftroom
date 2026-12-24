@@ -1,5 +1,5 @@
-.color-tokens {
-  margin-top: 8px;
+.token-controls {
+  margin-block: 8px;
 }
 .token-row {
   display: flex;
@@ -9,6 +9,18 @@
 .token-row .frame-select {
   flex: 1;
   min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  height: auto;
+  padding-block: 7px;
+}
+.token-row .frame-select span {
+  font-size: 10px;
+}
+.token-row .frame-select select {
+  text-align: left;
+  text-overflow: ellipsis;
 }
 .token-row button svg {
   width: 14px;
@@ -20,27 +32,30 @@
   font-size: 11px;
   padding: 5px;
 }
-.color-tokens form {
+.token-controls form {
   display: grid;
   gap: 6px;
 }
-.color-tokens small {
+.token-controls small {
   line-height: 1.5;
   color: var(--muted);
 }
-.color-tokens form button {
+.token-controls form > .token-row button {
   height: 28px;
   background: var(--soft);
   padding: 0 9px;
   font-size: 11px;
 }
-.color-tokens form button[type="submit"] {
+.token-controls form > .token-row button[type="submit"] {
   margin-left: auto;
   color: white;
   background: var(--accent);
 }
-.color-tokens [role="alert"] {
+.token-controls [role="alert"] {
   scroll-margin-block: 12px;
   color: #ae3423;
   overflow-wrap: anywhere;
+}
+.token-controls > .fields {
+  margin-top: 8px;
 }

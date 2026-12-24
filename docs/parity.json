@@ -1386,7 +1386,7 @@
         "productTest": "apps/editor/e2e/layer-css.spec.ts",
         "parityComparison": null
       },
-      "notes": "The Folio fixture in apps/editor/e2e/layer-css.spec.ts reconstructs three inspected rules on an offline page, compares every pixel and resizes the container. It exercises live drag and cancel, undo, the context menu, CSS downloads and locked artwork. apps/editor/src/layer-css.test.ts covers safe selectors, responsive constraints, text, paint and effects. The Cove fixture in apps/editor/e2e/color-tokens.spec.ts applies the copied rules on an offline page, overrides a shared CSS variable and checks the resulting shape and text with different fill opacity. Only solid color bindings are available. Direct comparison remains pending."
+      "notes": "The Folio fixture in apps/editor/e2e/layer-css.spec.ts reconstructs three inspected rules on an offline page, compares every pixel and resizes the container. It exercises live drag and cancel, undo, the context menu, CSS downloads and locked artwork. apps/editor/src/layer-css.test.ts covers safe selectors, responsive constraints, text, paint and effects. The Cove fixture in apps/editor/e2e/color-tokens.spec.ts applies the copied rules on an offline page, overrides a shared CSS variable and checks the resulting shape and text with different fill opacity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts checks default and overridden CSS font family, size, weight and tracking. Direct comparison remains pending."
     },
     {
       "id": "output.copy-from-selection",
@@ -1440,7 +1440,7 @@
       "id": "styles.color-and-type-tokens",
       "area": "styles",
       "title": "Reusable color and typography tokens",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Defining named color and typography tokens and binding them to layers causes subsequent token edits to update every bound layer automatically.",
       "acceptanceCriteria": [
         "Editing a color or typography token propagates immediately to all bound layers across artboards and pages.",
@@ -1448,10 +1448,10 @@
         "Deleting a referenced token prompts or safely detaches bound layers without corrupting the document."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/typography-tokens.spec.ts",
         "parityComparison": null
       },
-      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. Typography bindings and comparison remain open."
+      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. Comparison remains pending."
     },
     {
       "id": "styles.spacing-and-radius-variables",

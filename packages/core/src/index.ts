@@ -25,6 +25,9 @@ export {
   blendModes,
   ColorToken,
   ColorTokenId,
+  TypographyTokenId,
+  TypographyToken,
+  typeStyleOf,
   editableRoots,
   Layer,
   LayerId,
@@ -33,7 +36,14 @@ export {
   type Sheet,
 } from "./model.ts";
 
-export { changeColorToken, reconcileColorTokens, type ColorTokenCommand } from "./color-tokens.ts";
+export {
+  changeColorToken,
+  changeTypographyToken,
+  reconcileTokens,
+  type TokenCommand,
+  type ColorTokenCommand,
+  type TypographyTokenCommand,
+} from "./tokens.ts";
 
 export {
   PageId,

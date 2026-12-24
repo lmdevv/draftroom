@@ -70,14 +70,40 @@ function layerProperties(layer: Layer, parent: Layer | undefined): CSSProperties
   return layer.kind satisfies never;
 }
 
+const tokenProperties = new Set([
+  "font-family",
+  "font-size",
+  "font-weight",
+  "font-style",
+  "letter-spacing",
+  "line-height",
+  "text-align",
+  "text-transform",
+  "text-decoration",
+  "-webkit-line-clamp",
+  "text-overflow",
+  "white-space",
+  "overflow",
+]);
+
 /** Serialize one layer into a self-contained CSS rule preserving parent-relative layout and sizing. */
 export function layerCss(scene: Scene, layer: Layer): string {
   const parent = layer.parent === null ? undefined : scene.byId.get(layer.parent);
 
-  const lines = Array.from(
-    declarations(layerProperties(layer, parent)),
-    ([property, value]) => "  " + property + ": " + value + ";",
-  );
+  const lines = Array.from(declarations(layerProperties(layer, parent)), ([property, value]) => {
+    const css =
+      layer.typographyToken !== undefined && tokenProperties.has(property)
+        ? "var(--type-" +
+          layer.typographyToken +
+          "-" +
+          property.replace(/^-webkit-/, "") +
+          ", " +
+          value +
+          ")"
+        : value;
+
+    return "  " + property + ": " + css + ";";
+  });
 
   return [".layer-" + selectorSlug(layer) + " {", ...lines, "}"].join("\n");
 }
