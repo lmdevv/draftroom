@@ -740,6 +740,8 @@ export function Inspector({
             ["Duplicate", "⌘ / Ctrl D"],
             ["Rename layer", "⌘ / Ctrl R"],
             ["Collapse layers", "Alt / Option L"],
+            ["Minimize interface", "Shift ."],
+            ["Hide interface", "⌘ / Ctrl ."],
           ].map(([label, key]) => (
             <div className="shortcut" key={label}>
               {label}

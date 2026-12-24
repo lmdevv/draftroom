@@ -10,6 +10,7 @@ import {
   useState,
   useSyncExternalStore,
 } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
   ChevronsDownUp,
@@ -21,6 +22,8 @@ import {
   Maximize,
   ScanSearch,
   Minus,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   Redo2,
   Undo2,
@@ -58,6 +61,7 @@ import { McpConnection } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
 import { copyShortcut, exportFactors } from "./export-controls.tsx";
 import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
+import { changeInterface, interfaceShortcut, type InterfaceMode } from "./interface-mode.ts";
 import { session } from "./session.ts";
 
 const initialFolds: FoldState = new Map();
@@ -97,6 +101,7 @@ function Editor() {
   const [measuring, setMeasuring] = useState(false);
   const [snapPixels, setSnapPixels] = useState(true);
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
+  const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>("full");
   const [navigation, navigateWithKey] = useReducer(navigationKeys, null);
   const [scale, setScale] = useState<keyof typeof exportFactors>("2");
   const main = useRef<HTMLElement>(null);
@@ -105,7 +110,10 @@ function Editor() {
   const temporaryNavigation = navigation?.mode ?? null;
 
   function hasActiveGesture() {
-    return main.current?.querySelector("[data-gesture]") != null;
+    return (
+      main.current?.querySelector("[data-gesture]") != null ||
+      document.querySelector(".item[data-dragging]") !== null
+    );
   }
 
   function center(target: "page" | "selection") {
@@ -148,6 +156,25 @@ function Editor() {
   useLayoutEffect(() => {
     restoreView();
   }, [activeFile, design.activePageId]);
+
+  function showInterface(next: InterfaceMode) {
+    const stage = main.current;
+
+    if (stage === null || interfaceMode === next || hasActiveGesture()) return;
+
+    const before = stage.getBoundingClientRect();
+    flushSync(() => setInterfaceMode(next));
+    const after = stage.getBoundingClientRect();
+    const dx = before.x - after.x;
+    const dy = before.y - after.y;
+
+    if (dx === 0 && dy === 0) return;
+    const shift = (view: Camera) => ({ ...view, x: view.x + dx, y: view.y + dy });
+    const saved = views.current.cameras;
+
+    for (const [id, view] of saved) saved.set(id, shift(view));
+    setCamera(shift);
+  }
 
   function zoom(factor: number) {
     const element = main.current;
@@ -215,7 +242,7 @@ function Editor() {
   const allClosed = tree.children.keys().every((id) => id === null || folded.has(id));
 
   function collapseTree() {
-    if (hasActiveGesture() || document.querySelector(".item[data-dragging]") !== null) return;
+    if (hasActiveGesture()) return;
     fold({ kind: "collapse", page, scene: tree });
   }
 
@@ -372,6 +399,16 @@ function Editor() {
       return;
     }
 
+    const visibility = interfaceShortcut(e);
+
+    if (visibility !== undefined) {
+      e.preventDefault();
+
+      if (!e.repeat) showInterface(changeInterface(interfaceMode, visibility));
+
+      return;
+    }
+
     if (!command && !e.shiftKey && e.altKey && e.code === "KeyL") {
       e.preventDefault();
 
@@ -383,9 +420,10 @@ function Editor() {
     if (command && !e.shiftKey && !e.altKey && key === "r" && selection.size > 0) {
       e.preventDefault();
 
-      if (!e.repeat && selection.size === 1 && !hasActiveGesture()) {
-        layerName.current?.focus();
-        layerName.current?.select();
+      if (!e.repeat && selection.size === 1 && !hasActiveGesture() && layerName.current !== null) {
+        showInterface("full");
+        layerName.current.focus();
+        layerName.current.select();
       }
 
       return;
@@ -697,7 +735,12 @@ function Editor() {
           />
         )}
       </aside>
-      <main ref={main}>
+      <main
+        ref={main}
+        data-interface={
+          interfaceMode === "full" || interfaceMode === "minimal" ? interfaceMode : "hidden"
+        }
+      >
         <Canvas
           key={design.activePageId}
           exportScale={exportFactors[scale]}
@@ -764,6 +807,16 @@ function Editor() {
               <ScanSearch />
             </button>
           ) : null}
+          <button
+            title={
+              interfaceMode === "full" ? "Minimize interface (Shift+.)" : "Restore panels (Shift+.)"
+            }
+            aria-label={interfaceMode === "full" ? "Minimize interface" : "Restore panels"}
+            aria-keyshortcuts="Shift+. Shift+&#92;"
+            onClick={() => showInterface(changeInterface(interfaceMode, "minimize"))}
+          >
+            {interfaceMode === "full" ? <PanelLeftClose /> : <PanelLeftOpen />}
+          </button>
         </div>
         <Toolbar tool={temporaryNavigation === "pan" ? "Hand" : tool} choose={choose} />
       </main>

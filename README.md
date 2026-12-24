@@ -25,6 +25,8 @@ Press `]` to bring selected layers to the front or `[` to send them to the back.
 
 Hold Space and drag to pan. Hold Z and click to zoom in at the pointer. Add Alt or Option to zoom out. Release Z to resume drawing with the same tool. On Windows and Linux, Ctrl+Space also activates zoom.
 
+Press Shift with period or backslash to minimize the interface. The header, drawing tools and zoom controls stay visible. The button at the end of the zoom controls restores the panels. Press Ctrl or Command with period to hide all controls, then use the same shortcut to return to the previous view.
+
 Use Ctrl or Command with the wheel to zoom at the pointer. Shift+1 fits the drawing. Shift+2 or **Zoom to selection** frames the selected layers. Ctrl or Command with 0 restores 100% zoom.
 
 At 600% zoom and above, **Pixel grid** shows individual document pixels. Toggle the grid with Ctrl or Command and the apostrophe key. The setting lasts until you reload the tab. Grid lines stay out of exported images.

@@ -251,17 +251,17 @@
       "id": "canvas.interface-visibility",
       "area": "canvas",
       "title": "Hide or minimize editor controls",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Use Command and period to toggle the interface. Compare with Shift and period or Shift and backslash to minimize it.",
       "acceptanceCriteria": [
         "Record which panels, tools and controls remain available in each mode. Check the canvas position and viewport after restoring.",
         "Check keyboard navigation, document history and shortcuts inside a text editor."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/interface.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/docs/support. Compare with original fixtures in the editor."
+      "notes": "Chromium covers hidden controls and minimized sidebars, zoomed selection bounds, page cameras, undo, active gestures, text editing and compact widths. https://paper.design/docs/support documents the shortcuts. Compare which controls remain visible, viewport anchoring and transitions between modes in Paper."
     },
     {
       "id": "canvas.layout-guides",

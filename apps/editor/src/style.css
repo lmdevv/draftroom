@@ -103,6 +103,7 @@ h2 svg {
   border-radius: 6px;
   padding: 8px;
   width: 185px;
+  text-overflow: ellipsis;
 }
 .status {
   color: var(--muted);
@@ -283,6 +284,17 @@ main {
   isolation: isolate;
   overflow: hidden;
 }
+#root:has(> main:not([data-interface="full"])) > aside,
+#root:has(> main[data-interface="hidden"]) > header,
+main[data-interface="hidden"] > :is(.zoom, .toolbar) {
+  display: none;
+}
+main[data-interface="minimal"] {
+  grid-area: 2 / 1 / -1 / -1;
+}
+main[data-interface="hidden"] {
+  grid-area: 1 / 1 / -1 / -1;
+}
 .stage {
   position: absolute;
   inset: 0;
@@ -422,6 +434,12 @@ button[aria-pressed="true"]:not(.item):hover {
   .name {
     width: 100px;
   }
+  .zoom {
+    right: 6px;
+  }
+  .zoom button {
+    padding-inline: 7px;
+  }
   .toolbar {
     gap: 1px;
     padding: 4px;
@@ -458,7 +476,6 @@ button[aria-pressed="true"]:not(.item):hover {
   }
   .zoom {
     top: 6px;
-    right: 6px;
   }
   .toolbar {
     bottom: 10px;

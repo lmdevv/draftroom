@@ -210,6 +210,12 @@ Ctrl or Command with R selects the current layer name in the inspector, even ins
 
 The [Solstice browser tests](../apps/editor/e2e/folding.spec.ts) exercise nested frames, locked descendants, page switches, reused file IDs, editing focus, history and reload. [Paper’s guide](https://paper.design/docs/support) documents both shortcuts. Compare repeat behavior, page retention, selection cues, rename location and blank names in a live editor.
 
+## Interface visibility
+
+Ctrl or Command with period hides the controls and restores the previous view. Shift with period or backslash toggles the sidebars. The minimized view keeps file actions, drawing tools and zoom controls available. The panel button beside zoom also toggles the sidebars. Each change compensates for the measured movement of the canvas origin, including saved page views. Renaming a layer restores the inspector.
+
+The [interface tests](../apps/editor/e2e/interface.spec.ts) exercise the poster at 125% zoom, drawing, Tab navigation, typography shortcuts, inline text, page changes and undo. At a 491-pixel viewport, selecting text at 800% zoom shows the grid and selection commands together. Compact spacing keeps the Zoom out button visible. [Paper’s guide](https://paper.design/docs/support) confirms the keys. Compare retained controls, camera placement and the return path from a hidden interface in a live editor.
+
 ## Next
 
-Check hiding and minimizing the interface. Preserve canvas position, selection, editable text and keyboard navigation when toggling panels. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.
+Implement digit shortcuts for layer opacity. Check single and paired digits, delayed keys, selection changes, text editing, protected layers, undo and reload. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.
