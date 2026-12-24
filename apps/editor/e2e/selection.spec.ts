@@ -120,7 +120,7 @@ test("reverse marquee at 125% selects intersections, previews, adds and cancels 
   await expect(page.getByTestId("marquee")).toHaveCount(0);
   await expect(chosen(page)).toHaveText(["Sunset", "Plum"]);
   await page.keyboard.press("Shift+ArrowRight");
-  expect((await bounds(layer(page, "plum"))).x).toBeCloseTo(box.x + 175);
+  expect((await bounds(layer(page, "plum"))).x).toBeCloseTo(box.x + 172.5);
   await page.keyboard.press("Control+z");
   expect((await bounds(layer(page, "plum"))).x).toBeCloseTo(box.x + 162.5);
   await item(page, "Undo").click();
@@ -252,11 +252,11 @@ test("canvas keys respect text fields, nudge in world units and keep undo bounda
   await expect(item(page, "Select")).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Shift+ArrowDown");
-  expect(await bounds(mint)).toMatchObject({ x: before.x + 1, y: before.y + 10 });
+  expect(await bounds(mint)).toMatchObject({ x: before.x + 1, y: before.y + 8 });
   await page.keyboard.press("Control+z");
   expect(await bounds(mint)).toMatchObject({ x: before.x + 1, y: before.y });
   await page.keyboard.press("Control+Shift+z");
-  expect(await bounds(mint)).toMatchObject({ x: before.x + 1, y: before.y + 10 });
+  expect(await bounds(mint)).toMatchObject({ x: before.x + 1, y: before.y + 8 });
   await page.keyboard.press("r");
   await expect(item(page, "Rectangle")).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("v");
@@ -290,4 +290,143 @@ test("the layer picker reaches covered layers and dismisses without changing sel
   await picker.getByRole("button", { name: "Mint", exact: true }).click();
   await expect(picker).toBeHidden();
   await expect(chosen(page)).toHaveText(["Mint"]);
+});
+
+test("nudge preferences survive reload and camera movement stays out of document history", async ({
+  page,
+}, info) => {
+  await open(page);
+  const small = page.getByLabel("Small nudge");
+  const large = page.getByLabel("Large nudge");
+  await expect(small).toHaveValue("1");
+  await expect(large).toHaveValue("8");
+  await small.fill("0.5");
+  await small.press("Enter");
+  await large.fill("-4");
+  await large.blur();
+  await expect(large).toHaveValue("8");
+  await large.fill("10");
+  await large.press("Enter");
+  await small.fill("3");
+  await small.press("Escape");
+  await expect(small).toHaveValue("0.5");
+  await page.reload();
+  await expect(large).toHaveValue("10");
+  await expect(small).toHaveValue("0.5");
+  await page.screenshot({ path: info.outputPath("nudge.png") });
+  const mint = layer(page, "mint");
+  const before = await bounds(mint);
+  await page.keyboard.press("Shift+ArrowRight");
+  const moved = await bounds(mint);
+  expect(moved.x).toBeLessThan(before.x);
+  await page.keyboard.press("Shift+ArrowLeft");
+  expect(await bounds(mint)).toEqual(before);
+  await expect(item(page, "Undo")).toBeDisabled();
+  await mint.click();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Shift+ArrowUp");
+  expect(await bounds(mint)).toMatchObject({ x: before.x - 0.5, y: before.y - 10 });
+  await page.keyboard.press("Control+z");
+  expect(await bounds(mint)).toMatchObject({ x: before.x - 0.5, y: before.y });
+  await expect(large).toHaveValue("10");
+  await large.fill("12");
+  await large.press("Enter");
+  await expect(item(page, "Redo")).toBeEnabled();
+  await item(page, "Redo").click();
+  expect(await bounds(mint)).toMatchObject({ x: before.x - 0.5, y: before.y - 10 });
+});
+
+test("unreadable nudge settings are kept until explicitly updated", async ({ page }) => {
+  await open(page);
+  await page.evaluate(() => localStorage.setItem("draftroom.nudge.v1", '{"small":1,"large":0}'));
+  await page.reload();
+  await expect(page.getByLabel("Large nudge")).toHaveValue("8");
+  await expect(page.locator(".right [role=alert], .right [role=status]")).toBeVisible();
+  await layer(page, "mint").click();
+  await page.keyboard.press("ArrowLeft");
+  expect(await page.evaluate(() => localStorage.getItem("draftroom.nudge.v1"))).toBe(
+    '{"small":1,"large":0}',
+  );
+  await page.keyboard.press("Escape");
+  const large = page.getByLabel("Large nudge");
+  await large.fill("12");
+  await large.press("Enter");
+  await page.reload();
+  await expect(large).toHaveValue("12");
+});
+
+test("arrows follow canvas axes inside a rotated frame and resize from the local top left", async ({
+  page,
+}) => {
+  await open(page, {
+    ...fixture,
+    layers: [
+      { ...frame, rotation: 90 },
+      { ...leaf, parent: frame.id, x: 80, y: 60 },
+    ],
+  });
+  await page.keyboard.press("=");
+  const mint = layer(page, "mint");
+  const before = await bounds(mint);
+  await mint.click();
+  await page.keyboard.press("Shift+ArrowRight");
+  expect(await bounds(mint)).toMatchObject({ x: before.x + 10, y: before.y });
+  await page.keyboard.press("Control+Shift+ArrowRight");
+  expect(await bounds(mint)).toMatchObject({
+    x: before.x + 10,
+    y: before.y,
+    height: before.height + 10,
+  });
+  await page.keyboard.press("Meta+ArrowUp");
+  expect(await bounds(mint)).toMatchObject({
+    x: before.x + 11.25,
+    y: before.y,
+    width: before.width - 1.25,
+  });
+  await page.keyboard.press("Control+z");
+  expect(await bounds(mint)).toMatchObject({ x: before.x + 10, y: before.y, width: before.width });
+});
+
+test("blocked preference writes keep the new step in this tab and document autosave working", async ({
+  page,
+}) => {
+  await open(page);
+  await page.evaluate(() => {
+    const save = localStorage.setItem.bind(localStorage);
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "draftroom.nudge.v1") throw new DOMException("Full", "QuotaExceededError");
+      save(key, value);
+    };
+  });
+  const large = page.getByLabel("Large nudge");
+  await large.fill("16");
+  await large.press("Enter");
+  await expect(large).toHaveValue("16");
+  await expect(page.locator(".right [role=alert], .right [role=status]")).toBeVisible();
+  const mint = layer(page, "mint");
+  const before = await bounds(mint);
+  await mint.click();
+  await page.keyboard.press("Shift+ArrowRight");
+  expect((await bounds(mint)).x).toBe(before.x + 16);
+  await page.reload();
+  await expect(large).toHaveValue("8");
+  await item(page, "Mint").click();
+  await expect(page.getByLabel("x", { exact: true })).toHaveValue("16");
+});
+
+test("a multi-layer keyboard resize skips locked layers and undoes as one edit", async ({
+  page,
+}) => {
+  await open(page);
+  const mint = layer(page, "mint");
+  const plumLayer = layer(page, "plum");
+  const locked = layer(page, "safe");
+  await page.keyboard.press("Control+a");
+  await page.keyboard.press("Control+Shift+ArrowDown");
+  expect((await bounds(mint)).height).toBe(88);
+  expect((await bounds(plumLayer)).height).toBe(88);
+  expect((await bounds(locked)).height).toBe(80);
+  await page.keyboard.press("Control+z");
+  expect((await bounds(mint)).height).toBe(80);
+  expect((await bounds(plumLayer)).height).toBe(80);
 });

@@ -200,3 +200,28 @@ test("manual resize starts at the rendered width and keeps vertical fill", async
   await button(page, "Undo").click();
   expect(await size(layer)).toEqual({ width: 250, height: 120 });
 });
+
+test("keyboard resize starts at rendered fill, respects limits and leaves untouched axes responsive", async ({
+  page,
+}) => {
+  const fill = { mode: "fill", min: null, max: null } as const;
+  await open(page, {
+    ...sheet,
+    layers: [strip, { ...card, widthSizing: { ...fill, min: 247 }, heightSizing: fill }, tab],
+  });
+  const left = page.locator('[data-id="card"]');
+  await button(page, "Card").click();
+  expect(await size(left)).toEqual({ width: 250, height: 120 });
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Control+Shift+ArrowLeft");
+  expect(await size(left)).toEqual({ width: 247, height: 120 });
+  await expect(page.getByLabel("Width sizing")).toHaveValue("fixed");
+  await expect(page.getByLabel("Height sizing")).toHaveValue("fill");
+  await page.keyboard.press("Control+ArrowLeft");
+  await page.keyboard.press("Control+z");
+  expect(await size(left)).toEqual({ width: 250, height: 120 });
+  await button(page, "Card").click();
+  await expect(page.getByLabel("Width sizing")).toHaveValue("fill");
+  await page.keyboard.press("Control+z");
+  await expect(left).toHaveCount(0);
+});

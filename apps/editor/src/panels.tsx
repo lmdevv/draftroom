@@ -28,6 +28,7 @@ import { TypographyControls } from "./typography-controls.tsx";
 import { MetricInput, SelectField, update, type Choice } from "./inspector-fields.tsx";
 import { editable } from "./selection.ts";
 import { session } from "./session.ts";
+import { isNudgeDistance, type NudgeSettings } from "./nudge.ts";
 
 const icons = {
   Frame,
@@ -623,9 +624,56 @@ function SizeLimits({
   );
 }
 
+function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
+  return (
+    <section>
+      <h2>Nudge settings</h2>
+      <div className="nudge-fields">
+        {(["small", "large"] as const).map((key) => {
+          const value = nudge.steps[key];
+
+          return (
+            <label className="field limit-field" key={key}>
+              <span>{key === "small" ? "Small · Arrows" : "Large · Shift + Arrows"}</span>
+              <input
+                type="number"
+                step="any"
+                aria-label={key === "small" ? "Small nudge" : "Large nudge"}
+                key={value}
+                defaultValue={value}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    e.currentTarget.value = String(value);
+                    e.currentTarget.blur();
+                  } else if (e.key === "Enter") e.currentTarget.blur();
+                }}
+                onBlur={(e) => {
+                  const next = e.currentTarget.valueAsNumber;
+
+                  if (!isNudgeDistance(next) || next === value) {
+                    e.currentTarget.value = String(value);
+
+                    return;
+                  }
+
+                  nudge.update({ ...nudge.steps, [key]: next });
+                }}
+              />
+              <span>px</span>
+            </label>
+          );
+        })}
+        {nudge.warning !== null ? <p role="alert">{nudge.warning}</p> : null}
+      </div>
+    </section>
+  );
+}
+
 type Details = {
   doc: Sheet;
   selection: ReadonlySet<LayerId>;
+  nudge: NudgeSettings;
   duplicate: () => void;
   remove: () => void;
   setAbsolute: (layer: Layer, mode: PositionMode) => void;
@@ -639,6 +687,7 @@ type Details = {
 export function Inspector({
   doc,
   selection,
+  nudge,
   duplicate,
   remove,
   setAbsolute,
@@ -665,6 +714,7 @@ export function Inspector({
               : "Select a layer to edit its properties."}
           </p>
         </section>
+        {selection.size === 0 ? <NudgeControls nudge={nudge} /> : null}
         <section>
           <h2>Shortcuts</h2>
           {[

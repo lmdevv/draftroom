@@ -24,10 +24,11 @@ import {
 } from "lucide-react";
 import { zoomAt, type Camera, type Layer, type LayerId, type Patch } from "@draftroom/core";
 import { Canvas, fresh } from "./canvas.tsx";
+import { useNudgeSettings } from "./nudge.ts";
 import { freezeFill } from "./sizing.ts";
 import { wrapLayers, removeFlexLayout, relativePose, relocate } from "./hierarchy.ts";
-import { axis, flowAxis, copies, fit, indexScene } from "./geometry.ts";
-import { editable, navigate, protectionEdits } from "./selection.ts";
+import { axis, copies, fit, indexScene } from "./geometry.ts";
+import { arrowEdits, editable, navigate, protectionEdits } from "./selection.ts";
 import { Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
 import { textShortcuts } from "./typography.ts";
 import { session } from "./session.ts";
@@ -41,6 +42,7 @@ const offsets = new Map([
 
 function Editor() {
   const { sheet, message, past, future } = useSyncExternalStore(session.subscribe, session.get);
+  const nudge = useNudgeSettings();
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [tool, choose] = useState<Tool>("Select");
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
@@ -231,6 +233,27 @@ function Editor() {
       if (e.altKey) return;
     }
 
+    const arrow = offsets.get(e.key);
+
+    if (arrow !== undefined) {
+      const amount = e.shiftKey ? nudge.steps.large : nudge.steps.small;
+      const delta = { x: arrow.x * amount, y: arrow.y * amount };
+
+      if (selection.size === 0) {
+        if (command) return;
+        setCamera((current) => ({ ...current, x: current.x - delta.x, y: current.y - delta.y }));
+      } else {
+        const scene = indexScene(sheet, command ? (main.current ?? undefined) : undefined);
+        const edits = arrowEdits(scene, members, command ? "resize" : "move", delta);
+
+        if (edits.size > 0) session.dispatch({ kind: "change", edits });
+      }
+
+      e.preventDefault();
+
+      return;
+    }
+
     if (key === "+" || key === "=") zoom(1.25);
     else if (key === "-") zoom(0.8);
     else if (command && key === "escape") clear();
@@ -245,23 +268,9 @@ function Editor() {
       else if (key === "s") session.download();
       else return;
     } else {
-      const arrow = offsets.get(e.key);
       const next = keys.get(key);
 
-      if (arrow !== undefined) {
-        const amount = e.shiftKey ? 10 : 1;
-        const edits = new Map<LayerId, Patch>();
-
-        const scene = indexScene(sheet);
-
-        for (const layer of editable(sheet.layers, selection)) {
-          if (layer.parent !== null && flowAxis(scene.byId.get(layer.parent), layer) !== undefined)
-            continue;
-          edits.set(layer.id, { x: layer.x + arrow.x * amount, y: layer.y + arrow.y * amount });
-        }
-
-        if (edits.size > 0) session.dispatch({ kind: "change", edits });
-      } else if (key === " ") setSpace(true);
+      if (key === " ") setSpace(true);
       else if (key === "escape" || key === "\\" || (key === "enter" && e.shiftKey)) {
         if (tool !== "Select") clear();
         else setSelection(navigate(indexScene(sheet), selection, "parent"));
@@ -446,6 +455,7 @@ function Editor() {
         <Toolbar tool={space ? "Hand" : tool} choose={choose} />
       </main>
       <Inspector
+        nudge={nudge}
         wrap={canWrap ? wrap : undefined}
         removeFlex={canRemoveFlex ? removeFlex : undefined}
         group={canGroup ? () => wrap("group") : undefined}

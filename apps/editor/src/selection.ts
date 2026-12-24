@@ -1,7 +1,8 @@
 import type { Layer, LayerId, Point, Patch } from "@draftroom/core";
 import { enclosingBox, relativePose } from "./hierarchy.ts";
 import { marqueeHits } from "./marquee.ts";
-import { ancestry, type Scene } from "./geometry.ts";
+import { resizeFromCorner } from "./sizing.ts";
+import { ancestry, flowAxis, type Scene } from "./geometry.ts";
 
 /** Only the highest selected editable layer in each branch receives a command. */
 export function editable(nodes: readonly Layer[], selected: ReadonlySet<LayerId>) {
@@ -21,6 +22,32 @@ export function editable(nodes: readonly Layer[], selected: ReadonlySet<LayerId>
   }
 
   return result;
+}
+
+/** Arrow movement follows canvas axes. Resizing changes the layer's own axes. */
+export function arrowEdits(
+  scene: Scene,
+  members: readonly Layer[],
+  action: "resize" | "move",
+  delta: Point,
+) {
+  const edits = new Map<LayerId, Patch>();
+
+  for (const item of members) {
+    const parent = item.parent === null ? undefined : scene.byId.get(item.parent);
+
+    if (action === "resize") {
+      const layer = scene.byId.get(item.id) ?? item;
+      const patch = resizeFromCorner(layer, parent, layer.width + delta.x, layer.height + delta.y);
+
+      if (patch !== undefined) edits.set(item.id, patch);
+    } else if (flowAxis(parent, item) === undefined) {
+      const { x, y } = relativePose(scene, item, item.parent, delta);
+      edits.set(item.id, { x, y });
+    }
+  }
+
+  return edits;
 }
 
 /** Direct selection can inspect group members without detaching them. */

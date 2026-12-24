@@ -48,6 +48,10 @@ A marquee previews intersections before release. Shift adds to the selection. Ct
 
 Shift+F puts siblings in a transparent frame. Shift+A wraps them in a stack in layer order. Draftroom uses the parent flow or the spread of the selected centers to choose an axis and estimates a uniform gap. Alt+Shift+A removes flex and freezes the current composition. The [wrapping tests](../apps/editor/e2e/wrap.spec.ts) cover nested stacks, changing direction and gap, a rotated pair, fractional positions, scrolling, undo and reload. [Paper’s guide](https://paper.design/docs/support) lists the shortcuts. Compare spacing, axis and order on irregular selections before marking this verified.
 
+## Keyboard movement and resizing
+
+[Paper’s shortcuts](https://paper.design/docs/support) specify one pixel for arrows and eight for Shift+Arrow. The earlier inventory assumed ten for Shift. The [keyboard tests](../apps/editor/e2e/selection.spec.ts) cover both defaults and custom half-pixel and ten-pixel steps. Preferences survive reload independently of document history. Arrow keys pan when nothing is selected. Ctrl or Command with arrows resizes each editable selection from its local top left. [Sizing tests](../apps/editor/e2e/sizing.spec.ts) exercise a constrained Fill child. Compare pan distance, multi-selection resizing and preferences with a live fixture.
+
 ## Next
 
-Correct the Shift+Arrow default from ten to eight pixels per Paper’s guide and expose nudge settings. Follow with HTML import and export and MCP access. Investigate selection scope and hit testing in an isolated Paper fixture.
+Build standalone HTML and CSS export and round-trip an original fixture through paste. [Paper’s paste guide](https://paper.design/docs/paste/html) describes inline style and text translation limits. Follow with MCP access and investigate remaining selection differences in an isolated Paper session.

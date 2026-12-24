@@ -223,17 +223,34 @@
       "area": "input",
       "title": "Core keyboard shortcuts and focus isolation",
       "status": "implemented",
-      "scenario": "Tool switches, arrow nudging (1px / 10px with Shift), duplicate, delete, and undo/redo respond reliably on the canvas without firing while typing in text fields or inline text layers.",
+      "scenario": "Tool switches, arrow nudging (1px / 8px with Shift by default), duplicate, delete, and undo/redo respond reliably on the canvas without firing while typing in text fields or inline text layers.",
       "acceptanceCriteria": [
         "Single-key tool shortcuts switch active tools when focus is on the canvas.",
-        "Arrow keys nudge selected layers by 1px (or 10px with Shift) and record undoable edits.",
+        "Arrow keys nudge by one pixel or eight with Shift by default. Configuring a ten-pixel step also works. Each edit can be undone.",
         "Typing inside inspector inputs or an active text layer never triggers canvas deletion or tool switches."
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/selection.spec.ts",
         "parityComparison": null
       },
-      "notes": "Chromium verifies tool switching, nudging by one and ten, duplicate, delete, undo, redo and inspector focus. Inline typing and clipboard tests also run in editor.spec.ts. Direct comparison is pending."
+      "notes": "Paper documents an eight-pixel Shift step at https://paper.design/docs/support. The previous inventory assumed ten. Both distances are covered. Inline typing and clipboard tests also run in editor.spec.ts. Direct comparison is pending."
+    },
+    {
+      "id": "input.arrow-actions",
+      "area": "input",
+      "title": "Nudge settings, keyboard panning and resizing",
+      "status": "implemented",
+      "scenario": "Configure nudge distances, pan with an empty selection and resize selected layers with Ctrl or Command and arrows.",
+      "acceptanceCriteria": [
+        "Positive nudge preferences persist separately from documents. Invalid storage remains intact until explicitly changed.",
+        "Arrows pan the empty selection without adding history and move selected layers along canvas axes at any zoom.",
+        "Keyboard resizing respects size limits and fixes only the changed axis. A multi-layer edit undoes in one step."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/selection.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "The guide at https://paper.design/docs/support covers the shortcuts. Pan distance and multi-select behavior need comparison. Additional tests in sizing.spec.ts cover Fill and minimum width."
     },
     {
       "id": "input.trackpad-gestures",
@@ -540,7 +557,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Candidate under review. Paper describes flattening inline text during HTML paste at https://paper.design/docs/paste/html. Check native editing separately before drawing a conclusion."
     },
     {
       "id": "text.web-fonts",
@@ -1050,7 +1067,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Paper documents inline styles, text flattening, input conversion, hidden layers and layer naming at https://paper.design/docs/paste/html. Check CSS and rich text translation limits on identical fixtures."
     },
     {
       "id": "import.figma-clipboard",

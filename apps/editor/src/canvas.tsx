@@ -22,7 +22,7 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import { ancestry, axis, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
-import { sizeStyle, fixedDimensions } from "./sizing.ts";
+import { sizeStyle, resizeFromCorner } from "./sizing.ts";
 import { relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
 import { editable, pointerTarget, marqueeSelection } from "./selection.ts";
@@ -296,24 +296,14 @@ function movement(
       layer.heightSizing,
     );
 
-    const dimensions = fixedDimensions(
+    const patch = resizeFromCorner(
       layer,
-      width === Math.round(layer.width) ? undefined : width,
-      height === Math.round(layer.height) ? undefined : height,
+      layer.parent === null ? undefined : scene.byId.get(layer.parent),
+      width === Math.round(layer.width) ? layer.width : width,
+      height === Math.round(layer.height) ? layer.height : height,
     );
 
-    const angle = (layer.rotation * Math.PI) / 180;
-    const dw = (width - layer.width) / 2;
-    const dh = (height - layer.height) / 2;
-
-    if (layer.parent !== null && flowAxis(scene.byId.get(layer.parent), layer) !== undefined)
-      edits.set(layer.id, dimensions);
-    else
-      edits.set(layer.id, {
-        ...dimensions,
-        x: layer.x + dw * (Math.cos(angle) - 1) - dh * Math.sin(angle),
-        y: layer.y + dh * (Math.cos(angle) - 1) + dw * Math.sin(angle),
-      });
+    if (patch !== undefined) edits.set(layer.id, patch);
   } else {
     for (const item of gesture.layers) {
       const from = insideParent(scene, item.parent, gesture.start);
@@ -329,7 +319,7 @@ function movement(
     }
   }
 
-  return { kind: "change", edits };
+  return edits.size === 0 ? null : { kind: "change", edits };
 }
 
 function location(e: PointerEvent<HTMLDivElement>) {
