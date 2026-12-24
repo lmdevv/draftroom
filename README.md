@@ -19,6 +19,10 @@ Select a frame and set Direction to Row or Column to arrange its children. Adjus
 
 Choose Width sizing and Height sizing separately. Hug fits text or a stack to its content. Fill shares available space with other Fill layers along the stack and stretches across it. Use Size limits to set optional minimums and maximums. Fixed restores the saved dimension. Dragging a resize handle sets the axes you change to Fixed.
 
+For text, use Hug on both axes to follow explicit lines. Choose Fixed width and Hug height to wrap. Text overflow can clip, show a single line with an ellipsis, or clamp to a line count. Double-click to edit all the text, including hidden lines.
+
+Typography applies to the whole text layer. Line height accepts a multiplier, pixels or a percentage. Letter spacing accepts pixels, including bare numbers, or a percentage of font size. Ctrl or Command with B or I toggles bold or italic on selected layers. Use Ctrl or Command with Shift and comma or period to change font size.
+
 Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
 
 Drag a layer into a frame or back onto the canvas. In Layers, drop on the center of a frame row to nest the layer, at the edge of a sibling row to reorder it, or on Move to canvas to lift it out. A move in Layers keeps the layer in place on screen, so a clipping frame can hide it.

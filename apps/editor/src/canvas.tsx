@@ -10,6 +10,7 @@ import {
   apply,
   constrained,
   LayerId,
+  typographyOf,
   newLayer,
   toWorld,
   zoomAt,
@@ -24,6 +25,7 @@ import { ancestry, axis, flowAxis, indexScene, insideParent, type Scene } from "
 import { sizeStyle, fixedDimensions } from "./sizing.ts";
 import { relocate } from "./hierarchy.ts";
 import { editable, type Tool } from "./panels.tsx";
+import { typeStyle, textBox } from "./typography.ts";
 import { session } from "./session.ts";
 
 export function fresh() {
@@ -55,6 +57,7 @@ type TextEditor = { id: LayerId; finish: () => void };
 function InlineText({ layer, finish }: { layer: Layer; finish: () => void }) {
   const input = useRef<HTMLTextAreaElement>(null);
   const [draft, setDraft] = useState(layer.text);
+  const style = typeStyle(typographyOf(layer));
   useLayoutEffect(() => {
     input.current?.focus();
     input.current?.select();
@@ -62,13 +65,14 @@ function InlineText({ layer, finish }: { layer: Layer; finish: () => void }) {
 
   return (
     <>
-      <span className="copy" aria-hidden="true" style={{ visibility: "hidden" }}>
+      <span className="copy" aria-hidden="true" style={{ ...style, visibility: "hidden" }}>
         {draft + "\u200b"}
       </span>
       <textarea
         ref={input}
         aria-label="Edit on canvas"
         className="copy inline"
+        style={style}
         value={draft}
         onChange={(event) => setDraft(event.currentTarget.value)}
         onKeyDown={(event) => {
@@ -109,6 +113,7 @@ function renderTree(
     if (node.hidden) return null;
     const flow = flowAxis(container, node);
     const text = node.kind === "Text";
+    const type = text ? typographyOf(node) : undefined;
     const selected = selection.has(node.id);
     const frame = node.kind === "Frame";
     const direction = axis(node);
@@ -154,8 +159,14 @@ function renderTree(
         ) : null}
         {editor?.id === node.id ? (
           <InlineText layer={node} finish={editor.finish} />
-        ) : text ? (
-          <span className="copy">{node.text}</span>
+        ) : type !== undefined ? (
+          <span
+            className="copy"
+            data-final-line={node.text === "" || node.text.endsWith("\n") ? true : undefined}
+            style={{ ...typeStyle(type), ...textBox(type) }}
+          >
+            {node.text}
+          </span>
         ) : null}
         {frame ? (
           <div

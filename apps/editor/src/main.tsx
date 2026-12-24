@@ -1,4 +1,5 @@
 import "@fontsource-variable/inter/index.css";
+import "@fontsource-variable/inter/wght-italic.css";
 import "./style.css";
 import {
   useEffect,
@@ -27,6 +28,7 @@ import { freezeFill } from "./sizing.ts";
 import { groupFrame, relativePose, relocate } from "./hierarchy.ts";
 import { axis, flowAxis, copies, fit, indexScene } from "./geometry.ts";
 import { editable, Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
+import { textShortcuts } from "./typography.ts";
 import { session } from "./session.ts";
 
 const offsets = new Map([
@@ -179,10 +181,23 @@ function Editor() {
       e.target instanceof HTMLSelectElement ||
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLTextAreaElement ||
-      e.isComposing ||
-      e.altKey
+      e.isComposing
     )
       return;
+
+    if (e.ctrlKey || e.metaKey || e.altKey) {
+      const edits = textShortcuts(e, members);
+
+      if (edits.size > 0) {
+        e.preventDefault();
+        session.dispatch({ kind: "change", edits });
+
+        return;
+      }
+
+      if (e.altKey) return;
+    }
+
     const key = e.key.toLowerCase();
 
     if (key === "+" || key === "=") zoom(1.25);

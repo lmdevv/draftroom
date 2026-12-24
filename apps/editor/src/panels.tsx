@@ -22,8 +22,10 @@ import {
   Type,
   Ungroup,
 } from "lucide-react";
-import { movableLayer, type LayerId, type Layer, type Patch, type Sheet } from "@draftroom/core";
+import { movableLayer, type Layer, type LayerId, type Sheet } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
+import { TypographyControls } from "./typography-controls.tsx";
+import { MetricInput, SelectField, update, type Choice } from "./inspector-fields.tsx";
 import { session } from "./session.ts";
 
 const icons = {
@@ -66,10 +68,6 @@ export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => 
       })}
     </div>
   );
-}
-
-function update(id: LayerId, edit: Patch) {
-  session.dispatch({ kind: "change", edits: new Map([[id, edit]]) });
 }
 
 type LayerProps = {
@@ -269,8 +267,6 @@ export function Layers({ scene, selected, select, reparent }: LayerProps) {
   );
 }
 
-type Metric = "x" | "y" | "width" | "height" | "rotation" | "radius" | "fontSize" | "opacity";
-
 type FrameLayout = NonNullable<Layer["layout"]>;
 
 type LayoutDirection = FrameLayout["direction"];
@@ -290,8 +286,6 @@ type LayerSizing = NonNullable<Layer["widthSizing"]>;
 type SizingMode = LayerSizing["mode"];
 
 type PositionMode = "flow" | "absolute";
-
-type Choice<T extends string> = { readonly value: T; readonly label: string };
 
 const defaultPins: LayerPins = { horizontal: "start", vertical: "start" };
 
@@ -381,39 +375,6 @@ const overflowOptions: readonly Choice<FrameOverflow>[] = [
   { value: "visible", label: "Visible" },
   { value: "scroll", label: "Scroll" },
 ];
-
-function SelectField<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: readonly Choice<T>[];
-  onChange: (next: T) => void;
-}) {
-  return (
-    <label className="field frame-select">
-      <span>{label}</span>
-      <select
-        aria-label={label}
-        value={value}
-        onChange={(e) => {
-          const picked = options.find((option) => option.value === e.currentTarget.value);
-
-          if (picked !== undefined && picked.value !== value) onChange(picked.value);
-        }}
-      >
-        {options.map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
 
 function SpacingInput({
   label,
@@ -516,48 +477,6 @@ function FrameControls({ layer }: { layer: Layer }) {
         />
       </div>
     </section>
-  );
-}
-
-function MetricInput({ label, field, layer }: { label: string; field: Metric; layer: Layer }) {
-  const percent = field === "opacity";
-  const value = layer[field] * (percent ? 100 : 1);
-
-  return (
-    <label className="field">
-      <span>{label}</span>
-      <input
-        type="number"
-        aria-label={field}
-        key={value}
-        defaultValue={Number(value.toFixed(2))}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-        }}
-        onBlur={(e) => {
-          const next = e.currentTarget.valueAsNumber;
-
-          if (!Number.isFinite(next) || next === Number(value.toFixed(2))) {
-            e.currentTarget.value = String(value);
-
-            return;
-          }
-
-          const result = percent
-            ? Math.max(0, Math.min(100, next)) / 100
-            : field === "width" || field === "height" || field === "fontSize"
-              ? Math.max(1, next)
-              : field === "radius"
-                ? Math.max(0, next)
-                : next;
-
-          e.currentTarget.value = String(percent ? result * 100 : result);
-
-          if (result !== layer[field]) update(layer.id, { [field]: result });
-        }}
-      />
-      {percent ? "%" : null}
-    </label>
   );
 }
 
@@ -893,7 +812,7 @@ export function Inspector({
               />
               <SizeLimits id={id} widthSizing={widthSizing} heightSizing={heightSizing} />
               <MetricInput label="°" field="rotation" layer={first} />
-              {kind === "Ellipse" || first.group === true ? null : (
+              {kind === "Ellipse" || kind === "Text" || first.group === true ? null : (
                 <MetricInput label="Radius" field="radius" layer={first} />
               )}
               {parent !== undefined && !inFlow ? (
@@ -932,31 +851,7 @@ export function Inspector({
               <MetricInput label="α" field="opacity" layer={first} />
             </div>
           </section>
-          {kind === "Text" ? (
-            <section>
-              <h2>Typography</h2>
-              <textarea
-                aria-label="Text content"
-                key={first.text}
-                defaultValue={first.text}
-                onBlur={(e) => {
-                  const text = e.currentTarget.value;
-
-                  if (text !== first.text) update(id, { text });
-                }}
-              />
-              <div className="fields">
-                <MetricInput field="fontSize" label="Size" layer={first} />
-                <button
-                  className="field"
-                  aria-pressed={first.bold}
-                  onClick={() => update(id, { bold: !first.bold })}
-                >
-                  Bold
-                </button>
-              </div>
-            </section>
-          ) : null}
+          {kind === "Text" ? <TypographyControls layer={first} /> : null}
         </>
       ) : null}
     </aside>

@@ -1,0 +1,18 @@
+.type-field {
+  grid-column: 1 / -1;
+}
+.type-field span {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+.type-field input {
+  text-align: right;
+}
+.type-emphasis {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.type-emphasis button {
+  padding-inline: 0;
+}

@@ -32,6 +32,12 @@ Fixed keeps the saved dimensions. Hug follows the content of a stack or text lay
 
 [Paper’s build log](https://paper.design/build-log) mentions wrapping selections of flex frames and WebMCP in the browser. Both have separate open scenarios in the inventory. Tool availability and exact interaction details need direct comparison.
 
+## Typography and text sizing
+
+Text layers now share typography settings between the canvas and inline editor. The [browser tests](../apps/editor/e2e/typography.spec.ts) use an original mill sign to cover explicit and wrapped lines, truncation without loss, font changes inside a stack, shortcuts, reload and undo. [Paper’s shortcut guide](https://paper.design/docs/support) documents the typography key combinations. The exact step sizes are Draftroom defaults pending comparison. Installed Inter and generic browser families are available. Web font discovery and formatting individual ranges remain open.
+
+The connected Paper resource list exposed no private draft folder during the reference check. No team files were modified. Compare against the same fixture in an isolated session before marking the scenarios verified.
+
 ## Next
 
-Finish text auto-sizing with wrapping and optional truncation. Exercise inline edits and undo in a constrained text box. Continue with selection, wrapping layers in flex, HTML import and export, and MCP access.
+Support marquee selection, deep selection and lock and hide guards. Continue with wrapping layers in flex, HTML import and export, and MCP access.

@@ -9,6 +9,7 @@ import {
   toWorld,
   writeSheet,
   zoomAt,
+  type Typography,
   type Sheet,
 } from "./index.ts";
 
@@ -210,5 +211,47 @@ it.effect("round trips responsive dimensions and rejects contradictory sizing ru
         yield* Effect.isFailure(readSheet(JSON.stringify({ ...doc, layers: [frame, invalid] }))),
       );
     }
+  }),
+);
+
+it.effect("keeps text layout through JSON and rejects malformed typography", () =>
+  Effect.gen(function* () {
+    const typography: Typography = {
+      family: "serif",
+      weight: 600,
+      lineHeight: "135%",
+      letterSpacing: "-0.75px",
+      align: "center",
+      transform: "capitalize",
+      decoration: "underline",
+      overflow: "clamp",
+      lines: 2,
+    };
+
+    const styled = { ...doc, layers: [frame, { ...text, typography }] };
+    assert.deepEqual(yield* readSheet(yield* writeSheet(styled)), styled);
+
+    for (const patch of [
+      { weight: 0 },
+      { lineHeight: "0px" },
+      { lines: 1.5 },
+      { letterSpacing: "calc(1px)" },
+      { lineHeight: "1em" },
+      { letterSpacing: "1.5.3%" },
+      { align: "middle" },
+      { family: "unknown" },
+      { overflow: "erase" },
+    ]) {
+      const invalid = { ...text, typography: { ...typography, ...patch } };
+      assert.isTrue(
+        yield* Effect.isFailure(readSheet(JSON.stringify({ ...doc, layers: [frame, invalid] }))),
+      );
+    }
+
+    assert.isTrue(
+      yield* Effect.isFailure(
+        readSheet(JSON.stringify({ ...doc, layers: [{ ...frame, typography }] })),
+      ),
+    );
   }),
 );

@@ -296,9 +296,10 @@ main {
 .copy {
   display: block;
   white-space: pre-wrap;
-  line-height: 1.1;
-  letter-spacing: -0.04em;
   overflow-wrap: break-word;
+}
+.copy[data-final-line]::after {
+  content: "\200b";
 }
 .caption {
   position: absolute;

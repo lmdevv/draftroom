@@ -1,4 +1,7 @@
 import { Effect, Schema } from "effect";
+import { Typography } from "./typography.ts";
+
+export { typographyOf, isTypeMetric, Typography } from "./typography.ts";
 
 export const LayerId = Schema.NonEmptyString.pipe(Schema.brand("LayerId"));
 
@@ -49,6 +52,7 @@ export const Layer = Schema.Struct({
   opacity: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
   radius: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
   text: Schema.String,
+  typography: Schema.optionalKey(Typography),
   fontSize: dimension,
   bold: Schema.Boolean,
   hidden: Schema.Boolean,
@@ -111,6 +115,8 @@ function validTree(doc: Sheet) {
     if (ids.has(layer.id) || (layer.parent !== null && !frames.has(layer.parent))) return false;
 
     if (layer.parent === null && layer.pins != null) return false;
+
+    if (layer.kind !== "Text" && layer.typography !== undefined) return false;
     ids.add(layer.id);
 
     if (layer.kind === "Frame") frames.add(layer.id);

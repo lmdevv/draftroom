@@ -495,7 +495,7 @@
       "id": "text.typography-controls",
       "area": "text",
       "title": "Typography property controls",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Adjusting font family, weight, size, line-height, letter-spacing, text alignment, transform, and decoration updates rendered text and layout metrics immediately.",
       "acceptanceCriteria": [
         "Each typography property maps cleanly to CSS font/text rendering on the canvas and persists through save/reload.",
@@ -503,16 +503,16 @@
         "Changing typography properties on a text layer inside a hug-contents frame triggers immediate parent reflow."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/typography.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Inter and browser family choices, numeric weight, emphasis, alignment, case, decoration and metrics apply to whole layers. Paper documents text shortcuts at https://paper.design/docs/support. Exact increments and live behavior still need comparison."
     },
     {
       "id": "text.auto-sizing",
       "area": "text",
       "title": "Auto-width, auto-height, and fixed text box sizing",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Text layers support auto-width, auto-height (wrapping within fixed width), and fixed-size clipping/ellipsis modes that measure text accurately across edits.",
       "acceptanceCriteria": [
         "Auto-width text expands horizontally on a single line until an explicit newline is entered.",
@@ -520,10 +520,10 @@
         "Fixed-size text respects explicit width/height and supports optional line-clamp or ellipsis truncation."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/typography.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "The browser tests cover Hug, explicit trailing lines, wrapping, clip, ellipsis, line clamping, inline edits, undo and reload."
     },
     {
       "id": "text.rich-ranges",
