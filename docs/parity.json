@@ -551,18 +551,18 @@
     {
       "id": "layout.resize-shortcuts",
       "area": "layout",
-      "title": "Resize to fit content or fill a container from the keyboard",
-      "status": "open",
-      "scenario": "Use Option, Shift and Command with R to fit content or F to fill the container.",
+      "title": "Fit content or fill a container from the keyboard and resize handles",
+      "status": "implemented",
+      "scenario": "Use Option, Shift and Command with R to fit content or F to fill the container. Double-click a resize handle to fit, or hold Option while double-clicking to fill.",
       "acceptanceCriteria": [
         "Compare resulting bounds, content positions and sizing modes for text, freeform frames and flex layouts.",
-        "Check pinned children, top-level layers, mixed selections, undo and redo. Confirm text editing retains its own key handling."
+        "Check pinned children, top-level layers, mixed selections, undo and redo. Confirm text editing retains its own key handling. Test handles on transparent selections and at fractional zoom."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/resize-commands.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/support lists both shortcuts. Confirm which axes change and whether the size follows later edits."
+      "notes": "https://paper.design/docs/support lists the shortcuts. https://paper.design/build-log describes the handle gestures. Draftroom fits freeform frames once, uses Hug for text and flex, and fills both axes inside a parent. Compare repeated commands, constraints, scrolling, rotation, rounded dimensions and individual edge handles in Paper."
     },
     {
       "id": "layout.wrap-selection",
@@ -1630,6 +1630,7 @@
         "Dropping an image creates a layer sized to the image's natural aspect ratio and renders it immediately.",
         "Use Command, Shift and K to choose an image and verify that cancelling leaves the document unchanged.",
         "Image fill fit modes (cover, contain, fill) behave consistently with CSS object-fit.",
+        "Hold Command while dragging a resize handle to crop an image. Check the visible area, restored bounds after undo and persistence after reload.",
         "Saving and reloading the document preserves imported image assets without broken links."
       ],
       "evidence": {

@@ -29,6 +29,7 @@ import { relativePose, relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
 import { pointerTarget, marqueeSelection } from "./selection.ts";
 import { typeStyle } from "./typography.ts";
+import type { ResizeAction } from "./resize-selection.ts";
 import type { TransferAction } from "./layer-transfer.ts";
 import type { CopyOptions } from "./copy-layer.ts";
 import { LayerPicker, layersAt, type Picker } from "./layer-picker.tsx";
@@ -76,6 +77,7 @@ type View = {
   choose: (tool: Tool) => void;
   setCamera: (camera: Camera) => void;
   setSelection: (selection: Set<LayerId>) => void;
+  resizeSelection: (action: ResizeAction) => void;
   transfer: (action: TransferAction) => void;
   copySelection: (options: CopyOptions) => void;
 };
@@ -253,6 +255,7 @@ export function Canvas({
   choose,
   copySelection,
   transfer,
+  resizeSelection,
 }: View) {
   const stage = useRef<HTMLDivElement>(null);
   const [gesture, start] = useState<Gesture | null>(null);
@@ -656,11 +659,25 @@ export function Canvas({
           )
             return;
 
-          const element = document
-            .elementFromPoint(e.clientX, e.clientY)
-            ?.closest<HTMLElement>("[data-id]");
+          // Pointer capture can retarget the click to the stage, including projected grips.
+          const target = document.elementFromPoint(e.clientX, e.clientY);
 
-          if (element?.dataset.id === undefined || !e.currentTarget.contains(element)) return;
+          if (target === null || !e.currentTarget.contains(target)) return;
+          const grip = target.closest<HTMLElement>("[data-resize]");
+
+          if (
+            grip?.dataset.resize !== undefined &&
+            outlines.has(LayerId.make(grip.dataset.resize))
+          ) {
+            e.preventDefault();
+            resizeSelection(e.altKey ? "fill" : "fit");
+
+            return;
+          }
+
+          const element = target.closest<HTMLElement>("[data-id]");
+
+          if (element?.dataset.id === undefined) return;
           const hit = pointerTarget(active, LayerId.make(element.dataset.id), selection, true);
 
           if (hit === undefined) return;

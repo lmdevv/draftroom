@@ -330,3 +330,23 @@ it.effect("reads earlier documents with no border and round trips solid borders"
     assert.isTrue(invalid);
   }),
 );
+
+it.effect("a filled axis follows the container without also applying the stored pin", () =>
+  Effect.gen(function* () {
+    const child = {
+      ...text,
+      x: 0,
+      widthSizing: { mode: "fill", min: null, max: null } as const,
+      pins: { horizontal: "end", vertical: "stretch" } as const,
+    };
+
+    const source = { ...doc, layers: [frame, child] };
+
+    const changed = yield* commit(source, {
+      kind: "change",
+      edits: new Map([[frame.id, { width: 390, height: 124 }]]),
+    });
+
+    assert.deepEqual(changed.layers[1], { ...child, height: 60 });
+  }),
+);

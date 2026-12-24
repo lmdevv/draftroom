@@ -99,7 +99,11 @@ function pinnedAxis(
   origin: number,
   length: number,
   delta: number,
+  sizing: Layer["widthSizing"],
 ) {
+  // Fill already resolves against the new parent size on this axis.
+  if (sizing?.mode === "fill") return { origin, length };
+
   switch (mode) {
     case "start":
       return { origin, length };
@@ -128,8 +132,22 @@ function change(doc: Sheet, edits: ReadonlyMap<LayerId, Patch>): Sheet {
     let next = layer;
 
     if (parent !== undefined && layer.pins != null) {
-      const across = pinnedAxis(layer.pins.horizontal, layer.x, layer.width, parent.width);
-      const down = pinnedAxis(layer.pins.vertical, layer.y, layer.height, parent.height);
+      const across = pinnedAxis(
+        layer.pins.horizontal,
+        layer.x,
+        layer.width,
+        parent.width,
+        layer.widthSizing,
+      );
+
+      const down = pinnedAxis(
+        layer.pins.vertical,
+        layer.y,
+        layer.height,
+        parent.height,
+        layer.heightSizing,
+      );
+
       next = {
         ...layer,
         x: across.origin,

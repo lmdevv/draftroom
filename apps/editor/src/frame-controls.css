@@ -80,6 +80,11 @@
 .wrap-actions .wrap-remove {
   grid-column: 1 / -1;
 }
+.rendered-size {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+  font-size: 11px;
+}
 .fill-head {
   display: flex;
   align-items: center;

@@ -272,6 +272,14 @@ The [Mail room tests](../apps/editor/e2e/paste-at.spec.ts) use a stamp with a te
 
 The [core tests](../packages/core/src/paste-at.test.ts) check interleaved descendants, deep nesting and protection before insertion. Browser checks include a delayed read, denied access, malformed data, HTML fallback and native name editing. [Paper’s shortcut guide](https://paper.design/docs/support) identifies the commands. Compare exact placement, flex sizing, pins and protected targets on the same original fixture before marking parity verified.
 
+## Fit content and fill container
+
+[Paper’s shortcuts](https://paper.design/docs/support) identify both resize commands. Its [build log](https://paper.design/build-log) also describes double-clicking resize handles, rounded size reporting and cropping images during resize. The inventory now includes those interactions. Image cropping remains open.
+
+The [Night train tests](../apps/editor/e2e/resize-commands.spec.ts) exercise keyboard commands, the inspector and the current corner handle. I inspected the fitted row, multiline text, two Fill layers sharing a row, a pinned layer after its parent grew, a rotated ticket and a scrolled frame. A 167.6 × 82.25 limit displayed as 168 × 82 at 125% zoom. Rotation can put part of an absolute Fill layer outside a clipping parent. Compare placement, constraints and edge handles directly in Paper.
+
+[Freeform geometry tests](../apps/editor/src/fit-frame.test.ts) check rotated envelopes, borders and pinned descendants. Fitting rebases direct children, including hidden ones, and freezes a visible child’s Fill dimension when that axis of the frame changes. In a flex parent the fitted frame retains its slot. A maximum size can keep content scrollable. Repeating Fit leaves history unchanged even when the browser rounds CSS geometry. [Pin tests](../packages/core/src/editor.test.ts) check that a filled axis ignores pin displacement while keeping the stored pin.
+
 ## Next
 
-Implement the fit content and fill container shortcuts. Check text, freeform and flex frames, pinned children, mixed selections, subsequent edits and undo. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.
+Implement style copy and paste across layer types. Preserve Ctrl+Alt+V for vertical distribution and cover Command+Option+V separately. Check mixed selections, locked layers and undo. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.

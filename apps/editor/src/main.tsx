@@ -50,6 +50,8 @@ import { foldLayers, type FoldState } from "./layer-folds.ts";
 import { Canvas, fresh } from "./canvas.tsx";
 import { detachBranches, placementShortcut, type TransferAction } from "./layer-transfer.ts";
 import { useNudgeSettings } from "./nudge.ts";
+import { resizeShortcut } from "./resize-controls.tsx";
+import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
 import { freezeFill } from "./sizing.ts";
 import { wrapLayers, removeFlexLayout, relativePose, relocate } from "./hierarchy.ts";
 import { fit } from "./viewport.ts";
@@ -307,6 +309,15 @@ function Editor() {
     session.dispatch({ kind: "order", ids: selection, direction });
   }
 
+  function resizeSelection(action: ResizeAction) {
+    const stage = main.current;
+
+    if (sample !== null || stage === null || members.length === 0 || hasActiveGesture()) return;
+    const edits = resizeEdits(indexScene(sheet, stage), members, action);
+
+    if (edits.size > 0) session.dispatch({ kind: "change", edits });
+  }
+
   function arrange(action: Arrangement) {
     if (!canAlign || (action.mode === "distribute" && !canDistribute) || hasActiveGesture()) return;
     const scene = indexScene(sheet, main.current ?? undefined);
@@ -511,6 +522,16 @@ function Editor() {
       e.preventDefault();
 
       if (!e.repeat) void transfer(key === "x" ? "cut" : "copy");
+
+      return;
+    }
+
+    const resize = resizeShortcut(e);
+
+    if (resize !== undefined && selection.size > 0) {
+      e.preventDefault();
+
+      if (!e.repeat) resizeSelection(resize);
 
       return;
     }
@@ -969,6 +990,7 @@ function Editor() {
         <Canvas
           key={design.activePageId}
           exportScale={exportFactors[scale]}
+          resizeSelection={resizeSelection}
           transfer={(action) => {
             void transfer(action);
           }}
@@ -1052,6 +1074,8 @@ function Editor() {
       </main>
       {sample === null ? null : <Eyedropper request={sample} dismiss={() => setSample(null)} />}
       <Inspector
+        stage={main}
+        resizeSelection={resizeSelection}
         sample={beginSample}
         nameRef={layerName}
         swap={swapSelectionPaints}

@@ -1,0 +1,100 @@
+import { constrained, visibleStroke, type Layer, type LayerId, type Patch } from "@draftroom/core";
+import { axis, flowAxis, type Scene } from "./geometry.ts";
+import { enclosingBox } from "./hierarchy.ts";
+import { fixedDimensions } from "./sizing.ts";
+
+// Ignore rotation noise so a second fit doesn't create an undo step.
+function settled(value: number) {
+  return Math.abs(value) < 1e-9 ? 0 : value;
+}
+
+/** The browser rounds fixed CSS boxes. A matching saved size is already fitted. */
+function halfChange(target: number, saved: number, measured: number, sizing: Layer["widthSizing"]) {
+  if (sizing?.mode !== "fill" && settled(target - saved) === 0) return 0;
+
+  return settled(target - measured) / 2;
+}
+
+/** Only compensate for the scroll the browser loses when the content shrinks. */
+function scrollLoss(offset: number, content: number, size: number) {
+  return Math.max(0, offset - Math.max(0, content - size));
+}
+
+/** Rebase direct children around their visible envelope in the frame's local coordinates. */
+export function fitFrame(scene: Scene, frame: Layer): ReadonlyMap<LayerId, Patch> {
+  const edits = new Map<LayerId, Patch>();
+
+  if (frame.kind !== "Frame" || frame.locked || frame.hidden || axis(frame) !== undefined)
+    return edits;
+  const children = scene.children.get(frame.id) ?? [];
+
+  const visible = children
+    .filter((child) => !child.hidden)
+    .map((child) => scene.byId.get(child.id) ?? child);
+
+  if (visible.length === 0) return edits;
+
+  const measured = scene.byId.get(frame.id) ?? frame;
+  const box = enclosingBox(visible);
+  const border = visibleStroke(frame.border)?.width ?? 0;
+  const contentWidth = box.width + 2 * border;
+  const contentHeight = box.height + 2 * border;
+  const width = constrained(contentWidth, frame.widthSizing);
+  const height = constrained(contentHeight, frame.heightSizing);
+
+  const dw = halfChange(width, frame.width, measured.width, frame.widthSizing);
+  const dh = halfChange(height, frame.height, measured.height, frame.heightSizing);
+  const left = settled(box.x);
+  const top = settled(box.y);
+  const fixWidth = dw !== 0 || frame.widthSizing?.mode === "fill";
+  const fixHeight = dh !== 0 || frame.heightSizing?.mode === "fill";
+
+  if (!fixWidth && !fixHeight && left === 0 && top === 0) return edits;
+
+  const dimensions = fixedDimensions(
+    frame,
+    fixWidth ? width : undefined,
+    fixHeight ? height : undefined,
+  );
+
+  const parent = frame.parent === null ? undefined : scene.byId.get(frame.parent);
+
+  if (flowAxis(parent, frame) === undefined) {
+    // Rotate the displacement of the center before deriving the new top left.
+    const scroll = scene.scroll.get(frame.id);
+    const dx = left + dw - scrollLoss(scroll?.x ?? 0, contentWidth, width);
+    const dy = top + dh - scrollLoss(scroll?.y ?? 0, contentHeight, height);
+    const angle = (frame.rotation * Math.PI) / 180;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    edits.set(frame.id, {
+      ...dimensions,
+      x: frame.x + settled(dx * cos - dy * sin - dw),
+      y: frame.y + settled(dx * sin + dy * cos - dh),
+    });
+  } else if (fixWidth || fixHeight) {
+    edits.set(frame.id, dimensions);
+  }
+
+  for (const child of children) {
+    const measuredChild = scene.byId.get(child.id) ?? child;
+    const freezeWidth = !child.hidden && dw !== 0 && child.widthSizing?.mode === "fill";
+    const freezeHeight = !child.hidden && dh !== 0 && child.heightSizing?.mode === "fill";
+
+    if (left === 0 && top === 0 && child.pins == null && !freezeWidth && !freezeHeight) continue;
+    // Explicit geometry takes precedence over automatic pin offsets in the same change.
+    edits.set(child.id, {
+      x: settled(child.x - left),
+      y: settled(child.y - top),
+      width: child.width,
+      height: child.height,
+      ...fixedDimensions(
+        child,
+        freezeWidth ? measuredChild.width : undefined,
+        freezeHeight ? measuredChild.height : undefined,
+      ),
+    });
+  }
+
+  return edits;
+}

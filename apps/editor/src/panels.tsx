@@ -1,6 +1,6 @@
 import "./frame-controls.css";
 import "./layer-tree.css";
-import { useId, useState, type DragEvent, type ReactNode, type Ref } from "react";
+import { useId, useState, type DragEvent, type ReactNode, type RefObject, type Ref } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import { movableLayer, type Layer, type LayerId, type LayerOrder } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
+import { ResizeControls, RenderedSize } from "./resize-controls.tsx";
+import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
 import type { SampleTarget } from "./eyedropper.tsx";
 import { PaintControls, SampleButton } from "./paint-controls.tsx";
@@ -639,6 +641,8 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  stage: RefObject<HTMLElement | null>;
+  resizeSelection: (action: ResizeAction) => void;
   sample: (channel: SampleTarget) => void;
   swap: () => void;
   nameRef: Ref<HTMLInputElement>;
@@ -660,6 +664,8 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
+  stage,
+  resizeSelection,
   swap,
   sample,
   nameRef,
@@ -793,6 +799,7 @@ export function Inspector({
           <button title="Delete" aria-label="Delete" onClick={remove}>
             <Trash2 />
           </button>
+          <ResizeControls scene={scene} members={layers} resize={resizeSelection} />
           {group !== undefined ? (
             <button title="Group" aria-label="Group" onClick={group}>
               <Group />
@@ -862,7 +869,12 @@ export function Inspector({
       {layers.length === 1 ? (
         <>
           <section>
-            <h2>Layout</h2>
+            <div className="fill-head">
+              <h2>Layout</h2>
+              {widthMode !== "fixed" || heightMode !== "fixed" ? (
+                <RenderedSize key={id} layer={first} stage={stage} />
+              ) : null}
+            </div>
             <div className="fields">
               {inStack ? (
                 <SelectField
