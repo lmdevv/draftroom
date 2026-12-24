@@ -64,3 +64,47 @@ it("clamps repeated zoom changes at both limits", () => {
   assert.strictEqual(camera.zoom, 0.05);
   assert.closeTo(toWorld(camera, cursor).x, 1, 0.00001);
 });
+
+it.effect("preserves stack settings, rejects invalid frames and keeps prior freeform files", () =>
+  Effect.gen(function* () {
+    const layout = {
+      direction: "row",
+      gap: 8,
+      padding: 4,
+      align: "center",
+      justify: "space-between",
+    } as const;
+
+    const updated = { ...doc, layers: [{ ...frame, layout, overflow: "visible" as const }, text] };
+    assert.deepEqual(yield* readSheet(JSON.stringify(doc)), doc);
+    assert.deepEqual(yield* readSheet(yield* writeSheet(updated)), updated);
+
+    for (const layers of [
+      [{ ...frame, layout: { ...layout, gap: -1 } }],
+      [frame, { ...text, layout }],
+      [{ ...frame, overflow: "unknown" }],
+    ]) {
+      assert.isTrue(yield* Effect.isFailure(readSheet(JSON.stringify({ ...doc, layers }))));
+    }
+  }),
+);
+
+it.effect(
+  "reorders a frame with its children and refuses to move it before another parent's child",
+  () =>
+    Effect.gen(function* () {
+      const group = { ...frame, id: LayerId.make("card"), parent: frame.id };
+      const label = { ...text, id: LayerId.make("caption"), parent: group.id };
+      const sheet = { ...doc, layers: [frame, text, group, label] };
+      const reordered = yield* commit(sheet, { kind: "insert", id: group.id, before: text.id });
+      assert.deepEqual(reordered.layers, [frame, group, label, text]);
+      assert.deepEqual(
+        yield* commit(reordered, { kind: "insert", id: group.id, before: null }),
+        sheet,
+      );
+      assert.deepEqual(
+        yield* commit(sheet, { kind: "insert", id: text.id, before: label.id }),
+        sheet,
+      );
+    }),
+);

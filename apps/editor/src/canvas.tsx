@@ -19,7 +19,7 @@ import {
   type Point,
   type Sheet,
 } from "@draftroom/core";
-import { indexScene, insideParent, type Scene } from "./geometry.ts";
+import { axis, indexScene, insideParent, type Scene } from "./geometry.ts";
 import { editable, type Tool } from "./panels.tsx";
 import { session } from "./session.ts";
 
@@ -29,9 +29,12 @@ export function fresh() {
 
 type Gesture =
   | { kind: "pan"; start: Point; camera: Camera }
-  | { kind: "draw"; start: Point; draft: Layer }
-  | { kind: "move"; start: Point; layers: readonly Layer[] }
-  | { kind: "resize"; start: Point; layer: Layer };
+  | ({ scene: Scene } & (
+      | { kind: "reorder"; id: LayerId; parent: LayerId; direction: "row" | "column" }
+      | { kind: "draw"; start: Point; draft: Layer }
+      | { kind: "move"; start: Point; layers: readonly Layer[] }
+      | { kind: "resize"; start: Point; layer: Layer }
+    ));
 
 type View = {
   doc: Sheet;
@@ -85,23 +88,30 @@ function renderTree(
   selection: ReadonlySet<LayerId>,
   zoom: number,
   editor: TextEditor | null,
+  inserting: LayerId | undefined,
 ) {
+  const flow = parent === null ? undefined : axis(scene.byId.get(parent));
+
   return scene.children.get(parent)?.map((node) => {
     if (node.hidden) return null;
     const text = node.kind === "Text";
     const selected = selection.has(node.id);
     const frame = node.kind === "Frame";
+    const direction = axis(node);
 
     return (
       <div
         key={node.id}
         className={"object" + (frame ? " frame" : "")}
+        data-insertion={inserting === node.id ? flow : undefined}
         data-id={node.id}
         data-kind={node.kind}
         data-name={node.name}
         style={{
-          left: node.x,
-          top: node.y,
+          position: flow === undefined ? "absolute" : "relative",
+          flex: "none",
+          left: flow === undefined ? node.x : undefined,
+          top: flow === undefined ? node.y : undefined,
           width: node.width,
           height: node.height,
           transform: "rotate(" + String(node.rotation) + "deg)",
@@ -128,7 +138,22 @@ function renderTree(
           <span className="copy">{node.text}</span>
         ) : null}
         {frame ? (
-          <div className="contents">{renderTree(scene, node.id, selection, zoom, editor)}</div>
+          <div
+            className="contents"
+            data-layout={direction}
+            data-overflow={node.overflow}
+            style={{
+              overflow: node.overflow === "scroll" ? "auto" : node.overflow,
+              display: direction === undefined ? undefined : "flex",
+              flexDirection: direction,
+              padding: direction === undefined ? undefined : node.layout?.padding,
+              gap: node.layout?.gap,
+              alignItems: node.layout?.align,
+              justifyContent: node.layout?.justify,
+            }}
+          >
+            {renderTree(scene, node.id, selection, zoom, editor, inserting)}
+          </div>
         ) : null}
         {selected ? (
           <span className="bounds" style={{ outlineWidth: 1.6 / zoom }}>
@@ -147,11 +172,44 @@ function renderTree(
 }
 
 function movement(
-  scene: Scene,
   gesture: Exclude<Gesture, { kind: "pan" }>,
   end: Point,
   square: boolean,
-): Command {
+): Command | null {
+  const { scene } = gesture;
+
+  if (gesture.kind === "reorder") {
+    const { parent, id, direction } = gesture;
+    const pointer = insideParent(scene, parent, end);
+    const items = scene.children.get(parent) ?? [];
+    let before: LayerId | null = null;
+    let original: LayerId | null = null;
+    let passed = false;
+
+    for (const sibling of items) {
+      if (sibling.hidden) continue;
+
+      if (sibling.id === id) {
+        passed = true;
+        continue;
+      }
+
+      if (passed && original === null) original = sibling.id;
+      const item = scene.byId.get(sibling.id);
+
+      if (item === undefined || before !== null) continue;
+
+      const precedes =
+        direction === "row"
+          ? pointer.x < item.x + item.width / 2
+          : pointer.y < item.y + item.height / 2;
+
+      if (precedes) before = item.id;
+    }
+
+    return before === original ? null : { kind: "insert", id, before };
+  }
+
   const edits = new Map<LayerId, Patch>();
 
   if (gesture.kind === "draw") {
@@ -194,12 +252,16 @@ function movement(
     const angle = (layer.rotation * Math.PI) / 180;
     const dw = (width - layer.width) / 2;
     const dh = (height - layer.height) / 2;
-    edits.set(layer.id, {
-      width,
-      height,
-      x: layer.x + dw * (Math.cos(angle) - 1) - dh * Math.sin(angle),
-      y: layer.y + dh * (Math.cos(angle) - 1) + dw * Math.sin(angle),
-    });
+
+    if (layer.parent !== null && axis(scene.byId.get(layer.parent)) !== undefined)
+      edits.set(layer.id, { width, height });
+    else
+      edits.set(layer.id, {
+        width,
+        height,
+        x: layer.x + dw * (Math.cos(angle) - 1) - dh * Math.sin(angle),
+        y: layer.y + dh * (Math.cos(angle) - 1) + dw * Math.sin(angle),
+      });
   } else {
     for (const item of gesture.layers) {
       const from = insideParent(scene, item.parent, gesture.start);
@@ -239,8 +301,7 @@ export function Canvas({
   const [pending, preview] = useState<Command | null>(null);
   const [editing, setEditing] = useState<LayerId | null>(null);
   const editor = editing === null ? null : { id: editing, finish: () => setEditing(null) };
-  const scene = indexScene(doc);
-  const active = pending === null ? scene : indexScene(apply(doc, pending));
+  const active = indexScene(pending === null ? doc : apply(doc, pending));
   const panning = space || tool === "Hand";
 
   function edit() {
@@ -257,6 +318,7 @@ export function Canvas({
     if (
       event.key !== "Enter" ||
       event.isComposing ||
+      event.target instanceof HTMLSelectElement ||
       event.target instanceof HTMLInputElement ||
       event.target instanceof HTMLTextAreaElement
     )
@@ -290,6 +352,13 @@ export function Canvas({
     if (element === null) return undefined;
 
     function wheel(e: WheelEvent) {
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        e.target instanceof Element &&
+        e.target.closest("[data-overflow=scroll]") !== null
+      )
+        return;
       e.preventDefault();
 
       if (gesture !== null) return;
@@ -330,6 +399,7 @@ export function Canvas({
       return;
     }
 
+    const scene = indexScene(doc, e.currentTarget);
     const at = toWorld(camera, point);
     const target = e.target;
     const el = target instanceof Element ? target.closest<HTMLElement>("[data-id]") : null;
@@ -354,7 +424,7 @@ export function Canvas({
         parent,
       );
 
-      start({ kind: "draw", draft, start: origin });
+      start({ kind: "draw", draft, start: origin, scene });
 
       return;
     }
@@ -366,7 +436,7 @@ export function Canvas({
     }
 
     if (target instanceof Element && target.hasAttribute("data-resize")) {
-      start({ kind: "resize", layer: hit, start: at });
+      start({ kind: "resize", layer: hit, start: at, scene });
 
       return;
     }
@@ -381,7 +451,23 @@ export function Canvas({
 
     setSelection(next);
 
-    if (next.has(hit.id)) start({ kind: "move", layers: editable(doc.layers, next), start: at });
+    if (!next.has(hit.id)) return;
+
+    if (hit.parent !== null) {
+      const direction = axis(scene.byId.get(hit.parent));
+
+      if (direction !== undefined) {
+        start({ kind: "reorder", scene, id: hit.id, parent: hit.parent, direction });
+
+        return;
+      }
+    }
+
+    const layers = editable(doc.layers, next).filter(
+      (item) => item.parent === null || axis(scene.byId.get(item.parent)) === undefined,
+    );
+
+    start({ kind: "move", layers, start: at, scene });
   }
 
   function move(e: PointerEvent<HTMLDivElement>) {
@@ -394,14 +480,16 @@ export function Canvas({
         x: gesture.camera.x + point.x - gesture.start.x,
         y: gesture.camera.y + point.y - gesture.start.y,
       });
-    } else preview(movement(scene, gesture, toWorld(camera, point), e.shiftKey));
+    } else preview(movement(gesture, toWorld(camera, point), e.shiftKey));
   }
 
   function finish(e: PointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || gesture === null) return;
 
     if (gesture.kind !== "pan" && (gesture.kind === "draw" || pending !== null)) {
-      session.dispatch(movement(scene, gesture, toWorld(camera, location(e)), e.shiftKey));
+      const command = movement(gesture, toWorld(camera, location(e)), e.shiftKey);
+
+      if (command !== null) session.dispatch(command);
 
       if (gesture.kind === "draw") {
         setSelection(new Set([gesture.draft.id]));
@@ -446,7 +534,14 @@ export function Canvas({
             ")",
         }}
       >
-        {renderTree(active, null, selection, camera.zoom, editor)}
+        {renderTree(
+          active,
+          null,
+          selection,
+          camera.zoom,
+          editor,
+          pending?.kind === "insert" ? pending.id : undefined,
+        )}
       </div>
     </div>
   );

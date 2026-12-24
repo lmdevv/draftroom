@@ -290,7 +290,7 @@
       "id": "layout.flex-stack",
       "area": "layout",
       "title": "Horizontal and vertical flex stack layout",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Enabling flex layout on a frame arranges direct children according to row/column direction, gap, padding, align-items, and justify-content, reflowing immediately on edits.",
       "acceptanceCriteria": [
         "Changing direction, gap, padding, alignment, or justification updates child positions to match CSS flexbox semantics.",
@@ -298,7 +298,7 @@
         "Dragging a child within a flex container reorders its slot with a live insertion indicator."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/flow.spec.ts",
         "parityComparison": null
       },
       "notes": ""
@@ -358,7 +358,7 @@
       "id": "layout.clip-and-overflow",
       "area": "layout",
       "title": "Overflow clipping and rounded clip masks",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Configuring overflow visible, hidden, or scroll on a frame clips overflowing descendants to the frame's border box including border-radius corners.",
       "acceptanceCriteria": [
         "With overflow hidden enabled, child portions outside the parent frame or rounded corners are visually clipped.",
@@ -366,7 +366,7 @@
         "Switching overflow back to visible restores full visibility of overflowing descendants."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/flow.spec.ts",
         "parityComparison": null
       },
       "notes": ""

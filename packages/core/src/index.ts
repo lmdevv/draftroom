@@ -8,7 +8,20 @@ const dimension = Schema.Finite.check(Schema.isGreaterThan(0));
 
 const color = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i));
 
+const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+const layout = Schema.Struct({
+  direction: Schema.Literals(["free", "row", "column"]),
+  gap: spacing,
+  padding: spacing,
+  align: Schema.Literals(["start", "center", "end"]),
+  justify: Schema.Literals(["start", "center", "end", "space-between"]),
+});
+
+/** Freeform layer coordinates are retained while a parent arranges its children in flow. */
 export const Layer = Schema.Struct({
+  layout: Schema.optionalKey(layout),
+  overflow: Schema.optionalKey(Schema.Literals(["hidden", "visible", "scroll"])),
   id: LayerId,
   parent: Schema.NullOr(LayerId),
   kind: Schema.Literals(["Frame", "Rectangle", "Ellipse", "Text"]),
@@ -46,7 +59,9 @@ export type Sheet = typeof sheet.Type;
 
 export type Patch = Partial<Omit<Layer, "id" | "parent" | "kind">>;
 
+/** An insertion moves a subtree before a sibling, or to the end for a null target. */
 export type Command =
+  | { readonly kind: "insert"; readonly id: LayerId; readonly before: LayerId | null }
   | { readonly kind: "add"; readonly layers: readonly Layer[] }
   | { readonly kind: "change"; readonly edits: ReadonlyMap<LayerId, Patch> }
   | { readonly kind: "remove"; readonly ids: ReadonlySet<LayerId> }
@@ -62,6 +77,7 @@ function validTree(doc: Sheet) {
     ids.add(layer.id);
 
     if (layer.kind === "Frame") frames.add(layer.id);
+    else if (layer.layout !== undefined || layer.overflow !== undefined) return false;
   }
 
   return true;
@@ -103,6 +119,7 @@ export function apply(doc: Sheet, command: Command): Sheet {
           return edit === undefined ? layer : { ...layer, ...edit };
         }),
       };
+    case "insert":
     case "order": {
       const group = descendants(doc, new Set([command.id]));
       const moving = doc.layers.filter((item) => group.has(item.id));
@@ -114,7 +131,18 @@ export function apply(doc: Sheet, command: Command): Sheet {
       const target =
         first.parent === null ? 0 : remaining.findIndex((item) => item.id === first.parent) + 1;
 
-      remaining.splice(command.direction === "front" ? remaining.length : target, 0, ...moving);
+      let position = remaining.length;
+
+      if (command.kind === "insert") {
+        if (command.before !== null) {
+          position = remaining.findIndex(
+            (item) => item.id === command.before && item.parent === first.parent,
+          );
+
+          if (position < 0) return doc;
+        }
+      } else if (command.direction === "back") position = target;
+      remaining.splice(position, 0, ...moving);
 
       return { ...doc, layers: remaining };
     }

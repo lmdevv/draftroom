@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { zoomAt, type Camera, type Layer, type LayerId, type Patch } from "@draftroom/core";
 import { Canvas, fresh } from "./canvas.tsx";
-import { copies, fit, indexScene } from "./geometry.ts";
+import { axis, copies, fit, indexScene } from "./geometry.ts";
 import { editable, Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
 import { session } from "./session.ts";
 
@@ -103,6 +103,7 @@ function Editor() {
 
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     if (
+      e.target instanceof HTMLSelectElement ||
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLTextAreaElement ||
       e.isComposing ||
@@ -134,8 +135,12 @@ function Editor() {
         const amount = e.shiftKey ? 10 : 1;
         const edits = new Map<LayerId, Patch>();
 
-        for (const layer of editable(sheet.layers, selection))
+        const scene = indexScene(sheet);
+
+        for (const layer of editable(sheet.layers, selection)) {
+          if (layer.parent !== null && axis(scene.byId.get(layer.parent)) !== undefined) continue;
           edits.set(layer.id, { x: layer.x + arrow.x * amount, y: layer.y + arrow.y * amount });
+        }
 
         if (edits.size > 0) session.dispatch({ kind: "change", edits });
       } else if (key === " ") setSpace(true);

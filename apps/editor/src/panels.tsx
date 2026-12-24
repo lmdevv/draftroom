@@ -1,3 +1,4 @@
+import "./frame-controls.css";
 import { useState } from "react";
 import {
   ArrowDownToLine,
@@ -18,7 +19,7 @@ import {
   Type,
 } from "lucide-react";
 import type { LayerId, Layer, Patch, Sheet } from "@draftroom/core";
-import type { Scene } from "./geometry.ts";
+import { axis, type Scene } from "./geometry.ts";
 import { session } from "./session.ts";
 
 const icons = {
@@ -141,6 +142,187 @@ export function Layers(props: LayerProps) {
 
 type Metric = "x" | "y" | "width" | "height" | "rotation" | "radius" | "fontSize" | "opacity";
 
+type FrameLayout = NonNullable<Layer["layout"]>;
+
+type LayoutDirection = FrameLayout["direction"];
+
+type LayoutAlign = FrameLayout["align"];
+
+type LayoutJustify = FrameLayout["justify"];
+
+type FrameOverflow = NonNullable<Layer["overflow"]>;
+
+type Choice<T extends string> = { readonly value: T; readonly label: string };
+
+const starterLayout: Omit<FrameLayout, "direction"> = {
+  gap: 12,
+  padding: 16,
+  align: "start",
+  justify: "start",
+};
+
+const directionOptions: readonly Choice<LayoutDirection>[] = [
+  { value: "free", label: "Free" },
+  { value: "row", label: "Row" },
+  { value: "column", label: "Column" },
+];
+
+const alignOptions: readonly Choice<LayoutAlign>[] = [
+  { value: "start", label: "Start" },
+  { value: "center", label: "Center" },
+  { value: "end", label: "End" },
+];
+
+const justifyOptions: readonly Choice<LayoutJustify>[] = [
+  { value: "start", label: "Start" },
+  { value: "center", label: "Center" },
+  { value: "end", label: "End" },
+  { value: "space-between", label: "Space between" },
+];
+
+const overflowOptions: readonly Choice<FrameOverflow>[] = [
+  { value: "hidden", label: "Hidden" },
+  { value: "visible", label: "Visible" },
+  { value: "scroll", label: "Scroll" },
+];
+
+function SelectField<T extends string>({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: T;
+  options: readonly Choice<T>[];
+  onChange: (next: T) => void;
+}) {
+  return (
+    <label className="field frame-select">
+      <span>{label}</span>
+      <select
+        aria-label={label}
+        value={value}
+        onChange={(e) => {
+          const picked = options.find((option) => option.value === e.currentTarget.value);
+
+          if (picked !== undefined && picked.value !== value) onChange(picked.value);
+        }}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+function SpacingInput({
+  label,
+  value,
+  onCommit,
+}: {
+  label: "Gap" | "Padding";
+  value: number;
+  onCommit: (next: number) => void;
+}) {
+  const formatted = Number(value.toFixed(2));
+
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <input
+        type="number"
+        min={0}
+        aria-label={label}
+        key={value}
+        defaultValue={formatted}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        onBlur={(e) => {
+          const next = e.currentTarget.valueAsNumber;
+
+          if (!Number.isFinite(next) || next === formatted) {
+            e.currentTarget.value = String(formatted);
+
+            return;
+          }
+
+          const result = Math.max(0, next);
+          e.currentTarget.value = String(result);
+
+          if (result !== value) onCommit(result);
+        }}
+      />
+    </label>
+  );
+}
+
+function FrameControls({ layer }: { layer: Layer }) {
+  const current = layer.layout;
+  const direction: LayoutDirection = current?.direction ?? "free";
+  const overflow: FrameOverflow = layer.overflow ?? "hidden";
+  const stack = current !== undefined && current.direction !== "free" ? current : undefined;
+
+  function changeDirection(next: LayoutDirection) {
+    const layout: FrameLayout =
+      current !== undefined
+        ? { ...current, direction: next }
+        : { ...starterLayout, direction: next };
+
+    update(layer.id, { layout });
+  }
+
+  return (
+    <section>
+      <h2>Frame layout</h2>
+      <div className="fields">
+        <SelectField
+          label="Direction"
+          value={direction}
+          options={directionOptions}
+          onChange={changeDirection}
+        />
+        {stack !== undefined ? (
+          <>
+            <SpacingInput
+              label="Gap"
+              value={stack.gap}
+              onCommit={(gap) => update(layer.id, { layout: { ...stack, gap } })}
+            />
+            <SpacingInput
+              label="Padding"
+              value={stack.padding}
+              onCommit={(padding) => update(layer.id, { layout: { ...stack, padding } })}
+            />
+            <SelectField
+              label="Align"
+              value={stack.align}
+              options={alignOptions}
+              onChange={(align) => update(layer.id, { layout: { ...stack, align } })}
+            />
+            <SelectField
+              label="Justify"
+              value={stack.justify}
+              options={justifyOptions}
+              onChange={(justify) => update(layer.id, { layout: { ...stack, justify } })}
+            />
+          </>
+        ) : null}
+        <SelectField
+          label="Overflow"
+          value={overflow}
+          options={overflowOptions}
+          onChange={(next) => update(layer.id, { overflow: next })}
+        />
+      </div>
+    </section>
+  );
+}
+
 function MetricInput({ label, field, layer }: { label: string; field: Metric; layer: Layer }) {
   const percent = field === "opacity";
   const value = layer[field] * (percent ? 100 : 1);
@@ -247,6 +429,11 @@ export function Inspector({ doc, selection, duplicate, remove }: Details) {
   const { id, kind } = first;
   const Icon = icons[kind];
 
+  const parent =
+    first.parent === null ? undefined : doc.layers.find((layer) => layer.id === first.parent);
+
+  const inFlow = axis(parent) !== undefined;
+
   return (
     <aside className="right" key={id}>
       <section>
@@ -301,8 +488,12 @@ export function Inspector({ doc, selection, duplicate, remove }: Details) {
           <section>
             <h2>Layout</h2>
             <div className="fields">
-              <MetricInput label="X" field="x" layer={first} />
-              <MetricInput label="Y" field="y" layer={first} />
+              {inFlow ? null : (
+                <>
+                  <MetricInput label="X" field="x" layer={first} />
+                  <MetricInput label="Y" field="y" layer={first} />
+                </>
+              )}
               <MetricInput label="W" field="width" layer={first} />
               <MetricInput label="H" field="height" layer={first} />
               <MetricInput label="°" field="rotation" layer={first} />
@@ -311,6 +502,7 @@ export function Inspector({ doc, selection, duplicate, remove }: Details) {
               )}
             </div>
           </section>
+          {kind === "Frame" ? <FrameControls layer={first} /> : null}
           <section>
             <h2>{kind === "Text" ? "Color" : "Fill"}</h2>
             <div className="fields">

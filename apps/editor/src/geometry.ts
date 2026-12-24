@@ -4,10 +4,25 @@ import {
   type Sheet,
   type Point,
   type Camera,
-  type LayerId,
+  LayerId,
 } from "@draftroom/core";
 
-export function indexScene(doc: Sheet) {
+/** A gesture snapshot includes browser offsets only when measured at pointer down. */
+export type Scene = {
+  readonly children: ReadonlyMap<LayerId | null, readonly Layer[]>;
+  readonly byId: ReadonlyMap<LayerId, Layer>;
+  readonly scroll: ReadonlyMap<LayerId, Point>;
+};
+
+/** Returns the flow axis for direct children, or undefined for free positioning. */
+export function axis(frame: Layer | undefined): "row" | "column" | undefined {
+  const direction = frame?.layout?.direction;
+
+  return direction === "free" ? undefined : direction;
+}
+
+/** Optional geometry comes from the rendered parent before a gesture changes its tree. */
+export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
   const children = new Map<LayerId | null, Layer[]>();
   const byId = new Map<LayerId, Layer>();
 
@@ -19,12 +34,37 @@ export function indexScene(doc: Sheet) {
     else siblings.push(layer);
   }
 
-  return { children, byId };
+  const scroll = new Map<LayerId, Point>();
+
+  if (stage !== undefined) {
+    for (const element of stage.querySelectorAll<HTMLElement>(
+      ".contents[data-layout],.contents[data-overflow=scroll]",
+    )) {
+      const parent = element.parentElement?.dataset.id;
+
+      if (parent === undefined) continue;
+      const id = LayerId.make(parent);
+
+      if (element.scrollLeft !== 0 || element.scrollTop !== 0)
+        scroll.set(id, { x: element.scrollLeft, y: element.scrollTop });
+
+      if (element.dataset.layout === undefined) continue;
+
+      for (const child of element.children) {
+        if (!(child instanceof HTMLElement) || child.dataset.id === undefined) continue;
+        const layer = byId.get(LayerId.make(child.dataset.id));
+
+        if (layer !== undefined)
+          byId.set(layer.id, { ...layer, x: child.offsetLeft, y: child.offsetTop });
+      }
+    }
+  }
+
+  return { children, byId, scroll };
 }
 
-export type Scene = ReturnType<typeof indexScene>;
-
-export function insideParent(scene: Scene, parent: LayerId | null, world: Point) {
+/** Applies ancestor rotations and scroll offsets in order from root to target. */
+export function insideParent(scene: Scene, parent: LayerId | null, world: Point): Point {
   const ancestors: Layer[] = [];
   let node = parent === null ? undefined : scene.byId.get(parent);
 
@@ -39,8 +79,9 @@ export function insideParent(scene: Scene, parent: LayerId | null, world: Point)
     const radians = (-group.rotation * Math.PI) / 180;
     const dx = x - group.x - group.width / 2;
     const dy = y - group.y - group.height / 2;
-    x = dx * Math.cos(radians) - dy * Math.sin(radians) + group.width / 2;
-    y = dx * Math.sin(radians) + dy * Math.cos(radians) + group.height / 2;
+    const offset = scene.scroll.get(group.id);
+    x = (offset?.x ?? 0) + dx * Math.cos(radians) - dy * Math.sin(radians) + group.width / 2;
+    y = (offset?.y ?? 0) + dx * Math.sin(radians) + dy * Math.cos(radians) + group.height / 2;
   }
 
   return { x, y };

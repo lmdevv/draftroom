@@ -14,6 +14,10 @@ Double-click a text layer or select it and press Enter. A plain-text editor open
 
 An Effect SubscriptionRef publishes immutable history snapshots. Browser checks now include multi-layer movement, switching temporarily to the hand tool, wheel and middle-button pan, zoom limits and malformed file imports. The inventory still requires reference comparison for every implemented workflow.
 
+## Frame layout
+
+Freeform frames can switch to a horizontal or vertical stack. CSS flexbox controls spacing, alignment and justification. Drag a child to preview its new slot, then release to reorder its entire subtree in one undo step. Switching back to freeform restores stored positions. Frames support hidden, visible and scrolling overflow. The [browser tests](../apps/editor/e2e/flow.spec.ts) cover reflow, undo, clipping, hit testing, scroll and saved positions. Reference notes confirm freeform defaults and layout modes. Direct comparison remains open.
+
 ## Next
 
-Prioritize layout inside frames. Add opt-in row and column layouts with padding and gap, preserve freeform documents and test how edits affect child positions and history. Follow with selection, HTML import and export, and MCP access to the document. Audit the inventory against reference behavior throughout.
+Add absolute positioning within stacks and pinning when a frame resizes. Preserve current flow settings and cover toggling and undo. Follow with sizing modes, selection, HTML import and export, and MCP access to the document.
