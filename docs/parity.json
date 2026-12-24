@@ -367,7 +367,7 @@
       "id": "canvas.snap-guides",
       "area": "canvas",
       "title": "Smart snapping and spacing guides",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Moving or resizing a layer snaps to sibling and parent edges, centers, and equal-gap intervals while displaying temporary alignment lines and pixel distance readouts.",
       "acceptanceCriteria": [
         "Approaching a sibling or parent edge/center within snap threshold locks alignment and renders guide lines.",
@@ -375,10 +375,10 @@
         "Holding Option/Alt while hovering another layer displays exact pixel distances between bounds."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/guides.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Buoys covers move, resize, Alt-copy spacing, stationary Ctrl or Command override, rotations, limits, zoom, history and PNG output. See apps/editor/e2e/distances.spec.ts for Alt hover. https://paper.design/build-log describes snapping to rotated layers and Shift resizing. Compare thresholds, modifiers and guide priorities live."
     },
     {
       "id": "input.marquee-selection",

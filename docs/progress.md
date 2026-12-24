@@ -334,6 +334,18 @@ In [Petal](../apps/editor/e2e/handles.spec.ts) on eb787c4, moving the only handl
 
 I inspected the individual handles, a translucent child in a 90° frame at 125% zoom and two shapes scaled to 150% then rotated together. Their centers remained 240 px apart. The [geometry tests](../apps/editor/src/handle-motion.test.ts) cover a straight vertical Shift drag, group reversal at a minimum width and no change after rounding. Smaller handles keep the center of a 16 × 10 layer available for dragging. Flex layout continues to determine the position of flow children.
 
+## Smart guides and equal spacing
+
+On 3d809cd, dragging the first [Buoys](../apps/editor/e2e/guides.spec.ts) square down 98 px left its top at screen y = 468 and its neighbor at 470. Both now land at 470. I inspected the sibling guides, the intersection of a parent center and sibling edge, and a copy in a rotated frame. Ctrl or Command temporarily restores the unsnapped drag. Undo removes the entire edit. The exported PNG matched the original bytes.
+
+The [spacing checks](../apps/editor/src/equal-gap.test.ts) cover intervening layers, fractional distances and both directions on each axis. The browser showed two 60 px gaps in a row, two 28 px gaps in a column and a 40 px interval repeated by resizing or copying. The original copy source participates in spacing while Alt is down. A repeated duplicate continued the sequence at x = 360.
+
+[Paper’s build log](https://paper.design/build-log) mentions rotated targets and Shift resizing. Draftroom uses a four-screen-pixel range after travel on that axis exceeds four pixels. This leaves fine adjustments available at fractional zoom. Compare the threshold, override, tie handling and labels directly. Guides use the common parent of freeform roots. Mixed-parent selections, reparenting and flex insertion retain their own placement rules.
+
+## Artboard menu after font loading
+
+The full suite caught a clipped focus ring at the end of the artboard menu. Delaying Inter in the [Notebook browser test](../apps/editor/e2e/artboards.spec.ts) reproduced it. The header grew from 22 to 24 px after the list had already scrolled. The last 30 px item lost two pixels at the bottom. The header now reserves its final line height with either font. The test checks full visibility before and after the font loads.
+
 ## Next
 
-Investigate canvas.snap-guides. Compare edge, center and equal-spacing feedback during moves and resizes. Check the snap override against existing shortcuts. Direct comparisons still need an isolated Paper workspace for original fixtures. Team workspaces and collaboration remain outside version one.
+Investigate canvas.layout-guides. Check guide types, positioning, persistence per artboard and the Shift+G visibility shortcut. Keep guides out of exported artwork. Direct comparisons still need an isolated Paper workspace for original fixtures. Team workspaces and collaboration remain outside version one.

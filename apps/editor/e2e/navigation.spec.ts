@@ -521,6 +521,10 @@ test("an active canvas drag ignores wheel zoom and pan without losing its undo b
   await page.mouse.move(at.x + 20, at.y + 30);
   await page.mouse.down();
   await page.mouse.move(at.x + 35, at.y + 50);
+  // The title now snaps to the bottom of the subtitle three pixels below the pointer.
+  const subtitle = await box(page.locator('[data-id="DESIGN & SOUND"]'));
+  const snapped = await box(title);
+  expect(snapped).toMatchObject({ x: at.x + 15, y: subtitle.y + subtitle.height - at.height });
   await page.mouse.wheel(0, 100);
   await page.keyboard.down("Control");
   await page.mouse.wheel(0, -100);
@@ -528,7 +532,7 @@ test("an active canvas drag ignores wheel zoom and pan without losing its undo b
   await page.mouse.up();
   await expect(button(page, "Actual size")).toHaveText("100%");
   expect(await box(poster)).toEqual(before);
-  expect(await box(title)).toMatchObject({ x: at.x + 15, y: at.y + 20 });
+  expect(await box(title)).toEqual(snapped);
   await button(page, "Undo").click();
   expect(await box(title)).toEqual(at);
   await expect(button(page, "Undo")).toBeDisabled();

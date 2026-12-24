@@ -36,7 +36,8 @@ import { transformSelection, type TransformHandle } from "./handle-motion.ts";
 import { TransformHandles, handleAt } from "./transform-handles.tsx";
 import { selectionBounds } from "./viewport.ts";
 import { SelectionProjection } from "./selection-projection.tsx";
-import { HoverFeedback } from "./measurements.tsx";
+import { guideSession, type GuideFrame } from "./smart-guides.ts";
+import { HoverFeedback, SnapFeedback } from "./measurements.tsx";
 import { pixelSnapping } from "./pixel-snapping.ts";
 import { relativePose, relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
@@ -79,13 +80,20 @@ type Gesture =
       | { kind: "draw"; start: Point; draft: Layer; zoom: number }
       | {
           kind: "move" | "title";
+          snap: ReturnType<typeof guideSession>;
           start: Point;
           id: LayerId;
           moving: ReadonlyMap<LayerId, Layer>;
           anchor: Point;
           parent: LayerId | null;
         }
-      | { kind: "transform"; start: Point; handle: TransformHandle; ids: ReadonlySet<LayerId> }
+      | {
+          kind: "transform";
+          snap: ReturnType<typeof guideSession>;
+          start: Point;
+          handle: TransformHandle;
+          ids: ReadonlySet<LayerId>;
+        }
     ));
 
 type View = {
@@ -207,7 +215,7 @@ function movement(
   if (gesture.kind === "transform") {
     const changes = transformSelection(scene, gesture.ids, gesture.handle, gesture.start, end, {
       pixels,
-      shift: shift,
+      shift,
       centered: alt,
     });
 
@@ -238,7 +246,7 @@ function movement(
 
 type DragPointer = Pick<
   PointerEvent<HTMLDivElement>,
-  "currentTarget" | "clientX" | "clientY" | "shiftKey" | "altKey"
+  "currentTarget" | "clientX" | "clientY" | "shiftKey" | "altKey" | "ctrlKey" | "metaKey"
 >;
 
 function location(e: DragPointer) {
@@ -329,7 +337,13 @@ export function Canvas({
   const stage = useRef<HTMLDivElement>(null);
   const [gesture, start] = useState<Gesture | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
-  const [pending, preview] = useState<Command | CopyDrop | null>(null);
+
+  const [drop, preview] = useState<{
+    motion: Command | CopyDrop;
+    guides: GuideFrame | null;
+  } | null>(null);
+
+  const pending = drop?.motion ?? null;
   const [editing, setEditing] = useState<{ kind: "title" | "text"; id: LayerId } | null>(null);
 
   const editor: InlineTextEditor | null =
@@ -437,7 +451,7 @@ export function Canvas({
     const space = e.key === " " || e.code === "Space";
 
     if (
-      (space || e.key === "Alt" || e.key === "Shift") &&
+      (space || e.key === "Alt" || e.key === "Shift" || e.key === "Control" || e.key === "Meta") &&
       gesture !== null &&
       gesture.kind !== "pan" &&
       gesture.kind !== "marquee" &&
@@ -451,7 +465,15 @@ export function Canvas({
 
       // A modifier can change the drop even with a stationary pointer.
       if (lastDrag.current !== null) {
-        preview(drag(gesture, { ...lastDrag.current, shiftKey: e.shiftKey, altKey: e.altKey }));
+        preview(
+          drag(gesture, {
+            ...lastDrag.current,
+            shiftKey: e.shiftKey,
+            altKey: e.altKey,
+            ctrlKey: e.ctrlKey,
+            metaKey: e.metaKey,
+          }),
+        );
       }
 
       return;
@@ -543,7 +565,15 @@ export function Canvas({
     const handle = handleAt(target);
 
     if (handle !== undefined && tool === "Select" && outlines.size > 0) {
-      start({ kind: "transform", handle, ids: outlines, start: at, scene, pixels });
+      start({
+        kind: "transform",
+        handle,
+        ids: outlines,
+        start: at,
+        scene,
+        pixels,
+        snap: guideSession(scene, outlines, camera.zoom, handle),
+      });
 
       return;
     }
@@ -652,10 +682,12 @@ export function Canvas({
         ? { x: grabbed.x, y: grabbed.y }
         : relativePose(scene, grabbed, null, { x: 0, y: 0 });
 
+    const moving = new Map(layers.map((item) => [item.id, item]));
     start({
       kind: title ? "title" : "move",
       id: grabbed.id,
-      moving: new Map(layers.map((item) => [item.id, item])),
+      moving,
+      snap: guideSession(scene, new Set(moving.keys()), camera.zoom),
       start: at,
       scene,
       pixels,
@@ -665,18 +697,35 @@ export function Canvas({
   }
 
   function drag(current: Exclude<Gesture, { kind: "pan" | "marquee" }>, e: DragPointer) {
-    const motion = planMotion(current, e);
+    const end = toWorld(camera, location(e));
+    const raw = planMotion(current, e, end);
 
-    if (!e.altKey || motion === null || current.kind === "draw" || current.kind === "transform")
-      return motion;
+    if (raw === null) return null;
+
+    const aligned =
+      raw.kind === "change" && "snap" in current && !e.ctrlKey && !e.metaKey
+        ? current.snap?.(raw, current.kind !== "transform" && e.altKey, (delta) =>
+            movement(current, { x: end.x + delta.x, y: end.y + delta.y }, e.shiftKey, e.altKey),
+          )
+        : undefined;
+
+    const motion = aligned?.motion ?? raw;
+    const guides = aligned?.guides ?? null;
+
+    if (!e.altKey || current.kind === "draw" || current.kind === "transform")
+      return { motion, guides };
+
     copies.current ??= prepareCopies(doc, current.moving, fresh);
+    const copy = copies.current.place(motion);
 
-    return copies.current.place(motion);
+    return copy === null ? null : { motion: copy, guides };
   }
 
-  function planMotion(current: Exclude<Gesture, { kind: "pan" | "marquee" }>, e: DragPointer) {
-    const end = toWorld(camera, location(e));
-
+  function planMotion(
+    current: Exclude<Gesture, { kind: "pan" | "marquee" }>,
+    e: DragPointer,
+    end: Point,
+  ) {
     if (
       (current.kind === "move" || current.kind === "reorder") &&
       !e.shiftKey &&
@@ -716,8 +765,8 @@ export function Canvas({
     } else if (gesture.kind === "marquee") start({ ...gesture, end: point });
     else {
       if (gesture.kind !== "draw") {
-        const { currentTarget, clientX, clientY, shiftKey, altKey } = e;
-        lastDrag.current = { currentTarget, clientX, clientY, shiftKey, altKey };
+        const { currentTarget, clientX, clientY, shiftKey, altKey, ctrlKey, metaKey } = e;
+        lastDrag.current = { currentTarget, clientX, clientY, shiftKey, altKey, ctrlKey, metaKey };
       }
 
       preview(drag(gesture, e));
@@ -729,7 +778,7 @@ export function Canvas({
 
     if (gesture.kind === "marquee") setSelection(marqueeResult(gesture, location(e)));
     else if (gesture.kind !== "pan" && (gesture.kind === "draw" || pending !== null)) {
-      const command = drag(gesture, e);
+      const command = drag(gesture, e)?.motion ?? null;
 
       if (command?.kind === "copy") commitCopies(command);
       else if (command !== null) session.dispatch(command);
@@ -881,6 +930,7 @@ export function Canvas({
             />
           ) : null}
         </div>
+        {drop?.guides ? <SnapFeedback guides={drop.guides} camera={camera} /> : null}
         {gesture === null &&
         tool === "Select" &&
         temporaryNavigation === null &&

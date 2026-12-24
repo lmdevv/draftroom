@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { LayerId, type Box, type Camera, type Sheet } from "@draftroom/core";
+import type { GuideFrame } from "./smart-guides.ts";
 import { distances, type Measurement } from "./distances.ts";
 import { canvasLayer, indexScene, type Scene } from "./geometry.ts";
 import { pointerTarget } from "./selection.ts";
@@ -166,6 +167,56 @@ export function HoverFeedback({
           ))}
         </>
       ) : null}
+    </svg>
+  );
+}
+
+/** Alignment lives above the canvas, outside the document and export tree. */
+export function SnapFeedback({ guides, camera }: { guides: GuideFrame; camera: Camera }) {
+  const { origin, lines, gaps } = guides;
+  const x = camera.x + origin.x * camera.zoom;
+  const y = camera.y + origin.y * camera.zoom;
+  const local = { x: 0, y: 0, zoom: camera.zoom };
+
+  return (
+    <svg className="measurements" role="img" aria-label="Smart guides" width="100%" height="100%">
+      <g
+        transform={
+          "translate(" + String(x) + " " + String(y) + ") rotate(" + String(origin.rotation) + ")"
+        }
+      >
+        {lines.map(({ axis, start, end }) => {
+          const x1 = start.x * camera.zoom,
+            y1 = start.y * camera.zoom,
+            x2 = end.x * camera.zoom,
+            y2 = end.y * camera.zoom;
+
+          return (
+            <g
+              key={axis + String(start.x) + "," + String(start.y)}
+              stroke="currentColor"
+              fill="none"
+            >
+              <line x1={x1} y1={y1} x2={x2} y2={y2} />
+              <path
+                transform={"translate(" + String(x1) + " " + String(y1) + ")"}
+                d="M-3 -3L3 3M-3 3L3 -3"
+              />
+              <path
+                transform={"translate(" + String(x2) + " " + String(y2) + ")"}
+                d="M-3 -3L3 3M-3 3L3 -3"
+              />
+            </g>
+          );
+        })}
+        {gaps.map((measure) => (
+          <Guide
+            key={measure.axis + String(measure.start[measure.axis])}
+            measure={measure}
+            camera={local}
+          />
+        ))}
+      </g>
     </svg>
   );
 }

@@ -14,18 +14,12 @@ import { ancestry, axis, contentOffset, insideParent, type Scene } from "./geome
 
 type Pose = Pick<Layer, "x" | "y" | "rotation">;
 
-/** Converts a layer's center through world space, keeping its orientation and pointer offset. */
-export function relativePose(
-  scene: Scene,
-  item: Layer,
-  parent: LayerId | null,
-  delta: Point,
-): Pose {
-  let x = item.x + item.width / 2;
-  let y = item.y + item.height / 2;
-  let rotation = item.rotation;
+/** Project a content point and its local axes through ancestor scroll, borders and rotation. */
+export function worldPose(scene: Scene, parent: LayerId | null, point: Point): Pose {
+  let { x, y } = point;
+  let rotation = 0;
 
-  for (const frame of ancestry(scene, item.parent)) {
+  for (const frame of ancestry(scene, parent)) {
     const offset = contentOffset(scene, frame);
     const dx = x - frame.width / 2 - offset.x;
     const dy = y - frame.height / 2 - offset.y;
@@ -35,6 +29,26 @@ export function relativePose(
     rotation += frame.rotation;
   }
 
+  return { x, y, rotation };
+}
+
+/** Converts a layer's center through world space, keeping its orientation and pointer offset. */
+export function relativePose(
+  scene: Scene,
+  item: Layer,
+  parent: LayerId | null,
+  delta: Point,
+): Pose {
+  const {
+    x,
+    y,
+    rotation: inherited,
+  } = worldPose(scene, item.parent, {
+    x: item.x + item.width / 2,
+    y: item.y + item.height / 2,
+  });
+
+  let rotation = item.rotation + inherited;
   const local = insideParent(scene, parent, { x: x + delta.x, y: y + delta.y });
 
   for (const frame of ancestry(scene, parent)) rotation -= frame.rotation;
