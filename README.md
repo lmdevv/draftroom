@@ -39,6 +39,8 @@ To import HTML, paste a snippet on the canvas or choose an HTML file with Open. 
 
 Select a single editable layer and scroll to **Export** in the inspector. Choose PNG or WebP for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, then click the download button. The default is 2×. Canvas zoom has no effect on output size.
 
+Use **Copy PNG** for a clipboard image at the current export scale. **Copy React** or Alt/Option+R copies inline JSX for the selected branch. The snippet uses fonts from your project. If the browser denies clipboard access, use the download button.
+
 Choose **React TSX** to download a default function component with inline styles and embedded Inter fonts. Use it with React’s automatic JSX runtime. The top bar’s **Download** saves the editable Draftroom document.
 
 To export a web page, select one editable layer and choose Export HTML in the inspector. Open the downloaded file in a browser. It includes visible descendants, inline CSS and embedded Inter fonts when needed. The selected root keeps its current size.

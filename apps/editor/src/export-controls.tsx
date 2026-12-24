@@ -2,7 +2,7 @@ import "./export-controls.css";
 import { useState } from "react";
 import { Download } from "lucide-react";
 import { SelectField, type Choice } from "./inspector-fields.tsx";
-import type { ExportOptions } from "./export-layer.ts";
+import type { ExportOptions, ExportRequest } from "./export-layer.ts";
 
 type Format = ExportOptions["format"];
 
@@ -25,22 +25,24 @@ const scales: readonly Choice<Scale>[] = [
 ];
 
 type ExportControlsProps = {
-  readonly download: (options: ExportOptions) => Promise<void>;
+  readonly onExport: (request: ExportRequest) => Promise<void>;
 };
 
 /** Export settings belong to the inspector, outside document history. */
-export function ExportControls({ download }: ExportControlsProps) {
+export function ExportControls({ onExport }: ExportControlsProps) {
   const [format, setFormat] = useState<Format>("png");
   const [scale, setScale] = useState<Scale>("2");
   const [pending, setPending] = useState(false);
   const image = format !== "tsx" && format !== "html";
+  const size = factors[scale];
+  const download: ExportOptions = image ? { format, scale: size } : { format };
 
-  async function handleDownload() {
+  async function send(request: ExportRequest) {
     if (pending) return;
     setPending(true);
 
     try {
-      await download(image ? { format, scale: factors[scale] } : { format });
+      await onExport(request);
     } finally {
       setPending(false);
     }
@@ -60,12 +62,35 @@ export function ExportControls({ download }: ExportControlsProps) {
           disabled={pending}
           aria-busy={pending}
           onClick={() => {
-            void handleDownload();
+            void send({ destination: "download", ...download });
           }}
         >
           <Download aria-hidden="true" />
           Download {format === "webp" ? "WebP" : format.toUpperCase()}
         </button>
+        <div className="copy-actions">
+          <button
+            type="button"
+            title="Copy React (Alt+R)"
+            aria-keyshortcuts="Alt+R"
+            disabled={pending}
+            onClick={() => {
+              void send({ destination: "clipboard", format: "react" });
+            }}
+          >
+            Copy React
+          </button>
+          <button
+            type="button"
+            disabled={pending}
+            title={"Copy PNG at " + scale + "×"}
+            onClick={() => {
+              void send({ destination: "clipboard", format: "png", scale: size });
+            }}
+          >
+            Copy PNG
+          </button>
+        </div>
       </div>
     </section>
   );

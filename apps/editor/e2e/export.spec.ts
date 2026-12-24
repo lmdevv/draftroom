@@ -1,7 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
-import { build } from "vite";
+import { build, transformWithOxc } from "vite";
 
 const card = {
   ...newLayer(LayerId.make("label"), "Frame", { x: 0, y: 0, width: 320, height: 128 }),
@@ -263,4 +263,111 @@ test("oversized exports report an actionable error and a smaller scale works", a
   await scale(page).selectOption("1");
   await save(page, "PNG", "Canal pass.png");
   await expect(page.locator("output.status")).toHaveText("Downloaded Canal pass.png");
+});
+
+test("copy React and PNG preserve the live selection, layout and history", async ({
+  page,
+  context,
+}, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const status = page.locator("output.status");
+  const react = page.getByRole("button", { name: "Copy React", exact: true });
+  const png = page.getByRole("button", { name: "Copy PNG", exact: true });
+  await react.click();
+  await expect(status).toHaveText("Copied React");
+  const source = await page.evaluate(() => navigator.clipboard.readText());
+  expect(source).toContain("Canal pass");
+  expect(source).toContain("Ferry");
+  expect(source).not.toContain("Hidden mark");
+  expect(source).not.toContain("</script>");
+  expect(source).not.toContain("base64");
+
+  const compiled = await transformWithOxc(
+    "export default () => (" + source + ")",
+    "clipboard.tsx",
+    { jsx: { runtime: "classic" } },
+  );
+
+  expect(compiled.code).toContain("React.createElement");
+  await scale(page).selectOption("3");
+  await png.click();
+  await expect(status).toHaveText("Copied PNG");
+
+  const pixels = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+
+    if (item === undefined) throw new Error("No clipboard items");
+    const image = await createImageBitmap(await item.getType("image/png"));
+
+    try {
+      const ctx = document.createElement("canvas").getContext("2d");
+
+      if (ctx === null) throw new Error("No canvas");
+      ctx.drawImage(image, 0, 0, image.width, image.height, 0, 0, 320, 128);
+
+      return {
+        width: image.width,
+        height: image.height,
+        ink: Array.from(ctx.getImageData(40, 64, 1, 1).data),
+      };
+    } finally {
+      image.close();
+    }
+  });
+
+  expect(pixels).toEqual({ width: 960, height: 384, ink: [253, 172, 83, 255] });
+  await page.screenshot({ path: info.outputPath("clipboard.png") });
+  await expect(page.getByRole("button", { name: card.name, exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(saved);
+  await page.getByRole("button", { name: title.name, exact: true }).click();
+  await page.keyboard.press("Alt+r");
+  await expect(status).toHaveText("Copied React");
+  const child = await page.evaluate(() => navigator.clipboard.readText());
+  expect(child).toContain("Ferry");
+  expect(child).toContain('"width":208');
+  expect(child).not.toContain("Canal pass");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator('[data-id="label"]')).toHaveCount(0);
+});
+
+test("copy shortcuts respect text editing and selection boundaries, and denied writes report an error", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  await page.evaluate(() => navigator.clipboard.writeText("untouched"));
+  await page.locator('[data-id="title"]').dblclick();
+  const editing = page.getByLabel("Edit on canvas");
+  await editing.press("Alt+r");
+  await editing.press("Escape");
+  await page.getByRole("button", { name: "Ink", exact: true }).click({ modifiers: ["Shift"] });
+  await expect(page.getByRole("button", { name: "Copy React" })).toHaveCount(0);
+  await page.keyboard.press("Alt+r");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("untouched");
+  await page.route("/", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      headers: { ...response.headers(), "permissions-policy": "clipboard-write=()" },
+    });
+  });
+  await page.reload();
+  await page.getByRole("button", { name: "Ink", exact: true }).click();
+  const status = page.locator("output.status");
+  await page.getByRole("button", { name: "Copy React", exact: true }).click();
+  await expect(status).toHaveText("Clipboard unavailable. Download the layer instead.");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("untouched");
+  await save(page, "PNG", "Ink.png");
+  await expect(status).toHaveText("Downloaded Ink.png");
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+  });
+  await page.getByRole("button", { name: "Copy PNG", exact: true }).click();
+  await expect(status).toHaveText("Clipboard unavailable. Download the layer instead.");
 });

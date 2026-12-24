@@ -10,7 +10,8 @@ import {
   type Point,
 } from "@draftroom/core";
 import { importHtml } from "./import-html.ts";
-import { exportLayer, type ExportOptions } from "./export-layer.ts";
+import { copyLayer } from "./copy-layer.ts";
+import { exportLayer, type ExportRequest } from "./export-layer.ts";
 import type { Scene } from "./geometry.ts";
 import { sample } from "./sample.ts";
 
@@ -59,6 +60,19 @@ const download = Effect.fn("document.download")(function* (blob: Blob, name: str
     },
     catch: () => new StorageFailure({ reason: "Download failed" }),
   });
+});
+
+const sendLayer = Effect.fn("layer.send")(function* (
+  scene: Scene,
+  layer: Layer,
+  request: ExportRequest,
+) {
+  if (request.destination === "clipboard") return yield* copyLayer(scene, layer, request);
+
+  const { name, blob } = yield* exportLayer(scene, layer, request);
+  yield* download(blob, name);
+
+  return "Downloaded " + name;
 });
 
 const initial = Effect.runSync(
@@ -211,13 +225,12 @@ export const session = {
         }),
       ),
     ),
-  downloadLayer: (scene: Scene, layer: Layer, options: ExportOptions) =>
+  exportSelection: (scene: Scene, layer: Layer, request: ExportRequest) =>
     Effect.runPromise(
-      exportLayer(scene, layer, options).pipe(
-        Effect.flatMap(({ name, blob }) =>
-          download(blob, name).pipe(Effect.andThen(report("Downloaded " + name))),
-        ),
+      sendLayer(scene, layer, request).pipe(
+        Effect.flatMap(report),
         Effect.catchTags({
+          ClipboardFailure: () => report("Clipboard unavailable. Download the layer instead."),
           HtmlFailure: (error) => report(error.reason),
           RasterFailure: ({ reason }) =>
             report(

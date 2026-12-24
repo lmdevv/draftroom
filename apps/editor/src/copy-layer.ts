@@ -1,0 +1,50 @@
+import { Effect, Schema } from "effect";
+import type { Layer } from "@draftroom/core";
+import type { Scene } from "./geometry.ts";
+import { renderBranch } from "./export-html.ts";
+import { exportJsx } from "./export-jsx.ts";
+import { encodeImage } from "./raster.ts";
+
+class ClipboardFailure extends Schema.TaggedError<
+  ClipboardFailure,
+  { readonly brand: unique symbol }
+>()("ClipboardFailure", {}) {}
+
+/** Target format for copying a selected layer branch to the clipboard. */
+export type CopyOptions =
+  | { readonly format: "react" }
+  | { readonly format: "png"; readonly scale: 1 | 2 | 3 };
+
+/** Copy one measured branch to the clipboard without modifying editor state or undo history. */
+export const copyLayer = Effect.fn("layer.copy")(function* (
+  scene: Scene,
+  node: Layer,
+  options: CopyOptions,
+) {
+  switch (options.format) {
+    case "react": {
+      const { selected, props } = yield* renderBranch(scene, node, "tsx");
+      const jsx = exportJsx(selected, props);
+
+      yield* Effect.tryPromise({
+        try: () => navigator.clipboard.writeText(jsx),
+        catch: () => new ClipboardFailure(),
+      });
+
+      return "Copied React";
+    }
+
+    case "png": {
+      const blob = yield* encodeImage(scene, node, "png", options.scale);
+
+      yield* Effect.tryPromise({
+        try: () => navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]),
+        catch: () => new ClipboardFailure(),
+      });
+
+      return "Copied PNG";
+    }
+  }
+
+  return options satisfies never;
+});

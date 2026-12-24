@@ -84,6 +84,10 @@ Select an editable layer and scroll to Export for PNG, JPEG, WebP, React TSX or 
 
 The [browser tests](../apps/editor/e2e/export.spec.ts) decode the Canal pass downloads at three scales, check file signatures and pixels, and retry after a format fallback or size error. The React module includes inline styles and the Inter fonts it uses. Vite builds the downloaded file and Chromium renders it offline at the same coordinates as the source. The test compares screenshots and checks escaped text, hidden descendants and layout. The last step in `pnpm check` typechecks the generated file with [the editor settings](../apps/editor/tsconfig.exports.json). This comparison covers Draftroom’s own rendering. A live Paper comparison remains open.
 
+## Clipboard export
+
+The inspector offers Copy React and Copy PNG for one editable layer. Alt or Option with R copies React. The PNG uses the scale from Export. The [clipboard tests](../apps/editor/e2e/export.spec.ts) compile the snippet read from Chromium, check a nested Fill layer’s measured width, and decode a 960 × 384 clipboard image of the Canal pass. They check the ink color, unchanged selection and autosave, and one-step undo of the original import. An HTTP permissions policy blocks clipboard writes in the recovery test. A download still works. [Paper’s build log](https://paper.design/build-log) describes the commands. A direct comparison is pending.
+
 ## Next
 
-Add clipboard export for React with inline CSS and PNG. Check actual clipboard contents, keyboard shortcuts and denied access. Follow with Tailwind code and validated, undoable MCP edits behind separate write permission. Keep direct comparisons and independent gap review open.
+Implement Tailwind JSX in the export panel and MCP. Compile the actual copied classes and render the same fixture to check layout and typography. Follow with validated, undoable MCP edits behind separate write permission. Keep direct comparisons and independent gap review open.

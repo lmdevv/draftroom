@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { movableLayer, type Layer, type LayerId, type Sheet } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
-import type { ExportOptions } from "./export-layer.ts";
+import type { ExportRequest } from "./export-layer.ts";
 import { ExportControls } from "./export-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
 import { MetricInput, SelectField, update, type Choice } from "./inspector-fields.tsx";
@@ -674,7 +674,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
-  downloadLayer: (options: ExportOptions) => Promise<void>;
+  exportSelection: (options: ExportRequest) => Promise<void>;
   doc: Sheet;
   selection: ReadonlySet<LayerId>;
   nudge: NudgeSettings;
@@ -689,7 +689,7 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
-  downloadLayer,
+  exportSelection,
   doc,
   selection,
   nudge,
@@ -827,7 +827,7 @@ export function Inspector({
                   aria-label="Export HTML"
                   title="Export HTML"
                   onClick={() => {
-                    void downloadLayer({ format: "html" });
+                    void exportSelection({ destination: "download", format: "html" });
                   }}
                 >
                   <CodeXml />
@@ -995,7 +995,7 @@ export function Inspector({
             </section>
           ) : null}
           {kind === "Text" ? <TypographyControls layer={first} /> : null}
-          {selection.size === 1 ? <ExportControls download={downloadLayer} /> : null}
+          {selection.size === 1 ? <ExportControls onExport={exportSelection} /> : null}
         </>
       ) : null}
     </aside>

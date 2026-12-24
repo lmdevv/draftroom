@@ -800,7 +800,7 @@
       "id": "output.copy-react-and-png",
       "area": "output",
       "title": "Copy React or PNG from the export panel",
-      "status": "open",
+      "status": "implemented",
       "scenario": "The user copies a selection as React with inline CSS or as a PNG.",
       "acceptanceCriteria": [
         "The export panel copies JSX and a valid image to the system clipboard.",
@@ -808,10 +808,10 @@
         "Copying leaves the selection, canvas and history intact."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/export.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Compare with an original fixture."
+      "notes": "Chromium reads back inline JSX and a 3× clipboard image. Alt or Option with R uses the selected layer’s measured dimensions. Tests also cover editing focus, multiple selections and clipboard denial. Compare against https://paper.design/build-log on the same fixture in a live session."
     },
     {
       "id": "output.copy-tailwind",

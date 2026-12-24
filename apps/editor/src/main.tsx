@@ -39,6 +39,7 @@ import { arrowEdits, editable, navigate, protectionEdits } from "./selection.ts"
 import { Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
 import { textShortcuts } from "./typography.ts";
 import { McpConnection } from "./mcp-connection.tsx";
+import type { ExportRequest } from "./export-layer.ts";
 import { session } from "./session.ts";
 
 const offsets = new Map([
@@ -151,6 +152,13 @@ function Editor() {
   const canUngroup = members.length === 1 && first?.group === true && axis(parent) === undefined;
   const canRemoveFlex = selection.size === 1 && axis(first) !== undefined;
 
+  function exportSelection(request: ExportRequest) {
+    if (first === undefined || selection.size !== 1) return Promise.resolve();
+    const scene = indexScene(sheet, main.current ?? undefined);
+
+    return session.exportSelection(scene, scene.byId.get(first.id) ?? first, request);
+  }
+
   function wrap(mode: "frame" | "flex" | "group") {
     if (!canWrap || (mode === "group" && !canGroup)) return;
     const scene = indexScene(sheet, main.current ?? undefined);
@@ -253,6 +261,15 @@ function Editor() {
 
       if (e.altKey) removeFlex();
       else wrap(e.code === "KeyA" ? "flex" : "frame");
+
+      return;
+    }
+
+    if (!command && !e.shiftKey && e.altKey && e.code === "KeyR") {
+      if (first === undefined || selection.size !== 1) return;
+      e.preventDefault();
+
+      if (!e.repeat) void exportSelection({ destination: "clipboard", format: "react" });
 
       return;
     }
@@ -507,12 +524,7 @@ function Editor() {
         <Toolbar tool={space ? "Hand" : tool} choose={choose} />
       </main>
       <Inspector
-        downloadLayer={(options) => {
-          if (first === undefined) return Promise.resolve();
-          const scene = indexScene(sheet, main.current ?? undefined);
-
-          return session.downloadLayer(scene, scene.byId.get(first.id) ?? first, options);
-        }}
+        exportSelection={exportSelection}
         nudge={nudge}
         wrap={canWrap ? wrap : undefined}
         removeFlex={canRemoveFlex ? removeFlex : undefined}

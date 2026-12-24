@@ -1,5 +1,6 @@
 import { Effect } from "effect";
 import type { Layer } from "@draftroom/core";
+import type { CopyOptions } from "./copy-layer.ts";
 import type { Scene } from "./geometry.ts";
 import { exportHtml } from "./export-html.ts";
 import { exportComponent } from "./export-jsx.ts";
@@ -9,6 +10,10 @@ export type ExportOptions =
   | { readonly format: ImageFormat; readonly scale: 1 | 2 | 3 }
   | { readonly format: "tsx" }
   | { readonly format: "html" };
+
+export type ExportRequest =
+  | ({ readonly destination: "clipboard" } & CopyOptions)
+  | ({ readonly destination: "download" } & ExportOptions);
 
 /** Capture one measured branch without modifying editor state or undo history. */
 export const exportLayer = Effect.fn("layer.export")(function* (
