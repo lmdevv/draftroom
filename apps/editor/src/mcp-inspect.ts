@@ -84,7 +84,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ToolCall, view:
 
     const { selected, props } = yield* renderBranch(scene, node, "jsx");
 
-    return { data: { nodeId, jsx: exportJsx(selected, props) } };
+    return { data: { nodeId, jsx: exportJsx(selected, props, call.arguments.styles) } };
   }
 
   function summary(node: Layer) {

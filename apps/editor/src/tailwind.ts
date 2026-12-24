@@ -1,0 +1,98 @@
+const keywords: ReadonlyMap<string, string> = new Map([
+  ["box-sizing:border-box", "box-border"],
+  ["position:relative", "relative"],
+  ["position:absolute", "absolute"],
+  ["display:block", "block"],
+  ["display:flex", "flex"],
+  ["flex-direction:row", "flex-row"],
+  ["flex-direction:column", "flex-col"],
+  ["flex:none", "flex-none"],
+  ["align-self:stretch", "self-stretch"],
+  ["align-items:start", "items-start"],
+  ["align-items:center", "items-center"],
+  ["align-items:end", "items-end"],
+  ["justify-content:start", "justify-start"],
+  ["justify-content:center", "justify-center"],
+  ["justify-content:end", "justify-end"],
+  ["justify-content:space-between", "justify-between"],
+  ["overflow:hidden", "overflow-hidden"],
+  ["overflow:visible", "overflow-visible"],
+  ["overflow:auto", "overflow-auto"],
+  ["width:100%", "w-full"],
+  ["width:auto", "w-auto"],
+  ["width:max-content", "w-max"],
+  ["height:100%", "h-full"],
+  ["height:auto", "h-auto"],
+  ["height:max-content", "h-max"],
+  ["max-height:100%", "max-h-full"],
+  ["font-style:italic", "italic"],
+  ["font-style:normal", "not-italic"],
+  ["text-align:left", "text-left"],
+  ["text-align:center", "text-center"],
+  ["text-align:right", "text-right"],
+  ["text-align:justify", "text-justify"],
+  ["text-transform:none", "normal-case"],
+  ["text-transform:uppercase", "uppercase"],
+  ["text-transform:lowercase", "lowercase"],
+  ["text-transform:capitalize", "capitalize"],
+  ["text-decoration:none", "no-underline"],
+  ["text-decoration:underline", "underline"],
+  ["text-decoration:line-through", "line-through"],
+  ["white-space:pre-wrap", "whitespace-pre-wrap"],
+  ["white-space:nowrap", "whitespace-nowrap"],
+  ["overflow-wrap:break-word", "wrap-break-word"],
+  ["text-overflow:ellipsis", "text-ellipsis"],
+]);
+
+const arbitrary: ReadonlyMap<string, string> = new Map([
+  ["width", "w"],
+  ["height", "h"],
+  ["min-width", "min-w"],
+  ["min-height", "min-h"],
+  ["max-width", "max-w"],
+  ["max-height", "max-h"],
+  ["left", "left"],
+  ["top", "top"],
+  ["padding", "p"],
+  ["margin", "m"],
+  ["gap", "gap"],
+  ["border-radius", "rounded"],
+  ["background", "bg"],
+  ["color", "text"],
+  ["font-size", "text"],
+  ["font-weight", "font"],
+  ["letter-spacing", "tracking"],
+  ["line-height", "leading"],
+  ["z-index", "z"],
+  ["opacity", "opacity"],
+  ["flex", "flex"],
+]);
+
+function encode(value: string): string {
+  return value.trim().replace(/\s+/g, "_");
+}
+
+function fontFamily(value: string): string {
+  const encoded = encode(value);
+
+  if (/\s/.test(value) && !value.startsWith("'") && !value.startsWith('"'))
+    return "'" + encoded + "'";
+
+  return encoded;
+}
+
+/** Map one normalized kebab-case CSS declaration to a theme-independent Tailwind 4 utility class. */
+export function tailwindClass(property: string, value: string): string {
+  const trimmed = value.trim();
+  const keyword = keywords.get(property + ":" + trimmed);
+
+  if (keyword !== undefined) return keyword;
+
+  if (property === "font-family") return "font-[" + fontFamily(trimmed) + "]";
+
+  const prefix = arbitrary.get(property);
+
+  if (prefix !== undefined) return prefix + "-[" + encode(trimmed) + "]";
+
+  return "[" + property + ":" + encode(trimmed) + "]";
+}

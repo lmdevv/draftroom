@@ -12,7 +12,7 @@ class ClipboardFailure extends Schema.TaggedError<
 
 /** Target format for copying a selected layer branch to the clipboard. */
 export type CopyOptions =
-  | { readonly format: "react" }
+  | { readonly format: "react" | "tailwind" }
   | { readonly format: "png"; readonly scale: 1 | 2 | 3 };
 
 /** Copy one measured branch to the clipboard without modifying editor state or undo history. */
@@ -22,16 +22,17 @@ export const copyLayer = Effect.fn("layer.copy")(function* (
   options: CopyOptions,
 ) {
   switch (options.format) {
+    case "tailwind":
     case "react": {
       const { selected, props } = yield* renderBranch(scene, node, "tsx");
-      const jsx = exportJsx(selected, props);
+      const jsx = exportJsx(selected, props, options.format === "react" ? "inline" : "tailwind");
 
       yield* Effect.tryPromise({
         try: () => navigator.clipboard.writeText(jsx),
         catch: () => new ClipboardFailure(),
       });
 
-      return "Copied React";
+      return options.format === "react" ? "Copied React" : "Copied Tailwind";
     }
 
     case "png": {

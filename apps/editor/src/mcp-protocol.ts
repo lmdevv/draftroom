@@ -63,8 +63,11 @@ export const tools = [
   ),
   tool(
     "get_jsx",
-    "Read a visible node and its descendants as React JSX with inline styles and layer IDs.",
-    Schema.Struct({ nodeId: LayerId, styles: Schema.optionalKey(Schema.Literal("inline")) }),
+    "Read React JSX with layer IDs and inline styles (default) or Tailwind CSS classes.",
+    Schema.Struct({
+      nodeId: LayerId,
+      styles: Schema.optionalKey(Schema.Literals(["inline", "tailwind"])),
+    }),
   ),
   tool("get_computed_styles", "Read rendered CSS values and dimensions before camera zoom.", batch),
 ] as const;

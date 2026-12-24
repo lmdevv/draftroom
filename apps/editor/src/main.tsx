@@ -265,11 +265,15 @@ function Editor() {
       return;
     }
 
-    if (!command && !e.shiftKey && e.altKey && e.code === "KeyR") {
+    if (!command && !e.shiftKey && e.altKey && (e.code === "KeyR" || e.code === "KeyT")) {
       if (first === undefined || selection.size !== 1) return;
       e.preventDefault();
 
-      if (!e.repeat) void exportSelection({ destination: "clipboard", format: "react" });
+      if (!e.repeat)
+        void exportSelection({
+          destination: "clipboard",
+          format: e.code === "KeyR" ? "react" : "tailwind",
+        });
 
       return;
     }

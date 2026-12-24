@@ -11,8 +11,14 @@ const formats: readonly Choice<Format>[] = [
   { value: "jpeg", label: "JPEG" },
   { value: "webp", label: "WebP" },
   { value: "tsx", label: "React TSX" },
+  { value: "tailwind", label: "Tailwind TSX" },
   { value: "html", label: "HTML" },
 ];
+
+const codeChoices = [
+  { format: "react", name: "React", shortcut: "Alt+R" },
+  { format: "tailwind", name: "Tailwind", shortcut: "Alt+T" },
+] as const;
 
 const factors = { "1": 1, "2": 2, "3": 3 } as const;
 
@@ -33,7 +39,8 @@ export function ExportControls({ onExport }: ExportControlsProps) {
   const [format, setFormat] = useState<Format>("png");
   const [scale, setScale] = useState<Scale>("2");
   const [pending, setPending] = useState(false);
-  const image = format !== "tsx" && format !== "html";
+  const fileType = format === "tailwind" ? "tsx" : format;
+  const image = format === "png" || format === "jpeg" || format === "webp";
   const size = factors[scale];
   const download: ExportOptions = image ? { format, scale: size } : { format };
 
@@ -66,31 +73,37 @@ export function ExportControls({ onExport }: ExportControlsProps) {
           }}
         >
           <Download aria-hidden="true" />
-          Download {format === "webp" ? "WebP" : format.toUpperCase()}
+          Download {fileType === "webp" ? "WebP" : fileType.toUpperCase()}
         </button>
-        <div className="copy-actions">
+        <fieldset className="copy-actions">
+          <legend>Copy as</legend>
+          {codeChoices.map(({ format: target, name, shortcut }) => (
+            <button
+              key={target}
+              type="button"
+              title={"Copy " + name + " (" + shortcut + ")"}
+              aria-label={"Copy " + name}
+              aria-keyshortcuts={shortcut}
+              disabled={pending}
+              onClick={() => {
+                void send({ destination: "clipboard", format: target });
+              }}
+            >
+              {name}
+            </button>
+          ))}
           <button
             type="button"
-            title="Copy React (Alt+R)"
-            aria-keyshortcuts="Alt+R"
-            disabled={pending}
-            onClick={() => {
-              void send({ destination: "clipboard", format: "react" });
-            }}
-          >
-            Copy React
-          </button>
-          <button
-            type="button"
+            aria-label="Copy PNG"
             disabled={pending}
             title={"Copy PNG at " + scale + "×"}
             onClick={() => {
               void send({ destination: "clipboard", format: "png", scale: size });
             }}
           >
-            Copy PNG
+            PNG
           </button>
-        </div>
+        </fieldset>
       </div>
     </section>
   );

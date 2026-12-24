@@ -13,13 +13,13 @@ class HtmlFailure extends Schema.TaggedError<HtmlFailure, { readonly brand: uniq
 
 const unitless = new Set(["opacity", "zIndex", "fontWeight", "lineHeight", "WebkitLineClamp"]);
 
-/** Apply only styles produced by our renderer, with the same unit rules as React. */
-function applyStyle(element: HTMLElement, properties: CSSProperties) {
+/** Normalize the renderer’s React properties for CSS and Tailwind output. */
+export function* declarations(properties: CSSProperties) {
   for (const [name, value] of Object.entries<string | number | undefined>({ ...properties })) {
     if (value === undefined) continue;
     const css = name.replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase());
     const unit = Predicate.isNumber(value) && !unitless.has(name) ? "px" : "";
-    element.style.setProperty(css, String(value) + unit);
+    yield [css, String(value) + unit] as const;
   }
 }
 
@@ -38,7 +38,8 @@ function render(scene: Scene, root: Layer, target: Target) {
   function style(element: HTMLElement, properties: CSSProperties) {
     if (target === "jsx" || target === "tsx")
       props.set(element, { ...props.get(element), ...properties });
-    else applyStyle(element, properties);
+    else
+      for (const [name, value] of declarations(properties)) element.style.setProperty(name, value);
   }
 
   function branch(node: Layer, parent?: Layer): HTMLElement {

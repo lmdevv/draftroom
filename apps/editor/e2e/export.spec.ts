@@ -1,3 +1,5 @@
+import { Scanner } from "@tailwindcss/oxide";
+import { compile } from "tailwindcss";
 import { pathToFileURL } from "node:url";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
@@ -151,78 +153,145 @@ for (const [name, value, extension, ratio] of [
   );
 }
 
-test("a downloaded TSX component renders the live branch with literal text and embedded fonts", async ({
-  page,
-}, info) => {
-  await open(page);
-  await format(page).selectOption("tsx");
-  await expect(scale(page)).toHaveCount(0);
-  const file = await save(page, "TSX", "Canal pass.tsx");
-  const entry = info.outputPath("mount.ts");
-
-  const built = await build({
-    configFile: false,
-    define: { "process.env.NODE_ENV": JSON.stringify("production") },
-    logLevel: "error",
-    plugins: [
-      {
-        name: "mount-component",
-        resolveId(id) {
-          return id === entry ? entry : null;
-        },
-        load(id) {
-          if (id !== entry) return null;
-
-          return [
-            'import { createRoot } from "react-dom/client";',
-            'import { createElement } from "react";',
-            "import Component from " + JSON.stringify(file) + ";",
-            "createRoot(document.body).render(createElement(Component));",
-          ].join("\n");
-        },
+const printedPass: Sheet = {
+  ...design,
+  layers: [
+    card,
+    { ...stamp, radius: 9, border: { width: 2, color: "#fff9df" }, rotation: -12, opacity: 0.85 },
+    {
+      ...title,
+      typography: {
+        family: "Inter Variable",
+        weight: 650,
+        italic: true,
+        lineHeight: "125%",
+        letterSpacing: "0.25px",
+        align: "center",
+        transform: "none",
+        decoration: "underline",
+        overflow: "clamp",
+        lines: 2,
       },
-    ],
-    build: { write: false, lib: { entry, name: "Canal", formats: ["iife"] } },
-  });
+    },
+    { ...stamp, id: LayerId.make("unused"), name: "Hidden mark", hidden: true },
+  ],
+};
 
-  const result = Array.isArray(built) ? built[0] : built;
+for (const mode of ["tsx", "tailwind"] as const) {
+  test(
+    "the downloaded " + mode + " component matches the source offline",
+    async ({ page, context }, info) => {
+      await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+      await open(page, mode === "tailwind" ? printedPass : design);
+      let css = "";
 
-  if (result === undefined || !("output" in result)) throw new Error("Missing React build");
+      if (mode === "tailwind") {
+        const copy = page.getByRole("button", { name: "Copy Tailwind", exact: true });
+        await copy.click();
+        await expect(page.locator("output.status")).toHaveText("Copied Tailwind");
+        const source = await page.evaluate(() => navigator.clipboard.readText());
+        expect(source).toContain("className=");
+        expect(source).not.toContain("style={");
+        expect(source).toContain("flex-row");
+        expect(source).not.toContain("Hidden mark");
+        await transformWithOxc("export default () => (" + source + ")", "copied.tsx");
 
-  const offline = await page
-    .context()
-    .browser()
-    ?.newPage({ offline: true, viewport: { width: 1440, height: 900 } });
+        const candidates = new Scanner({ sources: [] }).scanFiles([
+          { extension: "tsx", content: source },
+        ]);
 
-  if (offline === undefined) throw new Error("Missing browser");
+        const tailwind = await compile("@tailwind utilities;");
+        css = tailwind.build(candidates);
+        expect(css).toContain("display: flex");
+        await page.evaluate(() => navigator.clipboard.writeText("before shortcut"));
+        await page.getByRole("button", { name: card.name, exact: true }).click();
+        await page.keyboard.press("Alt+t");
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(source);
+      }
 
-  try {
-    await offline.addScriptTag({ content: result.output[0].code });
-    const exported = offline.locator('[layer-name="Canal pass"]');
-    await expect(exported).toBeVisible();
-    await expect(exported.locator("p")).toHaveText(title.text);
-    expect(await exported.locator("p").getAttribute("layer-name")).toBe(title.name);
-    await expect(exported.locator("[layer-name]")).toHaveCount(2);
-    await expect(exported.locator("p")).toHaveCSS("width", "208px");
-    await expect(exported.locator("[id]")).toHaveCount(0);
-    await offline.evaluate(() => document.fonts.ready);
-    expect(await offline.content()).toContain("SIL OPEN FONT LICENSE");
-    await page.locator(".stage").click({ position: { x: 12, y: 60 } });
-    const original = page.locator('[data-id="label"]');
-    const bounds = await original.boundingBox();
+      await format(page).selectOption(mode);
+      await expect(scale(page)).toHaveCount(0);
+      const file = await save(page, "TSX", "Canal pass.tsx");
+      const entry = info.outputPath("mount.ts");
 
-    if (bounds === null) throw new Error("Missing pass");
-    await offline.evaluate(({ x, y }) => {
-      document.body.style.margin = "0";
-      document.body.style.padding = String(y) + "px 0 0 " + String(x) + "px";
-    }, bounds);
-    const source = await original.screenshot({ path: info.outputPath("source.png") });
-    const output = await exported.screenshot({ path: info.outputPath("component.png") });
-    expect(output.equals(source)).toBe(true);
-  } finally {
-    await offline.close();
-  }
-});
+      const built = await build({
+        configFile: false,
+        define: { "process.env.NODE_ENV": JSON.stringify("production") },
+        logLevel: "error",
+        plugins: [
+          {
+            name: "mount-component",
+            resolveId(id) {
+              return id === entry ? entry : null;
+            },
+            load(id) {
+              if (id !== entry) return null;
+
+              return [
+                'import { createRoot } from "react-dom/client";',
+                'import { createElement } from "react";',
+                "import Component from " + JSON.stringify(file) + ";",
+                "createRoot(document.body).render(createElement(Component));",
+              ].join("\n");
+            },
+          },
+        ],
+        build: { write: false, lib: { entry, name: "Canal", formats: ["iife"] } },
+      });
+
+      const result = Array.isArray(built) ? built[0] : built;
+
+      if (result === undefined || !("output" in result)) throw new Error("Missing React build");
+
+      const offline = await page
+        .context()
+        .browser()
+        ?.newPage({ offline: true, viewport: { width: 1440, height: 900 } });
+
+      if (offline === undefined) throw new Error("Missing browser");
+
+      try {
+        if (mode === "tailwind") await offline.addStyleTag({ content: css });
+        await offline.addScriptTag({ content: result.output[0].code });
+        const exported = offline.locator('[layer-name="Canal pass"]');
+        await expect(exported).toBeVisible();
+
+        if (mode === "tailwind") {
+          await expect(exported.locator("[style]")).toHaveCount(0);
+          expect(await exported.getAttribute("style")).toBeNull();
+          await expect(exported.locator("p")).toHaveCSS("font-weight", "650");
+          await expect(exported.locator("p")).toHaveCSS("font-style", "italic");
+          await expect(exported.locator("p")).toHaveCSS("letter-spacing", "0.25px");
+          await expect(exported.locator("span")).toHaveCSS("-webkit-line-clamp", "2");
+          await page.locator(".export-controls").scrollIntoViewIfNeeded();
+          await page.screenshot({ path: info.outputPath("tailwind-controls.png") });
+        }
+
+        await expect(exported.locator("p")).toHaveText(title.text);
+        expect(await exported.locator("p").getAttribute("layer-name")).toBe(title.name);
+        await expect(exported.locator("[layer-name]")).toHaveCount(2);
+        await expect(exported.locator("p")).toHaveCSS("width", "208px");
+        await expect(exported.locator("[id]")).toHaveCount(0);
+        await offline.evaluate(() => document.fonts.ready);
+        expect(await offline.content()).toContain("SIL OPEN FONT LICENSE");
+        await page.locator(".stage").click({ position: { x: 12, y: 60 } });
+        const original = page.locator('[data-id="label"]');
+        const bounds = await original.boundingBox();
+
+        if (bounds === null) throw new Error("Missing pass");
+        await offline.evaluate(({ x, y }) => {
+          document.body.style.margin = "0";
+          document.body.style.padding = String(y) + "px 0 0 " + String(x) + "px";
+        }, bounds);
+        const source = await original.screenshot({ path: info.outputPath("source.png") });
+        const output = await exported.screenshot({ path: info.outputPath("component.png") });
+        expect(output.equals(source)).toBe(true);
+      } finally {
+        await offline.close();
+      }
+    },
+  );
+}
 
 test("export rejects a browser format fallback and recovers without history changes", async ({
   page,
@@ -345,10 +414,12 @@ test("copy shortcuts respect text editing and selection boundaries, and denied w
   await page.locator('[data-id="title"]').dblclick();
   const editing = page.getByLabel("Edit on canvas");
   await editing.press("Alt+r");
+  await editing.press("Alt+t");
   await editing.press("Escape");
   await page.getByRole("button", { name: "Ink", exact: true }).click({ modifiers: ["Shift"] });
   await expect(page.getByRole("button", { name: "Copy React" })).toHaveCount(0);
   await page.keyboard.press("Alt+r");
+  await page.keyboard.press("Alt+t");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("untouched");
   await page.route("/", async (route) => {
     const response = await route.fetch();

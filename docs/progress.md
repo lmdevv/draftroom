@@ -88,6 +88,14 @@ The [browser tests](../apps/editor/e2e/export.spec.ts) decode the Canal pass dow
 
 The inspector offers Copy React and Copy PNG for one editable layer. Alt or Option with R copies React. The PNG uses the scale from Export. The [clipboard tests](../apps/editor/e2e/export.spec.ts) compile the snippet read from Chromium, check a nested Fill layer’s measured width, and decode a 960 × 384 clipboard image of the Canal pass. They check the ink color, unchanged selection and autosave, and one-step undo of the original import. An HTTP permissions policy blocks clipboard writes in the recovery test. A download still works. [Paper’s build log](https://paper.design/build-log) describes the commands. A direct comparison is pending.
 
+## Tailwind JSX
+
+Use Copy as → Tailwind, Alt or Option with T, the Tailwind TSX download, or `get_jsx` with `styles` set to `tailwind`. All four use the same React properties and CSS units. Inline styles remain the default for the MCP tool. Downloaded components include font data. Snippets expect the host page to supply the fonts.
+
+The [export test](../apps/editor/e2e/export.spec.ts) scans the copied JSX using Tailwind’s scanner and compiles the detected classes with Tailwind 4.3.5. It renders the downloaded module offline with that stylesheet, checking the rotated stamp, border, fractional tracking, italic text and two-line clamp against the canvas. The [MCP test](../apps/editor/e2e/mcp.spec.ts) checks live text, IDs and unsupported style options.
+
+A review of [Paper’s build log](https://paper.design/build-log) added selection-menu copying, file covers and page markers, file management through MCP, agent setup, web snapshots, bulk invitations, Shift+Escape and underline shortcuts. These are documentation findings. Direct comparison and the independent gap review remain open.
+
 ## Next
 
-Implement Tailwind JSX in the export panel and MCP. Compile the actual copied classes and render the same fixture to check layout and typography. Follow with validated, undoable MCP edits behind separate write permission. Keep direct comparisons and independent gap review open.
+Check Shift+Escape and the underline shortcut on nested selections. Add selection-menu copying, then validated, undoable MCP edits behind separate write permission. Do not test invitations or file management on a shared team.

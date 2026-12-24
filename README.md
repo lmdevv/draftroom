@@ -39,9 +39,9 @@ To import HTML, paste a snippet on the canvas or choose an HTML file with Open. 
 
 Select a single editable layer and scroll to **Export** in the inspector. Choose PNG or WebP for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, then click the download button. The default is 2×. Canvas zoom has no effect on output size.
 
-Use **Copy PNG** for a clipboard image at the current export scale. **Copy React** or Alt/Option+R copies inline JSX for the selected branch. The snippet uses fonts from your project. If the browser denies clipboard access, use the download button.
+Under **Copy as**, **PNG** copies an image at the last export scale. **React** or Alt/Option+R copies JSX with inline styles. **Tailwind** or Alt/Option+T copies JSX with static utility classes. Both snippets use fonts from your project. If the browser denies clipboard access, use the download button.
 
-Choose **React TSX** to download a default function component with inline styles and embedded Inter fonts. Use it with React’s automatic JSX runtime. The top bar’s **Download** saves the editable Draftroom document.
+Choose **React TSX** for inline styles or **Tailwind TSX** for Tailwind CSS 4. Both download a default function component with embedded Inter fonts. Use React’s automatic JSX runtime. For Tailwind, save the file in a directory your project scans for classes. The top bar’s **Download** saves the editable Draftroom document.
 
 To export a web page, select one editable layer and choose Export HTML in the inspector. Open the downloaded file in a browser. It includes visible descendants, inline CSS and embedded Inter fonts when needed. The selected root keeps its current size.
 
@@ -53,7 +53,7 @@ Run `pnpm dev` on localhost. Click **MCP** in the top bar, then **Enable MCP** a
 
 Start with `get_basic_info` or `get_selection`. Pass a nonempty `nodeIds` array to `get_node_info`, `get_children`, `get_tree_summary` or `get_computed_styles`. The tree summary accepts an optional `depth`. Zero returns only the requested layers.
 
-Pass a single `nodeId` to `get_screenshot` for a PNG or `get_jsx` for inline React markup. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. The local connection is read-only and available only on the development server.
+Pass a single `nodeId` to `get_screenshot` for a PNG or `get_jsx` for React markup. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. The local connection is read-only and available only on the development server.
 
 ## Verify a change
 
@@ -64,7 +64,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build, browser tests and a strict type check of the downloaded TSX. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, Tailwind export, collaboration, MCP editing and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, collaboration, MCP editing and the desktop app.
 
 ## Project structure
 

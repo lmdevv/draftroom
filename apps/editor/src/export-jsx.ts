@@ -1,7 +1,8 @@
 import { Effect } from "effect";
 import type { Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
-import { standalone } from "./export-html.ts";
+import { tailwindClass } from "./tailwind.ts";
+import { declarations, standalone } from "./export-html.ts";
 import type { CSSProperties } from "react";
 
 const attributes = ["id", "layer-name", "data-paper-locked", "data-final-line"];
@@ -17,6 +18,7 @@ function literal(value: string | CSSProperties) {
 export function exportJsx(
   root: HTMLElement,
   props: ReadonlyMap<HTMLElement, CSSProperties>,
+  styles: "inline" | "tailwind" = "inline",
 ): string {
   function serialize(element: HTMLElement, depth: number): string {
     const tag = element.localName;
@@ -29,7 +31,15 @@ export function exportJsx(
       if (value !== null) pairs.push(key + "={" + literal(value) + "}");
     }
 
-    pairs.push("style={" + literal(props.get(element) ?? {}) + "}");
+    const properties = props.get(element) ?? {};
+
+    if (styles === "tailwind") {
+      const classes = Array.from(declarations(properties), ([name, value]) =>
+        tailwindClass(name, value),
+      );
+
+      pairs.push("className={" + literal(classes.join(" ")) + "}");
+    } else pairs.push("style={" + literal(properties) + "}");
     const opening = pad + "<" + tag + " " + pairs.join(" ");
     const closing = "</" + tag + ">";
     const children = Array.from(element.children).filter((child) => child instanceof HTMLElement);
@@ -49,10 +59,14 @@ export function exportJsx(
 }
 
 /** A reusable module omits editor IDs and includes the font faces used by this branch. */
-export const exportComponent = Effect.fn("jsx.component")(function* (scene: Scene, node: Layer) {
+export const exportComponent = Effect.fn("jsx.component")(function* (
+  scene: Scene,
+  node: Layer,
+  styles: "inline" | "tailwind",
+) {
   const { selected, css, props } = yield* standalone(scene, node, "tsx");
 
-  const body = exportJsx(selected, props)
+  const body = exportJsx(selected, props, styles)
     .split("\n")
     .map((line) => "      " + line);
 

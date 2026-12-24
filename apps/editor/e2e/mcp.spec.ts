@@ -336,6 +336,30 @@ test("MCP returns a rendered PNG and inline JSX for the same live branch", async
     expect(component.code).toContain("Entry");
     expect(component.code).not.toContain("Gate 7");
     expect(component.code).toContain("fontSize");
+
+    const tailwind = await client.callTool({
+      name: "get_jsx",
+      arguments: { nodeId, styles: "tailwind" },
+    });
+
+    expect(tailwind.isError).toBe(false);
+
+    const markup = Schema.decodeUnknownSync(Schema.Struct({ jsx: Schema.String }))(
+      tailwind.structuredContent,
+    );
+
+    expect(markup.jsx).toContain("className=");
+    expect(markup.jsx).toContain("flex-row");
+    expect(markup.jsx).toContain(labelId);
+    expect(markup.jsx).toContain("Entry");
+    expect(markup.jsx).not.toContain("style={");
+
+    const invalid = await client.callTool({
+      name: "get_jsx",
+      arguments: { nodeId, styles: "other" },
+    });
+
+    expect(invalid.structuredContent).toMatchObject({ code: "InvalidArguments" });
     expect((await capture(client, nodeId)).equals(png)).toBe(false);
     await button(page, "Day pass").click();
     await page.keyboard.press("Control+Shift+h");

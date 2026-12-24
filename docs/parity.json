@@ -304,6 +304,22 @@
       "notes": "Chromium covers protected descendants, disabled handles, keyboard and pointer guards, click through, visibility toggles, unlocking and reload. Direct comparison is pending."
     },
     {
+      "id": "input.deselect-all",
+      "area": "input",
+      "title": "Clear nested selection in one step",
+      "status": "open",
+      "scenario": "Shift+Escape deselects nested layers directly.",
+      "acceptanceCriteria": [
+        "The selection clears even when a nested layer has a selectable parent.",
+        "Plain Escape still navigates to a parent and text fields retain editing behavior."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+    },
+    {
       "id": "layout.flex-stack",
       "area": "layout",
       "title": "Horizontal and vertical flex stack layout",
@@ -492,6 +508,22 @@
       "notes": ""
     },
     {
+      "id": "documents.cover-and-icons",
+      "area": "documents",
+      "title": "Artboard thumbnails, page icons and dividers",
+      "status": "open",
+      "scenario": "The file browser and page list show customized artboard covers and page markers.",
+      "acceptanceCriteria": [
+        "Set an artboard as the file thumbnail and check the browser preview after reopening.",
+        "Change a page icon and insert a divider without changing layer order."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+    },
+    {
       "id": "text.inline-editing",
       "area": "text",
       "title": "On-canvas inline text editing",
@@ -575,6 +607,22 @@
         "parityComparison": null
       },
       "notes": ""
+    },
+    {
+      "id": "text.underline-shortcut",
+      "area": "text",
+      "title": "Toggle underline from the keyboard",
+      "status": "open",
+      "scenario": "Command or Ctrl with U applies underline to selected text.",
+      "acceptanceCriteria": [
+        "The shortcut toggles underline without opening browser source view.",
+        "Undo and redo restore the decoration and non-text layers stay unchanged."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
     },
     {
       "id": "artboards.presets-and-creation",
@@ -761,7 +809,7 @@
         "productTest": "apps/editor/e2e/export.spec.ts",
         "parityComparison": null
       },
-      "notes": "Vite builds the downloaded TSX. Chromium mounts it offline and compares the result with the original Canal pass frame. pnpm check also runs strict TypeScript on the actual download. Component props, Tailwind and a direct comparison remain open."
+      "notes": "Vite builds the downloaded TSX. Chromium mounts it offline and compares the result with the original Canal pass frame. pnpm check also runs strict TypeScript on the actual download. Inline styles and Tailwind have separate comparisons to the canvas. Component props and comparison with Paper remain open."
     },
     {
       "id": "output.raster-export",
@@ -817,17 +865,17 @@
       "id": "output.copy-tailwind",
       "area": "output",
       "title": "Copy React with Tailwind classes",
-      "status": "open",
+      "status": "implemented",
       "scenario": "The export panel and Alt or Option with T copy the selected branch as Tailwind JSX.",
       "acceptanceCriteria": [
         "The copied JSX compiles with the supported Tailwind version.",
         "Layout and typography match the selected design and the keyboard shortcut respects text editing."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/export.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Compare with an original fixture."
+      "notes": "The Chromium client copies JSX, checks Alt or Option with T, scans the clipboard text with Tailwind 4.3.5 and renders the downloaded component with that CSS in an offline tab. MCP accepts the same style option. Compare with Paper on an original fixture."
     },
     {
       "id": "output.svg-export",
@@ -862,6 +910,22 @@
         "parityComparison": null
       },
       "notes": ""
+    },
+    {
+      "id": "output.copy-from-selection",
+      "area": "output",
+      "title": "Copy from the selection menu",
+      "status": "open",
+      "scenario": "A user can copy code or a rendered image from a selection’s context menu.",
+      "acceptanceCriteria": [
+        "Right-click a selection and copy React, Tailwind or PNG.",
+        "The resulting data agrees with the export panel and leaves selection and history unchanged."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
     },
     {
       "id": "styles.color-and-type-tokens",
@@ -1068,6 +1132,22 @@
       "notes": ""
     },
     {
+      "id": "collaboration.bulk-invite",
+      "area": "collaboration",
+      "title": "Invite teammates in a batch",
+      "status": "open",
+      "scenario": "Paste multiple addresses and preview invitations on an isolated test team.",
+      "acceptanceCriteria": [
+        "Review parsed recipients and permissions, including malformed and duplicate entries.",
+        "Use a test mail sink to verify the intended recipients and no duplicate invitations."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+    },
+    {
       "id": "import.svg-paste-and-drop",
       "area": "import",
       "title": "Import SVG via paste or file drop",
@@ -1136,6 +1216,22 @@
       "notes": ""
     },
     {
+      "id": "import.web-snapshot",
+      "area": "import",
+      "title": "Capture a web page as editable design layers",
+      "status": "open",
+      "scenario": "Capture an original local web page with formatted text, form controls, tables and overlapping content.",
+      "acceptanceCriteria": [
+        "Preserve text formatting, layout and stacking order.",
+        "Edit the captured layers and compare against the original page."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+    },
+    {
       "id": "mcp.read-document-tree",
       "area": "mcp",
       "title": "MCP read access to pages, artboards, and layers",
@@ -1200,7 +1296,7 @@
         "productTest": "apps/editor/e2e/mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": "The local client reads PNGs and inline React JSX. Browser checks cover rendered pixels, zoom-independent sizing, crops, scroll, changed text, JSX compilation and hidden targets. Tailwind, reusable instances and a live comparison remain open."
+      "notes": "The local client reads PNGs and React JSX with inline styles or Tailwind classes. Browser checks cover rendered pixels, zoom-independent sizing, crops, scroll, changed text, JSX compilation and hidden targets. Reusable instances and a live comparison remain open."
     },
     {
       "id": "mcp.selection-context",
@@ -1235,6 +1331,38 @@
         "parityComparison": null
       },
       "notes": "Paper lists WebMCP support separately from its desktop integration. The browser tool set needs investigation. Source https://paper.design/build-log. Confirm the interaction on an original fixture."
+    },
+    {
+      "id": "mcp.file-management",
+      "area": "mcp",
+      "title": "Manage files and folders with MCP",
+      "status": "open",
+      "scenario": "An authorized client can locate, create, rename, move and archive files and folders.",
+      "acceptanceCriteria": [
+        "Move and rename a fixture folder and verify its contents and identifiers.",
+        "Check that archive and access restrictions apply to both files and folders."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+    },
+    {
+      "id": "mcp.client-setup",
+      "area": "mcp",
+      "title": "Set up an agent from the editor",
+      "status": "open",
+      "scenario": "The connection panel helps users configure a supported MCP client.",
+      "acceptanceCriteria": [
+        "Select a supported client and connect from the editor.",
+        "Verify connection status and revoke access without exposing credentials."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
     },
     {
       "id": "desktop.window-and-menus",

@@ -8,7 +8,7 @@ import { encodeImage, type ImageFormat } from "./raster.ts";
 
 export type ExportOptions =
   | { readonly format: ImageFormat; readonly scale: 1 | 2 | 3 }
-  | { readonly format: "tsx" }
+  | { readonly format: "tsx" | "tailwind" }
   | { readonly format: "html" };
 
 export type ExportRequest =
@@ -30,8 +30,13 @@ export const exportLayer = Effect.fn("layer.export")(function* (
       return { name: name + "html", blob: new Blob([html], { type: "text/html;charset=utf-8" }) };
     }
 
+    case "tailwind":
     case "tsx": {
-      const component = yield* exportComponent(scene, layer);
+      const component = yield* exportComponent(
+        scene,
+        layer,
+        options.format === "tsx" ? "inline" : "tailwind",
+      );
 
       return {
         name: name + "tsx",
