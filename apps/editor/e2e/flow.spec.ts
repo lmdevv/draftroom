@@ -191,3 +191,121 @@ test("resizing a flow child preserves its freeform origin in the saved file", as
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   expect(await bounds(second)).toEqual(initial);
 });
+
+test("pin a stack child in place, drag it, resize the parent and return it to flow", async ({
+  page,
+}, info) => {
+  await open(page, art);
+  const gallery = page.getByRole("button", { name: "Gallery", exact: true });
+  const selectCard = page.getByRole("button", { name: "Card", exact: true });
+  const first = page.locator('[data-id="card"]');
+  const second = page.locator('[data-id="tile"]');
+  const position = page.getByLabel("Position", { exact: true });
+  await page.getByLabel("Direction", { exact: true }).selectOption("row");
+  await selectCard.click();
+  const original = await bounds(first);
+  const previous = await bounds(second);
+  await position.selectOption("absolute");
+  await expect(selectCard.getByTitle("Absolute position")).toBeVisible();
+  expect(await bounds(first)).toEqual(original);
+  expect((await bounds(second)).x).toBe(original.x);
+  await expect(page.getByLabel("x", { exact: true })).toHaveValue("16");
+  await page.mouse.move(original.x + 65, original.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(original.x + 295, original.y + 200, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.press("ArrowRight");
+  const moved = await bounds(first);
+  expect(moved).toMatchObject({ x: original.x + 231, y: original.y + 160 });
+  await page.getByLabel("Horizontal pin").selectOption("end");
+  await page.getByLabel("Vertical pin").selectOption("center");
+  await page.screenshot({ path: info.outputPath("absolute.png") });
+  await gallery.click();
+  await metric(page, "width", "500");
+  await metric(page, "height", "340");
+  const pinned = await bounds(first);
+  expect(pinned).toMatchObject({ x: moved.x + 100, y: moved.y + 20 });
+  await page.reload();
+  await selectCard.click();
+  await expect(position).toHaveValue("absolute");
+  await expect(page.getByLabel("Horizontal pin")).toHaveValue("end");
+  await position.selectOption("flow");
+  await expect(selectCard.getByTitle("Absolute position")).toHaveCount(0);
+  await expect(page.getByLabel("x", { exact: true })).toHaveCount(0);
+  const restored = await bounds(first);
+  expect((await bounds(second)).x - restored.x).toBe(previous.x - original.x);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  const board = await bounds(page.locator('[data-id="board"]'));
+  expect(await bounds(first)).toMatchObject({ x: board.x + 347, y: board.y + 196 });
+});
+
+test("stretched nested frames preview constraints and undo in one step", async ({ page }) => {
+  await open(page, {
+    ...art,
+    layers: [
+      frame,
+      { ...card, pins: { horizontal: "stretch", vertical: "stretch" } },
+      { ...dot, pins: { horizontal: "end", vertical: "end" } },
+    ],
+  });
+  const first = page.locator('[data-id="card"]');
+  const inside = page.locator('[data-id="dot"]');
+  const before = await bounds(first);
+  const point = await bounds(inside);
+  const handle = await bounds(page.locator('[data-id="board"] > .bounds .grip'));
+  await page.mouse.move(handle.x + 5, handle.y + 5);
+  await page.mouse.down();
+  await page.mouse.move(handle.x + 85, handle.y + 65, { steps: 5 });
+  expect(await bounds(first)).toMatchObject({
+    width: before.width + 80,
+    height: before.height + 60,
+  });
+  expect(await bounds(inside)).toMatchObject({ x: point.x + 80, y: point.y + 60 });
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  expect(await bounds(first)).toEqual(before);
+  expect(await bounds(inside)).toEqual(point);
+});
+
+test("an absolute sibling cannot take a flow insertion slot", async ({ page }) => {
+  const badge = {
+    ...tile,
+    id: LayerId.make("badge"),
+    name: "Badge",
+    x: 50,
+    y: 190,
+    width: 200,
+    height: 30,
+    pins: { horizontal: "center", vertical: "end" } as const,
+  };
+
+  await open(page, {
+    ...art,
+    layers: [
+      {
+        ...frame,
+        layout: { direction: "row", padding: 16, gap: 12, align: "start", justify: "start" },
+      },
+      card,
+      dot,
+      badge,
+      tile,
+    ],
+  });
+  const fixed = page.locator('[data-id="badge"]');
+  const first = page.locator('[data-id="card"]');
+  const last = page.locator('[data-id="tile"]');
+  const at = await bounds(fixed);
+  const start = await bounds(first);
+  const end = await bounds(last);
+  await page.mouse.move(end.x + 50, end.y + 15);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 18, start.y + 30, { steps: 4 });
+  await page.mouse.up();
+  expect((await bounds(last)).x).toBe(start.x);
+  expect((await bounds(first)).x).toBe(start.x + 112);
+  expect(await bounds(fixed)).toEqual(at);
+  await page.getByRole("button", { name: "Gallery", exact: true }).click();
+  await metric(page, "height", "400");
+  expect(await bounds(fixed)).toEqual({ ...at, y: at.y + 100 });
+});

@@ -23,7 +23,7 @@ import {
 } from "lucide-react";
 import { zoomAt, type Camera, type Layer, type LayerId, type Patch } from "@draftroom/core";
 import { Canvas, fresh } from "./canvas.tsx";
-import { axis, copies, fit, indexScene } from "./geometry.ts";
+import { flowAxis, copies, fit, indexScene } from "./geometry.ts";
 import { editable, Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
 import { session } from "./session.ts";
 
@@ -79,6 +79,17 @@ function Editor() {
     if (forward) session.redo();
     else session.undo();
     clear();
+  }
+
+  function setAbsolute(layer: Layer, mode: "flow" | "absolute") {
+    const measured = indexScene(sheet, main.current ?? undefined).byId.get(layer.id) ?? layer;
+
+    const patch: Patch =
+      mode === "flow"
+        ? { pins: null }
+        : { pins: { horizontal: "start", vertical: "start" }, x: measured.x, y: measured.y };
+
+    session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
   }
 
   function selected() {
@@ -138,7 +149,8 @@ function Editor() {
         const scene = indexScene(sheet);
 
         for (const layer of editable(sheet.layers, selection)) {
-          if (layer.parent !== null && axis(scene.byId.get(layer.parent)) !== undefined) continue;
+          if (layer.parent !== null && flowAxis(scene.byId.get(layer.parent), layer) !== undefined)
+            continue;
           edits.set(layer.id, { x: layer.x + arrow.x * amount, y: layer.y + arrow.y * amount });
         }
 
@@ -313,7 +325,13 @@ function Editor() {
         </div>
         <Toolbar tool={space ? "Hand" : tool} choose={choose} />
       </main>
-      <Inspector doc={sheet} selection={selection} duplicate={duplicate} remove={remove} />
+      <Inspector
+        setAbsolute={setAbsolute}
+        doc={sheet}
+        selection={selection}
+        duplicate={duplicate}
+        remove={remove}
+      />
     </>
   );
 }

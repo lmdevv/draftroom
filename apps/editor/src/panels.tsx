@@ -14,12 +14,13 @@ import {
   Lock,
   LockOpen,
   MousePointer2,
+  Pin as PinIcon,
   Square,
   Trash2,
   Type,
 } from "lucide-react";
 import type { LayerId, Layer, Patch, Sheet } from "@draftroom/core";
-import { axis, type Scene } from "./geometry.ts";
+import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { session } from "./session.ts";
 
 const icons = {
@@ -118,6 +119,11 @@ export function Layers(props: LayerProps) {
             >
               <Icon />
               <span>{layer.name}</span>
+              {layer.pins != null ? (
+                <span className="pin" title="Absolute position">
+                  <PinIcon aria-hidden="true" />
+                </span>
+              ) : null}
             </button>
             <button
               className={locked ? "" : "hover"}
@@ -152,7 +158,34 @@ type LayoutJustify = FrameLayout["justify"];
 
 type FrameOverflow = NonNullable<Layer["overflow"]>;
 
+type LayerPins = NonNullable<Layer["pins"]>;
+
+type Pin = LayerPins["horizontal"];
+
+type PositionMode = "flow" | "absolute";
+
 type Choice<T extends string> = { readonly value: T; readonly label: string };
+
+const defaultPins: LayerPins = { horizontal: "start", vertical: "start" };
+
+const positionOptions: readonly Choice<PositionMode>[] = [
+  { value: "flow", label: "Flow" },
+  { value: "absolute", label: "Absolute" },
+];
+
+const horizontalPinOptions: readonly Choice<Pin>[] = [
+  { value: "start", label: "Left" },
+  { value: "center", label: "Center" },
+  { value: "end", label: "Right" },
+  { value: "stretch", label: "Left & right" },
+];
+
+const verticalPinOptions: readonly Choice<Pin>[] = [
+  { value: "start", label: "Top" },
+  { value: "center", label: "Center" },
+  { value: "end", label: "Bottom" },
+  { value: "stretch", label: "Top & bottom" },
+];
 
 const starterLayout: Omit<FrameLayout, "direction"> = {
   gap: 12,
@@ -389,9 +422,10 @@ type Details = {
   selection: ReadonlySet<LayerId>;
   duplicate: () => void;
   remove: () => void;
+  setAbsolute: (layer: Layer, mode: PositionMode) => void;
 };
 
-export function Inspector({ doc, selection, duplicate, remove }: Details) {
+export function Inspector({ doc, selection, duplicate, remove, setAbsolute }: Details) {
   const layers = editable(doc.layers, selection);
   const first = layers[0];
 
@@ -432,7 +466,9 @@ export function Inspector({ doc, selection, duplicate, remove }: Details) {
   const parent =
     first.parent === null ? undefined : doc.layers.find((layer) => layer.id === first.parent);
 
-  const inFlow = axis(parent) !== undefined;
+  const inStack = axis(parent) !== undefined;
+  const inFlow = flowAxis(parent, first) !== undefined;
+  const pins = first.pins ?? defaultPins;
 
   return (
     <aside className="right" key={id}>
@@ -488,6 +524,14 @@ export function Inspector({ doc, selection, duplicate, remove }: Details) {
           <section>
             <h2>Layout</h2>
             <div className="fields">
+              {inStack ? (
+                <SelectField
+                  label="Position"
+                  value={inFlow ? "flow" : "absolute"}
+                  options={positionOptions}
+                  onChange={(mode) => setAbsolute(first, mode)}
+                />
+              ) : null}
               {inFlow ? null : (
                 <>
                   <MetricInput label="X" field="x" layer={first} />
@@ -500,6 +544,22 @@ export function Inspector({ doc, selection, duplicate, remove }: Details) {
               {kind === "Ellipse" ? null : (
                 <MetricInput label="Radius" field="radius" layer={first} />
               )}
+              {parent !== undefined && !inFlow ? (
+                <>
+                  <SelectField
+                    label="Horizontal pin"
+                    value={pins.horizontal}
+                    options={horizontalPinOptions}
+                    onChange={(horizontal) => update(id, { pins: { ...pins, horizontal } })}
+                  />
+                  <SelectField
+                    label="Vertical pin"
+                    value={pins.vertical}
+                    options={verticalPinOptions}
+                    onChange={(vertical) => update(id, { pins: { ...pins, vertical } })}
+                  />
+                </>
+              ) : null}
             </div>
           </section>
           {kind === "Frame" ? <FrameControls layer={first} /> : null}

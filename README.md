@@ -17,6 +17,8 @@ Drag with Space held to pan. Use Ctrl or Command with the wheel to zoom at the p
 
 Select a frame and set Direction to Row or Column to arrange its children. Adjust Gap, Padding, Align and Justify, then drag children to reorder. Choose Free to restore their saved coordinates. Overflow controls whether children clip, extend past the frame, or scroll.
 
+Select a child in a row or column and choose Absolute to take it out of the flow. Horizontal and vertical pins control how it follows a resized parent. Choose Flow to return it to its slot.
+
 **Storage**. The editor keeps one current document in this browser's local storage. New and Open replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If local storage is unreadable, download a copy before leaving.
 
 ## Verify a change

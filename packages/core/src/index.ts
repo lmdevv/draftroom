@@ -10,6 +10,10 @@ const color = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i));
 
 const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
+const pin = Schema.Literals(["start", "center", "end", "stretch"]);
+
+const pins = Schema.Struct({ horizontal: pin, vertical: pin });
+
 const layout = Schema.Struct({
   direction: Schema.Literals(["free", "row", "column"]),
   gap: spacing,
@@ -20,6 +24,7 @@ const layout = Schema.Struct({
 
 /** Freeform layer coordinates are retained while a parent arranges its children in flow. */
 export const Layer = Schema.Struct({
+  pins: Schema.optionalKey(Schema.NullOr(pins)),
   layout: Schema.optionalKey(layout),
   overflow: Schema.optionalKey(Schema.Literals(["hidden", "visible", "scroll"])),
   id: LayerId,
@@ -74,6 +79,8 @@ function validTree(doc: Sheet) {
 
   for (const layer of doc.layers) {
     if (ids.has(layer.id) || (layer.parent !== null && !frames.has(layer.parent))) return false;
+
+    if (layer.parent === null && layer.pins != null) return false;
     ids.add(layer.id);
 
     if (layer.kind === "Frame") frames.add(layer.id);
@@ -98,6 +105,57 @@ export function descendants(doc: Sheet, ids: ReadonlySet<LayerId>) {
   return result;
 }
 
+function pinnedAxis(mode: typeof pin.Type, origin: number, length: number, delta: number) {
+  switch (mode) {
+    case "start":
+      return { origin, length };
+    case "end":
+      return { origin: origin + delta, length };
+    case "center":
+      return { origin: origin + delta / 2, length };
+    case "stretch":
+      return { origin, length: Math.max(1, length + delta) };
+  }
+
+  return mode satisfies never;
+}
+
+function change(doc: Sheet, edits: ReadonlyMap<LayerId, Patch>): Sheet {
+  const resized = new Map<LayerId, { width: number; height: number }>();
+
+  const layers = doc.layers.map((layer) => {
+    const parent = layer.parent === null ? undefined : resized.get(layer.parent);
+    const edit = edits.get(layer.id);
+    let next = layer;
+
+    if (parent !== undefined && layer.pins != null) {
+      const across = pinnedAxis(layer.pins.horizontal, layer.x, layer.width, parent.width);
+      const down = pinnedAxis(layer.pins.vertical, layer.y, layer.height, parent.height);
+      next = {
+        ...layer,
+        x: across.origin,
+        y: down.origin,
+        width: across.length,
+        height: down.length,
+      };
+    }
+
+    if (edit !== undefined) next = { ...next, ...edit };
+
+    if (layer.kind === "Frame" && (next.width !== layer.width || next.height !== layer.height)) {
+      resized.set(layer.id, {
+        width: next.width - layer.width,
+        height: next.height - layer.height,
+      });
+    }
+
+    return next;
+  });
+
+  return { ...doc, layers };
+}
+
+/** Computes the next document for both interactive previews and validated commits. */
 export function apply(doc: Sheet, command: Command): Sheet {
   switch (command.kind) {
     case "rename":
@@ -111,14 +169,7 @@ export function apply(doc: Sheet, command: Command): Sheet {
     }
 
     case "change":
-      return {
-        ...doc,
-        layers: doc.layers.map((layer) => {
-          const edit = command.edits.get(layer.id);
-
-          return edit === undefined ? layer : { ...layer, ...edit };
-        }),
-      };
+      return change(doc, command.edits);
     case "insert":
     case "order": {
       const group = descendants(doc, new Set([command.id]));

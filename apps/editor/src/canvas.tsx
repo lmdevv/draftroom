@@ -19,7 +19,7 @@ import {
   type Point,
   type Sheet,
 } from "@draftroom/core";
-import { axis, indexScene, insideParent, type Scene } from "./geometry.ts";
+import { axis, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
 import { editable, type Tool } from "./panels.tsx";
 import { session } from "./session.ts";
 
@@ -90,10 +90,11 @@ function renderTree(
   editor: TextEditor | null,
   inserting: LayerId | undefined,
 ) {
-  const flow = parent === null ? undefined : axis(scene.byId.get(parent));
+  const container = parent === null ? undefined : scene.byId.get(parent);
 
   return scene.children.get(parent)?.map((node) => {
     if (node.hidden) return null;
+    const flow = flowAxis(container, node);
     const text = node.kind === "Text";
     const selected = selection.has(node.id);
     const frame = node.kind === "Frame";
@@ -110,6 +111,7 @@ function renderTree(
         style={{
           position: flow === undefined ? "absolute" : "relative",
           flex: "none",
+          zIndex: node.pins != null && axis(container) !== undefined ? 1 : undefined,
           left: flow === undefined ? node.x : undefined,
           top: flow === undefined ? node.y : undefined,
           width: node.width,
@@ -187,7 +189,7 @@ function movement(
     let passed = false;
 
     for (const sibling of items) {
-      if (sibling.hidden) continue;
+      if (sibling.hidden || sibling.pins != null) continue;
 
       if (sibling.id === id) {
         passed = true;
@@ -253,7 +255,7 @@ function movement(
     const dw = (width - layer.width) / 2;
     const dh = (height - layer.height) / 2;
 
-    if (layer.parent !== null && axis(scene.byId.get(layer.parent)) !== undefined)
+    if (layer.parent !== null && flowAxis(scene.byId.get(layer.parent), layer) !== undefined)
       edits.set(layer.id, { width, height });
     else
       edits.set(layer.id, {
@@ -454,7 +456,7 @@ export function Canvas({
     if (!next.has(hit.id)) return;
 
     if (hit.parent !== null) {
-      const direction = axis(scene.byId.get(hit.parent));
+      const direction = flowAxis(scene.byId.get(hit.parent), hit);
 
       if (direction !== undefined) {
         start({ kind: "reorder", scene, id: hit.id, parent: hit.parent, direction });
@@ -464,7 +466,7 @@ export function Canvas({
     }
 
     const layers = editable(doc.layers, next).filter(
-      (item) => item.parent === null || axis(scene.byId.get(item.parent)) === undefined,
+      (item) => item.parent === null || flowAxis(scene.byId.get(item.parent), item) === undefined,
     );
 
     start({ kind: "move", layers, start: at, scene });

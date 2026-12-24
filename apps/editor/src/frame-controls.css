@@ -21,3 +21,8 @@
   background: white;
   color: #242429;
 }
+.item .pin {
+  display: flex;
+  flex-shrink: 0;
+  margin-left: auto;
+}

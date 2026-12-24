@@ -18,6 +18,10 @@ An Effect SubscriptionRef publishes immutable history snapshots. Browser checks 
 
 Freeform frames can switch to a horizontal or vertical stack. CSS flexbox controls spacing, alignment and justification. Drag a child to preview its new slot, then release to reorder its entire subtree in one undo step. Switching back to freeform restores stored positions. Frames support hidden, visible and scrolling overflow. The [browser tests](../apps/editor/e2e/flow.spec.ts) cover reflow, undo, clipping, hit testing, scroll and saved positions. Reference notes confirm freeform defaults and layout modes. Direct comparison remains open.
 
+## Absolute positioning
+
+Choose Absolute on a stack child to keep its current location while adjacent layers reflow. Drag it or use the arrow keys. Horizontal and vertical pins control how it moves or stretches when the parent resizes. The [layout tests](../apps/editor/e2e/flow.spec.ts) check pinning, nested constraints, switching back to flow and one-step undo. [Paper’s build log](https://paper.design/build-log) also describes an absolute placement indicator and preservation of absolute positioning across containers. Only the indicator and within-frame behavior are currently implemented. This is a documentation comparison. A live comparison is still required.
+
 ## Next
 
-Add absolute positioning within stacks and pinning when a frame resizes. Preserve current flow settings and cover toggling and undo. Follow with sizing modes, selection, HTML import and export, and MCP access to the document.
+Support reparenting by drag and through the layer tree. Preserve screen position across nested frame transforms, maintain pinned placement in flex frames, prevent cycles and test undo and reload. Continue with sizing modes, selection, HTML import and export, and MCP access.

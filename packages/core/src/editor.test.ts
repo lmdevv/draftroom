@@ -108,3 +108,57 @@ it.effect(
       );
     }),
 );
+
+it.effect("applies nested pinning once and restores saved constraints", () =>
+  Effect.gen(function* () {
+    const container = { ...frame, id: LayerId.make("container"), width: 500, height: 180 };
+
+    const inner = {
+      ...frame,
+      parent: container.id,
+      pins: { horizontal: "stretch", vertical: "center" } as const,
+    };
+
+    const child = { ...text, pins: { horizontal: "end", vertical: "start" } as const };
+    const source = { ...doc, layers: [container, inner, child] };
+    const decoded = yield* readSheet(JSON.stringify(source));
+
+    const result = yield* commit(decoded, {
+      kind: "change",
+      edits: new Map([[container.id, { width: 580, height: 221 }]]),
+    });
+
+    assert.deepEqual(result.layers, [
+      { ...container, width: 580, height: 221 },
+      { ...inner, width: 380, y: 40.5 },
+      { ...child, x: 85 },
+    ]);
+    assert.deepEqual(yield* readSheet(yield* writeSheet(result)), result);
+    assert.deepEqual(
+      yield* commit(result, {
+        kind: "change",
+        edits: new Map([[container.id, { width: 500, height: 180 }]]),
+      }),
+      source,
+    );
+  }),
+);
+
+it.effect("rejects pins without a frame and malformed pin modes", () =>
+  Effect.gen(function* () {
+    const pins = { horizontal: "start", vertical: "stretch" };
+    assert.isTrue(
+      yield* Effect.isFailure(readSheet(JSON.stringify({ ...doc, layers: [{ ...frame, pins }] }))),
+    );
+    assert.isTrue(
+      yield* Effect.isFailure(
+        readSheet(
+          JSON.stringify({
+            ...doc,
+            layers: [frame, { ...text, pins: { ...pins, horizontal: "oops" } }],
+          }),
+        ),
+      ),
+    );
+  }),
+);

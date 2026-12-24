@@ -21,6 +21,11 @@ export function axis(frame: Layer | undefined): "row" | "column" | undefined {
   return direction === "free" ? undefined : direction;
 }
 
+/** Pinned children use parent coordinates even in a flow container. */
+export function flowAxis(parent: Layer | undefined, child: Layer): "row" | "column" | undefined {
+  return child.pins == null ? axis(parent) : undefined;
+}
+
 /** Optional geometry comes from the rendered parent before a gesture changes its tree. */
 export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
   const children = new Map<LayerId | null, Layer[]>();
@@ -54,7 +59,7 @@ export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
         if (!(child instanceof HTMLElement) || child.dataset.id === undefined) continue;
         const layer = byId.get(LayerId.make(child.dataset.id));
 
-        if (layer !== undefined)
+        if (layer !== undefined && layer.pins == null)
           byId.set(layer.id, { ...layer, x: child.offsetLeft, y: child.offsetTop });
       }
     }

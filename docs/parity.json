@@ -341,7 +341,7 @@
       "id": "layout.absolute-override",
       "area": "layout",
       "title": "Absolute positioning and pinning constraints",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Setting a child to absolute positioning inside a flex or grid frame removes it from automatic flow and pins it using top/right/bottom/left or center constraints.",
       "acceptanceCriteria": [
         "Switching a flow child to absolute positioning collapses its former flow slot so siblings reflow.",
@@ -349,10 +349,10 @@
         "Toggling back to flow layout reinserts the child cleanly into container order."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/flow.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Covered for freeform and flex frames. Grid placement and live comparisons remain open."
     },
     {
       "id": "layout.clip-and-overflow",
@@ -414,7 +414,8 @@
       "acceptanceCriteria": [
         "Reparenting a layer into or out of a frame converts its local coordinates so its visual world position stays fixed.",
         "Preventing cycles guarantees a frame can never be moved inside itself or its own descendant.",
-        "Deleting a parent frame removes its entire descendant subtree cleanly without leaving orphan references."
+        "Deleting a parent frame removes its entire descendant subtree cleanly without leaving orphan references.",
+        "Dragging a pinned layer into a flex container retains its absolute placement and leaves flow slots undisturbed."
       ],
       "evidence": {
         "productTest": null,
