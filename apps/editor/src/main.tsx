@@ -1,0 +1,308 @@
+import "@fontsource-variable/inter/index.css";
+import "./style.css";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import { createRoot } from "react-dom/client";
+import {
+  Download,
+  FilePlus2,
+  FolderOpen,
+  Layers as Stack,
+  Maximize,
+  Minus,
+  Plus,
+  Redo2,
+  Undo2,
+  GalleryVerticalEnd,
+} from "lucide-react";
+import { zoomAt, type Camera, type Layer, type LayerId, type Patch } from "@draftroom/core";
+import { Canvas, fresh } from "./canvas.tsx";
+import { copies, fit, indexScene } from "./geometry.ts";
+import { editable, Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
+import { session } from "./session.ts";
+
+const offsets = new Map([
+  ["ArrowUp", { x: 0, y: -1 }],
+  ["ArrowDown", { x: 0, y: 1 }],
+  ["ArrowLeft", { x: -1, y: 0 }],
+  ["ArrowRight", { x: 1, y: 0 }],
+]);
+
+function Editor() {
+  const { sheet, message, undo, redo } = useSyncExternalStore(session.subscribe, session.get);
+  const [selection, setSelection] = useState(new Set<LayerId>());
+  const [tool, choose] = useState<Tool>("Select");
+  const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
+  const [space, setSpace] = useState(false);
+  const main = useRef<HTMLElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+
+  function center() {
+    const element = main.current;
+
+    if (element !== null)
+      setCamera(fit(session.get().sheet, element.clientWidth, element.clientHeight));
+  }
+
+  useLayoutEffect(center, []);
+
+  function zoom(factor: number) {
+    const element = main.current;
+
+    if (element !== null)
+      setCamera(
+        zoomAt(camera, { x: element.clientWidth / 2, y: element.clientHeight / 2 }, factor),
+      );
+  }
+
+  function clear() {
+    setSelection(new Set());
+    choose("Select");
+  }
+
+  function select(layer: Layer, extend: boolean) {
+    const next = new Set(extend ? selection : []);
+
+    if (next.has(layer.id)) next.delete(layer.id);
+    else next.add(layer.id);
+    setSelection(next);
+    choose("Select");
+  }
+
+  function step(forward: boolean) {
+    if (forward) session.redo();
+    else session.undo();
+    clear();
+  }
+
+  function selected() {
+    return new Set(editable(sheet.layers, selection).map((layer) => layer.id));
+  }
+
+  function remove() {
+    const ids = selected();
+
+    if (ids.size === 0) return;
+    session.dispatch({ kind: "remove", ids });
+    clear();
+  }
+
+  function duplicate() {
+    const { layers, roots } = copies(sheet, selected(), fresh);
+
+    if (layers.length === 0) return;
+    session.dispatch({ kind: "add", layers });
+    setSelection(new Set(roots));
+  }
+
+  const shortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (
+      e.target instanceof HTMLInputElement ||
+      e.target instanceof HTMLTextAreaElement ||
+      e.isComposing ||
+      e.altKey
+    )
+      return;
+    const key = e.key.toLowerCase();
+
+    if (key === "+" || key === "=") zoom(1.25);
+    else if (key === "-") zoom(0.8);
+    else if (e.ctrlKey || e.metaKey) {
+      if (key === "d") duplicate();
+      else if (key === "z" || key === "y") step(key === "y" || e.shiftKey);
+      else if (key === "a")
+        setSelection(
+          new Set(
+            sheet.layers.flatMap((layer) =>
+              layer.parent === null && !layer.hidden ? [layer.id] : [],
+            ),
+          ),
+        );
+      else if (key === "s") session.download();
+      else return;
+    } else {
+      const arrow = offsets.get(e.key);
+      const next = keys.get(key);
+
+      if (arrow !== undefined) {
+        const amount = e.shiftKey ? 10 : 1;
+        const edits = new Map<LayerId, Patch>();
+
+        for (const layer of editable(sheet.layers, selection))
+          edits.set(layer.id, { x: layer.x + arrow.x * amount, y: layer.y + arrow.y * amount });
+
+        if (edits.size > 0) session.dispatch({ kind: "change", edits });
+      } else if (key === " ") setSpace(true);
+      else if (key === "escape") clear();
+      else if (key === "backspace" || key === "delete") remove();
+      else if (e.shiftKey && e.code === "Digit1") center();
+      else if (next !== undefined) choose(next);
+      else return;
+    }
+
+    e.preventDefault();
+  });
+
+  useEffect(() => {
+    function press(e: KeyboardEvent) {
+      shortcut(e);
+    }
+
+    function release(e: KeyboardEvent) {
+      if (e.key === " ") setSpace(false);
+    }
+
+    function blur() {
+      setSpace(false);
+    }
+
+    window.addEventListener("keydown", press);
+    window.addEventListener("keyup", release);
+    window.addEventListener("blur", blur);
+
+    return () => {
+      window.removeEventListener("keydown", press);
+      window.removeEventListener("keyup", release);
+      window.removeEventListener("blur", blur);
+    };
+  }, []);
+
+  return (
+    <>
+      <header>
+        <div className="brand">
+          <GalleryVerticalEnd size={21} />
+          Draftroom
+        </div>
+        <input
+          className="name"
+          aria-label="Document name"
+          key={sheet.name}
+          defaultValue={sheet.name}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") e.currentTarget.blur();
+          }}
+          onBlur={(e) => {
+            const name = e.currentTarget.value.trim() || "Untitled";
+            e.currentTarget.value = name;
+
+            if (name !== sheet.name) session.dispatch({ kind: "rename", name });
+          }}
+        />
+        <output className="status">{message}</output>
+        <div className="group">
+          <button title="Undo" aria-label="Undo" disabled={!undo} onClick={() => step(false)}>
+            <Undo2 />
+          </button>
+          <button title="Redo" aria-label="Redo" disabled={!redo} onClick={() => step(true)}>
+            <Redo2 />
+          </button>
+        </div>
+        <button
+          title="New document"
+          aria-label="New document"
+          onClick={() => {
+            session.empty();
+            clear();
+            center();
+          }}
+        >
+          <FilePlus2 />
+        </button>
+        <button
+          title="Open document"
+          aria-label="Open document"
+          onClick={() => input.current?.click()}
+        >
+          <FolderOpen />
+        </button>
+        <input
+          type="file"
+          aria-label="Open file"
+          hidden
+          ref={input}
+          accept=".json"
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = "";
+
+            if (file !== undefined)
+              void session.open(file).then(() => {
+                clear();
+
+                return center();
+              });
+          }}
+        />
+        <button
+          className="download"
+          title="Download document"
+          aria-label="Download document"
+          onClick={session.download}
+        >
+          <Download />
+          <span>Download</span>
+        </button>
+      </header>
+      <aside className="left">
+        <h2>
+          <Stack />
+          Layers <span>{sheet.layers.length}</span>
+        </h2>
+        {sheet.layers.length === 0 ? (
+          <p>Choose a tool and draw on the canvas.</p>
+        ) : (
+          <Layers
+            scene={indexScene(sheet)}
+            parent={null}
+            depth={0}
+            selected={selection}
+            select={select}
+          />
+        )}
+      </aside>
+      <main ref={main}>
+        <Canvas
+          doc={sheet}
+          tool={tool}
+          camera={camera}
+          space={space}
+          selection={selection}
+          setSelection={setSelection}
+          setCamera={setCamera}
+          choose={choose}
+        />
+        <div className="zoom">
+          <button title="Zoom out" aria-label="Zoom out" onClick={() => zoom(0.8)}>
+            <Minus />
+          </button>
+          <button
+            title="Actual size"
+            aria-label="Actual size"
+            onClick={() => zoom(1 / camera.zoom)}
+          >
+            {Math.round(camera.zoom * 100)}%
+          </button>
+          <button title="Zoom in" aria-label="Zoom in" onClick={() => zoom(1.25)}>
+            <Plus />
+          </button>
+          <button title="Zoom to fit" aria-label="Zoom to fit" onClick={center}>
+            <Maximize />
+          </button>
+        </div>
+        <Toolbar tool={space ? "Hand" : tool} choose={choose} />
+      </main>
+      <Inspector doc={sheet} selection={selection} duplicate={duplicate} remove={remove} />
+    </>
+  );
+}
+
+const root = document.getElementById("root");
+
+if (root !== null) createRoot(root).render(<Editor />);

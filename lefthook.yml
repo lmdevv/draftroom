@@ -1,0 +1,13 @@
+pre-commit:
+  parallel: true
+  jobs:
+    - name: typecheck
+      run: pnpm typecheck
+    - name: lint
+      run: pnpm lint
+    - name: format
+      run: pnpm fmt:check
+    - name: unit
+      run: pnpm test
+    - name: unused
+      run: pnpm knip

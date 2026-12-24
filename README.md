@@ -1,0 +1,37 @@
+# Draftroom
+
+Draftroom is an independent, MIT-licensed design editor built with TypeScript, Effect and React. It runs in a browser. The first version focuses on freeform layout and nested frames.
+
+## Run locally
+
+Use Node 24 and pnpm 12.9.0. The optional Nix shell provides development tools.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm dev
+```
+
+Open the local URL Vite prints. The starter poster is editable. Choose New document for an empty canvas. Draw a frame with F, then draw a rectangle, ellipse or text layer inside it with R, O or T. Press V to select. Shift-click adds to a selection. Use the right panel to edit properties.
+
+Drag with Space held to pan. Use Ctrl or Command with the wheel to zoom at the pointer. Shift+1 fits the drawing. Arrow keys move a layer one unit, or ten with Shift. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes.
+
+**Storage**. The editor keeps one current document in this browser's local storage. New and Open replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If local storage is unreadable, download a copy before leaving.
+
+## Verify a change
+
+```sh
+pnpm --filter @draftroom/editor exec playwright install chromium
+pnpm check
+```
+
+On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build and browser tests. Lefthook runs the fast checks before commit.
+
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include auto layout, rich text, vector and image tools, code export, collaboration, MCP and the desktop app.
+
+## Project structure
+
+- [Core](packages/core/src/index.ts) defines the versioned document, commands, validation and camera math.
+- [Editor](apps/editor/src) renders the document and handles gestures, properties, history and storage.
+- [Browser tests](apps/editor/e2e/editor.spec.ts) exercise real editing workflows in Chromium.
+
+See the [license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md).

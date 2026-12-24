@@ -1,0 +1,9 @@
+{
+  "ignoreDependencies": ["@effect/language-service"],
+  "ignore": ["tools/oxlint/**"],
+  "workspaces": {
+    ".": {},
+    "apps/editor": { "project": ["src/**/*.{ts,tsx}", "e2e/**/*.ts"] },
+    "packages/core": { "project": ["src/**/*.ts"] }
+  }
+}

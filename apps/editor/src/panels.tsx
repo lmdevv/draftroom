@@ -1,0 +1,358 @@
+import { useState } from "react";
+import {
+  ArrowDownToLine,
+  ArrowUpToLine,
+  ChevronDown,
+  ChevronRight,
+  Circle,
+  Copy,
+  Eye,
+  EyeOff,
+  Frame,
+  Hand,
+  Lock,
+  LockOpen,
+  MousePointer2,
+  Square,
+  Trash2,
+  Type,
+} from "lucide-react";
+import type { LayerId, Layer, Patch, Sheet } from "@draftroom/core";
+import type { Scene } from "./geometry.ts";
+import { session } from "./session.ts";
+
+const icons = {
+  Frame,
+  Rectangle: Square,
+  Ellipse: Circle,
+  Text: Type,
+  Select: MousePointer2,
+  Hand,
+};
+
+export type Tool = keyof typeof icons;
+
+export const keys = new Map<string, Tool>([
+  ["v", "Select"],
+  ["h", "Hand"],
+  ["f", "Frame"],
+  ["r", "Rectangle"],
+  ["o", "Ellipse"],
+  ["t", "Text"],
+]);
+
+export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => void }) {
+  return (
+    <div className="toolbar">
+      {Array.from(keys, ([key, name]) => {
+        const Icon = icons[name];
+
+        return (
+          <button
+            key={name}
+            aria-label={name}
+            aria-pressed={name === tool}
+            title={name + " (" + key.toUpperCase() + ")"}
+            onClick={() => choose(name)}
+          >
+            <Icon size={19} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function update(id: LayerId, edit: Patch) {
+  session.dispatch({ kind: "change", edits: new Map([[id, edit]]) });
+}
+
+type LayerProps = {
+  scene: Scene;
+  parent: LayerId | null;
+  depth: number;
+  selected: ReadonlySet<LayerId>;
+  select: (layer: Layer, extend: boolean) => void;
+};
+
+export function Layers(props: LayerProps) {
+  const { scene, parent, depth, selected, select } = props;
+  const [folded, setFolded] = useState(new Set<LayerId>());
+
+  return scene.children
+    .get(parent)
+    ?.toReversed()
+    .map((layer) => {
+      const { id, kind, hidden, locked } = layer;
+      const Icon = icons[kind];
+      const closed = folded.has(id);
+
+      return (
+        <div key={id}>
+          <div
+            className={"row" + (selected.has(id) ? " chosen" : "")}
+            style={{ paddingLeft: depth * 14 + 5 }}
+          >
+            {scene.children.has(id) ? (
+              <button
+                aria-label={closed ? "Expand" : "Collapse"}
+                onClick={() => {
+                  const next = new Set(folded);
+
+                  if (closed) next.delete(id);
+                  else next.add(id);
+                  setFolded(next);
+                }}
+              >
+                {closed ? <ChevronRight /> : <ChevronDown />}
+              </button>
+            ) : (
+              <span className="spacer" />
+            )}
+            <button
+              className="item"
+              aria-pressed={selected.has(id)}
+              onClick={(e) => select(layer, e.shiftKey)}
+              style={{ opacity: hidden ? 0.45 : 1 }}
+            >
+              <Icon />
+              <span>{layer.name}</span>
+            </button>
+            <button
+              className={locked ? "" : "hover"}
+              aria-label={locked ? "Unlock" : "Lock"}
+              onClick={() => update(id, { locked: !locked })}
+            >
+              {locked ? <Lock /> : <LockOpen />}
+            </button>
+            <button
+              className={hidden ? "" : "hover"}
+              aria-label={hidden ? "Show" : "Hide"}
+              onClick={() => update(id, { hidden: !hidden })}
+            >
+              {hidden ? <EyeOff /> : <Eye />}
+            </button>
+          </div>
+          {closed ? null : <Layers {...props} parent={id} depth={depth + 1} />}
+        </div>
+      );
+    });
+}
+
+type Metric = "x" | "y" | "width" | "height" | "rotation" | "radius" | "fontSize" | "opacity";
+
+function MetricInput({ label, field, layer }: { label: string; field: Metric; layer: Layer }) {
+  const percent = field === "opacity";
+  const value = layer[field] * (percent ? 100 : 1);
+
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <input
+        type="number"
+        aria-label={field}
+        key={value}
+        defaultValue={Number(value.toFixed(2))}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") e.currentTarget.blur();
+        }}
+        onBlur={(e) => {
+          const next = e.currentTarget.valueAsNumber;
+
+          if (!Number.isFinite(next) || next === Number(value.toFixed(2))) {
+            e.currentTarget.value = String(value);
+
+            return;
+          }
+
+          const result = percent
+            ? Math.max(0, Math.min(100, next)) / 100
+            : field === "width" || field === "height" || field === "fontSize"
+              ? Math.max(1, next)
+              : field === "radius"
+                ? Math.max(0, next)
+                : next;
+
+          e.currentTarget.value = String(percent ? result * 100 : result);
+
+          if (result !== layer[field]) update(layer.id, { [field]: result });
+        }}
+      />
+      {percent ? "%" : null}
+    </label>
+  );
+}
+
+export function editable(nodes: readonly Layer[], selected: ReadonlySet<LayerId>) {
+  const blocked = new Set<LayerId>();
+  const result: Layer[] = [];
+
+  for (const layer of nodes) {
+    if (layer.locked || (layer.parent !== null && blocked.has(layer.parent))) {
+      blocked.add(layer.id);
+      continue;
+    }
+
+    if (selected.has(layer.id)) {
+      blocked.add(layer.id);
+      result.push(layer);
+    }
+  }
+
+  return result;
+}
+
+type Details = {
+  doc: Sheet;
+  selection: ReadonlySet<LayerId>;
+  duplicate: () => void;
+  remove: () => void;
+};
+
+export function Inspector({ doc, selection, duplicate, remove }: Details) {
+  const layers = editable(doc.layers, selection);
+  const first = layers[0];
+
+  if (first === undefined)
+    return (
+      <aside className="right">
+        <section>
+          <h2>{selection.size > 0 ? "Locked layer" : "Canvas"}</h2>
+          <p>
+            {selection.size > 0
+              ? "Unlock this layer in the Layers panel to edit it."
+              : "Select a layer to edit its properties."}
+          </p>
+        </section>
+        <section>
+          <h2>Shortcuts</h2>
+          {[
+            ["Select", "V"],
+            ["Frame", "F"],
+            ["Rectangle", "R"],
+            ["Ellipse", "O"],
+            ["Text", "T"],
+            ["Pan", "Space"],
+            ["Zoom to fit", "Shift 1"],
+            ["Duplicate", "⌘ / Ctrl D"],
+          ].map(([label, key]) => (
+            <div className="shortcut" key={label}>
+              {label}
+              <kbd>{key}</kbd>
+            </div>
+          ))}
+        </section>
+      </aside>
+    );
+  const { id, kind } = first;
+  const Icon = icons[kind];
+
+  return (
+    <aside className="right" key={id}>
+      <section>
+        <h2>
+          <Icon size={15} />
+          {layers.length === 1 ? kind : String(layers.length) + " layers"}
+        </h2>
+        {layers.length === 1 ? (
+          <input
+            className="wide"
+            aria-label="Layer name"
+            defaultValue={first.name}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") e.currentTarget.blur();
+            }}
+            onBlur={(e) => {
+              const name = e.currentTarget.value.trim() || first.kind;
+
+              if (name !== first.name) update(id, { name });
+            }}
+          />
+        ) : null}
+        <div className="actions">
+          <button title="Duplicate" aria-label="Duplicate" onClick={duplicate}>
+            <Copy />
+          </button>
+          <button title="Delete" aria-label="Delete" onClick={remove}>
+            <Trash2 />
+          </button>
+          {layers.length === 1 ? (
+            <>
+              <button
+                aria-label="Bring to front"
+                title="Bring to front"
+                onClick={() => session.dispatch({ kind: "order", id, direction: "front" })}
+              >
+                <ArrowUpToLine />
+              </button>
+              <button
+                aria-label="Send to back"
+                title="Send to back"
+                onClick={() => session.dispatch({ kind: "order", id, direction: "back" })}
+              >
+                <ArrowDownToLine />
+              </button>
+            </>
+          ) : null}
+        </div>
+      </section>
+      {layers.length === 1 ? (
+        <>
+          <section>
+            <h2>Layout</h2>
+            <div className="fields">
+              <MetricInput label="X" field="x" layer={first} />
+              <MetricInput label="Y" field="y" layer={first} />
+              <MetricInput label="W" field="width" layer={first} />
+              <MetricInput label="H" field="height" layer={first} />
+              <MetricInput label="°" field="rotation" layer={first} />
+              {kind === "Ellipse" ? null : (
+                <MetricInput label="Radius" field="radius" layer={first} />
+              )}
+            </div>
+          </section>
+          <section>
+            <h2>{kind === "Text" ? "Color" : "Fill"}</h2>
+            <div className="fields">
+              <label className="field">
+                <input
+                  type="color"
+                  aria-label="Color"
+                  value={first.fill}
+                  onChange={(e) => update(id, { fill: e.target.value })}
+                />
+                {first.fill.slice(1).toUpperCase()}
+              </label>
+              <MetricInput label="α" field="opacity" layer={first} />
+            </div>
+          </section>
+          {kind === "Text" ? (
+            <section>
+              <h2>Typography</h2>
+              <textarea
+                aria-label="Text content"
+                key={first.text}
+                defaultValue={first.text}
+                onBlur={(e) => {
+                  const text = e.currentTarget.value;
+
+                  if (text !== first.text) update(id, { text });
+                }}
+              />
+              <div className="fields">
+                <MetricInput field="fontSize" label="Size" layer={first} />
+                <button
+                  className="field"
+                  aria-pressed={first.bold}
+                  onClick={() => update(id, { bold: !first.bold })}
+                >
+                  Bold
+                </button>
+              </div>
+            </section>
+          ) : null}
+        </>
+      ) : null}
+    </aside>
+  );
+}

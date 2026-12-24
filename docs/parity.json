@@ -1,0 +1,1191 @@
+{
+  "schemaVersion": 1,
+  "project": "draftroom",
+  "target": "Open-source alternative to Paper Design",
+  "manualReview": {
+    "status": "pending",
+    "reviewedAt": null,
+    "reviewer": null,
+    "reportPath": null,
+    "notes": "Check known workflows and identify missing scenarios using reference observations before claiming parity."
+  },
+  "areas": [
+    {
+      "id": "canvas",
+      "title": "Canvas & Direct Manipulation",
+      "description": "Infinite viewport navigation, camera math, layer creation, direct transforms, and alignment guides."
+    },
+    {
+      "id": "input",
+      "title": "Input, Selection & Interaction",
+      "description": "Pointer, trackpad, and keyboard ergonomics, selection models, clipboard operations, and lock/visibility guards."
+    },
+    {
+      "id": "layout",
+      "title": "Layout Engine",
+      "description": "CSS-aligned flex stacks, grid containers, sizing modes, constraints, and overflow clipping."
+    },
+    {
+      "id": "documents",
+      "title": "Documents, History & Persistence",
+      "description": "Layer hierarchy integrity, undo/redo history, multi-page structure, autosave recovery, and file round-tripping."
+    },
+    {
+      "id": "text",
+      "title": "Typography & Rich Text",
+      "description": "On-canvas text editing, typographic styling, box sizing modes, mixed inline runs, and web font measurement."
+    },
+    {
+      "id": "artboards",
+      "title": "Artboards & Responsive Frames",
+      "description": "Device presets, top-level artboard workflows, responsive breakpoint frames, and frame nesting behavior."
+    },
+    {
+      "id": "rendering",
+      "title": "Rendering, Effects & Shaders",
+      "description": "Visual fidelity for fills, strokes, corners, shadows, blurs, vectors, procedural shaders, and HiDPI performance."
+    },
+    {
+      "id": "output",
+      "title": "Code Generation & Asset Export",
+      "description": "Semantic HTML/CSS and React/JSX code generation, raster/SVG asset export, and live CSS inspection."
+    },
+    {
+      "id": "styles",
+      "title": "Styles, Tokens & Themes",
+      "description": "Reusable color, typography, spacing, and radius tokens, theme mode switching, and token export."
+    },
+    {
+      "id": "components",
+      "title": "Reusable Components & Variants",
+      "description": "Main components, linked instances, selective overrides, variant properties, and instance detachment."
+    },
+    {
+      "id": "collaboration",
+      "title": "Multiplayer & Review",
+      "description": "Live presence, concurrent conflict-free editing, anchored canvas comments, and link sharing permissions."
+    },
+    {
+      "id": "import",
+      "title": "External Import",
+      "description": "Bringing SVG, raster images, HTML/CSS snippets, and Figma designs into editable native layers."
+    },
+    {
+      "id": "mcp",
+      "title": "MCP & Agent Integration",
+      "description": "Model Context Protocol server for inspecting document trees, mutating canvas layers, capturing renders, and reading user selection."
+    },
+    {
+      "id": "desktop",
+      "title": "Native Desktop App",
+      "description": "Desktop shell menus, native local file handling, local OS font enumeration, offline mode, and local MCP bridging."
+    }
+  ],
+  "scenarios": [
+    {
+      "id": "canvas.zoom",
+      "area": "canvas",
+      "title": "Pointer-anchored canvas zoom",
+      "status": "implemented",
+      "scenario": "Zooming in and out with wheel, pinch, or keyboard controls keeps the world-space point under the pointer fixed while clamping zoom within valid minimum and maximum bounds.",
+      "acceptanceCriteria": [
+        "Zooming at an arbitrary screen coordinate keeps the mapped world coordinate under that cursor invariant within sub-pixel tolerance.",
+        "Repeated zoom-in and zoom-out steps clamp cleanly at configured min/max zoom limits without NaN or inverted coordinates.",
+        "Keyboard zoom shortcuts and toolbar zoom controls update the camera scale and visible zoom indicator consistently."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/editor.spec.ts",
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "canvas.pan",
+      "area": "canvas",
+      "title": "Infinite canvas panning",
+      "status": "implemented",
+      "scenario": "Panning across the infinite canvas via Space+drag, middle-mouse drag, or two-finger scroll translates the viewport smoothly without mutating any layer coordinates.",
+      "acceptanceCriteria": [
+        "Panning updates camera x/y translation while leaving every layer's stored coordinates unchanged.",
+        "Panning works seamlessly across arbitrary zoom levels with 1:1 screen-space pointer tracking.",
+        "Releasing Space or the middle mouse button restores the previously active tool."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/editor.spec.ts",
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "canvas.fit-viewport",
+      "area": "canvas",
+      "title": "Zoom to fit canvas or selection",
+      "status": "open",
+      "scenario": "Invoking zoom-to-fit frames either all artboards on the current page or the active selection inside the viewport with balanced margins.",
+      "acceptanceCriteria": [
+        "Zoom-to-fit all centers the combined bounding box of visible layers within the viewport with non-zero padding.",
+        "Zoom-to-selection centers and scales the camera around only the selected layers.",
+        "Invoking zoom-to-fit on an empty page resets to a sensible default origin and 100% zoom without error."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "layers.create",
+      "area": "canvas",
+      "title": "Create frame, shape, and text layers",
+      "status": "implemented",
+      "scenario": "Creating a frame, rectangle, ellipse, or text layer via tool drag or quick-insert adds a schema-valid layer at the expected coordinates, nests it inside a containing frame when drawn inside one, and selects it.",
+      "acceptanceCriteria": [
+        "Drawing or inserting each core layer kind produces a layer with positive dimensions, unique ID, and default visual properties.",
+        "Creating a layer inside an existing frame sets its parent reference and local coordinates relative to that frame.",
+        "The newly created layer becomes the active selection immediately after creation."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/editor.spec.ts",
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "layers.move",
+      "area": "canvas",
+      "title": "Move and nudge layers on canvas",
+      "status": "implemented",
+      "scenario": "Dragging one or more selected layers on the canvas or nudging with arrow keys updates coordinates accurately at any zoom level while moving descendants together with parent frames.",
+      "acceptanceCriteria": [
+        "Dragging a layer by a screen delta moves its world coordinates by delta divided by camera zoom.",
+        "Holding Shift during drag constrains movement to the dominant horizontal or vertical axis.",
+        "Moving a parent frame translates its visual subtree together without distorting child relative offsets."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/editor.spec.ts",
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "canvas.resize-rotate",
+      "area": "canvas",
+      "title": "Resize and rotate selection handles",
+      "status": "open",
+      "scenario": "Dragging edge/corner resize handles and rotation handles transforms layers cleanly, supporting Shift aspect-ratio lock, Alt center-origin scaling, and 15-degree rotation snapping.",
+      "acceptanceCriteria": [
+        "Dragging any of the 8 resize handles updates position and positive dimensions without flipping into negative sizes.",
+        "Shift preserves original aspect ratio during corner resize and snaps rotation to 15-degree increments.",
+        "Multi-layer selection resize scales all selected layers proportionally inside their combined bounding box."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "canvas.snap-guides",
+      "area": "canvas",
+      "title": "Smart snapping and spacing guides",
+      "status": "open",
+      "scenario": "Moving or resizing a layer snaps to sibling and parent edges, centers, and equal-gap intervals while displaying temporary alignment lines and pixel distance readouts.",
+      "acceptanceCriteria": [
+        "Approaching a sibling or parent edge/center within snap threshold locks alignment and renders guide lines.",
+        "Holding the snap-override modifier disables snapping continuously during the drag.",
+        "Holding Option/Alt while hovering another layer displays exact pixel distances between bounds."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "input.marquee-selection",
+      "area": "input",
+      "title": "Marquee, additive, and deep selection",
+      "status": "open",
+      "scenario": "Users can click-select top-level items, drag a marquee to select intersecting layers, Shift+click to toggle selection membership, and Cmd/Ctrl+click or double-click to select deeply nested layers.",
+      "acceptanceCriteria": [
+        "Marquee drag selects all visible, unlocked layers intersecting the marquee rectangle.",
+        "Shift+click adds unselected layers and removes already-selected layers from the selection set.",
+        "Deep-select bypasses parent frame wrappers to target the topmost nested layer under the pointer."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "input.keyboard-shortcuts",
+      "area": "input",
+      "title": "Core keyboard shortcuts and focus isolation",
+      "status": "open",
+      "scenario": "Tool switches, arrow nudging (1px / 10px with Shift), duplicate, delete, and undo/redo respond reliably on the canvas without firing while typing in text fields or inline text layers.",
+      "acceptanceCriteria": [
+        "Single-key tool shortcuts switch active tools when focus is on the canvas.",
+        "Arrow keys nudge selected layers by 1px (or 10px with Shift) and record undoable edits.",
+        "Typing inside inspector inputs or an active text layer never triggers canvas deletion or tool switches."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "input.trackpad-gestures",
+      "area": "input",
+      "title": "Trackpad pan and pinch gestures",
+      "status": "open",
+      "scenario": "Two-finger trackpad scrolling pans the canvas and trackpad pinch zooms around the cursor without triggering browser page zoom or horizontal history navigation.",
+      "acceptanceCriteria": [
+        "Wheel events with ctrlKey (browser pinch gesture) zoom around the pointer and call preventDefault.",
+        "Two-finger horizontal and vertical wheel deltas pan smoothly without browser overscroll navigation.",
+        "Standard mouse wheel scrolling behaves consistently with documented pan/zoom preference."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "input.clipboard-roundtrip",
+      "area": "input",
+      "title": "Copy, cut, paste, and duplicate layers",
+      "status": "open",
+      "scenario": "Copying, cutting, pasting, and duplicating single or nested layers preserves properties and parent-child structure while assigning fresh unique IDs.",
+      "acceptanceCriteria": [
+        "Pasting a copied subtree generates distinct layer IDs for every node while preserving internal parent links.",
+        "Pasting while a target frame is selected inserts the pasted layers inside that frame.",
+        "Duplicate places a copy at a predictable offset or sibling slot in a single undoable step."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "input.lock-hide-guards",
+      "area": "input",
+      "title": "Locked and hidden layer interaction guards",
+      "status": "open",
+      "scenario": "Locked layers resist pointer drags, resize handles, and keyboard nudges/deletes on the canvas, while hidden layers are skipped by canvas rendering and hit-testing.",
+      "acceptanceCriteria": [
+        "Clicking or marquee-dragging over a locked layer on the canvas does not move or modify it.",
+        "Hidden layers do not render on the canvas and cannot be hit-tested with pointer clicks.",
+        "Both locked and hidden states remain toggleable from the layers panel."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "layout.flex-stack",
+      "area": "layout",
+      "title": "Horizontal and vertical flex stack layout",
+      "status": "open",
+      "scenario": "Enabling flex layout on a frame arranges direct children according to row/column direction, gap, padding, align-items, and justify-content, reflowing immediately on edits.",
+      "acceptanceCriteria": [
+        "Changing direction, gap, padding, alignment, or justification updates child positions to match CSS flexbox semantics.",
+        "Resizing or hiding a flow child automatically reflows subsequent siblings without overlap.",
+        "Dragging a child within a flex container reorders its slot with a live insertion indicator."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "layout.sizing-modes",
+      "area": "layout",
+      "title": "Fixed, hug-contents, and fill-container sizing",
+      "status": "open",
+      "scenario": "Layers inside and outside layout frames support fixed, hug-contents, and fill-container width/height behaviors along with min/max width and height bounds.",
+      "acceptanceCriteria": [
+        "A hug-contents frame shrinks or grows automatically when children are added, resized, or edited.",
+        "Fill-container children divide available space along the main axis and stretch across the cross axis as configured.",
+        "Min/max width and height constraints clamp computed sizes during parent resizing."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "layout.wrap-and-grid",
+      "area": "layout",
+      "title": "Flex wrapping and CSS grid containers",
+      "status": "open",
+      "scenario": "Containers configured with flex-wrap or CSS grid tracks arrange children across rows and columns with configurable row/column gaps and spans.",
+      "acceptanceCriteria": [
+        "Flex-wrap moves overflowing items onto wrapped lines with accurate row and column gaps when container width narrows.",
+        "Grid containers position children according to explicit column/row track definitions and item spans.",
+        "Computed canvas bounds match the equivalent CSS grid/flex-wrap rendering in the browser."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "layout.absolute-override",
+      "area": "layout",
+      "title": "Absolute positioning and pinning constraints",
+      "status": "open",
+      "scenario": "Setting a child to absolute positioning inside a flex or grid frame removes it from automatic flow and pins it using top/right/bottom/left or center constraints.",
+      "acceptanceCriteria": [
+        "Switching a flow child to absolute positioning collapses its former flow slot so siblings reflow.",
+        "Resizing the parent frame repositions or stretches the absolute child according to its active pin constraints.",
+        "Toggling back to flow layout reinserts the child cleanly into container order."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "layout.clip-and-overflow",
+      "area": "layout",
+      "title": "Overflow clipping and rounded clip masks",
+      "status": "open",
+      "scenario": "Configuring overflow visible, hidden, or scroll on a frame clips overflowing descendants to the frame's border box including border-radius corners.",
+      "acceptanceCriteria": [
+        "With overflow hidden enabled, child portions outside the parent frame or rounded corners are visually clipped.",
+        "Hit-testing clipped child regions outside the parent frame does not select the hidden portion.",
+        "Switching overflow back to visible restores full visibility of overflowing descendants."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "history.undo",
+      "area": "documents",
+      "title": "Undo and redo edit history",
+      "status": "implemented",
+      "scenario": "Applying edits and invoking undo/redo restores exact prior document snapshots, coalesces continuous drags into single history steps, and truncates the redo branch after a new edit.",
+      "acceptanceCriteria": [
+        "Undoing after layer creation, movement, property edits, or deletion restores exact prior document state.",
+        "Redoing reapplies the undone state, and performing a new mutation clears any pending redo stack.",
+        "Continuous pointer drags produce one undo step per gesture rather than one per pointermove frame."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/editor.spec.ts",
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "files.reload",
+      "area": "documents",
+      "title": "Save and reload document round-trip",
+      "status": "implemented",
+      "scenario": "Saving a document to local storage or a Draftroom file and reloading it restores the exact document metadata, layer tree, parent relationships, and properties while rejecting invalid payloads.",
+      "acceptanceCriteria": [
+        "Encoding and reloading a multi-layer document preserves every layer ID, parent link, order, and property losslessly.",
+        "Reloading the editor session recovers the persisted document state across full page reloads.",
+        "Corrupt JSON, duplicate IDs, orphan parent links, or invalid dimensions are rejected without overwriting valid state."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/editor.spec.ts",
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "documents.layer-hierarchy",
+      "area": "documents",
+      "title": "Layer tree reordering, reparenting, and grouping",
+      "status": "open",
+      "scenario": "Reordering layers, reparenting between frames, grouping/ungrouping selections, and deleting subtrees keep the document tree valid and preserve visual positions.",
+      "acceptanceCriteria": [
+        "Reparenting a layer into or out of a frame converts its local coordinates so its visual world position stays fixed.",
+        "Preventing cycles guarantees a frame can never be moved inside itself or its own descendant.",
+        "Deleting a parent frame removes its entire descendant subtree cleanly without leaving orphan references."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "documents.multi-page",
+      "area": "documents",
+      "title": "Multi-page documents",
+      "status": "open",
+      "scenario": "Creating, renaming, reordering, switching, and deleting pages within a document keeps each page's layers and viewport state isolated.",
+      "acceptanceCriteria": [
+        "Switching pages displays only the active page's layers and preserves the prior page's camera position and zoom.",
+        "Deleting the active page switches safely to a remaining page and prevents deleting the final page.",
+        "Saving and reloading preserves all pages, their order, and their layer trees."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "documents.autosave-recovery",
+      "area": "documents",
+      "title": "Durable autosave and storage failure handling",
+      "status": "open",
+      "scenario": "Edits autosave durably so unexpected reloads recover work, while storage read/write failures surface a clear non-destructive warning with export recovery.",
+      "acceptanceCriteria": [
+        "After making edits and reloading the tab, the latest committed state is restored automatically.",
+        "When storage throws a quota or unavailability error, in-memory editing continues and the user is warned to download a copy.",
+        "A corrupted stored payload does not get silently overwritten before the user chooses recovery."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "text.inline-editing",
+      "area": "text",
+      "title": "On-canvas inline text editing",
+      "status": "open",
+      "scenario": "Double-clicking a text layer enters live on-canvas editing with accurate caret positioning, selection, clipboard paste, and clean commit on blur or Escape.",
+      "acceptanceCriteria": [
+        "Double-clicking or pressing Enter on a selected text layer opens an inline editor aligned with the rendered glyphs.",
+        "Typing, selecting, and pasting plain text updates the layer content and records an undoable edit upon exit.",
+        "Exiting inline edit returns cleanly to selection mode without moving the layer."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "text.typography-controls",
+      "area": "text",
+      "title": "Typography property controls",
+      "status": "open",
+      "scenario": "Adjusting font family, weight, size, line-height, letter-spacing, text alignment, transform, and decoration updates rendered text and layout metrics immediately.",
+      "acceptanceCriteria": [
+        "Each typography property maps cleanly to CSS font/text rendering on the canvas and persists through save/reload.",
+        "Unitless, pixel, and percentage line-height and letter-spacing inputs validate and render accurately.",
+        "Changing typography properties on a text layer inside a hug-contents frame triggers immediate parent reflow."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "text.auto-sizing",
+      "area": "text",
+      "title": "Auto-width, auto-height, and fixed text box sizing",
+      "status": "open",
+      "scenario": "Text layers support auto-width, auto-height (wrapping within fixed width), and fixed-size clipping/ellipsis modes that measure text accurately across edits.",
+      "acceptanceCriteria": [
+        "Auto-width text expands horizontally on a single line until an explicit newline is entered.",
+        "Auto-height text wraps at the fixed box width and grows or shrinks vertically to fit all lines.",
+        "Fixed-size text respects explicit width/height and supports optional line-clamp or ellipsis truncation."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "text.rich-ranges",
+      "area": "text",
+      "title": "Mixed inline rich text ranges",
+      "status": "open",
+      "scenario": "Applying bold, italic, color, weight, or link styles to a substring inside a text layer preserves mixed styled runs across edits, copy/paste, and serialization.",
+      "acceptanceCriteria": [
+        "Styling a selected substring changes only that range while leaving surrounding characters untouched.",
+        "Inserting or deleting text inside or adjacent to a styled range updates run boundaries consistently.",
+        "Save/reload and HTML/JSX export preserve mixed inline spans accurately."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "text.web-fonts",
+      "area": "text",
+      "title": "Web fonts and variable font weights",
+      "status": "open",
+      "scenario": "Selecting a Google/web font or variable font weight loads the typeface reliably, renders accurate glyphs, and re-measures affected auto-sized text layers when loaded.",
+      "acceptanceCriteria": [
+        "Choosing a web font from the font picker loads the required weight/style and renders it on canvas.",
+        "Auto-sized text boxes and parent hug-contents frames re-measure cleanly after font load completes.",
+        "Exported HTML/CSS includes the font-family stack and required font loading metadata."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "artboards.presets-and-creation",
+      "area": "artboards",
+      "title": "Artboard creation and device presets",
+      "status": "open",
+      "scenario": "Users can create top-level artboards from common desktop, tablet, mobile, and social presets or custom dimensions, with an editable title label above the frame.",
+      "acceptanceCriteria": [
+        "Picking a preset inserts a top-level artboard with exact preset dimensions and clean placement that avoids overlapping existing artboards.",
+        "Each artboard renders a clickable title label above its top-left corner at legible screen size across zoom levels.",
+        "Artboard background fill can be customized independently of the infinite canvas background."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "artboards.breakpoint-variants",
+      "area": "artboards",
+      "title": "Responsive breakpoint artboards",
+      "status": "open",
+      "scenario": "Creating or previewing responsive breakpoint artboards (e.g. mobile, tablet, desktop widths) lets designers verify responsive layout adaptation side by side.",
+      "acceptanceCriteria": [
+        "Resizing an artboard or previewing across defined breakpoint widths reflows responsive flex/grid and constrained children accurately.",
+        "Breakpoint widths and labels persist in the document and display clearly on the canvas.",
+        "Code export emits corresponding responsive layout rules or breakpoint variants without manual rewrites."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "artboards.header-and-navigation",
+      "area": "artboards",
+      "title": "Artboard header dragging and quick navigation",
+      "status": "open",
+      "scenario": "Clicking an artboard's header selects and moves the entire artboard without accidentally grabbing interior layers, and artboard navigation jumps smoothly between screens.",
+      "acceptanceCriteria": [
+        "Dragging an artboard's title label translates the artboard and all descendants as a unit.",
+        "Double-clicking the artboard title enables inline renaming of the artboard.",
+        "Selecting an artboard from the sidebar or quick-jump list focuses it cleanly in the viewport."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "artboards.isolation-and-nesting",
+      "area": "artboards",
+      "title": "Automatic artboard parenting and spatial isolation",
+      "status": "open",
+      "scenario": "Dragging a layer into an artboard automatically parents it to that artboard, and dragging it outside detaches it cleanly while preserving visual coordinates.",
+      "acceptanceCriteria": [
+        "Dropping a top-level layer over an artboard updates its parent to that artboard without jumping visually.",
+        "Dragging a child completely outside its artboard reparents it to the canvas or target artboard accurately.",
+        "Clipped artboard descendants do not bleed visually into neighboring artboards."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "rendering.fills-strokes-corners",
+      "area": "rendering",
+      "title": "Fills, gradients, strokes, and per-corner radii",
+      "status": "open",
+      "scenario": "Layers render solid fills, linear/radial/conic gradients, image fills, stacked multi-fills, configurable borders, and independent per-corner radii accurately across zoom levels.",
+      "acceptanceCriteria": [
+        "Multi-layer fills composite in declared stack order with per-fill opacity and visibility toggles.",
+        "Borders support independent side widths, styles, colors, and inside/center/outside alignment.",
+        "Independent top-left, top-right, bottom-right, and bottom-left radii (including pill radii) render and clip cleanly."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "rendering.effects-and-blending",
+      "area": "rendering",
+      "title": "Shadows, blurs, opacity, and blend modes",
+      "status": "open",
+      "scenario": "Drop shadows, inner shadows, layer blur, backdrop blur, layer opacity, and CSS blend modes render accurately without clipping or stacking-context bugs.",
+      "acceptanceCriteria": [
+        "Multiple stacked drop and inner shadows render with accurate x/y offset, blur, spread, and alpha color.",
+        "Backdrop blur filters underlying canvas layers cleanly through translucent fills.",
+        "Layer opacity and blend modes compose child subtrees as a group matching CSS rendering."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "rendering.vector-and-svg",
+      "area": "rendering",
+      "title": "Crisp vector geometry and embedded SVG rendering",
+      "status": "open",
+      "scenario": "Vector shapes, custom paths, and embedded SVGs remain razor-sharp at arbitrary zoom levels from 10% to 800% without raster blurriness.",
+      "acceptanceCriteria": [
+        "Zooming to 400%+ keeps vector edges, strokes, and SVG paths crisp without pixelation.",
+        "Vector fills, stroke widths, line caps, and joins match SVG/CSS specifications.",
+        "Resizing vector containers preserves aspect ratio or path scaling according to constraints."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "rendering.shaders-and-textures",
+      "area": "rendering",
+      "title": "Procedural shader and texture fills",
+      "status": "open",
+      "scenario": "Procedural shader fills (such as mesh gradients, grain, or animated WebGL/Canvas shaders) render smoothly inside layers with editable parameters and deterministic export fallbacks.",
+      "acceptanceCriteria": [
+        "Adding a shader fill renders live inside the layer bounds (respecting corner radius and clipping) and updates immediately as parameters change.",
+        "Pausing animation or exporting a static raster frame captures deterministic output without blank canvases.",
+        "Code export emits runnable shader configuration or documented fallback markup."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "rendering.high-dpi-performance",
+      "area": "rendering",
+      "title": "HiDPI sharpness and large-document frame pacing",
+      "status": "open",
+      "scenario": "Documents with 100+ mixed frames, text layers, and effects maintain crisp HiDPI rendering and smooth interactive pan/zoom/drag responsiveness.",
+      "acceptanceCriteria": [
+        "Canvas rendering accounts for devicePixelRatio so 1px hairlines and text stay crisp on HiDPI screens.",
+        "Panning, zooming, and dragging a layer in a 100-layer document avoid perceptible jank or layout thrashing.",
+        "Offscreen artboards do not degrade interaction latency on the visible viewport."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "output.html-css-export",
+      "area": "output",
+      "title": "Semantic HTML and CSS/Tailwind export",
+      "status": "open",
+      "scenario": "Exporting an artboard or selected subtree produces clean HTML plus standard CSS or Tailwind classes whose rendered appearance matches the design canvas.",
+      "acceptanceCriteria": [
+        "Exported HTML/CSS renders in a standalone browser viewport matching canvas layout, spacing, colors, and typography.",
+        "Flex/grid layouts export as real CSS flexbox/grid rules rather than absolute pixel dumps.",
+        "Generated markup avoids redundant wrapper noise and preserves readable class or layer naming."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "output.react-jsx-export",
+      "area": "output",
+      "title": "React JSX/TSX component export",
+      "status": "open",
+      "scenario": "Exporting a frame or reusable component to React/TSX generates syntactically valid, idiomatic JSX that compiles cleanly and reproduces the canvas design.",
+      "acceptanceCriteria": [
+        "Generated TSX parses and typechecks cleanly with valid JSX attribute names (className, style objects, SVG camelCase).",
+        "Text content, special characters, and inline styles are properly escaped in JSX output.",
+        "Rendering the exported component reproduces the source frame's layout and visual styling."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "output.raster-export",
+      "area": "output",
+      "title": "PNG, JPEG, and WebP raster export",
+      "status": "open",
+      "scenario": "Exporting a layer or artboard to PNG, JPEG, or WebP at 1x, 2x, or 3x scale produces exact scaled pixel dimensions with accurate transparency, fonts, and effects.",
+      "acceptanceCriteria": [
+        "Exported image pixel dimensions equal round(width * scale) by round(height * scale).",
+        "PNG and WebP preserve alpha transparency outside rounded corners and transparent backgrounds.",
+        "Shadows, gradients, images, and web fonts appear in the exported raster matching the live canvas."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "output.svg-export",
+      "area": "output",
+      "title": "Standards-compliant SVG export",
+      "status": "open",
+      "scenario": "Exporting vector shapes, icons, or artboards to SVG generates well-formed XML with accurate viewBox, geometry, fills, strokes, and gradients.",
+      "acceptanceCriteria": [
+        "Exported SVG parses as valid XML with matching width, height, and viewBox attributes.",
+        "Shapes, corner radii, fills, strokes, opacity, and transforms render identically when opened in a browser.",
+        "Re-importing the exported SVG preserves visual geometry cleanly."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "output.css-copy-inspect",
+      "area": "output",
+      "title": "Live CSS inspection and copy",
+      "status": "open",
+      "scenario": "Inspecting any selected layer displays accurate, copy-ready CSS declarations reflecting its current layout, sizing, typography, fill, border, radius, and effect properties.",
+      "acceptanceCriteria": [
+        "Inspect output updates immediately as layer properties change.",
+        "Token-bound properties reference CSS custom properties when tokens are applied.",
+        "Copied CSS snippets paste cleanly into a stylesheet with valid syntax."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "styles.color-and-type-tokens",
+      "area": "styles",
+      "title": "Reusable color and typography tokens",
+      "status": "open",
+      "scenario": "Defining named color and typography tokens and binding them to layers causes subsequent token edits to update every bound layer automatically.",
+      "acceptanceCriteria": [
+        "Editing a color or typography token propagates immediately to all bound layers across artboards and pages.",
+        "Detaching a token from a layer retains the resolved raw value without visual jump.",
+        "Deleting a referenced token prompts or safely detaches bound layers without corrupting the document."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "styles.spacing-and-radius-variables",
+      "area": "styles",
+      "title": "Spacing, sizing, and corner-radius variables",
+      "status": "open",
+      "scenario": "Numeric design variables can be bound to frame padding, flex/grid gaps, dimensions, and corner radii and propagate live updates across bound layers.",
+      "acceptanceCriteria": [
+        "Updating a spacing variable immediately reflows all flex/grid containers using it for gap or padding.",
+        "Updating a radius variable immediately updates corner rounding on all bound layers.",
+        "Bound variable references survive document save/reload and appear in exported CSS variables."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "styles.theme-modes",
+      "area": "styles",
+      "title": "Multi-mode themes (light, dark, brand)",
+      "status": "open",
+      "scenario": "Defining variable modes such as Light and Dark lets a document or individual artboard switch theme modes live on the canvas and in generated CSS.",
+      "acceptanceCriteria": [
+        "Assigning Light mode to one artboard and Dark mode to a sibling artboard renders both simultaneously with distinct resolved token values.",
+        "Switching a frame's mode updates all nested token-bound descendants immediately.",
+        "Exported CSS emits mode-scoped custom property overrides accurately."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "styles.token-export",
+      "area": "styles",
+      "title": "Export design tokens to CSS and JSON",
+      "status": "open",
+      "scenario": "Exporting a project's design tokens generates clean CSS custom properties and W3C Design Tokens JSON preserving groups, aliases, and theme modes.",
+      "acceptanceCriteria": [
+        "CSS token export emits valid `:root` and mode blocks with deterministic custom property names.",
+        "JSON token export validates against structured token schema including token types and alias references.",
+        "Re-importing exported tokens restores equivalent token definitions without loss."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "components.create-and-instantiate",
+      "area": "components",
+      "title": "Create reusable components and linked instances",
+      "status": "open",
+      "scenario": "Promoting a frame to a component and placing multiple instances links every instance to the main component so structural and visual edits propagate automatically.",
+      "acceptanceCriteria": [
+        "Adding, moving, or restyling a child in the main component updates all linked instances immediately.",
+        "Deleting a main component handles existing instances gracefully (preserving appearance or offering restore).",
+        "Nested components inside another component propagate edits through multiple levels cleanly."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "components.instance-overrides",
+      "area": "components",
+      "title": "Selective instance overrides and reset",
+      "status": "open",
+      "scenario": "Overriding text, fills, visibility, or slot content on a component instance preserves those overrides when unrelated main-component properties change, and supports resetting overrides.",
+      "acceptanceCriteria": [
+        "Editing text on one instance keeps that override intact when the main component's background color or padding changes.",
+        "Resetting a single property or all overrides restores exact inheritance from the main component.",
+        "Instance overrides serialize and reload losslessly."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "components.variants-and-props",
+      "area": "components",
+      "title": "Component variants and property controls",
+      "status": "open",
+      "scenario": "Components support named variant axes and boolean/text properties so switching an instance's variant updates layout and styling while retaining compatible overrides.",
+      "acceptanceCriteria": [
+        "Switching a variant property (e.g. size or state) updates the instance's appearance to match the selected variant.",
+        "Compatible text or slot overrides persist when toggling between variants.",
+        "Exported React/JSX reflects component variants as clean typed props."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "components.detach-instance",
+      "area": "components",
+      "title": "Detach component instance",
+      "status": "open",
+      "scenario": "Detaching a component instance converts it into an ordinary editable frame tree with identical rendered visuals and severs future propagation from the main component.",
+      "acceptanceCriteria": [
+        "Detaching preserves all resolved geometry, overrides, and nested children without visual shift.",
+        "Subsequent edits to the main component no longer affect the detached frame.",
+        "Detaching is a single undoable history operation."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "collaboration.live-presence",
+      "area": "collaboration",
+      "title": "Live collaborator cursors and selection presence",
+      "status": "open",
+      "scenario": "Multiple clients viewing the same document see each other's live cursor positions, names, active selections, and join/leave presence updates in real time.",
+      "acceptanceCriteria": [
+        "Moving a cursor or changing selection in session A updates the presence overlay in session B accurately in world coordinates.",
+        "Disconnecting a client removes its stale cursor and selection highlight promptly.",
+        "Presence updates never pollute document undo history or trigger false dirty-save states."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "collaboration.concurrent-editing",
+      "area": "collaboration",
+      "title": "Concurrent multiplayer edits and reconnect sync",
+      "status": "open",
+      "scenario": "Simultaneous edits from two clients (including temporary offline edits followed by reconnect) converge deterministically to the same valid document tree without data loss.",
+      "acceptanceCriteria": [
+        "Concurrent edits to disjoint layers or distinct properties on the same layer both survive after sync.",
+        "Both clients converge to byte-equivalent canonical document state with zero orphan nodes or duplicate IDs.",
+        "Local undo reverts only the local user's operations without undoing remote collaborators' edits."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "collaboration.canvas-comments",
+      "area": "collaboration",
+      "title": "Anchored canvas comment threads",
+      "status": "open",
+      "scenario": "Collaborators can place comment pins on canvas coordinates or layers, reply in threads, and resolve or reopen discussions while pins stay anchored across pan and zoom.",
+      "acceptanceCriteria": [
+        "Comment pins remain visually anchored to their target world coordinates or parent artboard across pan/zoom.",
+        "Adding replies and toggling resolved state syncs across participants and persists with the document.",
+        "Filtering resolved vs. open comments shows/hides pins predictably."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "collaboration.share-and-permissions",
+      "area": "collaboration",
+      "title": "Document sharing links and role permissions",
+      "status": "open",
+      "scenario": "Sharing a document supports distinct viewer and editor access levels so read-only viewers can pan, zoom, inspect CSS, and export assets without being able to mutate document state.",
+      "acceptanceCriteria": [
+        "Read-only sessions block local and server-side document mutations cleanly.",
+        "Viewers can still navigate the canvas, select layers for inspection, and copy CSS/code snippets.",
+        "Revoking or downgrading a share permission takes effect without requiring manual data repair."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "import.svg-paste-and-drop",
+      "area": "import",
+      "title": "Import SVG via paste or file drop",
+      "status": "open",
+      "scenario": "Pasting raw SVG markup or dropping an `.svg` file onto the canvas creates editable native vector/group layers preserving viewBox geometry, colors, and strokes.",
+      "acceptanceCriteria": [
+        "Pasting or dropping a multi-path SVG inserts layers scaled accurately to the SVG viewBox at the drop/viewport center.",
+        "Fills, strokes, opacity, and basic transforms from the SVG render faithfully on the canvas.",
+        "Malformed SVG input fails safely with a clear user-facing error instead of crashing or mutating state."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "import.raster-images",
+      "area": "import",
+      "title": "Import PNG, JPEG, and WebP raster images",
+      "status": "open",
+      "scenario": "Dragging, dropping, or pasting raster images creates image-filled layers with preserved natural aspect ratios and durable asset references across save and reload.",
+      "acceptanceCriteria": [
+        "Dropping an image creates a layer sized to the image's natural aspect ratio and renders it immediately.",
+        "Image fill fit modes (cover, contain, fill) behave consistently with CSS object-fit.",
+        "Saving and reloading the document preserves imported image assets without broken links."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "import.html-css-paste",
+      "area": "import",
+      "title": "Import HTML and CSS into native layers",
+      "status": "open",
+      "scenario": "Importing an HTML/CSS snippet reconstructs nested frames, flex layout properties, typography, colors, borders, and corner radii as editable Draftroom layers.",
+      "acceptanceCriteria": [
+        "Nested HTML containers with flex/padding/gap map to native layout frames with matching spacing.",
+        "Text nodes preserve font size, weight, color, and content as editable text layers.",
+        "Imported layers can be edited immediately on canvas and re-exported cleanly."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "import.figma-clipboard",
+      "area": "import",
+      "title": "Import designs from Figma clipboard or file",
+      "status": "open",
+      "scenario": "Importing frames from Figma translates hierarchy, auto-layout, fills, strokes, corner radii, and typography into native layers while reporting any unsupported features transparently.",
+      "acceptanceCriteria": [
+        "Imported frames preserve parent-child nesting, auto-layout direction/gap/padding, and visual styling.",
+        "Text layers retain font properties and string content as editable text rather than flattened bitmaps.",
+        "Unsupported Figma-specific constructs degrade gracefully with explicit import diagnostics."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "mcp.read-document-tree",
+      "area": "mcp",
+      "title": "MCP read access to pages, artboards, and layers",
+      "status": "open",
+      "scenario": "An MCP client connects to Draftroom's MCP server to list pages/artboards and read structured layer trees, geometry, styles, and tokens.",
+      "acceptanceCriteria": [
+        "MCP tools return valid structured JSON describing the active document's pages, artboards, and nested layer properties.",
+        "Querying a specific node ID returns its full style, layout, and descendant metadata or a typed not-found error.",
+        "Read responses stay synchronized with live edits made in the editor."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "mcp.mutate-canvas-layers",
+      "area": "mcp",
+      "title": "MCP transactional canvas mutations",
+      "status": "open",
+      "scenario": "An MCP client can create, update, restyle, reorder, and delete artboards or layers with schema validation so edits appear live in the editor and integrate with undo history.",
+      "acceptanceCriteria": [
+        "Valid MCP mutation calls update the live canvas immediately and push an undoable history step.",
+        "Invalid payloads (orphan parents, negative dimensions, malformed colors) are rejected atomically without partial writes.",
+        "Returned IDs and bounds accurately match the committed document state."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "mcp.screenshot-and-inspect",
+      "area": "mcp",
+      "title": "MCP visual screenshot and code inspection",
+      "status": "open",
+      "scenario": "An MCP client can capture a rendered image of any artboard or layer and retrieve its generated HTML/CSS/React code for closed-loop visual verification.",
+      "acceptanceCriteria": [
+        "Screenshot tool returns a valid rendered image matching the current live canvas state of the requested node.",
+        "Inspect/export tool returns up-to-date HTML/CSS or JSX reflecting recent mutations.",
+        "Missing or hidden target nodes return clear structured errors rather than blank screenshots."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "mcp.selection-context",
+      "area": "mcp",
+      "title": "MCP active selection and viewport context",
+      "status": "open",
+      "scenario": "An MCP client can query the user's currently selected layer IDs, active page, and viewport bounds to perform scoped assistance without disturbing unrelated artboards.",
+      "acceptanceCriteria": [
+        "Selection context reflects live selection changes made by the user in the editor.",
+        "Empty selection returns an explicit empty list alongside the active page metadata.",
+        "Agent-initiated edits scoped to the selection preserve unrelated artboards untouched."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "desktop.window-and-menus",
+      "area": "desktop",
+      "title": "Native desktop window, menus, and OS shortcuts",
+      "status": "open",
+      "scenario": "The native desktop shell launches cleanly into Draftroom, exposes native OS application menus wired to editor actions, and restores window bounds across restarts.",
+      "acceptanceCriteria": [
+        "Launching the desktop app opens the editor with zero uncaught renderer or main-process errors.",
+        "Native menu items (New, Open, Save, Undo, Redo, Zoom) dispatch directly to the active document session.",
+        "Closing and reopening the app restores prior window dimensions and handles unsaved-changes confirmation."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "desktop.local-files",
+      "area": "desktop",
+      "title": "Native local filesystem open, save, and watch",
+      "status": "open",
+      "scenario": "Opening, saving, Save As, recent files, and external file-change detection operate directly on local `.draftroom` files without browser upload/download prompts.",
+      "acceptanceCriteria": [
+        "Saving writes atomically to the chosen disk path and clears dirty status.",
+        "Reopening from disk or recent files restores the exact document state.",
+        "External modifications on disk are detected cleanly with a non-destructive reload/conflict prompt."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "desktop.local-fonts",
+      "area": "desktop",
+      "title": "Native OS local font enumeration",
+      "status": "open",
+      "scenario": "The desktop app discovers locally installed system fonts, exposes them in the typography picker, and renders them with accurate glyph metrics on the canvas.",
+      "acceptanceCriteria": [
+        "Installed local fonts appear in the font picker without requiring manual web-font imports.",
+        "Applying a local font renders its real glyphs on canvas and updates text box measurements.",
+        "Missing fonts when opening a file on another machine fall back cleanly with a missing-font indicator."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    },
+    {
+      "id": "desktop.offline-and-mcp-bridge",
+      "area": "desktop",
+      "title": "Offline operation and local MCP bridge",
+      "status": "open",
+      "scenario": "The desktop app runs core editing and local file persistence fully offline and exposes a local MCP server endpoint that local coding agents can connect to reliably.",
+      "acceptanceCriteria": [
+        "Creating, editing, saving, and exporting local documents works with network access completely disabled.",
+        "Enabling the local MCP bridge binds cleanly on localhost and handles read/mutate requests against the open desktop document.",
+        "Quitting the desktop app shuts down the local MCP listener cleanly without orphaned processes."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": ""
+    }
+  ]
+}

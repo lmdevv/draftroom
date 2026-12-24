@@ -1,0 +1,372 @@
+import { useEffect, useRef, useState, type PointerEvent } from "react";
+import {
+  apply,
+  LayerId,
+  newLayer,
+  toWorld,
+  zoomAt,
+  type Camera,
+  type Command,
+  type Layer,
+  type Patch,
+  type Point,
+  type Sheet,
+} from "@draftroom/core";
+import { indexScene, insideParent, type Scene } from "./geometry.ts";
+import { editable, type Tool } from "./panels.tsx";
+import { session } from "./session.ts";
+
+export function fresh() {
+  return LayerId.make(crypto.randomUUID());
+}
+
+type Gesture =
+  | { kind: "pan"; start: Point; camera: Camera }
+  | { kind: "draw"; start: Point; draft: Layer }
+  | { kind: "move"; start: Point; layers: readonly Layer[] }
+  | { kind: "resize"; start: Point; layer: Layer };
+
+type View = {
+  doc: Sheet;
+  tool: Tool;
+  camera: Camera;
+  space: boolean;
+  selection: ReadonlySet<LayerId>;
+  choose: (tool: Tool) => void;
+  setCamera: (camera: Camera) => void;
+  setSelection: (selection: Set<LayerId>) => void;
+};
+
+function renderTree(
+  scene: Scene,
+  parent: LayerId | null,
+  selection: ReadonlySet<LayerId>,
+  zoom: number,
+) {
+  return scene.children.get(parent)?.map((node) => {
+    if (node.hidden) return null;
+    const text = node.kind === "Text";
+    const selected = selection.has(node.id);
+    const frame = node.kind === "Frame";
+
+    return (
+      <div
+        key={node.id}
+        className={"object" + (frame ? " frame" : "")}
+        data-id={node.id}
+        data-kind={node.kind}
+        data-name={node.name}
+        style={{
+          left: node.x,
+          top: node.y,
+          width: node.width,
+          height: node.height,
+          transform: "rotate(" + String(node.rotation) + "deg)",
+          opacity: node.opacity,
+          pointerEvents: node.locked ? "none" : undefined,
+          borderRadius: node.kind === "Ellipse" ? "50%" : node.radius,
+          background: text ? undefined : node.fill,
+          color: node.fill,
+          fontSize: node.fontSize,
+          fontWeight: node.bold ? 800 : 400,
+        }}
+      >
+        {frame && parent === null ? (
+          <span
+            className="caption"
+            style={{ fontSize: 11 / zoom, bottom: "calc(100% + " + String(7 / zoom) + "px)" }}
+          >
+            {node.name}
+          </span>
+        ) : null}
+        {text ? <span className="copy">{node.text}</span> : null}
+        {frame ? (
+          <div className="contents">{renderTree(scene, node.id, selection, zoom)}</div>
+        ) : null}
+        {selected ? (
+          <span className="bounds" style={{ outlineWidth: 1.6 / zoom }}>
+            {node.locked ? null : (
+              <span
+                className="grip"
+                data-resize=""
+                style={{ transform: "translate(50%,50%) scale(" + String(1 / zoom) + ")" }}
+              />
+            )}
+          </span>
+        ) : null}
+      </div>
+    );
+  });
+}
+
+function movement(
+  scene: Scene,
+  gesture: Exclude<Gesture, { kind: "pan" }>,
+  end: Point,
+  square: boolean,
+): Command {
+  const edits = new Map<LayerId, Patch>();
+
+  if (gesture.kind === "draw") {
+    const { draft, start } = gesture;
+    const at = insideParent(scene, draft.parent, end);
+    const dx = at.x - start.x;
+    const dy = at.y - start.y;
+    const clicked = Math.abs(dx) < 3 && Math.abs(dy) < 3;
+
+    if (clicked) return { kind: "add", layers: [draft] };
+    const size = Math.max(Math.abs(dx), Math.abs(dy));
+    const width = Math.max(1, Math.round(square ? size : Math.abs(dx)));
+    const height = Math.max(1, Math.round(square ? size : Math.abs(dy)));
+
+    return {
+      kind: "add",
+      layers: [
+        {
+          ...draft,
+          width,
+          height,
+          x: Math.round(start.x - (dx < 0 ? width : 0)),
+          y: Math.round(start.y - (dy < 0 ? height : 0)),
+        },
+      ],
+    };
+  }
+
+  if (gesture.kind === "resize") {
+    const { layer } = gesture;
+    const from = insideParent(scene, layer.id, gesture.start);
+    const to = insideParent(scene, layer.id, end);
+    const width = Math.max(1, Math.round(layer.width + to.x - from.x));
+
+    const height = Math.max(
+      1,
+      Math.round(square ? (width * layer.height) / layer.width : layer.height + to.y - from.y),
+    );
+
+    const angle = (layer.rotation * Math.PI) / 180;
+    const dw = (width - layer.width) / 2;
+    const dh = (height - layer.height) / 2;
+    edits.set(layer.id, {
+      width,
+      height,
+      x: layer.x + dw * (Math.cos(angle) - 1) - dh * Math.sin(angle),
+      y: layer.y + dh * (Math.cos(angle) - 1) + dw * Math.sin(angle),
+    });
+  } else {
+    for (const item of gesture.layers) {
+      const from = insideParent(scene, item.parent, gesture.start);
+      const to = insideParent(scene, item.parent, end);
+
+      const dx = to.x - from.x,
+        dy = to.y - from.y;
+
+      edits.set(item.id, {
+        x: item.x + (square && Math.abs(dy) > Math.abs(dx) ? 0 : Math.round(dx)),
+        y: item.y + (square && Math.abs(dx) >= Math.abs(dy) ? 0 : Math.round(dy)),
+      });
+    }
+  }
+
+  return { kind: "change", edits };
+}
+
+function location(e: PointerEvent<HTMLDivElement>) {
+  const rect = e.currentTarget.getBoundingClientRect();
+
+  return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+}
+
+export function Canvas({
+  doc,
+  tool,
+  camera,
+  space,
+  selection,
+  setSelection,
+  setCamera,
+  choose,
+}: View) {
+  const stage = useRef<HTMLDivElement>(null);
+  const [gesture, start] = useState<Gesture | null>(null);
+  const [pending, preview] = useState<Command | null>(null);
+  const scene = indexScene(doc);
+  const active = pending === null ? scene : indexScene(apply(doc, pending));
+  const panning = space || tool === "Hand";
+
+  function cancel() {
+    start(null);
+    preview(null);
+  }
+
+  useEffect(() => {
+    function escape(e: KeyboardEvent) {
+      if (e.key === "Escape") cancel();
+    }
+
+    window.addEventListener("keydown", escape);
+    window.addEventListener("blur", cancel);
+
+    return () => {
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("blur", cancel);
+    };
+  }, []);
+  useEffect(() => {
+    const element = stage.current;
+
+    if (element === null) return undefined;
+
+    function wheel(e: WheelEvent) {
+      e.preventDefault();
+
+      if (gesture !== null) return;
+      const box = stage.current?.getBoundingClientRect();
+
+      if (box === undefined) return;
+
+      if (e.ctrlKey || e.metaKey)
+        setCamera(
+          zoomAt(
+            camera,
+            { x: e.clientX - box.left, y: e.clientY - box.top },
+            Math.exp(-e.deltaY / 250),
+          ),
+        );
+      else setCamera({ ...camera, x: camera.x - e.deltaX, y: camera.y - e.deltaY });
+    }
+
+    element.addEventListener("wheel", wheel, { passive: false });
+
+    return () => element.removeEventListener("wheel", wheel);
+  }, [camera, setCamera, gesture]);
+
+  function begin(e: PointerEvent<HTMLDivElement>) {
+    if (!e.isPrimary || e.button === 2 || gesture !== null) return;
+    const point = location(e);
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    if (panning || e.button === 1) {
+      start({ kind: "pan", camera, start: point });
+
+      return;
+    }
+
+    const at = toWorld(camera, point);
+    const target = e.target;
+    const el = target instanceof Element ? target.closest<HTMLElement>("[data-id]") : null;
+    const id = el?.dataset.id;
+    const hit = id === undefined ? undefined : scene.byId.get(LayerId.make(id));
+
+    if (tool !== "Select") {
+      const parent = hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null);
+      const origin = insideParent(scene, parent, at);
+      const width = tool === "Text" ? 180 : 100;
+      const height = tool === "Text" ? 40 : 100;
+
+      const draft = newLayer(
+        fresh(),
+        tool,
+        {
+          x: Math.round(origin.x - width / 2),
+          y: Math.round(origin.y - height / 2),
+          width,
+          height,
+        },
+        parent,
+      );
+
+      start({ kind: "draw", draft, start: origin });
+
+      return;
+    }
+
+    if (hit === undefined) {
+      setSelection(new Set());
+
+      return;
+    }
+
+    if (target instanceof Element && target.hasAttribute("data-resize")) {
+      start({ kind: "resize", layer: hit, start: at });
+
+      return;
+    }
+
+    const next = new Set(selection);
+
+    if (e.shiftKey && next.has(hit.id)) next.delete(hit.id);
+    else {
+      if (!e.shiftKey && !next.has(hit.id)) next.clear();
+      next.add(hit.id);
+    }
+
+    setSelection(next);
+
+    if (next.has(hit.id)) start({ kind: "move", layers: editable(doc.layers, next), start: at });
+  }
+
+  function move(e: PointerEvent<HTMLDivElement>) {
+    if (!e.isPrimary || gesture === null) return;
+    const point = location(e);
+
+    if (gesture.kind === "pan") {
+      setCamera({
+        ...gesture.camera,
+        x: gesture.camera.x + point.x - gesture.start.x,
+        y: gesture.camera.y + point.y - gesture.start.y,
+      });
+    } else preview(movement(scene, gesture, toWorld(camera, point), e.shiftKey));
+  }
+
+  function finish(e: PointerEvent<HTMLDivElement>) {
+    if (!e.isPrimary || gesture === null) return;
+
+    if (gesture.kind !== "pan" && (gesture.kind === "draw" || pending !== null)) {
+      session.dispatch(movement(scene, gesture, toWorld(camera, location(e)), e.shiftKey));
+
+      if (gesture.kind === "draw") {
+        setSelection(new Set([gesture.draft.id]));
+        choose("Select");
+      }
+    }
+
+    cancel();
+  }
+
+  const cursor = panning ? "grab" : tool === "Select" ? "default" : "crosshair";
+  const grid = 24 * camera.zoom;
+
+  return (
+    <div
+      ref={stage}
+      className="stage"
+      data-testid="canvas"
+      style={{
+        cursor,
+        backgroundSize: String(grid) + "px " + String(grid) + "px",
+        backgroundPosition: String(camera.x) + "px " + String(camera.y) + "px",
+      }}
+      onPointerDown={begin}
+      onPointerMove={move}
+      onPointerUp={finish}
+      onPointerCancel={cancel}
+    >
+      <div
+        className="camera"
+        style={{
+          transform:
+            "translate(" +
+            String(camera.x) +
+            "px," +
+            String(camera.y) +
+            "px) scale(" +
+            String(camera.zoom) +
+            ")",
+        }}
+      >
+        {renderTree(active, null, selection, camera.zoom)}
+      </div>
+    </div>
+  );
+}

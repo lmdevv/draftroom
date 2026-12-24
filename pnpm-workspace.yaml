@@ -1,0 +1,16 @@
+packages:
+  - apps/*
+  - packages/*
+allowBuilds:
+  esbuild: true
+  lefthook: true
+catalog:
+  effect: 4.0.3
+minimumReleaseAgeExclude:
+  - "effect@4.0.3"
+  - "@effect/vitest@4.0.3"
+  - "@effect/platform-node@4.0.3"
+  - "@effect/platform-node-shared@4.0.3"
+  - "lucide-react@1.41.0"
+overrides:
+  "@effect/platform-node-shared": 4.0.3
