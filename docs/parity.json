@@ -283,17 +283,17 @@
       "id": "canvas.layout-guides",
       "area": "canvas",
       "title": "Toggle layout guides",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Use layout guides while editing an artboard.",
       "acceptanceCriteria": [
         "Compare available guide types, positioning controls and whether settings persist with the artboard.",
         "Toggle visibility using Shift + G. Verify alignment under pan and zoom and exclude guides from output."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/layout-guides.spec.ts",
         "parityComparison": null
       },
-      "notes": "Shortcuts documented at https://paper.design/docs/support. Confirm the details in the editor."
+      "notes": "Paper documents Shift+G at https://paper.design/docs/support. Deck covers per-frame rows, columns and grids, resize, pan, zoom, visibility, snapping, undo, reload and unchanged PNG and HTML bytes. Compare the guide types, placement, defaults, persistence and snapping in an isolated reference file."
     },
     {
       "id": "layers.create",

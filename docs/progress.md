@@ -346,6 +346,12 @@ The [spacing checks](../apps/editor/src/equal-gap.test.ts) cover intervening lay
 
 The full suite caught a clipped focus ring at the end of the artboard menu. Delaying Inter in the [Notebook browser test](../apps/editor/e2e/artboards.spec.ts) reproduced it. The header grew from 22 to 24 px after the list had already scrolled. The last 30 px item lost two pixels at the bottom. The header now reserves its final line height with either font. The test checks full visibility before and after the font loads.
 
+## Artboard layout guides
+
+On 884311b the [Deck fixture](../apps/editor/e2e/layout-guides.spec.ts) had no guide controls. I inspected overlapping rows and columns after panning at 125% zoom, a grid on a transparent frame rotated 25° and a child snapping from x = 153 to 155. Resizing Deck from 540 to 600 px widened each of three columns from 150 to 170 px. The PNG and HTML downloads matched the original bytes after adding guides.
+
+The [file tests](../packages/core/src/layout-guides.test.ts) cover legacy documents, multiple pages, copies, clipboard data and malformed guides. Frame settings survive reload. Shift+G changes visibility for the view without adding a history entry. [Paper documents the shortcut](https://paper.design/docs/support). Guide types, stretch behavior, the 64-track limit, defaults and snapping are Draftroom choices pending direct comparison.
+
 ## Next
 
-Investigate canvas.layout-guides. Check guide types, positioning, persistence per artboard and the Shift+G visibility shortcut. Keep guides out of exported artwork. Direct comparisons still need an isolated Paper workspace for original fixtures. Team workspaces and collaboration remain outside version one.
+Investigate layout.wrap-and-grid. Check wrapped flex rows, separate gaps, grid tracks, spans and whether measured bounds and exported layouts agree. Direct comparisons still need an isolated Paper workspace for original fixtures. Team workspaces and collaboration remain outside version one.

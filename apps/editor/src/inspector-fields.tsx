@@ -146,13 +146,19 @@ export function OpacityInput({
   );
 }
 
-/** Commit nonnegative spacing or stroke widths on blur. */
-export function SpacingInput({
+/** Commit a bounded inspector value once when the field loses focus. */
+export function NumberField({
+  min = 0,
+  max,
+  integer = false,
   label,
   value,
   onCommit,
 }: {
-  label: "Gap" | "Padding" | "Border width" | "Text stroke width";
+  label: string;
+  min?: number;
+  max?: number;
+  integer?: boolean;
   value: number;
   onCommit: (next: number) => void;
 }) {
@@ -163,12 +169,16 @@ export function SpacingInput({
       <span>{label.endsWith("width") ? "Width" : label}</span>
       <input
         type="number"
-        min={0}
+        min={min}
+        max={max}
+        step={integer ? 1 : "any"}
         aria-label={label}
         key={value}
         defaultValue={formatted}
         onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
+          if (e.key === "Escape") e.currentTarget.value = String(formatted);
+
+          if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
         }}
         onBlur={(e) => {
           const next = e.currentTarget.valueAsNumber;
@@ -179,7 +189,11 @@ export function SpacingInput({
             return;
           }
 
-          const result = Math.max(0, next);
+          const result = Math.min(
+            max ?? Infinity,
+            Math.max(min, integer ? Math.round(next) : next),
+          );
+
           e.currentTarget.value = String(result);
 
           if (result !== value) onCommit(result);

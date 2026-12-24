@@ -129,6 +129,7 @@ function Editor() {
   const [sample, setSample] = useState<SampleRequest | null>(null);
   const [showGrid, setShowGrid] = useState(true);
   const [measuring, setMeasuring] = useState(false);
+  const [showGuides, setShowGuides] = useState(true);
   const [snapPixels, setSnapPixels] = useState(true);
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>("full");
@@ -634,6 +635,14 @@ function Editor() {
       return;
     }
 
+    if (!command && !e.altKey && e.shiftKey && e.code === "KeyG") {
+      e.preventDefault();
+
+      if (!e.repeat && !hasActiveGesture()) setShowGuides((shown) => !shown);
+
+      return;
+    }
+
     const numeric = numericShortcut(e);
 
     if (numeric !== undefined) {
@@ -1078,6 +1087,7 @@ function Editor() {
           camera={camera}
           temporaryNavigation={temporaryNavigation}
           snapPixels={snapPixels}
+          showGuides={showGuides}
           measuring={measuring}
           deepSelection={deepSelection.enabled || direct}
           wheelOptions={wheel.value}
@@ -1155,6 +1165,7 @@ function Editor() {
         <ArtboardPresets create={addArtboard} cancel={() => choose("Select")} />
       ) : (
         <Inspector
+          guides={{ shown: showGuides, setShown: setShowGuides }}
           stage={main}
           resizeSelection={resizeSelection}
           sample={beginSample}

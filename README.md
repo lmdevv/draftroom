@@ -41,6 +41,8 @@ At 600% zoom and above, **Pixel grid** shows individual document pixels. Toggle 
 
 Drag or resize artwork near a sibling or its parent to align edges and centers. Pink lines show the alignment. Matching distance labels appear when you repeat a gap or center a layer between two others. Hold Ctrl or Command during the drag to bypass smart guides. Release it to resume snapping without moving the pointer. Alt or Option copies can use their originals as spacing references.
 
+Select a frame and click **+** beside **Layout guides** to add columns, rows or a square grid. Change the margins, gutters, count or cell size, then set the tint and hex color. The frame saves each set and its visibility. **Shift+G** toggles all guides for the current view. Visible guides snap free-positioned children as you move or resize them. Hold Ctrl or Command to bypass snapping. Guides stay out of artwork exports.
+
 **Snap to pixels** works at any zoom. Press Ctrl or Command with Shift and the apostrophe key to toggle it independently of the grid. Turn it off to draw, move and resize in fractions of a pixel. The setting applies to the next gesture and resets to on when you reload. You can always enter fractional values in the inspector.
 
 Select one or more layers and hold Alt or Option while hovering over another layer to measure the gap in document pixels. Hover over the surrounding frame to check the insets. Release the key to hide the measurements.

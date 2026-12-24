@@ -36,6 +36,7 @@ import { transformSelection, type TransformHandle } from "./handle-motion.ts";
 import { TransformHandles, handleAt } from "./transform-handles.tsx";
 import { selectionBounds } from "./viewport.ts";
 import { SelectionProjection } from "./selection-projection.tsx";
+import { visibleGuide } from "./layout-guides.ts";
 import { guideSession, type GuideFrame } from "./smart-guides.ts";
 import { HoverFeedback, SnapFeedback } from "./measurements.tsx";
 import { pixelSnapping } from "./pixel-snapping.ts";
@@ -105,6 +106,7 @@ type View = {
   deepSelection: boolean;
   wheelOptions: WheelOptions;
   snapPixels: boolean;
+  showGuides: boolean;
   selection: ReadonlySet<LayerId>;
   exportScale: 1 | 2 | 3;
   choose: (tool: Tool) => void;
@@ -324,6 +326,7 @@ export function Canvas({
   deepSelection,
   wheelOptions,
   snapPixels,
+  showGuides,
   selection,
   exportScale,
   setSelection,
@@ -390,6 +393,14 @@ export function Canvas({
     pending?.kind === "copy"
       ? new Set(pending.roots)
       : new Set(editableRoots(doc.layers, marked).map((layer) => layer.id));
+
+  const guided = new Set<LayerId>();
+
+  if (showGuides) {
+    for (const layer of previewDoc.layers) {
+      if (layer.layoutGuides?.some(visibleGuide) === true) guided.add(layer.id);
+    }
+  }
 
   const projected = new Set<LayerId>();
 
@@ -572,7 +583,7 @@ export function Canvas({
         start: at,
         scene,
         pixels,
-        snap: guideSession(scene, outlines, camera.zoom, handle),
+        snap: guideSession(scene, outlines, camera.zoom, showGuides, handle),
       });
 
       return;
@@ -687,7 +698,7 @@ export function Canvas({
       kind: title ? "title" : "move",
       id: grabbed.id,
       moving,
-      snap: guideSession(scene, new Set(moving.keys()), camera.zoom),
+      snap: guideSession(scene, new Set(moving.keys()), camera.zoom, showGuides),
       start: at,
       scene,
       pixels,
@@ -921,10 +932,11 @@ export function Canvas({
                 finish={() => setEditing(null)}
               />
             ))}
-          {projected.size > 0 || outlines.size > 1 ? (
+          {guided.size > 0 || projected.size > 0 || outlines.size > 1 ? (
             <SelectionOverlay
               doc={previewDoc}
               selected={projected}
+              guided={guided}
               outlines={outlines}
               zoom={camera.zoom}
             />
@@ -981,6 +993,7 @@ export function Canvas({
 
 /** Keep selection controls outside opacity groups while tracking layout and scrolling. */
 function SelectionOverlay({
+  guided,
   doc,
   outlines,
   selected,
@@ -988,6 +1001,7 @@ function SelectionOverlay({
 }: {
   doc: Sheet;
   selected: ReadonlySet<LayerId>;
+  guided: ReadonlySet<LayerId>;
   outlines: ReadonlySet<LayerId>;
   zoom: number;
 }) {
@@ -1017,10 +1031,11 @@ function SelectionOverlay({
 
   return (
     <div ref={overlay} className="selection-overlay" style={{ ...pixels, pointerEvents: "none" }}>
-      {scene === undefined || selected.size === 0 ? null : (
+      {scene === undefined || (selected.size === 0 && guided.size === 0) ? null : (
         <SelectionProjection
           scene={scene}
           selected={selected}
+          guided={guided}
           zoom={zoom}
           handles={outlines.size === 1}
         />

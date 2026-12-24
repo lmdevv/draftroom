@@ -8,7 +8,7 @@ import {
   type Layer,
   type LayerId,
 } from "@draftroom/core";
-import { OpacityInput, SpacingInput, update } from "./inspector-fields.tsx";
+import { OpacityInput, NumberField, update } from "./inspector-fields.tsx";
 
 import { styleCommands, styleKeys, type StyleAction } from "./layer-transfer.ts";
 import { session } from "./session.ts";
@@ -158,7 +158,7 @@ export function PaintControls({
               />
               {stroke.color.slice(1).toUpperCase()}
             </label>
-            <SpacingInput
+            <NumberField
               label={text ? "Text stroke width" : "Border width"}
               value={stroke.width}
               onCommit={(next) =>

@@ -28,6 +28,7 @@ import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
 import type { SampleTarget } from "./eyedropper.tsx";
 import type { DeepSelection, WheelSettings } from "./preferences.ts";
+import { GuideControls, type GuideVisibility } from "./guide-controls.tsx";
 import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
 import { PaintControls, SampleButton } from "./paint-controls.tsx";
@@ -35,13 +36,7 @@ import { StackControls } from "./stack-controls.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
-import {
-  MetricInput,
-  SpacingInput,
-  SelectField,
-  update,
-  type Choice,
-} from "./inspector-fields.tsx";
+import { MetricInput, NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
 import { session } from "./session.ts";
 import { isNudgeDistance, type NudgeSettings } from "./nudge.ts";
 
@@ -419,12 +414,12 @@ function FrameControls({ layer }: { layer: Layer }) {
         />
         {stack !== undefined ? (
           <>
-            <SpacingInput
+            <NumberField
               label="Gap"
               value={stack.gap}
               onCommit={(gap) => update(layer.id, { layout: { ...stack, gap } })}
             />
-            <SpacingInput
+            <NumberField
               label="Padding"
               value={stack.padding}
               onCommit={(padding) => update(layer.id, { layout: { ...stack, padding } })}
@@ -644,6 +639,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  guides: GuideVisibility;
   styles: (action: StyleAction) => void;
   stage: RefObject<HTMLElement | null>;
   resizeSelection: (action: ResizeAction) => void;
@@ -670,6 +666,7 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
+  guides,
   styles,
   stage,
   resizeSelection,
@@ -769,6 +766,7 @@ export function Inspector({
             ["Zoom in / out", "Z / Alt Z"],
             ["Zoom to fit", "Shift 1"],
             ["Zoom to selection", "Shift 2"],
+            ["Layout guides", "Shift G"],
             ["Copy / Cut", "⌘ / Ctrl C / X"],
             ["Paste", "⌘ / Ctrl V"],
             ["Duplicate", "⌘ / Ctrl D"],
@@ -958,7 +956,12 @@ export function Inspector({
               ) : null}
             </div>
           </section>
-          {isFrame ? <FrameControls layer={first} /> : null}
+          {isFrame ? (
+            <>
+              <FrameControls layer={first} />
+              <GuideControls key={id} layer={first} visibility={guides} />
+            </>
+          ) : null}
         </>
       ) : null}
       <PaintControls

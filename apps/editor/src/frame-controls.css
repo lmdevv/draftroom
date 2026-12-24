@@ -161,3 +161,41 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
 .stack-controls + .arrange {
   margin-top: 6px;
 }
+.layout-guides > .fill-head {
+  margin: 0;
+}
+.guide-set {
+  border: none;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+  margin-top: 14px;
+}
+.guide-set + .guide-set {
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.guide-set .fill-head {
+  margin-bottom: 8px;
+}
+.guide-set .frame-select {
+  flex: 1;
+  min-width: 0;
+}
+.guide-set .field {
+  padding-inline: 8px;
+}
+.guide-set span {
+  flex-shrink: 0;
+}
+.guide-set input[type="number"] {
+  text-align: right;
+}
+.guide-color {
+  grid-column: 1 / -1;
+}
+.guide-color span {
+  width: 16px;
+  height: 16px;
+  border-radius: 4px;
+}

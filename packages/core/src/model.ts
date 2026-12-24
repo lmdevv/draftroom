@@ -15,7 +15,40 @@ const sizing = Schema.Struct({
 
 const color = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i));
 
+const opacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+
 const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+const guideStyle = {
+  visible: Schema.Boolean,
+  color,
+  opacity,
+};
+
+const gridSize = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(1));
+
+/** Bound the number of tracks a single guide can project and snap to. */
+export const maxGuideCount = 64;
+
+const guideCount = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: maxGuideCount }));
+
+const layoutGuide = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("grid"),
+    size: gridSize,
+    ...guideStyle,
+  }),
+  Schema.Struct({
+    kind: Schema.Literals(["columns", "rows"]),
+    count: guideCount,
+    gap: spacing,
+    margin: spacing,
+    ...guideStyle,
+  }),
+]);
+
+/** Visual grid, column, or row layout guide attached to a frame layer. */
+export type LayoutGuide = typeof layoutGuide.Type;
 
 const stroke = Schema.Struct({
   width: spacing,
@@ -45,6 +78,7 @@ export const Layer = Schema.Struct({
   group: Schema.optionalKey(Schema.Literal(true)),
   pins: Schema.optionalKey(Schema.NullOr(pins)),
   layout: Schema.optionalKey(layout),
+  layoutGuides: Schema.optionalKey(Schema.Array(layoutGuide)),
   overflow: Schema.optionalKey(Schema.Literals(["hidden", "visible", "scroll"])),
   id: LayerId,
   parent: Schema.NullOr(LayerId),
@@ -56,7 +90,7 @@ export const Layer = Schema.Struct({
   height: dimension,
   rotation: Schema.Finite,
   fill: color,
-  opacity: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+  opacity,
   radius: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
   text: Schema.String,
   typography: Schema.optionalKey(Typography),
@@ -112,6 +146,7 @@ export function validTree(doc: Pick<Sheet, "layers">) {
     if (layer.kind === "Frame") frames.add(layer.id);
     else if (
       layer.layout !== undefined ||
+      layer.layoutGuides !== undefined ||
       layer.overflow !== undefined ||
       layer.group !== undefined
     )

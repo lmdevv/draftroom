@@ -21,7 +21,14 @@ export {
 
 export type { LayerOrder } from "./order.ts";
 
-export { editableRoots, Layer, LayerId, type Sheet } from "./model.ts";
+export {
+  editableRoots,
+  Layer,
+  LayerId,
+  maxGuideCount,
+  type LayoutGuide,
+  type Sheet,
+} from "./model.ts";
 
 export {
   PageId,

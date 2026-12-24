@@ -1,5 +1,5 @@
 import {
-  visibleStroke,
+  type LayoutGuide,
   type Box,
   type Command,
   type Layer,
@@ -9,6 +9,7 @@ import {
 import type { Measurement } from "./distances.ts";
 import { flowAxis, type Scene } from "./geometry.ts";
 import type { TransformHandle } from "./handle-motion.ts";
+import { guideArea, tracks, visibleGuide } from "./layout-guides.ts";
 import { spacing } from "./equal-gap.ts";
 import { enclosingBox, worldPose } from "./hierarchy.ts";
 
@@ -66,14 +67,57 @@ function segment(axis: Axis, mark: Mark, box: Box): Measurement {
     : { axis: cross, start: { x: from, y: mark.at }, end: { x: to, y: mark.at } };
 }
 
+function layoutMarks(axis: Axis, bounds: Box | undefined, guides: readonly LayoutGuide[]) {
+  const edges: Mark[] = [];
+  const grids: number[] = [];
+  const cross = other[axis];
+
+  if (!bounds || guides.length === 0) return undefined;
+
+  const origin = bounds[axis];
+  const span = bounds[extent[axis]];
+  const from = bounds[cross];
+  const to = from + bounds[extent[cross]];
+
+  for (const guide of guides) {
+    if (guide.kind === "grid") grids.push(guide.size);
+    else if (guide.kind === (axis === "x" ? "columns" : "rows")) {
+      for (const { start, size } of tracks(guide, span)) {
+        edges.push({ at: origin + start, from, to }, { at: origin + start + size, from, to });
+      }
+    }
+  }
+
+  // Compute the nearest grid line per anchor, even on a very large frame.
+  function nearest(position: number) {
+    const points: Mark[] = [];
+
+    for (const size of grids) {
+      const offset = Math.round((position - origin) / size) * size;
+
+      if (offset >= 0 && offset <= span) points.push({ at: origin + offset, from, to });
+    }
+
+    return points;
+  }
+
+  return { edges, nearest: grids.length === 0 ? undefined : nearest };
+}
+
 function matchingAxis(
   axis: Axis,
   targets: readonly Box[],
   siblings: readonly Box[],
   original: Box,
+  layout: ReturnType<typeof layoutMarks>,
   handle?: TransformHandle,
 ) {
   const points = marks(targets, axis);
+
+  if (layout) {
+    for (const mark of layout.edges) points.push(mark);
+  }
+
   const gaps = spacing(axis, siblings);
 
   const edge =
@@ -92,7 +136,9 @@ function matchingAxis(
     const aligned = new Map<number, Mark>();
 
     for (const position of positions) {
-      for (const point of points) {
+      const candidates = layout?.nearest ? points.concat(layout.nearest(position)) : points;
+
+      for (const point of candidates) {
         const delta = point.at - position;
 
         if (
@@ -140,10 +186,9 @@ function frameBounds(scene: Scene, parent: LayerId | null): Box | undefined {
   const frame = parent === null ? undefined : scene.byId.get(parent);
 
   if (!frame) return undefined;
-  const stroke = visibleStroke(frame.border)?.width ?? 0;
   const offset = scene.scroll.get(frame.id) ?? { x: 0, y: 0 };
 
-  return { ...offset, width: frame.width - 2 * stroke, height: frame.height - 2 * stroke };
+  return { ...offset, ...guideArea(frame) };
 }
 
 /** Cache measured sibling bounds at pointer down. Only the moving roots change during a preview. */
@@ -151,6 +196,7 @@ export function guideSession(
   scene: Scene,
   ids: ReadonlySet<LayerId>,
   zoom: number,
+  showGuides: boolean,
   handle?: TransformHandle,
 ) {
   const layers = Array.from(ids, (id) => scene.byId.get(id)).filter((item) => item !== undefined);
@@ -173,6 +219,9 @@ export function guideSession(
   }
 
   const boundary = frameBounds(scene, parent);
+  const layout = showGuides ? (frame?.layoutGuides?.filter(visibleGuide) ?? []) : [];
+  const columns = layoutMarks("x", boundary, layout);
+  const rows = layoutMarks("y", boundary, layout);
 
   const origin = worldPose(scene, parent, { x: 0, y: 0 });
   const radians = (origin.rotation * Math.PI) / 180;
@@ -182,8 +231,8 @@ export function guideSession(
     const targets = boundary === undefined ? neighbors : [...neighbors, boundary];
 
     return {
-      xMatch: matchingAxis("x", targets, neighbors, original, handle),
-      yMatch: matchingAxis("y", targets, neighbors, original, handle),
+      xMatch: matchingAxis("x", targets, neighbors, original, columns, handle),
+      yMatch: matchingAxis("y", targets, neighbors, original, rows, handle),
     };
   }
 
