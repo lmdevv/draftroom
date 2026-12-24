@@ -1,3 +1,4 @@
+import { LayerId, newLayer } from "@draftroom/core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test, type Page } from "@playwright/test";
@@ -818,5 +819,182 @@ test("MCP requires fresh consent and a fresh token for edits", async ({ page, re
     }
   } finally {
     await first.client.close();
+  }
+});
+
+test("MCP searches every page, favors the branch scope and combines wildcard filters", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const board = newLayer(LayerId.make("board"), "Frame", { x: 0, y: 0, width: 300, height: 150 });
+
+  const label = {
+    ...newLayer(
+      LayerId.make("page:west"),
+      "Text",
+      { x: 10, y: 0, width: 150, height: 30 },
+      board.id,
+    ),
+    name: "Fare [A]",
+    text: "Go West",
+    fontSize: 22,
+    fill: "#ff6600",
+  };
+
+  const tab = {
+    ...board,
+    id: LayerId.make("tab"),
+    name: "Tab",
+    border: { width: 2, color: "#ff6600" },
+  };
+
+  const second = {
+    ...label,
+    id: LayerId.make("ticket"),
+    parent: tab.id,
+    text: "Go East",
+    fontSize: 20,
+  };
+
+  const design = {
+    version: 2,
+    name: "Station",
+    activePageId: "east",
+    pages: [
+      { id: "west", name: "Outbound", layers: [{ ...board, name: "Train" }, label] },
+      { id: "east", name: "Inbound", layers: [tab, second] },
+    ],
+  };
+
+  await page.getByLabel("Open file").setInputFiles({
+    name: "station.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(design)),
+  });
+  await button(page, "Fare [A]").click();
+  const { client } = await enable(page);
+
+  try {
+    await page.keyboard.press("Escape");
+    const basic = await invoke(client, "get_basic_info");
+
+    const pages = Schema.decodeUnknownSync(
+      Schema.Struct({ pages: Schema.Array(Schema.Struct({ rootNodeId: Schema.String })) }),
+    )(basic).pages;
+
+    expect(basic).toMatchObject({
+      document: { name: "Station", version: 2 },
+      page: { id: "east", name: "Inbound" },
+      pages: [
+        { id: "west", layerCount: 2 },
+        { id: "east", layerCount: 2 },
+      ],
+    });
+    const root = pages[0]?.rootNodeId;
+
+    if (root === undefined) throw new Error("Missing page root");
+    expect(root).not.toBe(label.id);
+    const search = (args: Schema.JsonObject) => invoke(client, "find_nodes", args);
+    const view = await invoke(client, "get_selection");
+    expect(await invoke(client, "get_basic_info", { pageId: "west" })).toMatchObject({
+      page: { id: "west", isActive: false, type: "page" },
+      pages: [{ isActive: false }, { isActive: true }],
+      artboards: [{ id: "board", rendered: false }],
+      fontFamilies: ["Inter Variable"],
+    });
+
+    const absent = await client.callTool({
+      name: "get_basic_info",
+      arguments: { pageId: "absent" },
+    });
+
+    expect(absent.isError).toBe(true);
+    expect(await search({ name: "fare [a]" })).toMatchObject({
+      total: 2,
+      nodes: [
+        {
+          id: label.id,
+          artboardId: "board",
+          pageId: "west",
+          parentId: "board",
+          location: ["Outbound", "Train"],
+          matched: [],
+        },
+        {
+          id: "ticket",
+          artboardId: "tab",
+          pageId: "east",
+          location: ["Inbound", "Tab"],
+          matched: [],
+        },
+      ],
+    });
+    expect(
+      await search({ filters: [{ styleName: "color", styleValue: "rgba(255,102,0,0.5)" }] }),
+    ).toMatchObject({ total: 0 });
+    expect(await search({ name: "far*" })).toMatchObject({ total: 2 });
+    expect(await search({ name: "fare" })).toMatchObject({ total: 0 });
+    expect(
+      await search({
+        textValue: "g* *st",
+        filters: [
+          { styleName: "fontSize", styleValue: "22px" },
+          { styleName: "color", styleValue: "rgb(255, 102, 0)" },
+        ],
+      }),
+    ).toMatchObject({
+      total: 1,
+      nodes: [
+        {
+          id: label.id,
+          matched: [
+            { styleName: "font-size", styleValue: "22px" },
+            { styleName: "color", styleValue: "#ff6600" },
+            { textValue: "Go West" },
+          ],
+        },
+      ],
+    });
+    expect(
+      await search({ filters: [{ styleName: "border-*", styleValue: "#f60" }] }),
+    ).toMatchObject({
+      total: 1,
+      nodes: [{ id: "tab", matched: [{ styleName: "border-color", styleValue: "#ff6600" }] }],
+    });
+    expect(await search({ pageId: "west", name: "*" })).toMatchObject({
+      total: 2,
+      nodes: [{ id: "board" }, { id: label.id }],
+    });
+    expect(await search({ pageId: "east", nodeId: "board", name: "*" })).toMatchObject({
+      total: 2,
+      nodes: [{ id: "board" }, { id: label.id }],
+    });
+    expect(await search({ nodeId: root, textValue: "*west" })).toMatchObject({
+      total: 1,
+      nodes: [{ id: label.id }],
+    });
+    expect(await search({ nodeId: label.id, name: "*" })).toMatchObject({
+      total: 1,
+      nodes: [{ id: label.id }],
+    });
+    expect(await invoke(client, "get_selection")).toEqual(view);
+
+    const missing = await client.callTool({
+      name: "find_nodes",
+      arguments: { nodeId: "absent", name: "*" },
+    });
+
+    expect(missing.isError).toBe(true);
+    const empty = await client.callTool({ name: "find_nodes", arguments: { pageId: "east" } });
+    expect(empty.isError).toBe(true);
+    await button(page, "Switch to Outbound").click();
+    expect(await invoke(client, "get_selection")).toMatchObject({
+      selection: [],
+      page: { id: "west" },
+    });
+    await expect(page.locator('[data-id="page:west"] .copy')).toHaveText("Go West");
+    await expect(page.locator('[data-id="ticket"]')).toHaveCount(0);
+  } finally {
+    await client.close();
   }
 });

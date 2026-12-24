@@ -101,6 +101,7 @@ export function McpConnection(editor: LiveEditor) {
           isError: true,
           data: Match.value(error).pipe(
             Match.tagsExhaustive({
+              SearchScopeNotFound: () => ({ code: "SearchScopeNotFound" }),
               NodeHidden: ({ nodeId }) => ({ code: "NodeHidden", nodeId }),
               NodeNotFound: ({ nodeId }) => ({ code: "NodeNotFound", nodeId }),
               RasterFailure: ({ reason }) => ({ code: reason }),

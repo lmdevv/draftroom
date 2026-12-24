@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { LayerId } from "@draftroom/core";
+import { LayerId, PageId } from "@draftroom/core";
 
 const empty = Schema.Record(Schema.String, Schema.Never);
 
@@ -18,6 +18,26 @@ const screenshot = Schema.Struct({
     Schema.Struct({ x: origin, y: origin, width: positive, height: positive }),
   ),
 });
+
+const styleFilter = Schema.Struct({
+  styleName: Schema.optionalKey(Schema.NonEmptyString),
+  styleValue: Schema.optionalKey(Schema.NonEmptyString),
+}).check(
+  Schema.makeFilter((filter) => filter.styleName !== undefined || filter.styleValue !== undefined),
+);
+
+const search = Schema.Struct({
+  pageId: Schema.optionalKey(PageId),
+  nodeId: Schema.optionalKey(LayerId),
+  name: Schema.optionalKey(Schema.String),
+  textValue: Schema.optionalKey(Schema.String),
+  filters: Schema.optionalKey(Schema.NonEmptyArray(styleFilter)),
+}).check(
+  Schema.makeFilter(
+    (query) =>
+      query.name !== undefined || query.textValue !== undefined || query.filters !== undefined,
+  ),
+);
 
 const tree = Schema.Struct({
   ...nodes,
@@ -41,8 +61,13 @@ function tool<const Name extends string, Args extends Schema.Constraint>(
 export const tools = [
   tool(
     "get_basic_info",
-    "List the active document, current page, root layers and artboards.",
-    empty,
+    "List pages, root layers, artboards and fonts. Supply pageId to inspect a different page without switching. Inactive pages report saved sizes.",
+    Schema.Struct({ pageId: Schema.optionalKey(PageId) }),
+  ),
+  tool(
+    "find_nodes",
+    "Search by layer name, textValue or style filters. All conditions must match. Use * for wildcards. nodeId scopes a branch and overrides pageId. Defaults to all pages.",
+    search,
   ),
   tool("get_selection", "Read selected layers and the viewport in canvas coordinates.", empty),
   tool(

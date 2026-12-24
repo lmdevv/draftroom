@@ -33,7 +33,7 @@ const defaultType: ImportedType = {
 // CSS declarations are already parsed. Normalize their colors with the browser’s CSS parser.
 let colorContext: OffscreenCanvasRenderingContext2D | null = null;
 
-export function cssColor(value: string): string | undefined {
+export function cssColor(value: string, alpha: "ignore" | "opaque" = "ignore"): string | undefined {
   if (value === "" || value === "transparent" || value === "currentcolor") return undefined;
   colorContext ??= new OffscreenCanvas(1, 1).getContext("2d");
 
@@ -49,7 +49,7 @@ export function cssColor(value: string): string | undefined {
   colorContext.fillRect(0, 0, 1, 1);
   const pixel = colorContext.getImageData(0, 0, 1, 1).data;
 
-  if (pixel[3] === 0) return undefined;
+  if (pixel[3] === 0 || (alpha === "opaque" && pixel[3] !== 255)) return undefined;
 
   return (
     "#" + Array.from(pixel.slice(0, 3), (channel) => channel.toString(16).padStart(2, "0")).join("")

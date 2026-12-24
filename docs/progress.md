@@ -118,6 +118,14 @@ Read-only clients cannot call edit tools. A fresh token grants editing for the c
 
 Paper MCP tool descriptions informed the command names and inputs. The file is implicit in the Draftroom connection. Text edits accept escaped text and line breaks. HTML uses the existing importer. Rich ranges, JSX input, general CSS and direct comparison remain open.
 
+## Multiple pages and MCP search
+
+The [page tests](../apps/editor/e2e/pages.spec.ts) add a Wayfinding page to the sample poster, draw an ellipse, change zoom on both pages, reorder them and compare the downloaded file after reopening. Switching pages clears selection and preserves redo. Undo returns to the page where the edit happened. I inspected the page list and actions menu in Chromium. A keyboard test caught a second focus change after opening the menu. The native dialog now handles initial focus.
+
+Version 2 stores the active page ID and ordered page trees. The [format tests](../packages/core/src/pages.test.ts) migrate a version 1 sheet and reject duplicate IDs and cross-page parents. A browser test confirms unreadable local data survives further editing and a failed import. Each camera lasts for the current session.
+
+The [MCP client tests](../apps/editor/e2e/mcp.spec.ts) search both pages of the Station fixture by layer name, text and saved CSS values. They check literal brackets, wildcards, color opacity, a layer ID that collides with a candidate page root, and a branch that overrides the supplied page. Inspecting the other page’s artboards and fonts leaves the current view intact. Inactive pages use saved sizes. Paper MCP tool descriptions informed these inputs. Direct comparison, component searches and token filters remain open.
+
 ## Next
 
-Implement MCP layer search by name, text and style within a subtree or page. Check the advertised scope rules and keep component and multi-page search open until supported. Do not test invitations or file management on a shared team.
+Implement page creation, batch updates and ordering through MCP, including page icons and dividers. Verify that changes preserve the active view. Then check layer operations on inactive pages. Keep comparisons confined to original fixtures outside shared teams.

@@ -412,6 +412,7 @@ export function Canvas({
     if (
       picker !== null ||
       event.key !== "Enter" ||
+      (event.target instanceof Element && event.target.closest(".pages-section") !== null) ||
       event.shiftKey ||
       event.ctrlKey ||
       event.metaKey ||

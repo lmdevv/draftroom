@@ -28,8 +28,10 @@ import {
   type Camera,
   type Layer,
   type LayerId,
+  type PageId,
   type Patch,
 } from "@draftroom/core";
+import { Pages } from "./pages.tsx";
 import { Canvas, fresh } from "./canvas.tsx";
 import { useNudgeSettings } from "./nudge.ts";
 import { freezeFill } from "./sizing.ts";
@@ -62,6 +64,7 @@ function isEditing(target: EventTarget | null) {
 function Editor() {
   const {
     sheet,
+    design,
     message,
     past,
     future,
@@ -86,7 +89,28 @@ function Editor() {
       );
   }
 
-  useLayoutEffect(center, []);
+  const views = useRef({
+    file: activeFile,
+    page: design.activePageId,
+    cameras: new Map<PageId, Camera>(),
+  });
+
+  const restoreView = useEffectEvent(() => {
+    const previous = views.current;
+
+    if (previous.file !== activeFile) previous.cameras.clear();
+    else if (previous.page !== design.activePageId) previous.cameras.set(previous.page, camera);
+    views.current = { file: activeFile, page: design.activePageId, cameras: previous.cameras };
+    const saved = previous.cameras.get(design.activePageId);
+
+    if (saved === undefined) center();
+    else setCamera(saved);
+    clear();
+  });
+
+  useLayoutEffect(() => {
+    restoreView();
+  }, [activeFile, design.activePageId]);
 
   function zoom(factor: number) {
     const element = main.current;
@@ -418,6 +442,7 @@ function Editor() {
         location.protocol === "http:" &&
         ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) ? (
           <McpConnection
+            design={design}
             file={activeFile}
             busy={() =>
               isEditing(document.activeElement) ||
@@ -455,8 +480,6 @@ function Editor() {
           aria-label="New document"
           onClick={() => {
             session.empty();
-            clear();
-            center();
           }}
         >
           <FilePlus2 />
@@ -482,12 +505,7 @@ function Editor() {
 
             if (/\.html?$/i.test(file.name) && main.current !== null)
               void addHtml(file, main.current);
-            else
-              void session.open(file).then(() => {
-                clear();
-
-                return center();
-              });
+            else void session.open(file);
           }}
         />
         <button
@@ -501,6 +519,7 @@ function Editor() {
         </button>
       </header>
       <aside className="left">
+        <Pages design={design} change={session.pageCommand} />
         <h2>
           <Stack />
           Layers <span>{sheet.layers.length}</span>
@@ -509,6 +528,7 @@ function Editor() {
           <p>Choose a tool and draw on the canvas.</p>
         ) : (
           <Layers
+            key={design.activePageId}
             scene={indexScene(sheet)}
             selected={selection}
             select={select}
@@ -518,6 +538,7 @@ function Editor() {
       </aside>
       <main ref={main}>
         <Canvas
+          key={design.activePageId}
           exportScale={exportFactors[scale]}
           copySelection={(options) => {
             void exportSelection({ destination: "clipboard", ...options });

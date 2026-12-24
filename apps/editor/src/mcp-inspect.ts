@@ -1,13 +1,23 @@
 import { Effect, Schema } from "effect";
-import { toWorld, type LayerId, type Layer, type Sheet, type Camera } from "@draftroom/core";
+import {
+  type DesignFile,
+  toWorld,
+  typographyOf,
+  type LayerId,
+  type Layer,
+  type Sheet,
+  type Camera,
+} from "@draftroom/core";
 import { indexScene } from "./geometry.ts";
 import { relativePose } from "./hierarchy.ts";
 import { renderBranch } from "./export-html.ts";
 import { exportJsx } from "./export-jsx.ts";
 import { screenshot } from "./raster.ts";
+import { describePages, findNodes, SearchScopeNotFound } from "./mcp-search.ts";
 import type { ReadCall } from "./mcp-protocol.ts";
 
 export type Inspection = {
+  design: DesignFile;
   sheet: Sheet;
   selection: ReadonlySet<LayerId>;
   camera: Camera;
@@ -60,16 +70,30 @@ function renderedStyles(element: HTMLElement | undefined) {
 
 /** Resolve one request from a single committed React render, including CSS layout and scroll. */
 export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view: Inspection) {
-  const { sheet, selection, camera, stage } = view;
-  const scene = indexScene(sheet, stage);
+  const { design, selection, camera, stage } = view;
+
+  if (call.name === "find_nodes") return yield* findNodes(design, call.arguments);
+
+  const pageId =
+    call.name === "get_basic_info"
+      ? (call.arguments.pageId ?? design.activePageId)
+      : design.activePageId;
+
+  const pages = describePages(design);
+  const page = pages.find((entry) => entry.id === pageId);
+  const source = design.pages.find((entry) => entry.id === pageId);
+
+  if (page === undefined || source === undefined) return yield* new SearchScopeNotFound();
+  const sheet = page.isActive ? view.sheet : { ...view.sheet, layers: source.layers };
+  const scene = indexScene(sheet, page.isActive ? stage : undefined);
   const roots = scene.children.get(null) ?? [];
-  const page = { name: "Canvas", layerCount: sheet.layers.length };
-  const document = { name: sheet.name, version: sheet.version };
+  const document = { name: design.name, version: design.version };
   const elements = new Map<string, HTMLElement>();
 
-  for (const element of stage.querySelectorAll<HTMLElement>(".camera [data-id]")) {
-    if (element.dataset.id !== undefined) elements.set(element.dataset.id, element);
-  }
+  if (page.isActive)
+    for (const element of stage.querySelectorAll<HTMLElement>(".camera [data-id]")) {
+      if (element.dataset.id !== undefined) elements.set(element.dataset.id, element);
+    }
 
   if (call.name === "get_screenshot" || call.name === "get_jsx") {
     const { nodeId } = call.arguments;
@@ -123,7 +147,14 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       data: {
         document,
         page,
-        pages: [page],
+        pages,
+        fontFamilies: Array.from(
+          new Set(
+            sheet.layers
+              .filter((node) => node.kind === "Text")
+              .map((node) => typographyOf(node).family),
+          ),
+        ),
         artboards: artboards.map(summary),
         roots: roots.map(summary),
       },

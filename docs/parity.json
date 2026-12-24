@@ -477,7 +477,7 @@
       "id": "documents.multi-page",
       "area": "documents",
       "title": "Multi-page documents",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Creating, renaming, reordering, switching, and deleting pages within a document keeps each page's layers and viewport state isolated.",
       "acceptanceCriteria": [
         "Switching pages displays only the active page's layers and preserves the prior page's camera position and zoom.",
@@ -485,10 +485,10 @@
         "Saving and reloading preserves all pages, their order, and their layer trees."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/pages.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "The page list preserves each camera during the session. Opening a file restores page order, active page and layer trees. Legacy files open on Canvas. Direct comparison pending."
     },
     {
       "id": "documents.autosave-recovery",
@@ -1262,7 +1262,7 @@
         "productTest": "apps/editor/e2e/mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": "The local development server reads one Canvas page per document. Saved properties and rendered geometry are separate. Multi-page documents and design token bindings remain open."
+      "notes": "get_basic_info lists pages and reads artboards and fonts by page ID. Inactive pages report stored geometry. Detailed trees use the active page. Design token bindings and direct comparison remain open."
     },
     {
       "id": "mcp.read-token-bindings",
@@ -1394,7 +1394,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Paper MCP advertises find_nodes. Live comparison pending."
+      "notes": "The Station fixture in apps/editor/e2e/mcp.spec.ts exercises file, page and branch scopes with wildcard name, text and saved CSS filters. Component and token searches and direct comparison remain open."
     },
     {
       "id": "mcp.comment-threads",
@@ -1522,7 +1522,23 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Paper MCP advertises create_page, update_pages and arrange_pages. Live comparison pending."
+      "notes": "Paper MCP describes create_page, update_pages and arrange_pages. Check complete and unique page ordering, dividers and icon changes. Live comparison pending."
+    },
+    {
+      "id": "mcp.inactive-page-operations",
+      "area": "mcp",
+      "title": "Read and edit layers on other pages",
+      "status": "open",
+      "scenario": "An agent uses a search result on another page to inspect and edit that layer without interrupting the current view.",
+      "acceptanceCriteria": [
+        "Read a nested layer, its computed layout and a screenshot on an inactive page. Compare them with the same layer after switching pages.",
+        "Create an artboard on a specified page, edit its descendants and confirm the active page, selection and camera stay unchanged."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Candidate workflow. Confirm the scope of each Paper tool with an original two-page fixture."
     },
     {
       "id": "desktop.window-and-menus",

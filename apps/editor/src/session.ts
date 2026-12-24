@@ -1,8 +1,15 @@
 import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
   commit,
-  readSheet,
-  writeSheet,
+  activePage,
+  changePage,
+  fromSheet,
+  readDesign,
+  withSheet,
+  writeDesign,
+  type DesignFile,
+  type PageCommand,
+  type PageId,
   type Sheet,
   type Command,
   type Layer,
@@ -30,21 +37,30 @@ const load = Effect.fn("document.load")(function* () {
     catch: () => new StorageFailure({ reason: "Storage unavailable" }),
   });
 
-  return encoded === null ? sample : yield* readSheet(encoded);
+  return encoded === null ? fromSheet(sample) : yield* readDesign(encoded);
 });
 
-const save = Effect.fn("document.save")(function* (sheet: Sheet) {
-  const encoded = yield* writeSheet(sheet);
+const save = Effect.fn("document.save")(function* (design: DesignFile) {
+  const encoded = yield* writeDesign(design);
   yield* Effect.try({
     try: () => localStorage.setItem(key, encoded),
     catch: () => new StorageFailure({ reason: "Save failed" }),
   });
 });
 
-type Snapshot = { readonly sheet: Sheet; readonly fileChange: boolean };
+type Snapshot = {
+  readonly design: DesignFile;
+  readonly fileChange: boolean;
+  readonly returnPage: PageId;
+};
+
+function project(design: DesignFile): Sheet {
+  return { version: 1, name: design.name, layers: activePage(design).layers };
+}
 
 type State = {
   readonly file: symbol;
+  readonly design: DesignFile;
   readonly sheet: Sheet;
   readonly message: string;
   readonly past: readonly Snapshot[];
@@ -82,13 +98,13 @@ const initial = Effect.runSync(
   load().pipe(
     Effect.match({
       onFailure: (error) => ({
-        sheet: sample,
+        design: fromSheet(sample),
         readable: false,
         message:
           (Predicate.isTagged(error, "StorageFailure") ? error.reason : "Could not load") +
           ". Autosave paused.",
       }),
-      onSuccess: (sheet) => ({ sheet, readable: true, message: "Local file" }),
+      onSuccess: (design) => ({ design, readable: true, message: "Local file" }),
     }),
   ),
 );
@@ -96,7 +112,8 @@ const initial = Effect.runSync(
 const state = Effect.runSync(
   SubscriptionRef.make<State>({
     file: Symbol(),
-    sheet: initial.sheet,
+    design: initial.design,
+    sheet: project(initial.design),
     message: initial.message,
     past: [],
     future: [],
@@ -106,7 +123,7 @@ const state = Effect.runSync(
 const persist = Effect.fn("document.persist")(function* (next: State) {
   if (!initial.readable) return { ...next, message: "Autosave paused. Download a copy." };
 
-  const message = yield* save(next.sheet).pipe(
+  const message = yield* save(next.design).pipe(
     Effect.match({
       onSuccess: () => "Saved locally",
       onFailure: (error) =>
@@ -118,14 +135,35 @@ const persist = Effect.fn("document.persist")(function* (next: State) {
   return { ...next, message };
 });
 
-function replace(current: State, sheet: Sheet, fileChange = false) {
+function record(current: State, design: DesignFile, fileChange = false, sheet = project(design)) {
+  const snapshot = { design: current.design, fileChange, returnPage: design.activePageId };
+
   return persist({
     ...current,
+    design,
     sheet,
     file: fileChange ? Symbol() : current.file,
-    past: [...current.past.slice(-99), { sheet: current.sheet, fileChange }],
+    past: [...current.past.slice(-99), snapshot],
     future: [],
   });
+}
+
+function replace(current: State, sheet: Sheet) {
+  return record(current, withSheet(current.design, sheet), false, sheet);
+}
+
+function pageCommand(command: PageCommand) {
+  Effect.runSync(
+    SubscriptionRef.updateEffect(state, (current) => {
+      const design = changePage(current.design, command);
+
+      if (design === current.design) return Effect.succeed(current);
+
+      if (command.kind === "select") return persist({ ...current, design, sheet: project(design) });
+
+      return record(current, design);
+    }),
+  );
 }
 
 function step(forward: boolean) {
@@ -135,11 +173,17 @@ function step(forward: boolean) {
       const snapshot = from.at(-1);
 
       if (snapshot === undefined) return Effect.succeed(current);
-      const previous = { sheet: current.sheet, fileChange: snapshot.fileChange };
+
+      const previous = {
+        design: changePage(current.design, { kind: "select", id: snapshot.returnPage }),
+        fileChange: snapshot.fileChange,
+        returnPage: snapshot.design.activePageId,
+      };
 
       return persist({
         ...current,
-        sheet: snapshot.sheet,
+        design: snapshot.design,
+        sheet: project(snapshot.design),
         file: snapshot.fileChange ? Symbol() : current.file,
         past: forward ? [...current.past, previous] : from.slice(0, -1),
         future: forward ? from.slice(0, -1) : [...current.future, previous],
@@ -164,11 +208,17 @@ const paste = Effect.fn("document.paste")(function* (
   center: Point,
   fresh: () => LayerId,
 ) {
+  const target = yield* SubscriptionRef.get(state);
   const html = source instanceof File ? yield* readFile(source) : source;
   const { layers, root, skipped } = yield* importHtml(html, center, fresh);
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
+      if (
+        current.file !== target.file ||
+        current.design.activePageId !== target.design.activePageId
+      )
+        return yield* new StaleDocument();
       const sheet = yield* commit(current.sheet, { kind: "add", layers });
       const next = yield* replace(current, sheet);
       const message = skipped ? next.message + " · Some HTML omitted" : next.message;
@@ -205,6 +255,7 @@ const edit = Effect.fn("document.edit")(function* (
 
 export const session = {
   edit,
+  pageCommand,
   get: () => Effect.runSync(SubscriptionRef.get(state)),
   subscribe: (listener: () => void) => {
     const fiber = Effect.runFork(
@@ -219,6 +270,7 @@ export const session = {
     Effect.runPromise(
       paste(source, center, fresh).pipe(
         Effect.catchTags({
+          StaleDocument: () => report("Page changed. Import the HTML again."),
           HtmlImportError: (error) => report(error.reason),
           StorageFailure: (error) => report(error.reason),
           SchemaError: () => report("Invalid HTML layer properties"),
@@ -241,20 +293,20 @@ export const session = {
   empty: () =>
     Effect.runSync(
       SubscriptionRef.updateEffect(state, (current) =>
-        replace(current, { version: 1, name: "Untitled", layers: [] }, true),
+        record(current, fromSheet({ version: 1, name: "Untitled", layers: [] }), true),
       ),
     ),
   open: (file: File) =>
     Effect.runPromise(
       readFile(file).pipe(
-        Effect.flatMap(readSheet),
+        Effect.flatMap(readDesign),
         Effect.matchEffect({
           onFailure: (error) =>
             report(
               Predicate.isTagged(error, "StorageFailure") ? error.reason : "Invalid Draftroom file",
             ),
-          onSuccess: (sheet) =>
-            SubscriptionRef.updateEffect(state, (current) => replace(current, sheet, true)),
+          onSuccess: (design) =>
+            SubscriptionRef.updateEffect(state, (current) => record(current, design, true)),
         }),
       ),
     ),
@@ -280,12 +332,12 @@ export const session = {
   download: () =>
     Effect.runSync(
       SubscriptionRef.get(state).pipe(
-        Effect.flatMap(({ sheet }) =>
-          writeSheet(sheet).pipe(
+        Effect.flatMap(({ design }) =>
+          writeDesign(design).pipe(
             Effect.flatMap((json) =>
               download(
                 new Blob([json], { type: "application/json" }),
-                sheet.name + ".draftroom.json",
+                design.name + ".draftroom.json",
               ),
             ),
           ),

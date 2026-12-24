@@ -1,81 +1,27 @@
 import { Effect, Schema } from "effect";
-import { Typography } from "./typography.ts";
+import { documentSchema, type Sheet, type Layer, type LayerId } from "./model.ts";
+
+export { Layer, LayerId, type Sheet } from "./model.ts";
+
+export {
+  PageId,
+  activePage,
+  changePage,
+  fromSheet,
+  readDesign,
+  writeDesign,
+  withSheet,
+  type DesignFile,
+  type PageCommand,
+} from "./pages.ts";
 
 export { typographyOf, isTypeMetric, Typography } from "./typography.ts";
-
-export const LayerId = Schema.NonEmptyString.pipe(Schema.brand("LayerId"));
-
-export type LayerId = typeof LayerId.Type;
-
-const dimension = Schema.Finite.check(Schema.isGreaterThan(0));
-
-const sizing = Schema.Struct({
-  mode: Schema.Literals(["fixed", "hug", "fill"]),
-  min: Schema.NullOr(dimension),
-  max: Schema.NullOr(dimension),
-}).check(Schema.makeFilter(({ min, max }) => min === null || max === null || min <= max));
-
-const color = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i));
-
-const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
-
-const pin = Schema.Literals(["start", "center", "end", "stretch"]);
-
-const pins = Schema.Struct({ horizontal: pin, vertical: pin });
-
-const layout = Schema.Struct({
-  direction: Schema.Literals(["free", "row", "column"]),
-  gap: spacing,
-  padding: spacing,
-  align: Schema.Literals(["start", "center", "end"]),
-  justify: Schema.Literals(["start", "center", "end", "space-between"]),
-});
-
-/** Freeform layer coordinates are retained while a parent arranges its children in flow. */
-export const Layer = Schema.Struct({
-  widthSizing: Schema.optionalKey(sizing),
-  heightSizing: Schema.optionalKey(sizing),
-  fillEnabled: Schema.optionalKey(Schema.Boolean),
-  border: Schema.optionalKey(Schema.Struct({ width: spacing, color })),
-  group: Schema.optionalKey(Schema.Literal(true)),
-  pins: Schema.optionalKey(Schema.NullOr(pins)),
-  layout: Schema.optionalKey(layout),
-  overflow: Schema.optionalKey(Schema.Literals(["hidden", "visible", "scroll"])),
-  id: LayerId,
-  parent: Schema.NullOr(LayerId),
-  kind: Schema.Literals(["Frame", "Rectangle", "Ellipse", "Text"]),
-  name: Schema.String,
-  x: Schema.Finite,
-  y: Schema.Finite,
-  width: dimension,
-  height: dimension,
-  rotation: Schema.Finite,
-  fill: color,
-  opacity: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
-  radius: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
-  text: Schema.String,
-  typography: Schema.optionalKey(Typography),
-  fontSize: dimension,
-  bold: Schema.Boolean,
-  hidden: Schema.Boolean,
-  locked: Schema.Boolean,
-});
-
-export type Layer = typeof Layer.Type;
 
 export type Box = Pick<Layer, "x" | "y" | "width" | "height">;
 
 export type Point = Pick<Layer, "x" | "y">;
 
 export type Camera = Point & { readonly zoom: number };
-
-const sheet = Schema.Struct({
-  version: Schema.Literal(1),
-  name: Schema.String,
-  layers: Schema.Array(Layer),
-});
-
-export type Sheet = typeof sheet.Type;
 
 export type DimensionPatch = Partial<
   Pick<Layer, "width" | "height" | "widthSizing" | "heightSizing">
@@ -109,33 +55,6 @@ export type Command =
   | { readonly kind: "rename"; readonly name: string }
   | { readonly kind: "order"; readonly id: LayerId; readonly direction: "front" | "back" };
 
-function validTree(doc: Sheet) {
-  const frames = new Set<LayerId>();
-  const ids = new Set<LayerId>();
-
-  for (const layer of doc.layers) {
-    if (ids.has(layer.id) || (layer.parent !== null && !frames.has(layer.parent))) return false;
-
-    if (layer.parent === null && layer.pins != null) return false;
-
-    if (layer.kind !== "Text" && layer.typography !== undefined) return false;
-    ids.add(layer.id);
-
-    if (layer.kind === "Frame") frames.add(layer.id);
-    else if (
-      layer.layout !== undefined ||
-      layer.overflow !== undefined ||
-      layer.fillEnabled !== undefined ||
-      layer.group !== undefined
-    )
-      return false;
-  }
-
-  return true;
-}
-
-const documentSchema = sheet.check(Schema.makeFilter(validTree));
-
 export const readSheet = Schema.decodeUnknownEffect(Schema.fromJsonString(documentSchema));
 
 export const writeSheet = Schema.encodeEffect(Schema.fromJsonString(documentSchema));
@@ -149,7 +68,12 @@ export function descendants(doc: Sheet, ids: ReadonlySet<LayerId>) {
   return result;
 }
 
-function pinnedAxis(mode: typeof pin.Type, origin: number, length: number, delta: number) {
+function pinnedAxis(
+  mode: NonNullable<Layer["pins"]>["horizontal"],
+  origin: number,
+  length: number,
+  delta: number,
+) {
   switch (mode) {
     case "start":
       return { origin, length };
@@ -165,7 +89,7 @@ function pinnedAxis(mode: typeof pin.Type, origin: number, length: number, delta
 }
 
 /** Fixed dimensions remain editable even when the resulting size is clamped. */
-export function constrained(value: number, limits: typeof sizing.Type | undefined) {
+export function constrained(value: number, limits: Layer["widthSizing"]) {
   return Math.min(limits?.max ?? Infinity, Math.max(limits?.min ?? 1, value));
 }
 

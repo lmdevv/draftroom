@@ -35,6 +35,8 @@ Drag a layer into a frame or back onto the canvas. In Layers, drop on the center
 
 Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctrl or Command with G to group them. Add Shift to ungroup. Select a group member in Layers to edit it individually.
 
+Use **+** beside **Pages** to add a page. Double-click a page name to rename it. Open **Page actions** on the active page to rename, move or delete it. Switching pages clears the selection and restores the last pan and zoom for that page during this session.
+
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, uniform borders and flex layout. Select a frame or shape to change its border color and width. A width of zero hides the border.
 
 Select a single editable layer and scroll to **Export** in the inspector. Choose PNG or WebP for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, then click the download button. The default is 2×. Canvas zoom has no effect on output size.
@@ -45,13 +47,19 @@ Choose **React TSX** for inline styles or **Tailwind TSX** for Tailwind CSS 4. B
 
 To export a web page, select one editable layer and choose Export HTML in the inspector. Open the downloaded file in a browser. It includes visible descendants, inline CSS and embedded Inter fonts when needed. The selected root keeps its current size.
 
-**Storage**. The editor keeps one current document in this browser's local storage. New and opening a Draftroom JSON file replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If local storage is unreadable, download a copy before leaving.
+**Download** saves all pages, their order and the active page in a version 2 file. Older files open as a single page named Canvas. Reopening a file resets the view.
+
+The editor keeps one current document in this browser's local storage. New and opening a Draftroom JSON file replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If local storage is unreadable, download a copy before leaving.
 
 ## Connect a local tab with MCP
 
 Run `pnpm dev` on localhost. Click **MCP** in the top bar, then **Enable MCP** and **Copy token**. Configure your local MCP client for Streamable HTTP at the URL shown in the panel. Send `Authorization: Bearer <token>` with each request. Keep the token private. Anyone with it on this machine can read every layer in files you open in that tab, including hidden layers. **Disconnect MCP**, reloading or closing the tab revokes access.
 
-Start with `get_basic_info` or `get_selection`. Pass a nonempty `nodeIds` array to `get_node_info`, `get_children`, `get_tree_summary` or `get_computed_styles`. The tree summary accepts an optional `depth`. Zero returns only the requested layers.
+Use `get_basic_info` to list pages. Pass a `pageId` to read another page’s artboards and fonts without switching. Inactive pages report saved dimensions. Use `get_selection` for the current view.
+
+Use `find_nodes` with a `name`, `textValue` or an array of `filters` containing `styleName`, `styleValue` or both. All conditions must match. Searches ignore case and match the whole value unless you use `*` as a wildcard. For example, `{"name":"Fare*","filters":[{"styleName":"color","styleValue":"#ff6600"}]}` finds matching layers by name and saved color across all pages. Supply `pageId` for one page or `nodeId` for a layer and its descendants. A node takes precedence over a page.
+
+For layers on the active page, pass a nonempty `nodeIds` array to `get_node_info`, `get_children`, `get_tree_summary` or `get_computed_styles`. The tree summary accepts an optional `depth`. Zero returns only the requested layers.
 
 Pass a single `nodeId` to `get_screenshot` for a PNG or `get_jsx` for React markup. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. MCP is available only on the development server.
 
