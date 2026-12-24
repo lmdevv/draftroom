@@ -174,6 +174,14 @@ Use the magnet button or Ctrl or Command with Shift and apostrophe. Snapping sta
 
 The [snapping tests](../apps/editor/e2e/snapping.spec.ts) use a small frame with two fractional rectangles. At 800% a three-screen-pixel move changes X from 10.25 to 10.625 with snapping off. At 125% a vertical drag changes local X inside a 90° frame. Tests also cover resizing, negative coordinates, a selection spanning two frames, undo, redo and reload. The [geometry tests](../apps/editor/src/pixel-snapping.test.ts) cover minimum dimensions, aspect ratio, limits and rotation. [Paper’s shortcut list](https://paper.design/docs/support) confirms the command. Compare rounding, default state and preference lifetime in a live workspace.
 
+## Hover distances
+
+Select a layer, hold Alt or Option and point to a second layer. The editor uses the same bounds as Zoom to selection. Each label reports a distance along a canvas axis in document pixels. In a rotated frame these axes can differ from the parent’s local axes. The guides sit outside the drawing and disappear on release or loss of focus.
+
+The [measurement tests](../apps/editor/e2e/distances.spec.ts) use two tags separated by 82.5 pixels. They cover pressing Alt before or after hovering, measuring a selection against its frame, scrolling and a 90° rotation at 125% zoom. The [MCP test](../apps/editor/e2e/mcp.spec.ts) compares captures of a complete artboard with the guides visible and hidden.
+
+[Paper’s shortcut guide](https://paper.design/docs/support) describes the hover command. Verify rounding, overlaps and rotated bounds against an original fixture in Paper. The guide also identifies three more cases to compare. The inventory now tracks distribution, deep hover settings and collapsing the layer tree.
+
 ## Next
 
-Measure distances from the selected layer to a hovered layer or parent with Alt or Option. Check nested transforms, zoom, changing targets and clearing on blur. Direct Paper comparison still needs an isolated workspace for original fixtures.
+Align siblings and individual layers to edges or centers. Check rotated selections, locked layers, flex layout, history and shortcuts. Direct Paper comparison still needs an isolated workspace for original fixtures.

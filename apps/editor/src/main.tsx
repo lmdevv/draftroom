@@ -83,6 +83,7 @@ function Editor() {
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [tool, choose] = useState<Tool>("Select");
   const [showGrid, setShowGrid] = useState(true);
+  const [measuring, setMeasuring] = useState(false);
   const [snapPixels, setSnapPixels] = useState(true);
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
   const [navigation, navigateWithKey] = useReducer(navigationKeys, null);
@@ -301,7 +302,11 @@ function Editor() {
     const reserved = navigationShortcut(e);
     const modifier = key === "alt" || key === "control" || key === "meta" || key === "altgraph";
 
-    if ((reserved || modifier) && !e.repeat && !hasActiveGesture()) navigateWithKey(e);
+    if ((reserved || modifier) && !e.repeat && !hasActiveGesture()) {
+      navigateWithKey(e);
+
+      if (key === "alt") setMeasuring(true);
+    }
 
     if (reserved || (key === "alt" && navigation?.zoomCode != null)) {
       e.preventDefault();
@@ -437,10 +442,12 @@ function Editor() {
     }
 
     function release(e: KeyboardEvent) {
+      if (!e.altKey) setMeasuring(false);
       navigateWithKey(e);
     }
 
     function resetNavigation() {
+      setMeasuring(false);
       navigateWithKey(null);
     }
 
@@ -610,6 +617,7 @@ function Editor() {
           camera={camera}
           temporaryNavigation={temporaryNavigation}
           snapPixels={snapPixels}
+          measuring={measuring}
           selection={selection}
           setSelection={setSelection}
           setCamera={setCamera}

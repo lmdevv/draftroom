@@ -187,17 +187,17 @@
       "id": "canvas.inspect-distances",
       "area": "canvas",
       "title": "Measure distances on hover",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Check distances between the selection and another layer while holding Option or Alt.",
       "acceptanceCriteria": [
         "Show distances in document units at multiple zoom levels, including a nested layer and its parent.",
         "Moving to another target updates the measurements. Releasing the key or losing focus clears them without changing the selection."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/distances.spec.ts",
         "parityComparison": null
       },
-      "notes": "Shortcuts documented at https://paper.design/docs/support. Confirm the details in the editor."
+      "notes": "Chromium tests cover target changes, parent insets, a multi-selection, rotation, zoom, scrolling and focus loss. The MCP screenshot test in apps/editor/e2e/mcp.spec.ts compares artboard captures with and without measurements. https://paper.design/docs/support documents the modifier. Compare label precision, targeting and overlap behavior in a live editor."
     },
     {
       "id": "canvas.align-selection",
@@ -214,6 +214,22 @@
         "parityComparison": null
       },
       "notes": "Shortcuts documented at https://paper.design/docs/support. Confirm the details in the editor."
+    },
+    {
+      "id": "canvas.distribute-selection",
+      "area": "canvas",
+      "title": "Distribute layers across a selection",
+      "status": "open",
+      "scenario": "Use Control with Option and H or V to distribute three or more layers on either axis.",
+      "acceptanceCriteria": [
+        "Compare unequal widths and heights to determine whether the command equalizes gaps or center distances. Check the outer layers and any overlap.",
+        "Check protected layers, transformed parents, undo and redo."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/docs/support. Compare with original fixtures in the editor."
     },
     {
       "id": "canvas.layout-guides",
@@ -315,6 +331,22 @@
         "parityComparison": null
       },
       "notes": "Tests cover reverse and additive drags at 125% zoom, Escape, deep selection, parent and sibling navigation, and picking obscured layers. Geometry tests cover rotated and scrolled rectangular clips. Direct comparison is pending."
+    },
+    {
+      "id": "input.deep-hover",
+      "area": "input",
+      "title": "Prefer nested layers on hover",
+      "status": "open",
+      "scenario": "Change the default hover selection in settings and compare pointing at a group member before and after.",
+      "acceptanceCriteria": [
+        "Check the indicated target and click behavior through nested frames and groups with and without the deep selection modifier.",
+        "Compare how this setting affects hover measurements and whether it persists after reopening the editor."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/docs/support. Compare with original fixtures in the editor."
     },
     {
       "id": "input.keyboard-shortcuts",
@@ -570,6 +602,22 @@
         "parityComparison": null
       },
       "notes": "Chromium covers sibling reorder, frame and canvas drops, zoom, rotation, scroll, locked and cyclic destinations, group deletion, undo and reload. Groups currently require freeform siblings. Direct comparison pending."
+    },
+    {
+      "id": "documents.collapse-tree",
+      "area": "documents",
+      "title": "Collapse the layer tree",
+      "status": "open",
+      "scenario": "Use Option and L in a page with several expanded branches.",
+      "acceptanceCriteria": [
+        "Check which branches close and how the current selection is represented. Expand the tree and check nested order.",
+        "Check repeat invocation and page switches. Confirm that collapsing leaves the document unchanged."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/docs/support. Compare with original fixtures in the editor."
     },
     {
       "id": "documents.multi-page",

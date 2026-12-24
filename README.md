@@ -25,6 +25,8 @@ At 600% zoom and above, **Pixel grid** shows individual document pixels. Toggle 
 
 **Snap to pixels** works at any zoom. Press Ctrl or Command with Shift and the apostrophe key to toggle it independently of the grid. Turn it off to draw, move and resize in fractions of a pixel. The setting applies to the next gesture and resets to on when you reload. You can always enter fractional values in the inspector.
 
+Select one or more layers and hold Alt or Option while hovering over another layer to measure the gap in document pixels. Hover over the surrounding frame to check the insets. Release the key to hide the measurements.
+
 With nothing selected, arrows pan the canvas. With a selection, they move layers by one pixel, or eight with Shift. Hold Ctrl or Command to resize instead. Clear the selection to change either distance in Nudge settings. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes.
 
 Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. Alt+Shift+A removes flex and keeps the current positions. Use Show fill in the inspector to add a background.

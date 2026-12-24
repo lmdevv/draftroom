@@ -1839,3 +1839,25 @@ test("the pixel grid stays out of MCP screenshots and PNG downloads", async ({ p
     await client.close();
   }
 });
+
+test("hover measurements stay outside MCP captures of the surrounding artboard", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "FORMA").click();
+  const { client } = await enable(page);
+
+  try {
+    await page.keyboard.press("Escape");
+    const original = await capture(client, "poster");
+    await page.locator('[data-id="DESIGN & SOUND"]').hover();
+    await page.keyboard.down("Alt");
+    const guides = page.getByRole("img", { name: "Layer measurements" });
+    await expect(guides.locator("text")).toHaveText(["9"]);
+    expect((await capture(client, "poster")).equals(original)).toBe(true);
+    await expect(guides).toBeVisible();
+    await page.keyboard.up("Alt");
+  } finally {
+    await client.close();
+  }
+});

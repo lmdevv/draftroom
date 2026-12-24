@@ -21,6 +21,7 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import { ancestry, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
+import { Measurements } from "./measurements.tsx";
 import { pixelSnapping } from "./pixel-snapping.ts";
 import { relativePose, relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
@@ -65,6 +66,7 @@ type View = {
   tool: Tool;
   camera: Camera;
   temporaryNavigation: TemporaryNavigationMode;
+  measuring: boolean;
   snapPixels: boolean;
   selection: ReadonlySet<LayerId>;
   exportScale: 1 | 2 | 3;
@@ -238,6 +240,7 @@ export function Canvas({
   tool,
   camera,
   temporaryNavigation,
+  measuring,
   snapPixels,
   selection,
   exportScale,
@@ -671,6 +674,15 @@ export function Canvas({
         >
           {renderTree(active, null, outlines, camera.zoom, editor, pending)}
         </div>
+        {measuring &&
+        gesture === null &&
+        tool === "Select" &&
+        temporaryNavigation === null &&
+        editing === null &&
+        picker === null &&
+        outlines.size > 0 ? (
+          <Measurements camera={camera} doc={doc} selection={outlines} />
+        ) : null}
         {gesture?.kind === "marquee" &&
         (gesture.start.x !== gesture.end.x || gesture.start.y !== gesture.end.y) ? (
           <div
