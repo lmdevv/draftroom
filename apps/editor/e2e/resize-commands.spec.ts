@@ -35,7 +35,8 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 
 const node = (page: Page, id: string) => page.locator('[data-id="' + id + '"]');
 
-const grip = (page: Page, id: string) => page.locator('[data-resize="' + id + '"]');
+const grip = (page: Page, id: string) =>
+  page.locator('[data-resize="' + id + '"][data-handle="se"]');
 
 const saved = (page: Page) => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
 

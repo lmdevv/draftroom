@@ -186,7 +186,7 @@ test("manual resize starts at the rendered width and keeps vertical fill", async
   });
   await button(page, "Card").click();
   const layer = page.locator('[data-id="card"]');
-  await layer.locator("[data-resize]").hover();
+  await layer.locator('[data-resize][data-handle="se"]').hover();
   const box = await layer.boundingBox();
 
   if (box === null) throw new Error("Missing card");

@@ -143,10 +143,11 @@ test("rounded clipping, visible overflow and scroll change hit testing", async (
       { left: box.x + x, top: box.y + y },
     );
 
-  expect(await at(3, 3)).toBeUndefined();
+  // Sample the rounded corner just beyond the northwest resize handle.
+  expect(await at(8, 8)).toBeUndefined();
   expect(await at(412, 230)).toBeUndefined();
   await overflow.selectOption("visible");
-  expect(await at(3, 3)).toBe("tile");
+  expect(await at(8, 8)).toBe("tile");
   expect(await at(412, 230)).toBe("card");
   await overflow.selectOption("hidden");
   expect(await at(412, 230)).toBeUndefined();
@@ -173,7 +174,7 @@ test("resizing a flow child preserves its freeform origin in the saved file", as
     ],
   });
   await page.getByRole("button", { name: "Card", exact: true }).click();
-  const handle = await bounds(page.locator('[data-id="card"] > .bounds .grip'));
+  const handle = await bounds(page.locator('[data-id="card"] > .bounds .grip[data-handle="se"]'));
   const second = page.locator('[data-id="tile"]');
   const initial = await bounds(second);
   await page.mouse.move(handle.x + 5, handle.y + 5);
@@ -254,7 +255,7 @@ test("stretched nested frames preview constraints and undo in one step", async (
   const inside = page.locator('[data-id="dot"]');
   const before = await bounds(first);
   const point = await bounds(inside);
-  const handle = await bounds(page.locator('[data-id="board"] > .bounds .grip'));
+  const handle = await bounds(page.locator('[data-id="board"] > .bounds .grip[data-handle="se"]'));
   await page.mouse.move(handle.x + 5, handle.y + 5);
   await page.mouse.down();
   await page.mouse.move(handle.x + 85, handle.y + 65, { steps: 5 });

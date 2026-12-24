@@ -59,11 +59,11 @@ test("create nested shapes, move, resize, undo a gesture, then reload", async ({
   await button(page, "Frame").click();
   await drag(page, x, y, 420, 460);
   const frame = page.locator('[data-kind="Frame"]');
-  await expect(frame.locator(".grip")).toBeVisible();
+  await expect(frame.locator('.grip[data-handle="se"]')).toBeVisible();
   await page.keyboard.press("r");
   await drag(page, x + 50, y + 70, 120, 80);
   const rect = frame.locator('[data-kind="Rectangle"]');
-  await expect(rect.locator(".grip")).toBeVisible();
+  await expect(rect.locator('.grip[data-handle="se"]')).toBeVisible();
   await expect(page.getByLabel("x", { exact: true })).toHaveValue("50");
   await expect(page.getByLabel("y", { exact: true })).toHaveValue("70");
   await drag(page, x + 65, y + 80, 40, 30);
@@ -73,7 +73,7 @@ test("create nested shapes, move, resize, undo a gesture, then reload", async ({
   await button(page, "Redo").click();
   await expect(rect).toHaveCSS("left", "90px");
   await rect.click();
-  const grip = await box(rect.locator(".grip"));
+  const grip = await box(rect.locator('.grip[data-handle="se"]'));
   await drag(page, grip.x + 5, grip.y + 5, 20, 25);
   await expect(rect).toHaveCSS("width", "140px");
   await expect(rect).toHaveCSS("height", "105px");
@@ -89,7 +89,7 @@ test("create nested shapes, move, resize, undo a gesture, then reload", async ({
   async function insert(tool: "Ellipse" | "Text", at: number) {
     await button(page, tool).click();
     await page.mouse.click(x + 215, y + at);
-    await expect(frame.locator('[data-kind="' + tool + '"] .grip')).toBeVisible();
+    await expect(frame.locator('[data-kind="' + tool + '"] .grip[data-handle="se"]')).toBeVisible();
     await expect(button(page, "Redo")).toBeDisabled();
   }
 

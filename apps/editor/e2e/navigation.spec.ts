@@ -252,7 +252,7 @@ test("an active drag finishes at its original scale and zoom works over resize h
   await expect(rectangle).toHaveCSS("width", "84px");
   await expect(rectangle).toHaveCSS("height", "92px");
   await expect(button(page, "Actual size")).toHaveText("100%");
-  const grip = page.locator("[data-resize]");
+  const grip = page.locator('[data-resize][data-handle="se"]');
   const handle = await box(grip);
   await page.mouse.move(handle.x + handle.width / 2, handle.y + handle.height / 2);
   await page.keyboard.down("Alt");

@@ -9,6 +9,7 @@ function renderBranch(
   selected: ReadonlySet<LayerId>,
   ancestors: ReadonlySet<LayerId>,
   zoom: number,
+  handles: boolean,
 ): ReactNode {
   const siblings = scene.children.get(parent);
 
@@ -53,10 +54,12 @@ function renderBranch(
               overflow: node.overflow === "visible" ? "visible" : "hidden",
             }}
           >
-            {renderBranch(scene, node.id, selected, ancestors, zoom)}
+            {renderBranch(scene, node.id, selected, ancestors, zoom, handles)}
           </div>
         ) : null}
-        {isSelected ? <SelectionBounds layer={node} zoom={zoom} /> : null}
+        {isSelected ? (
+          <SelectionBounds scene={scene} layer={node} zoom={zoom} handles={handles} />
+        ) : null}
       </div>,
     );
   }
@@ -72,10 +75,12 @@ export function SelectionProjection({
   scene,
   selected,
   zoom,
+  handles,
 }: {
   readonly scene: Scene;
   readonly selected: ReadonlySet<LayerId>;
   readonly zoom: number;
+  readonly handles: boolean;
 }): ReactNode {
   const ancestors = new Set<LayerId>();
 
@@ -88,5 +93,5 @@ export function SelectionProjection({
     }
   }
 
-  return renderBranch(scene, null, selected, ancestors, zoom);
+  return renderBranch(scene, null, selected, ancestors, zoom, handles);
 }

@@ -191,7 +191,7 @@ test("locked or hidden branches cannot be nudged, resized or deleted", async ({ 
   await page.keyboard.press("Delete");
   expect(await bounds(mint)).toEqual(before);
   await paletteRow.getByRole("button", { name: "Unlock", exact: true }).click();
-  await expect(mint.locator("[data-resize]")).toHaveCount(1);
+  await expect(mint.locator("[data-resize]")).toHaveCount(8);
   await item(page, "Palette").click();
   await page.keyboard.press("Control+Shift+h");
   await expect(palette).toHaveCount(0);

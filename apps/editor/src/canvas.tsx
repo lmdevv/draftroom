@@ -32,6 +32,9 @@ import {
   insideParent,
   type Scene,
 } from "./geometry.ts";
+import { transformSelection, type TransformHandle } from "./handle-motion.ts";
+import { TransformHandles, handleAt } from "./transform-handles.tsx";
+import { selectionBounds } from "./viewport.ts";
 import { SelectionProjection } from "./selection-projection.tsx";
 import { HoverFeedback } from "./measurements.tsx";
 import { pixelSnapping } from "./pixel-snapping.ts";
@@ -82,7 +85,7 @@ type Gesture =
           anchor: Point;
           parent: LayerId | null;
         }
-      | { kind: "resize"; start: Point; layer: Layer }
+      | { kind: "transform"; start: Point; handle: TransformHandle; ids: ReadonlySet<LayerId> }
     ));
 
 type View = {
@@ -153,8 +156,8 @@ function InlineText({ layer, finish }: { layer: Layer; finish: () => void }) {
 function movement(
   gesture: Exclude<Gesture, { kind: "pan" | "marquee" }>,
   end: Point,
-  square: boolean,
-  copying: boolean,
+  shift: boolean,
+  alt: boolean,
 ): Command | null {
   const { scene, pixels } = gesture;
 
@@ -169,7 +172,7 @@ function movement(
     for (const sibling of items) {
       if (sibling.hidden || sibling.pins != null) continue;
 
-      if (!copying && sibling.id === id) {
+      if (!alt && sibling.id === id) {
         passed = true;
         continue;
       }
@@ -187,10 +190,8 @@ function movement(
       if (precedes) before = item.id;
     }
 
-    return !copying && before === original ? null : { kind: "insert", id, before };
+    return !alt && before === original ? null : { kind: "insert", id, before };
   }
-
-  const edits = new Map<LayerId, Patch>();
 
   if (gesture.kind === "draw") {
     const { draft, start } = gesture;
@@ -200,35 +201,36 @@ function movement(
 
     if (travel < 3) return { kind: "add", layers: [draft] };
 
-    return { kind: "add", layers: [{ ...draft, ...pixels.draw(start, at, square) }] };
+    return { kind: "add", layers: [{ ...draft, ...pixels.draw(start, at, shift) }] };
   }
 
-  if (gesture.kind === "resize") {
-    const { layer } = gesture;
-    const from = insideParent(scene, layer.id, gesture.start);
-    const to = insideParent(scene, layer.id, end);
-    const parent = layer.parent === null ? undefined : scene.byId.get(layer.parent);
-    const patch = pixels.resize(layer, parent, { x: to.x - from.x, y: to.y - from.y }, square);
+  if (gesture.kind === "transform") {
+    const changes = transformSelection(scene, gesture.ids, gesture.handle, gesture.start, end, {
+      pixels,
+      shift: shift,
+      centered: alt,
+    });
 
-    if (patch !== undefined) edits.set(layer.id, patch);
-  } else {
-    const { parent, anchor } = gesture;
-    const from = insideParent(scene, parent, gesture.start);
-    const to = insideParent(scene, parent, end);
-    const snapped = pixels.move(anchor, { x: to.x - from.x, y: to.y - from.y }, square);
-    const delta = { x: snapped.x - anchor.x, y: snapped.y - anchor.y };
+    return changes.size === 0 ? null : { kind: "change", edits: changes };
+  }
 
-    if (delta.x === 0 && delta.y === 0) return null;
+  const edits = new Map<LayerId, Patch>();
+  const { parent, anchor } = gesture;
+  const from = insideParent(scene, parent, gesture.start);
+  const to = insideParent(scene, parent, end);
+  const snapped = pixels.move(anchor, { x: to.x - from.x, y: to.y - from.y }, shift);
+  const delta = { x: snapped.x - anchor.x, y: snapped.y - anchor.y };
 
-    // A shared displacement preserves the offsets within a multi-selection.
-    for (const item of gesture.moving.values()) {
-      const { x, y } =
-        item.parent === parent
-          ? { x: item.x + delta.x, y: item.y + delta.y }
-          : relativePose(scene, item, item.parent, delta);
+  if (delta.x === 0 && delta.y === 0) return null;
 
-      edits.set(item.id, { x, y });
-    }
+  // A shared displacement preserves the offsets within a multi-selection.
+  for (const item of gesture.moving.values()) {
+    const { x, y } =
+      item.parent === parent
+        ? { x: item.x + delta.x, y: item.y + delta.y }
+        : relativePose(scene, item, item.parent, delta);
+
+    edits.set(item.id, { x, y });
   }
 
   return edits.size === 0 ? null : { kind: "change", edits };
@@ -435,8 +437,11 @@ export function Canvas({
     const space = e.key === " " || e.code === "Space";
 
     if (
-      (space || e.key === "Alt") &&
-      (gesture?.kind === "move" || gesture?.kind === "reorder" || gesture?.kind === "title")
+      (space || e.key === "Alt" || e.key === "Shift") &&
+      gesture !== null &&
+      gesture.kind !== "pan" &&
+      gesture.kind !== "marquee" &&
+      gesture.kind !== "draw"
     ) {
       e.preventDefault();
 
@@ -535,8 +540,15 @@ export function Canvas({
     const target = e.target;
     const title = target instanceof Element && target.closest("[data-artboard]") !== null;
     const direct = target instanceof Element ? canvasLayer(target) : null;
-    const resize = target instanceof HTMLElement ? target.dataset.resize : undefined;
-    const id = resize ?? direct?.dataset.id;
+    const handle = handleAt(target);
+
+    if (handle !== undefined && tool === "Select" && outlines.size > 0) {
+      start({ kind: "transform", handle, ids: outlines, start: at, scene, pixels });
+
+      return;
+    }
+
+    const id = direct?.dataset.id;
     const deep = e.ctrlKey || e.metaKey;
 
     const hit =
@@ -589,12 +601,6 @@ export function Canvas({
         additive: e.shiftKey,
         click: hit?.id,
       });
-
-      return;
-    }
-
-    if (resize !== undefined) {
-      start({ kind: "resize", layer: hit, start: at, scene, pixels });
 
       return;
     }
@@ -661,7 +667,7 @@ export function Canvas({
   function drag(current: Exclude<Gesture, { kind: "pan" | "marquee" }>, e: DragPointer) {
     const motion = planMotion(current, e);
 
-    if (!e.altKey || motion === null || current.kind === "draw" || current.kind === "resize")
+    if (!e.altKey || motion === null || current.kind === "draw" || current.kind === "transform")
       return motion;
     copies.current ??= prepareCopies(doc, current.moving, fresh);
 
@@ -709,7 +715,7 @@ export function Canvas({
       });
     } else if (gesture.kind === "marquee") start({ ...gesture, end: point });
     else {
-      if (gesture.kind === "move" || gesture.kind === "reorder" || gesture.kind === "title") {
+      if (gesture.kind !== "draw") {
         const { currentTarget, clientX, clientY, shiftKey, altKey } = e;
         lastDrag.current = { currentTarget, clientX, clientY, shiftKey, altKey };
       }
@@ -793,12 +799,10 @@ export function Canvas({
           const target = document.elementFromPoint(e.clientX, e.clientY);
 
           if (target === null || !e.currentTarget.contains(target)) return;
-          const grip = target.closest<HTMLElement>("[data-resize]");
+          const handle = handleAt(target);
 
-          if (
-            grip?.dataset.resize !== undefined &&
-            outlines.has(LayerId.make(grip.dataset.resize))
-          ) {
+          if (handle !== undefined) {
+            if (handle === "rotate") return;
             e.preventDefault();
             resizeSelection(e.altKey ? "fill" : "fit");
 
@@ -853,6 +857,7 @@ export function Canvas({
             camera.zoom,
             editor,
             pending?.kind === "copy" ? pending.marker : pending,
+            outlines.size === 1,
           )}
           {active.children
             .get(null)
@@ -867,8 +872,13 @@ export function Canvas({
                 finish={() => setEditing(null)}
               />
             ))}
-          {projected.size > 0 ? (
-            <TransparentSelection doc={previewDoc} selected={projected} zoom={camera.zoom} />
+          {projected.size > 0 || outlines.size > 1 ? (
+            <SelectionOverlay
+              doc={previewDoc}
+              selected={projected}
+              outlines={outlines}
+              zoom={camera.zoom}
+            />
           ) : null}
         </div>
         {gesture === null &&
@@ -920,13 +930,15 @@ export function Canvas({
 }
 
 /** Keep selection controls outside opacity groups while tracking layout and scrolling. */
-function TransparentSelection({
+function SelectionOverlay({
   doc,
+  outlines,
   selected,
   zoom,
 }: {
   doc: Sheet;
   selected: ReadonlySet<LayerId>;
+  outlines: ReadonlySet<LayerId>;
   zoom: number;
 }) {
   const overlay = useRef<HTMLDivElement>(null);
@@ -948,12 +960,28 @@ function TransparentSelection({
     };
   }, [doc, zoom]);
 
+  const group =
+    scene !== undefined && outlines.size > 1 ? selectionBounds(scene, outlines) : undefined;
+
   const pixels = { "--canvas-pixel": String(1 / zoom) + "px" };
 
   return (
     <div ref={overlay} className="selection-overlay" style={{ ...pixels, pointerEvents: "none" }}>
-      {scene === undefined ? null : (
-        <SelectionProjection scene={scene} selected={selected} zoom={zoom} />
+      {scene === undefined || selected.size === 0 ? null : (
+        <SelectionProjection
+          scene={scene}
+          selected={selected}
+          zoom={zoom}
+          handles={outlines.size === 1}
+        />
+      )}
+      {group === undefined || scene === undefined ? null : (
+        <div
+          className="group-bounds"
+          style={{ left: group.x, top: group.y, width: group.width, height: group.height }}
+        >
+          <TransformHandles scene={scene} zoom={zoom} />
+        </div>
       )}
     </div>
   );

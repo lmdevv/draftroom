@@ -328,6 +328,12 @@ I inspected the preview, nested branches, insertion between blue and green sibli
 
 [Paper’s build log](https://paper.design/build-log) describes Alt-drag duplication and repeated rotation. Draftroom returns to moving the originals when Alt is released and resets the repeat offset after selection or parent changes. Compare those decisions directly in Paper.
 
+## Selection handles
+
+In [Petal](../apps/editor/e2e/handles.spec.ts) on eb787c4, moving the only handle by (30, 10) with Alt changed a 160 × 80 rectangle to 190 × 90 and left its origin fixed. The same gesture now gives 220 × 100 with a fixed center. Holding Shift as well gives 220 × 110. [Paper’s build log](https://paper.design/build-log) describes symmetric Option resizing. The round rotation handle, 15° Shift steps and proportional multi-selection corners are Draftroom choices pending live comparison.
+
+I inspected the individual handles, a translucent child in a 90° frame at 125% zoom and two shapes scaled to 150% then rotated together. Their centers remained 240 px apart. The [geometry tests](../apps/editor/src/handle-motion.test.ts) cover a straight vertical Shift drag, group reversal at a minimum width and no change after rounding. Smaller handles keep the center of a 16 × 10 layer available for dragging. Flex layout continues to determine the position of flow children.
+
 ## Next
 
-Check the existing resize grip against the eight handles, centered resize, rotation snapping and multi-selection transforms in canvas.resize-rotate. Direct comparisons still need an isolated workspace for original fixtures. Team workspaces and collaboration remain outside version one.
+Investigate canvas.snap-guides. Compare edge, center and equal-spacing feedback during moves and resizes. Check the snap override against existing shortcuts. Direct comparisons still need an isolated Paper workspace for original fixtures. Team workspaces and collaboration remain outside version one.

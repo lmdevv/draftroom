@@ -47,7 +47,7 @@ test("a zero-opacity text layer keeps the same selection outline and resize grip
   await expect(page.locator('[data-id="FORMA"]')).toHaveCSS("opacity", "0");
   const transparent = await selectionPixels(page, info.outputPath("clear-title.png"));
   expect(transparent).toBe(baseline);
-  const grip = page.locator(".grip");
+  const grip = page.locator('.grip[data-handle="se"]');
   await grip.hover();
   const handle = await grip.boundingBox();
 

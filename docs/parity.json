@@ -350,7 +350,7 @@
       "id": "canvas.resize-rotate",
       "area": "canvas",
       "title": "Resize and rotate selection handles",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Dragging edge/corner resize handles and rotation handles transforms layers cleanly, supporting Shift aspect-ratio lock, Alt center-origin scaling, and 15-degree rotation snapping.",
       "acceptanceCriteria": [
         "Dragging any of the 8 resize handles updates position and positive dimensions without flipping into negative sizes.",
@@ -358,10 +358,10 @@
         "Multi-layer selection resize scales all selected layers proportionally inside their combined bounding box."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/handles.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Petal covers all eight handles, Alt from center, Shift ratio and 15° rotation steps, group scaling and rotation, minimum limits, projected handles, zoom and undo. https://paper.design/build-log describes symmetric Option resizing. Compare handle placement, snapping increments and multi-selection behavior directly."
     },
     {
       "id": "canvas.snap-guides",

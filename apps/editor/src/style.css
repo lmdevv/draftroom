@@ -408,6 +408,7 @@ main[data-interface="hidden"] {
     0 0 0 var(--canvas-pixel) #7353ff88,
     var(--artboard-shadow, 0 0 transparent);
 }
+.group-bounds,
 .bounds {
   position: absolute;
   inset: 0;
@@ -415,17 +416,33 @@ main[data-interface="hidden"] {
   box-shadow: 0 0 0 calc(1.6 * var(--canvas-pixel)) var(--accent);
   z-index: 1;
 }
+.rotation-grip,
 .grip {
+  cursor: var(--grip-cursor);
   position: absolute;
-  bottom: 0;
-  right: 0;
   pointer-events: auto;
   background: white;
   border: 1.5px solid var(--accent);
-  width: 10px;
-  height: 10px;
-  cursor: nwse-resize;
+  /* Leave a draggable center between the handles on small selections. */
+  width: min(10px, 32% * var(--grip-zoom));
+  height: min(10px, 32% * var(--grip-zoom));
 }
+.rotation-grip {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+.rotation-grip::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 100%;
+  height: 20px;
+  width: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
 .toolbar,
 .zoom {
   position: absolute;
@@ -631,7 +648,7 @@ textarea.inline:focus-visible {
   opacity: 0.16;
 }
 
-.stage[data-navigation] .grip {
+.stage[data-navigation] [data-handle] {
   cursor: inherit;
 }
 

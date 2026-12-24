@@ -7,6 +7,7 @@ import {
   type LayerId,
 } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
+import { TransformHandles } from "./transform-handles.tsx";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { textBox, typeStyle } from "./typography.ts";
 
@@ -32,6 +33,7 @@ export function renderTree(
   zoom: number,
   editor: InlineTextEditor | null,
   pending: Command | null,
+  handles = selection.size === 1,
 ): ReactNode {
   const container = parent === null ? undefined : scene.byId.get(parent);
   const projection = parent === null ? { "--canvas-pixel": String(1 / zoom) + "px" } : undefined;
@@ -92,26 +94,34 @@ export function renderTree(
               ...frameStyle(node),
             }}
           >
-            {renderTree(scene, node.id, selection, zoom, editor, pending)}
+            {renderTree(scene, node.id, selection, zoom, editor, pending, handles)}
           </div>
         ) : null}
-        {selected ? <SelectionBounds layer={node} zoom={zoom} /> : null}
+        {selected ? (
+          <SelectionBounds scene={scene} layer={node} zoom={zoom} handles={handles} />
+        ) : null}
       </div>
     );
   });
 }
 
-/** The grip identifies its target even when rendered outside the artwork. */
-export function SelectionBounds({ layer, zoom }: { layer: Layer; zoom: number }) {
+/** Keep individual outlines when a shared set of handles surrounds multiple layers. */
+export function SelectionBounds({
+  scene,
+  layer,
+  zoom,
+  handles,
+}: {
+  scene: Scene;
+  layer: Layer;
+  zoom: number;
+  handles: boolean;
+}) {
   return (
     <span className="bounds" style={{ inset: -(visibleStroke(layer.border)?.width ?? 0) }}>
-      {layer.locked ? null : (
-        <span
-          className="grip"
-          data-resize={layer.id}
-          style={{ transform: "translate(50%,50%) scale(" + String(1 / zoom) + ")" }}
-        />
-      )}
+      {handles && !layer.locked ? (
+        <TransformHandles scene={scene} layer={layer.id} zoom={zoom} />
+      ) : null}
     </span>
   );
 }

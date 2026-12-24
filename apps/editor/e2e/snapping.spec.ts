@@ -145,7 +145,7 @@ test("high zoom draws tiny fractional layers and resizes only the dragged axis",
   await button(page, "Undo").click();
   expect(await saved(page)).toEqual(sample.layers);
   await button(page, "Tile").click();
-  const grip = page.locator('[data-id="tile"] .grip');
+  const grip = page.locator('[data-id="tile"] .grip[data-handle="se"]');
   await drag(page, grip, 3, 0);
   expect((await saved(page))[1]).toMatchObject({ width: 16.875, height: 10.25, x: 10.25, y: 9.75 });
   await snap.click();
@@ -179,7 +179,7 @@ test("a rotated parent uses its local pixel axes at fractional zoom", async ({ p
   await button(page, "Redo").click();
   expect((await saved(page))[1]).toEqual(snapped);
   await button(page, "Tile").click();
-  const grip = block.locator(".grip");
+  const grip = block.locator('.grip[data-handle="se"]');
   await drag(page, grip, 0, 4);
   expect((await saved(page))[1]).toMatchObject({ width: 20, height: 10.25 });
   await button(page, "Snap to pixels").click();
