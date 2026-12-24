@@ -1211,6 +1211,7 @@ function Editor() {
       ) : (
         <Inspector
           typographyTokens={design.typographyTokens}
+          numberVariables={design.numberVariables}
           colorTokens={design.colorTokens}
           cssHostRef={setCssHost}
           gradientMode={{ active: gradientEditing, toggle: toggleGradient }}

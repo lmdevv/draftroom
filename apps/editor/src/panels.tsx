@@ -40,6 +40,7 @@ import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
 import { PaintControls, SampleButton, type GradientMode } from "./paint-controls.tsx";
 import { StackControls } from "./stack-controls.tsx";
+import { NumberVariables } from "./number-variables.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
@@ -694,6 +695,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  numberVariables: DesignFile["numberVariables"];
   typographyTokens: DesignFile["typographyTokens"];
   colorTokens: DesignFile["colorTokens"];
   cssHostRef: Ref<HTMLDivElement>;
@@ -726,6 +728,7 @@ type Details = {
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
   typographyTokens,
+  numberVariables,
   colorTokens,
   cssHostRef,
   gradientMode,
@@ -1045,12 +1048,9 @@ export function Inspector({
               ) : null}
             </div>
           </section>
-          {isFrame ? (
-            <>
-              <FrameControls layer={first} />
-              <GuideControls key={id} layer={first} visibility={guides} />
-            </>
-          ) : null}
+          {isFrame ? <FrameControls layer={first} /> : null}
+          <NumberVariables layer={first} variables={numberVariables ?? []} />
+          {isFrame ? <GuideControls key={id} layer={first} visibility={guides} /> : null}
         </>
       ) : null}
       <PaintControls

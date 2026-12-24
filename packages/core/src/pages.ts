@@ -1,6 +1,9 @@
 import { Array as Arr, Effect, Predicate, Schema, Struct } from "effect";
 import {
   ColorToken,
+  NumberVariable,
+  numberProperties,
+  validNumberBinding,
   documentSchema,
   Layer,
   validTree,
@@ -78,17 +81,27 @@ const design = Schema.Struct({
   activePageId: PageId,
   pages: Schema.NonEmptyArray(page),
   dividers: Schema.optionalKey(Schema.Array(divider)),
+  numberVariables: Schema.optionalKey(Schema.Array(NumberVariable)),
   colorTokens: Schema.optionalKey(Schema.Array(ColorToken)),
   typographyTokens: Schema.optionalKey(Schema.Array(TypographyToken)),
 }).check(
   Schema.makeFilter(
-    ({ pages, activePageId, dividers = [], colorTokens = [], typographyTokens = [] }) => {
+    ({
+      pages,
+      activePageId,
+      dividers = [],
+      colorTokens = [],
+      typographyTokens = [],
+      numberVariables = [],
+    }) => {
       const ids = new Set<string>();
       const layers = new Set<LayerId>();
       const colors = tokenIndex(colorTokens);
       const types = tokenIndex(typographyTokens);
 
-      if (!colors || !types) return false;
+      const numbers = tokenIndex(numberVariables);
+
+      if (!numbers || !colors || !types) return false;
 
       for (const item of pages) {
         if (ids.has(item.id)) return false;
@@ -97,6 +110,12 @@ const design = Schema.Struct({
         for (const layer of item.layers) {
           if (layers.has(layer.id)) return false;
           layers.add(layer.id);
+
+          if (
+            layer.numberBindings &&
+            !numberProperties.every((key) => validNumberBinding(layer, key, numbers))
+          )
+            return false;
 
           if (!validFillToken(layer, colors) || !validTypographyToken(layer, types)) return false;
         }
@@ -134,7 +153,11 @@ export type PageCommand =
   | { readonly kind: "move"; readonly id: PageId; readonly index: number };
 
 function hasBinding(layer: Layer) {
-  return layer.fillToken !== undefined || layer.typographyToken !== undefined;
+  return (
+    layer.numberBindings !== undefined ||
+    layer.fillToken !== undefined ||
+    layer.typographyToken !== undefined
+  );
 }
 
 /** The original one-page format had no page name, identity, or token table. */
@@ -143,7 +166,9 @@ export function fromSheet(sheet: Sheet): DesignFile {
 
   const layers = sheet.layers.some(hasBinding)
     ? sheet.layers.map((layer) =>
-        hasBinding(layer) ? Struct.omit(layer, ["fillToken", "typographyToken"]) : layer,
+        hasBinding(layer)
+          ? Struct.omit(layer, ["fillToken", "typographyToken", "numberBindings"])
+          : layer,
       )
     : sheet.layers;
 

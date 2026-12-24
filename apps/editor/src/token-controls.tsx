@@ -4,10 +4,16 @@ import { Pencil, Plus, Trash2 } from "lucide-react";
 import type { LayerId, TokenCommand } from "@draftroom/core";
 import { SelectField } from "./inspector-fields.tsx";
 
+const labels = {
+  color: { item: "color token", name: "Color token name", select: "Fill token" },
+  typography: { item: "typography token", name: "Typography token name", select: "Type token" },
+  number: { item: "number variable", name: "Number variable name", select: "Number variable" },
+};
+
 type Props<Id extends string, Value> = {
   layerId: LayerId;
   binding: Id | undefined;
-  kind: "color" | "typography";
+  kind: "color" | "typography" | "number";
   tokens: readonly { readonly id: Id; readonly name: string; readonly value: Value }[];
   identify: (id: string) => Id;
   dispatch: (command: TokenCommand<Id, Value>) => string | undefined;
@@ -51,7 +57,7 @@ export function TokenControls<Id extends string, Value>({
     | Extract<TokenCommand<Id, Value>, { kind: "edit" }>
     | { kind: "create"; name: string };
 
-  const nameLabel = kind === "color" ? "Color token name" : "Typography token name";
+  const { item, name: nameLabel, select } = labels[kind];
   const bound = tokens.find((token) => token.id === binding);
   const [draft, setDraft] = useState<Draft>();
   const [error, setError] = useState<string>();
@@ -80,7 +86,7 @@ export function TokenControls<Id extends string, Value>({
         <div className="token-row" title={bound?.name}>
           {tokens.length > 0 ? (
             <SelectField<Id | "">
-              label={kind === "color" ? "Fill token" : "Type token"}
+              label={select}
               value={bound?.id ?? ""}
               options={[
                 { value: "", label: bound ? "Detach" : "None" },
@@ -95,8 +101,8 @@ export function TokenControls<Id extends string, Value>({
             <button
               type="button"
               className="fill-toggle"
-              title={"Edit " + kind + " token"}
-              aria-label={"Edit " + kind + " token"}
+              title={"Edit " + item}
+              aria-label={"Edit " + item}
               onClick={() => setDraft({ kind: "edit", ...bound })}
             >
               <Pencil />
@@ -104,13 +110,13 @@ export function TokenControls<Id extends string, Value>({
           ) : null}
           <button
             type="button"
-            title={"Create " + kind + " token"}
-            aria-label={"Create " + kind + " token"}
+            title={"Create " + item}
+            aria-label={"Create " + item}
             className={tokens.length > 0 ? "fill-toggle" : "new-token"}
             onClick={() => setDraft({ kind: "create", name: "" })}
           >
             <Plus />
-            {tokens.length === 0 ? "Create " + kind + " token" : null}
+            {tokens.length === 0 ? "Create " + item : null}
           </button>
         </div>
       ) : (
@@ -147,8 +153,8 @@ export function TokenControls<Id extends string, Value>({
             {draft.kind === "edit" ? (
               <button
                 type="button"
-                title={"Delete " + kind + " token"}
-                aria-label={"Delete " + kind + " token"}
+                title={"Delete " + item}
+                aria-label={"Delete " + item}
                 onClick={() => commit({ kind: "delete", id: draft.id })}
               >
                 <Trash2 />
@@ -158,7 +164,7 @@ export function TokenControls<Id extends string, Value>({
               Cancel
             </button>
             <button type="submit" disabled={!draft.name.trim()}>
-              Save token
+              {kind === "number" ? "Save variable" : "Save token"}
             </button>
           </div>
         </form>

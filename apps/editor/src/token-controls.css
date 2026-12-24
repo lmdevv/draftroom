@@ -6,6 +6,7 @@
   align-items: center;
   gap: 6px;
 }
+.number-variables > .frame-select,
 .token-row .frame-select {
   flex: 1;
   min-width: 0;
@@ -15,9 +16,11 @@
   height: auto;
   padding-block: 7px;
 }
+.number-variables > .frame-select span,
 .token-row .frame-select span {
   font-size: 10px;
 }
+.number-variables > .frame-select select,
 .token-row .frame-select select {
   text-align: left;
   text-overflow: ellipsis;
@@ -58,4 +61,8 @@
 }
 .token-controls > .fields {
   margin-top: 8px;
+}
+
+.number-variables .token-controls {
+  margin-bottom: 0;
 }

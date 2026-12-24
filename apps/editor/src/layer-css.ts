@@ -70,6 +70,45 @@ function layerProperties(layer: Layer, parent: Layer | undefined): CSSProperties
   return layer.kind satisfies never;
 }
 
+function pixel(id: string | undefined, fallback: string) {
+  return id === undefined ? fallback : "var(--number-" + id + ", " + fallback + ")";
+}
+
+function numberCss(layer: Layer, property: string, value: string) {
+  const bindings = layer.numberBindings;
+
+  if (!bindings) return value;
+
+  switch (property) {
+    case "width":
+    case "height":
+    case "padding":
+      return pixel(bindings[property], value);
+    case "border-radius": {
+      const radius = layer.radius;
+
+      if (Predicate.isNumber(radius)) return pixel(bindings.radius, value);
+
+      return (["topLeft", "topRight", "bottomRight", "bottomLeft"] as const)
+        .map((key) => pixel(bindings[key], String(radius[key]) + "px"))
+        .join(" ");
+    }
+
+    case "gap": {
+      const layout = layer.layout;
+
+      if (layout?.wrap?.enabled !== true) return pixel(bindings.gap, value);
+      const gap = pixel(bindings.gap, String(layout.gap) + "px");
+      const line = pixel(bindings.lineGap, String(layout.wrap.gap) + "px");
+
+      return layout.direction === "row" ? line + " " + gap : gap + " " + line;
+    }
+
+    default:
+      return value;
+  }
+}
+
 const tokenProperties = new Set([
   "font-family",
   "font-size",
@@ -100,7 +139,7 @@ export function layerCss(scene: Scene, layer: Layer): string {
           ", " +
           value +
           ")"
-        : value;
+        : numberCss(layer, property, value);
 
     return "  " + property + ": " + css + ";";
   });

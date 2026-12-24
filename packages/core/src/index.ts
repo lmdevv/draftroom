@@ -1,6 +1,9 @@
 import { Effect, Schema } from "effect";
+import { updateLayers } from "./resize.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
 import { documentSchema, editableRoots, type Sheet, type Layer, type LayerId } from "./model.ts";
+
+export { constrained } from "./resize.ts";
 
 export { copyLayers, indexBranches } from "./copy.ts";
 
@@ -23,6 +26,11 @@ export type { LayerOrder } from "./order.ts";
 
 export {
   blendModes,
+  NumberVariable,
+  NumberVariableId,
+  numberProperties,
+  numberValue,
+  type NumberProperty,
   ColorToken,
   ColorTokenId,
   TypographyTokenId,
@@ -37,6 +45,8 @@ export {
 } from "./model.ts";
 
 export {
+  changeNumberVariable,
+  type NumberVariableCommand,
   changeColorToken,
   changeTypographyToken,
   reconcileTokens,
@@ -120,93 +130,6 @@ export function descendants(doc: Sheet, ids: ReadonlySet<LayerId>) {
     if (item.parent !== null && result.has(item.parent)) result.add(item.id);
 
   return result;
-}
-
-function pinnedAxis(
-  mode: NonNullable<Layer["pins"]>["horizontal"],
-  origin: number,
-  length: number,
-  delta: number,
-  sizing: Layer["widthSizing"],
-) {
-  // Fill already resolves against the new parent size on this axis.
-  if (sizing?.mode === "fill") return { origin, length };
-
-  switch (mode) {
-    case "start":
-      return { origin, length };
-    case "end":
-      return { origin: origin + delta, length };
-    case "center":
-      return { origin: origin + delta / 2, length };
-    case "stretch":
-      return { origin, length: Math.max(1, length + delta) };
-  }
-
-  return mode satisfies never;
-}
-
-/** Fixed dimensions remain editable even when the resulting size is clamped. */
-export function constrained(value: number, limits: Layer["widthSizing"]) {
-  return Math.min(limits?.max ?? Infinity, Math.max(limits?.min ?? 1, value));
-}
-
-function change(doc: Sheet, edits: ReadonlyMap<LayerId, Patch>): Sheet {
-  const resized = new Map<LayerId, { width: number; height: number }>();
-
-  const layers = doc.layers.map((layer) => {
-    const parent = layer.parent === null ? undefined : resized.get(layer.parent);
-    const edit = edits.get(layer.id);
-    let next = layer;
-
-    if (parent !== undefined && layer.pins != null) {
-      const across = pinnedAxis(
-        layer.pins.horizontal,
-        layer.x,
-        layer.width,
-        parent.width,
-        layer.widthSizing,
-      );
-
-      const down = pinnedAxis(
-        layer.pins.vertical,
-        layer.y,
-        layer.height,
-        parent.height,
-        layer.heightSizing,
-      );
-
-      next = {
-        ...layer,
-        x: across.origin,
-        y: down.origin,
-        width: across.length,
-        height: down.length,
-      };
-    }
-
-    if (edit !== undefined) next = { ...next, ...edit };
-
-    if (
-      layer.kind === "Frame" &&
-      (next.width !== layer.width ||
-        next.height !== layer.height ||
-        next.widthSizing !== layer.widthSizing ||
-        next.heightSizing !== layer.heightSizing)
-    ) {
-      resized.set(layer.id, {
-        width:
-          constrained(next.width, next.widthSizing) - constrained(layer.width, layer.widthSizing),
-        height:
-          constrained(next.height, next.heightSizing) -
-          constrained(layer.height, layer.heightSizing),
-      });
-    }
-
-    return next;
-  });
-
-  return { ...doc, layers };
 }
 
 /** Returns the source only for a move between editable branches of a validated tree. */
@@ -401,7 +324,14 @@ export function apply(doc: Sheet, command: Command): Sheet {
     }
 
     case "change":
-      return change(doc, command.edits);
+      return {
+        ...doc,
+        layers: updateLayers(doc.layers, (layer) => {
+          const edit = command.edits.get(layer.id);
+
+          return edit === undefined ? layer : { ...layer, ...edit };
+        }),
+      };
     case "order":
       return orderLayers(doc, command.ids, command.direction);
     case "insert": {

@@ -1,4 +1,4 @@
-import { Predicate, Schema } from "effect";
+import { Predicate, Schema, Struct } from "effect";
 import { Typography, typographyOf } from "./typography.ts";
 
 export const LayerId = Schema.NonEmptyString.pipe(Schema.brand("LayerId"));
@@ -97,6 +97,37 @@ const gradient = Schema.Union([
 const fill = Schema.Union([color, gradient]);
 
 const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+export const NumberVariableId = tokenId.pipe(Schema.brand("NumberVariableId"));
+
+export type NumberVariableId = typeof NumberVariableId.Type;
+
+export const NumberVariable = Schema.Struct({
+  id: NumberVariableId,
+  name: tokenName,
+  value: spacing,
+});
+
+export type NumberVariable = typeof NumberVariable.Type;
+
+const link = Schema.optionalKey(NumberVariableId);
+
+const numberBindings = Schema.Struct({
+  gap: link,
+  lineGap: link,
+  padding: link,
+  width: link,
+  height: link,
+  radius: link,
+  topLeft: link,
+  topRight: link,
+  bottomRight: link,
+  bottomLeft: link,
+});
+
+export type NumberProperty = keyof typeof numberBindings.fields;
+
+export const numberProperties: readonly NumberProperty[] = Struct.keys(numberBindings.fields);
 
 const radius = Schema.Union([
   spacing,
@@ -212,6 +243,7 @@ export const Layer = Schema.Struct({
   fillEnabled: Schema.optionalKey(Schema.Boolean),
   fillOpacity: Schema.optionalKey(opacity),
   fillToken: Schema.optionalKey(ColorTokenId),
+  numberBindings: Schema.optionalKey(numberBindings),
   border: Schema.optionalKey(stroke),
   textStroke: Schema.optionalKey(stroke),
   shadows: Schema.optionalKey(Schema.Array(shadow)),
@@ -254,6 +286,51 @@ export function validFillToken(layer: Layer, tokens: ReadonlyMap<ColorTokenId, C
       Predicate.isString(layer.fill) &&
       tokens.get(layer.fillToken)?.value.toLowerCase() === layer.fill.toLowerCase())
   );
+}
+
+/** A variable owns only an active property with a concrete pixel value. */
+export function numberValue(layer: Layer, property: NumberProperty): number | undefined {
+  if (layer.group === true) return undefined;
+  const flow = layer.layout?.direction === "free" ? undefined : layer.layout;
+
+  switch (property) {
+    case "gap":
+    case "padding":
+      return flow?.[property];
+    case "lineGap":
+      return flow?.wrap?.enabled === true ? flow.wrap.gap : undefined;
+    case "width":
+    case "height":
+      return (layer[property === "width" ? "widthSizing" : "heightSizing"]?.mode ?? "fixed") ===
+        "fixed"
+        ? layer[property]
+        : undefined;
+    case "topLeft":
+    case "topRight":
+    case "bottomLeft":
+    case "bottomRight":
+      return Predicate.isNumber(layer.radius) ? undefined : layer.radius[property];
+    case "radius":
+      return (layer.kind === "Frame" || layer.kind === "Rectangle") &&
+        Predicate.isNumber(layer.radius)
+        ? layer.radius
+        : undefined;
+  }
+
+  return property satisfies never;
+}
+
+export function validNumberBinding(
+  layer: Layer,
+  property: NumberProperty,
+  variables: ReadonlyMap<NumberVariableId, NumberVariable>,
+) {
+  const id = layer.numberBindings?.[property];
+
+  if (id === undefined) return true;
+  const variable = variables.get(id);
+
+  return variable !== undefined && numberValue(layer, property) === variable.value;
 }
 
 export function typeStyleOf(layer: Layer): TypographyToken["value"] {

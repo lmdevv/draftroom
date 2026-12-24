@@ -428,8 +428,16 @@ The [Quay browser tests](../apps/editor/e2e/typography-tokens.spec.ts) bind a 46
 
 I inspected the controls at 1440 and 900 pixels. The first narrow screenshot clipped the selected name to three letters. Stacking the label above the value fits “Harbour title” at that width. Shared typography applies to whole text layers. External fonts remain the consumer’s responsibility. Direct comparisons remain open.
 
+## Numeric variables
+
+At `8e964f7`, the Slip fixture showed local gap, padding and radius fields without a shared value control. **Variables** now saves the selected property's pixel value. The same number can drive several properties per layer. Each reference retains a resolved value for detachment, copy and deletion. Changing the number resizes pinned descendants through the same path as a manual resize. A linked child dimension takes priority over a stretch pin. A zero edit fails if any width or height uses the number.
+
+The [Slip browser tests](../apps/editor/e2e/number-variables.spec.ts) link a frame’s gap, padding and radius to a stamp’s width and height on another page. Changing 18 to 32 moves the second child to x = 164, including the 32 px inset, 100 px stamp and 32 px gap. A single undo restores both pages. Redo, reload and reopening the downloaded file keep all five links. After reopening, detaching Gap used to select Padding automatically. The inspector now keeps Gap selected and shows that its link is gone. I inspected the variable selector at 900 pixels and the edit form at 1440 pixels.
+
+A separate offline page checks fallback values and a CSS override. Tests also cover wrapped row and column gaps, independent corners in clockwise order, fractional values and pin constraints. [Core tests](../packages/core/src/number-variables.test.ts) cover protected and inactive layers, legacy files and invalid references. Grid gaps remain open with CSS Grid. Direct comparison remains pending.
+
 ## Next
 
-Add numeric variables for spacing, sizing and corner radii, with local overrides, cross-page edits and CSS references. Follow with theme modes and token export. Keep multi-fill editing, image fills and border placement open. Team workspaces and collaboration remain outside version one.
+Add theme modes for document and frame overrides, then export the shared definitions. Keep CSS Grid and its gap variables, multi-fill editing, image fills and border placement open. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

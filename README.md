@@ -71,6 +71,10 @@ Use **Fit content** in the inspector or double-click the resize handle. Text and
 
 From the keyboard, hold Ctrl or Command, Alt or Option, and Shift. Press **R** to fit content or **F** to fill the container. The command applies to eligible layers in the selection as one undo step.
 
+In **Variables**, choose a property and **Create number variable** to name its current pixel value. Reuse it on another layer from the **Number variable** list. Fixed width and height, padding, flex gaps and corner radii can share a value across pages. Enable **Wrap lines** to bind both gaps separately. Choose **Independent corners** to bind each corner.
+
+The pencil changes every use in one undo step. A variable used for width or height must stay above zero. Editing a local value detaches that property. Deleting a variable keeps the rendered values. A linked size stays fixed even if a parent resize would otherwise stretch it.
+
 For text, use Hug on both axes to follow explicit lines. Choose Fixed width and Hug height to wrap. Text overflow can clip, show a single line with an ellipsis, or clamp to a line count. Double-click to edit all the text, including hidden lines.
 
 Select a text layer and choose **Create typography token** to save its font, size, emphasis, spacing, alignment, decoration, case and overflow settings. Choose the saved name under **Type token** on another text layer to reuse those settings. Words, fill, position and box dimensions belong to each layer. Text can reflow as the style changes.

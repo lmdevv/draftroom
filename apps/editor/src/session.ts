@@ -11,6 +11,7 @@ import {
   activePage,
   changePage,
   changeColorToken,
+  changeNumberVariable,
   reconcileTokens,
   changeTypographyToken,
   fromSheet,
@@ -523,6 +524,7 @@ export const session = {
   setOpacity: (selection: ReadonlySet<LayerId>, input: OpacityInput) =>
     Effect.runSync(setOpacity(selection, input)),
   pageCommand,
+  numberVariable: tokenAction(changeNumberVariable),
   colorToken: tokenAction(changeColorToken),
   typographyToken: tokenAction(changeTypographyToken),
   get: () => Effect.runSync(SubscriptionRef.get(state)),
