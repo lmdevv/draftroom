@@ -327,9 +327,15 @@ export function toWorld(camera: Camera, at: Point): Point {
   return { x: (at.x - camera.x) / camera.zoom, y: (at.y - camera.y) / camera.zoom };
 }
 
+/** Apply the same scale limits to cursor zoom and camera fitting. */
+export function clampZoom(scale: number) {
+  return Math.min(8, Math.max(0.05, scale));
+}
+
+/** Scale around a fixed point in viewport coordinates. */
 export function zoomAt(camera: Camera, at: Point, factor: number): Camera {
   const world = toWorld(camera, at);
-  const zoom = Math.min(8, Math.max(0.05, camera.zoom * factor));
+  const zoom = clampZoom(camera.zoom * factor);
 
   return { zoom, x: at.x - world.x * zoom, y: at.y - world.y * zoom };
 }

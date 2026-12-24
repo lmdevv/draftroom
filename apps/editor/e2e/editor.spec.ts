@@ -271,3 +271,117 @@ for (const [title, layers] of [
     expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(before);
   });
 }
+
+test("fit selection frames nested rotated siblings without changing the file or history", async ({
+  page,
+}, info) => {
+  const layers = sample.layers.map((node) =>
+    node.id === "poster" ? { ...node, rotation: 31, border: { width: 3, color: "#404040" } } : node,
+  );
+
+  await page.getByLabel("Open file").setInputFiles({
+    name: "angled.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ ...sample, name: "Angled", layers })),
+  });
+  const board = page.locator('[data-id="poster"]');
+  await expect(board).toHaveCSS("border-top-width", "3px");
+  const canvas = await box(page.locator("main"));
+  const pageBounds = await box(board);
+  expect(pageBounds.height).toBeLessThan(canvas.height - 100);
+  expect(pageBounds.y).toBeGreaterThan(canvas.y);
+  expect(pageBounds.y + pageBounds.height).toBeLessThan(canvas.y + canvas.height);
+  const data = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const saved = await data();
+  const left = page.locator('[data-name="09—12 OCT"]');
+  const right = page.locator('[data-name="PORTO, PT"]');
+  await button(page, "09—12 OCT").click();
+  await button(page, "PORTO, PT").click({ modifiers: ["Shift"] });
+  await page.keyboard.press("Shift+2");
+  await expect(button(page, "Actual size")).not.toHaveText("100%");
+  const first = await box(left);
+  const last = await box(right);
+  expect(first.x).toBeCloseTo(canvas.x + 55, 0);
+  expect(last.x + last.width).toBeCloseTo(canvas.x + canvas.width - 55, 0);
+  expect((first.y + last.y + last.height) / 2).toBeCloseTo(canvas.y + canvas.height / 2 - 18, 0);
+  await expect(page.locator(".bounds")).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath("fit-siblings.png") });
+  await page.keyboard.press("Control+0");
+  await expect(button(page, "Actual size")).toHaveText("100%");
+  await button(page, "Zoom to selection").click();
+  expect((await box(left)).x).toBeCloseTo(first.x, 1);
+  await page.keyboard.press("Shift+1");
+  expect((await box(board)).height).toBeCloseTo(pageBounds.height, 1);
+  expect(await data()).toBe(saved);
+  await button(page, "Undo").click();
+  await expect(board).toHaveCSS("border-top-width", "0px");
+});
+
+test("fit selection respects input focus, tiny targets and an empty canvas", async ({ page }) => {
+  await button(page, "®").click();
+  const text = page.getByLabel("Text content");
+  await text.focus();
+  await page.keyboard.press("Shift+2");
+  await expect(button(page, "Actual size")).toHaveText("100%");
+  await text.press("Backspace");
+  await text.blur();
+  await page.keyboard.press("Shift+2");
+  await expect(button(page, "Actual size")).toHaveText("800%");
+  await button(page, "New document").click();
+  await expect(button(page, "Zoom to selection")).toHaveCount(0);
+  await button(page, "Zoom in").click();
+  await page.keyboard.press("Shift+2");
+  await expect(button(page, "Actual size")).toHaveText("125%");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("Shift+1");
+  await expect(button(page, "Actual size")).toHaveText("100%");
+  const canvas = await box(page.locator("main"));
+  const camera = await box(page.locator(".camera"));
+  expect(camera.x).toBeCloseTo(canvas.x + canvas.width / 2, 0);
+  expect(camera.y).toBeCloseTo(canvas.y + canvas.height / 2, 0);
+});
+
+test("fit selection follows a scrolled flex row and fit page skips hidden roots", async ({
+  page,
+}) => {
+  await button(page, "New document").click();
+
+  const source = [
+    '<section layer-name="Route" style="display:flex;flex-direction:column;overflow:scroll;width:200px;height:100px">',
+    '<div style="width:200px;height:100px;background:#fa6700"></div>',
+    '<div layer-name="Stop" style="width:200px;height:100px;background:#00aa88"></div>',
+    "</section>",
+  ].join("");
+
+  await page.getByLabel("Open file").setInputFiles({
+    name: "route.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(source),
+  });
+  const stack = page.locator('[data-name="Route"] > .contents');
+  await stack.evaluate((element) => {
+    element.scrollTop = 100;
+  });
+  await button(page, "Stop").click();
+  await page.keyboard.press("Shift+2");
+  const stop = await box(page.locator('[data-name="Stop"]'));
+  const viewport = await box(page.locator("main"));
+  expect(stop.x).toBeCloseTo(viewport.x + 55, 0);
+  expect(stop.y + stop.height / 2).toBeCloseTo(viewport.y + viewport.height / 2 - 18, 0);
+  expect(await stack.evaluate((element) => element.scrollTop)).toBe(100);
+
+  const remote = { ...poster, id: "remote", name: "Remote", x: 1550 };
+  const hidden = { ...remote, id: "hidden", name: "Hidden", x: -9000, hidden: true };
+  await page.getByLabel("Open file").setInputFiles({
+    name: "spread.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ ...sample, layers: [...sample.layers, remote, hidden] })),
+  });
+  await expect(page.locator('[data-id="remote"]')).toBeVisible();
+  await button(page, "Zoom in").click();
+  await button(page, "Zoom to fit").click();
+  const first = await box(page.locator('[data-id="poster"]'));
+  const last = await box(page.locator('[data-id="remote"]'));
+  expect(first.x).toBeCloseTo(viewport.x + 55, 0);
+  expect(last.x + last.width).toBeCloseTo(viewport.x + viewport.width - 55, 0);
+});

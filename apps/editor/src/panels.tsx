@@ -729,6 +729,7 @@ export function Inspector({
             ["Text", "T"],
             ["Pan", "Space"],
             ["Zoom to fit", "Shift 1"],
+            ["Zoom to selection", "Shift 2"],
             ["Duplicate", "⌘ / Ctrl D"],
           ].map(([label, key]) => (
             <div className="shortcut" key={label}>

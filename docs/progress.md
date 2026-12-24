@@ -148,6 +148,12 @@ The [SDK tests](../apps/editor/e2e/mcp.spec.ts) load two seating charts in Chrom
 
 The tests check the advertised request limits, partial misses, missing-only errors and the shared limit of 500 child entries. The legend includes a line break and a Unicode symbol at character 60. The summary keeps the symbol and marks the cut. The full text remains available through node information. Direct comparison with Paper still needs an isolated workspace for original fixtures.
 
+## Fit the drawing or selection
+
+The [canvas tests](../apps/editor/e2e/editor.spec.ts) open a poster rotated 31 degrees. Shift+2 frames two labels inside its border at 214% in the 1440 × 900 test window. I inspected both selected labels and the zoom controls in Chromium. The test checks equal side margins, Ctrl+0, the selection button, Shift+1, saved data and undo. Other cases cover a scrolled flex container, two visible frames and a distant hidden frame, a tiny selection, text input and an empty page.
+
+The [shortcut guide](https://paper.design/docs/support) and [build log](https://paper.design/build-log) also identify separate workflows for temporary zoom, the pixel grid, pixel snapping, layout guides, hover distances and alignment. The inventory now tracks each one. Compare the page and selection margins, scale limits and empty selection behavior in Paper.
+
 ## Next
 
-Fit the camera to selected layers and measure how rotated layers and scrolled containers affect the bounds.
+Implement temporary zoom with Z and Alt or Option, preserving the active tool and selection. Check pointer anchoring, focus loss, keyboard layouts and the Windows shortcut.

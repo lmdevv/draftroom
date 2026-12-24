@@ -16,6 +16,7 @@ import {
   FolderOpen,
   Layers as Stack,
   Maximize,
+  ScanSearch,
   Minus,
   Plus,
   Redo2,
@@ -36,7 +37,8 @@ import { Canvas, fresh } from "./canvas.tsx";
 import { useNudgeSettings } from "./nudge.ts";
 import { freezeFill } from "./sizing.ts";
 import { wrapLayers, removeFlexLayout, relativePose, relocate } from "./hierarchy.ts";
-import { axis, copies, fit, indexScene } from "./geometry.ts";
+import { fit } from "./viewport.ts";
+import { axis, copies, indexScene } from "./geometry.ts";
 import { arrowEdits, editable, navigate, protectionEdits } from "./selection.ts";
 import { Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
 import { textShortcuts } from "./typography.ts";
@@ -81,13 +83,20 @@ function Editor() {
   const main = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
 
-  function center() {
+  function center(target: "page" | "selection") {
     const element = main.current;
 
-    if (element !== null)
-      setCamera(
-        fit(indexScene(session.get().sheet, element), element.clientWidth, element.clientHeight),
-      );
+    if (element === null || (target === "selection" && selection.size === 0)) return;
+    const scene = indexScene(session.get().sheet, element);
+
+    const next = fit(
+      scene,
+      element.clientWidth,
+      element.clientHeight,
+      target === "page" ? "page" : selection,
+    );
+
+    if (next !== undefined) setCamera(next);
   }
 
   const views = useRef({
@@ -104,7 +113,7 @@ function Editor() {
     views.current = { file: activeFile, page: design.activePageId, cameras: previous.cameras };
     const saved = previous.cameras.get(design.activePageId);
 
-    if (saved === undefined) center();
+    if (saved === undefined) center("page");
     else setCamera(saved);
     clear();
   });
@@ -352,7 +361,8 @@ function Editor() {
       if (key === "g") {
         if (e.shiftKey) ungroup();
         else wrap("group");
-      } else if (key === "d") duplicate();
+      } else if (key === "0") zoom(1 / camera.zoom);
+      else if (key === "d") duplicate();
       else if (key === "z" || key === "y") step(key === "y" || e.shiftKey);
       else if (key === "a")
         setSelection(navigate(indexScene(sheet), selection, e.shiftKey ? "others" : "all"));
@@ -379,7 +389,8 @@ function Editor() {
         if (nextSelection.size === 0) return;
         setSelection(nextSelection);
       } else if (key === "backspace" || key === "delete") remove();
-      else if (e.shiftKey && e.code === "Digit1") center();
+      else if (e.shiftKey && e.code === "Digit1") center("page");
+      else if (e.shiftKey && e.code === "Digit2") center("selection");
       else if (next !== undefined) choose(next);
       else return;
     }
@@ -575,9 +586,22 @@ function Editor() {
           <button title="Zoom in" aria-label="Zoom in" onClick={() => zoom(1.25)}>
             <Plus />
           </button>
-          <button title="Zoom to fit" aria-label="Zoom to fit" onClick={center}>
+          <button
+            title="Zoom to fit (Shift+1)"
+            aria-label="Zoom to fit"
+            onClick={() => center("page")}
+          >
             <Maximize />
           </button>
+          {selection.size > 0 ? (
+            <button
+              title="Zoom to selection (Shift+2)"
+              aria-label="Zoom to selection"
+              onClick={() => center("selection")}
+            >
+              <ScanSearch />
+            </button>
+          ) : null}
         </div>
         <Toolbar tool={space ? "Hand" : tool} choose={choose} />
       </main>

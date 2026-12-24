@@ -120,7 +120,7 @@
       "id": "canvas.fit-viewport",
       "area": "canvas",
       "title": "Zoom to fit canvas or selection",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Invoking zoom-to-fit frames either all artboards on the current page or the active selection inside the viewport with balanced margins.",
       "acceptanceCriteria": [
         "Zoom-to-fit all centers the combined bounding box of visible layers within the viewport with non-zero padding.",
@@ -128,10 +128,108 @@
         "Invoking zoom-to-fit on an empty page resets to a sensible default origin and 100% zoom without error."
       ],
       "evidence": {
+        "productTest": "apps/editor/e2e/editor.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "Shift+1 and Shift+2 follow https://paper.design/docs/support. Tests measure a rotated poster, two selected labels, a scrolled stack, hidden roots, tiny layers and an empty page. Compare margins and zoom caps in Paper."
+    },
+    {
+      "id": "canvas.temporary-zoom",
+      "area": "canvas",
+      "title": "Temporary zoom tool",
+      "status": "open",
+      "scenario": "Keep a drawing tool selected while temporarily zooming at a pointer location.",
+      "acceptanceCriteria": [
+        "Hold Z and click to zoom in. Add Alt or Option to zoom out. Preserve the point under the cursor.",
+        "After releasing the modifier, the previous tool resumes. No temporary click creates a layer, changes selection or adds an undo step.",
+        "Compare the Windows Ctrl+Space shortcut and non-US keyboard layouts."
+      ],
+      "evidence": {
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "See https://paper.design/docs/support and https://paper.design/build-log for shortcut and tool restoration behavior."
+    },
+    {
+      "id": "canvas.pixel-grid",
+      "area": "canvas",
+      "title": "Pixel grid at high zoom",
+      "status": "open",
+      "scenario": "Inspect pixel boundaries on the drawing surface while panning or changing magnification.",
+      "acceptanceCriteria": [
+        "Compare the grid immediately below, at and above 600% zoom. Align grid lines with document pixels as the viewport pans.",
+        "Check that the grid stays out of exported assets and MCP screenshots and does not intercept editing gestures.",
+        "Toggle grid visibility with Command + apostrophe independently of snapping. Compare the Windows and Linux bindings."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "The 600% threshold comes from https://paper.design/build-log. Confirm current behavior and display settings in a live comparison."
+    },
+    {
+      "id": "canvas.pixel-snapping",
+      "area": "canvas",
+      "title": "Snap to document pixels",
+      "status": "open",
+      "scenario": "Move or resize a layer at fractional zoom with pixel snapping on and off.",
+      "acceptanceCriteria": [
+        "Toggle snapping with Shift + Command + apostrophe independently of grid visibility.",
+        "Compare fractional positions and dimensions on a freeform canvas and inside a transformed parent. Verify undo and redo."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Shortcuts documented at https://paper.design/docs/support. Confirm the details in the editor."
+    },
+    {
+      "id": "canvas.inspect-distances",
+      "area": "canvas",
+      "title": "Measure distances on hover",
+      "status": "open",
+      "scenario": "Check distances between the selection and another layer while holding Option or Alt.",
+      "acceptanceCriteria": [
+        "Show distances in document units at multiple zoom levels, including a nested layer and its parent.",
+        "Moving to another target updates the measurements. Releasing the key or losing focus clears them without changing the selection."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Shortcuts documented at https://paper.design/docs/support. Confirm the details in the editor."
+    },
+    {
+      "id": "canvas.align-selection",
+      "area": "canvas",
+      "title": "Align selected layers",
+      "status": "open",
+      "scenario": "Align selected layers along a shared edge or center using the keyboard.",
+      "acceptanceCriteria": [
+        "Compare Option with W, A, S and D for edges and H and V for centers. Include one layer in a frame and a selection of siblings.",
+        "Verify nested and rotated layers, locked targets, one undo step and persistence."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Shortcuts documented at https://paper.design/docs/support. Confirm the details in the editor."
+    },
+    {
+      "id": "canvas.layout-guides",
+      "area": "canvas",
+      "title": "Toggle layout guides",
+      "status": "open",
+      "scenario": "Use layout guides while editing an artboard.",
+      "acceptanceCriteria": [
+        "Compare available guide types, positioning controls and whether settings persist with the artboard.",
+        "Toggle visibility using Shift + G. Verify alignment under pan and zoom and exclude guides from output."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Shortcuts documented at https://paper.design/docs/support. Confirm the details in the editor."
     },
     {
       "id": "layers.create",
@@ -1088,7 +1186,8 @@
       "acceptanceCriteria": [
         "Moving a cursor or changing selection in session A updates the presence overlay in session B accurately in world coordinates.",
         "Disconnecting a client removes its stale cursor and selection highlight promptly.",
-        "Presence updates never pollute document undo history or trigger false dirty-save states."
+        "Presence updates never pollute document undo history or trigger false dirty-save states.",
+        "Use Shift + M to hide and restore other editors’ cursors without interrupting collaboration. See https://paper.design/docs/support."
       ],
       "evidence": {
         "productTest": null,

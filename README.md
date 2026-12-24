@@ -17,7 +17,7 @@ Drag on empty canvas to select several layers. Shift adds to the selection. Hold
 
 Use Ctrl or Command with A to select siblings. Add Shift to select the other siblings. Ctrl or Command with Shift and L toggles locking. Use H in place of L to toggle visibility. Locked and hidden layers stay accessible from Layers.
 
-Drag with Space held to pan. Use Ctrl or Command with the wheel to zoom at the pointer. Shift+1 fits the drawing. With nothing selected, arrows pan the canvas. With a selection, they move layers by one pixel, or eight with Shift. Hold Ctrl or Command to resize instead. Clear the selection to change either distance in Nudge settings. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes.
+Drag with Space held to pan. Use Ctrl or Command with the wheel to zoom at the pointer. Shift+1 fits the drawing. Shift+2 or **Zoom to selection** frames the selected layers. Ctrl or Command with 0 restores 100% zoom. With nothing selected, arrows pan the canvas. With a selection, they move layers by one pixel, or eight with Shift. Hold Ctrl or Command to resize instead. Clear the selection to change either distance in Nudge settings. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes.
 
 Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. Alt+Shift+A removes flex and keeps the current positions. Use Show fill in the inspector to add a background.
 

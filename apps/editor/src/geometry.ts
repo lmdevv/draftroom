@@ -1,11 +1,4 @@
-import {
-  descendants,
-  type Layer,
-  type Sheet,
-  type Point,
-  type Camera,
-  LayerId,
-} from "@draftroom/core";
+import { descendants, type Layer, type Sheet, type Point, LayerId } from "@draftroom/core";
 
 /** A gesture snapshot includes browser offsets only when measured at pointer down. */
 export type Scene = {
@@ -162,27 +155,6 @@ export function insideParent(scene: Scene, parent: LayerId | null, world: Point)
   }
 
   return point;
-}
-
-export function fit(scene: Scene, width: number, height: number): Camera {
-  const roots = [...scene.byId.values()].filter((item) => item.parent === null && !item.hidden);
-
-  if (roots.length === 0) return { x: width / 2, y: height / 2, zoom: 1 };
-  const left = Math.min(...roots.map((item) => item.x));
-  const right = Math.max(...roots.map((item) => item.x + item.width));
-  const top = Math.min(...roots.map((item) => item.y));
-  const bottom = Math.max(...roots.map((item) => item.y + item.height));
-
-  const zoom = Math.max(
-    0.05,
-    Math.min(1, (width - 110) / (right - left), (height - 145) / (bottom - top)),
-  );
-
-  return {
-    x: (width - (left + right) * zoom) / 2,
-    y: (height - (bottom + top) * zoom) / 2 - 18,
-    zoom,
-  };
 }
 
 export function copies(doc: Sheet, selection: ReadonlySet<LayerId>, newId: () => LayerId) {
