@@ -28,6 +28,7 @@ export function renderTree(
   pending: Command | null,
 ): ReactNode {
   const container = parent === null ? undefined : scene.byId.get(parent);
+  const projection = parent === null ? { "--canvas-pixel": String(1 / zoom) + "px" } : undefined;
 
   return scene.children.get(parent)?.map((node) => {
     if (node.hidden) return null;
@@ -56,6 +57,7 @@ export function renderTree(
         data-kind={node.kind}
         data-name={node.name}
         style={{
+          ...projection,
           ...layerStyle(node, container),
           pointerEvents: node.locked ? "none" : undefined,
           color: node.fill,
@@ -102,7 +104,7 @@ export function renderTree(
           </div>
         ) : null}
         {selected ? (
-          <span className="bounds" style={{ outlineWidth: 1.6 / zoom, inset: -border }}>
+          <span className="bounds" style={{ inset: -border }}>
             {node.locked ? null : (
               <span
                 className="grip"

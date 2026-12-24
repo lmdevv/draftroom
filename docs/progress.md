@@ -154,6 +154,20 @@ The [canvas tests](../apps/editor/e2e/editor.spec.ts) open a poster rotated 31 d
 
 The [shortcut guide](https://paper.design/docs/support) and [build log](https://paper.design/build-log) also identify separate workflows for temporary zoom, the pixel grid, pixel snapping, layout guides, hover distances and alignment. The inventory now tracks each one. Compare the page and selection margins, scale limits and empty selection behavior in Paper.
 
+## Pixel grid and high zoom
+
+The [navigation tests](../apps/editor/e2e/navigation.spec.ts) compare the Apricot swatch at 596%, 600% and 625%. At 625% they check 110 consecutive boundaries after panning. Repeating CSS gradients drew adjacent lines at some fractional positions. Draftroom draws one SVG path and rounds the projected positions separately. Intersections have the same color as the lines.
+
+A browser screenshot exposed a selection outline that grew to six screen pixels at 600%. Using a shadow with fractional spread keeps the outline within two pixels in the test. I inspected the swatch and selected type at 625% and 800%. The grid permits dragging at device scale 2. The [SDK test](../apps/editor/e2e/mcp.spec.ts) checks that downloaded PNGs and MCP screenshots each retain identical bytes with the grid on or off.
+
+The [build log](https://paper.design/build-log) also describes hiding the grid while sampling colors and detecting color spaces in the picker. The inventory tracks both gaps separately.
+
+## Temporary zoom
+
+The [navigation tests](../apps/editor/e2e/navigation.spec.ts) start with FORMA selected and the Rectangle tool active. Holding Z and clicking changes the zoom from 100% to 125% while the same point stays beneath the pointer. Alt reverses that step. Releasing Z restores the drawing cursor. The first undo removes the rectangle drawn afterward. A second test zooms out over a resize handle and verifies that the layer keeps its size.
+
+Chromium on Linux also exercises Ctrl+Space, double clicks, lost focus, inspector typing and modifier release order. Synthetic keyboard events check a logical Z on the physical Y key and Option+Z producing Ω. Native Windows and macOS layouts, including Option combinations on other layouts, need direct comparison. The zoom factors match Draftroom’s existing controls. Compare them against Paper’s [documented temporary zoom](https://paper.design/docs/support).
+
 ## Next
 
-Implement temporary zoom with Z and Alt or Option, preserving the active tool and selection. Check pointer anchoring, focus loss, keyboard layouts and the Windows shortcut.
+Separate pixel snapping from grid visibility. Test drawing, dragging and resizing with fractional coordinates at high zoom and inside a transformed frame. Direct Paper comparison still needs an isolated workspace for original fixtures.

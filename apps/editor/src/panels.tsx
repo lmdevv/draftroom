@@ -728,6 +728,7 @@ export function Inspector({
             ["Ellipse", "O"],
             ["Text", "T"],
             ["Pan", "Space"],
+            ["Zoom in / out", "Z / Alt Z"],
             ["Zoom to fit", "Shift 1"],
             ["Zoom to selection", "Shift 2"],
             ["Duplicate", "⌘ / Ctrl D"],

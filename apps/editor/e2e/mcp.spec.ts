@@ -1,3 +1,4 @@
+import { buffer } from "node:stream/consumers";
 import { LayerId, newLayer } from "@draftroom/core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -1799,6 +1800,41 @@ test("MCP shares tree budgets across pages and distinguishes depth from truncate
     });
     await expect(page.locator("[data-sheet-measure]")).toHaveCount(0);
     await expect(button(page, "Switch to East")).toHaveAttribute("aria-current", "page");
+  } finally {
+    await client.close();
+  }
+});
+
+test("the pixel grid stays out of MCP screenshots and PNG downloads", async ({ page }, info) => {
+  await page.goto("/");
+  await button(page, "®").click();
+  const { client } = await enable(page);
+
+  try {
+    await page.keyboard.press("Escape");
+    await page.getByLabel("Export scale").selectOption("1");
+
+    const download = async () => {
+      const pending = page.waitForEvent("download");
+      await button(page, "Download PNG").click();
+      const file = await pending;
+
+      return buffer(await file.createReadStream());
+    };
+
+    const initial = await capture(client, "®");
+    const exported = await download();
+    await button(page, "Zoom to selection").click();
+    await expect(button(page, "Actual size")).toHaveText("800%");
+    await expect(button(page, "Pixel grid")).toHaveAttribute("aria-pressed", "true");
+    await page.screenshot({ path: info.outputPath("grid-export.png") });
+    expect((await capture(client, "®")).equals(initial)).toBe(true);
+    expect((await download()).equals(exported)).toBe(true);
+    await button(page, "Pixel grid").click();
+    await expect(button(page, "Pixel grid")).toHaveAttribute("aria-pressed", "false");
+    expect((await capture(client, "®")).equals(initial)).toBe(true);
+    expect((await download()).equals(exported)).toBe(true);
+    await expect(button(page, "Undo")).toBeDisabled();
   } finally {
     await client.close();
   }

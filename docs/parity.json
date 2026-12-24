@@ -137,7 +137,7 @@
       "id": "canvas.temporary-zoom",
       "area": "canvas",
       "title": "Temporary zoom tool",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Keep a drawing tool selected while temporarily zooming at a pointer location.",
       "acceptanceCriteria": [
         "Hold Z and click to zoom in. Add Alt or Option to zoom out. Preserve the point under the cursor.",
@@ -145,16 +145,16 @@
         "Compare the Windows Ctrl+Space shortcut and non-US keyboard layouts."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/navigation.spec.ts",
         "parityComparison": null
       },
-      "notes": "See https://paper.design/docs/support and https://paper.design/build-log for shortcut and tool restoration behavior."
+      "notes": "The pointer stays anchored through Z and Alt+Z. Chromium on Linux exercises Ctrl+Space, focus loss, active drawing, handles, simulated keyboard layouts and undo. See https://paper.design/docs/support and https://paper.design/build-log. Compare native shortcut behavior and zoom increments on Windows and macOS."
     },
     {
       "id": "canvas.pixel-grid",
       "area": "canvas",
       "title": "Pixel grid at high zoom",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Inspect pixel boundaries on the drawing surface while panning or changing magnification.",
       "acceptanceCriteria": [
         "Compare the grid immediately below, at and above 600% zoom. Align grid lines with document pixels as the viewport pans.",
@@ -162,10 +162,10 @@
         "Toggle grid visibility with Command + apostrophe independently of snapping. Compare the Windows and Linux bindings."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/navigation.spec.ts",
         "parityComparison": null
       },
-      "notes": "The 600% threshold comes from https://paper.design/build-log. Confirm current behavior and display settings in a live comparison."
+      "notes": "Chromium tests check the threshold, individual grid lines at fractional zoom, intersections, input at device scale 2 and the selection outline. apps/editor/e2e/mcp.spec.ts compares PNG downloads and MCP captures. https://paper.design/build-log documents the threshold. Direct comparison and the separate eyedropper workflow remain open."
     },
     {
       "id": "canvas.pixel-snapping",
@@ -806,6 +806,38 @@
         "parityComparison": null
       },
       "notes": "Uniform solid border width and color are editable. The paste browser tests cover border geometry and round trips. Independent sides, gradients, multiple fills and per-corner controls remain open."
+    },
+    {
+      "id": "rendering.eyedropper",
+      "area": "rendering",
+      "title": "Sample colors without the pixel grid",
+      "status": "open",
+      "scenario": "Use the eyedropper to sample a canvas color at high magnification and apply it to the active paint.",
+      "acceptanceCriteria": [
+        "Activate the color picker with I. While sampling, hide the pixel grid so its lines do not affect the color.",
+        "Apply to the active paint, restore the previous grid setting and verify undo. Cancel without changing the paint."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Paper documents the shortcut and grid interaction at https://paper.design/build-log. Confirm sampling scope, selection behavior and cancellation in the editor."
+    },
+    {
+      "id": "rendering.color-gamut",
+      "area": "rendering",
+      "title": "Edit sRGB and Display P3 colors",
+      "status": "open",
+      "scenario": "Open the color picker for an sRGB fill and a wide-gamut fill and edit each in its color space.",
+      "acceptanceCriteria": [
+        "Select the matching color space automatically and compare displayed values in each tab.",
+        "Preserve color intent across edits, save, reload and export. Compare the result on displays with different gamut support."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Paper describes automatic gamut detection at https://paper.design/build-log. Draftroom currently stores hex colors."
     },
     {
       "id": "rendering.effects-and-blending",

@@ -295,11 +295,11 @@ main {
 }
 .object {
   position: absolute;
+  --artboard-shadow: initial;
 }
-.camera > .frame {
-  box-shadow:
-    0 2px 6px #12112312,
-    0 0 0 1px #1211230b;
+.camera > .frame:not([data-transparent], [data-group]) {
+  --artboard-shadow: 0 2px 6px #12112312, 0 0 0 var(--canvas-pixel) #1211230b;
+  box-shadow: var(--artboard-shadow);
 }
 .contents {
   position: absolute;
@@ -323,14 +323,17 @@ main {
   font-weight: 500;
   letter-spacing: 0;
 }
-.object:hover:not(:has(.object:hover)) {
-  outline: 1px solid #7353ff88;
+/* A fractional outline rounds to a whole document pixel before the camera scales it. */
+.object:hover:not(:has(.object:hover, > .bounds)) {
+  box-shadow:
+    0 0 0 var(--canvas-pixel) #7353ff88,
+    var(--artboard-shadow, 0 0 transparent);
 }
 .bounds {
   position: absolute;
   inset: 0;
   pointer-events: none;
-  outline: solid var(--accent);
+  box-shadow: 0 0 0 calc(1.6 * var(--canvas-pixel)) var(--accent);
   z-index: 1;
 }
 .grip {
@@ -490,10 +493,6 @@ textarea.inline:focus-visible {
   width: 100%;
   height: 3px;
 }
-.camera > .frame[data-transparent],
-.camera > .frame[data-group] {
-  box-shadow: none;
-}
 .frame[data-drop-target="true"] {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -533,4 +532,17 @@ textarea.inline:focus-visible {
 .layer-picker svg {
   color: var(--accent);
   flex-shrink: 0;
+}
+
+.pixel-grid {
+  shape-rendering: crispEdges;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  mix-blend-mode: difference;
+  opacity: 0.16;
+}
+
+.stage[data-navigation] .grip {
+  cursor: inherit;
 }

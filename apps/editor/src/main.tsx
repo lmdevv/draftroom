@@ -5,6 +5,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useReducer,
   useRef,
   useState,
   useSyncExternalStore,
@@ -21,6 +22,7 @@ import {
   Plus,
   Redo2,
   Undo2,
+  Grid2X2,
   GalleryVerticalEnd,
 } from "lucide-react";
 import {
@@ -32,6 +34,7 @@ import {
   type PageId,
   type Patch,
 } from "@draftroom/core";
+import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
 import { Pages } from "./pages.tsx";
 import { Canvas, fresh } from "./canvas.tsx";
 import { useNudgeSettings } from "./nudge.ts";
@@ -45,6 +48,7 @@ import { textShortcuts } from "./typography.ts";
 import { McpConnection } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
 import { copyShortcut, exportFactors } from "./export-controls.tsx";
+import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
 import { session } from "./session.ts";
 
 const offsets = new Map([
@@ -77,11 +81,17 @@ function Editor() {
   const nudge = useNudgeSettings();
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [tool, choose] = useState<Tool>("Select");
+  const [showGrid, setShowGrid] = useState(true);
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
-  const [space, setSpace] = useState(false);
+  const [navigation, navigateWithKey] = useReducer(navigationKeys, null);
   const [scale, setScale] = useState<keyof typeof exportFactors>("2");
   const main = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const temporaryNavigation = navigation?.mode ?? null;
+
+  function hasActiveGesture() {
+    return main.current?.querySelector("[data-gesture]") != null;
+  }
 
   function center(target: "page" | "selection") {
     const element = main.current;
@@ -281,10 +291,29 @@ function Editor() {
   });
 
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
-    if (e.defaultPrevented || isEditing(e.target) || e.isComposing) return;
+    if (e.defaultPrevented || isEditing(e.target) || e.isComposing || e.key === "Process") return;
 
     const key = e.key.toLowerCase();
     const command = e.ctrlKey || e.metaKey;
+
+    const reserved = navigationShortcut(e);
+    const modifier = key === "alt" || key === "control" || key === "meta" || key === "altgraph";
+
+    if ((reserved || modifier) && !e.repeat && !hasActiveGesture()) navigateWithKey(e);
+
+    if (reserved || (key === "alt" && navigation?.zoomCode != null)) {
+      e.preventDefault();
+
+      return;
+    }
+
+    if (command && !e.shiftKey && !e.altKey && (e.key === "'" || e.code === "Quote")) {
+      e.preventDefault();
+
+      if (!e.repeat) setShowGrid((enabled) => !enabled);
+
+      return;
+    }
 
     if (command && e.shiftKey && (e.code === "KeyL" || (!e.altKey && e.code === "KeyH"))) {
       const edits = protectionEdits(
@@ -371,8 +400,7 @@ function Editor() {
     } else {
       const next = keys.get(key);
 
-      if (key === " ") setSpace(true);
-      else if (key === "escape" || key === "\\" || (key === "enter" && e.shiftKey)) {
+      if (key === "escape" || key === "\\" || (key === "enter" && e.shiftKey)) {
         if (tool !== "Select") clear();
         else setSelection(navigate(indexScene(sheet), selection, "parent"));
       } else if (key === "enter" && selection.size > 0 && tool === "Select") {
@@ -404,11 +432,19 @@ function Editor() {
     }
 
     function release(e: KeyboardEvent) {
-      if (e.key === " ") setSpace(false);
+      navigateWithKey(e);
     }
 
-    function blur() {
-      setSpace(false);
+    function resetNavigation() {
+      navigateWithKey(null);
+    }
+
+    function focusIn(e: FocusEvent) {
+      if (isEditing(e.target)) resetNavigation();
+    }
+
+    function visibilityChange() {
+      if (document.hidden) resetNavigation();
     }
 
     function pasteLayers(event: ClipboardEvent) {
@@ -418,13 +454,17 @@ function Editor() {
     window.addEventListener("paste", pasteLayers);
     window.addEventListener("keydown", press);
     window.addEventListener("keyup", release);
-    window.addEventListener("blur", blur);
+    window.addEventListener("blur", resetNavigation);
+    window.addEventListener("focusin", focusIn);
+    document.addEventListener("visibilitychange", visibilityChange);
 
     return () => {
       window.removeEventListener("paste", pasteLayers);
       window.removeEventListener("keydown", press);
       window.removeEventListener("keyup", release);
-      window.removeEventListener("blur", blur);
+      window.removeEventListener("blur", resetNavigation);
+      window.removeEventListener("focusin", focusIn);
+      document.removeEventListener("visibilitychange", visibilityChange);
     };
   }, []);
 
@@ -459,10 +499,7 @@ function Editor() {
           <McpConnection
             design={design}
             file={activeFile}
-            busy={() =>
-              isEditing(document.activeElement) ||
-              main.current?.querySelector("[data-gesture]") != null
-            }
+            busy={() => isEditing(document.activeElement) || hasActiveGesture()}
             removeFromSelection={(removed) =>
               setSelection((current) => current.difference(removed))
             }
@@ -566,12 +603,13 @@ function Editor() {
           doc={sheet}
           tool={tool}
           camera={camera}
-          space={space}
+          temporaryNavigation={temporaryNavigation}
           selection={selection}
           setSelection={setSelection}
           setCamera={setCamera}
           choose={choose}
         />
+        {showGrid && camera.zoom >= pixelGridThreshold ? <PixelGrid camera={camera} /> : null}
         <div className="zoom">
           <button title="Zoom out" aria-label="Zoom out" onClick={() => zoom(0.8)}>
             <Minus />
@@ -593,6 +631,16 @@ function Editor() {
           >
             <Maximize />
           </button>
+          {camera.zoom >= pixelGridThreshold ? (
+            <button
+              title="Pixel grid (Ctrl or Command + ')"
+              aria-label="Pixel grid"
+              aria-pressed={showGrid}
+              onClick={() => setShowGrid((enabled) => !enabled)}
+            >
+              <Grid2X2 />
+            </button>
+          ) : null}
           {selection.size > 0 ? (
             <button
               title="Zoom to selection (Shift+2)"
@@ -603,7 +651,7 @@ function Editor() {
             </button>
           ) : null}
         </div>
-        <Toolbar tool={space ? "Hand" : tool} choose={choose} />
+        <Toolbar tool={temporaryNavigation === "pan" ? "Hand" : tool} choose={choose} />
       </main>
       <Inspector
         exportControls={{ scale, setScale, onExport: exportSelection }}

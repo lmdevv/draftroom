@@ -30,6 +30,7 @@ import { typeStyle } from "./typography.ts";
 import type { CopyOptions } from "./copy-layer.ts";
 import { LayerPicker, layersAt, type Picker } from "./layer-picker.tsx";
 import { renderTree, type InlineTextEditor } from "./render-tree.tsx";
+import { temporaryZoomFactor, type TemporaryNavigationMode } from "./temporary-navigation.ts";
 import { session } from "./session.ts";
 
 export function fresh() {
@@ -58,7 +59,7 @@ type View = {
   doc: Sheet;
   tool: Tool;
   camera: Camera;
-  space: boolean;
+  temporaryNavigation: TemporaryNavigationMode;
   selection: ReadonlySet<LayerId>;
   exportScale: 1 | 2 | 3;
   choose: (tool: Tool) => void;
@@ -251,7 +252,7 @@ export function Canvas({
   doc,
   tool,
   camera,
-  space,
+  temporaryNavigation,
   selection,
   exportScale,
   setSelection,
@@ -274,7 +275,10 @@ export function Canvas({
         };
 
   const active = indexScene(pending === null ? doc : apply(doc, pending));
-  const panning = space || tool === "Hand";
+  const zoomFactor = temporaryZoomFactor(temporaryNavigation);
+
+  const panning =
+    temporaryNavigation === "pan" || (temporaryNavigation === null && tool === "Hand");
 
   function marqueeResult(current: Extract<Gesture, { kind: "marquee" }>, end: Point) {
     const base = new Set(current.additive ? selection : []);
@@ -304,7 +308,7 @@ export function Canvas({
     if (
       (id === undefined && selection.size !== 1) ||
       tool !== "Select" ||
-      panning ||
+      temporaryNavigation !== null ||
       gesture !== null
     )
       return false;
@@ -405,9 +409,19 @@ export function Canvas({
     )
       return;
     const point = location(e);
+
+    if (zoomFactor !== undefined && e.button !== 1) {
+      if (e.button === 0) {
+        e.preventDefault();
+        setCamera(zoomAt(camera, point, zoomFactor));
+      }
+
+      return;
+    }
+
     e.currentTarget.setPointerCapture(e.pointerId);
 
-    if (panning || e.button === 1) {
+    if (temporaryNavigation === "pan" || tool === "Hand" || e.button === 1) {
       start({ kind: "pan", camera, start: point });
 
       return;
@@ -568,7 +582,11 @@ export function Canvas({
     cancel();
   }
 
-  const cursor = panning ? "grab" : tool === "Select" ? "default" : "crosshair";
+  const cursor =
+    gesture?.kind === "pan" || panning
+      ? "grab"
+      : (temporaryNavigation ?? (tool === "Select" ? "default" : "crosshair"));
+
   const grid = 24 * camera.zoom;
 
   return (
@@ -596,6 +614,7 @@ export function Canvas({
         ref={stage}
         className="stage"
         data-gesture={gesture?.kind}
+        data-navigation={temporaryNavigation ?? undefined}
         data-testid="canvas"
         style={{
           cursor,
@@ -603,7 +622,12 @@ export function Canvas({
           backgroundPosition: String(camera.x) + "px " + String(camera.y) + "px",
         }}
         onDoubleClick={(e) => {
-          if (e.target instanceof HTMLTextAreaElement || panning || tool !== "Select") return;
+          if (
+            e.target instanceof HTMLTextAreaElement ||
+            temporaryNavigation !== null ||
+            tool !== "Select"
+          )
+            return;
 
           const element = document
             .elementFromPoint(e.clientX, e.clientY)
