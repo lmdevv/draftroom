@@ -2,6 +2,9 @@ import { Effect, Schema } from "effect";
 import { toWorld, type LayerId, type Layer, type Sheet, type Camera } from "@draftroom/core";
 import { indexScene } from "./geometry.ts";
 import { relativePose } from "./hierarchy.ts";
+import { renderBranch } from "./export-html.ts";
+import { exportJsx } from "./export-jsx.ts";
+import { screenshot } from "./raster.ts";
 import type { ToolCall } from "./mcp-protocol.ts";
 
 export type Inspection = {
@@ -13,6 +16,11 @@ export type Inspection = {
 
 class NodeNotFound extends Schema.TaggedError<NodeNotFound, { readonly brand: unique symbol }>()(
   "NodeNotFound",
+  { nodeId: Schema.String },
+) {}
+
+class NodeHidden extends Schema.TaggedError<NodeHidden, { readonly brand: unique symbol }>()(
+  "NodeHidden",
   { nodeId: Schema.String },
 ) {}
 
@@ -63,6 +71,22 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ToolCall, view:
     if (element.dataset.id !== undefined) elements.set(element.dataset.id, element);
   }
 
+  if (call.name === "get_screenshot" || call.name === "get_jsx") {
+    const { nodeId } = call.arguments;
+    const node = scene.byId.get(nodeId);
+
+    if (node === undefined) return yield* new NodeNotFound({ nodeId });
+
+    if (!elements.has(nodeId)) return yield* new NodeHidden({ nodeId });
+
+    if (call.name === "get_screenshot")
+      return yield* screenshot(scene, node, call.arguments.scale ?? 1, call.arguments.region);
+
+    const { selected, props } = yield* renderBranch(scene, node, "jsx");
+
+    return { data: { nodeId, jsx: exportJsx(selected, props) } };
+  }
+
   function summary(node: Layer) {
     const layer = scene.byId.get(node.id) ?? node;
     const { id, name, parent, kind, width, height, x, y, rotation } = layer;
@@ -96,11 +120,13 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ToolCall, view:
     const artboards = roots.filter((layer) => layer.kind === "Frame" && layer.group !== true);
 
     return {
-      document,
-      page,
-      pages: [page],
-      artboards: artboards.map(summary),
-      roots: roots.map(summary),
+      data: {
+        document,
+        page,
+        pages: [page],
+        artboards: artboards.map(summary),
+        roots: roots.map(summary),
+      },
     };
   }
 
@@ -114,7 +140,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ToolCall, view:
 
     const selected = sheet.layers.filter((layer) => selection.has(layer.id));
 
-    return { document, page, selection: selected.map(summary), viewport };
+    return { data: { document, page, selection: selected.map(summary), viewport } };
   }
 
   const stored = new Map(sheet.layers.map((node) => [node.id, node]));
@@ -141,5 +167,5 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ToolCall, view:
     }
   }
 
-  return { document, page, nodes };
+  return { data: { document, page, nodes } };
 });

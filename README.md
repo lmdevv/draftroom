@@ -45,7 +45,9 @@ To export a web page, select one editable layer and choose Export HTML in the in
 
 Run `pnpm dev` on localhost. Click **MCP** in the top bar, then **Enable MCP** and **Copy token**. Configure your local MCP client for Streamable HTTP at the URL shown in the panel. Send `Authorization: Bearer <token>` with each request. Keep the token private. Anyone with it on this machine can read every layer in files you open in that tab, including hidden layers. **Disconnect MCP**, reloading or closing the tab revokes access.
 
-Start with `get_basic_info` or `get_selection`. Pass a nonempty `nodeIds` array to `get_node_info`, `get_children`, `get_tree_summary` or `get_computed_styles`. The tree summary accepts an optional `depth`. Zero returns only the requested layers. The local connection is read-only and available only on the development server.
+Start with `get_basic_info` or `get_selection`. Pass a nonempty `nodeIds` array to `get_node_info`, `get_children`, `get_tree_summary` or `get_computed_styles`. The tree summary accepts an optional `depth`. Zero returns only the requested layers.
+
+Pass a single `nodeId` to `get_screenshot` for a PNG or `get_jsx` for inline React markup. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. The local connection is read-only and available only on the development server.
 
 ## Verify a change
 

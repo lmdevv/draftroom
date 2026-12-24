@@ -1,0 +1,45 @@
+import type { CSSProperties } from "react";
+
+const attributes = ["id", "layer-name", "data-paper-locked", "data-final-line"];
+
+function literal(value: string | CSSProperties) {
+  return JSON.stringify(value).replace(
+    /[<>\u2028\u2029]/g,
+    (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+}
+
+/** Keep the original React style values, including numeric units, before CSS serialization. */
+export function exportJsx(
+  root: HTMLElement,
+  props: ReadonlyMap<HTMLElement, CSSProperties>,
+): string {
+  function serialize(element: HTMLElement, depth: number): string {
+    const tag = element.localName;
+    const pad = "  ".repeat(depth);
+    const pairs = [];
+
+    for (const key of attributes) {
+      const value = element.getAttribute(key);
+
+      if (value !== null) pairs.push(key + "={" + literal(value) + "}");
+    }
+
+    pairs.push("style={" + literal(props.get(element) ?? {}) + "}");
+    const opening = pad + "<" + tag + " " + pairs.join(" ");
+    const closing = "</" + tag + ">";
+    const children = Array.from(element.children).filter((child) => child instanceof HTMLElement);
+
+    if (children.length === 0) {
+      const content = element.textContent;
+
+      return content === "" ? opening + " />" : opening + ">{" + literal(content) + "}" + closing;
+    }
+
+    const body = children.map((child) => serialize(child, depth + 1));
+
+    return [opening + ">", ...body, pad + closing].join("\n");
+  }
+
+  return serialize(root, 0);
+}

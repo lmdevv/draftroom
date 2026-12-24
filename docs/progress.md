@@ -72,6 +72,12 @@ The development server lets a local MCP client inspect one enabled browser tab. 
 
 The [Paper MCP guide](https://paper.design/docs/mcp) and published tool descriptions informed the tool names. The local implementation serves one Canvas page and follows file changes within the tab. Token bindings, multiple pages, browser-native WebMCP and desktop integration still need work. Direct comparison is pending.
 
+## MCP screenshots and JSX
+
+The [MCP browser tests](../apps/editor/e2e/mcp.spec.ts) request a PNG of the original Day pass stack. Chromium renders the returned image and compares it with the live card without selection handles. The client crops a chip at double size, inspects a nested Fill label, edits text and compiles the updated inline JSX with Vite. Another fixture checks the visible color before and after scrolling and verifies the scroll position. Both tools reject missing targets and descendants of hidden frames.
+
+The image renderer shares the standalone HTML layout and font embedding. It caps output at 16,777,216 pixels and 16,384 pixels per side. The JSX snippet expects the project to supply the fonts. Tailwind, component instances and direct Paper comparison remain open.
+
 ## Next
 
-Add screenshot and code inspection to the local connection. Compare an original nested design with the resulting image and exported markup. Follow with validated, undoable mutations behind separate write permission. Keep direct Paper comparisons and the independent gap review open.
+Add raster and React downloads to the inspector. Check scaled output, transparent corners, rendered TSX and error handling. Follow with validated, undoable MCP mutations behind separate write permission. Direct Paper comparisons and the independent gap review remain open.

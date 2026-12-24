@@ -1,5 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { Effect, Redacted, Schema, Option } from "effect";
+import { Effect, Redacted, Schema, Option, Match } from "effect";
 import { Greeting, Query, type Reply } from "./mcp-protocol.ts";
 import { McpControls, type McpStatus } from "./mcp-controls.tsx";
 import { inspect, type Inspection } from "./mcp-inspect.ts";
@@ -18,30 +18,38 @@ export function McpConnection(editor: LiveEditor) {
   const active = status === "connecting" || status === "connected";
   const credential = useRef<Redacted.Redacted | null>(null);
 
-  const answer = useEffectEvent(({ id, call }: typeof Query.Type): Reply => {
+  const answer = useEffectEvent(({ id, call }: typeof Query.Type): Effect.Effect<Reply> => {
     const stage = editor.stage.current;
 
-    if (stage === null) return { id, isError: true, data: { code: "EditorUnavailable" } };
+    if (stage === null)
+      return Effect.succeed({ id, isError: true, data: { code: "EditorUnavailable" } });
 
-    return Effect.runSync(
-      inspect(call, { ...editor, stage }).pipe(
-        Effect.match({
-          onFailure: (error): Reply => ({
-            id,
-            isError: true,
-            data: { code: "NodeNotFound", nodeId: error.nodeId },
-          }),
-          onSuccess: (data): Reply => ({ id, isError: false, data }),
+    return inspect(call, { ...editor, stage }).pipe(
+      Effect.match({
+        onFailure: (error): Reply => ({
+          id,
+          isError: true,
+          data: Match.value(error).pipe(
+            Match.tagsExhaustive({
+              NodeHidden: ({ nodeId }) => ({ code: "NodeHidden", nodeId }),
+              NodeNotFound: ({ nodeId }) => ({ code: "NodeNotFound", nodeId }),
+              RasterFailure: ({ reason }) => ({ code: reason }),
+              HtmlFailure: () => ({ code: "RenderFailed" }),
+            }),
+          ),
         }),
-      ),
+        onSuccess: (result): Reply => ({ id, isError: false, ...result }),
+      }),
     );
   });
 
   useEffect(() => {
     if (!active) return undefined;
+    const lifetime = new AbortController();
     const socket = new WebSocket("ws://" + location.host + "/mcp/editor");
 
     function close() {
+      lifetime.abort();
       credential.current = null;
       socket.removeEventListener("message", receive);
       socket.removeEventListener("close", fail);
@@ -68,7 +76,16 @@ export function McpConnection(editor: LiveEditor) {
 
       if (Option.isNone(request)) return fail();
 
-      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(answer(request.value)));
+      Effect.runFork(
+        answer(request.value).pipe(
+          Effect.tap((reply) =>
+            Effect.sync(() => {
+              if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(reply));
+            }),
+          ),
+        ),
+        { signal: lifetime.signal },
+      );
     }
 
     socket.addEventListener("close", fail);

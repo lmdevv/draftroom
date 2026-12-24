@@ -79,11 +79,14 @@ function connection(socket: WebSocket) {
 
 type Tab = ReturnType<typeof connection>;
 
-function result(isError: boolean, data: Schema.JsonObject) {
+function result(isError: boolean, data: Schema.JsonObject, png?: string) {
   return {
     isError,
     structuredContent: data,
-    content: [{ type: "text" as const, text: JSON.stringify(data) }],
+    content:
+      png === undefined
+        ? [{ type: "text" as const, text: JSON.stringify(data) }]
+        : [{ type: "image" as const, mimeType: "image/png", data: png }],
   };
 }
 
@@ -104,7 +107,7 @@ function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
             result(true, {
               code: Schema.isSchemaError(error) ? "InvalidArguments" : "EditorUnavailable",
             }),
-          onSuccess: (reply) => result(reply.isError, reply.data),
+          onSuccess: (reply) => result(reply.isError, reply.data, reply.png),
         }),
       ),
       { signal },

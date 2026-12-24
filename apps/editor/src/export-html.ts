@@ -14,7 +14,7 @@ class HtmlFailure extends Schema.TaggedError<HtmlFailure, { readonly brand: uniq
 const unitless = new Set(["opacity", "zIndex", "fontWeight", "lineHeight", "WebkitLineClamp"]);
 
 /** Apply only styles produced by our renderer, with the same unit rules as React. */
-function style(element: HTMLElement, properties: CSSProperties) {
+function applyStyle(element: HTMLElement, properties: CSSProperties) {
   for (const [name, value] of Object.entries<string | number | undefined>({ ...properties })) {
     if (value === undefined) continue;
     const css = name.replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase());
@@ -23,7 +23,9 @@ function style(element: HTMLElement, properties: CSSProperties) {
   }
 }
 
-function render(scene: Scene, root: Layer) {
+type Target = "html" | "jsx" | "image";
+
+function render(scene: Scene, root: Layer, target: Target) {
   const doc = document.implementation.createHTMLDocument(root.name);
   const charset = doc.createElement("meta");
   charset.setAttribute("charset", "utf-8");
@@ -31,10 +33,19 @@ function render(scene: Scene, root: Layer) {
   doc.body.style.margin = "0";
   const styles = new Set<"normal" | "italic">();
 
+  const props = new Map<HTMLElement, CSSProperties>();
+
+  function style(element: HTMLElement, properties: CSSProperties) {
+    if (target === "jsx") props.set(element, { ...props.get(element), ...properties });
+    else applyStyle(element, properties);
+  }
+
   function branch(node: Layer, parent?: Layer): HTMLElement {
     const text = node.kind === "Text";
     const element = doc.createElement(text ? "p" : parent === undefined ? "main" : "div");
     element.setAttribute("layer-name", node.name);
+
+    if (target === "jsx") element.id = node.id;
 
     if (node.locked) element.setAttribute("data-paper-locked", "");
     style(element, { boxSizing: "border-box", ...layerStyle(node, parent) });
@@ -42,8 +53,18 @@ function render(scene: Scene, root: Layer) {
     if (node.kind === "Frame") {
       style(element, frameStyle(node));
 
+      const scroll = target === "image" ? scene.scroll.get(node.id) : undefined;
+
+      if (target === "image" && node.overflow === "scroll") element.style.overflow = "hidden";
+
       for (const child of scene.children.get(node.id) ?? []) {
-        if (!child.hidden) element.append(branch(child, node));
+        if (child.hidden) continue;
+        const item = branch(child, node);
+
+        // A detached image has no interactive scrollport. Shift the painted children after flex layout.
+        if (scroll !== undefined)
+          item.style.translate = String(-scroll.x) + "px " + String(-scroll.y) + "px";
+        element.append(item);
       }
     } else if (text) {
       const type = typographyOf(node);
@@ -78,15 +99,22 @@ function render(scene: Scene, root: Layer) {
   });
   doc.body.append(selected);
 
-  return { doc, styles };
+  return { doc, styles, selected, props };
 }
 
-export const exportHtml = Effect.fn("html.export")(function* (scene: Scene, root: Layer) {
-  const { doc, styles } = yield* Effect.try({
-    try: () => render(scene, root),
+export function renderBranch(scene: Scene, root: Layer, target: Target) {
+  return Effect.try({
+    try: () => render(scene, root, target),
     catch: () => new HtmlFailure({ reason: "Could not render HTML" }),
   });
+}
 
+export const standalone = Effect.fn("html.standalone")(function* (
+  scene: Scene,
+  root: Layer,
+  target: "image" | "html",
+) {
+  const { doc, styles, selected } = yield* renderBranch(scene, root, target);
   const css = doc.createElement("style");
 
   const fonts = yield* Effect.forEach(
@@ -108,6 +136,12 @@ export const exportHtml = Effect.fn("html.export")(function* (scene: Scene, root
     ...fonts.map((font) => font.css),
   ].join("\n");
   doc.head.append(css);
+
+  return { doc, selected, css };
+});
+
+export const exportHtml = Effect.fn("html.export")(function* (scene: Scene, root: Layer) {
+  const { doc } = yield* standalone(scene, root, "html");
 
   return "<!doctype html>\n" + doc.documentElement.outerHTML;
 });

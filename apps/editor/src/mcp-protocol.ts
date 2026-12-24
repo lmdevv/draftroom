@@ -7,6 +7,18 @@ const nodes = { nodeIds: Schema.NonEmptyArray(LayerId) };
 
 const batch = Schema.Struct(nodes);
 
+const positive = Schema.Finite.check(Schema.isGreaterThan(0));
+
+const origin = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+const screenshot = Schema.Struct({
+  nodeId: LayerId,
+  scale: Schema.optionalKey(positive),
+  region: Schema.optionalKey(
+    Schema.Struct({ x: origin, y: origin, width: positive, height: positive }),
+  ),
+});
+
 const tree = Schema.Struct({
   ...nodes,
   depth: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
@@ -44,6 +56,16 @@ export const tools = [
     "Summarize layer names, types and sizes. Depth zero returns just the requested roots.",
     tree,
   ),
+  tool(
+    "get_screenshot",
+    "Render a visible node as a PNG at a positive scale. An optional region uses local pixel coordinates.",
+    screenshot,
+  ),
+  tool(
+    "get_jsx",
+    "Read a visible node and its descendants as React JSX with inline styles and layer IDs.",
+    Schema.Struct({ nodeId: LayerId, styles: Schema.optionalKey(Schema.Literal("inline")) }),
+  ),
   tool("get_computed_styles", "Read rendered CSS values and dimensions before camera zoom.", batch),
 ] as const;
 
@@ -57,6 +79,7 @@ export const Reply = Schema.Struct({
   id: Schema.String,
   isError: Schema.Boolean,
   data: Schema.JsonObject,
+  png: Schema.optionalKey(Schema.NonEmptyString),
 });
 
 export type Reply = typeof Reply.Type;

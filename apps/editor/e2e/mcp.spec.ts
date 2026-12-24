@@ -1,7 +1,8 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test, type Page } from "@playwright/test";
-import { Redacted } from "effect";
+import { Redacted, Schema } from "effect";
+import { transformWithOxc } from "vite";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -47,6 +48,8 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
         "get_children",
         "get_tree_summary",
         "get_computed_styles",
+        "get_screenshot",
+        "get_jsx",
       ]),
     );
 
@@ -203,5 +206,207 @@ test("MCP authorizes one tab, rejects foreign origins and revokes its token on d
     }
   } finally {
     await first.client.close();
+  }
+});
+
+async function capture(client: Client, nodeId: string, params = {}) {
+  const response = await client.callTool({
+    name: "get_screenshot",
+    arguments: { nodeId, ...params },
+  });
+
+  expect(response.isError, JSON.stringify(response.structuredContent)).toBe(false);
+
+  const block = Schema.decodeUnknownSync(
+    Schema.Struct({
+      content: Schema.Array(
+        Schema.Struct({
+          type: Schema.Literal("image"),
+          mimeType: Schema.Literal("image/png"),
+          data: Schema.String,
+        }),
+      ),
+    }),
+  )(response).content.at(0);
+
+  if (block === undefined) throw new Error("Missing MCP image");
+
+  return Buffer.from(block.data, "base64");
+}
+
+test("MCP returns a rendered PNG and inline JSX for the same live branch", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+
+  const artwork =
+    '<article layer-name="Day pass" style="display:flex;width:320px;height:96px;padding:16px;gap:12px;background:#103240"><div layer-name="Chip" style="width:64px;height:64px;background:#f5aa22"></div><p layer-name="Time" style="flex:1;font-size:24px;color:white">Gate 7</p></article>';
+
+  await page.getByLabel("Open file").setInputFiles({
+    name: "day-pass.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(artwork),
+  });
+  const card = page.locator('[data-name="Day pass"]');
+  const label = page.locator('[data-name="Time"]');
+  const nodeId = await card.getAttribute("data-id");
+  const labelId = await label.getAttribute("data-id");
+  const { client } = await enable(page);
+
+  try {
+    await page.keyboard.press("Escape");
+    await page.locator(".stage").click({ position: { x: 40, y: 60 } });
+    await page.mouse.move(4, 4);
+    await page.evaluate(() => document.fonts.ready);
+    const source = await card.screenshot({ path: info.outputPath("pass-live.png") });
+
+    if (nodeId === null || labelId === null) throw new Error("Missing pass layers");
+    const png = await capture(client, nodeId);
+
+    expect(png.readUInt32BE(16)).toBe(320);
+    expect(png.readUInt32BE(20)).toBe(96);
+
+    const output = await page.context().newPage();
+
+    try {
+      await output.goto("data:image/png;base64," + png.toString("base64"));
+
+      const actual = await output
+        .locator("img")
+        .screenshot({ path: info.outputPath("pass-mcp.png") });
+
+      expect(actual.equals(source)).toBe(true);
+    } finally {
+      await output.close();
+    }
+
+    const outOfBounds = await client.callTool({
+      name: "get_screenshot",
+      arguments: { nodeId, region: { x: 304, y: 0, width: 32, height: 12 } },
+    });
+
+    expect(outOfBounds.structuredContent).toMatchObject({ code: "InvalidRegion" });
+
+    const oversized = await client.callTool({
+      name: "get_screenshot",
+      arguments: { nodeId, scale: 1000 },
+    });
+
+    expect(oversized.structuredContent).toMatchObject({ code: "ImageTooLarge" });
+
+    const crop = await capture(client, nodeId, {
+      region: { x: 16, y: 16, width: 64, height: 64 },
+      scale: 2,
+    });
+
+    expect(crop.readUInt32BE(16)).toBe(128);
+    expect(crop.readUInt32BE(20)).toBe(128);
+    const chip = await page.locator('[data-name="Chip"]').getAttribute("data-id");
+
+    if (chip === null) throw new Error("Missing chip");
+    const chipPng = await capture(client, chip, { scale: 2 });
+    expect(crop.equals(chipPng)).toBe(true);
+    const code = await client.callTool({ name: "get_jsx", arguments: { nodeId } });
+    expect(code.structuredContent).toMatchObject({ jsx: expect.stringContaining("Gate 7") });
+    const nested = await capture(client, labelId, { scale: 2 });
+    expect(nested.readUInt32BE(16)).toBe(424);
+    await label.dblclick();
+    const input = page.getByLabel("Edit on canvas");
+    await input.fill('Entry {"B"} </script> & <span>');
+    await input.press("Escape");
+
+    const updated = await client.callTool({
+      name: "get_jsx",
+      arguments: { nodeId, styles: "inline" },
+    });
+
+    const { jsx } = Schema.decodeUnknownSync(Schema.Struct({ jsx: Schema.String }))(
+      updated.structuredContent,
+    );
+
+    expect(jsx).not.toContain("</script>");
+    expect(jsx).toContain(labelId);
+
+    const component = await transformWithOxc("export default () => (" + jsx + ")", "pass.tsx", {
+      jsx: { runtime: "classic" },
+    });
+
+    expect(component.code).toContain("React.createElement");
+    expect(component.code).toContain("Entry");
+    expect(component.code).not.toContain("Gate 7");
+    expect(component.code).toContain("fontSize");
+    expect((await capture(client, nodeId)).equals(png)).toBe(false);
+    await button(page, "Day pass").click();
+    await page.keyboard.press("Control+Shift+h");
+    await expect(card).toHaveCount(0);
+
+    await Promise.all(
+      ["get_screenshot", "get_jsx"].map(async (name) => {
+        const hidden = await client.callTool({ name, arguments: { nodeId: labelId } });
+        expect(hidden.isError).toBe(true);
+        expect(hidden.structuredContent).toMatchObject({ code: "NodeHidden" });
+        const missing = await client.callTool({ name, arguments: { nodeId: "absent" } });
+        expect(missing.structuredContent).toMatchObject({ code: "NodeNotFound" });
+      }),
+    );
+  } finally {
+    await client.close();
+  }
+});
+
+test("MCP images reflect the current scroll position without changing it", async ({ page }) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+
+  const design =
+    '<section layer-name="Stops" style="display:flex;flex-direction:column;overflow:scroll;width:100px;height:80px"><div style="width:100px;height:80px;background:#ff0000"></div><div style="width:100px;height:80px;background:#0000ff"></div></section>';
+
+  await page.getByLabel("Open file").setInputFiles({
+    name: "stops.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(design),
+  });
+  const root = page.locator('[data-name="Stops"]');
+  const contents = root.locator(":scope > .contents");
+  const id = await root.getAttribute("data-id");
+
+  if (id === null) throw new Error("Missing stack");
+  const { client } = await enable(page);
+
+  try {
+    const before = await capture(client, id);
+    await contents.evaluate((node) => {
+      node.scrollTop = 80;
+    });
+    expect(await contents.evaluate((node) => node.scrollTop)).toBe(80);
+    const after = await capture(client, id);
+
+    const colors = await page.evaluate(
+      async (pair) => {
+        return await Promise.all(
+          pair.map(async (data) => {
+            const img = new Image();
+            img.src = "data:image/png;base64," + data;
+            await img.decode();
+            const context = document.createElement("canvas").getContext("2d");
+
+            if (context === null) throw new Error("Missing canvas");
+            context.drawImage(img, 0, 0);
+
+            return Array.from(context.getImageData(50, 40, 1, 1).data);
+          }),
+        );
+      },
+      [before.toString("base64"), after.toString("base64")],
+    );
+
+    expect(colors).toEqual([
+      [255, 0, 0, 255],
+      [0, 0, 255, 255],
+    ]);
+    expect(await contents.evaluate((node) => node.scrollTop)).toBe(80);
+  } finally {
+    await client.close();
   }
 });

@@ -1140,7 +1140,7 @@
       "id": "mcp.screenshot-and-inspect",
       "area": "mcp",
       "title": "MCP visual screenshot and code inspection",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An MCP client can capture a rendered image of any artboard or layer and retrieve its generated HTML/CSS/React code for closed-loop visual verification.",
       "acceptanceCriteria": [
         "Screenshot tool returns a valid rendered image matching the current live canvas state of the requested node.",
@@ -1148,10 +1148,10 @@
         "Missing or hidden target nodes return clear structured errors rather than blank screenshots."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "The local client reads PNGs and inline React JSX. Browser checks cover rendered pixels, zoom-independent sizing, crops, scroll, changed text, JSX compilation and hidden targets. Tailwind, reusable instances and a live comparison remain open."
     },
     {
       "id": "mcp.selection-context",
