@@ -26,6 +26,7 @@ import { movableLayer, type Layer, type LayerId, type Sheet } from "@draftroom/c
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { TypographyControls } from "./typography-controls.tsx";
 import { MetricInput, SelectField, update, type Choice } from "./inspector-fields.tsx";
+import { editable } from "./selection.ts";
 import { session } from "./session.ts";
 
 const icons = {
@@ -622,25 +623,6 @@ function SizeLimits({
   );
 }
 
-export function editable(nodes: readonly Layer[], selected: ReadonlySet<LayerId>) {
-  const blocked = new Set<LayerId>();
-  const result: Layer[] = [];
-
-  for (const layer of nodes) {
-    if (layer.locked || (layer.parent !== null && blocked.has(layer.parent))) {
-      blocked.add(layer.id);
-      continue;
-    }
-
-    if (selected.has(layer.id)) {
-      blocked.add(layer.id);
-      result.push(layer);
-    }
-  }
-
-  return result;
-}
-
 type Details = {
   doc: Sheet;
   selection: ReadonlySet<LayerId>;
@@ -664,14 +646,18 @@ export function Inspector({
   const layers = editable(doc.layers, selection);
   const first = layers[0];
 
-  if (first === undefined)
+  if (first === undefined) {
+    const concealed = doc.layers.some((layer) => selection.has(layer.id) && layer.hidden);
+
     return (
       <aside className="right">
         <section>
-          <h2>{selection.size > 0 ? "Locked layer" : "Canvas"}</h2>
+          <h2>
+            {selection.size > 0 ? (concealed ? "Hidden layer" : "Protected layer") : "Canvas"}
+          </h2>
           <p>
             {selection.size > 0
-              ? "Unlock this layer in the Layers panel to edit it."
+              ? "Show or unlock this layer and its parents in Layers to edit it."
               : "Select a layer to edit its properties."}
           </p>
         </section>
@@ -695,6 +681,8 @@ export function Inspector({
         </section>
       </aside>
     );
+  }
+
   const { id, kind } = first;
   const Icon = first.group === true ? Group : icons[kind];
 

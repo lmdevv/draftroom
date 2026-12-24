@@ -94,20 +94,42 @@ export function ancestry(scene: Scene, parent: LayerId | null) {
   return ancestors;
 }
 
-/** Applies ancestor rotations and scroll offsets in order from root to target. */
-export function insideParent(scene: Scene, parent: LayerId | null, world: Point): Point {
-  let { x, y } = world;
-
-  for (const group of ancestry(scene, parent).toReversed()) {
-    const radians = (-group.rotation * Math.PI) / 180;
-    const dx = x - group.x - group.width / 2;
-    const dy = y - group.y - group.height / 2;
-    const offset = scene.scroll.get(group.id);
-    x = (offset?.x ?? 0) + dx * Math.cos(radians) - dy * Math.sin(radians) + group.width / 2;
-    y = (offset?.y ?? 0) + dx * Math.sin(radians) + dy * Math.cos(radians) + group.height / 2;
+/** Maps points from parent content space into a layer's local box space. */
+export function localPoint(layer: Layer): (point: Point) => Point {
+  if (layer.rotation === 0) {
+    return (point) => ({ x: point.x - layer.x, y: point.y - layer.y });
   }
 
-  return { x, y };
+  const radians = (-layer.rotation * Math.PI) / 180;
+  const cos = Math.cos(radians);
+  const sin = Math.sin(radians);
+  const halfWidth = layer.width / 2;
+  const halfHeight = layer.height / 2;
+  const centerX = layer.x + halfWidth;
+  const centerY = layer.y + halfHeight;
+
+  return (point) => {
+    const dx = point.x - centerX;
+    const dy = point.y - centerY;
+
+    return {
+      x: dx * cos - dy * sin + halfWidth,
+      y: dx * sin + dy * cos + halfHeight,
+    };
+  };
+}
+
+/** Applies ancestor rotations and scroll offsets in order from root to target. */
+export function insideParent(scene: Scene, parent: LayerId | null, world: Point): Point {
+  let point = world;
+
+  for (const group of ancestry(scene, parent).toReversed()) {
+    const local = localPoint(group)(point);
+    const offset = scene.scroll.get(group.id);
+    point = offset === undefined ? local : { x: local.x + offset.x, y: local.y + offset.y };
+  }
+
+  return point;
 }
 
 export function fit(scene: Scene, width: number, height: number): Camera {

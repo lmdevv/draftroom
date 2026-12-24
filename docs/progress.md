@@ -38,6 +38,12 @@ Text layers now share typography settings between the canvas and inline editor. 
 
 The connected Paper resource list exposed no private draft folder during the reference check. No team files were modified. Compare against the same fixture in an isolated session before marking the scenarios verified.
 
+## Selection and protection
+
+A marquee previews intersections before release. Shift adds to the selection. Ctrl or Command bypasses groups and can start a marquee in an empty part of a frame. Ctrl or Command with right-click opens a list of overlapping layers. The [selection tests](../apps/editor/e2e/selection.spec.ts) cover cancellation at 125% zoom, keyboard traversal, picking a covered layer, lock and visibility inheritance, nudges and inspector focus. [Geometry tests](../apps/editor/src/marquee.test.ts) cover nested rotation, clipping and scroll. Hit testing uses rectangular layer bounds. Rounded masks and path outlines still need comparison.
+
+[Paper’s support guide](https://paper.design/docs/support) documents deep selection, the layer picker, hierarchy navigation and lock and visibility shortcuts. Live comparison is pending.
+
 ## Next
 
-Support marquee selection, deep selection and lock and hide guards. Continue with wrapping layers in flex, HTML import and export, and MCP access.
+Wrap selected siblings in a flex frame while preserving existing branches and one-step undo. Follow with HTML import and export and MCP access. Investigate differences in selection scope and hit testing with an isolated Paper fixture.

@@ -483,3 +483,39 @@ textarea.inline:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
+.marquee {
+  position: absolute;
+  pointer-events: none;
+  background: #6346ed15;
+  border: 1px solid var(--accent);
+}
+.layer-picker {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: min(224px, 100vw);
+  max-height: min(360px, 100vh);
+  border: 1px solid var(--line);
+  box-shadow: 0 5px 20px #14122c1c;
+  border-radius: 10px;
+  padding: 6px;
+  color: inherit;
+  overflow: auto;
+}
+.layer-picker h2 {
+  margin: 6px 8px 8px;
+  color: var(--muted);
+}
+.layer-picker button {
+  width: 100%;
+  justify-content: space-between;
+}
+.layer-picker span {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.layer-picker svg {
+  color: var(--accent);
+  flex-shrink: 0;
+}

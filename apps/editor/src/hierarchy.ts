@@ -4,6 +4,7 @@ import {
   type Layer,
   type LayerId,
   type Point,
+  type Box,
   type Command,
 } from "@draftroom/core";
 import { freezeFill } from "./sizing.ts";
@@ -59,8 +60,8 @@ export function relocate(
   };
 }
 
-/** A group encloses the rotated bounds of siblings in their shared coordinate system. */
-export function groupFrame(items: readonly Layer[], id: LayerId, parent: LayerId | null): Layer {
+/** Axis-aligned envelope of rotated rectangles in the same coordinate system. */
+export function enclosingBox(items: readonly (Box & { readonly rotation: number })[]): Box {
   let left = Infinity,
     top = Infinity,
     right = -Infinity,
@@ -84,13 +85,13 @@ export function groupFrame(items: readonly Layer[], id: LayerId, parent: LayerId
     bottom = Math.max(bottom, y + halfHeight);
   }
 
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/** A group encloses the rotated bounds of siblings in their shared coordinate system. */
+export function groupFrame(items: readonly Layer[], id: LayerId, parent: LayerId | null): Layer {
   return {
-    ...newLayer(
-      id,
-      "Frame",
-      { x: left, y: top, width: right - left, height: bottom - top },
-      parent,
-    ),
+    ...newLayer(id, "Frame", enclosingBox(items), parent),
     name: "Group",
     group: true,
     overflow: "visible",

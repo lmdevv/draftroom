@@ -27,7 +27,8 @@ import { Canvas, fresh } from "./canvas.tsx";
 import { freezeFill } from "./sizing.ts";
 import { groupFrame, relativePose, relocate } from "./hierarchy.ts";
 import { axis, flowAxis, copies, fit, indexScene } from "./geometry.ts";
-import { editable, Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
+import { editable, navigate, protectionEdits } from "./selection.ts";
+import { Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
 import { textShortcuts } from "./typography.ts";
 import { session } from "./session.ts";
 
@@ -178,6 +179,7 @@ function Editor() {
 
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     if (
+      e.defaultPrevented ||
       e.target instanceof HTMLSelectElement ||
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLTextAreaElement ||
@@ -185,7 +187,24 @@ function Editor() {
     )
       return;
 
-    if (e.ctrlKey || e.metaKey || e.altKey) {
+    const key = e.key.toLowerCase();
+    const command = e.ctrlKey || e.metaKey;
+
+    if (command && e.shiftKey && (e.code === "KeyL" || (!e.altKey && e.code === "KeyH"))) {
+      const edits = protectionEdits(
+        sheet.layers,
+        selection,
+        e.code === "KeyL" ? "locked" : "hidden",
+        e.altKey,
+      );
+
+      if (edits.size > 0) session.dispatch({ kind: "change", edits });
+      e.preventDefault();
+
+      return;
+    }
+
+    if (command || e.altKey) {
       const edits = textShortcuts(e, members);
 
       if (edits.size > 0) {
@@ -198,24 +217,17 @@ function Editor() {
       if (e.altKey) return;
     }
 
-    const key = e.key.toLowerCase();
-
     if (key === "+" || key === "=") zoom(1.25);
     else if (key === "-") zoom(0.8);
-    else if (e.ctrlKey || e.metaKey) {
+    else if (command && key === "escape") clear();
+    else if (command) {
       if (key === "g") {
         if (e.shiftKey) ungroup();
         else group();
       } else if (key === "d") duplicate();
       else if (key === "z" || key === "y") step(key === "y" || e.shiftKey);
       else if (key === "a")
-        setSelection(
-          new Set(
-            sheet.layers.flatMap((layer) =>
-              layer.parent === null && !layer.hidden ? [layer.id] : [],
-            ),
-          ),
-        );
+        setSelection(navigate(indexScene(sheet), selection, e.shiftKey ? "others" : "all"));
       else if (key === "s") session.download();
       else return;
     } else {
@@ -236,8 +248,23 @@ function Editor() {
 
         if (edits.size > 0) session.dispatch({ kind: "change", edits });
       } else if (key === " ") setSpace(true);
-      else if (key === "escape") clear();
-      else if (key === "backspace" || key === "delete") remove();
+      else if (key === "escape" || key === "\\" || (key === "enter" && e.shiftKey)) {
+        if (tool !== "Select") clear();
+        else setSelection(navigate(indexScene(sheet), selection, "parent"));
+      } else if (key === "enter" && selection.size > 0 && tool === "Select") {
+        const children = navigate(indexScene(sheet), selection, "children");
+
+        if (children.size > 0) setSelection(children);
+      } else if (key === "tab" && selection.size > 0 && tool === "Select") {
+        const nextSelection = navigate(
+          indexScene(sheet),
+          selection,
+          e.shiftKey ? "previous" : "next",
+        );
+
+        if (nextSelection.size === 0) return;
+        setSelection(nextSelection);
+      } else if (key === "backspace" || key === "delete") remove();
       else if (e.shiftKey && e.code === "Digit1") center();
       else if (next !== undefined) choose(next);
       else return;

@@ -24,8 +24,10 @@ import {
 import { ancestry, axis, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
 import { sizeStyle, fixedDimensions } from "./sizing.ts";
 import { relocate } from "./hierarchy.ts";
-import { editable, type Tool } from "./panels.tsx";
+import type { Tool } from "./panels.tsx";
+import { editable, pointerTarget, marqueeSelection } from "./selection.ts";
 import { typeStyle, textBox } from "./typography.ts";
+import { LayerPicker, layersAt, type Picker } from "./layer-picker.tsx";
 import { session } from "./session.ts";
 
 export function fresh() {
@@ -34,6 +36,15 @@ export function fresh() {
 
 type Gesture =
   | { kind: "pan"; start: Point; camera: Camera }
+  | {
+      kind: "marquee";
+      start: Point;
+      end: Point;
+      deep: boolean;
+      additive: boolean;
+      scene: Scene;
+      click: LayerId | undefined;
+    }
   | ({ scene: Scene } & (
       | { kind: "reorder"; start: Point; id: LayerId; parent: LayerId; direction: "row" | "column" }
       | { kind: "draw"; start: Point; draft: Layer }
@@ -206,7 +217,7 @@ function renderTree(
 }
 
 function movement(
-  gesture: Exclude<Gesture, { kind: "pan" }>,
+  gesture: Exclude<Gesture, { kind: "pan" | "marquee" }>,
   end: Point,
   square: boolean,
 ): Command | null {
@@ -362,15 +373,46 @@ export function Canvas({
 }: View) {
   const stage = useRef<HTMLDivElement>(null);
   const [gesture, start] = useState<Gesture | null>(null);
+  const [picker, setPicker] = useState<Picker | null>(null);
   const [pending, preview] = useState<Command | null>(null);
   const [editing, setEditing] = useState<LayerId | null>(null);
   const editor = editing === null ? null : { id: editing, finish: () => setEditing(null) };
   const active = indexScene(pending === null ? doc : apply(doc, pending));
   const panning = space || tool === "Hand";
 
-  function edit() {
-    if (selection.size !== 1 || tool !== "Select" || panning || gesture !== null) return false;
-    const layer = editable(doc.layers, selection)[0];
+  function marqueeResult(current: Extract<Gesture, { kind: "marquee" }>, end: Point) {
+    const base = new Set(current.additive ? selection : []);
+
+    if (current.start.x === end.x && current.start.y === end.y) {
+      if (current.click !== undefined) {
+        if (base.has(current.click)) base.delete(current.click);
+        else base.add(current.click);
+      }
+
+      return base;
+    }
+
+    return marqueeSelection(
+      current.scene,
+      toWorld(camera, current.start),
+      toWorld(camera, end),
+      current.deep,
+      base,
+    );
+  }
+
+  const marked = gesture?.kind === "marquee" ? marqueeResult(gesture, gesture.end) : selection;
+  const outlines = new Set(editable(doc.layers, marked).map((layer) => layer.id));
+
+  function edit(id?: LayerId) {
+    if (
+      (id === undefined && selection.size !== 1) ||
+      tool !== "Select" ||
+      panning ||
+      gesture !== null
+    )
+      return false;
+    const layer = editable(doc.layers, id === undefined ? selection : new Set([id]))[0];
 
     if (layer === undefined || layer.kind !== "Text" || layer.hidden) return false;
     setEditing(layer.id);
@@ -380,7 +422,12 @@ export function Canvas({
 
   const activate = useEffectEvent((event: KeyboardEvent) => {
     if (
+      picker !== null ||
       event.key !== "Enter" ||
+      event.shiftKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
       event.isComposing ||
       event.target instanceof HTMLSelectElement ||
       event.target instanceof HTMLInputElement ||
@@ -396,17 +443,23 @@ export function Canvas({
     preview(null);
   }
 
+  const escape = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key === "Escape" && gesture !== null) {
+      e.preventDefault();
+      cancel();
+    } else activate(e);
+  });
+
   useEffect(() => {
-    function escape(e: KeyboardEvent) {
-      if (e.key === "Escape") cancel();
-      else activate(e);
+    function keydown(e: KeyboardEvent) {
+      escape(e);
     }
 
-    window.addEventListener("keydown", escape);
+    window.addEventListener("keydown", keydown, true);
     window.addEventListener("blur", cancel);
 
     return () => {
-      window.removeEventListener("keydown", escape);
+      window.removeEventListener("keydown", keydown, true);
       window.removeEventListener("blur", cancel);
     };
   }, []);
@@ -467,17 +520,13 @@ export function Canvas({
     const at = toWorld(camera, point);
     const target = e.target;
     const direct = target instanceof Element ? target.closest<HTMLElement>("[data-id]") : null;
-    const group = direct?.closest<HTMLElement>("[data-group]");
+    const id = direct?.dataset.id;
+    const deep = e.ctrlKey || e.metaKey;
 
-    const el =
-      tool === "Select" &&
-      direct?.dataset.id !== undefined &&
-      !selection.has(LayerId.make(direct.dataset.id))
-        ? (group ?? direct)
-        : direct;
-
-    const id = el?.dataset.id;
-    const hit = id === undefined ? undefined : scene.byId.get(LayerId.make(id));
+    const hit =
+      id === undefined
+        ? undefined
+        : pointerTarget(scene, LayerId.make(id), selection, deep || tool !== "Select");
 
     if (tool !== "Select") {
       const parent = hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null);
@@ -502,8 +551,22 @@ export function Canvas({
       return;
     }
 
-    if (hit === undefined) {
-      setSelection(new Set());
+    if (
+      hit === undefined ||
+      (deep &&
+        hit.kind === "Frame" &&
+        target instanceof Element &&
+        target.classList.contains("contents"))
+    ) {
+      start({
+        kind: "marquee",
+        start: point,
+        end: point,
+        scene,
+        deep,
+        additive: e.shiftKey,
+        click: hit?.id,
+      });
 
       return;
     }
@@ -543,7 +606,10 @@ export function Canvas({
     start({ kind: "move", layers, start: at, scene });
   }
 
-  function drag(current: Exclude<Gesture, { kind: "pan" }>, e: PointerEvent<HTMLDivElement>) {
+  function drag(
+    current: Exclude<Gesture, { kind: "pan" | "marquee" }>,
+    e: PointerEvent<HTMLDivElement>,
+  ) {
     const end = toWorld(camera, location(e));
 
     if ((current.kind === "move" || current.kind === "reorder") && !e.shiftKey) {
@@ -583,13 +649,15 @@ export function Canvas({
         x: gesture.camera.x + point.x - gesture.start.x,
         y: gesture.camera.y + point.y - gesture.start.y,
       });
-    } else preview(drag(gesture, e));
+    } else if (gesture.kind === "marquee") start({ ...gesture, end: point });
+    else preview(drag(gesture, e));
   }
 
   function finish(e: PointerEvent<HTMLDivElement>) {
     if (!e.isPrimary || gesture === null) return;
 
-    if (gesture.kind !== "pan" && (gesture.kind === "draw" || pending !== null)) {
+    if (gesture.kind === "marquee") setSelection(marqueeResult(gesture, location(e)));
+    else if (gesture.kind !== "pan" && (gesture.kind === "draw" || pending !== null)) {
       const command = drag(gesture, e);
 
       if (command !== null) session.dispatch(command);
@@ -607,38 +675,88 @@ export function Canvas({
   const grid = 24 * camera.zoom;
 
   return (
-    <div
-      ref={stage}
-      className="stage"
-      data-testid="canvas"
-      style={{
-        cursor,
-        backgroundSize: String(grid) + "px " + String(grid) + "px",
-        backgroundPosition: String(camera.x) + "px " + String(camera.y) + "px",
-      }}
-      onDoubleClick={(e) => {
-        if (!(e.target instanceof HTMLTextAreaElement)) edit();
-      }}
-      onPointerDown={begin}
-      onPointerMove={move}
-      onPointerUp={finish}
-      onPointerCancel={cancel}
-    >
+    <>
       <div
-        className="camera"
-        style={{
-          transform:
-            "translate(" +
-            String(camera.x) +
-            "px," +
-            String(camera.y) +
-            "px) scale(" +
-            String(camera.zoom) +
-            ")",
+        onContextMenu={(event) => {
+          if ((!event.ctrlKey && !event.metaKey) || editing !== null) return;
+          event.preventDefault();
+
+          const menu = layersAt(event.currentTarget, active, {
+            x: event.clientX,
+            y: event.clientY,
+          });
+
+          setPicker(menu.layers.length > 0 ? menu : null);
         }}
+        ref={stage}
+        className="stage"
+        data-testid="canvas"
+        style={{
+          cursor,
+          backgroundSize: String(grid) + "px " + String(grid) + "px",
+          backgroundPosition: String(camera.x) + "px " + String(camera.y) + "px",
+        }}
+        onDoubleClick={(e) => {
+          if (e.target instanceof HTMLTextAreaElement || panning || tool !== "Select") return;
+
+          const element = document
+            .elementFromPoint(e.clientX, e.clientY)
+            ?.closest<HTMLElement>("[data-id]");
+
+          if (element?.dataset.id === undefined || !e.currentTarget.contains(element)) return;
+          const hit = pointerTarget(active, LayerId.make(element.dataset.id), selection, true);
+
+          if (hit === undefined) return;
+          setSelection(new Set([hit.id]));
+
+          if (hit.kind === "Text") edit(hit.id);
+        }}
+        onPointerDown={begin}
+        onPointerMove={move}
+        onPointerUp={finish}
+        onPointerCancel={cancel}
       >
-        {renderTree(active, null, selection, camera.zoom, editor, pending)}
+        <div
+          className="camera"
+          style={{
+            transform:
+              "translate(" +
+              String(camera.x) +
+              "px," +
+              String(camera.y) +
+              "px) scale(" +
+              String(camera.zoom) +
+              ")",
+          }}
+        >
+          {renderTree(active, null, outlines, camera.zoom, editor, pending)}
+        </div>
+        {gesture?.kind === "marquee" &&
+        (gesture.start.x !== gesture.end.x || gesture.start.y !== gesture.end.y) ? (
+          <div
+            className="marquee"
+            data-testid="marquee"
+            style={{
+              left: Math.min(gesture.start.x, gesture.end.x),
+              top: Math.min(gesture.start.y, gesture.end.y),
+              width: Math.abs(gesture.end.x - gesture.start.x),
+              height: Math.abs(gesture.end.y - gesture.start.y),
+            }}
+          />
+        ) : null}
       </div>
-    </div>
+      {picker === null ? null : (
+        <LayerPicker
+          picker={picker}
+          selection={selection}
+          dismiss={() => setPicker(null)}
+          choose={(id) => {
+            setPicker(null);
+            setSelection(new Set([id]));
+            choose("Select");
+          }}
+        />
+      )}
+    </>
   );
 }

@@ -205,7 +205,7 @@
       "id": "input.marquee-selection",
       "area": "input",
       "title": "Marquee, additive, and deep selection",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Users can click-select top-level items, drag a marquee to select intersecting layers, Shift+click to toggle selection membership, and Cmd/Ctrl+click or double-click to select deeply nested layers.",
       "acceptanceCriteria": [
         "Marquee drag selects all visible, unlocked layers intersecting the marquee rectangle.",
@@ -213,16 +213,16 @@
         "Deep-select bypasses parent frame wrappers to target the topmost nested layer under the pointer."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/selection.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Tests cover reverse and additive drags at 125% zoom, Escape, deep selection, parent and sibling navigation, and picking obscured layers. Geometry tests cover rotated and scrolled rectangular clips. Direct comparison is pending."
     },
     {
       "id": "input.keyboard-shortcuts",
       "area": "input",
       "title": "Core keyboard shortcuts and focus isolation",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Tool switches, arrow nudging (1px / 10px with Shift), duplicate, delete, and undo/redo respond reliably on the canvas without firing while typing in text fields or inline text layers.",
       "acceptanceCriteria": [
         "Single-key tool shortcuts switch active tools when focus is on the canvas.",
@@ -230,10 +230,10 @@
         "Typing inside inspector inputs or an active text layer never triggers canvas deletion or tool switches."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/selection.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Chromium verifies tool switching, nudging by one and ten, duplicate, delete, undo, redo and inspector focus. Inline typing and clipboard tests also run in editor.spec.ts. Direct comparison is pending."
     },
     {
       "id": "input.trackpad-gestures",
@@ -273,7 +273,7 @@
       "id": "input.lock-hide-guards",
       "area": "input",
       "title": "Locked and hidden layer interaction guards",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Locked layers resist pointer drags, resize handles, and keyboard nudges/deletes on the canvas, while hidden layers are skipped by canvas rendering and hit-testing.",
       "acceptanceCriteria": [
         "Clicking or marquee-dragging over a locked layer on the canvas does not move or modify it.",
@@ -281,10 +281,10 @@
         "Both locked and hidden states remain toggleable from the layers panel."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/selection.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Chromium covers protected descendants, disabled handles, keyboard and pointer guards, click through, visibility toggles, unlocking and reload. Direct comparison is pending."
     },
     {
       "id": "layout.flex-stack",

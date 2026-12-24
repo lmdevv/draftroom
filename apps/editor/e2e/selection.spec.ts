@@ -1,0 +1,293 @@
+import { expect, test, type Page, type Locator } from "@playwright/test";
+import { LayerId, newLayer, type Sheet } from "@draftroom/core";
+
+const leaf = {
+  ...newLayer(LayerId.make("mint"), "Rectangle", { x: 0, y: 0, width: 90, height: 80 }),
+  name: "Mint",
+  fill: "#42b6a5",
+};
+
+const plum = { ...leaf, id: LayerId.make("plum"), name: "Plum", x: 130, fill: "#6b45cd" };
+
+const sunset = { ...leaf, id: LayerId.make("sunset"), name: "Sunset", x: 260, fill: "#f96d4e" };
+
+const safety = {
+  ...leaf,
+  id: LayerId.make("safe"),
+  name: "Safe",
+  y: 125,
+  locked: true,
+  fill: "#f8b34a",
+};
+
+const hidden = { ...plum, id: LayerId.make("hidden"), name: "Invisible", y: 125, hidden: true };
+
+const fixture: Sheet = {
+  version: 1,
+  name: "Swatches",
+  layers: [leaf, plum, sunset, safety, hidden],
+};
+
+const frame = {
+  ...newLayer(LayerId.make("board"), "Frame", { x: 0, y: 0, width: 380, height: 280 }),
+  name: "Board",
+};
+
+const group = {
+  ...frame,
+  id: LayerId.make("g"),
+  parent: frame.id,
+  x: 35,
+  y: 55,
+  width: 225,
+  height: 95,
+  group: true as const,
+  name: "Palette",
+  overflow: "visible" as const,
+};
+
+const tree: Sheet = {
+  ...fixture,
+  layers: [
+    frame,
+    group,
+    { ...leaf, parent: group.id },
+    { ...plum, parent: group.id },
+    { ...safety, parent: group.id },
+    { ...hidden, parent: group.id },
+    { ...sunset, parent: frame.id, y: 175 },
+  ],
+};
+
+function item(page: Page, name: string) {
+  return page.getByRole("button", { name, exact: true });
+}
+
+async function open(page: Page, sheet: Sheet = fixture) {
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "swatches.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(sheet)),
+  });
+  await expect(item(page, "Mint")).toBeVisible();
+}
+
+async function bounds(locator: Locator) {
+  const box = await locator.boundingBox();
+
+  if (box === null) throw new Error("Missing swatch");
+
+  return box;
+}
+
+function chosen(page: Page) {
+  return page.locator('.item[aria-pressed="true"]');
+}
+
+function layer(page: Page, id: string) {
+  return page.locator('[data-id="' + id + '"]');
+}
+
+test("reverse marquee at 125% selects intersections, previews, adds and cancels without history", async ({
+  page,
+}, info) => {
+  await open(page);
+  await page.keyboard.press("=");
+  const box = await bounds(layer(page, "mint"));
+  await page.mouse.move(box.x + 295, box.y + 35);
+  await page.mouse.down();
+  await page.mouse.move(box.x - 12, box.y + 210, { steps: 6 });
+  await expect(page.getByTestId("marquee")).toBeVisible();
+  await expect(page.locator(".bounds")).toHaveCount(2);
+  await page.screenshot({ path: info.outputPath("marquee.png") });
+  await page.mouse.up();
+  await expect(chosen(page)).toHaveText(["Plum", "Mint"]);
+  await layer(page, "mint").click({ modifiers: ["Shift"] });
+  await expect(chosen(page)).toHaveText(["Plum"]);
+  await page.keyboard.down("Shift");
+  await page.mouse.move(box.x + 480, box.y - 20);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 400, box.y + 65, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up("Shift");
+  await expect(chosen(page)).toHaveText(["Sunset", "Plum"]);
+  await page.mouse.move(box.x - 35, box.y - 10);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 40, box.y + 30, { steps: 4 });
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect(page.getByTestId("marquee")).toHaveCount(0);
+  await expect(chosen(page)).toHaveText(["Sunset", "Plum"]);
+  await page.keyboard.press("Shift+ArrowRight");
+  expect((await bounds(layer(page, "plum"))).x).toBeCloseTo(box.x + 175);
+  await page.keyboard.press("Control+z");
+  expect((await bounds(layer(page, "plum"))).x).toBeCloseTo(box.x + 162.5);
+  await item(page, "Undo").click();
+  await expect(item(page, "Mint")).toHaveCount(0);
+});
+
+test("deep selection navigates groups, siblings and parents while skipping protected layers", async ({
+  page,
+}) => {
+  await open(page, tree);
+  const mint = layer(page, "mint");
+  await mint.click();
+  await expect(chosen(page)).toHaveText(["Palette"]);
+  await mint.click({ modifiers: ["Control"] });
+  await expect(chosen(page)).toHaveText(["Mint"]);
+  await page.keyboard.press("Tab");
+  await expect(chosen(page)).toHaveText(["Plum"]);
+  await page.keyboard.press("Tab");
+  await expect(chosen(page)).toHaveText(["Mint"]);
+  await page.keyboard.press("Shift+Tab");
+  await expect(chosen(page)).toHaveText(["Plum"]);
+  await page.keyboard.press("Control+Shift+a");
+  await expect(chosen(page)).toHaveText(["Mint"]);
+  await page.keyboard.press("Control+a");
+  await expect(chosen(page)).toHaveText(["Plum", "Mint"]);
+  await page.keyboard.press("Escape");
+  await expect(chosen(page)).toHaveText(["Palette"]);
+  await page.keyboard.press("Enter");
+  await expect(chosen(page)).toHaveText(["Plum", "Mint"]);
+  await page.keyboard.press("Shift+Enter");
+  await page.keyboard.press("Escape");
+  await expect(chosen(page)).toHaveText(["Board"]);
+  await page.keyboard.press("Escape");
+  await expect(chosen(page)).toHaveCount(0);
+  await layer(page, "plum").dblclick();
+  await expect(chosen(page)).toHaveText(["Plum"]);
+  await page.keyboard.press("Control+Escape");
+  await expect(chosen(page)).toHaveCount(0);
+});
+
+test("locked or hidden branches cannot be nudged, resized or deleted", async ({ page }) => {
+  await open(page, tree);
+  const palette = layer(page, "g");
+  const mint = layer(page, "mint");
+  const before = await bounds(mint);
+  const paletteRow = page.locator(".row").filter({ has: item(page, "Palette") });
+  await item(page, "Palette").click();
+  await page.keyboard.press("Control+Shift+l");
+  await expect(paletteRow.getByRole("button", { name: "Unlock", exact: true })).toBeVisible();
+  await item(page, "Mint").click();
+  await expect(palette.locator("[data-resize]")).toHaveCount(0);
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Delete");
+  expect(await bounds(mint)).toEqual(before);
+  await paletteRow.getByRole("button", { name: "Unlock", exact: true }).click();
+  await expect(mint.locator("[data-resize]")).toHaveCount(1);
+  await item(page, "Palette").click();
+  await page.keyboard.press("Control+Shift+h");
+  await expect(palette).toHaveCount(0);
+  await item(page, "Mint").click();
+  await page.keyboard.press("Delete");
+  await expect(item(page, "Mint")).toBeVisible();
+  await paletteRow.getByRole("button", { name: "Show", exact: true }).click();
+  expect(await bounds(mint)).toEqual(before);
+  await page.keyboard.press("Control+Alt+Shift+l");
+  await expect(page.getByRole("button", { name: "Unlock", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect(page.getByRole("button", { name: "Unlock", exact: true })).toHaveCount(1);
+  await page.reload();
+  await expect(layer(page, "safe")).toHaveCSS("pointer-events", "none");
+  await expect(layer(page, "hidden")).toHaveCount(0);
+});
+
+test("a locked top layer lets clicks through and never moves with a marquee", async ({ page }) => {
+  const cover = { ...safety, x: 30, y: 20 };
+  await open(page, { ...fixture, layers: [leaf, cover, { ...hidden, x: 30, y: 20 }] });
+  const mint = layer(page, "mint");
+  const before = await bounds(layer(page, "safe"));
+  await page.mouse.click(before.x + 8, before.y + 8);
+  await expect(chosen(page)).toHaveText(["Mint"]);
+  await page.mouse.move(before.x + 120, before.y + 110);
+  await page.mouse.down();
+  await page.mouse.move(before.x + 20, before.y + 20, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.press("ArrowRight");
+  expect(await bounds(layer(page, "safe"))).toEqual(before);
+  await page.keyboard.press("Delete");
+  await expect(mint).toHaveCount(0);
+  await expect(layer(page, "safe")).toHaveCount(1);
+  await expect(item(page, "Invisible")).toBeVisible();
+  await page.mouse.move(before.x + 40, before.y + 40);
+  await page.mouse.down();
+  await page.mouse.move(before.x + 90, before.y + 80, { steps: 4 });
+  await page.mouse.up();
+  await expect(chosen(page)).toHaveCount(0);
+  expect(await bounds(layer(page, "safe"))).toEqual(before);
+});
+
+test("deep marquee starts in a frame and bypasses the group without moving the frame", async ({
+  page,
+}) => {
+  await open(page, tree);
+  const board = layer(page, "board");
+  const before = await bounds(board);
+  await page.keyboard.down("Control");
+  await page.mouse.move(before.x + 10, before.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(before.x + 230, before.y + 100, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up("Control");
+  await expect(chosen(page)).toHaveText(["Plum", "Mint"]);
+  expect(await bounds(board)).toEqual(before);
+});
+
+test("canvas keys respect text fields, nudge in world units and keep undo boundaries", async ({
+  page,
+}) => {
+  await open(page);
+  const mint = layer(page, "mint");
+  const before = await bounds(mint);
+  await mint.click();
+  const name = page.getByLabel("Layer name");
+  await name.fill("Dusk");
+  await name.press("Control+a");
+  await name.press("Delete");
+  await name.pressSequentially("vfort");
+  await name.press("Enter");
+  await expect(item(page, "vfort")).toHaveAttribute("aria-pressed", "true");
+  await expect(item(page, "Select")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Shift+ArrowDown");
+  expect(await bounds(mint)).toMatchObject({ x: before.x + 1, y: before.y + 10 });
+  await page.keyboard.press("Control+z");
+  expect(await bounds(mint)).toMatchObject({ x: before.x + 1, y: before.y });
+  await page.keyboard.press("Control+Shift+z");
+  expect(await bounds(mint)).toMatchObject({ x: before.x + 1, y: before.y + 10 });
+  await page.keyboard.press("r");
+  await expect(item(page, "Rectangle")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("v");
+  await mint.click();
+  await page.keyboard.press("Control+d");
+  await expect(item(page, "vfort")).toHaveCount(2);
+  await page.keyboard.press("Delete");
+  await expect(item(page, "vfort")).toHaveCount(1);
+});
+
+test("the layer picker reaches covered layers and dismisses without changing selection", async ({
+  page,
+}, info) => {
+  await open(page, {
+    ...tree,
+    layers: [
+      ...tree.layers,
+      { ...sunset, parent: frame.id, id: LayerId.make("cover"), x: 50, y: 70, name: "Cover" },
+    ],
+  });
+  const cover = layer(page, "cover");
+  await cover.click();
+  await cover.click({ button: "right", modifiers: ["Control"] });
+  const picker = page.getByRole("group", { name: "Layers at pointer" });
+  await expect(picker.getByRole("button")).toHaveText(["Cover", "Mint", "Palette", "Board"]);
+  await page.screenshot({ path: info.outputPath("picker.png") });
+  await page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await expect(chosen(page)).toHaveText(["Cover"]);
+  await cover.click({ button: "right", modifiers: ["Control"] });
+  await picker.getByRole("button", { name: "Mint", exact: true }).click();
+  await expect(picker).toBeHidden();
+  await expect(chosen(page)).toHaveText(["Mint"]);
+});
