@@ -47,12 +47,14 @@ export function LayerPicker({
   exportScale,
   choose,
   copySelection,
+  transfer,
   dismiss,
 }: {
   readonly picker: Picker;
   readonly selection: ReadonlySet<LayerId>;
   readonly exportScale: 1 | 2 | 3;
   readonly choose: (id: LayerId) => void;
+  readonly transfer: (action: "copy" | "cut") => void;
   readonly copySelection: (options: CopyOptions) => void;
   readonly dismiss: () => void;
 }) {
@@ -168,6 +170,21 @@ export function LayerPicker({
           >
             <span>Clone tag</span>
           </button>
+          <h2>Layers</h2>
+          {(["copy", "cut"] as const).map((action) => (
+            <button
+              type="button"
+              key={action}
+              onKeyDown={onKeyDown}
+              onClick={() => {
+                dismiss();
+                transfer(action);
+              }}
+            >
+              <span>{action === "copy" ? "Copy layers" : "Cut layers"}</span>
+              <kbd>{action === "copy" ? "⌘ / Ctrl C" : "⌘ / Ctrl X"}</kbd>
+            </button>
+          ))}
         </>
       )}
     </fieldset>

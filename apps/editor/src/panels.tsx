@@ -712,6 +712,8 @@ export function Inspector({
             ["Zoom in / out", "Z / Alt Z"],
             ["Zoom to fit", "Shift 1"],
             ["Zoom to selection", "Shift 2"],
+            ["Copy / Cut", "⌘ / Ctrl C / X"],
+            ["Paste", "⌘ / Ctrl V"],
             ["Duplicate", "⌘ / Ctrl D"],
             ["Rename layer", "⌘ / Ctrl R"],
             ["Collapse layers", "Alt / Option L"],

@@ -252,6 +252,12 @@ The [Garden tests](../apps/editor/e2e/eyedropper.spec.ts) sample an opaque green
 
 [Paper’s shortcuts](https://paper.design/docs/support) describe I for fill and hex copy. Its [build log](https://paper.design/build-log) describes grid suppression. Draftroom takes one sRGB snapshot of the visible canvas per activation and limits its backing store to 16 megapixels. The inspector can also target borders and glyph outlines. Compare these destinations, sampling outside artwork, antialiasing and wide color directly.
 
+## Native layer clipboard
+
+Copy and cut put a versioned snapshot of editable branches on the system clipboard. The [transfer tests](../packages/core/src/transfer.test.ts) check schema validation, line endings, pins and protected descendants. The [Bay tests](../apps/editor/e2e/clipboard.spec.ts) paste a pinned pass into a bordered frame, duplicate it, undo, redo and reload. Cut can restore the branch in a new file. A denied write or a selection change during the write leaves the source intact. Text fields and inline editing keep their native clipboard behavior.
+
+I inspected the context menu, the original and pasted passes, and a flex row with two pasted siblings. The tests also compare distances across rotated parents. [Paper’s shortcuts](https://paper.design/docs/support) list copy, cut, paste and duplicate. Compare exact placement, group targets, repeated paste and pin handling with original fixtures. Draftroom centers content in a different selected frame and uses the duplicate offset for siblings.
+
 ## Next
 
-Copy and cut native layer trees. Test paste into selected frames, fresh IDs, nested layout, protected descendants, failure recovery and undo. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.
+Implement paste on top and paste to replace. Check multiple selections, rotated and scrolled destinations, protected branches, clipboard failures and undo. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.

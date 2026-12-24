@@ -165,6 +165,9 @@ export function insideParent(scene: Scene, parent: LayerId | null, world: Point)
   return point;
 }
 
+/** Leave an offset so a new sibling does not obscure the original. */
+export const duplicateOffset = 20;
+
 export function copies(doc: Sheet, selection: ReadonlySet<LayerId>, newId: () => LayerId) {
   const included = descendants(doc, selection);
   const source = doc.layers.filter((layer) => included.has(layer.id));
@@ -172,7 +175,7 @@ export function copies(doc: Sheet, selection: ReadonlySet<LayerId>, newId: () =>
   return copyLayers(source, newId, (layer) => ({
     parent: layer.parent,
     pins: layer.pins ?? null,
-    x: layer.x + 20,
-    y: layer.y + 20,
+    x: layer.x + duplicateOffset,
+    y: layer.y + duplicateOffset,
   }));
 }

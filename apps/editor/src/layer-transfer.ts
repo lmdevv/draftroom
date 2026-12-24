@@ -1,0 +1,97 @@
+import {
+  copyLayers,
+  descendants,
+  type Layer,
+  type LayerId,
+  type Point,
+  type Sheet,
+} from "@draftroom/core";
+import { contentOffset, duplicateOffset, type Scene } from "./geometry.ts";
+import { enclosingBox, relativePose } from "./hierarchy.ts";
+
+/** Detach only the editable roots. Descendants retain their saved layout, pins and protection. */
+export function detachBranches(
+  sheet: Sheet,
+  scene: Scene,
+  roots: readonly Layer[],
+): readonly Layer[] {
+  const ids = new Set(roots.map((root) => root.id));
+  const included = descendants(sheet, ids);
+  const siblings = roots.every((root) => root.parent === roots[0]?.parent);
+
+  const layers: Layer[] = [];
+
+  for (const item of sheet.layers) {
+    if (!included.has(item.id)) continue;
+
+    if (!ids.has(item.id)) {
+      layers.push(item);
+      continue;
+    }
+
+    const layer = scene.byId.get(item.id) ?? item;
+    const pose = siblings ? {} : relativePose(scene, layer, null, { x: 0, y: 0 });
+    layers.push({ ...layer, ...pose, parent: null });
+  }
+
+  return layers;
+}
+
+function destination(
+  scene: Scene,
+  selection: readonly Layer[],
+  center: Point,
+  roots: readonly Layer[],
+) {
+  const target = selection[0];
+
+  if (target === undefined) return { parent: null, center };
+
+  if (
+    selection.length === 1 &&
+    target.kind === "Frame" &&
+    target.group !== true &&
+    !roots.some((root) => root.id === target.id)
+  ) {
+    const frame = scene.byId.get(target.id) ?? target;
+    const offset = contentOffset(scene, frame);
+
+    return {
+      parent: frame.id,
+      center: { x: frame.width / 2 + offset.x, y: frame.height / 2 + offset.y },
+    };
+  }
+
+  if (!selection.every((layer) => layer.parent === target.parent)) return { parent: null, center };
+  const bounds = enclosingBox(selection.map((item) => scene.byId.get(item.id) ?? item));
+
+  return {
+    parent: target.parent,
+    center: {
+      x: bounds.x + bounds.width / 2 + duplicateOffset,
+      y: bounds.y + bounds.height / 2 + duplicateOffset,
+    },
+  };
+}
+
+/** Move the clipboard's entire envelope as one unit, then remap all internal links. */
+export function placeBranches(
+  layers: readonly Layer[],
+  scene: Scene,
+  selection: readonly Layer[],
+  center: Point,
+  fresh: () => LayerId,
+) {
+  const roots = layers.filter((layer) => layer.parent === null);
+  const bounds = enclosingBox(roots);
+  const at = destination(scene, selection, center, roots);
+  const dx = at.center.x - bounds.width / 2 - bounds.x;
+  const dy = at.center.y - bounds.height / 2 - bounds.y;
+
+  return copyLayers(layers, fresh, (root) => ({
+    x: root.x + dx,
+    y: root.y + dy,
+    parent: at.parent,
+    pins: at.parent === null ? null : (root.pins ?? null),
+  }));
+}

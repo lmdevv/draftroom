@@ -1,6 +1,8 @@
 import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
   commit,
+  encodeLayers,
+  decodeLayers,
   editableRoots,
   activePage,
   changePage,
@@ -18,7 +20,8 @@ import {
   type Point,
 } from "@draftroom/core";
 import { importHtml } from "./import-html.ts";
-import { copyHex, copyLayer } from "./copy-layer.ts";
+import { placeBranches } from "./layer-transfer.ts";
+import { writeClipboardText, copyLayer } from "./copy-layer.ts";
 import { exportLayer, type ExportRequest } from "./export-layer.ts";
 import type { Scene } from "./geometry.ts";
 import { opacityValue } from "./numeric-shortcuts.ts";
@@ -325,11 +328,56 @@ const edit = Effect.fn("document.edit")(function* (
   );
 });
 
+const pasteLayers = Effect.fn("document.pasteLayers")(function* (
+  text: string,
+  scene: Scene,
+  selection: readonly Layer[],
+  center: Point,
+  fresh: () => LayerId,
+) {
+  const source = yield* decodeLayers(text);
+  const { layers, roots } = placeBranches(source, scene, selection, center, fresh);
+
+  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+    Effect.gen(function* () {
+      const sheet = yield* commit(current.sheet, { kind: "add", layers });
+      const next = yield* replace(current, sheet);
+
+      return [roots, next] as const;
+    }),
+  );
+});
+
 export const session = {
+  copyBranches: (layers: readonly Layer[]) =>
+    Effect.runPromise(
+      encodeLayers(layers).pipe(
+        Effect.flatMap(writeClipboardText),
+        Effect.flatMap(() => report("Copied layers")),
+        Effect.as(true),
+        Effect.catchTags({
+          ClipboardFailure: () =>
+            Effect.as(report("Clipboard unavailable. Layers unchanged."), false),
+          SchemaError: () => Effect.as(report("Could not copy layers."), false),
+        }),
+      ),
+    ),
+  pasteLayers: (
+    text: string,
+    scene: Scene,
+    selection: readonly Layer[],
+    center: Point,
+    fresh: () => LayerId,
+  ) =>
+    Effect.runSync(
+      pasteLayers(text, scene, selection, center, fresh).pipe(
+        Effect.catchTag("SchemaError", () => report("Invalid Draftroom layers. Nothing pasted.")),
+      ),
+    ),
   sampleFailed: () => Effect.runSync(report("Could not sample canvas colors.")),
   copyColor: (hex: string) =>
     Effect.runPromise(
-      copyHex(hex).pipe(
+      writeClipboardText(hex).pipe(
         Effect.flatMap(() => report("Copied " + hex)),
         Effect.catchTag("ClipboardFailure", () => report("Clipboard unavailable. Color " + hex)),
       ),

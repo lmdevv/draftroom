@@ -75,6 +75,7 @@ type View = {
   choose: (tool: Tool) => void;
   setCamera: (camera: Camera) => void;
   setSelection: (selection: Set<LayerId>) => void;
+  transfer: (action: "copy" | "cut") => void;
   copySelection: (options: CopyOptions) => void;
 };
 
@@ -250,6 +251,7 @@ export function Canvas({
   setCamera,
   choose,
   copySelection,
+  transfer,
 }: View) {
   const stage = useRef<HTMLDivElement>(null);
   const [gesture, start] = useState<Gesture | null>(null);
@@ -729,6 +731,7 @@ export function Canvas({
             setSelection(new Set([id]));
             choose("Select");
           }}
+          transfer={transfer}
           copySelection={copySelection}
         />
       )}

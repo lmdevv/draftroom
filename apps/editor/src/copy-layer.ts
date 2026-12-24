@@ -10,10 +10,10 @@ class ClipboardFailure extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ClipboardFailure", {}) {}
 
-/** Copy an sRGB value on the original user activation. */
-export function copyHex(hex: string) {
+/** Share the browser write and its failure channel across text clipboard formats. */
+export function writeClipboardText(text: string) {
   return Effect.tryPromise({
-    try: () => navigator.clipboard.writeText(hex),
+    try: () => navigator.clipboard.writeText(text),
     catch: () => new ClipboardFailure(),
   });
 }
@@ -49,10 +49,7 @@ export const copyLayer = Effect.fn("layer.copy")(function* (
       const { selected, props } = yield* renderBranch(scene, node, "tsx");
       const jsx = exportJsx(selected, props, options.format === "react" ? "inline" : "tailwind");
 
-      yield* Effect.tryPromise({
-        try: () => navigator.clipboard.writeText(jsx),
-        catch: () => new ClipboardFailure(),
-      });
+      yield* writeClipboardText(jsx);
 
       return options.format === "react" ? "Copied React" : "Copied Tailwind";
     }

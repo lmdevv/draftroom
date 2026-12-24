@@ -451,18 +451,19 @@
       "id": "input.clipboard-roundtrip",
       "area": "input",
       "title": "Copy, cut, paste, and duplicate layers",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Copying, cutting, pasting, and duplicating single or nested layers preserves properties and parent-child structure while assigning fresh unique IDs.",
       "acceptanceCriteria": [
         "Pasting a copied subtree generates distinct layer IDs for every node while preserving internal parent links.",
         "Pasting while a target frame is selected inserts the pasted layers inside that frame.",
-        "Duplicate places a copy at a predictable offset or sibling slot in a single undoable step."
+        "Duplicate places a copy at a predictable offset or sibling slot in a single undoable step.",
+        "A cut removes the selected branches only after a successful copy. Paste can restore them after changing files."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/clipboard.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "https://paper.design/docs/support documents the shortcuts. Bay tests nested copy, cross-file cut and paste, independent IDs, flex order, protected descendants and rotated parents. Denied or delayed writes preserve the source. Compare default destinations, offsets and root pins directly in Paper."
     },
     {
       "id": "input.paste-placement",

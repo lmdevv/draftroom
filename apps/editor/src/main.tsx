@@ -33,6 +33,7 @@ import {
 } from "lucide-react";
 import {
   editableRoots,
+  layerClipboardMarker,
   swapPaints,
   toWorld,
   zoomAt,
@@ -48,6 +49,7 @@ import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
 import { Pages } from "./pages.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
 import { Canvas, fresh } from "./canvas.tsx";
+import { detachBranches } from "./layer-transfer.ts";
 import { useNudgeSettings } from "./nudge.ts";
 import { freezeFill } from "./sizing.ts";
 import { wrapLayers, removeFlexLayout, relativePose, relocate } from "./hierarchy.ts";
@@ -371,6 +373,34 @@ function Editor() {
     clear();
   }
 
+  const pendingCut = useRef<symbol | null>(null);
+  useLayoutEffect(
+    () => () => {
+      pendingCut.current = null;
+    },
+    [sheet, selection, sample],
+  );
+
+  async function transfer(action: "copy" | "cut") {
+    const stage = main.current;
+
+    if (sample !== null || stage === null || members.length === 0 || hasActiveGesture()) return;
+    const ticket = Symbol();
+    pendingCut.current = action === "cut" ? ticket : null;
+    const layers = detachBranches(sheet, indexScene(sheet, stage), members);
+    const copied = await session.copyBranches(layers);
+
+    // A slow system clipboard must never delete artwork after another interaction.
+    if (
+      copied &&
+      pendingCut.current === ticket &&
+      session.get().sheet === sheet &&
+      !hasActiveGesture() &&
+      !isEditing(document.activeElement)
+    )
+      remove();
+  }
+
   function duplicate() {
     const { layers, roots } = copies(sheet, selected(), fresh);
 
@@ -389,19 +419,44 @@ function Editor() {
     }
   }
 
-  const paste = useEffectEvent((event: ClipboardEvent) => {
+  const clipboard = useEffectEvent((event: ClipboardEvent) => {
     const stage = main.current;
     const data = event.clipboardData;
 
     if (
       sample !== null ||
       stage === null ||
-      data === null ||
+      hasActiveGesture() ||
       event.defaultPrevented ||
       isEditing(event.target)
     )
       return;
+
+    if (event.type === "copy" || event.type === "cut") {
+      if (members.length === 0 || window.getSelection()?.isCollapsed === false) return;
+      event.preventDefault();
+      void transfer(event.type);
+
+      return;
+    }
+
+    if (data === null) return;
     const plain = data.getData("text/plain");
+
+    if (plain.startsWith(layerClipboardMarker)) {
+      event.preventDefault();
+
+      if (selection.size > 0 && members.length === 0) return;
+      const at = toWorld(camera, { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
+      const roots = session.pasteLayers(plain, indexScene(sheet, stage), members, at, fresh);
+
+      if (roots !== undefined) {
+        setSelection(new Set(roots));
+        choose("Select");
+      }
+
+      return;
+    }
 
     const source = /^\s*<(?:!doctype\s+html|[a-z][\w-]*[\s>])/i.test(plain)
       ? plain
@@ -433,6 +488,21 @@ function Editor() {
       e.preventDefault();
 
       if (!e.repeat) beginSample(selection.size === 0 ? "clipboard" : "fill");
+
+      return;
+    }
+
+    if (
+      command &&
+      !e.altKey &&
+      !e.shiftKey &&
+      (key === "c" || key === "x") &&
+      members.length > 0 &&
+      window.getSelection()?.isCollapsed !== false
+    ) {
+      e.preventDefault();
+
+      if (!e.repeat) void transfer(key === "x" ? "cut" : "copy");
 
       return;
     }
@@ -673,11 +743,13 @@ function Editor() {
       if (document.hidden) resetNavigation();
     }
 
-    function pasteLayers(event: ClipboardEvent) {
-      paste(event);
+    function onClipboard(event: ClipboardEvent) {
+      clipboard(event);
     }
 
-    window.addEventListener("paste", pasteLayers);
+    window.addEventListener("paste", onClipboard);
+    window.addEventListener("copy", onClipboard);
+    window.addEventListener("cut", onClipboard);
     window.addEventListener("pointerdown", endOpacityEntry, true);
     window.addEventListener("keydown", press);
     window.addEventListener("keyup", release);
@@ -686,7 +758,9 @@ function Editor() {
     document.addEventListener("visibilitychange", visibilityChange);
 
     return () => {
-      window.removeEventListener("paste", pasteLayers);
+      window.removeEventListener("paste", onClipboard);
+      window.removeEventListener("copy", onClipboard);
+      window.removeEventListener("cut", onClipboard);
       window.removeEventListener("pointerdown", endOpacityEntry, true);
       window.removeEventListener("keydown", press);
       window.removeEventListener("keyup", release);
@@ -843,6 +917,9 @@ function Editor() {
         <Canvas
           key={design.activePageId}
           exportScale={exportFactors[scale]}
+          transfer={(action) => {
+            void transfer(action);
+          }}
           copySelection={(options) => {
             void exportSelection({ destination: "clipboard", ...options });
           }}

@@ -4,6 +4,8 @@ import { documentSchema, type Sheet, type Layer, type LayerId } from "./model.ts
 
 export { copyLayers, indexBranches } from "./copy.ts";
 
+export { decodeLayers, encodeLayers, layerClipboardMarker } from "./transfer.ts";
+
 export {
   paintEdits,
   type PaintChannel,
