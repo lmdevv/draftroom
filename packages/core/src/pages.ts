@@ -1,13 +1,49 @@
-import { Array as Arr, Effect, Schema } from "effect";
+import { Array as Arr, Effect, Predicate, Schema } from "effect";
 import { documentSchema, Layer, validTree, type LayerId, type Sheet } from "./model.ts";
 
 export const PageId = Schema.NonEmptyString.pipe(Schema.brand("PageId"));
 
 export type PageId = typeof PageId.Type;
 
+export const DividerId = Schema.NonEmptyString.pipe(Schema.brand("DividerId"));
+
+export type DividerId = typeof DividerId.Type;
+
+export const PageIcon = Schema.Literals([
+  "arrow",
+  "padlock",
+  "check",
+  "cross",
+  "info",
+  "question",
+  "design",
+  "vector",
+  "images",
+  "table",
+  "presentation",
+  "blueprint",
+  "swatches",
+  "bar-chart",
+  "line-chart",
+  "pie-chart",
+  "paper",
+]);
+
+export type PageIcon = typeof PageIcon.Type;
+
+export const PageName = Schema.NonEmptyString.check(
+  Schema.makeFilter((name) => name.trim().length > 0),
+);
+
+const divider = Schema.Struct({
+  id: DividerId,
+  index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+
 const page = Schema.Struct({
   id: PageId,
-  name: Schema.NonEmptyString.check(Schema.makeFilter((name) => name.trim().length > 0)),
+  name: PageName,
+  icon: Schema.optionalKey(PageIcon),
   layers: Schema.Array(Layer),
 }).check(Schema.makeFilter((value) => validTree(value)));
 
@@ -16,9 +52,10 @@ const design = Schema.Struct({
   name: Schema.String,
   activePageId: PageId,
   pages: Schema.NonEmptyArray(page),
+  dividers: Schema.optionalKey(Schema.Array(divider)),
 }).check(
-  Schema.makeFilter(({ pages, activePageId }) => {
-    const ids = new Set<PageId>();
+  Schema.makeFilter(({ pages, activePageId, dividers = [] }) => {
+    const ids = new Set<string>();
     const layers = new Set<LayerId>();
 
     for (const item of pages) {
@@ -31,14 +68,33 @@ const design = Schema.Struct({
       }
     }
 
-    return ids.has(activePageId);
+    if (!ids.has(activePageId)) return false;
+    let last = -1;
+
+    for (const { id, index } of dividers) {
+      if (ids.has(id) || index <= last || index >= pages.length + dividers.length) return false;
+      ids.add(id);
+      last = index;
+    }
+
+    return true;
   }),
 );
 
 export type DesignFile = typeof design.Type;
 
 export type PageCommand =
-  | { readonly kind: "add" | "rename"; readonly id: PageId; readonly name: string }
+  | {
+      readonly kind: "add";
+      readonly id: PageId;
+      readonly name: string;
+      readonly icon?: PageIcon;
+      readonly focus?: "preserve";
+    }
+  | { readonly kind: "rename"; readonly id: PageId; readonly name: string }
+  | { readonly kind: "icon"; readonly id: PageId; readonly icon: PageIcon | null }
+  | { readonly kind: "insertDivider"; readonly id: DividerId; readonly after: PageId }
+  | { readonly kind: "removeDivider"; readonly id: DividerId }
   | { readonly kind: "select" | "delete"; readonly id: PageId }
   | { readonly kind: "move"; readonly id: PageId; readonly index: number };
 
@@ -81,61 +137,230 @@ export function withSheet(file: DesignFile, sheet: Sheet): DesignFile {
   return { ...file, name: sheet.name, pages };
 }
 
-/** Select the newly inserted page or the next surviving neighbor after deletion. */
-export function changePage(file: DesignFile, command: PageCommand): DesignFile {
-  const { id } = command;
-  const index = file.pages.findIndex((item) => item.id === id);
+type Page = typeof page.Type;
 
-  if (command.kind === "select")
-    return index < 0 || file.activePageId === id ? file : { ...file, activePageId: id };
-  const pages = [...file.pages];
-  let activePageId = file.activePageId;
+type Separator = { readonly type: "divider"; readonly id: DividerId };
 
-  if (command.kind === "add") {
-    const name = command.name.trim();
+type Entry = (Page & { readonly type: "page" }) | Separator;
 
-    if (index >= 0 || name === "") return file;
-    const at = pages.findIndex((item) => item.id === activePageId);
-    pages.splice(at + 1, 0, { id, name, layers: [] });
-    activePageId = id;
-  } else {
-    const current = pages[index];
+/** Dividers occupy positions in the displayed list but never own layers or a viewport. */
+export function pageList(file: DesignFile): Entry[] {
+  const list: Entry[] = [];
+  const dividers = file.dividers ?? [];
+  let cursor = 0;
 
-    if (current === undefined) return file;
+  for (const item of file.pages) {
+    let line = dividers[cursor];
 
-    switch (command.kind) {
-      case "rename": {
-        const name = command.name.trim();
+    while (line !== undefined && line.index === list.length) {
+      list.push({ type: "divider", id: line.id });
+      cursor++;
+      line = dividers[cursor];
+    }
 
-        if (name === "" || name === current.name) return file;
-        pages[index] = { ...current, name };
-        break;
-      }
+    list.push({ type: "page", ...item });
+  }
 
-      case "move": {
-        if (
-          !Number.isInteger(command.index) ||
-          command.index === index ||
-          command.index < 0 ||
-          command.index >= pages.length
-        )
-          return file;
-        pages.splice(index, 1);
-        pages.splice(command.index, 0, current);
-        break;
-      }
+  for (const line of dividers.slice(cursor)) list.push({ type: "divider", id: line.id });
 
-      case "delete": {
-        if (pages.length === 1) return file;
-        pages.splice(index, 1);
+  return list;
+}
 
-        if (id === activePageId) activePageId = (pages[index] ?? pages[index - 1] ?? current).id;
-        break;
-      }
+function rebuild(file: DesignFile, list: readonly Entry[], activePageId = file.activePageId) {
+  const pages: Page[] = [];
+  const dividers: (typeof divider.Type)[] = [];
+
+  for (const [index, item] of list.entries()) {
+    if (item.type === "divider") dividers.push({ id: item.id, index });
+    else {
+      const { type: _type, ...fields } = item;
+      pages.push(fields);
     }
   }
 
   if (!Arr.isArrayNonEmpty(pages)) return file;
+  const { dividers: _previous, ...rest } = file;
 
-  return { ...file, activePageId, pages };
+  const revised = { ...rest, activePageId, pages };
+
+  return dividers.length === 0 ? revised : { ...revised, dividers };
+}
+
+/** Name new pages consistently across sidebar and remote edits. */
+export function nextPageName(pages: DesignFile["pages"]) {
+  const taken = new Set(pages.map((item) => item.name.trim()));
+  let number = pages.length + 1;
+
+  while (taken.has("Page " + String(number))) number += 1;
+
+  return "Page " + String(number);
+}
+
+export const PageUpdate = Schema.Struct({
+  pageId: PageId,
+  name: Schema.optionalKey(PageName),
+  icon: Schema.optionalKey(Schema.NullOr(PageIcon)),
+}).check(Schema.makeFilter((value) => value.name !== undefined || value.icon !== undefined));
+
+function revise(item: Page, update: Pick<typeof PageUpdate.Type, "name" | "icon">): Page {
+  const name = update.name?.trim() ?? item.name;
+  const icon = update.icon === undefined ? item.icon : (update.icon ?? undefined);
+
+  if (name === "" || (name === item.name && icon === item.icon)) return item;
+  const { icon: _previous, ...rest } = item;
+
+  return icon === undefined ? { ...rest, name } : { ...rest, name, icon };
+}
+
+class InvalidPageEdit extends Schema.TaggedError<
+  InvalidPageEdit,
+  { readonly brand: unique symbol }
+>()("InvalidPageEdit", { reason: Schema.String }) {}
+
+/** Validate every target before publishing a single metadata change. */
+export const updatePages = Effect.fn("pages.update")(function* (
+  file: DesignFile,
+  updates: readonly (typeof PageUpdate.Type)[],
+) {
+  const changes = new Map(updates.map((update) => [update.pageId, update]));
+
+  if (changes.size !== updates.length)
+    return yield* new InvalidPageEdit({ reason: "Duplicate page update" });
+
+  const pages = Arr.map(file.pages, (item) => {
+    const update = changes.get(item.id);
+
+    if (update === undefined) return item;
+    changes.delete(item.id);
+
+    return revise(item, update);
+  });
+
+  if (changes.size > 0) return yield* new InvalidPageEdit({ reason: "Unknown page" });
+
+  return pages.every((item, index) => item === file.pages[index]) ? file : { ...file, pages };
+});
+
+/** Consume each existing entry exactly once. Only dividers can be removed. */
+export const arrangePages = Effect.fn("pages.arrange")(function* (
+  file: DesignFile,
+  order: readonly (string | Separator)[],
+  remove: readonly DividerId[],
+) {
+  const before = pageList(file);
+  const unused = new Map<string, Entry>(before.map((item) => [item.id, item]));
+  const ids = new Set(unused.keys());
+
+  for (const id of remove) {
+    if (unused.get(id)?.type !== "divider")
+      return yield* new InvalidPageEdit({ reason: "Unknown or repeated divider" });
+    unused.delete(id);
+  }
+
+  const next: Entry[] = [];
+
+  for (const slot of order) {
+    if (!Predicate.isString(slot)) {
+      if (ids.has(slot.id)) return yield* new InvalidPageEdit({ reason: "Duplicate divider ID" });
+      ids.add(slot.id);
+      next.push(slot);
+      continue;
+    }
+
+    const item = unused.get(slot);
+
+    if (item === undefined)
+      return yield* new InvalidPageEdit({ reason: "Unknown or repeated entry" });
+    unused.delete(slot);
+    next.push(item);
+  }
+
+  if (unused.size > 0) return yield* new InvalidPageEdit({ reason: "Incomplete page order" });
+
+  return next.length === before.length && next.every((item, index) => item === before[index])
+    ? file
+    : rebuild(file, next);
+});
+
+/** Sidebar moves address the displayed list, including separators. */
+export function changePage(file: DesignFile, command: PageCommand): DesignFile {
+  const { id } = command;
+  const list = pageList(file);
+  const index = list.findIndex((item) => item.id === id);
+  const current = list[index];
+
+  if (command.kind === "insertDivider" || command.kind === "add") {
+    if (current !== undefined) return file;
+    const after = command.kind === "add" ? file.activePageId : command.after;
+    const at = list.findIndex((entry) => entry.type === "page" && entry.id === after);
+
+    if (at < 0) return file;
+
+    if (command.kind === "insertDivider") {
+      list.splice(at + 1, 0, { type: "divider", id: command.id });
+
+      return rebuild(file, list);
+    }
+
+    const name = command.name.trim();
+
+    if (name === "") return file;
+    const added: Entry = { type: "page", id: command.id, name, layers: [] };
+    list.splice(at + 1, 0, command.icon === undefined ? added : { ...added, icon: command.icon });
+
+    return rebuild(file, list, command.focus === "preserve" ? file.activePageId : command.id);
+  }
+
+  if (command.kind === "removeDivider") {
+    if (current?.type !== "divider") return file;
+    list.splice(index, 1);
+
+    return rebuild(file, list);
+  }
+
+  if (current?.type !== "page") return file;
+
+  switch (command.kind) {
+    case "select":
+      return file.activePageId === current.id ? file : { ...file, activePageId: current.id };
+    case "rename":
+    case "icon": {
+      const changed = revise(
+        current,
+        command.kind === "rename" ? { name: command.name } : { icon: command.icon },
+      );
+
+      if (changed === current) return file;
+      list[index] = { type: "page", ...changed };
+      break;
+    }
+
+    case "move":
+      if (
+        !Number.isInteger(command.index) ||
+        command.index === index ||
+        command.index < 0 ||
+        command.index >= list.length
+      )
+        return file;
+      list.splice(index, 1);
+      list.splice(command.index, 0, current);
+      break;
+    case "delete": {
+      if (file.pages.length === 1) return file;
+      list.splice(index, 1);
+
+      if (file.activePageId === id) {
+        const neighbor =
+          list.slice(index).find((entry) => entry.type === "page") ??
+          list.findLast((entry) => entry.type === "page");
+
+        if (neighbor !== undefined) return rebuild(file, list, neighbor.id);
+      }
+
+      break;
+    }
+  }
+
+  return rebuild(file, list);
 }

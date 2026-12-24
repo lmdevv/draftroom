@@ -2,6 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "re
 import { Effect, Redacted, Schema, Option, Match } from "effect";
 import type { LayerId } from "@draftroom/core";
 import { EditCall, Greeting, Query, type Reply } from "./mcp-protocol.ts";
+import { describePages } from "./mcp-search.ts";
 import { planEdit } from "./mcp-edit.ts";
 import { indexScene } from "./geometry.ts";
 import { session } from "./session.ts";
@@ -64,13 +65,14 @@ export function McpConnection(editor: LiveEditor) {
       if (!isEdit(call)) return yield* inspect(call, { ...editor, stage });
 
       if (access === null) return yield* new ReadOnly();
-      const batch = yield* planEdit(call, editor.sheet, stage);
-      const next = yield* session.edit(access, editor.sheet, batch.commands);
+      const batch = yield* planEdit(call, editor.design, editor.sheet, stage);
+      const next = yield* session.edit(access, editor.design, batch.design);
 
-      if (batch.removed.length > 0) editor.removeFromSelection(new Set(batch.removed));
+      if (batch.kind === "layers" && batch.removed.length > 0)
+        editor.removeFromSelection(new Set(batch.removed));
 
       // A commit can precede React's layout pass. Only measure the exact committed revision.
-      if (rendered.current === editor.sheet)
+      if (next !== editor.sheet && rendered.current === editor.sheet)
         yield* Effect.callback<void>((resume) => {
           const notify = () => resume(Effect.void);
           waiting.current.add(notify);
@@ -79,6 +81,13 @@ export function McpConnection(editor: LiveEditor) {
             waiting.current.delete(notify);
           });
         });
+
+      if (batch.kind === "pages") {
+        const pages = describePages(batch.design);
+
+        return { data: "pageId" in batch ? { pages, pageId: batch.pageId } : { pages } };
+      }
+
       const measured = rendered.current === next;
       const scene = indexScene(next, measured ? stage : undefined);
 
@@ -107,6 +116,7 @@ export function McpConnection(editor: LiveEditor) {
               RasterFailure: ({ reason }) => ({ code: reason }),
               HtmlFailure: () => ({ code: "RenderFailed" }),
               HtmlImportError: ({ reason }) => ({ code: "InvalidHTML", reason }),
+              InvalidPageEdit: ({ reason }) => ({ code: "InvalidPageEdit", reason }),
               InvalidEdit: ({ reason }) => ({ code: "InvalidEdit", reason }),
               InvalidStyle: ({ property }) => ({ code: "InvalidStyle", property }),
               SchemaError: () => ({ code: "InvalidEdit" }),

@@ -63,6 +63,7 @@ type State = {
   readonly design: DesignFile;
   readonly sheet: Sheet;
   readonly message: string;
+  readonly autosave: "ready" | "paused" | "failed";
   readonly past: readonly Snapshot[];
   readonly future: readonly Snapshot[];
 };
@@ -115,24 +116,28 @@ const state = Effect.runSync(
     design: initial.design,
     sheet: project(initial.design),
     message: initial.message,
+    autosave: initial.readable ? "ready" : "paused",
     past: [],
     future: [],
   }),
 );
 
 const persist = Effect.fn("document.persist")(function* (next: State) {
-  if (!initial.readable) return { ...next, message: "Autosave paused. Download a copy." };
+  if (next.autosave === "paused") return { ...next, message: "Autosave paused. Download a copy." };
 
-  const message = yield* save(next.design).pipe(
+  return yield* save(next.design).pipe(
     Effect.match({
-      onSuccess: () => "Saved locally",
-      onFailure: (error) =>
-        (Predicate.isTagged(error, "StorageFailure") ? error.reason : "Could not encode document") +
-        ". Download a copy.",
+      onSuccess: (): State => ({ ...next, autosave: "ready", message: "Saved locally" }),
+      onFailure: (error): State => ({
+        ...next,
+        autosave: "failed",
+        message:
+          (Predicate.isTagged(error, "StorageFailure")
+            ? error.reason
+            : "Could not encode document") + ". Download a copy.",
+      }),
     }),
   );
-
-  return { ...next, message };
 });
 
 function record(current: State, design: DesignFile, fileChange = false, sheet = project(design)) {
@@ -236,19 +241,15 @@ class StaleDocument extends Schema.TaggedError<StaleDocument, { readonly brand: 
 /** A batch edits a private snapshot. Only publish it if the live file and revision still match. */
 const edit = Effect.fn("document.edit")(function* (
   file: symbol,
-  before: Sheet,
-  commands: readonly Command[],
+  before: DesignFile,
+  design: DesignFile,
 ) {
-  let sheet = before;
-
-  for (const command of commands) sheet = yield* commit(sheet, command);
-
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
-      if (current.file !== file || current.sheet !== before) return yield* new StaleDocument();
-      const next = yield* replace(current, sheet);
+      if (current.file !== file || current.design !== before) return yield* new StaleDocument();
+      const next = design === before ? current : yield* record(current, design);
 
-      return [sheet, next] as const;
+      return [next.sheet, next] as const;
     }),
   );
 });

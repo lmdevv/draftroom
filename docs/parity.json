@@ -494,7 +494,7 @@
       "id": "documents.autosave-recovery",
       "area": "documents",
       "title": "Durable autosave and storage failure handling",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Edits autosave durably so unexpected reloads recover work, while storage read/write failures surface a clear non-destructive warning with export recovery.",
       "acceptanceCriteria": [
         "After making edits and reloading the tab, the latest committed state is restored automatically.",
@@ -502,10 +502,10 @@
         "A corrupted stored payload does not get silently overwritten before the user chooses recovery."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/pages.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "The Chromium test simulates a quota error for document writes, continues editing, checks the previous local file and restores the new pages from a download. It also checks reload and corrupt storage. Direct comparison pending."
     },
     {
       "id": "documents.cover-and-icons",
@@ -521,7 +521,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+      "notes": "The page list supports keyboard and pointer controls for decorative icons, dividers and moves across dividers. See apps/editor/e2e/pages.spec.ts. File browser covers and live comparison remain open. Reference https://paper.design/build-log."
     },
     {
       "id": "text.inline-editing",
@@ -1512,17 +1512,17 @@
       "id": "mcp.page-management",
       "area": "mcp",
       "title": "Manage pages through MCP",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An agent creates, edits and reorders pages in a file.",
       "acceptanceCriteria": [
         "Create two pages, change names and icons in a batch without switching the active page, then reorder them.",
         "Reopen the file and check page order, identities and layer membership."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper MCP describes create_page, update_pages and arrange_pages. Check complete and unique page ordering, dividers and icon changes. Live comparison pending."
+      "notes": "A local SDK client creates two pages, batches names and icons, inserts and removes a divider, undoes and redoes changes and reopens the saved file. Repeated, missing and stale IDs reject the whole order. View and selection stay unchanged. Direct comparison pending."
     },
     {
       "id": "mcp.inactive-page-operations",
@@ -1538,7 +1538,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Candidate workflow. Confirm the scope of each Paper tool with an original two-page fixture."
+      "notes": "Paper MCP describes page-scoped artboard creation and operations by node ID across the file. Confirm inactive layout, multi-page batches and image output with original fixtures."
     },
     {
       "id": "desktop.window-and-menus",

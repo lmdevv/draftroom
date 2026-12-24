@@ -9,8 +9,28 @@ import {
   type ReactElement,
   type ToggleEvent,
 } from "react";
-import { ArrowDown, ArrowUp, Ellipsis, Files, FileText, Pencil, Plus, Trash2 } from "lucide-react";
-import { PageId, type DesignFile, type PageCommand } from "@draftroom/core";
+import {
+  ArrowDown,
+  ArrowUp,
+  Ellipsis,
+  Files,
+  Pencil,
+  Plus,
+  RotateCcw,
+  SeparatorHorizontal,
+  Trash2,
+  X,
+} from "lucide-react";
+import {
+  DividerId,
+  nextPageName,
+  PageId,
+  pageList,
+  type DesignFile,
+  type PageCommand,
+  type PageIcon,
+} from "@draftroom/core";
+import { PAGE_ICON_OPTIONS, PageGlyph } from "./page-icons.tsx";
 
 type PagesProps = {
   readonly design: DesignFile;
@@ -23,14 +43,7 @@ const VIEWPORT_MARGIN = 8;
 
 const MENU_GAP = 6;
 
-function nextPageName(pages: DesignFile["pages"]): string {
-  const taken = new Set(pages.map((page) => page.name.trim()));
-  let number = Math.max(2, pages.length + 1);
-
-  while (taken.has(`Page ${String(number)}`)) number += 1;
-
-  return `Page ${String(number)}`;
-}
+const ICON_GRID_COLUMNS = 6;
 
 function positionMenu(trigger: HTMLButtonElement | null, menu: HTMLDialogElement | null) {
   if (trigger === null || menu === null) return;
@@ -64,14 +77,16 @@ function handleButtonKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
 
 /**
  * Compact page list above Layers in the left sidebar for adding, switching,
- * renaming, reordering, and deleting document pages.
+ * renaming, styling, dividing, reordering, and deleting document pages.
  */
 export function Pages({ design, change }: PagesProps): ReactElement {
   const headingId = useId();
   const menuId = useId();
+  const iconHeadingId = useId();
   const listRef = useRef<HTMLUListElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDialogElement>(null);
+  const iconGridRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const switchRefs = useRef(new Map<PageId, HTMLButtonElement>());
   const renameHandledRef = useRef(false);
@@ -80,16 +95,25 @@ export function Pages({ design, change }: PagesProps): ReactElement {
   const [draft, setDraft] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const activeIndex = design.pages.findIndex((page) => page.id === design.activePageId);
-  const activePage = activeIndex >= 0 ? design.pages[activeIndex] : undefined;
+  const entries = pageList(design);
+
+  const activeIndex = entries.findIndex(
+    (entry) => entry.type === "page" && entry.id === design.activePageId,
+  );
+
+  const activeEntry = activeIndex >= 0 ? entries[activeIndex] : undefined;
+  const activePage = activeEntry?.type === "page" ? activeEntry : undefined;
   const canMoveUp = activeIndex > 0;
-  const canMoveDown = activeIndex >= 0 && activeIndex < design.pages.length - 1;
+  const canMoveDown = activeIndex >= 0 && activeIndex < entries.length - 1;
   const canDelete = design.pages.length > 1;
 
-  function closeMenu() {
+  function closeMenu(restoreTrigger = false) {
     const menu = menuRef.current;
+    const hadFocus = menu !== null && menu.contains(document.activeElement);
 
     if (menu !== null && menu.matches(":popover-open")) menu.hidePopover();
+
+    if (restoreTrigger && hadFocus) triggerRef.current?.focus({ preventScroll: true });
   }
 
   function startRename(page: PageEntry) {
@@ -145,7 +169,7 @@ export function Pages({ design, change }: PagesProps): ReactElement {
     if (!menuOpen) return;
 
     positionMenu(triggerRef.current, menuRef.current);
-  }, [menuOpen, design.pages.length, activeIndex]);
+  }, [menuOpen, entries.length, activeIndex]);
 
   useEffect(() => {
     const menu = menuRef.current;
@@ -185,19 +209,15 @@ export function Pages({ design, change }: PagesProps): ReactElement {
 
     if (event.key === "Escape") {
       event.preventDefault();
-      closeMenu();
-      triggerRef.current?.focus({ preventScroll: true });
+      closeMenu(true);
 
       return;
     }
 
-    if (
-      event.key !== "ArrowDown" &&
-      event.key !== "ArrowUp" &&
-      event.key !== "Home" &&
-      event.key !== "End"
-    )
-      return;
+    const isHorizontal = event.key === "ArrowLeft" || event.key === "ArrowRight";
+    const isVertical = event.key === "ArrowDown" || event.key === "ArrowUp";
+
+    if (!isHorizontal && !isVertical && event.key !== "Home" && event.key !== "End") return;
 
     const menu = menuRef.current;
 
@@ -206,6 +226,11 @@ export function Pages({ design, change }: PagesProps): ReactElement {
     const buttons = Array.from(menu.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
 
     if (buttons.length === 0) return;
+
+    const grid = iconGridRef.current;
+    const inGrid = grid !== null && grid.contains(event.currentTarget);
+
+    if (isHorizontal && !inGrid) return;
 
     event.preventDefault();
 
@@ -222,7 +247,39 @@ export function Pages({ design, change }: PagesProps): ReactElement {
     }
 
     const index = buttons.indexOf(event.currentTarget);
-    const step = event.key === "ArrowDown" ? 1 : -1;
+
+    if (inGrid && isVertical) {
+      const gridButtons = Array.from(
+        grid.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"),
+      );
+
+      const gridIndex = gridButtons.indexOf(event.currentTarget);
+
+      if (gridIndex >= 0) {
+        const nextGridIndex =
+          event.key === "ArrowDown" ? gridIndex + ICON_GRID_COLUMNS : gridIndex - ICON_GRID_COLUMNS;
+
+        if (nextGridIndex >= 0 && nextGridIndex < gridButtons.length) {
+          gridButtons[nextGridIndex]?.focus({ preventScroll: true });
+
+          return;
+        }
+
+        if (event.key === "ArrowDown") {
+          buttons[0]?.focus({ preventScroll: true });
+
+          return;
+        }
+
+        const firstGridIndex = buttons.findIndex((button) => grid.contains(button));
+        const previousIndex = firstGridIndex > 0 ? firstGridIndex - 1 : buttons.length - 1;
+        buttons[previousIndex]?.focus({ preventScroll: true });
+
+        return;
+      }
+    }
+
+    const step = event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
     const nextIndex = (index + step + buttons.length) % buttons.length;
     buttons[nextIndex]?.focus({ preventScroll: true });
   }
@@ -256,17 +313,17 @@ export function Pages({ design, change }: PagesProps): ReactElement {
     startRename(activePage);
   }
 
-  function handleMoveUp() {
+  function handleMoveUp(restoreFocus: boolean) {
     if (activePage === undefined || !canMoveUp) return;
 
-    closeMenu();
+    closeMenu(restoreFocus);
     change({ kind: "move", id: activePage.id, index: activeIndex - 1 });
   }
 
-  function handleMoveDown() {
+  function handleMoveDown(restoreFocus: boolean) {
     if (activePage === undefined || !canMoveDown) return;
 
-    closeMenu();
+    closeMenu(restoreFocus);
     change({ kind: "move", id: activePage.id, index: activeIndex + 1 });
   }
 
@@ -275,6 +332,38 @@ export function Pages({ design, change }: PagesProps): ReactElement {
 
     closeMenu();
     change({ kind: "delete", id: activePage.id });
+  }
+
+  function handleAddDivider(restoreFocus: boolean) {
+    if (activePage === undefined) return;
+
+    closeMenu(restoreFocus);
+    change({
+      kind: "insertDivider",
+      id: DividerId.make(crypto.randomUUID()),
+      after: activePage.id,
+    });
+  }
+
+  function handleSelectIcon(icon: PageIcon, restoreFocus: boolean) {
+    if (activePage === undefined) return;
+
+    closeMenu(restoreFocus);
+    change({ kind: "icon", id: activePage.id, icon });
+  }
+
+  function handleResetIcon(restoreFocus: boolean) {
+    if (activePage?.icon === undefined) return;
+
+    closeMenu(restoreFocus);
+    change({ kind: "icon", id: activePage.id, icon: null });
+  }
+
+  function handleRemoveDivider(id: DividerId, restoreFocus: boolean) {
+    closeMenu();
+    change({ kind: "removeDivider", id });
+
+    if (restoreFocus) switchRefs.current.get(design.activePageId)?.focus({ preventScroll: true });
   }
 
   return (
@@ -300,12 +389,32 @@ export function Pages({ design, change }: PagesProps): ReactElement {
       </div>
 
       <ul ref={listRef} className="pages-list">
-        {design.pages.map((page) => {
-          const isActive = page.id === design.activePageId;
-          const isEditing = editingId === page.id;
+        {entries.map((entry) => {
+          if (entry.type === "divider") {
+            return (
+              <li key={entry.id} className="pages-divider-row" data-divider-id={entry.id}>
+                <hr className="pages-divider-line" aria-label="Page divider" />
+                <button
+                  type="button"
+                  className="pages-divider-remove"
+                  aria-label="Remove divider"
+                  title="Remove divider"
+                  onKeyDown={handleButtonKeyDown}
+                  onClick={(event) => {
+                    handleRemoveDivider(entry.id, event.detail === 0);
+                  }}
+                >
+                  <X aria-hidden="true" />
+                </button>
+              </li>
+            );
+          }
+
+          const isActive = entry.id === design.activePageId;
+          const isEditing = editingId === entry.id;
 
           return (
-            <li key={page.id} className="pages-row" data-active={isActive ? "true" : undefined}>
+            <li key={entry.id} className="pages-row" data-active={isActive ? "true" : undefined}>
               <span className="pages-indicator" aria-hidden="true" />
               {isEditing ? (
                 <input
@@ -318,34 +427,34 @@ export function Pages({ design, change }: PagesProps): ReactElement {
                     setDraft(event.currentTarget.value);
                   }}
                   onKeyDown={(event) => {
-                    handleInputKeyDown(event, page);
+                    handleInputKeyDown(event, entry);
                   }}
                   onBlur={() => {
-                    commitRename(page, false);
+                    commitRename(entry, false);
                   }}
                 />
               ) : (
                 <>
                   <button
                     ref={(node) => {
-                      if (node === null) switchRefs.current.delete(page.id);
-                      else switchRefs.current.set(page.id, node);
+                      if (node === null) switchRefs.current.delete(entry.id);
+                      else switchRefs.current.set(entry.id, node);
                     }}
                     type="button"
                     className="pages-switch"
-                    aria-label={"Switch to " + page.name}
+                    aria-label={"Switch to " + entry.name}
                     aria-current={isActive ? "page" : undefined}
-                    title={page.name}
+                    title={entry.name}
                     onKeyDown={handleButtonKeyDown}
                     onClick={() => {
-                      if (!isActive) change({ kind: "select", id: page.id });
+                      if (!isActive) change({ kind: "select", id: entry.id });
                     }}
                     onDoubleClick={() => {
-                      startRename(page);
+                      startRename(entry);
                     }}
                   >
-                    <FileText aria-hidden="true" />
-                    <span className="pages-switch-name">{page.name}</span>
+                    <PageGlyph icon={entry.icon} />
+                    <span className="pages-switch-name">{entry.name}</span>
                   </button>
                   {isActive ? (
                     <button
@@ -395,7 +504,9 @@ export function Pages({ design, change }: PagesProps): ReactElement {
           className="pages-menu-item"
           disabled={!canMoveUp}
           onKeyDown={handleMenuButtonKeyDown}
-          onClick={handleMoveUp}
+          onClick={(event) => {
+            handleMoveUp(event.detail === 0);
+          }}
         >
           <ArrowUp aria-hidden="true" />
           Move page up
@@ -405,12 +516,14 @@ export function Pages({ design, change }: PagesProps): ReactElement {
           className="pages-menu-item"
           disabled={!canMoveDown}
           onKeyDown={handleMenuButtonKeyDown}
-          onClick={handleMoveDown}
+          onClick={(event) => {
+            handleMoveDown(event.detail === 0);
+          }}
         >
           <ArrowDown aria-hidden="true" />
           Move page down
         </button>
-        <hr className="pages-menu-divider" />
+        <hr className="pages-menu-divider" aria-hidden="true" />
         <button
           type="button"
           className="pages-menu-item pages-menu-item-danger"
@@ -421,6 +534,64 @@ export function Pages({ design, change }: PagesProps): ReactElement {
           <Trash2 aria-hidden="true" />
           Delete page
         </button>
+        <hr className="pages-menu-divider" aria-hidden="true" />
+        <button
+          type="button"
+          className="pages-menu-item"
+          disabled={activePage === undefined}
+          onKeyDown={handleMenuButtonKeyDown}
+          onClick={(event) => {
+            handleAddDivider(event.detail === 0);
+          }}
+        >
+          <SeparatorHorizontal aria-hidden="true" />
+          Add divider
+        </button>
+        <hr className="pages-menu-divider" aria-hidden="true" />
+        <fieldset className="pages-icon-picker" aria-labelledby={iconHeadingId}>
+          <div className="pages-icon-header">
+            <span id={iconHeadingId} className="pages-icon-heading">
+              Page icon
+            </span>
+            <button
+              type="button"
+              className="pages-icon-reset"
+              aria-label="Reset page icon"
+              title="Reset page icon"
+              disabled={activePage?.icon === undefined}
+              onKeyDown={handleMenuButtonKeyDown}
+              onClick={(event) => {
+                handleResetIcon(event.detail === 0);
+              }}
+            >
+              <RotateCcw aria-hidden="true" />
+              Reset
+            </button>
+          </div>
+          <div ref={iconGridRef} className="pages-icon-grid">
+            {PAGE_ICON_OPTIONS.map(({ id, label, Icon }) => {
+              const isSelected = activePage?.icon === id;
+
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  className="pages-icon-option"
+                  aria-label={"Use " + label + " icon"}
+                  aria-pressed={isSelected}
+                  title={label}
+                  disabled={activePage === undefined}
+                  onKeyDown={handleMenuButtonKeyDown}
+                  onClick={(event) => {
+                    handleSelectIcon(id, event.detail === 0);
+                  }}
+                >
+                  <Icon aria-hidden="true" />
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
       </dialog>
     </section>
   );

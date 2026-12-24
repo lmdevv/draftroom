@@ -5,6 +5,14 @@ export { Layer, LayerId, type Sheet } from "./model.ts";
 
 export {
   PageId,
+  DividerId,
+  PageIcon,
+  PageName,
+  PageUpdate,
+  pageList,
+  nextPageName,
+  arrangePages,
+  updatePages,
   activePage,
   changePage,
   fromSheet,

@@ -65,6 +65,7 @@ function Editor() {
   const {
     sheet,
     design,
+    autosave,
     message,
     past,
     future,
@@ -138,7 +139,8 @@ function Editor() {
   function step(forward: boolean) {
     if (forward) session.redo();
     else session.undo();
-    clear();
+
+    if (session.get().sheet.layers !== sheet.layers) clear();
   }
 
   function setAbsolute(layer: Layer, mode: "flow" | "absolute") {
@@ -437,7 +439,9 @@ function Editor() {
             if (name !== sheet.name) session.dispatch({ kind: "rename", name });
           }}
         />
-        <output className="status">{message}</output>
+        <output className="status" data-autosave={autosave}>
+          {message}
+        </output>
         {import.meta.env.DEV &&
         location.protocol === "http:" &&
         ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) ? (
@@ -510,12 +514,17 @@ function Editor() {
         />
         <button
           className="download"
-          title="Download document"
+          data-autosave={autosave}
+          title={
+            autosave === "ready"
+              ? "Download document"
+              : "Autosave unavailable. Download a copy before leaving."
+          }
           aria-label="Download document"
           onClick={session.download}
         >
           <Download />
-          <span>Download</span>
+          <span>{autosave === "ready" ? "Download" : "Download a copy"}</span>
         </button>
       </header>
       <aside className="left">

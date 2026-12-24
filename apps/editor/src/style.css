@@ -123,6 +123,16 @@ h2 svg {
 .download:hover:not(:disabled) {
   background: #464653;
 }
+.status[data-autosave]:not([data-autosave="ready"]) {
+  color: #9a4006;
+  font-weight: 600;
+}
+.download[data-autosave]:not([data-autosave="ready"]) {
+  background: #9a4006;
+}
+.download[data-autosave]:not([data-autosave="ready"]):hover {
+  background: #773000;
+}
 aside {
   overflow: auto;
   scrollbar-width: thin;

@@ -998,3 +998,183 @@ test("MCP searches every page, favors the branch scope and combines wildcard fil
     await client.close();
   }
 });
+
+test("MCP manages page icons and dividers atomically without changing the active view", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await button(page, "Zoom in").click();
+  await button(page, "FORMA").click();
+  const { client } = await enable(page, true);
+  let downloadPath: string;
+  let savedIds: readonly string[];
+
+  const readPages = Schema.decodeUnknownSync(
+    Schema.Struct({ pages: Schema.Array(Schema.Struct({ id: Schema.String })) }),
+  );
+
+  const createdId = Schema.decodeUnknownSync(Schema.Struct({ pageId: Schema.String }));
+
+  try {
+    await page.keyboard.press("Escape");
+    const tools = await client.listTools();
+    expect(
+      tools.tools
+        .filter((item) => item.annotations?.readOnlyHint === false)
+        .map((item) => item.name),
+    ).toEqual(expect.arrayContaining(["create_page", "update_pages", "arrange_pages"]));
+    const view = await invoke(client, "get_selection");
+    expect(view).toMatchObject({
+      page: { id: "canvas" },
+      selection: [{ name: "FORMA" }],
+      viewport: { zoom: 1.25 },
+    });
+    const proof = await invoke(client, "create_page", { name: "Proofs", icon: "design" });
+    const proofId = createdId(proof).pageId;
+    const draft = await invoke(client, "create_page");
+    const draftId = createdId(draft).pageId;
+    expect(draft).toMatchObject({
+      pages: [
+        { id: "canvas", isActive: true },
+        { id: draftId, name: "Page 3", isActive: false, icon: null },
+        { id: proofId, name: "Proofs", isActive: false, icon: "design" },
+      ],
+    });
+
+    const list = async () =>
+      readPages(await invoke(client, "get_basic_info")).pages.map((entry) => entry.id);
+
+    const update = {
+      updates: [
+        { pageId: proofId, name: "Approved", icon: "check" },
+        { pageId: draftId, name: "Studies", icon: "swatches" },
+      ],
+    };
+
+    const revised = await invoke(client, "update_pages", update);
+    expect(revised).toMatchObject({
+      pages: [
+        { id: "canvas" },
+        { id: draftId, name: "Studies", icon: "swatches" },
+        { id: proofId, name: "Approved", icon: "check" },
+      ],
+    });
+    await invoke(client, "update_pages", update);
+    expect(await invoke(client, "get_selection")).toEqual(view);
+    await button(page, "Undo").click();
+    await expect(button(page, "Switch to Page 3")).toBeVisible();
+    await expect(button(page, "Switch to Proofs")).toBeVisible();
+    await button(page, "Redo").click();
+    await expect(button(page, "Switch to Studies")).toBeVisible();
+
+    const arranged = await invoke(client, "arrange_pages", {
+      order: [proofId, { type: "divider" }, "canvas", draftId],
+    });
+
+    const divider = readPages(arranged).pages[1]?.id;
+
+    if (divider === undefined) throw new Error("Missing divider");
+    const desired = [proofId, divider, "canvas", draftId];
+    savedIds = desired;
+    expect(arranged).toMatchObject({
+      pages: [
+        { id: proofId },
+        { id: divider, type: "divider" },
+        { id: "canvas", isActive: true },
+        { id: draftId },
+      ],
+    });
+    expect(await list()).toEqual(desired);
+    expect(await invoke(client, "get_selection")).toEqual(view);
+    await page.screenshot({ path: info.outputPath("mcp-page-list.png") });
+    const before = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+
+    const invalid = async (name: string, args: Schema.JsonObject) => {
+      expect((await client.callTool({ name, arguments: args })).isError).toBe(true);
+    };
+
+    await invalid("create_page", { name: "   " });
+    await invalid("create_page", { icon: "missing" });
+    await invalid("update_pages", {
+      updates: [
+        { pageId: draftId, icon: null },
+        { pageId: divider, name: "Oops" },
+      ],
+    });
+    await invalid("update_pages", { updates: [{ pageId: proofId }] });
+    await invalid("get_basic_info", { pageId: divider });
+    await invalid("find_nodes", { pageId: divider, name: "*" });
+    await invalid("arrange_pages", { order: [draftId, "canvas", proofId] });
+    await invalid("arrange_pages", { order: [draftId, divider, "canvas", draftId] });
+    await invalid("arrange_pages", { order: [...desired, "missing"] });
+    await invalid("arrange_pages", {
+      order: [draftId, divider, "canvas"],
+      removeDividerIds: [proofId],
+    });
+    expect(await list()).toEqual(desired);
+    expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(before);
+    await button(page, "Undo").click();
+    await expect.poll(list).toEqual(["canvas", draftId, proofId]);
+    await button(page, "Redo").click();
+    await expect.poll(list).toEqual(desired);
+    const pending = page.waitForEvent("download");
+    await button(page, "Download document").click();
+    downloadPath = await (await pending).path();
+
+    const removed = await invoke(client, "arrange_pages", {
+      order: ["canvas", proofId, draftId],
+      removeDividerIds: [divider],
+    });
+
+    expect(removed).toMatchObject({ pages: [{ id: "canvas" }, { id: proofId }, { id: draftId }] });
+    expect(
+      await invoke(client, "update_pages", { updates: [{ pageId: proofId, icon: null }] }),
+    ).toMatchObject({
+      pages: [
+        { id: "canvas" },
+        { name: "Approved", icon: null },
+        { name: "Studies", icon: "swatches" },
+      ],
+    });
+    expect(await invoke(client, "get_selection")).toEqual(view);
+  } finally {
+    await client.close();
+  }
+
+  await page.reload();
+  await page.getByLabel("Open file").setInputFiles(downloadPath);
+  await expect(page.getByRole("region", { name: "Pages" }).getByRole("separator")).toHaveCount(1);
+  const reader = await enable(page);
+
+  try {
+    const reopened = await invoke(reader.client, "get_basic_info");
+    expect(reopened).toMatchObject({
+      pages: [
+        { name: "Approved", icon: "check", layerCount: 0 },
+        { type: "divider" },
+        { id: "canvas", isActive: true },
+        { name: "Studies", icon: "swatches", layerCount: 0 },
+      ],
+      artboards: [{ id: "poster" }],
+    });
+
+    expect(readPages(reopened).pages.map((item) => item.id)).toEqual(savedIds);
+
+    const results = await Promise.all([
+      reader.client.callTool({ name: "create_page", arguments: { name: "Denied" } }),
+      reader.client.callTool({
+        name: "update_pages",
+        arguments: { updates: [{ pageId: "canvas", name: "Denied" }] },
+      }),
+      reader.client.callTool({
+        name: "arrange_pages",
+        arguments: { order: savedIds.toReversed() },
+      }),
+    ]);
+
+    for (const result of results) expect(result.isError).toBe(true);
+    expect(await invoke(reader.client, "get_basic_info")).toEqual(reopened);
+  } finally {
+    await reader.client.close();
+  }
+});

@@ -83,7 +83,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
   const page = pages.find((entry) => entry.id === pageId);
   const source = design.pages.find((entry) => entry.id === pageId);
 
-  if (page === undefined || source === undefined) return yield* new SearchScopeNotFound();
+  if (page?.type !== "page" || source === undefined) return yield* new SearchScopeNotFound();
   const sheet = page.isActive ? view.sheet : { ...view.sheet, layers: source.layers };
   const scene = indexScene(sheet, page.isActive ? stage : undefined);
   const roots = scene.children.get(null) ?? [];

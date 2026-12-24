@@ -1,5 +1,5 @@
 import { Effect, Schema } from "effect";
-import { LayerId, typographyOf, type DesignFile, type Layer } from "@draftroom/core";
+import { LayerId, pageList, typographyOf, type DesignFile, type Layer } from "@draftroom/core";
 import { declarations } from "./export-html.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { typeStyle } from "./typography.ts";
@@ -19,7 +19,9 @@ export class SearchScopeNotFound extends Schema.TaggedError<
 export function describePages(file: DesignFile) {
   const ids = new Set(file.pages.flatMap((page) => page.layers.map((layer) => layer.id)));
 
-  return file.pages.map(({ id, name, layers }) => {
+  return pageList(file).map((entry) => {
+    if (entry.type === "divider") return entry;
+    const { id, name, layers, icon } = entry;
     let rootNodeId = LayerId.make("page:" + id);
 
     while (ids.has(rootNodeId)) rootNodeId = LayerId.make(":" + rootNodeId);
@@ -27,7 +29,8 @@ export function describePages(file: DesignFile) {
     return {
       id,
       name,
-      type: "page",
+      type: entry.type,
+      icon: icon ?? null,
       isActive: id === file.activePageId,
       layerCount: layers.length,
       rootNodeId,
@@ -185,7 +188,7 @@ export const findNodes = Effect.fn("mcp.findNodes")(function* (file: DesignFile,
   const pageRoot =
     nodeId === undefined
       ? undefined
-      : describePages(file).find((page) => page.rootNodeId === nodeId);
+      : describePages(file).find((page) => page.type === "page" && page.rootNodeId === nodeId);
 
   const pages = file.pages.filter((page) => {
     if (pageRoot !== undefined) return page.id === pageRoot.id;

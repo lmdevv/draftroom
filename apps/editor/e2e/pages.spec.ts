@@ -169,3 +169,98 @@ test("keyboard page actions skip disabled items and do not trigger canvas shortc
   await expect(page.getByRole("dialog", { name: "Page actions" })).toBeHidden();
   await expect(button(page, "Page actions")).toBeFocused();
 });
+
+test("page icons and dividers support keyboard, undo, switching and reset without editing layers", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  const canvas = tab(page, "Canvas");
+  const menu = button(page, "Page actions");
+  const divider = page.getByRole("separator", { name: "Page divider" });
+  await button(page, "Add page").click();
+  await canvas.click();
+  const before = await savedFile(page);
+  await button(page, "FORMA").click();
+  await action(page, "Add divider");
+  await expect(divider).toHaveCount(1);
+  const region = page.getByRole("region", { name: "Pages" });
+  const rows = region.getByRole("listitem");
+  await expect(rows.nth(1).getByRole("separator")).toHaveCount(1);
+  await menu.click();
+  await expect(button(page, "Reset page icon")).toBeDisabled();
+  await expect(
+    page.getByRole("group", { name: "Page icon" }).getByRole("button", { name: /^Use / }),
+  ).toHaveCount(17);
+  await button(page, "Use Arrow icon").press("ArrowDown");
+  await expect(button(page, "Use Design icon")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(button(page, "Use Vector icon")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeFocused();
+  await expect(canvas.locator("svg")).toHaveAttribute("data-page-icon", "vector");
+  await menu.click();
+  await expect(button(page, "Use Vector icon")).toHaveAttribute("aria-pressed", "true");
+  await page.screenshot({ path: info.outputPath("page-icons.png") });
+  await button(page, "Move page down").click();
+  await expect(rows.first().getByRole("separator")).toHaveCount(1);
+  await expect(canvas).toHaveAttribute("aria-current", "page");
+  await expect(page.locator(".bounds")).toHaveCount(1);
+  expect(activePage(await savedFile(page)).layers).toEqual(activePage(before).layers);
+  await button(page, "Undo").click();
+  await expect(rows.nth(1).getByRole("separator")).toHaveCount(1);
+  await expect(page.locator(".bounds")).toHaveCount(1);
+  await tab(page, "Page 2").click();
+  await page.reload();
+  await expect(tab(page, "Page 2")).toHaveAttribute("aria-current", "page");
+  await expect(canvas.locator("svg")).toHaveAttribute("data-page-icon", "vector");
+  await canvas.click();
+  await action(page, "Reset page icon");
+  await expect(canvas.locator("svg")).toHaveAttribute("data-page-icon", "default");
+  await divider.hover();
+  await button(page, "Remove divider").click();
+  await expect(divider).toHaveCount(0);
+  expect(await savedFile(page)).toEqual(before);
+});
+
+test("a failed autosave keeps the prior file and the user can recover unsaved pages from Download", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await button(page, "Add page").click();
+  const before = await savedFile(page);
+  await page.evaluate(() => {
+    const save = localStorage.setItem.bind(localStorage);
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "draftroom.document.v1")
+        throw new DOMException("Storage full", "QuotaExceededError");
+      save(key, value);
+    };
+  });
+  await action(page, "Use Design icon");
+  await expect(page.locator("output.status")).toHaveText("Save failed. Download a copy.");
+  await action(page, "Add divider");
+  await button(page, "Add page").click();
+  await expect(tab(page, "Page 3")).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("output.status")).toHaveText("Save failed. Download a copy.");
+  expect(await savedFile(page)).toEqual(before);
+  await expect(button(page, "Download document")).toHaveText("Download a copy");
+  await page.screenshot({ path: info.outputPath("storage-warning.png") });
+  const pending = page.waitForEvent("download");
+  await button(page, "Download document").click();
+  const copy = await (await pending).path();
+  await page.reload();
+  await expect(tab(page, "Page 2")).toHaveAttribute("aria-current", "page");
+  await expect(tab(page, "Page 3")).toHaveCount(0);
+  expect(await savedFile(page)).toEqual(before);
+  await page.getByLabel("Open file").setInputFiles(copy);
+  await expect(tab(page, "Page 3")).toHaveAttribute("aria-current", "page");
+  await expect(page.locator("output.status")).toHaveText("Saved locally");
+  await expect(button(page, "Download document")).toHaveText("Download");
+  await page.reload();
+  await expect(tab(page, "Page 3")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("separator", { name: "Page divider" })).toHaveCount(1);
+  const after = await savedFile(page);
+  expect(after.pages[0]).toEqual(before.pages[0]);
+  expect(after.pages[1]).toEqual({ ...before.pages[1], icon: "design" });
+  expect(after.pages[2]?.name).toBe("Page 3");
+});

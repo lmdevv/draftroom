@@ -35,7 +35,9 @@ Drag a layer into a frame or back onto the canvas. In Layers, drop on the center
 
 Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctrl or Command with G to group them. Add Shift to ungroup. Select a group member in Layers to edit it individually.
 
-Use **+** beside **Pages** to add a page. Double-click a page name to rename it. Open **Page actions** on the active page to rename, move or delete it. Switching pages clears the selection and restores the last pan and zoom for that page during this session.
+Use **+** beside **Pages** to add a page. Double-click a page name to rename it. Open **Page actions** on the active page to rename, move or delete it. Choose an icon in the same menu or use **Reset** to restore the default. **Add divider** places a separator below the active page. Move a page up or down to cross a divider. Hover over a divider or tab to it to reveal its remove button.
+
+Switching pages clears the selection and restores the last pan and zoom for that page during this session.
 
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, uniform borders and flex layout. Select a frame or shape to change its border color and width. A width of zero hides the border.
 
@@ -49,7 +51,7 @@ To export a web page, select one editable layer and choose Export HTML in the in
 
 **Download** saves all pages, their order and the active page in a version 2 file. Older files open as a single page named Canvas. Reopening a file resets the view.
 
-The editor keeps one current document in this browser's local storage. New and opening a Draftroom JSON file replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If local storage is unreadable, download a copy before leaving.
+The editor keeps one current document in this browser's local storage. New and opening a Draftroom JSON file replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If autosave pauses or fails, choose **Download a copy** before leaving. You can reopen that file in a browser with available storage. Unreadable local data stays untouched.
 
 ## Connect a local tab with MCP
 
@@ -67,17 +69,22 @@ Pass a single `nodeId` to `get_screenshot` for a PNG or `get_jsx` for React mark
 
 The connection starts read-only. To grant edit access, disconnect, check **Allow edits to this file**, choose **Enable editing** and copy the new token. The orange **MCP · Edit** indicator stays visible while editing is active. Anyone with this token can read all layers in this file, including hidden ones, and change or delete editable layers. Opening another file, creating a document or crossing a file boundary in undo or redo disconnects the client. Importing HTML adds layers to the current file.
 
-Each successful call is one undo step. Invalid updates reject the whole batch. Finish any active input or gesture before editing. A lost reply or `OutcomeUnknown` means the edit may have landed. Inspect the file before sending another request.
+Each batch that changes the file takes one undo step. Invalid updates reject the whole batch. Finish any active input or gesture before editing. A lost reply or `OutcomeUnknown` means the edit may have landed. Inspect the file before sending another request.
 
-| Tool               | Input                                                                                                                                   |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_artboard`  | `name` and `styles` with positive width and height                                                                                      |
-| `write_html`       | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Uses the editor’s HTML importer                                    |
-| `rename_nodes`     | `updates` with `nodeId` and `name`                                                                                                      |
-| `set_text_content` | `updates` with `nodeId` and `html`. Use escaped text and optional `<br>` breaks                                                         |
-| `update_styles`    | `updates` with `nodeIds` and `styles`                                                                                                   |
-| `move_nodes`       | `moves` with `nodeId` and either `before`, `after` or `parentId` with an optional zero-based `index`. A null parent moves to the canvas |
-| `delete_nodes`     | `nodeIds` identifying branches to remove                                                                                                |
+| Tool               | Input                                                                                                                                     |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_page`      | Optional `name` and `icon`. Returns the `pageId` of a new page after the current one.                                                     |
+| `update_pages`     | `updates` with a `pageId` and a new `name`, `icon` or both. Use `null` to reset the icon.                                                 |
+| `arrange_pages`    | Complete `order` of page and divider IDs. Insert `{"type":"divider"}` for each new separator. Omit dividers listed in `removeDividerIds`. |
+| `create_artboard`  | `name` and `styles` with positive width and height                                                                                        |
+| `write_html`       | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Uses the editor’s HTML importer                                      |
+| `rename_nodes`     | `updates` with `nodeId` and `name`                                                                                                        |
+| `set_text_content` | `updates` with `nodeId` and `html`. Use escaped text and optional `<br>` breaks                                                           |
+| `update_styles`    | `updates` with `nodeIds` and `styles`                                                                                                     |
+| `move_nodes`       | `moves` with `nodeId` and either `before`, `after` or `parentId` with an optional zero-based `index`. A null parent moves to the canvas   |
+| `delete_nodes`     | `nodeIds` identifying branches to remove                                                                                                  |
+
+Page tools preserve the active view and return the resulting page list. Use the IDs from `get_basic_info`. Each page and retained divider must appear exactly once. If someone changed the list, read it again before retrying. Dividers have no canvas. A padlock icon is decorative and does not restrict editing.
 
 Set width, height, left, top, border radius and font size with numbers or pixel strings. Colors use six-digit hex. Use `color` for text and `backgroundColor` for shapes and frames. Opacity ranges from 0 to 1. Weight accepts integers from 1 to 1000, normal or bold. Style keys accept camelCase and kebab-case. The reply lists changed nodes with parent-relative geometry and removed IDs. If a later edit wins the render race, `measured` is false and the response gives stored geometry.
 

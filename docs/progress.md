@@ -126,6 +126,14 @@ Version 2 stores the active page ID and ordered page trees. The [format tests](.
 
 The [MCP client tests](../apps/editor/e2e/mcp.spec.ts) search both pages of the Station fixture by layer name, text and saved CSS values. They check literal brackets, wildcards, color opacity, a layer ID that collides with a candidate page root, and a branch that overrides the supplied page. Inspecting the other page’s artboards and fonts leaves the current view intact. Inactive pages use saved sizes. Paper MCP tool descriptions informed these inputs. Direct comparison, component searches and token filters remain open.
 
+## Page organization and recovery
+
+The [page list](../apps/editor/e2e/pages.spec.ts) and MCP now share page icons and dividers. The editor stores optional icons and divider positions in version 2 files. Existing files without those fields still open. The [document tests](../packages/core/src/pages.test.ts) cover consecutive and trailing dividers, ID collisions, invalid positions and choosing a real page after deletion.
+
+The [SDK fixture](../apps/editor/e2e/mcp.spec.ts) keeps FORMA selected at 125% while creating two pages, changing both icons and names and placing a divider between Approved and Canvas. It checks that failed batches leave the file and undo stack intact and that reopening preserves IDs and layer membership. An unchanged update adds no undo step. I inspected the icon picker, reordered page list and selected layer in Chromium. The inputs follow Paper’s connected tool descriptions. Live comparison and file browser covers remain open.
+
+The [recovery test](../apps/editor/e2e/pages.spec.ts) simulates a browser quota error during document writes. The highlighted download action saves the latest three pages, including the new icon and divider. Reloading recovers the previous two pages from local storage. Opening the downloaded copy restores all three and saves normally. I inspected the warning in Chromium.
+
 ## Next
 
-Implement page creation, batch updates and ordering through MCP, including page icons and dividers. Verify that changes preserve the active view. Then check layer operations on inactive pages. Keep comparisons confined to original fixtures outside shared teams.
+Support MCP layer reads and edits on inactive pages, including creating an artboard by page ID. Verify geometry, screenshots and mixed-page batches without switching the user’s page. Paper comparisons still need an isolated workspace for original fixtures.

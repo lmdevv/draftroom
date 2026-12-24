@@ -1,6 +1,15 @@
-import { Effect, Schema } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 import {
   apply,
+  commit,
+  withSheet,
+  PageId,
+  DividerId,
+  type DesignFile,
+  nextPageName,
+  changePage,
+  arrangePages,
+  updatePages,
   descendants,
   LayerId,
   newLayer,
@@ -126,8 +135,8 @@ function removal(sheet: Sheet, ids: readonly LayerId[]) {
 }
 
 /** Plan the complete edit without publishing intermediate sheets or mutating selection. */
-export const planEdit = Effect.fn("mcp.planEdit")(function* (
-  call: EditCall,
+const planLayers = Effect.fn("mcp.planLayers")(function* (
+  call: Exclude<EditCall, { name: "create_page" | "update_pages" | "arrange_pages" }>,
   sheet: Sheet,
   stage: HTMLElement,
 ) {
@@ -236,4 +245,56 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
   }
 
   return call satisfies never;
+});
+
+/** Resolve a file edit against one revision before the session takes ownership of history. */
+export const planEdit = Effect.fn("mcp.planEdit")(function* (
+  call: EditCall,
+  file: DesignFile,
+  before: Sheet,
+  stage: HTMLElement,
+) {
+  if (call.name === "create_page") {
+    const pageId = PageId.make(crypto.randomUUID());
+
+    const design = changePage(file, {
+      kind: "add",
+      id: pageId,
+      focus: "preserve",
+      ...call.arguments,
+      name: call.arguments.name ?? nextPageName(file.pages),
+    });
+
+    if (design === file) return yield* reject("Could not add page");
+
+    return { kind: "pages", design, pageId } as const;
+  }
+
+  if (call.name === "update_pages") {
+    const design = yield* updatePages(file, call.arguments.updates);
+
+    return { kind: "pages", design } as const;
+  }
+
+  if (call.name === "arrange_pages") {
+    const order = call.arguments.order.map((entry) =>
+      Predicate.isString(entry) ? entry : { ...entry, id: DividerId.make(crypto.randomUUID()) },
+    );
+
+    const design = yield* arrangePages(file, order, call.arguments.removeDividerIds ?? []);
+
+    return { kind: "pages", design } as const;
+  }
+
+  const batch = yield* planLayers(call, before, stage);
+  let sheet = before;
+
+  for (const command of batch.commands) sheet = yield* commit(sheet, command);
+
+  return {
+    kind: "layers",
+    design: withSheet(file, sheet),
+    changed: batch.changed,
+    removed: batch.removed,
+  } as const;
 });

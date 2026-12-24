@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { LayerId, PageId } from "@draftroom/core";
+import { DividerId, LayerId, PageId, PageIcon, PageName, PageUpdate } from "@draftroom/core";
 
 const empty = Schema.Record(Schema.String, Schema.Never);
 
@@ -117,6 +117,26 @@ const styleUpdate = Schema.Struct({ ...nodes, styles });
 
 /** These calls are only available on a separate file-scoped edit connection. */
 export const editTools = [
+  tool(
+    "create_page",
+    "Insert a new page after the current page without switching. Returns pageId and the page list.",
+    Schema.Struct({ name: Schema.optionalKey(PageName), icon: Schema.optionalKey(PageIcon) }),
+  ),
+  tool(
+    "update_pages",
+    "Change page names or decorative icons in one undo step. Set icon to null to restore the default.",
+    Schema.Struct({ updates: Schema.NonEmptyArray(PageUpdate) }),
+  ),
+  tool(
+    "arrange_pages",
+    "List each existing page and divider ID once in display order. Insert {type:'divider'} to create a divider. Omit dividers listed in removeDividerIds. Pages cannot be deleted.",
+    Schema.Struct({
+      order: Schema.NonEmptyArray(
+        Schema.Union([Schema.NonEmptyString, Schema.Struct({ type: Schema.Literal("divider") })]),
+      ),
+      removeDividerIds: Schema.optionalKey(Schema.Array(DividerId)),
+    }),
+  ),
   tool(
     "create_artboard",
     "Add a top-level frame. Styles must include width and height in pixels.",

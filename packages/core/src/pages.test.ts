@@ -3,6 +3,10 @@ import { Effect } from "effect";
 import {
   LayerId,
   PageId,
+  DividerId,
+  arrangePages,
+  updatePages,
+  pageList,
   activePage,
   changePage,
   fromSheet,
@@ -91,4 +95,117 @@ it.effect(
       for (const input of invalid)
         assert.isTrue(yield* Effect.isFailure(readDesign(JSON.stringify(input))));
     }),
+);
+
+const line = { type: "divider", id: DividerId.make("section") } as const;
+
+const top = { type: "divider", id: DividerId.make("first") } as const;
+
+const bottom = { type: "divider", id: DividerId.make("last") } as const;
+
+it.effect("persists icons and separators without treating them as canvases", () =>
+  Effect.gen(function* () {
+    const cover = first.activePageId;
+
+    const edited = yield* updatePages(pair, [
+      { pageId: cover, name: "Atlas", icon: "arrow" },
+      { pageId: id, icon: "design" },
+    ]);
+
+    const sorted = yield* arrangePages(edited, [top, id, line, cover, bottom], []);
+    const restored = yield* readDesign(yield* writeDesign(sorted));
+    assert.deepEqual(restored, sorted);
+    assert.deepEqual(
+      pageList(restored).map((item) => item.id),
+      [top.id, id, line.id, cover, bottom.id],
+    );
+    assert.equal(activePage(restored).icon, "design");
+    assert.deepEqual(restored.pages[1]?.layers, [art]);
+    const moved = changePage(restored, { kind: "move", id, index: 2 });
+    assert.deepEqual(
+      pageList(moved).map((item) => item.id),
+      [top.id, line.id, id, cover, bottom.id],
+    );
+
+    const created = changePage(moved, {
+      kind: "add",
+      id: PageId.make("new"),
+      name: "More",
+      focus: "preserve",
+    });
+
+    assert.equal(created.activePageId, id);
+    assert.deepEqual(
+      pageList(created).map((item) => item.id),
+      [top.id, line.id, id, "new", cover, bottom.id],
+    );
+    const removed = changePage(restored, { kind: "delete", id });
+    assert.equal(removed.activePageId, cover);
+    assert.strictEqual(changePage(removed, { kind: "delete", id: cover }), removed);
+    const cleared = yield* arrangePages(removed, [cover], [bottom.id, top.id, line.id]);
+    assert.deepEqual(cleared, {
+      ...first,
+      pages: [{ ...first.pages[0], name: "Atlas", icon: "arrow" }],
+    });
+    const reset = yield* updatePages(cleared, [{ pageId: cover, icon: null, name: "Canvas" }]);
+    assert.deepEqual(reset, first);
+    assert.strictEqual(yield* updatePages(first, [{ pageId: cover, icon: null }]), first);
+    assert.strictEqual(yield* arrangePages(first, [cover], []), first);
+  }),
+);
+
+it.effect("rejects stale arrangements, collisions and malformed page metadata", () =>
+  Effect.gen(function* () {
+    const cover = first.activePageId;
+    const file = yield* arrangePages(pair, [id, line, cover], []);
+
+    for (const order of [
+      [id, cover],
+      [cover, line.id],
+      [id, cover, line.id, id],
+      [cover, line.id, "unknown"],
+      [id, line, cover],
+      [id, line.id, cover, line],
+    ]) {
+      assert.isTrue(yield* Effect.isFailure(arrangePages(file, order, [])));
+    }
+
+    for (const remove of [
+      [line.id, line.id],
+      [DividerId.make(cover)],
+      [DividerId.make("absent")],
+    ]) {
+      assert.isTrue(yield* Effect.isFailure(arrangePages(file, [id, cover], remove)));
+    }
+
+    for (const pageId of [id, PageId.make(line.id)]) {
+      assert.isTrue(
+        yield* Effect.isFailure(
+          updatePages(file, [
+            { pageId: id, name: "Lost" },
+            { pageId, icon: "check" },
+          ]),
+        ),
+      );
+    }
+
+    const position = { id: line.id, index: 1 };
+
+    for (const dividers of [
+      [{ ...position, index: -1 }],
+      [{ ...position, index: 3 }],
+      [{ ...position, id: cover }],
+      [position, { ...position, index: 2 }],
+      [position, { id: "new", index: 0 }],
+      [position, { id: "new", index: 1 }],
+    ]) {
+      assert.isTrue(yield* Effect.isFailure(readDesign(JSON.stringify({ ...file, dividers }))));
+    }
+
+    assert.isTrue(
+      yield* Effect.isFailure(
+        readDesign(JSON.stringify({ ...first, pages: [{ ...first.pages[0], icon: "unknown" }] })),
+      ),
+    );
+  }),
 );
