@@ -476,6 +476,7 @@ textarea.inline:focus-visible {
   width: 100%;
   height: 3px;
 }
+.camera > .frame[data-transparent],
 .camera > .frame[data-group] {
   box-shadow: none;
 }

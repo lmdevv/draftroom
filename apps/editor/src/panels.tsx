@@ -631,6 +631,8 @@ type Details = {
   setAbsolute: (layer: Layer, mode: PositionMode) => void;
   group: (() => void) | undefined;
   ungroup: (() => void) | undefined;
+  wrap: ((mode: "frame" | "flex") => void) | undefined;
+  removeFlex: (() => void) | undefined;
 };
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
@@ -642,6 +644,8 @@ export function Inspector({
   setAbsolute,
   group,
   ungroup,
+  wrap,
+  removeFlex,
 }: Details) {
   const layers = editable(doc.layers, selection);
   const first = layers[0];
@@ -699,6 +703,8 @@ export function Inspector({
   const sizingChoices = sizingOptions(canHug, canFill);
   const widthMode = effectiveSizingMode(first.widthSizing, canHug, canFill);
   const heightMode = effectiveSizingMode(first.heightSizing, canHug, canFill);
+  const isFrame = kind === "Frame" && first.group !== true;
+  const fillEnabled = first.fillEnabled !== false;
 
   return (
     <aside className="right" key={id}>
@@ -762,6 +768,41 @@ export function Inspector({
             </>
           ) : null}
         </div>
+        {wrap !== undefined || removeFlex !== undefined ? (
+          <div className="wrap-actions">
+            {wrap !== undefined ? (
+              <>
+                <button
+                  type="button"
+                  title="Wrap in frame (Shift+F)"
+                  aria-keyshortcuts="Shift+F"
+                  onClick={() => wrap("frame")}
+                >
+                  Wrap in frame
+                </button>
+                <button
+                  type="button"
+                  title="Wrap in flex (Shift+A)"
+                  aria-keyshortcuts="Shift+A"
+                  onClick={() => wrap("flex")}
+                >
+                  Wrap in flex
+                </button>
+              </>
+            ) : null}
+            {removeFlex !== undefined ? (
+              <button
+                type="button"
+                className="wrap-remove"
+                title="Remove flex (Alt+Shift+A)"
+                aria-keyshortcuts="Alt+Shift+A"
+                onClick={removeFlex}
+              >
+                Remove flex
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </section>
       {layers.length === 1 ? (
         <>
@@ -821,17 +862,38 @@ export function Inspector({
               ) : null}
             </div>
           </section>
-          {kind === "Frame" && first.group !== true ? <FrameControls layer={first} /> : null}
+          {isFrame ? <FrameControls layer={first} /> : null}
           <section>
-            <h2>{first.group === true ? "Appearance" : kind === "Text" ? "Color" : "Fill"}</h2>
+            <div className="fill-head">
+              <h2>{first.group === true ? "Appearance" : kind === "Text" ? "Color" : "Fill"}</h2>
+              {isFrame ? (
+                <button
+                  type="button"
+                  className="fill-toggle"
+                  aria-label="Show fill"
+                  aria-pressed={fillEnabled}
+                  title="Show fill"
+                  onClick={() => update(id, { fillEnabled: !fillEnabled })}
+                >
+                  {fillEnabled ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
+                </button>
+              ) : null}
+            </div>
             <div className="fields">
               {first.group === true ? null : (
-                <label className="field">
+                <label className={"field" + (isFrame && !fillEnabled ? " fill-off" : "")}>
                   <input
                     type="color"
                     aria-label="Color"
                     value={first.fill}
-                    onChange={(e) => update(id, { fill: e.target.value })}
+                    onChange={(e) =>
+                      update(
+                        id,
+                        isFrame && !fillEnabled
+                          ? { fill: e.target.value, fillEnabled: true }
+                          : { fill: e.target.value },
+                      )
+                    }
                   />
                   {first.fill.slice(1).toUpperCase()}
                 </label>

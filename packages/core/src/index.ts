@@ -35,6 +35,7 @@ const layout = Schema.Struct({
 export const Layer = Schema.Struct({
   widthSizing: Schema.optionalKey(sizing),
   heightSizing: Schema.optionalKey(sizing),
+  fillEnabled: Schema.optionalKey(Schema.Boolean),
   group: Schema.optionalKey(Schema.Literal(true)),
   pins: Schema.optionalKey(Schema.NullOr(pins)),
   layout: Schema.optionalKey(layout),
@@ -88,9 +89,9 @@ export type Command =
       "id" | "parent" | "x" | "y" | "rotation"
     >)
   | {
-      readonly kind: "group";
+      readonly kind: "wrap";
       readonly frame: Layer;
-      readonly members: ReadonlyMap<LayerId, DimensionPatch>;
+      readonly members: ReadonlyMap<LayerId, Point & DimensionPatch>;
     }
   | {
       readonly kind: "ungroup";
@@ -123,6 +124,7 @@ function validTree(doc: Sheet) {
     else if (
       layer.layout !== undefined ||
       layer.overflow !== undefined ||
+      layer.fillEnabled !== undefined ||
       layer.group !== undefined
     )
       return false;
@@ -256,41 +258,49 @@ function reparent(doc: Sheet, command: Extract<Command, { kind: "reparent" }>): 
   return { ...doc, layers: [...remaining, root, ...children] };
 }
 
-function wrapGroup(doc: Sheet, frame: Layer, sizes: ReadonlyMap<LayerId, DimensionPatch>): Sheet {
-  const ids = new Set(sizes.keys());
-  const members = doc.layers.filter((layer) => ids.has(layer.id));
-  const last = members.at(-1);
+function wrap(doc: Sheet, command: Extract<Command, { kind: "wrap" }>): Sheet {
+  const { frame, members } = command;
 
-  if (
-    last === undefined ||
-    members.length < 2 ||
-    members.length !== ids.size ||
-    frame.group !== true ||
-    members.some((layer) => layer.locked || layer.parent !== frame.parent)
-  )
+  if (frame.kind !== "Frame" || members.size === 0 || (frame.group === true && members.size < 2))
     return doc;
-  const layers: Layer[] = [];
-  const tree = descendants(doc, ids);
-  const moved: Layer[] = [];
+  const byId = new Map(doc.layers.map((layer) => [layer.id, layer]));
 
-  for (const layer of doc.layers) {
-    if (!tree.has(layer.id)) layers.push(layer);
-    else if (ids.has(layer.id))
-      moved.push({
-        ...layer,
-        ...sizes.get(layer.id),
-        parent: frame.id,
-        x: layer.x - frame.x,
-        y: layer.y - frame.y,
-      });
-    else moved.push(layer);
+  if (byId.has(frame.id)) return doc;
 
-    if (layer.id === last.id) layers.push(frame);
+  for (const id of members.keys()) {
+    const item = byId.get(id);
+
+    if (item === undefined || item.hidden || item.locked || item.parent !== frame.parent)
+      return doc;
   }
 
-  const at = layers.indexOf(frame);
+  let parent = frame.parent;
 
-  return { ...doc, layers: [...layers.slice(0, at + 1), ...moved, ...layers.slice(at + 1)] };
+  while (parent !== null) {
+    const node = byId.get(parent);
+
+    if (node === undefined || node.locked || node.hidden) return doc;
+    parent = node.parent;
+  }
+
+  const tree = descendants(doc, new Set(members.keys()));
+  const rest: Layer[] = [];
+  const moved: Layer[] = [];
+  const flex = frame.layout !== undefined && frame.layout.direction !== "free";
+  let at = 0;
+
+  for (const layer of doc.layers) {
+    const pose = members.get(layer.id);
+
+    if (pose !== undefined) {
+      at = rest.length;
+      const child = { ...layer, ...pose, parent: frame.id };
+      moved.push(flex ? { ...child, pins: null } : child);
+    } else if (tree.has(layer.id)) moved.push(layer);
+    else rest.push(layer);
+  }
+
+  return { ...doc, layers: [...rest.slice(0, at), frame, ...moved, ...rest.slice(at)] };
 }
 
 function ungroup(doc: Sheet, command: Extract<Command, { kind: "ungroup" }>): Sheet {
@@ -326,8 +336,8 @@ export function apply(doc: Sheet, command: Command): Sheet {
   switch (command.kind) {
     case "reparent":
       return reparent(doc, command);
-    case "group":
-      return wrapGroup(doc, command.frame, command.members);
+    case "wrap":
+      return wrap(doc, command);
     case "ungroup":
       return ungroup(doc, command);
     case "rename":

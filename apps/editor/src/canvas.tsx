@@ -136,6 +136,7 @@ function renderTree(
         data-responsive={
           node.widthSizing !== undefined || node.heightSizing !== undefined ? true : undefined
         }
+        data-transparent={node.fillEnabled === false ? true : undefined}
         data-group={node.group}
         data-drop-target={
           pending?.kind === "reparent" && pending.parent === node.id ? true : undefined
@@ -154,7 +155,8 @@ function renderTree(
           opacity: node.opacity,
           pointerEvents: node.locked ? "none" : undefined,
           borderRadius: node.kind === "Ellipse" ? "50%" : node.radius,
-          background: text || node.group === true ? undefined : node.fill,
+          background:
+            text || node.group === true || node.fillEnabled === false ? undefined : node.fill,
           color: node.fill,
           fontSize: node.fontSize,
           fontWeight: node.bold ? 800 : 400,

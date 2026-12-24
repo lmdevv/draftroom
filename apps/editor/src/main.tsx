@@ -25,7 +25,7 @@ import {
 import { zoomAt, type Camera, type Layer, type LayerId, type Patch } from "@draftroom/core";
 import { Canvas, fresh } from "./canvas.tsx";
 import { freezeFill } from "./sizing.ts";
-import { groupFrame, relativePose, relocate } from "./hierarchy.ts";
+import { wrapLayers, removeFlexLayout, relativePose, relocate } from "./hierarchy.ts";
 import { axis, flowAxis, copies, fit, indexScene } from "./geometry.ts";
 import { editable, navigate, protectionEdits } from "./selection.ts";
 import { Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
@@ -123,25 +123,30 @@ function Editor() {
   const common = first?.parent ?? null;
   const parent = common === null ? undefined : sheet.layers.find((layer) => layer.id === common);
 
-  const canGroup =
-    members.length > 1 &&
+  const canWrap =
+    members.length > 0 &&
     members.length === selection.size &&
-    axis(parent) === undefined &&
     members.every((item) => item.parent === common);
 
+  const canGroup = canWrap && members.length > 1 && axis(parent) === undefined;
   const canUngroup = members.length === 1 && first?.group === true && axis(parent) === undefined;
+  const canRemoveFlex = selection.size === 1 && axis(first) !== undefined;
 
-  function group() {
-    if (!canGroup) return;
+  function wrap(mode: "frame" | "flex" | "group") {
+    if (!canWrap || (mode === "group" && !canGroup)) return;
     const scene = indexScene(sheet, main.current ?? undefined);
-    const measured = members.map((layer) => scene.byId.get(layer.id) ?? layer);
-    const frame = groupFrame(measured, fresh(), common);
-    session.dispatch({
-      kind: "group",
-      frame,
-      members: new Map(measured.map((layer) => [layer.id, freezeFill(layer)])),
-    });
-    setSelection(new Set([frame.id]));
+    const command = wrapLayers(scene, members, fresh(), mode);
+    session.dispatch(command);
+    setSelection(new Set([command.frame.id]));
+    choose("Select");
+  }
+
+  function removeFlex() {
+    if (!canRemoveFlex || first === undefined) return;
+    const scene = indexScene(sheet, main.current ?? undefined);
+    const command = removeFlexLayout(scene, first);
+
+    if (command !== null) session.dispatch(command);
   }
 
   function ungroup() {
@@ -204,6 +209,15 @@ function Editor() {
       return;
     }
 
+    if (!command && e.shiftKey && (e.code === "KeyA" || (e.code === "KeyF" && !e.altKey))) {
+      e.preventDefault();
+
+      if (e.altKey) removeFlex();
+      else wrap(e.code === "KeyA" ? "flex" : "frame");
+
+      return;
+    }
+
     if (command || e.altKey) {
       const edits = textShortcuts(e, members);
 
@@ -223,7 +237,7 @@ function Editor() {
     else if (command) {
       if (key === "g") {
         if (e.shiftKey) ungroup();
-        else group();
+        else wrap("group");
       } else if (key === "d") duplicate();
       else if (key === "z" || key === "y") step(key === "y" || e.shiftKey);
       else if (key === "a")
@@ -432,7 +446,9 @@ function Editor() {
         <Toolbar tool={space ? "Hand" : tool} choose={choose} />
       </main>
       <Inspector
-        group={canGroup ? group : undefined}
+        wrap={canWrap ? wrap : undefined}
+        removeFlex={canRemoveFlex ? removeFlex : undefined}
+        group={canGroup ? () => wrap("group") : undefined}
         ungroup={canUngroup ? ungroup : undefined}
         setAbsolute={setAbsolute}
         doc={sheet}

@@ -41,7 +41,12 @@ export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
 
   const scroll = new Map<LayerId, Point>();
 
+  const scene = { children, byId, scroll };
+
   if (stage !== undefined) {
+    const camera = stage.querySelector(".camera");
+    const zoom = camera === null ? 1 : new DOMMatrixReadOnly(getComputedStyle(camera).transform).a;
+
     for (const element of stage.querySelectorAll<HTMLElement>("[data-responsive]")) {
       if (element.dataset.id === undefined) continue;
       const layer = byId.get(LayerId.make(element.dataset.id));
@@ -58,27 +63,45 @@ export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
     for (const element of stage.querySelectorAll<HTMLElement>(
       ".contents[data-layout],.contents[data-overflow=scroll]",
     )) {
-      const parent = element.parentElement?.dataset.id;
+      const container = element.parentElement;
 
-      if (parent === undefined) continue;
-      const id = LayerId.make(parent);
+      if (container?.dataset.id === undefined) continue;
+      const id = LayerId.make(container.dataset.id);
 
       if (element.scrollLeft !== 0 || element.scrollTop !== 0)
         scroll.set(id, { x: element.scrollLeft, y: element.scrollTop });
 
       if (element.dataset.layout === undefined) continue;
+      const frame = byId.get(id);
+
+      if (frame === undefined) continue;
+      // offsetLeft and offsetTop round half-pixel positions. Project rendered centers instead.
+      const bounds = container.getBoundingClientRect();
+      const rotation = ancestry(scene, id).reduce((total, node) => total + node.rotation, 0);
+      const toLocal = localPoint({ ...frame, x: -frame.width / 2, y: -frame.height / 2, rotation });
 
       for (const child of element.children) {
         if (!(child instanceof HTMLElement) || child.dataset.id === undefined) continue;
         const layer = byId.get(LayerId.make(child.dataset.id));
 
-        if (layer !== undefined && layer.pins == null)
-          byId.set(layer.id, { ...layer, x: child.offsetLeft, y: child.offsetTop });
+        if (layer === undefined || layer.pins != null) continue;
+        const rect = child.getBoundingClientRect();
+
+        const center = toLocal({
+          x: (rect.left - bounds.left + (rect.width - bounds.width) / 2) / zoom,
+          y: (rect.top - bounds.top + (rect.height - bounds.height) / 2) / zoom,
+        });
+
+        byId.set(layer.id, {
+          ...layer,
+          x: center.x + element.scrollLeft - layer.width / 2,
+          y: center.y + element.scrollTop - layer.height / 2,
+        });
       }
     }
   }
 
-  return { children, byId, scroll };
+  return scene;
 }
 
 /** Returns the enclosing frames, starting with the immediate parent. */

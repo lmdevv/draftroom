@@ -56,3 +56,63 @@
 .limit-field input::placeholder {
   color: #a1a1ad;
 }
+.wrap-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 14px;
+}
+.wrap-actions button {
+  height: 30px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--soft);
+  font-size: 11px;
+  font-weight: 550;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.wrap-actions button:hover:not(:disabled) {
+  background: var(--line);
+}
+.wrap-actions .wrap-remove {
+  grid-column: 1 / -1;
+}
+.fill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 15px;
+}
+.fill-head h2 {
+  margin-bottom: 0;
+}
+.fill-toggle {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  margin: -4px 0;
+  background: var(--soft);
+  color: var(--muted);
+}
+.fill-toggle:hover:not(:disabled) {
+  background: var(--line);
+}
+.fill-head .fill-toggle svg {
+  width: 14px;
+  height: 14px;
+}
+button.fill-toggle[aria-pressed="true"]:not(.item) {
+  background: #eeeaff;
+  color: #5433cd;
+}
+button.fill-toggle[aria-pressed="true"]:not(.item):hover {
+  background: #e2dbff;
+  color: #5433cd;
+}
+.fill-off {
+  opacity: 0.55;
+}

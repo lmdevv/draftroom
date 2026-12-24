@@ -30,7 +30,7 @@ Drag a single layer across frames on the canvas or in Layers. A drop on the cent
 
 Fixed keeps the saved dimensions. Hug follows the content of a stack or text layer. Fill divides available space in a stack and uses the parent dimension outside flow. Size limits clamp the result. The [sizing tests](../apps/editor/e2e/sizing.spec.ts) check reflow, inline text, manual resizing, fit, absolute placement, undo and reload. Freeform frames cannot hug positioned children. Live comparison remains open.
 
-[Paper’s build log](https://paper.design/build-log) mentions wrapping selections of flex frames and WebMCP in the browser. Both have separate open scenarios in the inventory. Tool availability and exact interaction details need direct comparison.
+[Paper’s build log](https://paper.design/build-log) mentions wrapping selections of flex frames and WebMCP in the browser. Both have separate scenarios in the inventory. Tool availability and exact interaction details need direct comparison.
 
 ## Typography and text sizing
 
@@ -44,6 +44,10 @@ A marquee previews intersections before release. Shift adds to the selection. Ct
 
 [Paper’s support guide](https://paper.design/docs/support) documents deep selection, the layer picker, hierarchy navigation and lock and visibility shortcuts. Live comparison is pending.
 
+## Wrapping and removing flex
+
+Shift+F puts siblings in a transparent frame. Shift+A wraps them in a stack in layer order. Draftroom uses the parent flow or the spread of the selected centers to choose an axis and estimates a uniform gap. Alt+Shift+A removes flex and freezes the current composition. The [wrapping tests](../apps/editor/e2e/wrap.spec.ts) cover nested stacks, changing direction and gap, a rotated pair, fractional positions, scrolling, undo and reload. [Paper’s guide](https://paper.design/docs/support) lists the shortcuts. Compare spacing, axis and order on irregular selections before marking this verified.
+
 ## Next
 
-Wrap selected siblings in a flex frame while preserving existing branches and one-step undo. Follow with HTML import and export and MCP access. Investigate differences in selection scope and hit testing with an isolated Paper fixture.
+Correct the Shift+Arrow default from ten to eight pixels per Paper’s guide and expose nudge settings. Follow with HTML import and export and MCP access. Investigate selection scope and hit testing in an isolated Paper fixture.

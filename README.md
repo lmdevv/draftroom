@@ -19,6 +19,8 @@ Use Ctrl or Command with A to select siblings. Add Shift to select the other sib
 
 Drag with Space held to pan. Use Ctrl or Command with the wheel to zoom at the pointer. Shift+1 fits the drawing. Arrow keys move a layer one unit, or ten with Shift. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes.
 
+Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. Alt+Shift+A removes flex and keeps the current positions. Use Show fill in the inspector to add a background.
+
 Select a frame and set Direction to Row or Column to arrange its children. Adjust Gap, Padding, Align and Justify, then drag children to reorder. Choose Free to restore their saved coordinates. Overflow controls whether children clip, extend past the frame, or scroll.
 
 Choose Width sizing and Height sizing separately. Hug fits text or a stack to its content. Fill shares available space with other Fill layers along the stack and stretches across it. Use Size limits to set optional minimums and maximums. Fixed restores the saved dimension. Dragging a resize handle sets the axes you change to Fixed.

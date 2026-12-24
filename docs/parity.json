@@ -324,7 +324,7 @@
       "id": "layout.wrap-selection",
       "area": "layout",
       "title": "Wrap a selection in flex",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Turn selected sibling layers into a new flex frame, including selections of existing flex frames.",
       "acceptanceCriteria": [
         "The new frame contains the selected branches with intact children.",
@@ -332,10 +332,10 @@
         "Undo restores the previous tree and positions."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/wrap.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper mentions Wrap in flex for multiple flex parents. Source https://paper.design/build-log. Confirm the interaction on an original fixture."
+      "notes": "Wrap keeps branch order, infers spacing and wraps existing stacks. Tests cover undo, reload and removing flex under rotation, zoom and scroll. Paper documents wrapping multiple stacks at https://paper.design/build-log. Axis and gap inference need live comparison."
     },
     {
       "id": "layout.wrap-and-grid",

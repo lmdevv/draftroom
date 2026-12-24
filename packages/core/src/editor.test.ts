@@ -255,3 +255,55 @@ it.effect("keeps text layout through JSON and rejects malformed typography", () 
     );
   }),
 );
+
+it.effect(
+  "wraps measured siblings without losing nested branches or changing the surrounding order",
+  () =>
+    Effect.gen(function* () {
+      const child = { ...frame, id: LayerId.make("nested"), parent: frame.id };
+      const leaf = { ...text, id: LayerId.make("leaf"), parent: child.id };
+      const next = { ...text, id: LayerId.make("next") };
+      const sheet = { ...doc, layers: [frame, text, child, leaf, next] };
+
+      const wrapper = {
+        ...frame,
+        id: LayerId.make("wrapper"),
+        parent: frame.id,
+        fillEnabled: false,
+      };
+
+      const command = {
+        kind: "wrap",
+        frame: wrapper,
+        members: new Map([
+          [child.id, { x: 60, y: 10 }],
+          [text.id, { x: 0, y: 0 }],
+        ]),
+      } as const;
+
+      const wrapped = yield* commit(sheet, command);
+      assert.deepEqual(wrapped.layers, [
+        frame,
+        wrapper,
+        { ...text, x: 0, y: 0, parent: wrapper.id },
+        { ...child, x: 60, y: 10, parent: wrapper.id },
+        leaf,
+        next,
+      ]);
+      assert.deepEqual(yield* readSheet(yield* writeSheet(wrapped)), wrapped);
+      assert.deepEqual(apply(sheet, { ...command, frame: { ...wrapper, id: leaf.id } }), sheet);
+      assert.deepEqual(apply(sheet, { ...command, frame: { ...wrapper, parent: null } }), sheet);
+      assert.deepEqual(
+        apply(sheet, {
+          ...command,
+          members: new Map([
+            [text.id, { x: 0, y: 0 }],
+            [leaf.id, { x: 5, y: 5 }],
+          ]),
+        }),
+        sheet,
+      );
+      const locked = { ...sheet, layers: [{ ...frame, locked: true }, text, child, leaf, next] };
+      assert.deepEqual(apply(locked, command), locked);
+    }),
+);
