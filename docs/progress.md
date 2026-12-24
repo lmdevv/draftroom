@@ -396,8 +396,16 @@ The browser tests reopen a hidden shadow, paste styles onto text and inspect the
 
 Shadows apply to the text box. HTML import accepts pixel lengths and sRGB paints. An unsupported entry skips the stack with a notice. Raster downloads retain the selected bounds and crop effects outside them. Compare these choices, including the default black shadow at 20% opacity, with a permitted reference.
 
+## Layer effects and paint opacity
+
+On b3176fb, [Prism](../apps/editor/e2e/compositing.spec.ts) lost both filters and Multiply during HTML import. The upper panel turned opaque white. Solid fills and strokes now preserve alpha separately from layer opacity. Gradient fills multiply each stop’s opacity by the fill percentage. Swapping solid paints carries each color’s alpha. Selection handles render outside blurred and blended ancestors.
+
+I inspected the panel at 1440 and 900 pixels. The test renders the same original HTML in Chromium and Draftroom, once with a shadowed rectangle and once with a child stripe and 70% parent opacity. It compares all channels of the 480 × 320 canvas, standalone HTML and decoded PNG against the browser rendering. The flat fixture’s canvas and HTML screenshots matched byte for byte. The PNG differed by at most two channel levels. The [eyedropper test](../apps/editor/e2e/eyedropper.spec.ts) captures the entire viewport before sampling a blurred edge. A one-pixel screenshot had cropped away the backdrop.
+
+The inspector offers 17 blend options including Normal. Pixel comparisons cover Multiply. Screen is checked on reload. HTML folds gradient alpha into each stop and isolated exports have no sibling backdrop. Unsupported filter chains and non-pixel blur units trigger an omission notice. These are browser checks. Paper comparisons remain pending.
+
 ## Next
 
-Investigate layer and backdrop blur, blend modes and opacity on nested artwork. Test stacked shadows, translucent fills, clipping and the effect of editor overlays on sampling and export. Keep multiple fills, image fills and border placement open. Team workspaces and collaboration remain outside version one.
+Build live CSS inspection and copy for a selected layer, including layout, typography, effects and responsive sizing. Validate the copied declarations in a fresh document. Keep token bindings, multi-fill editing, image fills and border placement open. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

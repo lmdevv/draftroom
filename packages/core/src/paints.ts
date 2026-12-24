@@ -23,7 +23,7 @@ export function strokePatch(layer: Layer, stroke: NonNullable<Layer["border"]>):
 
 /**
  * Computes sparse paint-swap patches for already-filtered editable roots, exchanging solid fill
- * and stroke colors together with their visibility while preserving positive stroke widths.
+ * and stroke colors, opacities and visibility while preserving positive stroke widths.
  * Layers with gradient fills are skipped without losing their gradient data.
  */
 export function swapPaints(layers: readonly Layer[]): ReadonlyMap<LayerId, Patch> {
@@ -39,21 +39,33 @@ export function swapPaints(layers: readonly Layer[]): ReadonlyMap<LayerId, Patch
 
     if (!fillVisible && !strokeVisible) continue;
 
-    if (fillVisible && strokeVisible && layer.fill.toLowerCase() === stroke.color.toLowerCase()) {
+    if (
+      fillVisible &&
+      strokeVisible &&
+      layer.fill.toLowerCase() === stroke.color.toLowerCase() &&
+      (layer.fillOpacity ?? 1) === (stroke.opacity ?? 1)
+    ) {
       continue;
     }
 
-    const nextStroke: NonNullable<Layer["border"]> = {
-      color: layer.fill,
-      width: fillVisible ? (stroke.width > 0 ? stroke.width : 1) : stroke.width,
-      enabled: fillVisible,
-    };
+    const width = fillVisible ? (stroke.width > 0 ? stroke.width : 1) : stroke.width;
 
-    edits.set(layer.id, {
+    const base = { color: layer.fill, width, enabled: fillVisible };
+
+    const nextStroke =
+      layer.fillOpacity === undefined ? base : { ...base, opacity: layer.fillOpacity };
+
+    const patch = {
       fill: stroke.color,
       fillEnabled: strokeVisible,
       ...strokePatch(layer, nextStroke),
-    });
+    };
+
+    const nextFillOpacity = stroke.opacity ?? (layer.fillOpacity === undefined ? undefined : 1);
+    edits.set(
+      layer.id,
+      nextFillOpacity === undefined ? patch : { ...patch, fillOpacity: nextFillOpacity },
+    );
   }
 
   return edits;
@@ -82,11 +94,16 @@ export function paintEdits(
     } else {
       const stroke = strokeOf(layer);
 
-      if (visibleStroke(stroke)?.color.toLowerCase() !== color.toLowerCase())
-        edits.set(
-          layer.id,
-          strokePatch(layer, { width: stroke.width > 0 ? stroke.width : 1, color }),
-        );
+      if (visibleStroke(stroke)?.color.toLowerCase() !== color.toLowerCase()) {
+        const width = stroke.width > 0 ? stroke.width : 1;
+
+        const nextStroke: NonNullable<Layer["border"]> =
+          stroke.opacity === undefined
+            ? { width, color }
+            : { width, color, opacity: stroke.opacity };
+
+        edits.set(layer.id, strokePatch(layer, nextStroke));
+      }
     }
   }
 

@@ -94,7 +94,7 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
     expect(missing.structuredContent).toMatchObject({ code: "NodeNotFound", nodeId: "poster" });
 
     const markup =
-      '<article layer-name="Agenda" style="display:flex;width:348px;height:100px;padding:20px;flex-wrap:wrap;align-content:start;gap:16px 8px"><div layer-name="Badge" style="background:#128866;width:100px;height:40px"></div><p layer-name="Talk" style="flex:1;font-size:20px;color:#223344;box-shadow:inset 1px 2px 3px rgba(10,20,30,.5)">New tools</p></article>';
+      '<article layer-name="Agenda" style="display:flex;width:348px;height:100px;padding:20px;flex-wrap:wrap;align-content:start;gap:16px 8px"><div layer-name="Badge" style="background:#128866;width:100px;height:40px"></div><p layer-name="Talk" style="flex:1;font-size:20px;color:#223344;filter:blur(1px);backdrop-filter:blur(3px);mix-blend-mode:screen;box-shadow:inset 1px 2px 3px rgba(10,20,30,.5)">New tools</p></article>';
 
     await page
       .getByLabel("Open file")
@@ -149,6 +149,9 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
         {
           id: talkId,
           styles: {
+            filter: "blur(1px)",
+            backdropFilter: "blur(3px)",
+            mixBlendMode: "screen",
             boxShadow: "rgba(10, 20, 30, 0.5) 1px 2px 3px 0px inset",
             fontSize: "20px",
             width: "200px",

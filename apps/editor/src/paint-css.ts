@@ -3,10 +3,10 @@ import type { Layer } from "@draftroom/core";
 /** Preserve fractional opacity separately from the editable sRGB color. */
 export function paintColor({
   color,
-  opacity,
+  opacity = 1,
 }: {
   readonly color: string;
-  readonly opacity: number;
+  readonly opacity?: number;
 }): string {
   if (opacity === 1) return color;
   const rgb = [1, 3, 5].map((index) => Number.parseInt(color.slice(index, index + 2), 16));

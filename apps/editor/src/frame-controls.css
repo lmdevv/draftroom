@@ -258,3 +258,16 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
   padding-inline: 4px;
   font-size: 11px;
 }
+
+.stroke-fields .field:last-child,
+.compositing .field:last-child {
+  grid-column: 1 / -1;
+}
+.paint-fields > .field span,
+.compositing .field span {
+  flex-shrink: 0;
+}
+.paint-fields > .field input[type="number"],
+.compositing .field input {
+  text-align: right;
+}

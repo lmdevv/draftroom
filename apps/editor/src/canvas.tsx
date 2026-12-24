@@ -395,7 +395,14 @@ export function Canvas({
   const projected = new Set<LayerId>();
 
   for (const id of outlines) {
-    if (editingPaint || ancestry(active, id).some((layer) => layer.opacity < 1)) projected.add(id);
+    if (
+      editingPaint ||
+      ancestry(active, id).some(
+        (layer) =>
+          layer.opacity < 1 || (layer.blur ?? 0) > 0 || (layer.blendMode ?? "normal") !== "normal",
+      )
+    )
+      projected.add(id);
   }
 
   function edit(id?: LayerId) {

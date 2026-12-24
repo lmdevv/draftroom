@@ -16,8 +16,14 @@ function geometry(gradient: Gradient) {
 }
 
 /** Use the same CSS for the stage, gradient controls and standalone output. */
-export function gradientCss(gradient: Gradient): string {
-  const stops = gradient.stops.map((stop) => paintColor(stop) + " " + String(stop.position) + "%");
+export function gradientCss(gradient: Gradient, opacity = 1): string {
+  const stops = gradient.stops.map(
+    (stop) =>
+      paintColor({ color: stop.color, opacity: stop.opacity * opacity }) +
+      " " +
+      String(stop.position) +
+      "%",
+  );
 
   return gradient.kind + "-gradient(" + [geometry(gradient), ...stops].join(", ") + ")";
 }

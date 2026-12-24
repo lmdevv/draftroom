@@ -1189,7 +1189,7 @@
       "id": "rendering.effects-and-blending",
       "area": "rendering",
       "title": "Blurs, opacity and blend modes",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Layer blur, backdrop blur, opacity and CSS blend modes compose with shadows without clipping or stacking-context bugs.",
       "acceptanceCriteria": [
         "Layer blur softens the complete subtree including shadows without clipping at internal layer edges.",
@@ -1197,10 +1197,10 @@
         "Layer opacity and blend modes compose child subtrees as a group matching CSS rendering."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/compositing.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Prism compares all pixels of 480 × 320 Chromium renders for a translucent backdrop and a blurred Multiply layer with a shadow, both alone and with nested artwork. The PNG comparison permits two channel levels for raster rounding. Check remaining modes, export bounds and control behavior against a permitted reference."
     },
     {
       "id": "rendering.vector-and-svg",

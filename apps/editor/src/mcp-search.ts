@@ -10,7 +10,8 @@ import {
 import { declarations } from "./export-html.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { typeStyle } from "./typography.ts";
-import { cssColor } from "./import-type.ts";
+import { importColor } from "./import-paint.ts";
+import { paintColor } from "./paint-css.ts";
 import type { ReadCall } from "./mcp-protocol.ts";
 
 type Search = Extract<ReadCall, { name: "find_nodes" }>["arguments"];
@@ -84,7 +85,7 @@ function properties(node: Layer, parent: Layer | undefined) {
 
   const border = visibleStroke(node.border);
 
-  if (border !== undefined) styles.set("border-color", border.color);
+  if (border !== undefined) styles.set("border-color", paintColor(border));
 
   return styles;
 }
@@ -92,7 +93,8 @@ function properties(node: Layer, parent: Layer | undefined) {
 function prepareFilter(filter: NonNullable<Search["filters"]>[number]) {
   const key = (filter.styleName ?? "*").replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase());
   const value = filter.styleValue ?? "*";
-  const color = value.includes("*") ? undefined : cssColor(value, "opaque");
+  const paint = value.includes("*") ? undefined : importColor(value);
+  const color = paint?.opacity === 1 ? paint.color : undefined;
 
   return { key, value, color };
 }
@@ -114,7 +116,7 @@ function matchingStyles(
 
     for (const [name, raw] of candidates) {
       if (!matches(key, name)) continue;
-      const fragment = name === "border" ? node.border?.color : raw;
+      const fragment = name === "border" ? candidates.get("border-color") : raw;
 
       if (matches(value, raw)) {
         found.set(name, raw);

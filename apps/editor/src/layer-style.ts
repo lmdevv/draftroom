@@ -1,11 +1,15 @@
 import type { CSSProperties } from "react";
 import { Predicate } from "effect";
 import { visibleStroke, type Layer } from "@draftroom/core";
-import { shadowCss } from "./paint-css.ts";
+import { paintColor, shadowCss } from "./paint-css.ts";
 import { gradientCss } from "./gradients.ts";
 import { radiusStyle } from "./corners.ts";
 import { axis, flowAxis } from "./geometry.ts";
 import { sizeStyle } from "./sizing.ts";
+
+function blur(value: number | undefined) {
+  return value === undefined || value === 0 ? undefined : "blur(" + String(value) + "px)";
+}
 
 /** Keep positioning, paint and layout consistent between the stage and standalone HTML. */
 export function layerStyle(node: Layer, parent: Layer | undefined): CSSProperties {
@@ -14,7 +18,15 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
   const glyphs = visibleStroke(node.textStroke);
   const text = node.kind === "Text";
   const fill = node.fillEnabled === false || node.group === true ? undefined : node.fill;
-  const gradient = fill !== undefined && !Predicate.isString(fill) ? gradientCss(fill) : undefined;
+
+  const gradient =
+    fill !== undefined && !Predicate.isString(fill)
+      ? gradientCss(fill, node.fillOpacity)
+      : undefined;
+
+  const solid = Predicate.isString(fill)
+    ? paintColor({ color: fill, opacity: node.fillOpacity ?? 1 })
+    : undefined;
 
   return {
     position: free ? "absolute" : "relative",
@@ -24,16 +36,20 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
     top: free ? node.y : undefined,
     transform: "rotate(" + String(node.rotation) + "deg)",
     opacity: node.opacity,
+    filter: blur(node.blur),
+    backdropFilter: blur(node.backdropBlur),
+    mixBlendMode: node.blendMode,
     boxShadow: shadowCss(node.shadows),
-    border: border === undefined ? undefined : String(border.width) + "px solid " + border.color,
-    color: text ? (Predicate.isString(fill) ? fill : "transparent") : undefined,
+    border:
+      border === undefined ? undefined : String(border.width) + "px solid " + paintColor(border),
+    color: text ? (solid ?? "transparent") : undefined,
     backgroundImage: gradient,
     backgroundClip: text && gradient !== undefined ? "text" : undefined,
     paintOrder: glyphs === undefined ? undefined : "stroke",
     WebkitTextStrokeWidth: glyphs === undefined ? undefined : String(glyphs.width) + "px",
-    WebkitTextStrokeColor: glyphs?.color,
+    WebkitTextStrokeColor: glyphs ? paintColor(glyphs) : undefined,
     borderRadius: node.kind === "Ellipse" ? "50%" : radiusStyle(node.radius),
-    backgroundColor: !text && Predicate.isString(fill) ? fill : undefined,
+    backgroundColor: text ? undefined : solid,
   };
 }
 

@@ -1,7 +1,8 @@
 import { isTypeMetric, type Layer, type Typography } from "@draftroom/core";
+import { importColor, importStroke } from "./import-paint.ts";
 
 type ConcretePaint =
-  | { readonly kind: "solid"; readonly color: string }
+  | { readonly kind: "solid"; readonly color: string; readonly opacity: number }
   | { readonly kind: "transparent" };
 
 type InheritedPaint = ConcretePaint | { readonly kind: "currentColor" };
@@ -30,7 +31,7 @@ const defaultFontSize = 16;
 
 const defaultLineHeight = "1.2";
 
-const defaultColor: ConcretePaint = { kind: "solid", color: defaultFill };
+const defaultColor: ConcretePaint = { kind: "solid", color: defaultFill, opacity: 1 };
 
 const currentColorPaint: InheritedPaint = { kind: "currentColor" };
 
@@ -58,69 +59,12 @@ const defaultType: ImportedType = {
   },
 };
 
-// CSS declarations are already parsed. Normalize their colors with the browser’s CSS parser.
-let colorContext: OffscreenCanvasRenderingContext2D | null = null;
+function parseCssPaint(value: string): ConcretePaint | undefined {
+  const paint = importColor(value);
 
-// Canvas ignores invalid fillStyle assignments. Retry a matching color with a different
-// starting value so an unsupported declaration inherits instead of hiding the text.
-const firstProbe = "#010203";
+  if (!paint) return undefined;
 
-const secondProbe = "#040506";
-
-function parseCssPaint(
-  value: string,
-  alpha: "ignore" | "opaque" = "ignore",
-): ConcretePaint | undefined {
-  const trimmed = value.trim();
-  const lower = trimmed.toLowerCase();
-
-  if (lower === "" || lower === "currentcolor") return undefined;
-
-  if (lower === "transparent") return { kind: "transparent" };
-  colorContext ??= new OffscreenCanvas(1, 1).getContext("2d");
-
-  if (colorContext === null) return undefined;
-  colorContext.fillStyle = firstProbe;
-  colorContext.fillStyle = trimmed;
-  let normalized = colorContext.fillStyle;
-
-  if (normalized === firstProbe) {
-    colorContext.fillStyle = secondProbe;
-    colorContext.fillStyle = trimmed;
-    normalized = colorContext.fillStyle;
-
-    if (normalized === secondProbe) return undefined;
-  }
-
-  if (/^#[0-9a-f]{6}$/.test(normalized)) return { kind: "solid", color: normalized };
-
-  if (normalized === "rgba(0, 0, 0, 0)") return { kind: "transparent" };
-  colorContext.clearRect(0, 0, 1, 1);
-  colorContext.fillRect(0, 0, 1, 1);
-  const pixel = colorContext.getImageData(0, 0, 1, 1).data;
-
-  if (pixel[3] === 0) return { kind: "transparent" };
-
-  if (alpha === "opaque" && pixel[3] !== 255) return undefined;
-
-  return {
-    kind: "solid",
-    color:
-      "#" +
-      Array.from(pixel.slice(0, 3), (channel) => channel.toString(16).padStart(2, "0")).join(""),
-  };
-}
-
-/**
- * Normalize a CSS color string to lowercase `#rrggbb`.
- *
- * Returns `undefined` for empty, `transparent`, `currentcolor`, alpha-zero, unsupported values,
- * and translucent colors when `alpha` is `"opaque"`.
- */
-export function cssColor(value: string, alpha: "ignore" | "opaque" = "ignore"): string | undefined {
-  const parsed = parseCssPaint(value, alpha);
-
-  return parsed?.kind === "solid" ? parsed.color : undefined;
+  return paint.opacity === 0 ? { kind: "transparent" } : { kind: "solid", ...paint };
 }
 
 const fontFamilies: ReadonlyMap<string, Typography["family"]> = new Map([
@@ -429,7 +373,7 @@ export function importedType(style: CSSStyleDeclaration, inherited?: ImportedTyp
 
 type ImportedText = Pick<
   Layer,
-  "fill" | "fillEnabled" | "textStroke" | "fontSize" | "bold" | "typography"
+  "fill" | "fillOpacity" | "fillEnabled" | "textStroke" | "fontSize" | "bold" | "typography"
 >;
 
 /** Keep CSS inheritance state out of the saved layer. */
@@ -446,10 +390,13 @@ export function textProperties(type: ImportedType): ImportedText {
 
   if (fillPaint.kind === "transparent") result = { ...result, fillEnabled: false };
 
+  if (fillPaint.kind === "solid" && fillPaint.opacity !== 1)
+    result = { ...result, fillOpacity: fillPaint.opacity };
+
   if (type.paint.strokeWidth > 0 && strokePaint.kind === "solid") {
     result = {
       ...result,
-      textStroke: { width: type.paint.strokeWidth, color: strokePaint.color },
+      textStroke: importStroke(type.paint.strokeWidth, strokePaint),
     };
   }
 

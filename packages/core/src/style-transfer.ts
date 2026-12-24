@@ -2,7 +2,16 @@ import { Effect, Schema, Struct } from "effect";
 import { documentSchema, editableRoots, Layer, type LayerId, type Sheet } from "./model.ts";
 import { prefixedClipboard } from "./transfer.ts";
 
-const paintFields = ["fill", "fillEnabled", "opacity", "shadows"] as const;
+const paintFields = [
+  "fill",
+  "fillEnabled",
+  "fillOpacity",
+  "opacity",
+  "shadows",
+  "blur",
+  "backdropBlur",
+  "blendMode",
+] as const;
 
 const textFields = ["fontSize", "bold", "border", "typography"] as const;
 

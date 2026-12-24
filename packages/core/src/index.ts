@@ -22,6 +22,7 @@ export {
 export type { LayerOrder } from "./order.ts";
 
 export {
+  blendModes,
   editableRoots,
   Layer,
   LayerId,

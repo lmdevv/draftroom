@@ -1,5 +1,6 @@
 import { Effect, Predicate, Schema } from "effect";
 import {
+  blendModes,
   copyLayers,
   indexBranches,
   newLayer,
@@ -8,10 +9,10 @@ import {
   type LayerId,
   type Point,
 } from "@draftroom/core";
-import { importShadows } from "./import-paint.ts";
+import { importColor, importStroke, importShadows } from "./import-paint.ts";
 import { importGradient } from "./import-gradient.ts";
 import { parseRadius } from "./corners.ts";
-import { cssColor, importedType, textProperties, type ImportedType } from "./import-type.ts";
+import { importedType, textProperties, type ImportedType } from "./import-type.ts";
 
 class HtmlImportError extends Schema.TaggedError<
   HtmlImportError,
@@ -78,6 +79,13 @@ function pixels(value: string) {
   const n = Number.parseFloat(value);
 
   return Number.isFinite(n) ? n : undefined;
+}
+
+function blurRadius(value: string) {
+  if (["", "none", "initial"].includes(value)) return 0;
+  const length = /^blur\((.+)\)$/.exec(value)?.[1];
+
+  return length === undefined ? undefined : pixels(length);
 }
 
 /** Only empty boxes are ambiguous. A shape hint must never discard children. */
@@ -285,14 +293,17 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     if (style.fontStyle === "" && (tagName === "EM" || tagName === "I")) style.fontStyle = "italic";
     const type = importedType(style, inherited);
 
-    const shadows = importShadows(
-      style.boxShadow,
-      type.paint.color.kind === "transparent" ? "transparent" : type.fill,
-    );
+    const current =
+      type.paint.color.kind === "solid" ? type.paint.color : { color: type.fill, opacity: 0 };
 
+    const shadows = importShadows(style.boxShadow, current);
     const gradient = importGradient(style.backgroundImage);
     const gradientText = gradient !== undefined && style.backgroundClip === "text";
-    const solid = cssColor(style.backgroundColor);
+    const background = importColor(style.backgroundColor);
+    const solid = background?.opacity === 0 ? undefined : background?.color;
+    const blur = blurRadius(style.filter);
+    const backdropBlur = blurRadius(style.backdropFilter);
+    const blendMode = blendModes.find((mode) => mode === style.mixBlendMode);
     const paint = gradientText ? solid : (gradient ?? solid);
     const width = pixels(style.width);
     const height = pixels(style.height);
@@ -301,7 +312,7 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     const outline =
       borderWidth === undefined
         ? undefined
-        : { width: borderWidth, color: cssColor(style.borderColor) ?? type.fill };
+        : importStroke(borderWidth, importColor(style.borderColor) ?? current);
 
     const flex = style.display === "flex" || style.display === "inline-flex";
 
@@ -369,6 +380,20 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
       heightSizing: sizing(style, "height", parent?.layout, intrinsic),
     };
 
+    if (
+      gradient === undefined &&
+      background !== undefined &&
+      background.opacity > 0 &&
+      background.opacity < 1
+    )
+      common = { ...common, fillOpacity: background.opacity };
+
+    if (blur !== undefined && blur > 0) common = { ...common, blur };
+
+    if (backdropBlur !== undefined && backdropBlur > 0) common = { ...common, backdropBlur };
+
+    if (blendMode !== undefined && blendMode !== "normal") common = { ...common, blendMode };
+
     if (shadows !== undefined && shadows.length > 0) common = { ...common, shadows };
 
     if (outline !== undefined) common = { ...common, border: outline };
@@ -376,6 +401,9 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     if (positioned) common = { ...common, pins: { horizontal: "start", vertical: "start" } };
 
     if (
+      blur === undefined ||
+      backdropBlur === undefined ||
+      (blendMode === undefined && !["", "initial"].includes(style.mixBlendMode)) ||
       shadows === undefined ||
       !supportedRadius ||
       (gradient === undefined && !["", "none", "initial"].includes(style.backgroundImage)) ||

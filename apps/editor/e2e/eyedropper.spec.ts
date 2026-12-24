@@ -71,24 +71,28 @@ async function ready(page: Page) {
 }
 
 async function pixel(page: Page, x: number, y: number) {
-  const buffer = await page.screenshot({ clip: { x, y, width: 1, height: 1 }, scale: "css" });
+  // A one-pixel screenshot clips the neighboring pixels needed by backdrop filters.
+  const buffer = await page.screenshot({ scale: "css" });
 
-  return page.evaluate(async (encoded) => {
-    const image = new Image();
-    image.src = "data:image/png;base64," + encoded;
-    await image.decode();
-    const ctx = new OffscreenCanvas(1, 1).getContext("2d");
+  return page.evaluate(
+    async ({ encoded, left, top }) => {
+      const image = new Image();
+      image.src = "data:image/png;base64," + encoded;
+      await image.decode();
+      const ctx = new OffscreenCanvas(1, 1).getContext("2d");
 
-    if (ctx === null) throw new Error("No pixel context");
-    ctx.drawImage(image, 0, 0);
+      if (ctx === null) throw new Error("No pixel context");
+      ctx.drawImage(image, -left, -top);
 
-    return (
-      "#" +
-      Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3), (n) =>
-        n.toString(16).padStart(2, "0"),
-      ).join("")
-    );
-  }, buffer.toString("base64"));
+      return (
+        "#" +
+        Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3), (n) =>
+          n.toString(16).padStart(2, "0"),
+        ).join("")
+      );
+    },
+    { encoded: buffer.toString("base64"), left: x, top: y },
+  );
 }
 
 test("I hides the grid at 800%, previews a locked layer and changes only the selected fill", async ({
@@ -308,4 +312,34 @@ test.describe("high density screen", () => {
     await page.mouse.click(at.x, at.y);
     await expect(layer(page, "chip")).toHaveCSS("background-color", "rgb(25, 104, 84)");
   });
+});
+
+test("the eyedropper samples through a translucent layer with a blurred backdrop", async ({
+  page,
+}, info) => {
+  const glass = {
+    ...chip,
+    x: 160,
+    y: 100,
+    width: 160,
+    height: 120,
+    fill: "#ffffff",
+    fillOpacity: 0.25,
+    backdropBlur: 12,
+  };
+
+  await open(page, { ...garden, layers: [frame, sample, glass, title] });
+  await button(page, "Title").click();
+  const at = await center(page);
+  const x = at.x - 36;
+  const expected = await pixel(page, x, at.y);
+  expect(expected).not.toBe(glass.fill);
+  expect(expected).not.toBe(sample.fill);
+  await page.keyboard.press("i");
+  await ready(page);
+  await page.mouse.move(x, at.y);
+  await expect(picker(page)).toContainText(expected.toUpperCase());
+  await page.screenshot({ path: info.outputPath("prism-sample.png") });
+  await page.mouse.click(x, at.y);
+  await expect(page.getByLabel("Color", { exact: true })).toHaveValue(expected);
 });

@@ -107,9 +107,31 @@ const layoutGuide = Schema.Union([
 /** Visual grid, column, or row layout guide attached to a frame layer. */
 export type LayoutGuide = typeof layoutGuide.Type;
 
+/** Supported layer compositing blend modes. */
+export const blendModes = [
+  "normal",
+  "multiply",
+  "screen",
+  "overlay",
+  "darken",
+  "lighten",
+  "color-dodge",
+  "color-burn",
+  "hard-light",
+  "soft-light",
+  "difference",
+  "exclusion",
+  "hue",
+  "saturation",
+  "color",
+  "luminosity",
+  "plus-lighter",
+] as const;
+
 const stroke = Schema.Struct({
   width: spacing,
   color,
+  opacity: Schema.optionalKey(opacity),
   enabled: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -156,9 +178,13 @@ export const Layer = Schema.Struct({
   widthSizing: Schema.optionalKey(sizing),
   heightSizing: Schema.optionalKey(sizing),
   fillEnabled: Schema.optionalKey(Schema.Boolean),
+  fillOpacity: Schema.optionalKey(opacity),
   border: Schema.optionalKey(stroke),
   textStroke: Schema.optionalKey(stroke),
   shadows: Schema.optionalKey(Schema.Array(shadow)),
+  blur: Schema.optionalKey(spacing),
+  backdropBlur: Schema.optionalKey(spacing),
+  blendMode: Schema.optionalKey(Schema.Literals(blendModes)),
   group: Schema.optionalKey(Schema.Literal(true)),
   pins: Schema.optionalKey(Schema.NullOr(pins)),
   layout: Schema.optionalKey(layout),

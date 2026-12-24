@@ -1,6 +1,7 @@
 import { Predicate } from "effect";
 import { ArrowLeftRight, Eye, EyeOff, Pipette } from "lucide-react";
 import {
+  blendModes,
   paintEdits,
   type PaintChannel,
   strokeOf,
@@ -29,6 +30,11 @@ const fills: readonly Choice<Gradient["kind"] | "solid">[] = [
   { value: "radial", label: "Radial gradient" },
   { value: "conic", label: "Conic gradient" },
 ];
+
+const blends = blendModes.map((value) => ({
+  value,
+  label: value.charAt(0).toUpperCase() + value.slice(1).replaceAll("-", " "),
+}));
 
 export function SampleButton({ name, sample }: { name: string; sample: () => void }) {
   return (
@@ -125,7 +131,7 @@ export function PaintControls({
             />
           ) : null}
         </div>
-        <div className={single ? "fields" : undefined}>
+        <div className={single ? "fields paint-fields" : undefined}>
           {single ? (
             <SelectField
               label="Fill type"
@@ -149,11 +155,21 @@ export function PaintControls({
               </label>
             ) : (
               <div className={fill ? "gradient-swatch" : "gradient-swatch fill-off"}>
-                <div style={{ backgroundImage: gradientCss(first.fill) }} />
+                <div style={{ backgroundImage: gradientCss(first.fill, first.fillOpacity) }} />
               </div>
             )
           ) : null}
-          <OpacityInput layers={layers} selection={selection} />
+          {single ? (
+            <NumberField
+              label="Fill opacity"
+              caption="Fill %"
+              value={(first.fillOpacity ?? 1) * 100}
+              max={100}
+              onCommit={(value) => update(first.id, { fillOpacity: value / 100 })}
+            />
+          ) : (
+            <OpacityInput layers={layers} selection={selection} />
+          )}
           {single && !Predicate.isString(first.fill) ? (
             <>
               <button
@@ -205,7 +221,7 @@ export function PaintControls({
               }
             />
           </div>
-          <div className="fields">
+          <div className="fields paint-fields stroke-fields">
             <label className={enabled ? "field" : "field fill-off"}>
               <input
                 type="color"
@@ -219,8 +235,42 @@ export function PaintControls({
               label={text ? "Text stroke width" : "Border width"}
               value={stroke.width}
               onCommit={(next) =>
-                update(first.id, strokePatch(first, { color: stroke.color, width: next }))
+                update(first.id, strokePatch(first, { ...stroke, enabled: true, width: next }))
               }
+            />
+            <NumberField
+              label={text ? "Text stroke opacity" : "Border opacity"}
+              caption="Opacity %"
+              value={(stroke.opacity ?? 1) * 100}
+              max={100}
+              onCommit={(value) =>
+                update(first.id, strokePatch(first, { ...stroke, opacity: value / 100 }))
+              }
+            />
+          </div>
+        </section>
+      ) : null}
+      {single ? (
+        <section className="compositing">
+          <h2>Layer effects</h2>
+          <div className="fields">
+            <SelectField
+              label="Blend mode"
+              options={blends}
+              value={first.blendMode ?? "normal"}
+              onChange={(blendMode) => update(first.id, { blendMode })}
+            />
+            <OpacityInput layers={layers} selection={selection} />
+            <NumberField
+              label="Layer blur"
+              caption="Blur"
+              value={first.blur ?? 0}
+              onCommit={(blur) => update(first.id, { blur })}
+            />
+            <NumberField
+              label="Backdrop blur"
+              value={first.backdropBlur ?? 0}
+              onCommit={(backdropBlur) => update(first.id, { backdropBlur })}
             />
           </div>
         </section>
