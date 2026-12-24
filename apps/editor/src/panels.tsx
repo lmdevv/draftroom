@@ -27,6 +27,7 @@ import { ResizeControls, RenderedSize } from "./resize-controls.tsx";
 import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
 import type { SampleTarget } from "./eyedropper.tsx";
+import type { DeepSelection } from "./preferences.ts";
 import type { StyleAction } from "./layer-transfer.ts";
 import { PaintControls, SampleButton } from "./paint-controls.tsx";
 import { StackControls } from "./stack-controls.tsx";
@@ -655,6 +656,7 @@ type Details = {
   layers: readonly Layer[];
   selection: ReadonlySet<LayerId>;
   nudge: NudgeSettings;
+  deepSelection: DeepSelection;
   duplicate: () => void;
   remove: () => void;
   setAbsolute: (layer: Layer, mode: PositionMode) => void;
@@ -679,6 +681,7 @@ export function Inspector({
   layers,
   selection,
   nudge,
+  deepSelection,
   duplicate,
   remove,
   setAbsolute,
@@ -709,7 +712,23 @@ export function Inspector({
               : "Select a layer to edit its properties."}
           </p>
         </section>
-        {selection.size === 0 ? <NudgeControls nudge={nudge} /> : null}
+        {selection.size === 0 ? (
+          <>
+            <section>
+              <label className="deep-selection">
+                <input
+                  type="checkbox"
+                  checked={deepSelection.enabled}
+                  onChange={(event) => deepSelection.update(event.currentTarget.checked)}
+                />
+                Deep selection
+              </label>
+              <p>Select the innermost layer without holding Ctrl or Command.</p>
+              {deepSelection.warning !== null ? <p role="alert">{deepSelection.warning}</p> : null}
+            </section>
+            <NudgeControls nudge={nudge} />
+          </>
+        ) : null}
         <section>
           <h2>Shortcuts</h2>
           {[

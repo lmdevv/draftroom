@@ -445,3 +445,187 @@ test("a multi-layer keyboard resize skips locked layers and undoes as one edit",
   expect((await bounds(mint)).height).toBe(80);
   expect((await bounds(plumLayer)).height).toBe(80);
 });
+
+const deepSelection = (page: Page) => page.getByRole("checkbox", { name: "Deep selection" });
+
+test("hover predicts the click target and follows modifiers without pointer movement", async ({
+  page,
+}, info) => {
+  await open(page, tree);
+  const mint = layer(page, "mint");
+  const palette = layer(page, "g");
+  await mint.hover();
+  await expect(palette).not.toHaveCSS("box-shadow", "none");
+  await expect(mint).toHaveCSS("box-shadow", "none");
+  await page.screenshot({ path: info.outputPath("dh-group.png") });
+  await page.keyboard.down("Control");
+  await expect(mint).not.toHaveCSS("box-shadow", "none");
+  await expect(palette).toHaveCSS("box-shadow", "none");
+  await page.keyboard.up("Control");
+  await expect(palette).not.toHaveCSS("box-shadow", "none");
+  await mint.click();
+  await expect(chosen(page)).toHaveText(["Palette"]);
+  await mint.click({ modifiers: ["Meta"] });
+  await expect(chosen(page)).toHaveText(["Mint"]);
+  const neighbor = layer(page, "plum");
+  await neighbor.hover();
+  await expect(neighbor).not.toHaveCSS("box-shadow", "none");
+  await expect(palette).toHaveCSS("box-shadow", "none");
+  await neighbor.click({ modifiers: ["Shift"] });
+  await expect(chosen(page)).toHaveText(["Plum", "Mint"]);
+  await item(page, "Undo").click();
+  await expect(item(page, "FORMA")).toBeVisible();
+});
+
+test("Alt measures the same group or leaf the pointer indicates", async ({ page }, info) => {
+  await open(page, tree);
+  await item(page, "Sunset").click();
+  const mint = layer(page, "mint");
+  await mint.hover();
+  await page.keyboard.down("Alt");
+  const guides = page.getByRole("img", { name: "Layer measurements" });
+  await expect(guides.locator("text")).toHaveText(["25"]);
+  await page.keyboard.down("Meta");
+  await expect(guides.locator("text")).toHaveText(["135", "40"]);
+  await expect(mint).not.toHaveCSS("box-shadow", "none");
+  await page.screenshot({ path: info.outputPath("dh-measure.png") });
+  await page.keyboard.up("Meta");
+  await expect(guides.locator("text")).toHaveText(["25"]);
+  await page.keyboard.up("Alt");
+  await expect(guides).toHaveCount(0);
+  await expect(chosen(page)).toHaveText(["Sunset"]);
+});
+
+test("the nearest shared frame exposes its children and deep selection persists across reload", async ({
+  page,
+}, info) => {
+  const card = {
+    ...frame,
+    id: LayerId.make("card"),
+    parent: frame.id,
+    name: "Card",
+    x: 14,
+    y: 18,
+    width: 245,
+    height: 148,
+    rotation: 6,
+    fill: "#eceafc",
+  };
+
+  const strip = { ...group, parent: card.id, x: 12, y: 28 };
+  await open(page, {
+    ...fixture,
+    layers: [
+      frame,
+      card,
+      strip,
+      { ...leaf, parent: strip.id },
+      { ...plum, parent: strip.id },
+      { ...sunset, parent: card.id, x: 40, y: 120, height: 22 },
+    ],
+  });
+  const mint = layer(page, "mint");
+  const cardLayer = layer(page, "card");
+  await mint.hover();
+  await expect(cardLayer).not.toHaveCSS("box-shadow", "none");
+  await mint.click();
+  await expect(chosen(page)).toHaveText(["Card"]);
+  await item(page, "Sunset").click();
+  await mint.hover();
+  await expect(layer(page, "g")).not.toHaveCSS("box-shadow", "none");
+  await mint.click();
+  await expect(chosen(page)).toHaveText(["Palette"]);
+  await page.keyboard.press("Shift+Escape");
+  const before = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const toggle = deepSelection(page);
+  await expect(toggle).not.toBeChecked();
+  await toggle.check();
+  await page.reload();
+  await expect(toggle).toBeChecked();
+  await mint.hover();
+  await expect(mint).not.toHaveCSS("box-shadow", "none");
+  await expect(cardLayer).toHaveCSS("box-shadow", "none");
+  await expect(layer(page, "g")).toHaveCSS("box-shadow", "none");
+  await page.screenshot({ path: info.outputPath("dh-deep.png") });
+  await mint.click();
+  await expect(chosen(page)).toHaveText(["Mint"]);
+  await page.keyboard.press("Shift+Escape");
+  await toggle.uncheck();
+  await mint.click();
+  await expect(chosen(page)).toHaveText(["Card"]);
+  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(before);
+  await expect(item(page, "Undo")).toBeDisabled();
+});
+
+test("an unreadable deep selection preference survives until an explicit change", async ({
+  page,
+}) => {
+  await open(page, tree);
+  await page.evaluate(() => localStorage.setItem("draftroom.deep-selection.v1", '"true"'));
+  await page.reload();
+  await expect(deepSelection(page)).not.toBeChecked();
+  await expect(page.getByRole("alert")).toContainText("Could not read deep selection");
+  expect(await page.evaluate(() => localStorage.getItem("draftroom.deep-selection.v1"))).toBe(
+    '"true"',
+  );
+  await deepSelection(page).check();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.reload();
+  await expect(deepSelection(page)).toBeChecked();
+});
+
+test("a denied preference write changes only the current tab and leaves the artwork alone", async ({
+  page,
+}) => {
+  await open(page, tree);
+  await page.evaluate(() => {
+    const save = localStorage.setItem.bind(localStorage);
+    Storage.prototype.setItem = function (key, value) {
+      if (key === "draftroom.deep-selection.v1")
+        throw new DOMException("Full", "QuotaExceededError");
+      save(key, value);
+    };
+  });
+  await deepSelection(page).check();
+  await expect(page.getByRole("alert")).toContainText("this tab only");
+  await layer(page, "mint").click();
+  await expect(chosen(page)).toHaveText(["Mint"]);
+  await page.reload();
+  await expect(deepSelection(page)).not.toBeChecked();
+  await layer(page, "mint").click();
+  await expect(chosen(page)).toHaveText(["Palette"]);
+  await expect(item(page, "Undo")).toBeDisabled();
+});
+
+test("Shift-double-click adds a nested layer and leaves its ancestors out of the selection", async ({
+  page,
+}) => {
+  await open(page, tree);
+  await item(page, "Sunset").click();
+  await layer(page, "mint").dblclick({ modifiers: ["Shift"] });
+  await expect(chosen(page)).toHaveText(["Sunset", "Mint"]);
+  await item(page, "Palette").click();
+  await layer(page, "plum").dblclick({ modifiers: ["Shift"] });
+  await expect(chosen(page)).toHaveText(["Plum"]);
+});
+
+test("deep preference changes point selection without turning a frame drag into a marquee", async ({
+  page,
+}) => {
+  await open(page, tree);
+  await deepSelection(page).check();
+  const board = layer(page, "board");
+  const before = await bounds(board);
+  await page.mouse.move(before.x + 15, before.y + 20);
+  await page.mouse.down();
+  await page.mouse.move(before.x + 45, before.y + 60, { steps: 4 });
+  await expect(page.getByTestId("marquee")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(chosen(page)).toHaveText(["Board"]);
+  expect(await bounds(board)).toMatchObject({ x: before.x + 30, y: before.y + 40 });
+  await item(page, "Undo").click();
+  expect(await bounds(board)).toEqual(before);
+  await page.keyboard.press("Shift+Escape");
+  await expect(deepSelection(page)).toBeChecked();
+  await expect(item(page, "Redo")).toBeEnabled();
+});

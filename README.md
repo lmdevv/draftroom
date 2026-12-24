@@ -15,6 +15,8 @@ Open the local URL Vite prints. The starter poster is editable. Choose New docum
 
 Drag on empty canvas to select several layers. Shift adds to the selection. Hold Ctrl or Command to reach into groups or start a selection rectangle inside a frame. Use Ctrl or Command with right-click to pick a layer under another. Enter selects children, Escape goes up a level, Shift+Escape clears the selection, and Tab or Shift+Tab cycles through siblings.
 
+The hover outline shows what a click will select. A nested frame or group stays together until you select a layer inside it. Hold Ctrl or Command to target the innermost layer. Shift-double-click adds it to your selection. For that behavior by default, clear the selection and check **Deep selection** in the right panel. The setting stays in this browser. Dragging a selection rectangle inside a frame still requires Ctrl or Command.
+
 Use Ctrl or Command with A to select siblings. Add Shift to select the other siblings. Ctrl or Command with Shift and L toggles locking. Use H in place of L to toggle visibility. Locked and hidden layers stay accessible from Layers.
 
 Press Alt or Option with L to collapse every branch on the current page. The dot beside a closed branch marks a selection inside it. Use the button beside **Layers** to expand the whole tree. Each page remembers its folds until you reopen the file.

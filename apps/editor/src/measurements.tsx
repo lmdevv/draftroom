@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { LayerId, type Box, type Camera, type Sheet } from "@draftroom/core";
 import { distances, type Measurement } from "./distances.ts";
-import { indexScene } from "./geometry.ts";
+import { indexScene, type Scene } from "./geometry.ts";
 import { pointerTarget } from "./selection.ts";
 import { selectionBounds } from "./viewport.ts";
 
@@ -35,15 +35,34 @@ function Guide({ measure, camera }: { measure: Measurement; camera: Camera }) {
 
 type Comparison = { readonly target: Box; readonly guides: readonly Measurement[] };
 
-/** While Alt is held, measure the current hover even if the pointer hasn't moved. */
-export function Measurements({
+function compare(doc: Sheet, stage: HTMLElement, outlines: ReadonlySet<LayerId>, id: LayerId) {
+  const measured = indexScene(doc, stage);
+  const target = selectionBounds(measured, new Set([id]));
+  const source = selectionBounds(measured, outlines);
+
+  if (source === undefined || target === undefined) return null;
+  const guides = distances(source, target);
+
+  return guides.length === 0 ? null : { target, guides };
+}
+
+/** Resolve hover once for both the outline and Alt measurements, including stationary key changes. */
+export function HoverFeedback({
   camera,
   doc,
+  scene,
   selection,
+  outlines,
+  deep,
+  measuring,
 }: {
   camera: Camera;
   doc: Sheet;
+  scene: Scene;
   selection: ReadonlySet<LayerId>;
+  outlines: ReadonlySet<LayerId>;
+  deep: boolean;
+  measuring: boolean;
 }) {
   const description = useId();
   const svg = useRef<SVGSVGElement>(null);
@@ -53,38 +72,61 @@ export function Measurements({
     const stage = svg.current?.parentElement;
 
     if (!stage) return undefined;
+    let highlighted: HTMLElement | undefined;
 
-    function measure(element: HTMLElement) {
-      const hovered = element.querySelectorAll<HTMLElement>("[data-id]:hover");
-      const id = hovered[hovered.length - 1]?.dataset.id;
+    const clear = () => {
+      highlighted?.removeAttribute("data-hovered");
+      highlighted = undefined;
+      show(null);
+    };
 
-      if (id === undefined) return null;
-      const scene = indexScene(doc, element);
-      const layer = pointerTarget(scene, LayerId.make(id), selection, false);
+    const highlight = (element: Element | undefined) => {
+      const hovered = element?.closest<HTMLElement>("[data-id]");
+      const id = hovered?.dataset.id;
 
-      if (layer === undefined || selection.has(layer.id)) return null;
-      const target = selectionBounds(scene, new Set([layer.id]));
-      const source = selectionBounds(scene, selection);
+      const layer =
+        id === undefined
+          ? undefined
+          : pointerTarget(scene, LayerId.make(id), selection, deep ? "deep" : "shallow");
 
-      if (source === undefined || target === undefined) return null;
-      const guides = distances(source, target);
+      if (layer === undefined || outlines.has(layer.id)) {
+        clear();
 
-      return guides.length === 0 ? null : { target, guides };
-    }
+        return;
+      }
 
-    const refresh = () => show(measure(stage));
-    const clear = () => show(null);
+      const target =
+        hovered?.closest<HTMLElement>('[data-id="' + CSS.escape(layer.id) + '"]') ?? undefined;
+
+      if (target !== highlighted) {
+        highlighted?.removeAttribute("data-hovered");
+        target?.setAttribute("data-hovered", "");
+        highlighted = target;
+      }
+
+      show(measuring ? compare(doc, stage, outlines, layer.id) : null);
+    };
+
+    const enter = (event: PointerEvent) =>
+      highlight(event.target instanceof Element ? event.target : undefined);
+
+    const refresh = () => {
+      const hovered = stage.querySelectorAll("[data-id]:hover");
+      highlight(hovered[hovered.length - 1]);
+    };
+
     refresh();
-    stage.addEventListener("pointerover", refresh);
+    stage.addEventListener("pointerover", enter);
     stage.addEventListener("pointerleave", clear);
     stage.addEventListener("scroll", refresh, true);
 
     return () => {
-      stage.removeEventListener("pointerover", refresh);
+      highlighted?.removeAttribute("data-hovered");
+      stage.removeEventListener("pointerover", enter);
       stage.removeEventListener("pointerleave", clear);
       stage.removeEventListener("scroll", refresh, true);
     };
-  }, [camera, doc, selection]);
+  }, [camera, doc, scene, selection, outlines, deep, measuring]);
 
   return (
     <svg

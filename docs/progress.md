@@ -286,6 +286,12 @@ The [Edition browser tests](../apps/editor/e2e/style-transfer.spec.ts) transfer 
 
 [Paper’s shortcuts](https://paper.design/docs/support) list Command+Option+C and V. Draftroom also supports Alt+Shift+C and V to preserve Ctrl+Alt+V for vertical distribution. For now, shape borders transfer to glyph outlines. Text layers exchange their box borders and typography separately. Confirm these choices and the handling of effects, sizing and layout in an isolated Paper file.
 
+## Hover and deep selection
+
+On c409af1, hovering Mint highlighted the child but clicking selected Palette. Holding Command with Alt left the measurement at the group. Shift-double-click dropped an unrelated selection. The [Swatches tests](../apps/editor/e2e/selection.spec.ts) now check all three interactions, a rotated frame and a persistent preference. I inspected the outline around Palette, then around Mint. With Sunset selected the 25 px gap to Palette became 135 px horizontally and 40 px vertically to Mint without moving the pointer.
+
+[Paper’s build log](https://paper.design/build-log) describes shallow hover based on the current selection, a file menu preference and Shift-double-click. [Its shortcuts](https://paper.design/docs/support) list Command for direct selection. Draftroom keeps root artboards open and selects a nested container as a unit until the selection includes one of its descendants. The [targeting tests](../apps/editor/src/selection.test.ts) check independent branches and protected ancestors. The toggle lives beside Nudge settings and leaves marquee gestures alone. Compare those choices and modifier behavior in an isolated Paper file.
+
 ## Next
 
-Unify hover outlines, measurements and click targets for groups. On the Swatches fixture, hovering Mint outlines Mint but clicking it selects Palette. Check the deep selection modifier and a persistent preference. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.
+Check Shift-wheel horizontal panning, wheel zoom and inversion. On Swatches in c409af1, Shift-wheel moved Mint vertically. Keep trackpad pan and pinch, scrolling frames and cursor anchoring intact. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.

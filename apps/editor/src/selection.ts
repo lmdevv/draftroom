@@ -31,12 +31,12 @@ export function arrowEdits(
   return edits;
 }
 
-/** Direct selection can inspect group members without detaching them. */
+/** A nested frame is a unit until the selection reaches inside it. Root artboards stay open. */
 export function pointerTarget(
   scene: Scene,
   id: LayerId,
   selection: ReadonlySet<LayerId>,
-  deep: boolean,
+  mode: "shallow" | "deep" | "marquee",
 ) {
   const item = scene.byId.get(id);
 
@@ -45,9 +45,26 @@ export function pointerTarget(
 
   if (parents.some((layer) => layer.hidden || layer.locked)) return undefined;
 
-  if (deep || selection.has(id)) return item;
+  if (mode === "deep" || selection.has(id)) return item;
 
-  return parents.findLast((layer) => layer.group === true) ?? item;
+  if (mode === "marquee") return parents.findLast((layer) => layer.group === true) ?? item;
+
+  const containers = parents.filter((layer) => layer.parent !== null || layer.group === true);
+
+  if (containers.length === 0) return item;
+
+  const open = new Set<LayerId>();
+
+  for (const selected of selection) {
+    let parent = scene.byId.get(selected)?.parent;
+
+    while (parent != null && !open.has(parent)) {
+      open.add(parent);
+      parent = scene.byId.get(parent)?.parent;
+    }
+  }
+
+  return containers.findLast((layer) => !open.has(layer.id)) ?? item;
 }
 
 type Navigation = "parent" | "children" | "all" | "others" | "next" | "previous";
@@ -155,7 +172,7 @@ export function marqueeSelection(
         continue;
     }
 
-    const target = pointerTarget(scene, id, selected, deep);
+    const target = pointerTarget(scene, id, selected, deep ? "deep" : "marquee");
 
     if (target !== undefined) selected.add(target.id);
   }

@@ -23,7 +23,7 @@ import {
 } from "@draftroom/core";
 import { ancestry, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
 import { SelectionProjection } from "./selection-projection.tsx";
-import { Measurements } from "./measurements.tsx";
+import { HoverFeedback } from "./measurements.tsx";
 import { pixelSnapping } from "./pixel-snapping.ts";
 import { relativePose, relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
@@ -71,6 +71,7 @@ type View = {
   camera: Camera;
   temporaryNavigation: TemporaryNavigationMode;
   measuring: boolean;
+  deepSelection: boolean;
   snapPixels: boolean;
   selection: ReadonlySet<LayerId>;
   exportScale: 1 | 2 | 3;
@@ -247,6 +248,7 @@ export function Canvas({
   camera,
   temporaryNavigation,
   measuring,
+  deepSelection,
   snapPixels,
   selection,
   exportScale,
@@ -444,7 +446,12 @@ export function Canvas({
     const hit =
       id === undefined
         ? undefined
-        : pointerTarget(scene, LayerId.make(id), selection, deep || tool !== "Select");
+        : pointerTarget(
+            scene,
+            LayerId.make(id),
+            selection,
+            deep || deepSelection || tool !== "Select" ? "deep" : "shallow",
+          );
 
     if (tool !== "Select") {
       const parent = hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null);
@@ -680,12 +687,16 @@ export function Canvas({
           const element = target.closest<HTMLElement>("[data-id]");
 
           if (element?.dataset.id === undefined) return;
-          const hit = pointerTarget(active, LayerId.make(element.dataset.id), selection, true);
+          const hit = pointerTarget(active, LayerId.make(element.dataset.id), selection, "deep");
 
           if (hit === undefined) return;
-          setSelection(new Set([hit.id]));
+          const next = new Set(e.shiftKey ? selection : []);
 
-          if (hit.kind === "Text") edit(hit.id);
+          for (const parent of ancestry(active, hit.parent)) next.delete(parent.id);
+          next.add(hit.id);
+          setSelection(next);
+
+          if (hit.kind === "Text" && !e.shiftKey) edit(hit.id);
         }}
         onPointerDown={begin}
         onPointerMove={move}
@@ -717,14 +728,20 @@ export function Canvas({
             <TransparentSelection doc={previewDoc} selected={projected} zoom={camera.zoom} />
           ) : null}
         </div>
-        {measuring &&
-        gesture === null &&
+        {gesture === null &&
         tool === "Select" &&
         temporaryNavigation === null &&
         editing === null &&
-        picker === null &&
-        outlines.size > 0 ? (
-          <Measurements camera={camera} doc={doc} selection={outlines} />
+        picker === null ? (
+          <HoverFeedback
+            camera={camera}
+            doc={doc}
+            scene={active}
+            selection={selection}
+            measuring={measuring && outlines.size > 0}
+            outlines={outlines}
+            deep={deepSelection}
+          />
         ) : null}
         {gesture?.kind === "marquee" &&
         (gesture.start.x !== gesture.end.x || gesture.start.y !== gesture.end.y) ? (

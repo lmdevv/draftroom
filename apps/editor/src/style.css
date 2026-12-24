@@ -226,6 +226,19 @@ kbd {
   padding: 4px 7px;
   min-width: 22px;
 }
+.deep-selection {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.deep-selection input {
+  accent-color: var(--accent);
+  margin: 0;
+  cursor: pointer;
+}
 .nudge-fields {
   display: grid;
   gap: 8px;
@@ -341,7 +354,7 @@ main[data-interface="hidden"] {
   letter-spacing: 0;
 }
 /* A fractional outline rounds to a whole document pixel before the camera scales it. */
-.object:hover:not(:has(.object:hover, > .bounds)) {
+.stage .object[data-hovered] {
   box-shadow:
     0 0 0 var(--canvas-pixel) #7353ff88,
     var(--artboard-shadow, 0 0 transparent);

@@ -54,6 +54,7 @@ import {
   styleShortcut,
   type TransferAction,
 } from "./layer-transfer.ts";
+import { useDeepSelection } from "./preferences.ts";
 import { useNudgeSettings } from "./nudge.ts";
 import { resizeShortcut } from "./resize-controls.tsx";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
@@ -106,6 +107,8 @@ function Editor() {
   } = useSyncExternalStore(session.subscribe, session.get);
 
   const nudge = useNudgeSettings();
+  const deepSelection = useDeepSelection();
+  const [direct, setDirect] = useState(false);
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [folds, fold] = useReducer(foldLayers, initialFolds);
   const [tool, choose] = useState<Tool>("Select");
@@ -810,10 +813,13 @@ function Editor() {
 
   useEffect(() => {
     function press(e: KeyboardEvent) {
+      if (e.key === "Control" || e.key === "Meta") setDirect(true);
       shortcut(e);
     }
 
     function release(e: KeyboardEvent) {
+      if (!e.ctrlKey && !e.metaKey) setDirect(false);
+
       if (!e.altKey) setMeasuring(false);
       navigateWithKey(e);
     }
@@ -826,6 +832,7 @@ function Editor() {
       endOpacityEntry();
       setSample(null);
       setMeasuring(false);
+      setDirect(false);
       navigateWithKey(null);
     }
 
@@ -1024,6 +1031,7 @@ function Editor() {
           temporaryNavigation={temporaryNavigation}
           snapPixels={snapPixels}
           measuring={measuring}
+          deepSelection={deepSelection.enabled || direct}
           selection={selection}
           setSelection={setSelection}
           setCamera={setCamera}
@@ -1105,6 +1113,7 @@ function Editor() {
         swap={swapSelectionPaints}
         exportControls={{ scale, setScale, onExport: exportSelection }}
         nudge={nudge}
+        deepSelection={deepSelection}
         order={order}
         arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
         wrap={canWrap ? wrap : undefined}

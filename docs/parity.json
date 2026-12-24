@@ -384,17 +384,17 @@
       "id": "input.deep-hover",
       "area": "input",
       "title": "Prefer nested layers on hover",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Change the default hover selection in settings and compare pointing at a group member before and after.",
       "acceptanceCriteria": [
         "Check the indicated target and click behavior through nested frames and groups with and without the deep selection modifier.",
         "Compare how this setting affects hover measurements and whether it persists after reopening the editor."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/selection.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/support describes a preference for deep selection. On Draftroom 51b1825, open the Swatches tree from selection.spec.ts. Hovering Mint outlines the child while a plain click selects Palette. Check both the outline and the actual selected layer after the fix."
+      "notes": "https://paper.design/docs/support and https://paper.design/build-log describe a deep selection preference and selection-dependent hover. Swatches covers nested frames, groups, direct selection, additive double-click, Alt measurements, storage failures and reload. Draftroom places the toggle in the canvas inspector. Compare the exact selection scope and setting location in Paper."
     },
     {
       "id": "input.keyboard-shortcuts",
@@ -439,13 +439,13 @@
       "acceptanceCriteria": [
         "Wheel events with ctrlKey (browser pinch gesture) zoom around the pointer and call preventDefault.",
         "Two-finger horizontal and vertical wheel deltas pan smoothly without browser overscroll navigation.",
-        "Standard mouse wheel scrolling behaves consistently with documented pan/zoom preference."
+        "Check Shift-wheel horizontal panning, scroll wheel zoom, inversion and pointer anchoring. Keep scrolling inside scrollable frames."
       ],
       "evidence": {
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "https://paper.design/build-log describes horizontal Shift scrolling and wheel zoom settings. On Draftroom c409af1 with Swatches open, Shift and a 63 px vertical wheel delta move Mint up 63 px instead of left. Compare the default mode, direction and sensitivity with real hardware."
     },
     {
       "id": "input.clipboard-roundtrip",

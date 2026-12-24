@@ -1,0 +1,109 @@
+import { useState } from "react";
+import { Effect, Schema } from "effect";
+
+class PreferenceStorageError extends Schema.TaggedError<
+  PreferenceStorageError,
+  { readonly brand: unique symbol }
+>()("PreferenceStorageError", {
+  key: Schema.String,
+  operation: Schema.Literals(["read", "write"]),
+}) {}
+
+type PreferenceOptions<T> = {
+  readonly key: string;
+  readonly codec: Schema.Codec<T, string>;
+  readonly defaultValue: T;
+  readonly readWarning: string;
+  readonly saveWarning: string;
+};
+
+type PreferenceState<T> = {
+  readonly value: T;
+  readonly warning: string | null;
+};
+
+type LocalPreference<T> = PreferenceState<T> & {
+  readonly update: (value: T) => void;
+};
+
+const loadPreference = Effect.fn("preference.load")(function* <T>(
+  key: string,
+  codec: Schema.Codec<T, string>,
+  defaultValue: T,
+) {
+  const encoded = yield* Effect.try({
+    try: () => localStorage.getItem(key),
+    catch: () => new PreferenceStorageError({ key, operation: "read" }),
+  });
+
+  return encoded === null ? defaultValue : yield* Schema.decodeEffect(codec)(encoded);
+});
+
+const savePreference = Effect.fn("preference.save")(function* <T>(
+  key: string,
+  codec: Schema.Codec<T, string>,
+  value: T,
+) {
+  const encoded = yield* Schema.encodeEffect(codec)(value);
+  yield* Effect.try({
+    try: () => localStorage.setItem(key, encoded),
+    catch: () => new PreferenceStorageError({ key, operation: "write" }),
+  });
+});
+
+/** Persist a schema-validated editor preference in browser storage. Save only explicit edits; failed writes still apply to this tab. */
+export function useLocalPreference<T>(options: PreferenceOptions<T>): LocalPreference<T> {
+  const [state, setState] = useState<PreferenceState<T>>(() =>
+    Effect.runSync(
+      loadPreference(options.key, options.codec, options.defaultValue).pipe(
+        Effect.match({
+          onFailure: () => ({
+            value: options.defaultValue,
+            warning: options.readWarning,
+          }),
+          onSuccess: (value) => ({ value, warning: null }),
+        }),
+      ),
+    ),
+  );
+
+  function update(value: T) {
+    const warning = Effect.runSync(
+      savePreference(options.key, options.codec, value).pipe(
+        Effect.match({
+          onFailure: () => options.saveWarning,
+          onSuccess: () => null,
+        }),
+      ),
+    );
+
+    setState({ value, warning });
+  }
+
+  return { ...state, update };
+}
+
+const deepSelectionPreference: PreferenceOptions<boolean> = {
+  key: "draftroom.deep-selection.v1",
+  codec: Schema.fromJsonString(Schema.Boolean),
+  defaultValue: false,
+  readWarning: "Could not read deep selection. Using the default until you change it.",
+  saveWarning: "Could not save deep selection. Changes apply to this tab only.",
+};
+
+/** Browser-persisted deep selection toggle state and storage warning for the active tab. */
+export type DeepSelection = {
+  /** Whether pointer clicks target nested layers directly by default. */
+  readonly enabled: boolean;
+  /** Storage warning shown after a read or save failure, or `null` when healthy. */
+  readonly warning: string | null;
+  /** Apply a new deep selection state to this tab and persist it when storage is available. */
+  readonly update: (enabled: boolean) => void;
+};
+
+/** Save only explicit deep selection edits. A failed write still applies to this tab. */
+export function useDeepSelection(): DeepSelection {
+  const { value: enabled, warning, update } = useLocalPreference(deepSelectionPreference);
+
+  return { enabled, warning, update };
+}
