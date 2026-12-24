@@ -10,7 +10,7 @@ import {
 } from "./layer-transfer.ts";
 import type { CopyOptions } from "./copy-layer.ts";
 import { codeChoices, copyShortcut, pngCopyTitle, pngKeyShortcuts } from "./export-controls.tsx";
-import { ancestry, type Scene } from "./geometry.ts";
+import { ancestry, canvasLayer, type Scene } from "./geometry.ts";
 
 const transferChoices = [
   { action: "copy", label: "Copy layers", keys: "⌘ / Ctrl C", shortcut: "Control+C Meta+C" },
@@ -56,7 +56,7 @@ export function layersAt(
 
   for (const element of document.elementsFromPoint(point.x, point.y)) {
     if (!stage.contains(element)) continue;
-    const id = element.closest<HTMLElement>("[data-id]")?.dataset.id;
+    const id = canvasLayer(element)?.dataset.id;
 
     if (id === undefined) continue;
     const layers = ancestry(scene, LayerId.make(id));

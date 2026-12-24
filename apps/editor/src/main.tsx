@@ -45,6 +45,8 @@ import {
 } from "@draftroom/core";
 import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
 import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
+import { ArtboardNavigator } from "./artboard-navigator.tsx";
+import { isVisibleArtboard } from "./artboard-title.tsx";
 import { Pages } from "./pages.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
 import { Canvas, fresh } from "./canvas.tsx";
@@ -134,18 +136,13 @@ function Editor() {
     );
   }
 
-  function center(target: "page" | "selection") {
+  function center(target: "page" | ReadonlySet<LayerId>) {
     const element = main.current;
 
-    if (element === null || (target === "selection" && selection.size === 0)) return;
+    if (element === null || (target !== "page" && target.size === 0)) return;
     const scene = indexScene(session.get().sheet, element);
 
-    const next = fit(
-      scene,
-      element.clientWidth,
-      element.clientHeight,
-      target === "page" ? "page" : selection,
-    );
+    const next = fit(scene, element.clientWidth, element.clientHeight, target);
 
     if (next !== undefined) setCamera(next);
   }
@@ -216,6 +213,12 @@ function Editor() {
     else next.add(layer.id);
     setSelection(next);
     choose("Select");
+  }
+
+  function jump(layer: Layer) {
+    if (hasActiveGesture() || sample !== null) return;
+    select(layer, false);
+    center(new Set([layer.id]));
   }
 
   function step(forward: boolean) {
@@ -613,7 +616,7 @@ function Editor() {
           previous,
         });
       } else if (numeric.target === "actual") zoom(1 / camera.zoom);
-      else center(numeric.target);
+      else center(numeric.target === "selection" ? selection : "page");
 
       return;
     }
@@ -981,9 +984,18 @@ function Editor() {
       </header>
       <aside className="left">
         <Pages design={design} change={session.pageCommand} />
-        <h2>
-          <Stack />
-          Layers <span>{sheet.layers.length}</span>
+        <div className="layers-bar">
+          <h2>
+            <Stack />
+            Layers <span>{sheet.layers.length}</span>
+          </h2>
+          <ArtboardNavigator
+            key={page}
+            artboards={tree.children.get(null)?.filter(isVisibleArtboard) ?? []}
+            stage={main}
+            selection={selection}
+            jump={jump}
+          />
           {tree.children.size > 1 ? (
             <button
               aria-label={allClosed ? "Expand all layers" : "Collapse all layers"}
@@ -994,7 +1006,7 @@ function Editor() {
               {allClosed ? <ChevronsUpDown /> : <ChevronsDownUp />}
             </button>
           ) : null}
-        </h2>
+        </div>
         {sheet.layers.length === 0 ? (
           <p>Choose a tool and draw on the canvas.</p>
         ) : (
@@ -1085,7 +1097,7 @@ function Editor() {
             <button
               title="Zoom to selection (Shift+2)"
               aria-label="Zoom to selection"
-              onClick={() => center("selection")}
+              onClick={() => center(selection)}
             >
               <ScanSearch />
             </button>

@@ -44,7 +44,6 @@ export function renderTree(
     const selected = selection.has(node.id);
     const frame = node.kind === "Frame";
     const direction = axis(node);
-    const border = visibleStroke(node.border)?.width ?? 0;
 
     return (
       <div
@@ -70,18 +69,6 @@ export function renderTree(
           fontWeight: node.bold ? 800 : 400,
         }}
       >
-        {frame && parent === null && node.group !== true ? (
-          <span
-            className="caption"
-            style={{
-              fontSize: 11 / zoom,
-              left: -border,
-              bottom: "calc(100% + " + String(7 / zoom + border) + "px)",
-            }}
-          >
-            {node.name}
-          </span>
-        ) : null}
         {editor?.id === node.id ? (
           editor.render(node)
         ) : type !== undefined ? (

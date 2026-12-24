@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { LayerId, type Box, type Camera, type Sheet } from "@draftroom/core";
 import { distances, type Measurement } from "./distances.ts";
-import { indexScene, type Scene } from "./geometry.ts";
+import { canvasLayer, indexScene, type Scene } from "./geometry.ts";
 import { pointerTarget } from "./selection.ts";
 import { selectionBounds } from "./viewport.ts";
 
@@ -81,7 +81,7 @@ export function HoverFeedback({
     };
 
     const highlight = (element: Element | undefined) => {
-      const hovered = element?.closest<HTMLElement>("[data-id]");
+      const hovered = element === undefined ? null : canvasLayer(element);
       const id = hovered?.dataset.id;
 
       const layer =
@@ -111,7 +111,7 @@ export function HoverFeedback({
       highlight(event.target instanceof Element ? event.target : undefined);
 
     const refresh = () => {
-      const hovered = stage.querySelectorAll("[data-id]:hover");
+      const hovered = stage.querySelectorAll("[data-id]:hover, [data-artboard]:hover");
       highlight(hovered[hovered.length - 1]);
     };
 

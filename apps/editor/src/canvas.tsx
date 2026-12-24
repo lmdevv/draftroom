@@ -23,7 +23,15 @@ import {
   type Point,
   type Sheet,
 } from "@draftroom/core";
-import { ancestry, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
+import { ArtboardTitle, isVisibleArtboard } from "./artboard-title.tsx";
+import {
+  ancestry,
+  canvasLayer,
+  flowAxis,
+  indexScene,
+  insideParent,
+  type Scene,
+} from "./geometry.ts";
 import { SelectionProjection } from "./selection-projection.tsx";
 import { HoverFeedback } from "./measurements.tsx";
 import { pixelSnapping } from "./pixel-snapping.ts";
@@ -59,7 +67,7 @@ type Gesture =
       | { kind: "reorder"; start: Point; id: LayerId; parent: LayerId; direction: "row" | "column" }
       | { kind: "draw"; start: Point; draft: Layer; zoom: number }
       | {
-          kind: "move";
+          kind: "move" | "title";
           start: Point;
           layers: readonly Layer[];
           anchor: Point;
@@ -297,13 +305,13 @@ export function Canvas({
   const [gesture, start] = useState<Gesture | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
   const [pending, preview] = useState<Command | null>(null);
-  const [editing, setEditing] = useState<LayerId | null>(null);
+  const [editing, setEditing] = useState<{ kind: "title" | "text"; id: LayerId } | null>(null);
 
   const editor: InlineTextEditor | null =
-    editing === null
+    editing?.kind !== "text"
       ? null
       : {
-          id: editing,
+          id: editing.id,
           render: (layer) => <InlineText layer={layer} finish={() => setEditing(null)} />,
         };
 
@@ -355,7 +363,7 @@ export function Canvas({
     const layer = editableRoots(doc.layers, id === undefined ? selection : new Set([id]))[0];
 
     if (layer === undefined || layer.kind !== "Text" || layer.hidden) return false;
-    setEditing(layer.id);
+    setEditing({ kind: "text", id: layer.id });
 
     return true;
   }
@@ -365,7 +373,7 @@ export function Canvas({
       picker !== null ||
       event.key !== "Enter" ||
       (event.target instanceof Element &&
-        event.target.closest(".pages-section, dialog") !== null) ||
+        event.target.closest(".pages-section, .layers-bar, dialog") !== null) ||
       event.shiftKey ||
       event.ctrlKey ||
       event.metaKey ||
@@ -436,6 +444,7 @@ export function Canvas({
       !e.isPrimary ||
       e.button === 2 ||
       gesture !== null ||
+      e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLTextAreaElement
     )
       return;
@@ -462,7 +471,8 @@ export function Canvas({
     const at = toWorld(camera, point);
     const pixels = pixelSnapping(snapPixels);
     const target = e.target;
-    const direct = target instanceof Element ? target.closest<HTMLElement>("[data-id]") : null;
+    const title = target instanceof Element && target.closest("[data-artboard]") !== null;
+    const direct = target instanceof Element ? canvasLayer(target) : null;
     const resize = target instanceof HTMLElement ? target.dataset.resize : undefined;
     const id = resize ?? direct?.dataset.id;
     const deep = e.ctrlKey || e.metaKey;
@@ -477,7 +487,9 @@ export function Canvas({
             deep || deepSelection || tool !== "Select" ? "deep" : "shallow",
           );
 
-    if (tool !== "Select") {
+    if (title && tool !== "Select") choose("Select");
+
+    if (!title && tool !== "Select") {
       const parent = hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null);
       const origin = insideParent(scene, parent, at);
       const width = tool === "Text" ? 180 : 100;
@@ -571,7 +583,7 @@ export function Canvas({
         ? { x: grabbed.x, y: grabbed.y }
         : relativePose(scene, grabbed, null, { x: 0, y: 0 });
 
-    start({ kind: "move", layers, start: at, scene, pixels, parent, anchor });
+    start({ kind: title ? "title" : "move", layers, start: at, scene, pixels, parent, anchor });
   }
 
   function drag(
@@ -686,6 +698,7 @@ export function Canvas({
         }}
         onDoubleClick={(e) => {
           if (
+            e.target instanceof HTMLInputElement ||
             e.target instanceof HTMLTextAreaElement ||
             temporaryNavigation !== null ||
             tool !== "Select"
@@ -708,12 +721,21 @@ export function Canvas({
             return;
           }
 
-          const element = target.closest<HTMLElement>("[data-id]");
+          const element = canvasLayer(target);
 
           if (element?.dataset.id === undefined) return;
           const hit = pointerTarget(active, LayerId.make(element.dataset.id), selection, "deep");
 
           if (hit === undefined) return;
+
+          if (isVisibleArtboard(hit) && target.closest("[data-artboard]") !== null) {
+            e.preventDefault();
+            setSelection(new Set([hit.id]));
+            setEditing({ kind: "title", id: hit.id });
+
+            return;
+          }
+
           const next = new Set(e.shiftKey ? selection : []);
 
           for (const parent of ancestry(active, hit.parent)) next.delete(parent.id);
@@ -748,6 +770,19 @@ export function Canvas({
             editor,
             pending,
           )}
+          {active.children
+            .get(null)
+            ?.filter(isVisibleArtboard)
+            .map((layer) => (
+              <ArtboardTitle
+                key={layer.id}
+                layer={layer}
+                zoom={camera.zoom}
+                selected={outlines.has(layer.id)}
+                editing={editing?.kind === "title" && editing.id === layer.id}
+                finish={() => setEditing(null)}
+              />
+            ))}
           {projected.size > 0 ? (
             <TransparentSelection doc={previewDoc} selected={projected} zoom={camera.zoom} />
           ) : null}

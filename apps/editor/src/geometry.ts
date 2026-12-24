@@ -8,6 +8,19 @@ import {
   LayerId,
 } from "@draftroom/core";
 
+/** Artboard captions are siblings of the artwork so that transparent frames keep visible titles. */
+export function canvasLayer(element: Element) {
+  const caption = element.closest<HTMLElement>("[data-artboard]");
+  const id = caption?.dataset.artboard;
+
+  if (id === undefined) return element.closest<HTMLElement>("[data-id]");
+
+  return (
+    caption?.closest(".camera")?.querySelector<HTMLElement>('[data-id="' + CSS.escape(id) + '"]') ??
+    null
+  );
+}
+
 /** A gesture snapshot includes browser offsets only when measured at pointer down. */
 export type Scene = {
   readonly children: ReadonlyMap<LayerId | null, readonly Layer[]>;

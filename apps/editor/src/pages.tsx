@@ -1,4 +1,5 @@
 import "./pages.css";
+import { useSidebarMenu } from "./sidebar-menu.ts";
 import {
   useEffect,
   useId,
@@ -7,7 +8,6 @@ import {
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactElement,
-  type ToggleEvent,
 } from "react";
 import {
   ArrowDown,
@@ -39,37 +39,7 @@ type PagesProps = {
 
 type PageEntry = DesignFile["pages"][number];
 
-const VIEWPORT_MARGIN = 8;
-
-const MENU_GAP = 6;
-
 const ICON_GRID_COLUMNS = 6;
-
-function positionMenu(trigger: HTMLButtonElement | null, menu: HTMLDialogElement | null) {
-  if (trigger === null || menu === null) return;
-
-  const rect = trigger.getBoundingClientRect();
-
-  const maxLeft = Math.max(VIEWPORT_MARGIN, window.innerWidth - menu.offsetWidth - VIEWPORT_MARGIN);
-
-  const left = Math.max(VIEWPORT_MARGIN, Math.min(rect.right - menu.offsetWidth, maxLeft));
-
-  const maxTop = Math.max(
-    VIEWPORT_MARGIN,
-    window.innerHeight - menu.offsetHeight - VIEWPORT_MARGIN,
-  );
-
-  const below = rect.bottom + MENU_GAP;
-  const above = rect.top - menu.offsetHeight - MENU_GAP;
-
-  const preferredTop =
-    below + menu.offsetHeight <= window.innerHeight - VIEWPORT_MARGIN ? below : above;
-
-  const top = Math.max(VIEWPORT_MARGIN, Math.min(preferredTop, maxTop));
-
-  menu.style.left = `${String(Math.round(left))}px`;
-  menu.style.top = `${String(Math.round(top))}px`;
-}
 
 function handleButtonKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
   if (event.key === " " || event.key === "Enter") event.stopPropagation();
@@ -83,9 +53,7 @@ export function Pages({ design, change }: PagesProps): ReactElement {
   const headingId = useId();
   const menuId = useId();
   const iconHeadingId = useId();
-  const listRef = useRef<HTMLUListElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const menuRef = useRef<HTMLDialogElement>(null);
+  const { triggerRef, menuRef, menuOpen, handleMenuToggle, toggleMenu } = useSidebarMenu();
   const iconGridRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const switchRefs = useRef(new Map<PageId, HTMLButtonElement>());
@@ -93,7 +61,6 @@ export function Pages({ design, change }: PagesProps): ReactElement {
   const restoreFocusIdRef = useRef<PageId | null>(null);
   const [editingId, setEditingId] = useState<PageId | null>(null);
   const [draft, setDraft] = useState("");
-  const [menuOpen, setMenuOpen] = useState(false);
 
   const entries = pageList(design);
 
@@ -165,44 +132,13 @@ export function Pages({ design, change }: PagesProps): ReactElement {
     }
   }, [editingId]);
 
-  useLayoutEffect(() => {
-    if (!menuOpen) return;
-
-    positionMenu(triggerRef.current, menuRef.current);
-  }, [menuOpen, entries.length, activeIndex]);
-
   useEffect(() => {
     const menu = menuRef.current;
 
     if (menu !== null && menu.matches(":popover-open")) menu.hidePopover();
 
     switchRefs.current.get(design.activePageId)?.scrollIntoView({ block: "nearest" });
-  }, [design.activePageId]);
-
-  useEffect(() => {
-    if (!menuOpen) return undefined;
-
-    const list = listRef.current;
-
-    function syncMenuPosition() {
-      positionMenu(triggerRef.current, menuRef.current);
-    }
-
-    window.addEventListener("resize", syncMenuPosition);
-    list?.addEventListener("scroll", syncMenuPosition, { passive: true });
-
-    return () => {
-      window.removeEventListener("resize", syncMenuPosition);
-      list?.removeEventListener("scroll", syncMenuPosition);
-    };
-  }, [menuOpen]);
-
-  function handleMenuToggle(event: ToggleEvent<HTMLDialogElement>) {
-    const isOpen = event.newState === "open";
-    setMenuOpen(isOpen);
-
-    if (isOpen) positionMenu(triggerRef.current, menuRef.current);
-  }
+  }, [design.activePageId, menuRef]);
 
   function handleMenuButtonKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
     event.stopPropagation();
@@ -388,7 +324,7 @@ export function Pages({ design, change }: PagesProps): ReactElement {
         </button>
       </div>
 
-      <ul ref={listRef} className="pages-list">
+      <ul className="pages-list">
         {entries.map((entry) => {
           if (entry.type === "divider") {
             return (
@@ -466,7 +402,7 @@ export function Pages({ design, change }: PagesProps): ReactElement {
                       aria-controls={menuId}
                       aria-haspopup="dialog"
                       popoverTarget={menuId}
-                      popoverTargetAction="toggle"
+                      onClick={toggleMenu}
                       title="Page actions"
                       onKeyDown={handleButtonKeyDown}
                     >

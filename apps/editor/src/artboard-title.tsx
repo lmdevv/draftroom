@@ -1,0 +1,80 @@
+import { useLayoutEffect, useRef } from "react";
+import type { Layer } from "@draftroom/core";
+import { LayerName } from "./layer-name.tsx";
+
+export function isVisibleArtboard(layer: Layer) {
+  return layer.parent === null && layer.kind === "Frame" && layer.group !== true && !layer.hidden;
+}
+
+/** Keep the label outside the frame's opacity and clipping, in its rotated coordinate space. */
+export function ArtboardTitle({
+  layer,
+  zoom,
+  selected,
+  editing,
+  finish,
+}: {
+  layer: Layer;
+  zoom: number;
+  selected: boolean;
+  editing: boolean;
+  finish: () => void;
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const responsive = layer.widthSizing !== undefined || layer.heightSizing !== undefined;
+  useLayoutEffect(() => {
+    const element = host.current;
+
+    if (!responsive || !element) return undefined;
+
+    const frame = element.parentElement?.querySelector<HTMLElement>(
+      '[data-id="' + CSS.escape(layer.id) + '"]',
+    );
+
+    if (!frame) return undefined;
+
+    const sync = () => {
+      const style = getComputedStyle(frame);
+      element.style.width = style.width;
+      element.style.height = style.height;
+    };
+
+    sync();
+    const observer = new ResizeObserver(sync);
+    observer.observe(frame, { box: "border-box" });
+
+    return () => observer.disconnect();
+  }, [responsive, layer.id]);
+
+  return (
+    <div
+      className="caption-host"
+      ref={host}
+      style={{
+        left: layer.x,
+        top: layer.y,
+        width: responsive ? undefined : layer.width,
+        height: responsive ? undefined : layer.height,
+        transform: "rotate(" + String(layer.rotation) + "deg)",
+      }}
+    >
+      <span
+        className="caption"
+        data-artboard={layer.id}
+        data-selected={selected || undefined}
+        title={layer.name}
+        style={{
+          transform: "scale(" + String(1 / zoom) + ")",
+          maxWidth: editing ? undefined : "min(280px, " + String(zoom * 100) + "%)",
+          pointerEvents: layer.locked ? "none" : "auto",
+        }}
+      >
+        {editing ? (
+          <LayerName layer={layer} field={{ kind: "caption", finish }} />
+        ) : (
+          layer.name || "Untitled"
+        )}
+      </span>
+    </div>
+  );
+}

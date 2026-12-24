@@ -955,7 +955,7 @@
       "id": "artboards.header-and-navigation",
       "area": "artboards",
       "title": "Artboard header dragging and quick navigation",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Clicking an artboard's header selects and moves the entire artboard without accidentally grabbing interior layers, and artboard navigation jumps smoothly between screens.",
       "acceptanceCriteria": [
         "Dragging an artboard's title label translates the artboard and all descendants as a unit.",
@@ -963,10 +963,10 @@
         "Selecting an artboard from the sidebar or quick-jump list focuses it cleanly in the viewport."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/artboards.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Notebook covers title drags across frames, inline rename, zoom, transparent artwork, keyboard navigation, duplicate names and locked destinations. The sidebar fits a visible root frame immediately. Compare the camera transition, title interactions and menu behavior in Paper."
     },
     {
       "id": "artboards.isolation-and-nesting",

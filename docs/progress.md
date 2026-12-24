@@ -298,6 +298,12 @@ On 761587b, sending 10, 20 and 30 px of scroll in one browser task panned by jus
 
 [Paper’s build log](https://paper.design/build-log) documents Shift scrolling, wheel zoom and inversion. I inspected the poster at 67% with inversion and the scrolled Weekly frame at 149%. Draftroom defaults to pan. When Scroll to zoom is on, vertical input zooms even on a trackpad. Diagonal input still pans. Inversion only affects unmodified zoom. Chromium wheel events cover the browser path. Compare with a physical trackpad, especially pinch, momentum and browser history gestures, before marking this verified.
 
+## Artboard titles and navigation
+
+On 679c81c, dragging North by its title over South nested the frame inside South. Double-clicking the title only selected the frame. The [Notebook tests](../apps/editor/e2e/artboards.spec.ts) now check that the branch stays at the root, a drag or rename takes one undo, Escape cancels and titles stay out of copied artwork. I inspected the drag, the rename field on a transparent frame and the jump to South at 215%. At 5% zoom the first two chapter titles overlapped by 25 px. They now shorten to fit their frames.
+
+The Artboards menu lists visible top-level frames on the active page, including locked destinations. It uses layer IDs to distinguish duplicate names and reports measured sizes for responsive frames. Opening the list focuses the current artboard or the first entry. A jump fits the rotated bounds immediately and leaves document history alone. Compare title editing, locking, list order and camera transitions in an isolated Paper file.
+
 ## Next
 
-Check artboard headers. Cover title drag, inline rename, keyboard cancellation and navigation between artboards at different zoom levels. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.
+Create artboards from desktop, tablet, mobile, social and custom sizes. Check non-overlapping placement, exact dimensions, frame fill, undo and saved output. Team workspaces and collaboration remain outside version one. Direct comparisons need an isolated workspace for original fixtures.

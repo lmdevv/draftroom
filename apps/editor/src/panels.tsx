@@ -28,6 +28,7 @@ import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
 import type { SampleTarget } from "./eyedropper.tsx";
 import type { DeepSelection, WheelSettings } from "./preferences.ts";
+import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
 import { PaintControls, SampleButton } from "./paint-controls.tsx";
 import { StackControls } from "./stack-controls.tsx";
@@ -818,28 +819,7 @@ export function Inspector({
             : String(layers.length) + " layers"}
         </h2>
         {layers.length === 1 ? (
-          <input
-            ref={nameRef}
-            key={first.name}
-            className="wide"
-            aria-label="Layer name"
-            aria-keyshortcuts="Control+R Meta+R"
-            defaultValue={first.name}
-            onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || (e.key !== "Enter" && e.key !== "Escape")) return;
-              e.preventDefault();
-
-              if (e.key === "Escape") e.currentTarget.value = first.name;
-              e.currentTarget.blur();
-            }}
-            onBlur={(e) => {
-              const value = e.currentTarget.value;
-              const name = value === first.name ? value : value.trim() || first.name;
-              e.currentTarget.value = name;
-
-              if (name !== first.name) update(id, { name });
-            }}
-          />
+          <LayerName key={first.name} layer={first} field={{ kind: "inspector", input: nameRef }} />
         ) : null}
         <div className="actions">
           <button title="Duplicate" aria-label="Duplicate" onClick={duplicate}>
