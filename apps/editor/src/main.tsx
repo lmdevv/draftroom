@@ -40,6 +40,7 @@ import { Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
 import { textShortcuts } from "./typography.ts";
 import { McpConnection } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
+import { copyShortcut, exportFactors } from "./export-controls.tsx";
 import { session } from "./session.ts";
 
 const offsets = new Map([
@@ -65,6 +66,7 @@ function Editor() {
   const [tool, choose] = useState<Tool>("Select");
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
   const [space, setSpace] = useState(false);
+  const [scale, setScale] = useState<keyof typeof exportFactors>("2");
   const main = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
 
@@ -265,15 +267,13 @@ function Editor() {
       return;
     }
 
-    if (!command && !e.shiftKey && e.altKey && (e.code === "KeyR" || e.code === "KeyT")) {
+    const format = copyShortcut(e);
+
+    if (format !== undefined) {
       if (first === undefined || selection.size !== 1) return;
       e.preventDefault();
 
-      if (!e.repeat)
-        void exportSelection({
-          destination: "clipboard",
-          format: e.code === "KeyR" ? "react" : "tailwind",
-        });
+      if (!e.repeat) void exportSelection({ destination: "clipboard", format });
 
       return;
     }
@@ -498,6 +498,10 @@ function Editor() {
       </aside>
       <main ref={main}>
         <Canvas
+          exportScale={exportFactors[scale]}
+          copySelection={(options) => {
+            void exportSelection({ destination: "clipboard", ...options });
+          }}
           doc={sheet}
           tool={tool}
           camera={camera}
@@ -528,7 +532,7 @@ function Editor() {
         <Toolbar tool={space ? "Hand" : tool} choose={choose} />
       </main>
       <Inspector
-        exportSelection={exportSelection}
+        exportControls={{ scale, setScale, onExport: exportSelection }}
         nudge={nudge}
         wrap={canWrap ? wrap : undefined}
         removeFlex={canRemoveFlex ? removeFlex : undefined}

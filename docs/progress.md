@@ -100,6 +100,16 @@ A review of [Paper’s build log](https://paper.design/build-log) added selectio
 
 Shift+Escape clears the [Swatches selection](../apps/editor/e2e/selection.spec.ts) directly. Escape moves up one level. The [mill sign test](../apps/editor/e2e/typography.spec.ts) uses Ctrl+U on two labels and a rectangle. A single undo restores plain text and strikethrough. Redo reapplies both underlines. Meta+U removes one. Inline editing keeps its own keys. These cases follow [Paper’s build log](https://paper.design/build-log) and still need live comparison.
 
+## Canvas copy menu
+
+Right-click a selected layer or its visible contents to copy React, Tailwind or PNG. Ctrl or Command with right-click still opens the layer picker. The menu uses the inspector’s last scale for the tab. Copying does not change the selection or add a history step.
+
+The [Canal pass test](../apps/editor/e2e/export.spec.ts) right-clicks the stamp inside a selected frame. It compares clipboard text for both JSX modes and the encoded PNG bytes with the inspector at 1×. It also exercises Escape, arrow keys, Enter, Alt+T, inline editing, unrelated layers and multiple selections. [Paper’s build log](https://paper.design/build-log) documents the selection menu. A live comparison is pending.
+
+## MCP inventory review
+
+The connected Paper MCP tool list exposed ten workflows that needed separate coverage. The inventory now tracks subtree search, comment review, font lookup, token changes, markup insertion, component modules, component links, working indicators, page management and desktop PDF assembly. This review used tool descriptions. It did not open or modify a team file. These cases need original fixtures and direct comparison.
+
 ## Next
 
-Add selection-menu copying, then validated, undoable MCP edits behind separate write permission. Do not test invitations or file management on a shared team.
+Add validated, undoable MCP edits behind separate write permission. Preserve the read-only connection and revoke write access when the active file changes. Do not test invitations or file management on a shared team.

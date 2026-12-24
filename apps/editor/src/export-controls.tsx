@@ -15,14 +15,21 @@ const formats: readonly Choice<Format>[] = [
   { value: "html", label: "HTML" },
 ];
 
-const codeChoices = [
-  { format: "react", name: "React", shortcut: "Alt+R" },
-  { format: "tailwind", name: "Tailwind", shortcut: "Alt+T" },
+export const codeChoices = [
+  { format: "react", name: "React", key: "R" },
+  { format: "tailwind", name: "Tailwind", key: "T" },
 ] as const;
 
-const factors = { "1": 1, "2": 2, "3": 3 } as const;
+/** Match the physical keys even when Option changes the typed character. */
+export function copyShortcut(event: KeyboardEvent) {
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return undefined;
 
-type Scale = keyof typeof factors;
+  return codeChoices.find(({ key }) => event.code === "Key" + key)?.format;
+}
+
+export const exportFactors = { "1": 1, "2": 2, "3": 3 } as const;
+
+type Scale = keyof typeof exportFactors;
 
 const scales: readonly Choice<Scale>[] = [
   { value: "1", label: "1×" },
@@ -30,18 +37,19 @@ const scales: readonly Choice<Scale>[] = [
   { value: "3", label: "3×" },
 ];
 
-type ExportControlsProps = {
+export type ExportControlsProps = {
+  readonly scale: Scale;
+  readonly setScale: (scale: Scale) => void;
   readonly onExport: (request: ExportRequest) => Promise<void>;
 };
 
-/** Export settings belong to the inspector, outside document history. */
-export function ExportControls({ onExport }: ExportControlsProps) {
+/** Downloads and clipboard copies use the same scale outside document history. */
+export function ExportControls({ scale, setScale, onExport }: ExportControlsProps) {
   const [format, setFormat] = useState<Format>("png");
-  const [scale, setScale] = useState<Scale>("2");
   const [pending, setPending] = useState(false);
   const fileType = format === "tailwind" ? "tsx" : format;
   const image = format === "png" || format === "jpeg" || format === "webp";
-  const size = factors[scale];
+  const size = exportFactors[scale];
   const download: ExportOptions = image ? { format, scale: size } : { format };
 
   async function send(request: ExportRequest) {
@@ -77,13 +85,13 @@ export function ExportControls({ onExport }: ExportControlsProps) {
         </button>
         <fieldset className="copy-actions">
           <legend>Copy as</legend>
-          {codeChoices.map(({ format: target, name, shortcut }) => (
+          {codeChoices.map(({ format: target, name, key }) => (
             <button
               key={target}
               type="button"
-              title={"Copy " + name + " (" + shortcut + ")"}
+              title={"Copy " + name + " (Alt+" + key + ")"}
               aria-label={"Copy " + name}
-              aria-keyshortcuts={shortcut}
+              aria-keyshortcuts={"Alt+" + key}
               disabled={pending}
               onClick={() => {
                 void send({ destination: "clipboard", format: target });

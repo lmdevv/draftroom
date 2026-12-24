@@ -39,7 +39,7 @@ To import HTML, paste a snippet on the canvas or choose an HTML file with Open. 
 
 Select a single editable layer and scroll to **Export** in the inspector. Choose PNG or WebP for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, then click the download button. The default is 2×. Canvas zoom has no effect on output size.
 
-Under **Copy as**, **PNG** copies an image at the last export scale. **React** or Alt/Option+R copies JSX with inline styles. **Tailwind** or Alt/Option+T copies JSX with static utility classes. Both snippets use fonts from your project. If the browser denies clipboard access, use the download button.
+Right-click the selected layer on the canvas or use **Copy as** in the inspector. **PNG** copies an image at the last export scale. **React** or Alt/Option+R copies JSX with inline styles. **Tailwind** or Alt/Option+T copies JSX with static utility classes. Both snippets use fonts from your project. If the browser denies clipboard access, use the download button.
 
 Choose **React TSX** for inline styles or **Tailwind TSX** for Tailwind CSS 4. Both download a default function component with embedded Inter fonts. Use React’s automatic JSX runtime. For Tailwind, save the file in a directory your project scans for classes. The top bar’s **Download** saves the editable Draftroom document.
 

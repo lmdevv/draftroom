@@ -404,6 +404,100 @@ test("copy React and PNG preserve the live selection, layout and history", async
   await expect(page.locator('[data-id="label"]')).toHaveCount(0);
 });
 
+async function clipboardPng(page: Page) {
+  const bytes = await page.evaluate(async () => {
+    const [item] = await navigator.clipboard.read();
+
+    if (item === undefined) throw new Error("Empty clipboard");
+    const png = await item.getType("image/png");
+
+    return Array.from(new Uint8Array(await png.arrayBuffer()));
+  });
+
+  return Buffer.from(bytes);
+}
+
+test("right-click copies the selected frame exactly like the inspector", async ({
+  page,
+  context,
+}, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await open(page);
+  const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const status = page.locator("output.status");
+  const stampLayer = page.locator('[data-id="stamp"]');
+  const menu = page.getByRole("group", { name: "Copy selection" });
+  const copy = (name: string) => page.getByRole("button", { name: "Copy " + name, exact: true });
+  const text = () => page.evaluate(() => navigator.clipboard.readText());
+  await scale(page).selectOption("1");
+  await copy("PNG").click();
+  await expect(status).toHaveText("Copied PNG");
+  const image = await clipboardPng(page);
+  expect(image.readUInt32BE(16)).toBe(card.width);
+  await copy("React").click();
+  await expect(status).toHaveText("Copied React");
+  const react = await text();
+  await copy("Tailwind").click();
+  await expect(status).toHaveText("Copied Tailwind");
+  const tailwind = await text();
+  expect(react).not.toBe(tailwind);
+  await stampLayer.click({ button: "right" });
+  await expect(menu.getByRole("button", { name: "Copy React" })).toBeFocused();
+  await page.screenshot({ path: info.outputPath("selection-copy.png") });
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await stampLayer.click({ button: "right" });
+  await menu.getByRole("button", { name: "Copy React" }).click();
+  await expect(menu).toBeHidden();
+  await expect(status).toHaveText("Copied React");
+  expect(await text()).toBe(react);
+  await stampLayer.click({ button: "right" });
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("button", { name: "Copy Tailwind" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(status).toHaveText("Copied Tailwind");
+  expect(await text()).toBe(tailwind);
+  await stampLayer.click({ button: "right" });
+  await menu.getByRole("button", { name: "Copy PNG" }).click();
+  await expect(status).toHaveText("Copied PNG");
+  expect((await clipboardPng(page)).equals(image)).toBe(true);
+  await stampLayer.click({ button: "right" });
+  await expect(menu).toBeVisible();
+  await page.keyboard.press("Alt+t");
+  await expect(menu).toBeHidden();
+  await expect(status).toHaveText("Copied Tailwind");
+  expect(await text()).toBe(tailwind);
+  await expect(page.getByRole("button", { name: card.name, exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(saved);
+  await page.keyboard.press("Control+z");
+  await expect(stampLayer).toHaveCount(0);
+});
+
+test("right-click leaves unrelated layers, multiple selections and inline editing alone", async ({
+  page,
+}) => {
+  await open(page);
+  const titleLayer = page.locator('[data-id="title"]');
+  const stampLayer = page.locator('[data-id="stamp"]');
+  const menu = page.getByRole("group", { name: "Copy selection" });
+  const ink = page.getByRole("button", { name: "Ink", exact: true });
+  await ink.click();
+  await titleLayer.click({ button: "right" });
+  await expect(menu).toHaveCount(0);
+  await expect(ink).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: title.name, exact: true }).click({ modifiers: ["Shift"] });
+  await stampLayer.click({ button: "right" });
+  await expect(menu).toHaveCount(0);
+  await titleLayer.dblclick();
+  const input = page.getByLabel("Edit on canvas");
+  await input.click({ button: "right" });
+  await expect(menu).toHaveCount(0);
+  await expect(input).toBeFocused();
+});
+
 test("copy shortcuts respect text editing and selection boundaries, and denied writes report an error", async ({
   page,
   context,

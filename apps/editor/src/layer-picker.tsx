@@ -1,12 +1,20 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, type KeyboardEvent } from "react";
 import { LayerId, type Layer, type Point } from "@draftroom/core";
-import { Layers, Check } from "lucide-react";
+import { Check, Copy, Layers } from "lucide-react";
+import type { CopyOptions } from "./copy-layer.ts";
+import { codeChoices, copyShortcut } from "./export-controls.tsx";
 import { ancestry, type Scene } from "./geometry.ts";
 
-export type Picker = Point & { readonly layers: readonly Layer[] };
+/** Discriminated canvas context menu state for layer picking or copy actions. */
+export type Picker = Point &
+  ({ readonly kind: "layers"; readonly layers: readonly Layer[] } | { readonly kind: "copy" });
 
 /** Resolve the browser's painted stack, including ancestors of visible overflow. */
-export function layersAt(stage: HTMLElement, scene: Scene, point: Point): Picker {
+export function layersAt(
+  stage: HTMLElement,
+  scene: Scene,
+  point: Point,
+): Extract<Picker, { readonly kind: "layers" }> {
   const found = new Map<LayerId, Layer>();
   const parents = new Map<LayerId, Layer>();
 
@@ -29,27 +37,33 @@ export function layersAt(stage: HTMLElement, scene: Scene, point: Point): Picker
 
   for (const layer of parents.values()) if (!found.has(layer.id)) found.set(layer.id, layer);
 
-  return { ...point, layers: [...found.values()] };
+  return { ...point, kind: "layers", layers: [...found.values()] };
 }
 
-/** Let a user reach obscured layers without disturbing the paint order. */
+/** Let a user pick obscured layers or copy the selected layer at the pointer. */
 export function LayerPicker({
   picker,
   selection,
+  exportScale,
   choose,
+  copySelection,
   dismiss,
 }: {
-  picker: Picker;
-  selection: ReadonlySet<LayerId>;
-  choose: (id: LayerId) => void;
-  dismiss: () => void;
+  readonly picker: Picker;
+  readonly selection: ReadonlySet<LayerId>;
+  readonly exportScale: 1 | 2 | 3;
+  readonly choose: (id: LayerId) => void;
+  readonly copySelection: (options: CopyOptions) => void;
+  readonly dismiss: () => void;
 }) {
   const ref = useRef<HTMLFieldSetElement>(null);
+
   useLayoutEffect(() => {
     const popup = ref.current;
 
     if (popup === null) return;
-    popup.showPopover();
+
+    if (!popup.matches(":popover-open")) popup.showPopover();
     popup.style.left =
       String(Math.max(0, Math.min(picker.x, window.innerWidth - popup.offsetWidth))) + "px";
     popup.style.top =
@@ -57,45 +71,93 @@ export function LayerPicker({
     popup.querySelector("button")?.focus();
   }, [picker]);
 
+  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    if (picker.kind === "copy" && copyShortcut(event.nativeEvent) !== undefined) {
+      dismiss();
+
+      return;
+    }
+
+    event.stopPropagation();
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      dismiss();
+    }
+
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const buttons = [...(ref.current?.querySelectorAll("button") ?? [])];
+      const index = buttons.findIndex((button) => button === event.currentTarget);
+      const step = event.key === "ArrowDown" ? 1 : -1;
+      buttons[(index + step + buttons.length) % buttons.length]?.focus();
+    }
+  }
+
   return (
     <fieldset
       className="layer-picker"
-      aria-label="Layers at pointer"
+      aria-label={picker.kind === "layers" ? "Layers at pointer" : "Copy selection"}
       ref={ref}
       popover="auto"
       onToggle={(event) => {
         if (event.newState === "closed") dismiss();
       }}
     >
-      <h2>
-        <Layers size={14} />
-        Layers at pointer
-      </h2>
-      {picker.layers.map((layer) => (
-        <button
-          key={layer.id}
-          onKeyDown={(event) => {
-            event.stopPropagation();
-
-            if (event.key === "Escape") {
-              event.preventDefault();
+      {picker.kind === "layers" ? (
+        <>
+          <h2>
+            <Layers size={14} aria-hidden="true" />
+            Layers at pointer
+          </h2>
+          {picker.layers.map((layer) => (
+            <button
+              key={layer.id}
+              type="button"
+              onKeyDown={onKeyDown}
+              onClick={() => choose(layer.id)}
+            >
+              <span>{layer.name}</span>
+              {selection.has(layer.id) ? <Check size={14} aria-hidden="true" /> : null}
+            </button>
+          ))}
+        </>
+      ) : (
+        <>
+          <h2>
+            <Copy size={14} aria-hidden="true" />
+            Copy as
+          </h2>
+          {codeChoices.map(({ format, name, key }) => (
+            <button
+              key={format}
+              type="button"
+              aria-label={"Copy " + name}
+              aria-keyshortcuts={"Alt+" + key}
+              onKeyDown={onKeyDown}
+              onClick={() => {
+                dismiss();
+                copySelection({ format });
+              }}
+            >
+              <span>{name}</span>
+              <kbd>Alt+{key}</kbd>
+            </button>
+          ))}
+          <button
+            type="button"
+            aria-label="Copy PNG"
+            onKeyDown={onKeyDown}
+            onClick={() => {
               dismiss();
-            }
-
-            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              event.preventDefault();
-              const buttons = [...(ref.current?.querySelectorAll("button") ?? [])];
-              const index = buttons.findIndex((button) => button === event.target);
-              const step = event.key === "ArrowDown" ? 1 : -1;
-              buttons[(index + step + buttons.length) % buttons.length]?.focus();
-            }
-          }}
-          onClick={() => choose(layer.id)}
-        >
-          <span>{layer.name}</span>
-          {selection.has(layer.id) ? <Check size={14} aria-hidden="true" /> : null}
-        </button>
-      ))}
+              copySelection({ format: "png", scale: exportScale });
+            }}
+          >
+            <span>PNG</span>
+            <kbd>{exportScale}×</kbd>
+          </button>
+        </>
+      )}
     </fieldset>
   );
 }

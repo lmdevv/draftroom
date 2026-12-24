@@ -915,17 +915,33 @@
       "id": "output.copy-from-selection",
       "area": "output",
       "title": "Copy from the selection menu",
-      "status": "open",
+      "status": "implemented",
       "scenario": "A user can copy code or a rendered image from a selection’s context menu.",
       "acceptanceCriteria": [
         "Right-click a selection and copy React, Tailwind or PNG.",
         "The resulting data agrees with the export panel and leaves selection and history unchanged."
       ],
       "evidence": {
+        "productTest": "apps/editor/e2e/export.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "Right-clicking a child of the selected frame opens the menu. Clipboard JSX and PNG bytes match the inspector. Keyboard navigation, Alt+T, editing, multiple selections, autosave and undo are covered. Direct comparison is pending."
+    },
+    {
+      "id": "output.combined-pdf",
+      "area": "output",
+      "title": "Combine selections into one PDF",
+      "status": "open",
+      "scenario": "A desktop user exports several artboards through MCP.",
+      "acceptanceCriteria": [
+        "Each selected artboard occupies one page at the correct size.",
+        "Verify page order against a two-row fixture with columns selected in reverse order."
+      ],
+      "evidence": {
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+      "notes": "Paper MCP advertises export_combined_pdf. Live comparison pending."
     },
     {
       "id": "styles.color-and-type-tokens",
@@ -1363,6 +1379,150 @@
         "parityComparison": null
       },
       "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+    },
+    {
+      "id": "mcp.find-nodes",
+      "area": "mcp",
+      "title": "Search pages and branches",
+      "status": "open",
+      "scenario": "An agent finds layers by name, text, style or component.",
+      "acceptanceCriteria": [
+        "Search across two pages and restrict results to one page or one branch.",
+        "When a page and node are supplied together, use the node as the search root."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Paper MCP advertises find_nodes. Live comparison pending."
+    },
+    {
+      "id": "mcp.comment-threads",
+      "area": "mcp",
+      "title": "Read and resolve feedback",
+      "status": "open",
+      "scenario": "An agent follows a comment thread from search through resolution.",
+      "acceptanceCriteria": [
+        "Filter comments by page, author and status and fetch a thread including replies.",
+        "Resolve and reopen a thread without changing other threads or their messages."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Paper MCP advertises list_comment_threads, get_comment_thread and set_comment_thread_status. Live comparison pending."
+    },
+    {
+      "id": "mcp.font-lookup",
+      "area": "mcp",
+      "title": "Inspect available font families",
+      "status": "open",
+      "scenario": "An agent checks which fonts it can use before editing text.",
+      "acceptanceCriteria": [
+        "Report available weights and styles for local and web families.",
+        "Distinguish a missing family from a supported one without modifying the file."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Paper MCP advertises get_font_family_info. Live comparison pending."
+    },
+    {
+      "id": "mcp.write-tokens",
+      "area": "mcp",
+      "title": "Manage tokens through MCP",
+      "status": "open",
+      "scenario": "An agent maintains named tokens across a file.",
+      "acceptanceCriteria": [
+        "Create color and spacing tokens and read back their identities and values.",
+        "Rename and change one token, delete another and check unrelated tokens remain intact."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Paper MCP advertises create_tokens and set_tokens. Live comparison pending."
+    },
+    {
+      "id": "mcp.insert-markup",
+      "area": "mcp",
+      "title": "Insert and replace markup",
+      "status": "open",
+      "scenario": "An agent uses HTML or JSX to edit the document tree.",
+      "acceptanceCriteria": [
+        "Insert a nested stack as children and inspect the generated hierarchy.",
+        "Replace a targeted branch and preserve its siblings and surrounding layout."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Paper MCP advertises write_html and write_jsx. Live comparison pending."
+    },
+    {
+      "id": "mcp.component-modules",
+      "area": "mcp",
+      "title": "Round-trip component modules",
+      "status": "open",
+      "scenario": "An agent creates and updates a reusable component from a JSX module.",
+      "acceptanceCriteria": [
+        "Create a component and compare the exported module with its visible instances.",
+        "Change a property and reset overrides on one instance without affecting its siblings."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Paper MCP advertises write_jsx_component, get_jsx_component, update_props and reset_overrides. Live comparison pending."
+    },
+    {
+      "id": "mcp.component-links",
+      "area": "mcp",
+      "title": "Connect a component with a code export",
+      "status": "open",
+      "scenario": "An agent associates a component with a package or repository export.",
+      "acceptanceCriteria": [
+        "Check generated JSX for the linked import and component properties.",
+        "Remove the association and inspect the resulting JSX and canvas appearance."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Paper MCP advertises set_component_link. Live comparison pending."
+    },
+    {
+      "id": "mcp.working-indicators",
+      "area": "mcp",
+      "title": "Show which artboards an agent is editing",
+      "status": "open",
+      "scenario": "Users follow the progress of an agent working on two artboards.",
+      "acceptanceCriteria": [
+        "Observe the working indicator while each artboard is being edited.",
+        "Finish work on one artboard, then clear remaining indicators without modifying content."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Paper MCP advertises finish_working_on_nodes. Live comparison pending."
+    },
+    {
+      "id": "mcp.page-management",
+      "area": "mcp",
+      "title": "Manage pages through MCP",
+      "status": "open",
+      "scenario": "An agent creates, edits and reorders pages in a file.",
+      "acceptanceCriteria": [
+        "Create two pages, change names and icons in a batch without switching the active page, then reorder them.",
+        "Reopen the file and check page order, identities and layer membership."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Paper MCP advertises create_page, update_pages and arrange_pages. Live comparison pending."
     },
     {
       "id": "desktop.window-and-menus",

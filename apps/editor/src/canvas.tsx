@@ -28,6 +28,7 @@ import { relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
 import { editable, pointerTarget, marqueeSelection } from "./selection.ts";
 import { typeStyle, textBox } from "./typography.ts";
+import type { CopyOptions } from "./copy-layer.ts";
 import { LayerPicker, layersAt, type Picker } from "./layer-picker.tsx";
 import { session } from "./session.ts";
 
@@ -59,9 +60,11 @@ type View = {
   camera: Camera;
   space: boolean;
   selection: ReadonlySet<LayerId>;
+  exportScale: 1 | 2 | 3;
   choose: (tool: Tool) => void;
   setCamera: (camera: Camera) => void;
   setSelection: (selection: Set<LayerId>) => void;
+  copySelection: (options: CopyOptions) => void;
 };
 
 type TextEditor = { id: LayerId; finish: () => void };
@@ -350,9 +353,11 @@ export function Canvas({
   camera,
   space,
   selection,
+  exportScale,
   setSelection,
   setCamera,
   choose,
+  copySelection,
 }: View) {
   const stage = useRef<HTMLDivElement>(null);
   const [gesture, start] = useState<Gesture | null>(null);
@@ -661,15 +666,23 @@ export function Canvas({
     <>
       <div
         onContextMenu={(event) => {
-          if ((!event.ctrlKey && !event.metaKey) || editing !== null) return;
+          if (editing !== null || gesture !== null) return;
+          const point = { x: event.clientX, y: event.clientY };
+
+          if (event.ctrlKey || event.metaKey) {
+            event.preventDefault();
+            const menu = layersAt(event.currentTarget, active, point);
+            setPicker(menu.layers.length > 0 ? menu : null);
+
+            return;
+          }
+
+          if (event.altKey || event.shiftKey || selection.size !== 1 || outlines.size !== 1) return;
+          const menu = layersAt(event.currentTarget, active, point);
+
+          if (!menu.layers.some((layer) => outlines.has(layer.id))) return;
           event.preventDefault();
-
-          const menu = layersAt(event.currentTarget, active, {
-            x: event.clientX,
-            y: event.clientY,
-          });
-
-          setPicker(menu.layers.length > 0 ? menu : null);
+          setPicker({ kind: "copy", ...point });
         }}
         ref={stage}
         className="stage"
@@ -732,12 +745,14 @@ export function Canvas({
         <LayerPicker
           picker={picker}
           selection={selection}
+          exportScale={exportScale}
           dismiss={() => setPicker(null)}
           choose={(id) => {
             setPicker(null);
             setSelection(new Set([id]));
             choose("Select");
           }}
+          copySelection={copySelection}
         />
       )}
     </>
