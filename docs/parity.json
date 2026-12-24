@@ -750,7 +750,7 @@
       "id": "output.react-jsx-export",
       "area": "output",
       "title": "React JSX/TSX component export",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Exporting a frame or reusable component to React/TSX generates syntactically valid, idiomatic JSX that compiles cleanly and reproduces the canvas design.",
       "acceptanceCriteria": [
         "Generated TSX parses and typechecks cleanly with valid JSX attribute names (className, style objects, SVG camelCase).",
@@ -758,10 +758,10 @@
         "Rendering the exported component reproduces the source frame's layout and visual styling."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/export.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Vite builds the downloaded TSX. Chromium mounts it offline and compares the result with the original Canal pass frame. pnpm check also runs strict TypeScript on the actual download. Component props, Tailwind and a direct comparison remain open."
     },
     {
       "id": "output.raster-export",
@@ -778,7 +778,56 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "apps/editor/e2e/export.spec.ts decodes PNG, JPEG and WebP downloads, checks signatures, size, background and recovery. The full scenario remains open until effects and images can be created and checked in these formats."
+    },
+    {
+      "id": "output.export-presets",
+      "area": "output",
+      "title": "Size presets and AVIF export",
+      "status": "open",
+      "scenario": "The export panel supports scale or target dimensions and an AVIF download.",
+      "acceptanceCriteria": [
+        "Changing a width or height preserves the other dimension proportionally.",
+        "The AVIF download decodes at the chosen size with correct transparency."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log. Compare with an original fixture."
+    },
+    {
+      "id": "output.copy-react-and-png",
+      "area": "output",
+      "title": "Copy React or PNG from the export panel",
+      "status": "open",
+      "scenario": "The user copies a selection as React with inline CSS or as a PNG.",
+      "acceptanceCriteria": [
+        "The export panel copies JSX and a valid image to the system clipboard.",
+        "Alt or Option with R copies the React snippet for the current selection.",
+        "Copying leaves the selection, canvas and history intact."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log. Compare with an original fixture."
+    },
+    {
+      "id": "output.copy-tailwind",
+      "area": "output",
+      "title": "Copy React with Tailwind classes",
+      "status": "open",
+      "scenario": "The export panel and Alt or Option with T copy the selected branch as Tailwind JSX.",
+      "acceptanceCriteria": [
+        "The copied JSX compiles with the supported Tailwind version.",
+        "Layout and typography match the selected design and the keyboard shortcut respects text editing."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log. Compare with an original fixture."
     },
     {
       "id": "output.svg-export",

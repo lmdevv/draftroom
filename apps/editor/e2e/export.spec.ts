@@ -1,0 +1,266 @@
+import { pathToFileURL } from "node:url";
+import { LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { expect, test, type Page } from "@playwright/test";
+import { build } from "vite";
+
+const card = {
+  ...newLayer(LayerId.make("label"), "Frame", { x: 0, y: 0, width: 320, height: 128 }),
+  name: "Canal pass",
+  fill: "#183653",
+  layout: { direction: "row", padding: 20, gap: 20, align: "center", justify: "start" } as const,
+};
+
+const stamp = {
+  ...newLayer(LayerId.make("stamp"), "Rectangle", { x: 0, y: 0, width: 52, height: 68 }, card.id),
+  name: "Ink",
+  fill: "#fdac53",
+};
+
+const title = {
+  ...newLayer(LayerId.make("title"), "Text", { x: 0, y: 0, width: 120, height: 78 }, card.id),
+  name: 'Gate "<east>"',
+  widthSizing: { mode: "fill", min: null, max: null } as const,
+  fill: "#fff9df",
+  fontSize: 18,
+  text: 'Ferry {"A"} · 水\n</script> & `Pier`',
+};
+
+const design: Sheet = {
+  version: 1,
+  name: "Canal",
+  layers: [
+    card,
+    stamp,
+    title,
+    { ...stamp, id: LayerId.make("unused"), name: "Hidden mark", hidden: true },
+  ],
+};
+
+const format = (page: Page) => page.getByLabel("Export format");
+
+const scale = (page: Page) => page.getByLabel("Export scale");
+
+async function open(page: Page, sheet: Sheet = design) {
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "canal.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(sheet)),
+  });
+  await page.getByRole("button", { name: card.name, exact: true }).click();
+  await expect(format(page)).toHaveValue("png");
+  await expect(scale(page)).toHaveValue("2");
+  await page.evaluate(() => document.fonts.ready);
+}
+
+async function save(page: Page, label: string, filename: string) {
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download " + label, exact: true }).click();
+  const file = await pending;
+  expect(file.suggestedFilename()).toBe(filename);
+  const path = test.info().outputPath(filename);
+  await file.saveAs(path);
+
+  return path;
+}
+
+for (const [name, value, extension, ratio] of [
+  ["PNG", "png", "png", 1],
+  ["WebP", "webp", "webp", 2],
+  ["JPEG", "jpeg", "jpg", 3],
+] as const) {
+  test(
+    name + " preserves scaled dimensions and the intended background",
+    async ({ page }, info) => {
+      await open(page, { ...design, layers: [{ ...card, radius: 26 }, stamp, title] });
+      await page.keyboard.press("=");
+      await format(page).selectOption(value);
+      await scale(page).selectOption(String(ratio));
+      await page.locator(".export-controls").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: info.outputPath("export-" + value + ".png") });
+      const file = await save(page, name, "Canal pass." + extension);
+      const binary = await page.evaluateHandle(() => document.createElement("input"));
+
+      try {
+        await binary.evaluate((input) => {
+          input.type = "file";
+        });
+        await binary.setInputFiles(file);
+
+        const header = await binary.evaluate(async (input) => {
+          const image = input.files?.item(0);
+
+          if (!image) throw new Error("Missing exported file");
+
+          return Array.from(new Uint8Array(await image.slice(0, 12).arrayBuffer()));
+        });
+
+        if (value === "webp") expect(String.fromCharCode(...header.slice(8))).toBe("WEBP");
+
+        if (value === "png") expect(header.slice(0, 4)).toEqual([137, 80, 78, 71]);
+
+        if (value === "jpeg") expect(header.slice(0, 3)).toEqual([255, 216, 255]);
+      } finally {
+        await binary.dispose();
+      }
+
+      const image = await page.context().newPage();
+
+      try {
+        await image.goto(pathToFileURL(file).href);
+
+        const pixels = await image.locator("img").evaluate(async (img, multiplier) => {
+          if (!(img instanceof HTMLImageElement)) throw new Error("Image missing");
+          await img.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = img.naturalWidth;
+          canvas.height = img.naturalHeight;
+          const ctx = canvas.getContext("2d");
+
+          if (ctx === null) throw new Error("No image context");
+          ctx.drawImage(img, 0, 0);
+
+          const sample = (x: number, y: number) =>
+            Array.from(ctx.getImageData(x * multiplier, y * multiplier, 1, 1).data);
+
+          return {
+            width: canvas.width,
+            height: canvas.height,
+            corner: sample(0, 0),
+            ink: sample(40, 64),
+            background: sample(280, 104),
+          };
+        }, ratio);
+
+        expect(pixels.width).toBe(320 * ratio);
+        expect(pixels.height).toBe(128 * ratio);
+
+        if (value === "jpeg") expect(pixels.corner.every((c) => c >= 250)).toBe(true);
+        else expect(pixels.corner[3]).toBe(0);
+        expect(pixels.ink[0]).toBeGreaterThan(246);
+        expect(pixels.ink[2]).toBeLessThan(90);
+        expect(pixels.background[2]).toBeGreaterThan(75);
+        expect(pixels.background[0]).toBeLessThan(30);
+      } finally {
+        await image.close();
+      }
+
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await expect(page.locator('[data-id="label"]')).toHaveCount(0);
+    },
+  );
+}
+
+test("a downloaded TSX component renders the live branch with literal text and embedded fonts", async ({
+  page,
+}, info) => {
+  await open(page);
+  await format(page).selectOption("tsx");
+  await expect(scale(page)).toHaveCount(0);
+  const file = await save(page, "TSX", "Canal pass.tsx");
+  const entry = info.outputPath("mount.ts");
+
+  const built = await build({
+    configFile: false,
+    define: { "process.env.NODE_ENV": JSON.stringify("production") },
+    logLevel: "error",
+    plugins: [
+      {
+        name: "mount-component",
+        resolveId(id) {
+          return id === entry ? entry : null;
+        },
+        load(id) {
+          if (id !== entry) return null;
+
+          return [
+            'import { createRoot } from "react-dom/client";',
+            'import { createElement } from "react";',
+            "import Component from " + JSON.stringify(file) + ";",
+            "createRoot(document.body).render(createElement(Component));",
+          ].join("\n");
+        },
+      },
+    ],
+    build: { write: false, lib: { entry, name: "Canal", formats: ["iife"] } },
+  });
+
+  const result = Array.isArray(built) ? built[0] : built;
+
+  if (result === undefined || !("output" in result)) throw new Error("Missing React build");
+
+  const offline = await page
+    .context()
+    .browser()
+    ?.newPage({ offline: true, viewport: { width: 1440, height: 900 } });
+
+  if (offline === undefined) throw new Error("Missing browser");
+
+  try {
+    await offline.addScriptTag({ content: result.output[0].code });
+    const exported = offline.locator('[layer-name="Canal pass"]');
+    await expect(exported).toBeVisible();
+    await expect(exported.locator("p")).toHaveText(title.text);
+    expect(await exported.locator("p").getAttribute("layer-name")).toBe(title.name);
+    await expect(exported.locator("[layer-name]")).toHaveCount(2);
+    await expect(exported.locator("p")).toHaveCSS("width", "208px");
+    await expect(exported.locator("[id]")).toHaveCount(0);
+    await offline.evaluate(() => document.fonts.ready);
+    expect(await offline.content()).toContain("SIL OPEN FONT LICENSE");
+    await page.locator(".stage").click({ position: { x: 12, y: 60 } });
+    const original = page.locator('[data-id="label"]');
+    const bounds = await original.boundingBox();
+
+    if (bounds === null) throw new Error("Missing pass");
+    await offline.evaluate(({ x, y }) => {
+      document.body.style.margin = "0";
+      document.body.style.padding = String(y) + "px 0 0 " + String(x) + "px";
+    }, bounds);
+    const source = await original.screenshot({ path: info.outputPath("source.png") });
+    const output = await exported.screenshot({ path: info.outputPath("component.png") });
+    expect(output.equals(source)).toBe(true);
+  } finally {
+    await offline.close();
+  }
+});
+
+test("export rejects a browser format fallback and recovers without history changes", async ({
+  page,
+}) => {
+  await open(page);
+  const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+  const files: string[] = [];
+  page.on("download", (file) => files.push(file.suggestedFilename()));
+  await page.evaluate(() => {
+    const original = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype, "toBlob");
+
+    if (original === undefined) throw new Error("Canvas encoder unavailable");
+    HTMLCanvasElement.prototype.toBlob = function (ready) {
+      Object.defineProperty(HTMLCanvasElement.prototype, "toBlob", original);
+      this.toBlob(ready, "image/png");
+    };
+  });
+  await format(page).selectOption("webp");
+  await page.getByRole("button", { name: "Download WebP" }).click();
+  await expect(page.locator("output.status")).toHaveText(
+    "Image export failed. Try another format.",
+  );
+  await format(page).selectOption("png");
+  await save(page, "PNG", "Canal pass.png");
+  await expect(page.locator("output.status")).toHaveText("Downloaded Canal pass.png");
+  expect(files).toEqual(["Canal pass.png"]);
+  expect(await page.evaluate(() => localStorage.getItem("draftroom.document.v1"))).toBe(saved);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator('[data-id="label"]')).toHaveCount(0);
+});
+
+test("oversized exports report an actionable error and a smaller scale works", async ({ page }) => {
+  await open(page, { ...design, layers: [{ ...card, width: 8300, height: 50 }] });
+  await page.getByRole("button", { name: "Download PNG" }).click();
+  await expect(page.locator("output.status")).toHaveText(
+    "Image too large. Reduce the scale or layer size.",
+  );
+  await scale(page).selectOption("1");
+  await save(page, "PNG", "Canal pass.png");
+  await expect(page.locator("output.status")).toHaveText("Downloaded Canal pass.png");
+});

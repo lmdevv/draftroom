@@ -37,7 +37,11 @@ Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctr
 
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, uniform borders and flex layout. Select a frame or shape to change its border color and width. A width of zero hides the border.
 
-To export a web page, select one editable layer and choose Export HTML in the inspector. Open the downloaded file in a browser. It includes visible descendants, inline CSS and embedded Inter fonts when needed. The selected root keeps its current size. Use Download in the top bar for an editable Draftroom copy.
+Select a single editable layer and scroll to **Export** in the inspector. Choose PNG or WebP for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, then click the download button. The default is 2×. Canvas zoom has no effect on output size.
+
+Choose **React TSX** to download a default function component with inline styles and embedded Inter fonts. Use it with React’s automatic JSX runtime. The top bar’s **Download** saves the editable Draftroom document.
+
+To export a web page, select one editable layer and choose Export HTML in the inspector. Open the downloaded file in a browser. It includes visible descendants, inline CSS and embedded Inter fonts when needed. The selected root keeps its current size.
 
 **Storage**. The editor keeps one current document in this browser's local storage. New and opening a Draftroom JSON file replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If local storage is unreadable, download a copy before leaving.
 
@@ -56,9 +60,9 @@ pnpm --filter @draftroom/editor exec playwright install chromium
 pnpm check
 ```
 
-On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build and browser tests. Lefthook runs the fast checks before commit.
+On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build, browser tests and a strict type check of the downloaded TSX. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, JSX export, collaboration, MCP editing and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, Tailwind export, collaboration, MCP editing and the desktop app.
 
 ## Project structure
 

@@ -78,6 +78,12 @@ The [MCP browser tests](../apps/editor/e2e/mcp.spec.ts) request a PNG of the ori
 
 The image renderer shares the standalone HTML layout and font embedding. It caps output at 16,777,216 pixels and 16,384 pixels per side. The JSX snippet expects the project to supply the fonts. Tailwind, component instances and direct Paper comparison remain open.
 
+## Inspector downloads
+
+Select an editable layer and scroll to Export for PNG, JPEG, WebP, React TSX or HTML. [Paper’s build log](https://paper.design/build-log) records a 2× default, size and scale presets, and WebP and AVIF options. Draftroom starts at 2× and offers 1× and 3×. JPEG uses a white background. PNG and WebP keep transparent corners. The same surface limits apply as for MCP screenshots. AVIF, target dimensions, image fills and effects remain open.
+
+The [browser tests](../apps/editor/e2e/export.spec.ts) decode the Canal pass downloads at three scales, check file signatures and pixels, and retry after a format fallback or size error. The React module includes inline styles and the Inter fonts it uses. Vite builds the downloaded file and Chromium renders it offline at the same coordinates as the source. The test compares screenshots and checks escaped text, hidden descendants and layout. The last step in `pnpm check` typechecks the generated file with [the editor settings](../apps/editor/tsconfig.exports.json). This comparison covers Draftroom’s own rendering. A live Paper comparison remains open.
+
 ## Next
 
-Add raster and React downloads to the inspector. Check scaled output, transparent corners, rendered TSX and error handling. Follow with validated, undoable MCP mutations behind separate write permission. Direct Paper comparisons and the independent gap review remain open.
+Add clipboard export for React with inline CSS and PNG. Check actual clipboard contents, keyboard shortcuts and denied access. Follow with Tailwind code and validated, undoable MCP edits behind separate write permission. Keep direct comparisons and independent gap review open.

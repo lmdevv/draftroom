@@ -1,0 +1,47 @@
+import { Effect } from "effect";
+import type { Layer } from "@draftroom/core";
+import type { Scene } from "./geometry.ts";
+import { exportHtml } from "./export-html.ts";
+import { exportComponent } from "./export-jsx.ts";
+import { encodeImage, type ImageFormat } from "./raster.ts";
+
+export type ExportOptions =
+  | { readonly format: ImageFormat; readonly scale: 1 | 2 | 3 }
+  | { readonly format: "tsx" }
+  | { readonly format: "html" };
+
+/** Capture one measured branch without modifying editor state or undo history. */
+export const exportLayer = Effect.fn("layer.export")(function* (
+  scene: Scene,
+  layer: Layer,
+  options: ExportOptions,
+) {
+  const name = layer.name + ".";
+
+  switch (options.format) {
+    case "html": {
+      const html = yield* exportHtml(scene, layer);
+
+      return { name: name + "html", blob: new Blob([html], { type: "text/html;charset=utf-8" }) };
+    }
+
+    case "tsx": {
+      const component = yield* exportComponent(scene, layer);
+
+      return {
+        name: name + "tsx",
+        blob: new Blob([component], { type: "text/plain;charset=utf-8" }),
+      };
+    }
+
+    case "jpeg":
+    case "png":
+    case "webp": {
+      const blob = yield* encodeImage(scene, layer, options.format, options.scale);
+
+      return { name: name + (options.format === "jpeg" ? "jpg" : options.format), blob };
+    }
+  }
+
+  return options satisfies never;
+});

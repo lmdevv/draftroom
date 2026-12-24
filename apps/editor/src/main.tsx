@@ -507,10 +507,11 @@ function Editor() {
         <Toolbar tool={space ? "Hand" : tool} choose={choose} />
       </main>
       <Inspector
-        downloadHtml={() => {
-          if (first === undefined) return;
+        downloadLayer={(options) => {
+          if (first === undefined) return Promise.resolve();
           const scene = indexScene(sheet, main.current ?? undefined);
-          void session.downloadHtml(scene, scene.byId.get(first.id) ?? first);
+
+          return session.downloadLayer(scene, scene.byId.get(first.id) ?? first, options);
         }}
         nudge={nudge}
         wrap={canWrap ? wrap : undefined}

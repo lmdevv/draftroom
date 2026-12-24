@@ -1,3 +1,7 @@
+import { Effect } from "effect";
+import type { Layer } from "@draftroom/core";
+import type { Scene } from "./geometry.ts";
+import { standalone } from "./export-html.ts";
 import type { CSSProperties } from "react";
 
 const attributes = ["id", "layer-name", "data-paper-locked", "data-final-line"];
@@ -43,3 +47,26 @@ export function exportJsx(
 
   return serialize(root, 0);
 }
+
+/** A reusable module omits editor IDs and includes the font faces used by this branch. */
+export const exportComponent = Effect.fn("jsx.component")(function* (scene: Scene, node: Layer) {
+  const { selected, css, props } = yield* standalone(scene, node, "tsx");
+
+  const body = exportJsx(selected, props)
+    .split("\n")
+    .map((line) => "      " + line);
+
+  return [
+    "export default function DraftroomLayer() {",
+    "  return (",
+    "    <>",
+    "      <style>{styles}</style>",
+    ...body,
+    "    </>",
+    "  );",
+    "}",
+    "",
+    "const styles = " + literal(css.textContent) + ";",
+    "",
+  ].join("\n");
+});

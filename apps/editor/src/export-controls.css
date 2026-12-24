@@ -1,0 +1,33 @@
+.export-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.export-action {
+  width: 100%;
+  height: 33px;
+  margin-top: 2px;
+  padding: 0 12px;
+  gap: 7px;
+  border-radius: 6px;
+  background: #28282f;
+  color: white;
+  font-weight: 550;
+}
+
+.export-action:hover:not(:disabled) {
+  background: #40404c;
+}
+
+.export-action:disabled {
+  background: #52525e;
+  color: #e7e7eb;
+  opacity: 0.72;
+  cursor: progress;
+}
+
+.export-action svg {
+  width: 14px;
+  height: 14px;
+}

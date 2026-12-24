@@ -23,7 +23,7 @@ function applyStyle(element: HTMLElement, properties: CSSProperties) {
   }
 }
 
-type Target = "html" | "jsx" | "image";
+type Target = "html" | "jsx" | "image" | "tsx";
 
 function render(scene: Scene, root: Layer, target: Target) {
   const doc = document.implementation.createHTMLDocument(root.name);
@@ -36,7 +36,8 @@ function render(scene: Scene, root: Layer, target: Target) {
   const props = new Map<HTMLElement, CSSProperties>();
 
   function style(element: HTMLElement, properties: CSSProperties) {
-    if (target === "jsx") props.set(element, { ...props.get(element), ...properties });
+    if (target === "jsx" || target === "tsx")
+      props.set(element, { ...props.get(element), ...properties });
     else applyStyle(element, properties);
   }
 
@@ -112,9 +113,9 @@ export function renderBranch(scene: Scene, root: Layer, target: Target) {
 export const standalone = Effect.fn("html.standalone")(function* (
   scene: Scene,
   root: Layer,
-  target: "image" | "html",
+  target: "image" | "html" | "tsx",
 ) {
-  const { doc, styles, selected } = yield* renderBranch(scene, root, target);
+  const { doc, styles, selected, props } = yield* renderBranch(scene, root, target);
   const css = doc.createElement("style");
 
   const fonts = yield* Effect.forEach(
@@ -137,7 +138,7 @@ export const standalone = Effect.fn("html.standalone")(function* (
   ].join("\n");
   doc.head.append(css);
 
-  return { doc, selected, css };
+  return { doc, selected, css, props };
 });
 
 export const exportHtml = Effect.fn("html.export")(function* (scene: Scene, root: Layer) {

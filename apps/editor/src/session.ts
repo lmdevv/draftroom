@@ -10,7 +10,7 @@ import {
   type Point,
 } from "@draftroom/core";
 import { importHtml } from "./import-html.ts";
-import { exportHtml } from "./export-html.ts";
+import { exportLayer, type ExportOptions } from "./export-layer.ts";
 import type { Scene } from "./geometry.ts";
 import { sample } from "./sample.ts";
 
@@ -47,15 +47,11 @@ type State = {
   readonly future: readonly Sheet[];
 };
 
-const download = Effect.fn("document.download")(function* (
-  encoded: string,
-  name: string,
-  type: string,
-) {
+const download = Effect.fn("document.download")(function* (blob: Blob, name: string) {
   yield* Effect.try({
     try: () => {
       const a = document.createElement("a");
-      const url = URL.createObjectURL(new Blob([encoded], { type }));
+      const url = URL.createObjectURL(blob);
       setTimeout(() => URL.revokeObjectURL(url), 1000);
       a.href = url;
       a.download = name;
@@ -215,12 +211,22 @@ export const session = {
         }),
       ),
     ),
-  downloadHtml: (scene: Scene, layer: Layer) =>
+  downloadLayer: (scene: Scene, layer: Layer, options: ExportOptions) =>
     Effect.runPromise(
-      exportHtml(scene, layer).pipe(
-        Effect.flatMap((html) => download(html, layer.name + ".html", "text/html;charset=utf-8")),
+      exportLayer(scene, layer, options).pipe(
+        Effect.flatMap(({ name, blob }) =>
+          download(blob, name).pipe(Effect.andThen(report("Downloaded " + name))),
+        ),
         Effect.catchTags({
           HtmlFailure: (error) => report(error.reason),
+          RasterFailure: ({ reason }) =>
+            report(
+              {
+                InvalidRegion: "Image too small. Increase the scale.",
+                ImageTooLarge: "Image too large. Reduce the scale or layer size.",
+                RenderFailed: "Image export failed. Try another format.",
+              }[reason],
+            ),
           StorageFailure: (error) => report(error.reason),
         }),
       ),
@@ -231,7 +237,10 @@ export const session = {
         Effect.flatMap(({ sheet }) =>
           writeSheet(sheet).pipe(
             Effect.flatMap((json) =>
-              download(json, sheet.name + ".draftroom.json", "application/json"),
+              download(
+                new Blob([json], { type: "application/json" }),
+                sheet.name + ".draftroom.json",
+              ),
             ),
           ),
         ),

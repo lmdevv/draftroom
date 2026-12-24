@@ -12,10 +12,13 @@ class RasterFailure extends Schema.TaggedError<RasterFailure, { readonly brand: 
 // Bound each RGBA surface to 64 MiB before asking the browser for a backing store.
 const maxPixels = 16 * 1024 * 1024;
 
+export type ImageFormat = "png" | "jpeg" | "webp";
+
 const raster = Effect.fn("raster.render")(function* (
   scene: Scene,
   node: Layer,
   scale: number,
+  format: ImageFormat,
   region?: Box,
 ) {
   const bounds = enclosingBox([node]);
@@ -58,6 +61,12 @@ const raster = Effect.fn("raster.render")(function* (
       const context = output.getContext("2d");
 
       if (context === null) throw new Error("No 2D context");
+
+      if (format === "jpeg") {
+        context.fillStyle = "white";
+        context.fillRect(0, 0, width, height);
+      }
+
       context.drawImage(image, 0, 0);
 
       return output;
@@ -74,7 +83,7 @@ export const screenshot = Effect.fn("raster.screenshot")(function* (
   scale: number,
   region?: Box,
 ) {
-  const canvas = yield* raster(scene, node, scale, region);
+  const canvas = yield* raster(scene, node, scale, "png", region);
 
   return yield* Effect.try({
     try: () => {
@@ -90,4 +99,25 @@ export const screenshot = Effect.fn("raster.screenshot")(function* (
     },
     catch: () => new RasterFailure({ reason: "RenderFailed" }),
   });
+});
+
+/** A browser can fall back to PNG for unsupported formats. Never mislabel the file. */
+export const encodeImage = Effect.fn("raster.encode")(function* (
+  scene: Scene,
+  node: Layer,
+  format: ImageFormat,
+  scale: number,
+) {
+  const canvas = yield* raster(scene, node, scale, format);
+  const type = "image/" + format;
+
+  const blob = yield* Effect.tryPromise({
+    try: () => new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type)),
+    catch: () => new RasterFailure({ reason: "RenderFailed" }),
+  });
+
+  if (blob === null || blob.type !== type)
+    return yield* new RasterFailure({ reason: "RenderFailed" });
+
+  return blob;
 });
