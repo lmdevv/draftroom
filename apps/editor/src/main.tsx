@@ -27,11 +27,13 @@ import {
   GalleryVerticalEnd,
 } from "lucide-react";
 import {
+  editableRoots,
   toWorld,
   zoomAt,
   type Camera,
   type Layer,
   type LayerId,
+  type LayerOrder,
   type PageId,
   type Patch,
 } from "@draftroom/core";
@@ -43,9 +45,10 @@ import { freezeFill } from "./sizing.ts";
 import { wrapLayers, removeFlexLayout, relativePose, relocate } from "./hierarchy.ts";
 import { fit } from "./viewport.ts";
 import { axis, copies, flowAxis, indexScene } from "./geometry.ts";
-import { arrowEdits, editable, navigate, protectionEdits } from "./selection.ts";
+import { arrowEdits, navigate, protectionEdits } from "./selection.ts";
 import { Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
 import { arrangementEdits, type Arrangement } from "./arrange.ts";
+import { stackShortcut } from "./stack-controls.tsx";
 import { arrangementShortcut } from "./arrange-controls.tsx";
 import { textShortcuts } from "./typography.ts";
 import { McpConnection } from "./mcp-connection.tsx";
@@ -198,7 +201,7 @@ function Editor() {
   }
 
   const tree = indexScene(sheet);
-  const members = editable(sheet.layers, selection);
+  const members = editableRoots(sheet.layers, selection);
   const first = members[0];
   const common = first?.parent ?? null;
   const parent = common === null ? undefined : tree.byId.get(common);
@@ -211,6 +214,12 @@ function Editor() {
     movable.length > 1 || (selection.size === 1 && movable.length === 1 && parent !== undefined);
 
   const canDistribute = movable.length >= 3;
+
+  function order(direction: LayerOrder) {
+    if (members.length === 0 || hasActiveGesture()) return;
+
+    session.dispatch({ kind: "order", ids: selection, direction });
+  }
 
   function arrange(action: Arrangement) {
     if (!canAlign || (action.mode === "distribute" && !canDistribute) || hasActiveGesture()) return;
@@ -364,6 +373,15 @@ function Editor() {
 
       if (e.altKey) removeFlex();
       else wrap(e.code === "KeyA" ? "flex" : "frame");
+
+      return;
+    }
+
+    const direction = stackShortcut(e);
+
+    if (direction !== undefined && selection.size > 0) {
+      e.preventDefault();
+      order(direction);
 
       return;
     }
@@ -703,6 +721,7 @@ function Editor() {
       <Inspector
         exportControls={{ scale, setScale, onExport: exportSelection }}
         nudge={nudge}
+        order={order}
         arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
         wrap={canWrap ? wrap : undefined}
         removeFlex={canRemoveFlex ? removeFlex : undefined}

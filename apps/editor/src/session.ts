@@ -284,7 +284,8 @@ export const session = {
         commit(current.sheet, command).pipe(
           Effect.matchEffect({
             onFailure: () => Effect.succeed({ ...current, message: "Invalid edit" }),
-            onSuccess: (sheet) => replace(current, sheet),
+            onSuccess: (sheet) =>
+              sheet === current.sheet ? Effect.succeed(current) : replace(current, sheet),
           }),
         ),
       ),

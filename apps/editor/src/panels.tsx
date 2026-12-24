@@ -2,8 +2,6 @@ import "./frame-controls.css";
 import "./layer-tree.css";
 import { useId, useState, type DragEvent, type ReactNode } from "react";
 import {
-  ArrowDownToLine,
-  ArrowUpToLine,
   ChevronDown,
   ChevronRight,
   Circle,
@@ -23,8 +21,9 @@ import {
   Type,
   Ungroup,
 } from "lucide-react";
-import { movableLayer, type Layer, type LayerId } from "@draftroom/core";
+import { movableLayer, type Layer, type LayerId, type LayerOrder } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
+import { StackControls } from "./stack-controls.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
@@ -673,6 +672,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  order: (direction: LayerOrder) => void;
   arrangement: ArrangeControlsProps | undefined;
   exportControls: ExportControlsProps;
   scene: Scene;
@@ -690,6 +690,7 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
+  order,
   arrangement,
   exportControls,
   scene,
@@ -808,37 +809,20 @@ export function Inspector({
               <Ungroup />
             </button>
           ) : null}
-          {layers.length === 1 ? (
-            <>
-              <button
-                aria-label="Bring to front"
-                title="Bring to front"
-                onClick={() => session.dispatch({ kind: "order", id, direction: "front" })}
-              >
-                <ArrowUpToLine />
-              </button>
-              <button
-                aria-label="Send to back"
-                title="Send to back"
-                onClick={() => session.dispatch({ kind: "order", id, direction: "back" })}
-              >
-                <ArrowDownToLine />
-              </button>
-              {selection.size === 1 ? (
-                <button
-                  type="button"
-                  aria-label="Export HTML"
-                  title="Export HTML"
-                  onClick={() => {
-                    void exportControls.onExport({ destination: "download", format: "html" });
-                  }}
-                >
-                  <CodeXml />
-                </button>
-              ) : null}
-            </>
+          {selection.size === 1 ? (
+            <button
+              type="button"
+              aria-label="Export HTML"
+              title="Export HTML"
+              onClick={() => {
+                void exportControls.onExport({ destination: "download", format: "html" });
+              }}
+            >
+              <CodeXml />
+            </button>
           ) : null}
         </div>
+        <StackControls scene={scene} members={layers} order={order} />
         {arrangement !== undefined ? <ArrangeControls {...arrangement} /> : null}
         {wrap !== undefined || removeFlex !== undefined ? (
           <div className="wrap-actions">

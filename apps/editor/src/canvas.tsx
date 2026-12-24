@@ -11,6 +11,7 @@ import {
   LayerId,
   typographyOf,
   newLayer,
+  editableRoots,
   toWorld,
   zoomAt,
   type Camera,
@@ -25,7 +26,7 @@ import { Measurements } from "./measurements.tsx";
 import { pixelSnapping } from "./pixel-snapping.ts";
 import { relativePose, relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
-import { editable, pointerTarget, marqueeSelection } from "./selection.ts";
+import { pointerTarget, marqueeSelection } from "./selection.ts";
 import { typeStyle } from "./typography.ts";
 import type { CopyOptions } from "./copy-layer.ts";
 import { LayerPicker, layersAt, type Picker } from "./layer-picker.tsx";
@@ -291,7 +292,7 @@ export function Canvas({
   }
 
   const marked = gesture?.kind === "marquee" ? marqueeResult(gesture, gesture.end) : selection;
-  const outlines = new Set(editable(doc.layers, marked).map((layer) => layer.id));
+  const outlines = new Set(editableRoots(doc.layers, marked).map((layer) => layer.id));
 
   function edit(id?: LayerId) {
     if (
@@ -301,7 +302,7 @@ export function Canvas({
       gesture !== null
     )
       return false;
-    const layer = editable(doc.layers, id === undefined ? selection : new Set([id]))[0];
+    const layer = editableRoots(doc.layers, id === undefined ? selection : new Set([id]))[0];
 
     if (layer === undefined || layer.kind !== "Text" || layer.hidden) return false;
     setEditing(layer.id);
@@ -507,7 +508,7 @@ export function Canvas({
       }
     }
 
-    const layers = editable(doc.layers, next).filter(
+    const layers = editableRoots(doc.layers, next).filter(
       (item) => item.parent === null || flowAxis(scene.byId.get(item.parent), item) === undefined,
     );
 

@@ -69,6 +69,26 @@ const sheet = Schema.Struct({
 
 export type Sheet = typeof sheet.Type;
 
+/** Only the highest selected editable layer in each branch receives a command. */
+export function editableRoots(nodes: readonly Layer[], selected: ReadonlySet<LayerId>) {
+  const blocked = new Set<LayerId>();
+  const result: Layer[] = [];
+
+  for (const layer of nodes) {
+    if (layer.hidden || layer.locked || (layer.parent !== null && blocked.has(layer.parent))) {
+      blocked.add(layer.id);
+      continue;
+    }
+
+    if (selected.has(layer.id)) {
+      blocked.add(layer.id);
+      result.push(layer);
+    }
+  }
+
+  return result;
+}
+
 export function validTree(doc: Pick<Sheet, "layers">) {
   const frames = new Set<LayerId>();
   const ids = new Set<LayerId>();

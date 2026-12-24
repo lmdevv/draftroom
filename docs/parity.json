@@ -235,17 +235,17 @@
       "id": "canvas.stack-order",
       "area": "canvas",
       "title": "Move a selection through the stacking order",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Change paint order with the bracket keys. Use Command with brackets or Command and Option with vertical arrows for one step.",
       "acceptanceCriteria": [
         "Check overlapping siblings, adjacent and separated selections, nested branches and selections in different parents. Compare movement at each boundary.",
         "Verify selection, visible paint order, tree order, undo, redo and reload. Test protected branches and editing focus."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/order.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/docs/support. Compare with original fixtures in the editor."
+      "notes": "Chromium checks inspector commands, brackets and arrow aliases, paint and tree order, protected branches, multiple frames, editing focus, history and reload. https://paper.design/docs/support documents the shortcuts. Compare the handling of multiple selections, protected siblings and flex layout in a live editor."
     },
     {
       "id": "canvas.interface-visibility",
@@ -901,7 +901,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Uniform solid border width and color are editable. The paste browser tests cover border geometry and round trips. Independent sides, gradients, multiple fills and per-corner controls remain open."
+      "notes": "Uniform solid border width and color are editable. apps/editor/e2e/editor.spec.ts checks that a three-digit radius fits compact inspectors and remains keyboard editable. The paste browser tests cover border geometry and round trips. Independent sides, gradients, multiple fills and per-corner controls remain open."
     },
     {
       "id": "rendering.eyedropper",

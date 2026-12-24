@@ -136,3 +136,22 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
   color: var(--accent);
   box-shadow: 0 1px 3px #14122c1a;
 }
+.stack-controls {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  border: 0;
+  min-width: 0;
+  padding: 0;
+  margin: 14px 0 0;
+}
+.stack-controls span {
+  color: var(--muted);
+  margin-right: auto;
+}
+.stack-controls button {
+  padding: 6px;
+}
+.stack-controls + .arrange {
+  margin-top: 6px;
+}

@@ -192,6 +192,16 @@ The [browser fixture](../apps/editor/e2e/arrange.spec.ts) uses a 480 × 320 fram
 
 [Paper’s shortcut guide](https://paper.design/docs/support) confirms the commands. Compare the distribution rule, rotated axes, mixed eligibility and parent alignment in a live editor. The guide also identifies separate gaps for stacking shortcuts, interface visibility, paste placement and transferring styles.
 
+## Compact inspector
+
+In Chromium at 900 pixels wide, the Radius input reserved 11 pixels more than it could display when the value was 100. Removing the space for the hidden spinner and tightening the compact field spacing keeps all three digits visible. The [inspector test](../apps/editor/e2e/editor.spec.ts) checks 900 and 720 pixel viewports and increments the value to 101 with the keyboard.
+
+## Stacking order
+
+Brackets move a selection to the front or back. With Ctrl or Command they move each selected run one step. The inspector also offers all four commands. Each parent keeps its own stack. A selection containing a frame and its child moves the frame with its contents. Hidden or locked branches cannot be selected for movement but still occupy their slots. Repeating a command at the boundary leaves undo history alone.
+
+The [Overprint tests](../apps/editor/e2e/order.spec.ts) compare hit testing, tree order and saved data for five overlapping swatches. A second fixture moves layers in two frames with one undo. [Core tests](../packages/core/src/order.test.ts) check protected branches, interleaved input and deep nesting. [Paper’s shortcuts](https://paper.design/docs/support) document the commands. Compare the treatment of protected siblings, the single-step rule and flex children in a live editor.
+
 ## Next
 
-Move layers through the paint order with brackets and modifier keys. Preserve selected branches and their internal order. Check adjacent and separated siblings, locked layers, multiple parent frames, history and focus. Direct Paper comparisons need a workspace for original fixtures.
+Support collapsing the layer tree with Alt or Option and L. Check nested expansion state, selection, editing focus and page switches. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.

@@ -17,6 +17,8 @@ Drag on empty canvas to select several layers. Shift adds to the selection. Hold
 
 Use Ctrl or Command with A to select siblings. Add Shift to select the other siblings. Ctrl or Command with Shift and L toggles locking. Use H in place of L to toggle visibility. Locked and hidden layers stay accessible from Layers.
 
+Press `]` to bring selected layers to the front or `[` to send them to the back. Add Ctrl or Command to move one step. Ctrl or Command with Alt or Option and Up or Down also moves one step. The inspector’s **Order** controls act on the same selection. Each layer stays in its own frame.
+
 Hold Space and drag to pan. Hold Z and click to zoom in at the pointer. Add Alt or Option to zoom out. Release Z to resume drawing with the same tool. On Windows and Linux, Ctrl+Space also activates zoom.
 
 Use Ctrl or Command with the wheel to zoom at the pointer. Shift+1 fits the drawing. Shift+2 or **Zoom to selection** frames the selected layers. Ctrl or Command with 0 restores 100% zoom.

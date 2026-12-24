@@ -1,28 +1,9 @@
+import { editableRoots } from "@draftroom/core";
 import type { Layer, LayerId, Point, Patch } from "@draftroom/core";
 import { enclosingBox, relativePose } from "./hierarchy.ts";
 import { marqueeHits } from "./marquee.ts";
 import { resizeFromCorner } from "./sizing.ts";
 import { ancestry, flowAxis, type Scene } from "./geometry.ts";
-
-/** Only the highest selected editable layer in each branch receives a command. */
-export function editable(nodes: readonly Layer[], selected: ReadonlySet<LayerId>) {
-  const blocked = new Set<LayerId>();
-  const result: Layer[] = [];
-
-  for (const layer of nodes) {
-    if (layer.hidden || layer.locked || (layer.parent !== null && blocked.has(layer.parent))) {
-      blocked.add(layer.id);
-      continue;
-    }
-
-    if (selected.has(layer.id)) {
-      blocked.add(layer.id);
-      result.push(layer);
-    }
-  }
-
-  return result;
-}
 
 /** Arrow movement follows canvas axes. Resizing changes the layer's own axes. */
 export function arrowEdits(
@@ -167,5 +148,5 @@ export function marqueeSelection(
     if (target !== undefined) selected.add(target.id);
   }
 
-  return new Set(editable([...scene.byId.values()], selected).map((layer) => layer.id));
+  return new Set(editableRoots([...scene.byId.values()], selected).map((layer) => layer.id));
 }

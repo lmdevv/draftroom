@@ -1,7 +1,10 @@
 import { Effect, Schema } from "effect";
+import { orderLayers, type LayerOrder } from "./order.ts";
 import { documentSchema, type Sheet, type Layer, type LayerId } from "./model.ts";
 
-export { Layer, LayerId, type Sheet } from "./model.ts";
+export type { LayerOrder } from "./order.ts";
+
+export { editableRoots, Layer, LayerId, type Sheet } from "./model.ts";
 
 export {
   PageId,
@@ -61,7 +64,7 @@ export type Command =
   | { readonly kind: "change"; readonly edits: ReadonlyMap<LayerId, Patch> }
   | { readonly kind: "remove"; readonly ids: ReadonlySet<LayerId> }
   | { readonly kind: "rename"; readonly name: string }
-  | { readonly kind: "order"; readonly id: LayerId; readonly direction: "front" | "back" };
+  | { readonly kind: "order"; readonly ids: ReadonlySet<LayerId>; readonly direction: LayerOrder };
 
 export const readSheet = Schema.decodeUnknownEffect(Schema.fromJsonString(documentSchema));
 
@@ -285,8 +288,9 @@ export function apply(doc: Sheet, command: Command): Sheet {
 
     case "change":
       return change(doc, command.edits);
-    case "insert":
-    case "order": {
+    case "order":
+      return orderLayers(doc, command.ids, command.direction);
+    case "insert": {
       const group = descendants(doc, new Set([command.id]));
       const moving = doc.layers.filter((item) => group.has(item.id));
       const first = moving[0];
@@ -294,20 +298,14 @@ export function apply(doc: Sheet, command: Command): Sheet {
       if (first === undefined) return doc;
       const remaining = doc.layers.filter((item) => !group.has(item.id));
 
-      const target =
-        first.parent === null ? 0 : remaining.findIndex((item) => item.id === first.parent) + 1;
+      const position =
+        command.before === null
+          ? remaining.length
+          : remaining.findIndex(
+              (item) => item.id === command.before && item.parent === first.parent,
+            );
 
-      let position = remaining.length;
-
-      if (command.kind === "insert") {
-        if (command.before !== null) {
-          position = remaining.findIndex(
-            (item) => item.id === command.before && item.parent === first.parent,
-          );
-
-          if (position < 0) return doc;
-        }
-      } else if (command.direction === "back") position = target;
+      if (position < 0) return doc;
       remaining.splice(position, 0, ...moving);
 
       return { ...doc, layers: remaining };
@@ -320,7 +318,9 @@ export function apply(doc: Sheet, command: Command): Sheet {
 export const commit = Effect.fnUntraced(function* (doc: Sheet, command: Command) {
   const next = apply(doc, command);
 
-  return yield* Schema.decodeEffect(documentSchema)(next);
+  const checked = yield* Schema.decodeEffect(documentSchema)(next);
+
+  return next === doc ? doc : checked;
 });
 
 export function toWorld(camera: Camera, at: Point): Point {
