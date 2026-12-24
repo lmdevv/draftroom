@@ -103,18 +103,23 @@ export function renderTree(
             {renderTree(scene, node.id, selection, zoom, editor, pending)}
           </div>
         ) : null}
-        {selected ? (
-          <span className="bounds" style={{ inset: -border }}>
-            {node.locked ? null : (
-              <span
-                className="grip"
-                data-resize=""
-                style={{ transform: "translate(50%,50%) scale(" + String(1 / zoom) + ")" }}
-              />
-            )}
-          </span>
-        ) : null}
+        {selected ? <SelectionBounds layer={node} zoom={zoom} /> : null}
       </div>
     );
   });
+}
+
+/** The grip identifies its target even when rendered outside the artwork. */
+export function SelectionBounds({ layer, zoom }: { layer: Layer; zoom: number }) {
+  return (
+    <span className="bounds" style={{ inset: -(layer.border?.width ?? 0) }}>
+      {layer.locked ? null : (
+        <span
+          className="grip"
+          data-resize={layer.id}
+          style={{ transform: "translate(50%,50%) scale(" + String(1 / zoom) + ")" }}
+        />
+      )}
+    </span>
+  );
 }

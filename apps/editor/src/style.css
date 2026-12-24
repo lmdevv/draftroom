@@ -583,3 +583,8 @@ textarea.inline:focus-visible {
   font-variant-numeric: tabular-nums;
   stroke-width: 1;
 }
+.selection-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+}

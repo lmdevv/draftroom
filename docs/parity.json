@@ -939,17 +939,17 @@
       "id": "canvas.transparent-selection",
       "area": "canvas",
       "title": "Keep selection handles visible on transparent layers",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Select a layer at zero or low opacity. Resize it and verify the selected area against a fully opaque copy.",
       "acceptanceCriteria": [
         "Keep the outline and resize grip legible over transparent layers, including a child of a translucent frame.",
         "Check rotation, zoom, clipping, scrolling, undo and export. Editor controls should not affect the exported artwork."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/transparent-selection.spec.ts",
         "parityComparison": null
       },
-      "notes": "The current selection outline inherits opacity from the layer and its parents. Compare selection indicators with a live Paper fixture."
+      "notes": "Chromium compares painted selection pixels at 100% and 0%, resizes the transparent text layer, undoes and checks PNG output. Additional fixtures cover a rotated child clipped inside a translucent scroller and a Fill child in a flex row. Compare selection markers, clipping and interaction with a live Paper fixture."
     },
     {
       "id": "rendering.swap-paints",

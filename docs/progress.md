@@ -222,6 +222,12 @@ The first digit updates the canvas and autosave immediately. A second digit with
 
 [Browser tests](../apps/editor/e2e/opacity.spec.ts) cover text and shape opacity, a frame with selected children, mixed values, repeat and delay, undo, reload and keyboard layouts. An [MCP test](../apps/editor/e2e/mcp.spec.ts) inserts a separate client edit between two digits and undoes each change independently. [Paper’s guide](https://paper.design/docs/support) and [build log](https://paper.design/build-log) describe digit entry, zero and keyboard layouts. The pairing interval, double zero and history behavior still need comparison.
 
+## Transparent selection handles
+
+Opacity used to fade selection controls along with the artwork. When the selected layer or a parent has opacity below 100%, the canvas draws the controls above the artwork and uses the original layer ID for resizing. The outline follows measured frame layout and scrolling.
+
+The [selection tests](../apps/editor/e2e/transparent-selection.spec.ts) compare painted outline pixels before and after setting the title to zero opacity, resize the transparent title, undo and check its PNG. The Tickets fixture clips a rotated child in a scrolling translucent frame at 125% zoom. The Relay fixture exercises a Fill child next to a fixed sibling. Compare with original fixtures in Paper.
+
 ## Next
 
-Keep selection outlines and resize grips visible when the selected layer or an ancestor has low or zero opacity. Check rotated and scrolled layers, zoom and exports. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.
+Support swapping fill and stroke with Shift and X. Check missing and disabled paints, border width, text, protected and mixed selections, undo and export. Keep team workspaces and collaboration out of version one. Direct comparisons need an isolated workspace for original fixtures.

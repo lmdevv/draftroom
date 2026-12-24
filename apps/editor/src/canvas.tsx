@@ -22,6 +22,7 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import { ancestry, flowAxis, indexScene, insideParent, type Scene } from "./geometry.ts";
+import { SelectionProjection } from "./selection-projection.tsx";
 import { Measurements } from "./measurements.tsx";
 import { pixelSnapping } from "./pixel-snapping.ts";
 import { relativePose, relocate } from "./hierarchy.ts";
@@ -264,7 +265,8 @@ export function Canvas({
           render: (layer) => <InlineText layer={layer} finish={() => setEditing(null)} />,
         };
 
-  const active = indexScene(pending === null ? doc : apply(doc, pending));
+  const previewDoc = pending === null ? doc : apply(doc, pending);
+  const active = indexScene(previewDoc);
   const zoomFactor = temporaryZoomFactor(temporaryNavigation);
 
   const panning =
@@ -293,6 +295,12 @@ export function Canvas({
 
   const marked = gesture?.kind === "marquee" ? marqueeResult(gesture, gesture.end) : selection;
   const outlines = new Set(editableRoots(doc.layers, marked).map((layer) => layer.id));
+
+  const projected = new Set<LayerId>();
+
+  for (const id of outlines) {
+    if (ancestry(active, id).some((layer) => layer.opacity < 1)) projected.add(id);
+  }
 
   function edit(id?: LayerId) {
     if (
@@ -422,7 +430,8 @@ export function Canvas({
     const pixels = pixelSnapping(snapPixels);
     const target = e.target;
     const direct = target instanceof Element ? target.closest<HTMLElement>("[data-id]") : null;
-    const id = direct?.dataset.id;
+    const resize = target instanceof HTMLElement ? target.dataset.resize : undefined;
+    const id = resize ?? direct?.dataset.id;
     const deep = e.ctrlKey || e.metaKey;
 
     const hit =
@@ -472,7 +481,7 @@ export function Canvas({
       return;
     }
 
-    if (target instanceof Element && target.hasAttribute("data-resize")) {
+    if (resize !== undefined) {
       start({ kind: "resize", layer: hit, start: at, scene, pixels });
 
       return;
@@ -673,7 +682,17 @@ export function Canvas({
               ")",
           }}
         >
-          {renderTree(active, null, outlines, camera.zoom, editor, pending)}
+          {renderTree(
+            active,
+            null,
+            projected.size === 0 ? outlines : outlines.difference(projected),
+            camera.zoom,
+            editor,
+            pending,
+          )}
+          {projected.size > 0 ? (
+            <TransparentSelection doc={previewDoc} selected={projected} zoom={camera.zoom} />
+          ) : null}
         </div>
         {measuring &&
         gesture === null &&
@@ -713,5 +732,45 @@ export function Canvas({
         />
       )}
     </>
+  );
+}
+
+/** Keep selection controls outside opacity groups while tracking layout and scrolling. */
+function TransparentSelection({
+  doc,
+  selected,
+  zoom,
+}: {
+  doc: Sheet;
+  selected: ReadonlySet<LayerId>;
+  zoom: number;
+}) {
+  const overlay = useRef<HTMLDivElement>(null);
+  const [scene, setScene] = useState<Scene>();
+  useLayoutEffect(() => {
+    const stage = overlay.current?.closest<HTMLElement>(".stage");
+
+    if (!stage) return undefined;
+    const refresh = () => setScene(indexScene(doc, stage));
+    refresh();
+    const observer = new ResizeObserver(refresh);
+
+    for (const element of stage.querySelectorAll("[data-responsive]")) observer.observe(element);
+    stage.addEventListener("scroll", refresh, true);
+
+    return () => {
+      observer.disconnect();
+      stage.removeEventListener("scroll", refresh, true);
+    };
+  }, [doc, zoom]);
+
+  const pixels = { "--canvas-pixel": String(1 / zoom) + "px" };
+
+  return (
+    <div ref={overlay} className="selection-overlay" style={{ ...pixels, pointerEvents: "none" }}>
+      {scene === undefined ? null : (
+        <SelectionProjection scene={scene} selected={selected} zoom={zoom} />
+      )}
+    </div>
   );
 }
