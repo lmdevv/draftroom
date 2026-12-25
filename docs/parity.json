@@ -1435,7 +1435,7 @@
         "productTest": "apps/editor/e2e/mcp-pdf.spec.ts",
         "parityComparison": null
       },
-      "notes": "Atlas checks export_combined_pdf from the selected frames and explicit IDs, both canvas and request order, inactive pages, media sizes and image colors at three raster scales. Each page embeds a PNG. Direct comparison of order, size and vector support remains pending."
+      "notes": "In the desktop app and on the local server, PDFs keep selectable text and vector shapes, embed fonts and use the exact page size. Areas behind a background blur are drawn as images. Rotated, flipped and some nested cases are exported without the blur and reported. Other browsers fall back to an image PDF and say so. Direct Paper comparison remains pending."
     },
     {
       "id": "styles.transfer",
@@ -2181,7 +2181,7 @@
         "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": "apps/desktop launches an offline Chromium app window via pnpm desktop, persists signed window bounds across restarts, wires context-menu and keyboard commands to the active editor session, and prompts on unsaved close. Unit tests live in apps/desktop/src/host.test.ts. Direct Paper comparison remains pending."
+      "notes": "apps/desktop is an Electron app started with pnpm desktop. It has native menus and file dialogs, keeps its window size and local address between launches, and focuses the running app on a second launch. Packaging is configured for a Linux AppImage and a macOS app and DMG. Only the AppImage has been built, and nothing has run on macOS. Direct Paper comparison remains pending."
     },
     {
       "id": "desktop.local-files",
@@ -2198,7 +2198,7 @@
         "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": "Desktop file persistence writes atomically via temp file and rename, maintains persisted recent file paths, detects external disk edits with non-destructive reload/keep conflict prompts, and rejects stale writes. Unit tests live in apps/desktop/src/host.test.ts. Direct Paper comparison remains pending."
+      "notes": "Files open and save through native dialogs with atomic writes, recent files and a prompt when a file changes on disk. Unsaved work survives a reload, a tab crash and an app crash through recovery copies that never touch the user's file. Unit tests live in apps/desktop/src. Direct Paper comparison remains pending."
     },
     {
       "id": "desktop.local-fonts",
@@ -2571,17 +2571,17 @@
       "id": "desktop.tabs",
       "area": "desktop",
       "title": "Tabs and several windows",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Open several files at once in the desktop app.",
       "acceptanceCriteria": [
         "Tabs can be opened, closed, reopened, reordered and moved to a new window.",
         "An agent can edit a file in a background tab."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. The desktop shell exposes the matching menu commands."
+      "notes": "Tabs open, close, reopen, reorder and move to a new window, and an agent can edit a file in a background tab. Quitting asks about every unsaved tab. Tested with Electron on Linux only. Direct Paper comparison remains pending."
     },
     {
       "id": "collaboration.follow-and-chat",

@@ -1,4 +1,5 @@
 import { Effect, Schema } from "effect";
+import { Base64 } from "effect/encoding";
 import { PDFDocument } from "pdf-lib";
 
 // CSS pixels are defined at 96 DPI and PDF user space units at 72 points per inch.
@@ -49,6 +50,43 @@ export const writePdfPages = Effect.fn("pdf.writePages")(function* (pages: typeo
       }
 
       return await document.saveAsBase64();
+    },
+    catch: () => new PdfWriteFailure(),
+  });
+});
+
+/** Combine single-page vector PDFs losslessly, keeping page 0 of each printed artboard. */
+export const mergeVectorPdfPages = Effect.fn("pdf.mergeVectorPages")(function* (
+  pageBuffers: readonly Uint8Array[],
+) {
+  return yield* Effect.tryPromise({
+    try: async () => {
+      if (pageBuffers.length === 0) throw new Error("Empty PDF page sequence");
+
+      const firstBuffer = pageBuffers[0];
+
+      if (pageBuffers.length === 1 && firstBuffer !== undefined) {
+        const single = await PDFDocument.load(firstBuffer);
+
+        if (single.getPageCount() === 1) return Base64.encode(firstBuffer);
+      }
+
+      const merged = await PDFDocument.create();
+
+      const loadSequentially = async (index: number): Promise<void> => {
+        const raw = pageBuffers[index];
+
+        if (raw === undefined) return;
+        const source = await PDFDocument.load(raw);
+        const [copied] = await merged.copyPages(source, [0]);
+
+        if (copied !== undefined) merged.addPage(copied);
+        await loadSequentially(index + 1);
+      };
+
+      await loadSequentially(0);
+
+      return await merged.saveAsBase64();
     },
     catch: () => new PdfWriteFailure(),
   });

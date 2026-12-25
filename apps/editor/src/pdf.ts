@@ -4,13 +4,13 @@ import type { PdfPages } from "./pdf-pages.ts";
 
 type Page = (typeof PdfPages.Encoded)[number];
 
-class PdfFailure extends Schema.TaggedError<PdfFailure, { readonly brand: unique symbol }>()(
+export class PdfFailure extends Schema.TaggedError<PdfFailure, { readonly brand: unique symbol }>()(
   "PdfFailure",
   {},
 ) {}
 
 // Validate the envelope without decoding another full copy on the UI thread.
-const decodeResponse = Schema.decodeUnknownOption(
+export const decodePdfEnvelope = Schema.decodeUnknownOption(
   Schema.String.check(
     Schema.isPattern(/^JVBERi0[A-Za-z0-9+/]+={0,2}$/),
     Schema.makeFilter((value) => {
@@ -23,6 +23,8 @@ const decodeResponse = Schema.decodeUnknownOption(
     }),
   ),
 );
+
+const decodeResponse = decodePdfEnvelope;
 
 const acquireWorker = Effect.try({
   try: () => new Worker(new URL("./pdf-worker.ts", import.meta.url), { type: "module" }),

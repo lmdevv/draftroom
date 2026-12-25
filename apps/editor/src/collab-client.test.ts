@@ -26,6 +26,7 @@ import {
   parseInviteFragment,
   parseRoomFragment,
   parseRoomLink,
+  resolveInitialRoomConfig,
   validateServerUrl,
   type RoomConfig,
 } from "./collab-config.ts";
@@ -909,5 +910,13 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("ignores room fragments when running inside a desktop tab so collaboration and desktop storage stay isolated", () => {
+    const hash = "#room=room_iso_1&token=secret-token&server=ws://127.0.0.1:41999/ws";
+    const browserConfig = resolveInitialRoomConfig(hash, false);
+    expect(browserConfig?.roomId).toBe("room_iso_1");
+
+    expect(resolveInitialRoomConfig(hash, true)).toBeNull();
   });
 });

@@ -26,8 +26,8 @@ import {
 import {
   INSECURE_SERVER_MESSAGE,
   isAllowedServerTransport,
-  parseRoomFragment,
   peerColorFor,
+  resolveInitialRoomConfig,
   type RoomConfig,
 } from "./collab-config.ts";
 import {
@@ -1059,8 +1059,8 @@ export class CollabClient {
 }
 
 const initialConfig =
-  desktopKey === undefined && "window" in globalThis
-    ? parseRoomFragment(window.location.hash)
+  "window" in globalThis
+    ? resolveInitialRoomConfig(window.location.hash, desktopKey !== undefined)
     : null;
 
 /** Singleton collaboration client for the active browser tab (inert when no room is open). */

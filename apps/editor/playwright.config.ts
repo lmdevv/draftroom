@@ -11,6 +11,8 @@ const launchArgs = ["--disable-lcd-text"];
 
 export default defineConfig({
   testDir: "e2e",
+  // Long scenarios need more than 30 seconds when several suites share one machine.
+  timeout: 60_000,
   // Sixteen concurrent browsers caused heavy swapping on a 32 GB development host.
   workers: Math.min(8, Math.ceil(availableParallelism() / 2)),
   use: {

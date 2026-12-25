@@ -11,7 +11,7 @@ import {
   PDFRawStream,
   PDFStream,
 } from "pdf-lib";
-import { PdfPages, writePdfPages } from "./pdf-pages.ts";
+import { mergeVectorPdfPages, PdfPages, writePdfPages } from "./pdf-pages.ts";
 
 // Original 2 × 2 RGBA fixture with alpha values 0, 128, 255 and 64 in scan order.
 const png =
@@ -148,5 +148,24 @@ describe("writePdfPages", () => {
 
     const error = await Effect.runPromise(Effect.flip(writePdfPages(pages)));
     expect(Predicate.isTagged("PdfWriteFailure")(error)).toBe(true);
+  });
+
+  it("merges multi-page vector PDFs losslessly while preserving distinct page sizes", async () => {
+    const first = await PDFDocument.create();
+    first.addPage([180, 108]);
+    const second = await PDFDocument.create();
+    second.addPage([210, 126]);
+    second.addPage([50, 50]);
+
+    const mergedBase64 = await Effect.runPromise(
+      mergeVectorPdfPages([await first.save(), await second.save()]),
+    );
+
+    const merged = await PDFDocument.load(Buffer.from(mergedBase64, "base64"));
+    expect(merged.getPageCount()).toBe(2);
+    expect(merged.getPages().map((page) => page.getSize())).toEqual([
+      { width: 180, height: 108 },
+      { width: 210, height: 126 },
+    ]);
   });
 });
