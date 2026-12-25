@@ -29,7 +29,13 @@ import {
   type ServerErrorCode,
   type SyncPatch,
 } from "@draftroom/core";
-import { parseRoomFragment, peerColorFor, type RoomConfig } from "./collab-config.ts";
+import {
+  INSECURE_SERVER_MESSAGE,
+  isAllowedServerTransport,
+  parseRoomFragment,
+  peerColorFor,
+  type RoomConfig,
+} from "./collab-config.ts";
 import {
   openTabStorage,
   type CollabStorageBackend,
@@ -757,6 +763,20 @@ export class CollabClient {
     if (this.closed || this.config === null) return;
 
     const config = this.config;
+
+    if (!isAllowedServerTransport(config.wsUrl)) {
+      this.accessError = {
+        code: "invalid",
+        title: "Insecure connection blocked",
+        message: INSECURE_SERVER_MESSAGE,
+      };
+      this.role = "viewer";
+      this.status = "access-denied";
+      this.emit();
+
+      return;
+    }
+
     this.setStatus(this.reconnectAttempt > 0 ? "offline" : "syncing");
 
     let ws: WebSocket;

@@ -142,7 +142,9 @@ export interface SharingHttpContext {
   readonly authLimiter: SlidingWindowLimiter;
   readonly inviteLimiter: SlidingWindowLimiter;
   readonly maxPayloadBytes: number;
-  readonly wsUrl: string;
+  readonly publicUrl: string;
+  readonly publicWsUrl: string;
+  readonly trustProxy: boolean;
   readonly isLoopbackHost: boolean;
   readonly allowLoopbackCreate: boolean;
   readonly isOriginAllowed: (origin: string | undefined, hasBearerAuth: boolean) => boolean;
@@ -155,7 +157,43 @@ const loopbackRemoteAddresses = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]
 
 const loopbackOriginPattern = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/;
 
-function clientRateKey(req: IncomingMessage): string {
+const wildcardHostnames = new Set(["0.0.0.0", "::", "[::]"]);
+
+const loopbackHostnames = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+function validateInvitePublicUrl(publicWsUrl: string, editorBaseUrl: string): string | null {
+  try {
+    const parsedWs = new URL(publicWsUrl);
+    const parsedEditor = new URL(editorBaseUrl);
+    const wsHost = parsedWs.hostname.toLowerCase();
+    const editorHost = parsedEditor.hostname.toLowerCase();
+
+    if (wildcardHostnames.has(wsHost) || wildcardHostnames.has(editorHost)) {
+      return "Configure PUBLIC_URL before sending invitations. Wildcard bind addresses cannot be opened by recipients.";
+    }
+
+    if (loopbackHostnames.has(wsHost) && !loopbackHostnames.has(editorHost)) {
+      return "Configure PUBLIC_URL before sending invitations from a non-loopback editor URL.";
+    }
+
+    return null;
+  } catch {
+    return "Invalid public server URL configuration.";
+  }
+}
+
+function clientRateKey(req: IncomingMessage, trustProxy: boolean): string {
+  if (trustProxy) {
+    const header = req.headers["x-forwarded-for"];
+    const raw = Array.isArray(header) ? header[0] : header;
+
+    if (raw !== undefined) {
+      const first = raw.split(",")[0]?.trim();
+
+      if (first !== undefined && first.length > 0) return first;
+    }
+  }
+
   return req.socket.remoteAddress ?? "unknown";
 }
 
@@ -229,15 +267,7 @@ async function authorizeRoomHttp(
   roomId: RoomId,
   ctx: SharingHttpContext,
 ): Promise<Access.AccessGrant | null> {
-  const rateKey = clientRateKey(req);
-  const preCheck = ctx.authLimiter.check(rateKey);
-
-  if (!preCheck.allowed) {
-    sendRateLimited(res, preCheck.retryAfterMs);
-
-    return null;
-  }
-
+  const rateKey = clientRateKey(req, ctx.trustProxy);
   const token = ctx.parseBearer(req.headers.authorization);
   const shareToken = parseOptionalHeaderToken(req, "x-draftroom-share-token");
 
@@ -295,7 +325,7 @@ export async function handleSharingHttpRequest(
 ): Promise<boolean> {
   // GET /api/server-info — non-sensitive discovery for the Share dialog.
   if (req.method === "GET" && pathname === "/api/server-info") {
-    const isLoopbackClient = loopbackRemoteAddresses.has(clientRateKey(req));
+    const isLoopbackClient = loopbackRemoteAddresses.has(clientRateKey(req, ctx.trustProxy));
 
     const canCreateWithoutAdminToken =
       ctx.allowLoopbackCreate && ctx.isLoopbackHost && isLoopbackClient;
@@ -304,6 +334,8 @@ export async function handleSharingHttpRequest(
       ok: true,
       loopback: ctx.isLoopbackHost,
       requiresAdminTokenForCreate: !canCreateWithoutAdminToken,
+      publicUrl: ctx.publicUrl,
+      publicWsUrl: ctx.publicWsUrl,
     });
 
     return true;
@@ -312,15 +344,7 @@ export async function handleSharingHttpRequest(
   // POST /api/rooms — protected by server admin credential or active team Admin session
   // (with optional opt-in loopback convenience for local-only servers).
   if (req.method === "POST" && pathname === "/api/rooms") {
-    const rateKey = clientRateKey(req);
-    const preCheck = ctx.authLimiter.check(rateKey);
-
-    if (!preCheck.allowed) {
-      sendRateLimited(res, preCheck.retryAfterMs);
-
-      return true;
-    }
-
+    const rateKey = clientRateKey(req, ctx.trustProxy);
     const token = ctx.parseBearer(req.headers.authorization);
 
     let existingAdminMember: { readonly teamId: TeamId; readonly principalId: PrincipalId } | null =
@@ -489,15 +513,7 @@ export async function handleSharingHttpRequest(
 
   // POST /api/invitations/inspect — read-only preview without consuming the one-time token.
   if (req.method === "POST" && pathname === "/api/invitations/inspect") {
-    const rateKey = clientRateKey(req);
-    const preCheck = ctx.authLimiter.check(rateKey);
-
-    if (!preCheck.allowed) {
-      sendRateLimited(res, preCheck.retryAfterMs);
-
-      return true;
-    }
-
+    const rateKey = clientRateKey(req, ctx.trustProxy);
     const token = ctx.parseBearer(req.headers.authorization);
 
     if (token === undefined) {
@@ -579,15 +595,7 @@ export async function handleSharingHttpRequest(
 
   // POST /api/invitations/accept — atomic one-time redemption creating a member session.
   if (req.method === "POST" && pathname === "/api/invitations/accept") {
-    const rateKey = clientRateKey(req);
-    const preCheck = ctx.authLimiter.check(rateKey);
-
-    if (!preCheck.allowed) {
-      sendRateLimited(res, preCheck.retryAfterMs);
-
-      return true;
-    }
-
+    const rateKey = clientRateKey(req, ctx.trustProxy);
     const token = ctx.parseBearer(req.headers.authorization);
 
     if (token === undefined) {
@@ -771,6 +779,7 @@ export async function handleSharingHttpRequest(
         teamId: null,
         teamName: null,
         linkAccess: "team",
+        publicWsUrl: ctx.publicWsUrl,
         activeShareLink: null,
         currentUser: {
           principalId: grant.principalId,
@@ -803,6 +812,7 @@ export async function handleSharingHttpRequest(
       teamId: sharing.teamId,
       teamName: sharing.teamName,
       linkAccess: sharing.linkAccess,
+      publicWsUrl: ctx.publicWsUrl,
       activeShareLink: sharing.activeShareLink === null ? null : { ...sharing.activeShareLink },
       currentUser: {
         principalId: grant.principalId,
@@ -1144,7 +1154,7 @@ export async function handleSharingHttpRequest(
       return true;
     }
 
-    const inviteRateKey = clientRateKey(req) + ":" + sharing.teamId;
+    const inviteRateKey = clientRateKey(req, ctx.trustProxy) + ":" + sharing.teamId;
     const rateDecision = ctx.inviteLimiter.consume(inviteRateKey, parsed.value.recipients.length);
 
     if (!rateDecision.allowed) {
@@ -1159,6 +1169,17 @@ export async function handleSharingHttpRequest(
       sendJsonResponse(res, 400, {
         error: "InvalidEditorBaseUrl",
         message: "Editor URL must match an allowed origin.",
+      });
+
+      return true;
+    }
+
+    const publicUrlError = validateInvitePublicUrl(ctx.publicWsUrl, editorBaseUrl);
+
+    if (publicUrlError !== null) {
+      sendJsonResponse(res, 400, {
+        error: "InvalidPublicUrl",
+        message: publicUrlError,
       });
 
       return true;
@@ -1197,7 +1218,7 @@ export async function handleSharingHttpRequest(
         recipients: normalizedRecipients,
         ...(parsed.value.expiresInMs !== undefined && { expiresInMs: parsed.value.expiresInMs }),
         editorBaseUrl,
-        wsUrl: ctx.wsUrl,
+        wsUrl: ctx.publicWsUrl,
         mailSender: ctx.mailSender,
       }),
     );

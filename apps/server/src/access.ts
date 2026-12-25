@@ -59,6 +59,7 @@ export interface AccessGrant extends ConnectionIdentity {
   readonly roomId: RoomId;
   readonly teamId?: TeamId;
   readonly authSource: AuthSource;
+  readonly expiresAt?: number | null;
 }
 
 /** Input passed to `Access.authorize` at WebSocket `Join` or HTTP route boundaries. */

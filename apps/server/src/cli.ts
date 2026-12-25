@@ -14,6 +14,10 @@ const allowedOrigins = process.env.ALLOWED_ORIGINS?.split(",")
 
 const rawAdminToken = process.env.ADMIN_TOKEN?.trim();
 
+const publicUrl = process.env.PUBLIC_URL?.trim();
+
+const trustProxy = process.env.TRUST_PROXY === "1" || process.env.TRUST_PROXY === "true";
+
 const allowLoopbackCreate = process.env.ALLOW_LOOPBACK_CREATE === "1";
 
 const mailSinkDir = process.env.MAIL_SINK_DIR?.trim();
@@ -23,6 +27,8 @@ const server = await startCollabServer({
   port: Number.isNaN(port) ? 4176 : port,
   dbPath,
   allowLoopbackCreate,
+  trustProxy,
+  ...(publicUrl !== undefined && publicUrl.length > 0 && { publicUrl }),
   ...(rawAdminToken !== undefined &&
     rawAdminToken.length > 0 && {
       adminToken: Redacted.make(rawAdminToken),
@@ -48,6 +54,8 @@ console.info(
     server.url +
     " (ws: " +
     server.wsUrl +
+    ", public: " +
+    server.publicUrl +
     ", mail sink: " +
     server.mailSinkDir +
     ")",

@@ -19,6 +19,44 @@ const peerPalette = [
 /** Default self-hosted collaboration HTTP server URL for local development. */
 export const DEFAULT_COLLAB_HTTP_URL = "http://127.0.0.1:4176";
 
+/** User-facing error shown when a non-loopback server uses unencrypted `http:` or `ws:`. */
+export const INSECURE_SERVER_MESSAGE =
+  "Use https:// or wss:// for remote collaboration servers. Plain http:// and ws:// are only allowed for localhost or 127.0.0.1.";
+
+const loopbackHostnames = new Set(["localhost", "127.0.0.1", "::1"]);
+
+function isLoopbackHostname(hostname: string): boolean {
+  const normalized = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+
+  return loopbackHostnames.has(normalized);
+}
+
+/**
+ * Returns `true` only when `rawUrl` uses encrypted transport (`https:`/`wss:`) or targets a
+ * local loopback host (`localhost`, `127.0.0.1`, `[::1]`). Prevents leaking credentials over
+ * remote plaintext HTTP or WebSocket connections.
+ */
+export function isAllowedServerTransport(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+
+    if (parsed.protocol === "https:" || parsed.protocol === "wss:") return true;
+
+    if (parsed.protocol === "http:" || parsed.protocol === "ws:") {
+      return isLoopbackHostname(parsed.hostname);
+    }
+
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+/** Result of validating and normalizing a user-entered collaboration server URL. */
+type ServerUrlValidation =
+  | { readonly ok: true; readonly httpUrl: string; readonly wsUrl: string }
+  | { readonly ok: false; readonly reason: "invalid" | "insecure"; readonly message: string };
+
 /**
  * Room connection parameters accepted by the single `collab.openRoom(config)` entry point.
  * Used uniformly by URL fragments, the Share dialog, invitation acceptance, and the Electron
@@ -73,7 +111,7 @@ function wsUrlToHttpUrl(wsUrl: string): string {
 }
 
 /** Convert a user-entered collaboration server HTTP(S) or WS(S) URL to canonical `{ httpUrl, wsUrl }`. */
-export function normalizeServerUrls(
+function normalizeServerUrls(
   rawUrl: string,
 ): { readonly httpUrl: string; readonly wsUrl: string } | null {
   const trimmed = rawUrl.trim();
@@ -104,6 +142,32 @@ export function normalizeServerUrls(
   } catch {
     return null;
   }
+}
+
+/** Validate a user-entered server URL, refusing remote plaintext `http:` and `ws:` transports. */
+export function validateServerUrl(rawUrl: string): ServerUrlValidation {
+  const normalized = normalizeServerUrls(rawUrl);
+
+  if (normalized === null) {
+    return {
+      ok: false,
+      reason: "invalid",
+      message: "Enter a valid collaboration server URL (for example https://collab.example.test).",
+    };
+  }
+
+  if (
+    !isAllowedServerTransport(normalized.httpUrl) ||
+    !isAllowedServerTransport(normalized.wsUrl)
+  ) {
+    return {
+      ok: false,
+      reason: "insecure",
+      message: INSECURE_SERVER_MESSAGE,
+    };
+  }
+
+  return { ok: true, httpUrl: normalized.httpUrl, wsUrl: normalized.wsUrl };
 }
 
 /**

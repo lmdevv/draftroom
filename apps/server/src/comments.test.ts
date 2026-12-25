@@ -513,7 +513,27 @@ describe("Draftroom server comments", () => {
       expect(created.event.author.id).toBe(CommentAuthorId.make(team.alice.member.principalId));
       expect(created.event.author.name).toBe("Alice");
 
-      // 2. Forged clientId attack: Bob joins using Alice's exact clientId and presence name.
+      // 2a. Forged live clientId attack while Alice is still connected: server refuses duplicate clientId!
+      const bobLiveDup = await connectClient(server.wsUrl);
+
+      bobLiveDup.send(
+        ClientMessage.cases.Join.make({
+          roomId: team.roomId,
+          clientId: ClientId.make("alice-tab-1"),
+          token: team.bob.token,
+          lastSeq: ServerSeq.make(0),
+          lastCommentSeq: CommentSeq.make(0),
+          presence: presence("Alice", "#6346ed"),
+        }),
+      );
+
+      const dupError = await bobLiveDup.nextMessage((m) => Predicate.isTagged(m, "ServerError"));
+      expect(Predicate.isTagged(dupError, "ServerError") && dupError.code).toBe("Unauthorized");
+      await bobLiveDup.close();
+
+      // 2b. Forged clientId after Alice disconnects: Bob joins with Alice's previous clientId and presence name.
+      await aliceTab1.close();
+
       const { client: bobForger, sync: bobForgerSync } = await joinRoom(
         server,
         team.roomId,
@@ -633,7 +653,7 @@ describe("Draftroom server comments", () => {
       const { client: anon, sync: anonSync } = await joinRoom(
         server,
         team.roomId,
-        "alice-tab-1",
+        "anon-forger-tab",
         team.shareToken,
         "Alice",
         "#123456",
@@ -834,19 +854,19 @@ describe("Draftroom server comments", () => {
       );
 
       expect(demoteRes.status).toBe(200);
-      await aliceTab1.nextMessage((m) => Predicate.isTagged(m, "RoleChanged"));
+      await aliceTab2.nextMessage((m) => Predicate.isTagged(m, "RoleChanged"));
 
-      aliceTab1.send(
+      aliceTab2.send(
         ClientMessage.cases.PushComment.make({
           mutation: makeMutation(
-            "alice-tab-1",
+            "alice-tab-2",
             2,
             CommentAction.cases.SetThreadStatus.make({ threadId, status: "open" }),
           ),
         }),
       );
 
-      const demotedReopenReject = await aliceTab1.nextMessage((m) =>
+      const demotedReopenReject = await aliceTab2.nextMessage((m) =>
         Predicate.isTagged(m, "CommentRejected"),
       );
 

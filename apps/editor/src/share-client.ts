@@ -11,6 +11,7 @@ import {
   TeamId,
   type DesignFile,
 } from "@draftroom/core";
+import { INSECURE_SERVER_MESSAGE, isAllowedServerTransport } from "./collab-config.ts";
 
 const SESSIONS_STORAGE_KEY = "draftroom.collab.sessions.v1";
 
@@ -71,6 +72,8 @@ const ServerInfoResponseSchema = Schema.Struct({
   ok: Schema.Boolean,
   loopback: Schema.Boolean,
   requiresAdminTokenForCreate: Schema.Boolean,
+  publicUrl: Schema.optionalKey(Schema.NonEmptyString),
+  publicWsUrl: Schema.optionalKey(Schema.NonEmptyString),
 });
 
 const MemberSummarySchema = Schema.Struct({
@@ -120,6 +123,7 @@ const RoomSharingStateSchema = Schema.Struct({
   teamId: Schema.NullOr(TeamId),
   teamName: Schema.NullOr(Schema.String),
   linkAccess: LinkAccess,
+  publicWsUrl: Schema.optionalKey(Schema.NonEmptyString),
   activeShareLink: Schema.NullOr(ActiveShareLinkSchema),
   currentUser: Schema.Struct({
     principalId: PrincipalId,
@@ -308,6 +312,17 @@ async function requestJson<A, E>(
 ): Promise<
   { readonly ok: true; readonly data: A } | { readonly ok: false; readonly error: ShareApiError }
 > {
+  if (!isAllowedServerTransport(url)) {
+    return {
+      ok: false,
+      error: new ShareApiError({
+        status: 0,
+        code: "InsecureTransport",
+        message: INSECURE_SERVER_MESSAGE,
+      }),
+    };
+  }
+
   return await Effect.runPromise(
     Effect.gen(function* () {
       const response = yield* Effect.tryPromise({

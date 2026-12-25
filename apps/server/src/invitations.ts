@@ -470,9 +470,16 @@ export function openInvitationStore(
       ),
     );
 
+    const delivered: InvitationSummary[] = [];
+    const failedIds: InvitationId[] = [];
     const deliveryFailures: InviteDeliveryFailure[] = [];
 
-    for (const message of prepared.outbound) {
+    for (let idx = 0; idx < prepared.outbound.length; idx += 1) {
+      const message = prepared.outbound[idx];
+      const summary = prepared.created[idx];
+
+      if (message === undefined || summary === undefined) continue;
+
       const outcome = yield* input.mailSender.send(message).pipe(
         Effect.match({
           onFailure: (error) => ({ ok: false as const, reason: error.reason }),
@@ -480,13 +487,34 @@ export function openInvitationStore(
         }),
       );
 
-      if (!outcome.ok) {
+      if (outcome.ok) {
+        delivered.push(summary);
+      } else {
+        failedIds.push(summary.invitationId);
         deliveryFailures.push({ email: message.to, reason: outcome.reason });
       }
     }
 
+    // Revoke undelivered rows so failed mail never blocks a subsequent retry and undelivered
+    // tokens cannot be redeemed, while delivered rows stay pending so retries never double-send.
+    if (failedIds.length > 0) {
+      yield* store.exclusive(
+        inTx(
+          Effect.gen(function* () {
+            const ts = now();
+
+            for (const failedId of failedIds) {
+              yield* sqlEffect("revokeFailedDeliveryInvitation", () => {
+                stmtRevokeInvitation.run(ts, failedId, input.teamId);
+              });
+            }
+          }),
+        ),
+      );
+    }
+
     return {
-      created: prepared.created,
+      created: delivered,
       skipped: prepared.skipped,
       deliveryFailures,
     };

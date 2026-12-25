@@ -72,6 +72,7 @@ export type SessionLookupResult =
   | {
       readonly status: "active";
       readonly sessionHash: string;
+      readonly expiresAt: number;
       readonly member: TeamMemberRecord;
     }
   | { readonly status: "revoked" | "expired" | "removed" };
@@ -84,6 +85,7 @@ export type ShareLinkLookupResult =
       readonly roomId: RoomId;
       readonly teamId: TeamId;
       readonly linkAccess: LinkAccess;
+      readonly expiresAt: number | null;
     }
   | {
       readonly status: "revoked" | "expired";
@@ -944,6 +946,7 @@ export function openMembersStore(
     return {
       status: "active",
       sessionHash: session.token_hash,
+      expiresAt: session.expires_at,
       member: toMemberRecord(memberRow),
     } as const;
   });
@@ -984,6 +987,7 @@ export function openMembersStore(
       roomId: row.room_id,
       teamId: row.team_id,
       linkAccess: row.link_access,
+      expiresAt: row.expires_at,
     } as const;
   });
 

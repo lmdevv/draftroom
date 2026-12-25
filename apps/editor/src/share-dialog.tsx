@@ -43,10 +43,12 @@ import {
 import {
   buildShareLink,
   DEFAULT_COLLAB_HTTP_URL,
-  normalizeServerUrls,
+  INSECURE_SERVER_MESSAGE,
+  isAllowedServerTransport,
   parseInviteFragment,
   parseRoomLink,
   peerColorFor,
+  validateServerUrl,
   type InviteLinkConfig,
   type RoomConfig,
 } from "./collab-config.ts";
@@ -203,7 +205,8 @@ function LocalShareContent({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const normalizedServer = useMemo(() => normalizeServerUrls(serverInput), [serverInput]);
+  const serverValidation = useMemo(() => validateServerUrl(serverInput), [serverInput]);
+  const normalizedServer = serverValidation.ok ? serverValidation : null;
 
   const savedSession = useMemo(
     () => (normalizedServer === null ? null : getStoredMemberSession(normalizedServer.httpUrl)),
@@ -239,11 +242,13 @@ function LocalShareContent({
 
     if (submitting) return;
 
-    if (normalizedServer === null) {
-      setError("Enter a valid collaboration server URL (for example http://127.0.0.1:4176).");
+    if (!serverValidation.ok) {
+      setError(serverValidation.message);
 
       return;
     }
+
+    const validServer = serverValidation;
 
     const authToken =
       adminToken.trim().length > 0 ? Redacted.make(adminToken.trim()) : savedSession?.sessionToken;
@@ -255,7 +260,7 @@ function LocalShareContent({
       ownerName.trim().length > 0 ? ownerName.trim() : (savedSession?.displayName ?? "Owner");
 
     const created = await createSharedRoom({
-      httpUrl: normalizedServer.httpUrl,
+      httpUrl: validServer.httpUrl,
       design,
       teamName: design.name.trim() || "Draftroom Team",
       ownerName: effectiveOwnerName,
@@ -279,8 +284,8 @@ function LocalShareContent({
     const roomConfig: RoomConfig = {
       roomId: created.data.roomId,
       ...(created.data.sessionToken !== undefined && { token: created.data.sessionToken }),
-      wsUrl: normalizedServer.wsUrl,
-      httpUrl: normalizedServer.httpUrl,
+      wsUrl: validServer.wsUrl,
+      httpUrl: validServer.httpUrl,
       name: displayName || "Owner",
       color: peerColorFor(displayName || created.data.roomId),
     };
@@ -306,6 +311,12 @@ function LocalShareContent({
     const invite = parseInviteFragment(hashPart);
 
     if (invite !== null) {
+      if (!isAllowedServerTransport(invite.httpUrl) || !isAllowedServerTransport(invite.wsUrl)) {
+        setError(INSECURE_SERVER_MESSAGE);
+
+        return;
+      }
+
       close();
       onOpenInviteLink(invite);
 
@@ -316,6 +327,15 @@ function LocalShareContent({
 
     if (parsedRoom === null) {
       setError("Could not recognize a room or invitation link.");
+
+      return;
+    }
+
+    if (
+      !isAllowedServerTransport(parsedRoom.httpUrl) ||
+      !isAllowedServerTransport(parsedRoom.wsUrl)
+    ) {
+      setError(INSECURE_SERVER_MESSAGE);
 
       return;
     }
@@ -498,7 +518,11 @@ function LocalShareContent({
             </div>
           </div>
 
-          {error !== null ? (
+          {!serverValidation.ok && serverValidation.reason === "insecure" ? (
+            <p className="share-error" role="alert">
+              {serverValidation.message}
+            </p>
+          ) : error !== null ? (
             <p className="share-error" role="alert">
               {error}
             </p>
@@ -549,7 +573,11 @@ function LocalShareContent({
             </div>
           </div>
 
-          {error !== null ? (
+          {!serverValidation.ok && serverValidation.reason === "insecure" ? (
+            <p className="share-error" role="alert">
+              {serverValidation.message}
+            </p>
+          ) : error !== null ? (
             <p className="share-error" role="alert">
               {error}
             </p>
@@ -669,6 +697,8 @@ function RoomShareContent({
     [parsedBulk.valid, bulkRemoved],
   );
 
+  const effectiveShareWsUrl = state?.publicWsUrl ?? wsUrl;
+
   function buildCurrentShareUrl(): string | null {
     const linkAccess = state?.linkAccess ?? "team";
 
@@ -676,7 +706,7 @@ function RoomShareContent({
       return buildShareLink({
         webBaseUrl: currentWebBaseUrl(),
         roomId,
-        wsUrl,
+        wsUrl: effectiveShareWsUrl,
       });
     }
 
@@ -685,7 +715,7 @@ function RoomShareContent({
     return buildShareLink({
       webBaseUrl: currentWebBaseUrl(),
       roomId,
-      wsUrl,
+      wsUrl: effectiveShareWsUrl,
       shareToken: cachedShareToken,
     });
   }
@@ -715,7 +745,7 @@ function RoomShareContent({
           url = buildShareLink({
             webBaseUrl: currentWebBaseUrl(),
             roomId,
-            wsUrl,
+            wsUrl: effectiveShareWsUrl,
             shareToken: rotated.data.newShareToken,
           });
           void loadSharing();
