@@ -1,5 +1,6 @@
 import { Predicate } from "effect";
 import { usePen } from "./pen.tsx";
+import { stageBackgroundStyle } from "./page-fill-controls.tsx";
 import { InlineText } from "./rich-text.tsx";
 import { createPortal } from "react-dom";
 import { layerCss } from "./layer-css.ts";
@@ -27,6 +28,7 @@ import {
   type Camera,
   type Command,
   type Layer,
+  type PageFill,
   type Patch,
   type Point,
   type Sheet,
@@ -115,6 +117,7 @@ type Gesture =
 
 type View = {
   readOnly?: boolean;
+  pageFill: PageFill | undefined;
   working: ReadonlySet<LayerId> | undefined;
   dropImages: (files: readonly File[], point: Point) => Promise<void>;
   cssHost: HTMLDivElement | null;
@@ -322,6 +325,7 @@ function marqueeResult(
 
 export function Canvas({
   readOnly = false,
+  pageFill,
   working,
   dropImages,
   cssHost,
@@ -1267,6 +1271,7 @@ export function Canvas({
           cursor,
           backgroundSize: String(grid) + "px " + String(grid) + "px",
           backgroundPosition: String(camera.x) + "px " + String(camera.y) + "px",
+          ...stageBackgroundStyle(pageFill),
         }}
         onDoubleClick={(e) => {
           if (

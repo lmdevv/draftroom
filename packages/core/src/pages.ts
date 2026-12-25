@@ -1,5 +1,6 @@
 import { validComponents, propagateComponents } from "./components.ts";
 import { validAliases } from "./aliases.ts";
+import { PageFill, samePageFill } from "./page-fill.ts";
 import { Array as Arr, Effect, Predicate, Schema, Struct } from "effect";
 import {
   ColorToken,
@@ -63,6 +64,7 @@ const page = Schema.Struct({
   id: PageId,
   name: PageName,
   icon: Schema.optionalKey(PageIcon),
+  fill: Schema.optionalKey(PageFill),
   layers: Schema.Array(MigratedLayer),
 }).check(Schema.makeFilter((value) => validTree(value)));
 
@@ -188,6 +190,7 @@ export type PageCommand =
     }
   | { readonly kind: "rename"; readonly id: PageId; readonly name: string }
   | { readonly kind: "icon"; readonly id: PageId; readonly icon: PageIcon | null }
+  | { readonly kind: "fill"; readonly id: PageId; readonly fill: PageFill | null }
   | { readonly kind: "insertDivider"; readonly id: DividerId; readonly after: PageId }
   | { readonly kind: "removeDivider"; readonly id: DividerId }
   | { readonly kind: "select" | "delete"; readonly id: PageId }
@@ -316,16 +319,40 @@ export const PageUpdate = Schema.Struct({
   pageId: PageId,
   name: Schema.optionalKey(PageName),
   icon: Schema.optionalKey(Schema.NullOr(PageIcon)),
-}).check(Schema.makeFilter((value) => value.name !== undefined || value.icon !== undefined));
+  fill: Schema.optionalKey(Schema.NullOr(PageFill)),
+}).check(
+  Schema.makeFilter(
+    (value) => value.name !== undefined || value.icon !== undefined || value.fill !== undefined,
+  ),
+);
 
-function revise(item: Page, update: Pick<typeof PageUpdate.Type, "name" | "icon">): Page {
+function sameOptionalFill(left: PageFill | undefined, right: PageFill | undefined): boolean {
+  if (left === right) return true;
+
+  if (left === undefined || right === undefined) return false;
+
+  return samePageFill(left, right);
+}
+
+function revise(item: Page, update: Pick<typeof PageUpdate.Type, "name" | "icon" | "fill">): Page {
   const name = update.name?.trim() ?? item.name;
   const icon = update.icon === undefined ? item.icon : (update.icon ?? undefined);
+  const fill = update.fill === undefined ? item.fill : (update.fill ?? undefined);
 
-  if (name === "" || (name === item.name && icon === item.icon)) return item;
-  const { icon: _previous, ...rest } = item;
+  if (
+    name === "" ||
+    (name === item.name && icon === item.icon && sameOptionalFill(fill, item.fill))
+  )
+    return item;
+  const { icon: _previousIcon, fill: _previousFill, ...rest } = item;
 
-  return icon === undefined ? { ...rest, name } : { ...rest, name, icon };
+  let next: Page = { ...rest, name };
+
+  if (icon !== undefined) next = { ...next, icon };
+
+  if (fill !== undefined) next = { ...next, fill };
+
+  return next;
 }
 
 class InvalidPageEdit extends Schema.TaggedError<
@@ -439,12 +466,24 @@ export function changePage(file: DesignFile, command: PageCommand): DesignFile {
   switch (command.kind) {
     case "select":
       return file.activePageId === current.id ? file : { ...file, activePageId: current.id };
-    case "rename":
+    case "rename": {
+      const changed = revise(current, { name: command.name });
+
+      if (changed === current) return file;
+      list[index] = { type: "page", ...changed };
+      break;
+    }
+
     case "icon": {
-      const changed = revise(
-        current,
-        command.kind === "rename" ? { name: command.name } : { icon: command.icon },
-      );
+      const changed = revise(current, { icon: command.icon });
+
+      if (changed === current) return file;
+      list[index] = { type: "page", ...changed };
+      break;
+    }
+
+    case "fill": {
+      const changed = revise(current, { fill: command.fill });
 
       if (changed === current) return file;
       list[index] = { type: "page", ...changed };

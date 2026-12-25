@@ -50,6 +50,7 @@ import {
   GalleryVerticalEnd,
 } from "lucide-react";
 import {
+  activePage,
   editableRoots,
   newLayer,
   swapPaints,
@@ -1713,6 +1714,7 @@ function Editor() {
       >
         <Canvas
           readOnly={viewer}
+          pageFill={activePage(design).fill}
           working={activity?.file === activeFile ? activity.boards : undefined}
           dropImages={addImages}
           cssHost={cssHost}

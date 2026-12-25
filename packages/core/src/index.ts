@@ -173,6 +173,8 @@ export {
   type TypographyTokenCommand,
 } from "./tokens.ts";
 
+export { PageFill, defaultPageFill, pageFillOf } from "./page-fill.ts";
+
 export {
   PageId,
   DividerId,

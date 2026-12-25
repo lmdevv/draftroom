@@ -36,6 +36,7 @@ import {
   Ungroup,
 } from "lucide-react";
 import {
+  activePage,
   formatFilterCss,
   isBreakpointArtboard,
   typographyOf,
@@ -57,6 +58,7 @@ import { GuideControls, type GuideVisibility } from "./guide-controls.tsx";
 import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
 import { PaintControls, SampleButton, type PaintMode } from "./paint-controls.tsx";
+import { PageFillControls } from "./page-fill-controls.tsx";
 import { StackControls } from "./stack-controls.tsx";
 import { ActiveMode } from "./token-controls.tsx";
 import { ThemeControls, currentMode } from "./theme-controls.tsx";
@@ -1061,6 +1063,7 @@ export function Inspector({
         {css}
         {selection.size === 0 ? (
           <>
+            <PageFillControls page={activePage(design)} />
             <ThemeControls design={design} />
             <section>
               <label className="canvas-option">
