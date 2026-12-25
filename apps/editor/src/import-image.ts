@@ -2,7 +2,7 @@ import { Effect, Predicate, Schema } from "effect";
 import { ImageFill } from "@draftroom/core";
 
 /** Raster formats accepted by both the insert and replace pickers. */
-export const imageTypes = "image/png,image/jpeg,image/webp";
+export const imageTypes = "image/png,image/jpeg,image/webp,image/gif";
 
 class ImageFailure extends Schema.TaggedError<ImageFailure, { readonly brand: unique symbol }>()(
   "ImageFailure",
@@ -10,7 +10,7 @@ class ImageFailure extends Schema.TaggedError<ImageFailure, { readonly brand: un
 ) {}
 
 function invalid() {
-  return new ImageFailure({ reason: "Choose a readable PNG, JPEG or WebP image." });
+  return new ImageFailure({ reason: "Choose a readable PNG, JPEG, GIF or WebP image." });
 }
 
 function withMime(file: File) {
@@ -19,7 +19,7 @@ function withMime(file: File) {
 
   if (extension === "jpg" || extension === "jpeg") return file.slice(0, file.size, "image/jpeg");
 
-  if (extension === "webp" || extension === "png")
+  if (extension === "gif" || extension === "webp" || extension === "png")
     return file.slice(0, file.size, "image/" + extension);
 
   return file;
