@@ -38,9 +38,10 @@ test("Prism separates fill alpha from layer opacity and keeps selection handles 
   await open(page);
   await button(page, "Glass").click();
   await expect(field(page, "Fill opacity")).toHaveValue("25");
-  await expect(field(page, "Backdrop blur")).toHaveValue("15");
+  await expect(field(page, "Filter 1 type")).toHaveValue("backdrop:blur");
+  await expect(field(page, "Filter 1 value")).toHaveValue("15");
   await edit(page, "Fill opacity", "40");
-  await edit(page, "Backdrop blur", "6.5");
+  await edit(page, "Filter 1 value", "6.5");
   const glass = layer(page, "Glass");
   await expect(glass).toHaveCSS("background-color", "rgba(255, 255, 255, 0.4)");
   await expect(glass).toHaveCSS("opacity", "1");
@@ -52,12 +53,12 @@ test("Prism separates fill alpha from layer opacity and keeps selection handles 
   await expect(field(page, "Blend mode")).toHaveValue("multiply");
   await expect(ink).toHaveCSS("filter", "blur(8px)");
   await expect(page.locator(".selection-overlay .bounds")).toBeVisible();
-  await page.locator(".compositing").scrollIntoViewIfNeeded();
+  await page.locator(".filter-controls").scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("prism-ink.png") });
   await page.setViewportSize({ width: 900, height: 780 });
   await page.screenshot({ path: info.outputPath("prism-narrow.png") });
   await field(page, "Blend mode").selectOption("screen");
-  await edit(page, "Layer blur", "-1");
+  await button(page, "Remove filter 1").click();
   await expect(ink).toHaveCSS("filter", "none");
   await page.reload();
   await expect(ink).toHaveCSS("mix-blend-mode", "screen");
