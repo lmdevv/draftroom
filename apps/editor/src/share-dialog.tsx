@@ -1424,7 +1424,7 @@ function RoomShareContent({
             type="button"
             className="share-btn share-btn-primary"
             data-testid="copy-share-link"
-            disabled={busy}
+            disabled={busy || loading}
             onClick={() => {
               void handleCopyLink();
             }}

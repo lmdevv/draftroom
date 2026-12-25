@@ -4,7 +4,10 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { LayerId, newLayer, typographyOf } from "@draftroom/core";
+import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { PDFDocument } from "pdf-lib";
+import { createE2eDb, startStaticEditorServer } from "./collab-fixture.ts";
+import { readAdminToken, readSentInvites } from "./desktop-collab-fixture.ts";
 import { button, invoke } from "./mcp-client.ts";
 import { launchDesktop, spawnSecondaryDesktop } from "./electron-launch.ts";
 import { decodeMcpPdfResponse } from "./pdf-schema.ts";
@@ -2010,5 +2013,402 @@ test("Production Electron entrypoint boots and shuts down cleanly", async () => 
     await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
   } finally {
     await electronApp.close();
+  }
+});
+
+async function fetchBlockedByCsp(page: Page, targetUrl: string): Promise<boolean> {
+  return await page.evaluate(async (url) => {
+    try {
+      await fetch(url);
+
+      return false;
+    } catch {
+      return true;
+    }
+  }, targetUrl);
+}
+
+test("Desktop collaboration enforces host approval and exact per-tab CSP, shares with undo safety, joins links and invites across two desktop tabs and a browser, preserves local files, and supports MCP", async ({
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const info = test.info();
+  const profile = info.outputPath("collab-desktop-profile");
+  await mkdir(profile, { recursive: true });
+
+  const localSourceFile = info.outputPath("LocalOrigin.draftroom");
+  const exportedCopyFile = info.outputPath("ExportedRoomCopy.draftroom");
+  const initialFileSource = makeDoc("Local Origin", "Initial Local Copy", "Inter Variable");
+  await writeFile(localSourceFile, initialFileSource);
+
+  const db = await createE2eDb();
+
+  const collabServer = await startCollabServer({
+    host: "127.0.0.1",
+    port: 0,
+    dbPath: db.dbPath,
+    heartbeatIntervalMs: 2_000,
+    peerTimeoutMs: 6_000,
+  });
+
+  const webServer = await startStaticEditorServer();
+  const browserContext = await browser.newContext();
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const shell = await firstShellPage(electronApp);
+    const tab1 = await firstEditorPage(electronApp);
+    await expect(tab1.getByLabel("Draftroom menu")).toBeEnabled();
+
+    // Open a local .draftroom file and make an unsaved edit before attempting to share.
+    await queueOpen(electronApp, localSourceFile);
+    await button(tab1, "Open document").click();
+    await expect(tab1.getByLabel("Document name")).toHaveValue("Local Origin");
+
+    await button(tab1, "Sign").click();
+    const xInput = tab1.getByLabel("x", { exact: true });
+    await xInput.fill("95");
+    await xInput.press("Enter");
+    await expect(tab1.locator('[data-id="sign"]')).toHaveCSS("left", "95px");
+    await expect(tab1.locator("header .status")).toHaveText("Unsaved changes");
+
+    // Before approval, the collaboration server MUST be blocked by CSP.
+    expect(await fetchBlockedByCsp(tab1, collabServer.url + "/api/server-info")).toBe(true);
+
+    // Denying the native confirmation dialog keeps the server blocked and preserves local edits.
+    await tab1.getByTestId("share-button").click();
+    const shareDialog = tab1.getByTestId("share-dialog");
+    await expect(shareDialog).toBeVisible();
+    await shareDialog.getByLabel("Collaboration server").fill(collabServer.url);
+    await shareDialog.getByLabel("Your name").fill("Alice Desktop");
+    await shareDialog.getByLabel("Your email").fill("alice.desktop@example.test");
+
+    const adminToken = readAdminToken(collabServer);
+    await shareDialog.getByLabel("Server admin credential").fill(adminToken);
+    await shareDialog.getByRole("radio", { name: /Anyone with the link can access/ }).click();
+
+    await queueConfirm(electronApp, false);
+    await shareDialog.getByTestId("confirm-upload-share").click();
+    await expect(shareDialog.getByRole("alert")).toContainText("canceled");
+    expect(await fetchBlockedByCsp(tab1, collabServer.url + "/api/server-info")).toBe(true);
+    await expect(tab1.locator('[data-id="sign"]')).toHaveCSS("left", "95px");
+
+    const windowJsonAfterDeny = await readFile(resolve(profile, "window.json"), "utf8");
+    expect(windowJsonAfterDeny).not.toContain(collabServer.url);
+    expect(windowJsonAfterDeny).not.toContain(adminToken);
+
+    // Approving the server triggers a clean reload with exact CSP, preserving the open document,
+    // unsaved edits, and undo safety without putting any credential in the URL.
+    await queueConfirm(electronApp, true);
+    const tab1Reloaded = tab1.waitForEvent("load");
+    await shareDialog.getByTestId("confirm-upload-share").click();
+    await tab1Reloaded;
+
+    // URL must NEVER contain tokens, room credentials, or anything beyond ?tab=...#<desktopKey>.
+    expect(tab1.url()).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/\?tab=[-a-f0-9]+#[-a-f0-9]+$/);
+    expect(tab1.url()).not.toContain("token=");
+    expect(tab1.url()).not.toContain("room=");
+
+    await expect(tab1.getByTestId("share-dialog").getByTestId("copy-share-link")).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(tab1.locator('[data-collab-status="synced"]')).toBeVisible({ timeout: 10_000 });
+    await expect(tab1.locator('[data-id="sign"]')).toHaveCSS("left", "95px");
+
+    // Copy public view link (must not include desktopKey) and invite Bob as Editor.
+    const copyLinkBtn = tab1.getByTestId("share-dialog").getByTestId("copy-share-link");
+    await expect(copyLinkBtn).toBeEnabled({ timeout: 10_000 });
+    await copyLinkBtn.click();
+    await expect(
+      tab1.getByTestId("share-dialog").getByText("Share link copied to clipboard."),
+    ).toBeVisible({
+      timeout: 5_000,
+    });
+    const publicShareLink = await electronApp.evaluate(({ clipboard }) => clipboard.readText());
+    expect(publicShareLink).toContain("#room=");
+    expect(publicShareLink).toContain("token=");
+    expect(publicShareLink).not.toContain(new URL(tab1.url()).hash.slice(1));
+
+    await tab1
+      .getByTestId("share-dialog")
+      .getByLabel("Invite email address")
+      .fill("bob.desktop@example.test");
+    await tab1.getByTestId("share-dialog").getByRole("button", { name: "Invite" }).click();
+    await expect(tab1.getByTestId("share-dialog").getByText("Sent 1 invitation.")).toBeVisible({
+      timeout: 10_000,
+    });
+    await tab1.getByTestId("share-dialog").getByRole("button", { name: "Close" }).click();
+
+    // Verify pre-share undo/redo safety survived the CSP reload inside the room!
+    await tab1.getByTestId("canvas").click({ position: { x: 10, y: 10 } });
+    await tab1.keyboard.press("Control+z");
+    await expect(tab1.locator('[data-id="sign"]')).toHaveCSS("left", "0px");
+    await tab1.keyboard.press("Control+Shift+z");
+    await expect(tab1.locator('[data-id="sign"]')).toHaveCSS("left", "95px");
+
+    // Read Bob's one-time invite URL from the server's local mail sink.
+    const sentInvites = await readSentInvites(collabServer);
+    const bobInvite = sentInvites.find((item) => item.to === "bob.desktop@example.test");
+
+    if (bobInvite === undefined) throw new Error("Expected Bob invitation in mail sink");
+
+    // Open Tab 2 in Electron and accept Bob's pasted invitation link (no second native approval prompt needed!).
+    await shell.getByLabel("New tab").click();
+    await expect(shell.locator('[role="tab"]')).toHaveCount(2);
+    const tab2Id = await shell.locator('[role="tab"]').nth(1).getAttribute("data-tab-id");
+
+    if (tab2Id === null) throw new Error("Missing Tab 2 ID");
+    const tab2 = await editorPageForTab(electronApp, tab2Id);
+    await expect(tab2.getByLabel("Draftroom menu")).toBeEnabled();
+
+    // Before Tab 2 joins a room, Tab 2 keeps today's exact CSP (cannot reach collabServer!).
+    expect(await fetchBlockedByCsp(tab2, collabServer.url + "/api/server-info")).toBe(true);
+
+    await tab2.getByTestId("share-button").click();
+    const tab2ShareDialog = tab2.getByTestId("share-dialog");
+    await tab2ShareDialog.getByRole("tab", { name: "Open shared link" }).click();
+    await tab2ShareDialog.getByLabel("Room or invitation link").fill(bobInvite.inviteUrl);
+
+    const tab2Reloaded = tab2.waitForEvent("load");
+    await tab2ShareDialog.getByRole("button", { name: "Open room" }).click();
+    await tab2Reloaded;
+
+    const acceptDialog = tab2.getByTestId("accept-invite-dialog");
+    await expect(acceptDialog).toBeVisible({ timeout: 10_000 });
+    await acceptDialog.getByLabel("Display name").fill("Bob Desktop");
+    await acceptDialog.getByTestId("accept-invite-submit").click();
+    await expect(tab2.locator('[data-collab-status="synced"]')).toBeVisible({ timeout: 10_000 });
+    await expect(tab2.locator('[data-id="sign"]')).toHaveCSS("left", "95px");
+
+    // Tab 1 (Alice) and Tab 2 (Bob) are both in the same room with separate identities!
+    await expect(tab1.locator('.presence-avatar[aria-label*="Bob Desktop"]')).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(tab2.locator('.presence-avatar[aria-label*="Alice Desktop"]')).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // Open a real web browser tab using the copied share link -> desktop + browser in the same room!
+    const shareHash = publicShareLink.slice(publicShareLink.indexOf("#"));
+    const browserPage = await browserContext.newPage();
+    await browserPage.goto(webServer.url + "/" + shareHash);
+    await expect(browserPage.locator('[data-collab-status="synced"]')).toBeVisible({
+      timeout: 10_000,
+    });
+    await expect(browserPage.locator('[data-id="sign"]')).toHaveCSS("left", "95px");
+    await expect(tab1.locator('.presence-avatar[data-peer-guest="true"]')).toBeVisible({
+      timeout: 10_000,
+    });
+
+    // Live edit from Tab 2 (Bob) syncs to both Tab 1 (Alice) and the browser!
+    await button(tab2, "Sign").click();
+    const bobX = tab2.getByLabel("x", { exact: true });
+    await bobX.fill("160");
+    await bobX.press("Enter");
+    await expect(tab1.locator('[data-id="sign"]')).toHaveCSS("left", "160px");
+    await expect(browserPage.locator('[data-id="sign"]')).toHaveCSS("left", "160px");
+
+    // MCP editing works in a desktop room tab and syncs live to Tab 2 and the browser!
+    await shell.locator('[role="tab"]').nth(0).click();
+    const mcpClient = await connectMcp(electronApp, tab1);
+
+    try {
+      expect(await invoke(mcpClient, "get_basic_info")).toMatchObject({
+        document: { name: "Local Origin" },
+      });
+      await invoke(mcpClient, "set_text_content", {
+        updates: [{ nodeId: "sign", html: "MCP Desktop Room Edit" }],
+      });
+      await expect(tab1.locator('[data-id="sign"] .copy')).toHaveText("MCP Desktop Room Edit");
+      await expect(tab2.locator('[data-id="sign"] .copy')).toHaveText("MCP Desktop Room Edit");
+      await expect(browserPage.locator('[data-id="sign"] .copy')).toHaveText(
+        "MCP Desktop Room Edit",
+      );
+    } finally {
+      await mcpClient.close();
+    }
+
+    // Room tab semantics:
+    // 1) Original LocalOrigin.draftroom on disk was NEVER modified or overwritten!
+    expect(await readFile(localSourceFile, "utf8")).toBe(initialFileSource);
+
+    // 2) Modifying LocalOrigin.draftroom on disk triggers NO conflict banner on the room tab.
+    await writeFile(localSourceFile, makeDoc("External Disk Edit", "Disk Only", "Inter Variable"));
+    await tab1.waitForTimeout(200);
+    await expect(button(tab1, "Keep mine")).toHaveCount(0);
+
+    // 3) Save copy exports a standalone .draftroom file without binding Tab 1 to disk.
+    await queueSave(electronApp, exportedCopyFile);
+    await tab1.getByRole("button", { name: "Save copy" }).click();
+    await expect
+      .poll(async () => {
+        try {
+          return await readFile(exportedCopyFile, "utf8");
+        } catch {
+          return "";
+        }
+      })
+      .toContain("MCP Desktop Room Edit");
+    await writeFile(exportedCopyFile, makeDoc("After Copy Edit", "Unwatched", "Inter Variable"));
+    await tab1.waitForTimeout(200);
+    await expect(button(tab1, "Keep mine")).toHaveCount(0);
+
+    // 4) New / Open inside a room tab is refused without losing room state.
+    await tab1.getByLabel("Draftroom menu").selectOption("New");
+    await expect(tab1.locator("header .status")).toContainText("Leave the collaborative room");
+    await expect(tab1.locator('[data-id="sign"] .copy')).toHaveText("MCP Desktop Room Edit");
+
+    // 5) A third tab without a room keeps today's exact CSP (cannot reach collabServer!).
+    await shell.getByLabel("New tab").click();
+    await expect(shell.locator('[role="tab"]')).toHaveCount(3);
+    const tab3Id = await shell.locator('[role="tab"]').nth(2).getAttribute("data-tab-id");
+
+    if (tab3Id === null) throw new Error("Missing Tab 3 ID");
+    const tab3 = await editorPageForTab(electronApp, tab3Id);
+    await expect(tab3.getByLabel("Draftroom menu")).toBeEnabled();
+    expect(await fetchBlockedByCsp(tab3, collabServer.url + "/api/server-info")).toBe(true);
+
+    // 6) A dirty local tab confirms before discarding local edits when joining a pasted room link.
+    await tab3.getByLabel("Document name").fill("Keep Local Work");
+    await tab3.getByLabel("Document name").press("Enter");
+    await expect(tab3.locator("header .status")).toHaveText("Unsaved changes");
+
+    await tab3.getByTestId("share-button").click();
+    const tab3Share = tab3.getByTestId("share-dialog");
+    await tab3Share.getByRole("tab", { name: "Open shared link" }).click();
+    await tab3Share.getByLabel("Room or invitation link").fill(publicShareLink);
+    await queueConfirm(electronApp, false);
+    await tab3Share.getByRole("button", { name: "Open room" }).click();
+    await expect(tab3.getByLabel("Document name")).toHaveValue("Keep Local Work");
+    expect(await fetchBlockedByCsp(tab3, collabServer.url + "/api/server-info")).toBe(true);
+
+    // Confirming discard lets Tab 3 join directly from the pasted #room=... link.
+    await queueConfirm(electronApp, true);
+    const tab3Reloaded = tab3.waitForEvent("load");
+    await tab3Share.getByRole("button", { name: "Open room" }).click();
+    await tab3Reloaded;
+    await expect(tab3.locator('[data-collab-status="synced"]')).toBeVisible({ timeout: 10_000 });
+    await expect(tab3.locator('[data-id="sign"] .copy')).toHaveText("MCP Desktop Room Edit");
+
+    // 7) Leaving a room reloads Tab 3 back to baseline CSP while keeping the local copy visible.
+    await tab3.getByTestId("share-button").click();
+    const tab3Left = tab3.waitForEvent("load");
+    await tab3.getByTestId("share-dialog").getByTestId("leave-room-button").click();
+    await tab3Left;
+    await expect(tab3.getByLabel("Draftroom menu")).toBeEnabled();
+    await expect(tab3.locator("[data-collab-status]")).toHaveCount(0);
+    await expect(tab3.locator('[data-id="sign"] .copy')).toHaveText("MCP Desktop Room Edit");
+    expect(await fetchBlockedByCsp(tab3, collabServer.url + "/api/server-info")).toBe(true);
+  } finally {
+    await browserContext.close();
+    await electronApp.close();
+    await webServer.close();
+    await collabServer.close();
+    await db.remove();
+  }
+});
+
+test("Desktop collaboration restores room tabs across quit and reopen including offline edits, and removing an approved server blocks it again", async () => {
+  test.setTimeout(90_000);
+  const info = test.info();
+  const profile = info.outputPath("collab-restart-profile");
+  await mkdir(profile, { recursive: true });
+
+  const db = await createE2eDb();
+
+  let collabServer: CollabServer = await startCollabServer({
+    host: "127.0.0.1",
+    port: 0,
+    dbPath: db.dbPath,
+    heartbeatIntervalMs: 1_000,
+    peerTimeoutMs: 3_000,
+  });
+
+  const collabPort = Number(new URL(collabServer.url).port);
+  const collabUrl = collabServer.url;
+  const adminToken = readAdminToken(collabServer);
+
+  const app1 = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const shell = await firstShellPage(app1);
+    const tab1 = await firstEditorPage(app1);
+    await expect(tab1.getByLabel("Draftroom menu")).toBeEnabled();
+
+    // Create a shared room in Tab 1.
+    await tab1.getByTestId("share-button").click();
+    const dialog = tab1.getByTestId("share-dialog");
+    await dialog.getByLabel("Collaboration server").fill(collabUrl);
+    await dialog.getByLabel("Your name").fill("Offline Alice");
+    await dialog.getByLabel("Your email").fill("offline.alice@example.test");
+    await dialog.getByLabel("Server admin credential").fill(adminToken);
+
+    await queueConfirm(app1, true);
+    const reloaded = tab1.waitForEvent("load");
+    await dialog.getByTestId("confirm-upload-share").click();
+    await reloaded;
+
+    await expect(tab1.locator('[data-collab-status="synced"]')).toBeVisible({ timeout: 10_000 });
+    await tab1.getByTestId("share-dialog").getByRole("button", { name: "Close" }).click();
+
+    // Stop the collaboration server so Tab 1 goes offline, then make an edit offline!
+    await collabServer.close();
+    await expect(tab1.locator('[data-collab-status="offline"]')).toBeVisible({ timeout: 10_000 });
+
+    const nameInput = tab1.getByLabel("Document name");
+    await nameInput.fill("Edited Offline Before Quit");
+    await nameInput.press("Enter");
+    await expect(nameInput).toHaveValue("Edited Offline Before Quit");
+
+    // Room tab with durable IndexedDB offline edits is NOT marked dirty on the tab strip and quits cleanly without a save prompt.
+    await expect(shell.locator('[role="tab"]').first()).toHaveAttribute("data-dirty", "false");
+  } finally {
+    await app1.close();
+  }
+
+  // Room tab must NEVER have created a local crash-recovery snapshot in <profile>/recovery/.
+  const emptyEntries: string[] = [];
+  const recoveryEntries = await readdir(resolve(profile, "recovery")).catch(() => emptyEntries);
+  expect(recoveryEntries.filter((name) => name.endsWith(".json"))).toEqual([]);
+
+  // Restart the collaboration server on the EXACT same port and DB, then reopen Electron!
+  collabServer = await startCollabServer({
+    host: "127.0.0.1",
+    port: collabPort,
+    dbPath: db.dbPath,
+    heartbeatIntervalMs: 1_000,
+    peerTimeoutMs: 3_000,
+  });
+
+  const app2 = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const tab = await firstEditorPage(app2);
+    await expect(tab.getByLabel("Draftroom menu")).toBeEnabled();
+
+    // Reopen restores the room tab automatically and replays the offline edit to the server!
+    await expect(tab.locator('[data-collab-status="synced"]')).toBeVisible({ timeout: 15_000 });
+    await expect(tab.getByLabel("Document name")).toHaveValue("Edited Offline Before Quit");
+
+    // Remove the approved server from the Share dialog -> reloads back to baseline CSP and blocks the server!
+    await tab.getByTestId("share-button").click();
+    const shareDialog = tab.getByTestId("share-dialog");
+    const approvedSection = shareDialog.getByTestId("desktop-approved-servers");
+    await expect(approvedSection).toContainText(collabUrl);
+
+    const tightenedReload = tab.waitForEvent("load");
+    await approvedSection.getByTestId("remove-approved-server").click();
+    await tightenedReload;
+
+    await expect(tab.getByLabel("Draftroom menu")).toBeEnabled();
+    await expect(tab.locator("[data-collab-status]")).toHaveCount(0);
+    expect(await fetchBlockedByCsp(tab, collabUrl + "/api/server-info")).toBe(true);
+
+    const windowJsonAfterRemove = await readFile(resolve(profile, "window.json"), "utf8");
+    expect(windowJsonAfterRemove).not.toContain(collabUrl);
+  } finally {
+    await app2.close();
+    await collabServer.close();
+    await db.remove();
   }
 });
