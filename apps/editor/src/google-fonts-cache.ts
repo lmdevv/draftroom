@@ -39,6 +39,28 @@ const decodeStoredStylesheet = Schema.decodeUnknownOption(StoredStylesheet);
 
 const decodeStoredFace = Schema.decodeUnknownOption(StoredFace);
 
+const utf8Encoder = new TextEncoder();
+
+function sheetByteLength(sheet: CachedStylesheet): number {
+  return utf8Encoder.encode(JSON.stringify(sheet)).byteLength;
+}
+
+type FaceIndexEntry = {
+  readonly byteLength: number;
+  accessedAt: number;
+};
+
+type SheetIndexEntry = {
+  readonly byteLength: number;
+  accessedAt: number;
+  readonly faceUrls: readonly string[];
+};
+
+type EvictedKeys = {
+  readonly evictedFaces: readonly string[];
+  readonly evictedSheets: readonly string[];
+};
+
 /** One cached `.woff2` font face entry stored for offline reuse and table inspection. */
 export type CachedFontFace = {
   readonly url: string;
@@ -149,6 +171,75 @@ function idbReadFace(db: IDBDatabase, key: string): Promise<CachedFontFace | und
   });
 }
 
+function idbReadAllFaces(db: IDBDatabase): Promise<readonly CachedFontFace[]> {
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(faceStoreName, "readonly");
+      const req = tx.objectStore(faceStoreName).getAll();
+
+      req.addEventListener(
+        "success",
+        () => {
+          const raw = Array.isArray(req.result) ? req.result : [];
+          const decoded: CachedFontFace[] = [];
+
+          for (const item of raw) {
+            const parsed = Option.getOrUndefined(decodeStoredFace(item));
+
+            if (parsed !== undefined) decoded.push(parsed);
+          }
+
+          resolve(decoded);
+        },
+        { once: true },
+      );
+
+      req.addEventListener("error", () => resolve([]), { once: true });
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+function idbReadAllSheets(db: IDBDatabase): Promise<readonly CachedStylesheet[]> {
+  return new Promise((resolve) => {
+    try {
+      const tx = db.transaction(sheetStoreName, "readonly");
+      const req = tx.objectStore(sheetStoreName).getAll();
+
+      req.addEventListener(
+        "success",
+        () => {
+          const raw = Array.isArray(req.result) ? req.result : [];
+          const decoded: CachedStylesheet[] = [];
+
+          for (const item of raw) {
+            const parsed = Option.getOrUndefined(decodeStoredStylesheet(item));
+
+            if (parsed !== undefined) decoded.push(parsed);
+          }
+
+          resolve(decoded);
+        },
+        { once: true },
+      );
+
+      req.addEventListener("error", () => resolve([]), { once: true });
+    } catch {
+      resolve([]);
+    }
+  });
+}
+
+async function applyEvictions(database: IDBDatabase | null, evicted: EvictedKeys): Promise<void> {
+  if (database === null) return;
+
+  await Promise.all([
+    ...evicted.evictedFaces.map((key) => idbDelete(database, faceStoreName, key)),
+    ...evicted.evictedSheets.map((key) => idbDelete(database, sheetStoreName, key)),
+  ]);
+}
+
 function idbWrite(
   db: IDBDatabase,
   storeName: string,
@@ -200,8 +291,11 @@ export function createGoogleFontCache(
   const persistent = options.persistent ?? true;
   const faces = new Map<string, CachedFontFace>();
   const sheets = new Map<string, CachedStylesheet>();
+  const faceIndex = new Map<string, FaceIndexEntry>();
+  const sheetIndex = new Map<string, SheetIndexEntry>();
   let bytesUsed = 0;
   let dbPromise: Promise<IDBDatabase | null> | null = null;
+  let hydratedPromise: Promise<void> | null = null;
 
   function db() {
     if (!persistent) return Promise.resolve(null);
@@ -210,36 +304,137 @@ export function createGoogleFontCache(
     return dbPromise;
   }
 
-  function evictIfNeeded(needed: number): readonly string[] {
-    const evicted: string[] = [];
+  function removeSheet(url: string, evictedSheets: string[]): void {
+    const meta = sheetIndex.get(url);
 
-    if (bytesUsed + needed <= maxBytes) return evicted;
+    if (meta === undefined) return;
+    sheetIndex.delete(url);
+    sheets.delete(url);
+    bytesUsed -= meta.byteLength;
+    evictedSheets.push(url);
+  }
 
-    const ordered = Array.from(faces.values()).toSorted((a, b) => a.accessedAt - b.accessedAt);
+  function evictFor(needed: number): EvictedKeys {
+    const evictedFaces: string[] = [];
+    const evictedSheets: string[] = [];
 
-    for (const entry of ordered) {
-      if (bytesUsed + needed <= maxBytes) break;
-      faces.delete(entry.url);
-      bytesUsed -= entry.bytes.byteLength;
-      evicted.push(entry.url);
+    if (bytesUsed + needed <= maxBytes) return { evictedFaces, evictedSheets };
+
+    const candidates: (
+      | { readonly kind: "face"; readonly url: string; readonly accessedAt: number }
+      | { readonly kind: "sheet"; readonly url: string; readonly accessedAt: number }
+    )[] = [];
+
+    for (const [url, meta] of faceIndex) {
+      candidates.push({ kind: "face", url, accessedAt: meta.accessedAt });
     }
+
+    for (const [url, meta] of sheetIndex) {
+      candidates.push({ kind: "sheet", url, accessedAt: meta.accessedAt });
+    }
+
+    candidates.sort((a, b) => a.accessedAt - b.accessedAt);
+
+    for (const item of candidates) {
+      if (bytesUsed + needed <= maxBytes) break;
+
+      if (item.kind === "sheet") {
+        removeSheet(item.url, evictedSheets);
+        continue;
+      }
+
+      const meta = faceIndex.get(item.url);
+
+      if (meta === undefined) continue;
+      faceIndex.delete(item.url);
+      faces.delete(item.url);
+      bytesUsed -= meta.byteLength;
+      evictedFaces.push(item.url);
+
+      // Drop stylesheets referencing an evicted face so stale manifests do not accumulate.
+      for (const [sheetUrl, sheetMeta] of Array.from(sheetIndex.entries())) {
+        if (sheetMeta.faceUrls.includes(item.url)) {
+          removeSheet(sheetUrl, evictedSheets);
+        }
+      }
+    }
+
+    return { evictedFaces, evictedSheets };
+  }
+
+  function ensureHydrated(database: IDBDatabase | null): Promise<void> {
+    if (database === null) return Promise.resolve();
+
+    hydratedPromise ??= (async () => {
+      const [storedFaces, storedSheets] = await Promise.all([
+        idbReadAllFaces(database),
+        idbReadAllSheets(database),
+      ]);
+
+      for (const face of storedFaces) {
+        if (faceIndex.has(face.url)) continue;
+        faceIndex.set(face.url, {
+          byteLength: face.bytes.byteLength,
+          accessedAt: face.accessedAt,
+        });
+        bytesUsed += face.bytes.byteLength;
+      }
+
+      for (const sheet of storedSheets) {
+        if (sheetIndex.has(sheet.url)) continue;
+        const size = sheetByteLength(sheet);
+
+        sheetIndex.set(sheet.url, {
+          byteLength: size,
+          accessedAt: sheet.accessedAt,
+          faceUrls: sheet.faces.map((face) => face.url),
+        });
+        bytesUsed += size;
+      }
+
+      const evicted = evictFor(0);
+      await applyEvictions(database, evicted);
+    })();
+
+    return hydratedPromise;
+  }
+
+  function recordFace(face: CachedFontFace) {
+    const size = face.bytes.byteLength;
+    const existing = faceIndex.get(face.url);
+
+    if (existing !== undefined) {
+      bytesUsed -= existing.byteLength;
+      faceIndex.delete(face.url);
+      faces.delete(face.url);
+    }
+
+    const evicted = evictFor(size);
+    faces.set(face.url, face);
+    faceIndex.set(face.url, { byteLength: size, accessedAt: face.accessedAt });
+    bytesUsed += size;
 
     return evicted;
   }
 
-  function storeMemoryFace(face: CachedFontFace): readonly string[] {
-    if (face.bytes.byteLength > maxBytes) return [];
-
-    const existing = faces.get(face.url);
+  function recordSheet(sheet: CachedStylesheet) {
+    const size = sheetByteLength(sheet);
+    const existing = sheetIndex.get(sheet.url);
 
     if (existing !== undefined) {
-      bytesUsed -= existing.bytes.byteLength;
-      faces.delete(face.url);
+      bytesUsed -= existing.byteLength;
+      sheetIndex.delete(sheet.url);
+      sheets.delete(sheet.url);
     }
 
-    const evicted = evictIfNeeded(face.bytes.byteLength);
-    faces.set(face.url, face);
-    bytesUsed += face.bytes.byteLength;
+    const evicted = evictFor(size);
+    sheets.set(sheet.url, sheet);
+    sheetIndex.set(sheet.url, {
+      byteLength: size,
+      accessedAt: sheet.accessedAt,
+      faceUrls: sheet.faces.map((face) => face.url),
+    });
+    bytesUsed += size;
 
     return evicted;
   }
@@ -250,16 +445,21 @@ export function createGoogleFontCache(
     getStylesheet: (url) =>
       Effect.tryPromise({
         try: async () => {
+          const database = await db();
+          await ensureHydrated(database);
           const memory = sheets.get(url);
 
           if (memory !== undefined) {
             const refreshed = { ...memory, accessedAt: Date.now() };
             sheets.set(url, refreshed);
+            const meta = sheetIndex.get(url);
+
+            if (meta !== undefined) meta.accessedAt = refreshed.accessedAt;
+
+            if (database !== null) await idbWrite(database, sheetStoreName, refreshed);
 
             return refreshed;
           }
-
-          const database = await db();
 
           if (database === null) return undefined;
           const stored = await idbReadStylesheet(database, url);
@@ -267,6 +467,10 @@ export function createGoogleFontCache(
           if (stored === undefined) return undefined;
           const refreshed = { ...stored, accessedAt: Date.now() };
           sheets.set(url, refreshed);
+          const meta = sheetIndex.get(url);
+
+          if (meta !== undefined) meta.accessedAt = refreshed.accessedAt;
+          await idbWrite(database, sheetStoreName, refreshed);
 
           return refreshed;
         },
@@ -276,8 +480,13 @@ export function createGoogleFontCache(
     putStylesheet: (sheet) =>
       Effect.tryPromise({
         try: async () => {
-          sheets.set(sheet.url, sheet);
           const database = await db();
+          await ensureHydrated(database);
+          const size = sheetByteLength(sheet);
+
+          if (size > maxBytes) return;
+          const evicted = recordSheet(sheet);
+          await applyEvictions(database, evicted);
 
           if (database !== null) await idbWrite(database, sheetStoreName, sheet);
         },
@@ -287,23 +496,32 @@ export function createGoogleFontCache(
     getFace: (url) =>
       Effect.tryPromise({
         try: async () => {
+          const database = await db();
+          await ensureHydrated(database);
           const memory = faces.get(url);
 
           if (memory !== undefined) {
             const refreshed = { ...memory, accessedAt: Date.now() };
             faces.set(url, refreshed);
+            const meta = faceIndex.get(url);
+
+            if (meta !== undefined) meta.accessedAt = refreshed.accessedAt;
+
+            if (database !== null) await idbWrite(database, faceStoreName, refreshed);
 
             return refreshed;
           }
-
-          const database = await db();
 
           if (database === null) return undefined;
           const stored = await idbReadFace(database, url);
 
           if (stored === undefined) return undefined;
           const refreshed = { ...stored, accessedAt: Date.now() };
-          storeMemoryFace(refreshed);
+          faces.set(url, refreshed);
+          const meta = faceIndex.get(url);
+
+          if (meta !== undefined) meta.accessedAt = refreshed.accessedAt;
+          await idbWrite(database, faceStoreName, refreshed);
 
           return refreshed;
         },
@@ -313,14 +531,14 @@ export function createGoogleFontCache(
     putFace: (face) =>
       Effect.tryPromise({
         try: async () => {
-          if (face.bytes.byteLength > maxBytes) return;
-          const evicted = storeMemoryFace(face);
           const database = await db();
+          await ensureHydrated(database);
 
-          if (database === null) return;
+          if (face.bytes.byteLength > maxBytes) return;
+          const evicted = recordFace(face);
+          await applyEvictions(database, evicted);
 
-          await Promise.all(evicted.map((key) => idbDelete(database, faceStoreName, key)));
-          await idbWrite(database, faceStoreName, face);
+          if (database !== null) await idbWrite(database, faceStoreName, face);
         },
         catch: () => new FontCacheError({ reason: "Failed to write cached face" }),
       }).pipe(Effect.orElseSucceed(() => undefined)),
@@ -344,7 +562,10 @@ export function createGoogleFontCache(
         try: async () => {
           faces.clear();
           sheets.clear();
+          faceIndex.clear();
+          sheetIndex.clear();
           bytesUsed = 0;
+          hydratedPromise = Promise.resolve();
           const database = await db();
 
           if (database === null) return;
