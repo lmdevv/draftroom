@@ -1,3 +1,5 @@
+import type { IncomingMessage } from "node:http";
+
 /** Configuration for a fixed-key sliding-window rate limiter. */
 export interface SlidingWindowOptions {
   readonly windowMs: number;
@@ -91,4 +93,20 @@ export function createRateLimiter(options: SlidingWindowOptions): SlidingWindowL
       else buckets.delete(key);
     },
   };
+}
+
+/**
+ * Address used to count one client's failed attempts. Behind a trusted proxy this is the last
+ * `X-Forwarded-For` entry, which the proxy added itself. Earlier entries come from the client.
+ */
+export function clientAddress(req: IncomingMessage, trustProxy: boolean): string {
+  if (trustProxy) {
+    const header = req.headers["x-forwarded-for"];
+    const raw = Array.isArray(header) ? header.join(",") : header;
+    const last = raw?.split(",").at(-1)?.trim();
+
+    if (last !== undefined && last.length > 0) return last;
+  }
+
+  return req.socket.remoteAddress ?? "unknown";
 }

@@ -718,6 +718,82 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
     expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.fill).toBe("#0f9d7a");
   });
 
+  describe("when the server closes the connection", () => {
+    class FakeSocket extends EventTarget {
+      static readonly OPEN = 1;
+      static opened: FakeSocket[] = [];
+      readonly readyState = 1;
+
+      constructor() {
+        super();
+        FakeSocket.opened.push(this);
+      }
+
+      send(): void {}
+
+      close(): void {}
+
+      closeFromServer(code: number): void {
+        const event = Object.assign(new Event("close"), { code });
+        this.dispatchEvent(event);
+      }
+
+      receive(message: ServerMessage): void {
+        this.dispatchEvent(new MessageEvent("message", { data: encodeServerMessage(message) }));
+      }
+    }
+
+    async function connectClient(roomId: string) {
+      FakeSocket.opened = [];
+      vi.stubGlobal("WebSocket", FakeSocket);
+
+      const client = new CollabClient(testRoomConfig(roomId), {
+        storageBackend: createMemoryCollabStorage(),
+        lockProvider: createMemoryLockProvider(),
+      });
+
+      await client.start(quietHandlers());
+      const socket = FakeSocket.opened[0];
+
+      if (socket === undefined) throw new Error("The client did not connect");
+      vi.useFakeTimers();
+
+      return { client, socket };
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("stops instead of taking the connection back from a newer tab", async () => {
+      const { client, socket } = await connectClient("room_superseded");
+      socket.closeFromServer(4000);
+      vi.advanceTimersByTime(60_000);
+
+      expect(FakeSocket.opened).toHaveLength(1);
+      expect(client.getSnapshot().status).toBe("access-denied");
+      expect(client.getSnapshot().accessError?.code).toBe("superseded");
+      client.stop();
+    });
+
+    it("keeps trying while the server still holds its dropped connection", async () => {
+      const { client, socket } = await connectClient("room_in_use");
+      socket.receive(
+        ServerMessage.cases.ServerError.make({
+          code: "ClientIdInUse",
+          message: "Client ID is already in use by another collaborator.",
+        }),
+      );
+      socket.closeFromServer(4409);
+
+      expect(client.getSnapshot().status).toBe("offline");
+      expect(client.getSnapshot().accessError).toBeNull();
+      vi.advanceTimersByTime(1_000);
+      expect(FakeSocket.opened).toHaveLength(2);
+      client.stop();
+    });
+  });
+
   it("surfaces distinct access errors for invalid, revoked, expired, team-only, and not-found links and preserves unsynced edits", () => {
     const doc = fromSheet(sample);
     const replica = designToReplica(doc);

@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, assert, describe, it } from "vitest";
-import { Effect, Option, Predicate, Redacted, Schema } from "effect";
+import { Effect, Layer, Option, Predicate, Redacted, Schema } from "effect";
 import { WebSocket } from "ws";
 import {
   ClientId,
@@ -10,6 +10,7 @@ import {
   LayerId,
   newLayer,
   OperationSeq,
+  PrincipalId,
   RoomId,
   ServerMessage,
   ServerSeq,
@@ -19,6 +20,7 @@ import {
   type PresencePayload,
   type SyncPatch,
 } from "@draftroom/core";
+import { Service as AccessService, type Interface as AccessInterface } from "./access.ts";
 import {
   MailDeliveryError,
   type InviteMailMessage,
@@ -1266,6 +1268,96 @@ describe("sharing, roles, invitations, and security enforcement", () => {
     assert.strictEqual(adminClosed.code, 4401);
   });
 
+  it("delivers an edit committed while another collaborator is still joining", async () => {
+    const authorizeCalls = new Map<string, number>();
+    const joinReleased = Promise.withResolvers<void>();
+    const joinWaiting = Promise.withResolvers<void>();
+
+    const slowRecheckAccess: AccessInterface = {
+      authorize: (input) =>
+        Effect.gen(function* () {
+          const caller = String(input.clientId);
+          const call = (authorizeCalls.get(caller) ?? 0) + 1;
+          authorizeCalls.set(caller, call);
+
+          if (caller === "late-joiner" && call === 2) {
+            joinWaiting.resolve();
+            yield* Effect.promise(() => joinReleased.promise);
+          }
+
+          return {
+            roomId: input.roomId,
+            principalId: PrincipalId.make("principal-" + caller),
+            displayName: caller,
+            role: "editor" as const,
+            isAnonymous: false,
+            authSource: { kind: "roomToken" as const, tokenHash: caller },
+          };
+        }),
+      issueToken: () => Effect.succeed(Redacted.make("room-token")),
+      revokeToken: () => Effect.void,
+    };
+
+    const { server } = await spawn({
+      accessLayer: Layer.succeed(AccessService, slowRecheckAccess),
+    });
+
+    const doc = starterDesign();
+    const pageId = doc.pages[0].id;
+    const { roomId } = await server.createRoom({ design: doc });
+
+    const join = (clientId: string) =>
+      ClientMessage.cases.Join.make({
+        roomId,
+        clientId: ClientId.make(clientId),
+        token: "room-token",
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence(clientId, pageId),
+      });
+
+    const writer = connect(server.wsUrl);
+    await writer.open();
+    writer.send(join("writer"));
+    await writer.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Writer Welcome",
+    );
+
+    const joiner = connect(server.wsUrl);
+    await joiner.open();
+    joiner.send(join("late-joiner"));
+    await joinWaiting.promise;
+
+    writer.send(
+      ClientMessage.cases.PushPatch.make({
+        patch: {
+          opId: makeOpId("writer", 1),
+          ops: [{ op: "doc.name", value: "Edited during join" }],
+        },
+      }),
+    );
+
+    const accepted = await writer.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PatchAccepted" }> =>
+        Predicate.isTagged(msg, "PatchAccepted"),
+      "Writer PatchAccepted",
+    );
+
+    joinReleased.resolve();
+
+    const welcome = await joiner.next();
+    assert.isTrue(Predicate.isTagged(welcome, "Welcome"));
+
+    const missed = await joiner.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PatchAccepted" }> =>
+        Predicate.isTagged(msg, "PatchAccepted"),
+      "Joiner PatchAccepted",
+    );
+
+    assert.deepStrictEqual(missed.confirmed, accepted.confirmed);
+  });
+
   it("enforces verified member displayName and marks guests in presence broadcasts and Welcome.peers", async () => {
     const { server } = await spawn();
     const doc = starterDesign();
@@ -1405,6 +1497,23 @@ describe("sharing, roles, invitations, and security enforcement", () => {
 
     assert.strictEqual(guestJoinPresence.peer.isGuest, true);
 
+    // A guest's agent is a guest too.
+    guestSock.send(
+      ClientMessage.cases.AgentPresence.make({
+        agentId: ClientId.make("guest-agent"),
+        presence: makePresence("Alice Admin", pageId),
+      }),
+    );
+
+    const guestAgentPresence = await aliceSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PresenceBroadcast" }> =>
+        Predicate.isTagged(msg, "PresenceBroadcast") && msg.peer.clientId === "guest-agent",
+      "Guest agent presence",
+    );
+
+    assert.strictEqual(guestAgentPresence.peer.kind, "mcp");
+    assert.strictEqual(guestAgentPresence.peer.isGuest, true);
+
     guestSock.send(
       ClientMessage.cases.PresenceUpdate.make({
         presence: {
@@ -1540,7 +1649,7 @@ describe("sharing, roles, invitations, and security enforcement", () => {
       assert.fail("Duplicate clientId from guest must be rejected with ServerError");
     }
 
-    assert.strictEqual(hijackMsg.code, "Unauthorized");
+    assert.strictEqual(hijackMsg.code, "ClientIdInUse");
     const hijackClose = await hijackGuest.waitClose();
     assert.strictEqual(hijackClose.code, 4409);
 
@@ -1564,7 +1673,7 @@ describe("sharing, roles, invitations, and security enforcement", () => {
       assert.fail("Duplicate clientId from another member must be rejected with ServerError");
     }
 
-    assert.strictEqual(bobHijackMsg.code, "Unauthorized");
+    assert.strictEqual(bobHijackMsg.code, "ClientIdInUse");
     const bobHijackClose = await hijackBob.waitClose();
     assert.strictEqual(bobHijackClose.code, 4409);
 
@@ -1607,7 +1716,7 @@ describe("sharing, roles, invitations, and security enforcement", () => {
       assert.fail("Anonymous guest duplicate clientId must be rejected with ServerError");
     }
 
-    assert.strictEqual(guest2Msg.code, "Unauthorized");
+    assert.strictEqual(guest2Msg.code, "ClientIdInUse");
     const guest2Close = await guest2.waitClose();
     assert.strictEqual(guest2Close.code, 4409);
 
@@ -1962,7 +2071,8 @@ describe("sharing, roles, invitations, and security enforcement", () => {
 
     assert.strictEqual(welcome.role, "admin");
 
-    // 2. With trustProxy=true, leftmost X-Forwarded-For separates clients behind a proxy.
+    // 2. With trustProxy=true, the address appended by the proxy (the last one) identifies the client.
+    // Everything before it came from the client, so changing it must not reset the failure count.
     const proxied = await spawn({
       trustProxy: true,
       rateLimits: {
@@ -1978,7 +2088,7 @@ describe("sharing, roles, invitations, and security enforcement", () => {
           headers: {
             Origin: "http://127.0.0.1:4175",
             Authorization: "Bearer bad-a-" + String(i),
-            "X-Forwarded-For": "198.51.100.1, 10.0.0.1",
+            "X-Forwarded-For": "203.0.113." + String(i) + ", 198.51.100.1",
           },
         }),
       ),
@@ -1993,7 +2103,7 @@ describe("sharing, roles, invitations, and security enforcement", () => {
       headers: {
         Origin: "http://127.0.0.1:4175",
         Authorization: "Bearer bad-a-3",
-        "X-Forwarded-For": "198.51.100.1, 10.0.0.1",
+        "X-Forwarded-For": "203.0.113.77, 198.51.100.1",
       },
     });
 
@@ -2005,7 +2115,7 @@ describe("sharing, roles, invitations, and security enforcement", () => {
       headers: {
         Origin: "http://127.0.0.1:4175",
         Authorization: "Bearer bad-b-1",
-        "X-Forwarded-For": "198.51.100.2, 10.0.0.1",
+        "X-Forwarded-For": "203.0.113.77, 198.51.100.2",
       },
     });
 

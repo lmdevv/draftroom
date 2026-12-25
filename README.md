@@ -340,18 +340,18 @@ Creating a new shared room (`POST /api/rooms`) requires either a server admin cr
 
 ### Environment variables
 
-| Variable                | Default                        | Description                                                                                                                  |
-| ----------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
-| `HOST`                  | `127.0.0.1`                    | Interface to bind (`127.0.0.1` is recommended when running behind a local reverse proxy).                                    |
-| `PORT`                  | `4176`                         | TCP port for HTTP and WebSocket traffic (`/ws` and `/collab`).                                                               |
-| `DB_PATH`               | `./draftroom-collab.sqlite`    | Path to the SQLite database file.                                                                                            |
-| `PUBLIC_URL`            | Bound listen URL               | Public external `https://` (or `http://` for loopback) URL embedded in share and invitation links.                           |
-| `ALLOWED_ORIGINS`       | Loopback origins only          | Comma-separated list of allowed browser origins for CORS, WebSocket upgrades, and invitation links.                          |
-| `TRUST_PROXY`           | `0` (disabled)                 | Set to `1` only behind a trusted reverse proxy so failure rate limiting reads the leftmost client IP from `X-Forwarded-For`. |
-| `ADMIN_TOKEN`           | Auto-generated                 | Pre-configured server admin credential (hashed into SQLite; skips writing `<DB_PATH>.admin-token`).                          |
-| `ADMIN_TOKEN_PATH`      | `<DB_PATH>.admin-token`        | Custom `0600` file path for the first-start generated admin credential.                                                      |
-| `ALLOW_LOOPBACK_CREATE` | `0` (disabled)                 | Set to `1` to allow unauthenticated `POST /api/rooms` strictly from loopback clients when bound to loopback.                 |
-| `MAIL_SINK_DIR`         | `<dirname(DB_PATH)>/mail-sink` | Directory where the default local file mail sink writes outgoing invitation JSON files (`0600`).                             |
+| Variable                | Default                        | Description                                                                                                       |
+| ----------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `HOST`                  | `127.0.0.1`                    | Interface to bind (`127.0.0.1` is recommended when running behind a local reverse proxy).                         |
+| `PORT`                  | `4176`                         | TCP port for HTTP and WebSocket traffic (`/ws` and `/collab`).                                                    |
+| `DB_PATH`               | `./draftroom-collab.sqlite`    | Path to the SQLite database file.                                                                                 |
+| `PUBLIC_URL`            | Bound listen URL               | Public external `https://` (or `http://` for loopback) URL embedded in share and invitation links.                |
+| `ALLOWED_ORIGINS`       | Loopback origins only          | Comma-separated list of allowed browser origins for CORS, WebSocket upgrades, and invitation links.               |
+| `TRUST_PROXY`           | `0` (disabled)                 | Set to `1` only behind a trusted reverse proxy so failure rate limiting reads the last `X-Forwarded-For` address. |
+| `ADMIN_TOKEN`           | Auto-generated                 | Pre-configured server admin credential (hashed into SQLite; skips writing `<DB_PATH>.admin-token`).               |
+| `ADMIN_TOKEN_PATH`      | `<DB_PATH>.admin-token`        | Custom `0600` file path for the first-start generated admin credential.                                           |
+| `ALLOW_LOOPBACK_CREATE` | `0` (disabled)                 | Set to `1` to allow unauthenticated `POST /api/rooms` strictly from loopback clients when bound to loopback.      |
+| `MAIL_SINK_DIR`         | `<dirname(DB_PATH)>/mail-sink` | Directory where the default local file mail sink writes outgoing invitation JSON files (`0600`).                  |
 
 ### Running behind an HTTPS reverse proxy
 
@@ -360,7 +360,7 @@ The Draftroom editor refuses to send credentials or open WebSocket connections o
 1. Bind Draftroom's server to loopback (`HOST=127.0.0.1 PORT=4176`) and proxy HTTPS requests and WebSocket upgrades (`Upgrade` / `Connection` headers on `/ws`) from your reverse proxy to `http://127.0.0.1:4176`.
 2. Set `PUBLIC_URL=https://collab.example.com` so invitation and share links point to `wss://collab.example.com/ws` instead of the internal bind address. Invitations are refused if the server still points at a wildcard bind address (`0.0.0.0` / `::`) or a loopback address for a non-loopback editor origin.
 3. Set `ALLOWED_ORIGINS=https://design.example.com` to the exact origin(s) serving the Draftroom editor.
-4. Set `TRUST_PROXY=1` only when your reverse proxy strips untrusted incoming `X-Forwarded-For` headers and sets the real client IP.
+4. Set `TRUST_PROXY=1` only when one reverse proxy sits in front of the server and adds the client address to `X-Forwarded-For` (Caddy does this by default; Nginx needs `proxy_add_x_forwarded_for`). Draftroom reads the last address, because clients can forge the earlier ones.
 
 ### Invitation mail delivery
 
