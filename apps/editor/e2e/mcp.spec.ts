@@ -2794,3 +2794,39 @@ test("MCP rejects a token batch that would restyle a locked branch on another pa
     await client.close();
   }
 });
+
+test("MCP write_html loads images and rejects the whole edit when one cannot load", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+
+    await invoke(client, "write_html", {
+      mode: "insert-children",
+      targetNodeId: "poster",
+      html: '<img layer-name="Dot" style="width:40px;height:40px" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==">',
+    });
+    await expect(page.locator('[data-name="Dot"]')).toHaveCSS(
+      "background-image",
+      /data:image\/png;base64,/,
+    );
+
+    const refused = await client.callTool({
+      name: "write_html",
+      arguments: {
+        mode: "insert-children",
+        targetNodeId: "poster",
+        html: '<img layer-name="Absent" src="http://127.0.0.1:9/absent.png">',
+      },
+    });
+
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused)).toContain("Could not load image: Absent");
+    await expect(page.locator('[data-name="Absent"]')).toHaveCount(0);
+  } finally {
+    await client.close();
+  }
+});

@@ -1,15 +1,19 @@
 import { Effect, Option, Predicate, Schema, Struct } from "effect";
 import {
+  blurFilter,
   Color,
   FontAxes,
   FontFeatures,
   genericFontFamilies,
   googleFamilyOf,
   LocalFamily,
+  parseFilterCss,
   typographyOf,
   underlineBounds,
   underlineStyles,
+  type FilterTarget,
   type Layer,
+  type LayerFilter,
   type Patch,
   type TextUnderline,
   type Typography,
@@ -97,6 +101,18 @@ const radiusProperties: ReadonlyMap<string, Corner | "all"> = new Map([
   ["border-bottom-right-radius", "bottomRight"],
   ["borderBottomLeftRadius", "bottomLeft"],
   ["border-bottom-left-radius", "bottomLeft"],
+]);
+
+type FilterInput = { readonly target: FilterTarget; readonly legacyBlur: boolean };
+
+const filterProperties: ReadonlyMap<string, FilterInput> = new Map([
+  ["filter", { target: "layer", legacyBlur: false }],
+  ["backdropFilter", { target: "backdrop", legacyBlur: false }],
+  ["backdrop-filter", { target: "backdrop", legacyBlur: false }],
+  ["WebkitBackdropFilter", { target: "backdrop", legacyBlur: false }],
+  ["-webkit-backdrop-filter", { target: "backdrop", legacyBlur: false }],
+  ["blur", { target: "layer", legacyBlur: true }],
+  ["backdropBlur", { target: "backdrop", legacyBlur: true }],
 ]);
 
 const pixelPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i;
@@ -470,6 +486,26 @@ function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Pat
   return key satisfies never;
 }
 
+function parseFilterUpdate(
+  raw: StyleValue,
+  input: FilterInput,
+): readonly LayerFilter[] | undefined {
+  if (input.legacyBlur) {
+    const px = parsePixel(raw);
+
+    if (px === undefined || px < 0) return undefined;
+
+    return px > 0 ? [blurFilter(px, input.target, true)] : [];
+  }
+
+  if (Predicate.isNumber(raw)) return undefined;
+  const parsed = parseFilterCss(raw, input.target);
+
+  if (parsed === undefined || parsed.unsupported) return undefined;
+
+  return parsed.filters;
+}
+
 /** Reject a whole update if any property is invalid or two names address the same field. */
 export function stylePatch(
   layer: Layer,
@@ -477,9 +513,25 @@ export function stylePatch(
 ): Effect.Effect<Patch, InvalidStyle> {
   const seen = new Set<StyleProperty>();
   const corners = new Set<Corner | "all">();
+  const filterTargetsSeen = new Set<FilterTarget>();
   const patch: Patch = {};
 
   for (const [property, raw] of Object.entries(styles)) {
+    const filterInput = filterProperties.get(property);
+
+    if (filterInput !== undefined) {
+      if (layer.group === true || filterTargetsSeen.has(filterInput.target))
+        return Effect.fail(new InvalidStyle({ property }));
+      const parsed = parseFilterUpdate(raw, filterInput);
+
+      if (parsed === undefined) return Effect.fail(new InvalidStyle({ property }));
+      const existing = patch.filters ?? layer.filters ?? [];
+      const preserved = existing.filter((entry) => entry.target !== filterInput.target);
+      Object.assign(patch, { filters: [...preserved, ...parsed] });
+      filterTargetsSeen.add(filterInput.target);
+      continue;
+    }
+
     const corner = radiusProperties.get(property);
 
     if (corner !== undefined) {
@@ -522,7 +574,7 @@ export function stylePatch(
     seen.add(key);
   }
 
-  if (seen.size === 0 && corners.size === 0)
+  if (seen.size === 0 && corners.size === 0 && filterTargetsSeen.size === 0)
     return Effect.fail(new InvalidStyle({ property: "styles" }));
 
   return Effect.succeed(patch);

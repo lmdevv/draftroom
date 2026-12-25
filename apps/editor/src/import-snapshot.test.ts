@@ -510,4 +510,65 @@ describe("convertSnapshotDocument", () => {
       expect(Result.isFailure(invalid)).toBe(true);
     }
   });
+
+  it("imports ordered layer and backdrop filter chains from snapshots and reports unsupported functions", () => {
+    const filteredNode: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "Filtered",
+      rect: { x: 20, y: 20, width: 200, height: 100 },
+      style: makeStyle({
+        backgroundColor: "rgb(204, 102, 51)",
+        filter: "invert(1) brightness(0.5) hue-rotate(45deg)",
+        backdropFilter: "blur(10px) saturate(1.8)",
+      }),
+      children: [],
+    };
+
+    const partialNode: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "Partial",
+      rect: { x: 240, y: 20, width: 120, height: 80 },
+      style: makeStyle({
+        backgroundColor: "rgb(30, 41, 59)",
+        filter: "contrast(1.4) drop-shadow(0px 4px 8px rgb(0, 0, 0))",
+      }),
+      children: [],
+    };
+
+    const snapshot: SnapshotDocument = {
+      title: "Filters",
+      viewportWidth: 640,
+      contentHeight: 320,
+      htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+      htmlBackgroundImage: "none",
+      omissions: [],
+      body: {
+        kind: "element",
+        tagName: "BODY",
+        name: undefined,
+        rect: { x: 0, y: 0, width: 640, height: 320 },
+        style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
+        children: [filteredNode, partialNode],
+      },
+    };
+
+    const result = Effect.runSync(
+      convertSnapshotDocument(snapshot, { viewportWidth: 640, origin: { x: 0, y: 0 } }, freshIds()),
+    );
+
+    const byName = new Map(result.layers.map((layer) => [layer.name, layer]));
+    expect(byName.get("Filtered")?.filters).toEqual([
+      { kind: "invert", target: "layer", visible: true, value: 100, unit: "%" },
+      { kind: "brightness", target: "layer", visible: true, value: 50, unit: "%" },
+      { kind: "hue-rotate", target: "layer", visible: true, value: 45, unit: "deg" },
+      { kind: "blur", target: "backdrop", visible: true, value: 10, unit: "px" },
+      { kind: "saturate", target: "backdrop", visible: true, value: 180, unit: "%" },
+    ]);
+    expect(byName.get("Partial")?.filters).toEqual([
+      { kind: "contrast", target: "layer", visible: true, value: 140, unit: "%" },
+    ]);
+    expect(result.omissions).toContain("unsupported filters");
+  });
 });

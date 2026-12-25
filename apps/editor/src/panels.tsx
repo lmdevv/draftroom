@@ -36,6 +36,7 @@ import {
   Ungroup,
 } from "lucide-react";
 import {
+  formatFilterCss,
   isBreakpointArtboard,
   typographyOf,
   type DesignFile,
@@ -1007,16 +1008,16 @@ export function Inspector({
                       <dd>{inspected.overflow ?? "hidden"}</dd>
                     </div>
                   ) : null}
-                  {(inspected.backdropBlur ?? 0) > 0 ? (
+                  {formatFilterCss(inspected.filters, "backdrop") !== undefined ? (
                     <div>
-                      <dt>Backdrop blur</dt>
-                      <dd>{inspected.backdropBlur}px</dd>
+                      <dt>Backdrop filter</dt>
+                      <dd>{formatFilterCss(inspected.filters, "backdrop")}</dd>
                     </div>
                   ) : null}
-                  {(inspected.blur ?? 0) > 0 ? (
+                  {formatFilterCss(inspected.filters, "layer") !== undefined ? (
                     <div>
-                      <dt>Blur</dt>
-                      <dd>{inspected.blur}px</dd>
+                      <dt>Filter</dt>
+                      <dd>{formatFilterCss(inspected.filters, "layer")}</dd>
                     </div>
                   ) : null}
                   {type !== undefined ? (

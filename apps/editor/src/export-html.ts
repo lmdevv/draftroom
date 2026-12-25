@@ -363,6 +363,7 @@ function render(
   const googleFaces = new Map<string, GoogleExportFace & { text: string }>();
 
   const props = new Map<HTMLElement, CSSProperties>();
+  const webkitBackdrops = new Map<HTMLElement, string>();
   const bindings = new Map<Element, { prop: ComponentProp; hidden: boolean }>();
   const linked = new Map<Element, LinkedInstance>();
 
@@ -375,8 +376,12 @@ function render(
   function style(element: HTMLElement, properties: CSSProperties) {
     if (target === "jsx" || target === "tsx")
       props.set(element, { ...props.get(element), ...properties });
-    else
+    else {
       for (const [name, value] of declarations(properties)) element.style.setProperty(name, value);
+
+      if (target === "html" && Predicate.isString(properties.WebkitBackdropFilter))
+        webkitBackdrops.set(element, properties.WebkitBackdropFilter);
+    }
   }
 
   function branch(node: Layer, parent?: Layer): HTMLElement {
@@ -622,6 +627,18 @@ function render(
   }
 
   doc.body.append(selected);
+
+  for (const [element, value] of webkitBackdrops) {
+    const current = element.getAttribute("style") ?? "";
+
+    if (!current.includes("-webkit-backdrop-filter:")) {
+      const separator = current === "" || current.trimEnd().endsWith(";") ? " " : "; ";
+      element.setAttribute(
+        "style",
+        (current === "" ? "" : current + separator) + "-webkit-backdrop-filter: " + value + ";",
+      );
+    }
+  }
 
   return {
     doc,

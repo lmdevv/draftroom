@@ -578,7 +578,7 @@ Draftroom now exposes read-only and optional file-scoped edit tools to eligible 
 
 ## Figma JSON and clipboard import
 
-Opening a Figma JSON export or pasting marked JSON/SVG Figma clipboard payloads now creates editable native Draftroom layers in one undoable step. The [Figma importer](../apps/editor/src/import-figma.ts) preserves hierarchy, auto-layout, per-edge padding, corner radii, fills, strokes, typography and vector geometry while reporting unsupported constructs in an omission summary and rejecting malformed payloads without changing the document. Pen editing also uses measured vector positions inside auto-layout frames. [Unit tests](../apps/editor/src/import-figma.test.ts) and [browser tests](../apps/editor/e2e/figma-import.spec.ts) cover both JSON file open and clipboard paste. Proprietary binary clipboard payloads and live component links remain unsupported.
+Opening a Figma JSON export or pasting marked JSON/SVG Figma clipboard payloads now creates editable native Draftroom layers in one undoable step. The [Figma importer](../apps/editor/src/import-figma.ts) preserves hierarchy, auto-layout, per-edge padding, corner radii, fills, strokes, typography and vector geometry while reporting unsupported constructs in an omission summary and rejecting malformed payloads without changing the document. Pen editing also uses measured vector positions inside auto-layout frames. [Unit tests](../apps/editor/src/import-figma.test.ts) and [browser tests](../apps/editor/e2e/figma-import.spec.ts) cover both JSON file open and clipboard paste. The importer also reads Figma's binary clipboard format, including paste on top and paste to replace. Components arrive as detached layers. Missing images can be fetched with a Figma token, which is not saved. The binary tests use generated payloads. A copy from the real Figma app is still untested, and live component links remain unsupported.
 
 ## Responsive breakpoint artboards
 
@@ -622,6 +622,16 @@ Draftroom now detects Safari user agents (and explicit `?mode=view` / `?viewer=1
 
 Verified on `macOS 27.0.1` (Build `26A434`, `arm64`) against real Apple WebKit (`webkit-2370`, 36/36 WebKit E2E tests passing across `safari-viewer`, `breakpoints`, `color-gamut`, `components`, `pages`, `vector-hi-dpi`, `web-snapshot`, `typography` and `rich-text` toolbar isolation, with visually inspected WebKit screenshots) and macOS Chromium 1248 (505/505 E2E tests and 520/520 unit tests passing after deduplicating macOS FSEvents `Changed` notifications in `apps/desktop/src/documents.ts` and porting E2E keyboard helpers to `ControlOrMeta`). Automated driving of Safari.app `27.0.1` via `safaridriver` requires enabling "Allow remote automation" in Safari Settings.
 
+## Filters, style transfer and pasted images
+
+The inspector has a Filters panel with eight filter types for a layer or its backdrop. Drag a row to change the order. The order is kept in canvas rendering, HTML, CSS, React, Tailwind, PNG, MCP and style transfer. Files with the older blur fields open with matching filters. [Filter tests](../apps/editor/e2e/filters.spec.ts) cover the panel, and [export tests](../apps/editor/e2e/export.spec.ts) compare the pixels of two orders.
+
+Pasted HTML loads `<img>` and inline background images. When a site blocks cross-origin reads, the local server fetches the image. It refuses private and loopback addresses and checks every redirect. A normal paste leaves a sized placeholder and names each image that failed. MCP edits and paste to replace are refused instead. See the [paste tests](../apps/editor/e2e/paste.spec.ts) and [fetcher tests](../apps/editor/server/remote-image.test.ts).
+
+The desktop host does not serve this image endpoint yet. Mount `createRemoteImageHandler` there when the Electron shell merges.
+
 ## Next
 
-All 123 version-one scenarios are now implemented and verified across Linux, macOS Chromium, and Apple WebKit (6 collaboration scenarios remain deferred post-version-one).
+124 scenarios have a passing product test, 28 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
+
+Next, merge the multiplayer server once its fixes for lost edits pass review. Comments, sharing and invitations build on it. Fonts, shaders and the Electron shell are in progress on separate branches. The shader branch must render at full resolution and keep the look of old halftone files before it merges.

@@ -9,12 +9,13 @@ import {
   NumberVariable,
   numberProperties,
   validNumberBinding,
-  documentSchema,
-  Layer,
+  storedDocumentSchema,
+  MigratedLayer,
   validTree,
   validFillToken,
   TypographyToken,
   validTypographyToken,
+  type Layer,
   type LayerId,
   type Sheet,
 } from "./model.ts";
@@ -62,7 +63,7 @@ const page = Schema.Struct({
   id: PageId,
   name: PageName,
   icon: Schema.optionalKey(PageIcon),
-  layers: Schema.Array(Layer),
+  layers: Schema.Array(MigratedLayer),
 }).check(Schema.makeFilter((value) => validTree(value)));
 
 function tokenIndex<T extends { id: string; name: string }>(items: readonly T[]) {
@@ -221,7 +222,7 @@ export function fromSheet(sheet: Sheet): DesignFile {
   };
 }
 
-const legacyDocument = documentSchema.check(
+const legacyDocument = storedDocumentSchema.check(
   Schema.makeFilter((doc) => !doc.layers.some(hasBinding) && validComponents([doc])),
 );
 

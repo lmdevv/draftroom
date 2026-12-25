@@ -1,5 +1,5 @@
 import { Effect, Predicate, Schema } from "effect";
-import { isShaderFill, visibleStroke, type Layer } from "@draftroom/core";
+import { hasVisibleFilters, isShaderFill, visibleStroke, type Layer } from "@draftroom/core";
 import { borderInsets } from "./borders.ts";
 import { standalone } from "./export-html.ts";
 import { contentOffset, type Scene } from "./geometry.ts";
@@ -87,8 +87,7 @@ function nativeSvg(scene: Scene, source: Layer) {
     if (
       layer.kind === "Text" ||
       hasStack(layer) ||
-      (layer.blur ?? 0) > 0 ||
-      (layer.backdropBlur ?? 0) > 0 ||
+      hasVisibleFilters(layer.filters) ||
       layer.shadows?.some((shadow) => shadow.visible) === true ||
       (layer.blendMode && layer.blendMode !== "normal")
     )
