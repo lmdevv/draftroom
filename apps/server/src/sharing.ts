@@ -65,6 +65,7 @@ export function makeSharingAccess(store: RoomStore, members: MembersStore): Acce
           email: session.member.email,
           role: session.member.role,
           isAnonymous: false,
+          expiresAt: session.expiresAt,
           authSource: {
             kind: "member",
             memberId: session.member.memberId,
@@ -106,6 +107,11 @@ export function makeSharingAccess(store: RoomStore, members: MembersStore): Acce
             });
           }
 
+          const effectiveExpiresAt =
+            externalLink.expiresAt !== null
+              ? Math.min(session.expiresAt, externalLink.expiresAt)
+              : session.expiresAt;
+
           return {
             roomId: input.roomId,
             teamId: externalLink.teamId,
@@ -114,6 +120,7 @@ export function makeSharingAccess(store: RoomStore, members: MembersStore): Acce
             email: session.member.email,
             role: "viewer",
             isAnonymous: false,
+            expiresAt: effectiveExpiresAt,
             authSource: { kind: "shareLink", linkId: externalLink.linkId },
           } satisfies Access.AccessGrant;
         }
@@ -174,6 +181,7 @@ export function makeSharingAccess(store: RoomStore, members: MembersStore): Acce
         displayName,
         role: "viewer",
         isAnonymous: true,
+        expiresAt: link.expiresAt,
         authSource: { kind: "shareLink", linkId: link.linkId },
       } satisfies Access.AccessGrant;
     }

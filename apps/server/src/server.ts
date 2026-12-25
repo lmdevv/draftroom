@@ -91,6 +91,8 @@ export interface CollabServerOptions {
   readonly accessLayer?: Layer.Layer<Access.Service>;
   /** Test hook invoked immediately after a patch commits to SQLite and before broadcast. */
   readonly onAfterCommitBeforeBroadcast?: (confirmed: ConfirmedPatch) => void;
+  /** Test hook invoked during Join right before `store.loadRoom` resolves. */
+  readonly onBeforeLoadRoom?: (roomId: RoomId) => void | Promise<void>;
   /** Extension hook for sibling HTTP routes (e.g. canvas comments). */
   readonly onHttpRequest?: (
     req: IncomingMessage,
@@ -177,6 +179,10 @@ type RoomClient = {
   role: AccessRole;
   identity: Access.ConnectionIdentity;
   readonly authSource: Access.AuthSource;
+  expiresAt: number | null;
+  pendingJoin: boolean;
+  revoked: boolean;
+  roleVersion: number;
   presence: PeerPresence;
   readonly agents: Map<ClientId, PeerPresence>;
   lastSeenAt: number;
@@ -369,7 +375,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     const encoded = encodeServerMessage(message);
 
     for (const member of members) {
-      if (member === except || member.socket.readyState !== WebSocket.OPEN) continue;
+      if (member === except || member.pendingJoin || member.socket.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+
       member.socket.send(encoded);
     }
   }
@@ -381,7 +390,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     const peers: PeerPresence[] = [];
 
     for (const member of members) {
-      if (member === except) continue;
+      if (member === except || member.pendingJoin) continue;
       peers.push(member.presence);
 
       for (const agent of member.agents.values()) peers.push(agent);
@@ -395,21 +404,39 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
     if (members === undefined || !members.delete(client)) return;
 
-    for (const agentId of client.agents.keys()) {
-      broadcast(client.roomId, ServerMessage.cases.PeerLeft.make({ clientId: agentId }), client);
-    }
+    if (!client.pendingJoin) {
+      for (const agentId of client.agents.keys()) {
+        broadcast(client.roomId, ServerMessage.cases.PeerLeft.make({ clientId: agentId }), client);
+      }
 
-    client.agents.clear();
-    broadcast(
-      client.roomId,
-      ServerMessage.cases.PeerLeft.make({ clientId: client.clientId }),
-      client,
-    );
+      client.agents.clear();
+      broadcast(
+        client.roomId,
+        ServerMessage.cases.PeerLeft.make({ clientId: client.clientId }),
+        client,
+      );
+    }
 
     if (members.size === 0) {
       rooms.delete(client.roomId);
       store.evictRoom(client.roomId);
     }
+  }
+
+  function isClientExpired(client: RoomClient): boolean {
+    return client.expiresAt !== null && client.expiresAt <= clock();
+  }
+
+  function expireClient(client: RoomClient): void {
+    if (client.revoked) return;
+    client.revoked = true;
+
+    const message =
+      client.authSource.kind === "member"
+        ? "Your session has expired."
+        : "This share link has expired.";
+
+    sendServerError(client.socket, "LinkExpired", message, 4401);
   }
 
   function getConnectionIdentity(
@@ -421,7 +448,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     if (membersSet === undefined) return undefined;
 
     for (const member of membersSet) {
-      if (member.clientId === clientId) return member.identity;
+      if (!member.pendingJoin && member.clientId === clientId) return member.identity;
     }
 
     return undefined;
@@ -438,7 +465,11 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           if (client.authSource.kind === "member" && client.authSource.memberId === memberId) {
             client.role = role;
             client.identity = { ...client.identity, role };
-            sendJson(client.socket, ServerMessage.cases.RoleChanged.make({ role, reason }));
+            client.roleVersion += 1;
+
+            if (!client.pendingJoin) {
+              sendJson(client.socket, ServerMessage.cases.RoleChanged.make({ role, reason }));
+            }
           }
         }
       }
@@ -451,6 +482,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
         for (const client of Array.from(connected)) {
           if (client.authSource.kind === "member" && client.authSource.memberId === memberId) {
+            client.revoked = true;
             sendServerError(client.socket, code, message, closeCode);
           }
         }
@@ -463,6 +495,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
       for (const client of Array.from(connected)) {
         if (client.authSource.kind === "shareLink" && linkIds.has(client.authSource.linkId)) {
+          client.revoked = true;
           sendServerError(client.socket, code, message, closeCode);
         }
       }
@@ -474,6 +507,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
       for (const client of Array.from(connected)) {
         if (client.authSource.kind === "shareLink") {
+          client.revoked = true;
           sendServerError(client.socket, code, message, closeCode);
         }
       }
@@ -485,6 +519,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             client.authSource.kind === "member" &&
             client.authSource.sessionHash === sessionHash
           ) {
+            client.revoked = true;
             sendServerError(client.socket, code, message, closeCode);
           }
         }
@@ -499,6 +534,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     let activeClient: RoomClient | null = null;
     let aborted = false;
     let queue: Promise<void> = Promise.resolve();
+
+    function isSocketDead(): boolean {
+      return aborted || socket.readyState !== WebSocket.OPEN;
+    }
 
     const handshakeTimer = setTimeout(() => {
       if (activeClient === null && socket.readyState === WebSocket.OPEN) {
@@ -614,6 +653,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               return;
             }
 
+            if (options.onBeforeLoadRoom !== undefined) {
+              await options.onBeforeLoadRoom(roomId);
+            }
+
             const loadedResult = await Effect.runPromise(
               store.loadRoom(roomId, lastSeq).pipe(
                 Effect.match({
@@ -664,6 +707,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               role: grant.role,
               identity,
               authSource: grant.authSource,
+              expiresAt: grant.expiresAt ?? null,
+              pendingJoin: true,
+              revoked: false,
+              roleVersion: 0,
               presence: peerPresence,
               agents: new Map(),
               lastSeenAt: now,
@@ -672,19 +719,87 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               presenceBucket: { tokens: maxPresencePerSecond, lastRefill: now },
             };
 
+            // Register before re-checking authorization so LiveAccessEnforcer sees any concurrent
+            // removal, downgrade, link revocation, or team-only change from this point onward.
             activeClient = client;
             const membersSet = roomClients(roomId);
-            const peers = listPeers(roomId);
             membersSet.add(client);
+            const roleVersionBeforeRecheck = client.roleVersion;
+
+            const recheckResult = await Effect.runPromise(
+              access
+                .authorize({
+                  roomId,
+                  token: effectiveToken,
+                  ...(effectiveShare !== undefined && { shareToken: effectiveShare }),
+                  clientId,
+                  fallbackName: presence.name,
+                })
+                .pipe(
+                  Effect.match({
+                    onFailure: (error) => ({ ok: false as const, error }),
+                    onSuccess: (refreshedGrant) => ({ ok: true as const, grant: refreshedGrant }),
+                  }),
+                ),
+            );
+
+            if (client.revoked || isSocketDead()) {
+              removeClient(client);
+              activeClient = null;
+
+              return;
+            }
+
+            if (!recheckResult.ok) {
+              removeClient(client);
+              activeClient = null;
+              aborted = true;
+
+              if (Predicate.isTagged(recheckResult.error, "AccessDenied")) {
+                const mapped = mapAccessDeniedToWs(recheckResult.error);
+                sendServerError(socket, mapped.code, mapped.message, mapped.closeCode);
+
+                return;
+              }
+
+              sendServerError(socket, "InternalError", "Could not verify room credentials", 1011);
+
+              return;
+            }
+
+            const refreshed = recheckResult.grant;
+
+            if (client.roleVersion === roleVersionBeforeRecheck) {
+              client.role = refreshed.role;
+              client.identity = {
+                ...client.identity,
+                role: refreshed.role,
+                displayName: refreshed.displayName,
+              };
+            }
+
+            client.expiresAt = refreshed.expiresAt ?? null;
+
+            if (isClientExpired(client)) {
+              removeClient(client);
+              activeClient = null;
+              aborted = true;
+              expireClient(client);
+
+              return;
+            }
+
+            client.pendingJoin = false;
+            const peers = listPeers(roomId, client);
 
             sendJson(
               socket,
               ServerMessage.cases.Welcome.make({
                 roomId,
-                role: grant.role,
-                principalId: grant.principalId,
-                displayName: grant.displayName,
-                isAnonymous: grant.isAnonymous,
+                role: client.role,
+                principalId: client.identity.principalId,
+                displayName: client.identity.displayName,
+                isAnonymous: client.identity.isAnonymous,
                 seq: loadedResult.loaded.seq,
                 snapshot: loadedResult.loaded.snapshot,
                 patches: [...loadedResult.loaded.patches],
@@ -694,7 +809,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
             broadcast(
               roomId,
-              ServerMessage.cases.PresenceBroadcast.make({ peer: peerPresence }),
+              ServerMessage.cases.PresenceBroadcast.make({ peer: client.presence }),
               client,
             );
           },
@@ -724,6 +839,14 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       }
 
       const client = activeClient;
+
+      if (isClientExpired(client)) {
+        aborted = true;
+        expireClient(client);
+
+        return;
+      }
+
       client.lastSeenAt = Date.now();
 
       await ClientMessage.match(msg, {
@@ -861,7 +984,12 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     const now = Date.now();
 
     for (const members of rooms.values()) {
-      for (const client of members) {
+      for (const client of Array.from(members)) {
+        if (isClientExpired(client)) {
+          expireClient(client);
+          continue;
+        }
+
         if (client.backpressureActive) continue;
 
         if (now - client.lastSeenAt > peerTimeoutMs) {

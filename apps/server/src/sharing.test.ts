@@ -911,4 +911,353 @@ describe("sharing, roles, invitations, and security enforcement", () => {
     assert.isDefined(welcome.principalId);
     assert.isNotNull(welcome.snapshot);
   });
+
+  it("re-checks access after a blocked loadRoom for removal, downgrade, link revocation, and team-only", async () => {
+    let enteredLoadRoom: (() => void) | null = null;
+    let gateReleasePromise: Promise<void> | null = null;
+
+    const { server } = await spawn({
+      onBeforeLoadRoom: async () => {
+        if (enteredLoadRoom !== null) {
+          const notify = enteredLoadRoom;
+          enteredLoadRoom = null;
+          notify();
+        }
+
+        if (gateReleasePromise !== null) {
+          const pending = gateReleasePromise;
+          gateReleasePromise = null;
+          await pending;
+        }
+      },
+    });
+
+    function createBlockedLoadGate() {
+      const waitEntered = new Promise<void>((resolve) => {
+        enteredLoadRoom = resolve;
+      });
+
+      let doRelease: (() => void) | null = null;
+      gateReleasePromise = new Promise<void>((resolve) => {
+        doRelease = resolve;
+      });
+
+      return {
+        waitEntered,
+        release: () => {
+          doRelease?.();
+        },
+      };
+    }
+
+    const doc = starterDesign();
+    const pageId = doc.pages[0].id;
+    const room = await createSharedRoom(server, doc, "anyone");
+
+    async function inviteAndAccept(email: string, name: string, role: "editor" | "viewer") {
+      const before = await Effect.runPromise(server.mailSender.readSent);
+      const beforeIds = new Set(before.map((item) => item.id));
+
+      const invResp = await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+        method: "POST",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + room.sessionToken,
+        },
+        body: JSON.stringify({
+          recipients: [{ email, displayName: name, role }],
+        }),
+      });
+
+      assert.strictEqual(invResp.status, 201);
+      const after = await Effect.runPromise(server.mailSender.readSent);
+      const mail = after.find((item) => !beforeIds.has(item.id) && item.to === email);
+      assert.isDefined(mail);
+      const token = extractInviteTokenFromUrl(mail.inviteUrl);
+
+      const acceptResp = await fetch(server.url + "/api/invitations/accept", {
+        method: "POST",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          Authorization: "Bearer " + token,
+        },
+      });
+
+      assert.strictEqual(acceptResp.status, 200);
+
+      return decodeAcceptInvite(await acceptResp.json());
+    }
+
+    // (a) Member removed while loadRoom is blocked -> rejected with LinkRevoked (4401).
+    const bob = await inviteAndAccept("bob-race@example.test", "Bob Race", "editor");
+    const gateRemove = createBlockedLoadGate();
+    const bobSock = connect(server.wsUrl);
+    await bobSock.open();
+
+    bobSock.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("bob-race-remove"),
+        token: bob.sessionToken,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Bob Race", pageId),
+      }),
+    );
+
+    await gateRemove.waitEntered;
+
+    const removeResp = await fetch(
+      server.url + "/api/rooms/" + room.roomId + "/members/" + bob.member.memberId,
+      {
+        method: "DELETE",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          Authorization: "Bearer " + room.sessionToken,
+        },
+      },
+    );
+
+    assert.strictEqual(removeResp.status, 200);
+    gateRemove.release();
+
+    const removeMsg = await bobSock.next();
+
+    if (!Predicate.isTagged(removeMsg, "ServerError")) {
+      assert.fail("Removed member must not receive Welcome");
+    }
+
+    assert.strictEqual(removeMsg.code, "LinkRevoked");
+    const bobClosed = await bobSock.waitClose();
+    assert.strictEqual(bobClosed.code, 4401);
+
+    // (b) Member downgraded from editor -> viewer while loadRoom is blocked -> receives viewer Welcome and cannot patch.
+    const carol = await inviteAndAccept("carol-race@example.test", "Carol Race", "editor");
+    const gateDowngrade = createBlockedLoadGate();
+    const carolSock = connect(server.wsUrl);
+    await carolSock.open();
+
+    carolSock.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("carol-race-downgrade"),
+        token: carol.sessionToken,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Carol Race", pageId),
+      }),
+    );
+
+    await gateDowngrade.waitEntered;
+
+    const downgradeResp = await fetch(
+      server.url + "/api/rooms/" + room.roomId + "/members/" + carol.member.memberId,
+      {
+        method: "PATCH",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + room.sessionToken,
+        },
+        body: JSON.stringify({ role: "viewer" }),
+      },
+    );
+
+    assert.strictEqual(downgradeResp.status, 200);
+    gateDowngrade.release();
+
+    const carolWelcome = await carolSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Carol Welcome",
+    );
+
+    assert.strictEqual(carolWelcome.role, "viewer");
+
+    carolSock.send(
+      ClientMessage.cases.PushPatch.make({
+        patch: {
+          opId: makeOpId("carol-race-downgrade", 1),
+          ops: [{ op: "layer.set", id: LayerId.make("rect-1"), set: { field: "x", value: 444 } }],
+        },
+      }),
+    );
+
+    const carolReject = await carolSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PatchRejected" }> =>
+        Predicate.isTagged(msg, "PatchRejected"),
+      "Carol PatchRejected",
+    );
+
+    assert.strictEqual(carolReject.reason, "Unauthorized");
+
+    // (c) Share link rotated/revoked while loadRoom is blocked -> guest rejected with LinkRevoked (4401).
+    const gateRevoke = createBlockedLoadGate();
+    const guestRevokeSock = connect(server.wsUrl);
+    await guestRevokeSock.open();
+
+    guestRevokeSock.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("guest-race-revoke"),
+        token: room.shareLink.token,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Guest Revoke", pageId),
+      }),
+    );
+
+    await gateRevoke.waitEntered;
+
+    const rotateResp = await fetch(server.url + "/api/rooms/" + room.roomId + "/sharing", {
+      method: "PATCH",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({ rotateShareLink: true }),
+    });
+
+    assert.strictEqual(rotateResp.status, 200);
+    const rotated = decodePatchSharing(await rotateResp.json());
+    assert.isDefined(rotated.shareLink);
+    gateRevoke.release();
+
+    const revokeMsg = await guestRevokeSock.next();
+
+    if (!Predicate.isTagged(revokeMsg, "ServerError")) {
+      assert.fail("Revoked share link must not receive Welcome");
+    }
+
+    assert.strictEqual(revokeMsg.code, "LinkRevoked");
+    const revokeClosed = await guestRevokeSock.waitClose();
+    assert.strictEqual(revokeClosed.code, 4401);
+
+    // (d) Room switched to team-only while loadRoom is blocked -> guest rejected with TeamOnly (4403).
+    const gateTeamOnly = createBlockedLoadGate();
+    const guestTeamSock = connect(server.wsUrl);
+    await guestTeamSock.open();
+
+    guestTeamSock.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("guest-race-team"),
+        token: rotated.shareLink.token,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Guest TeamOnly", pageId),
+      }),
+    );
+
+    await gateTeamOnly.waitEntered;
+
+    const teamOnlyResp = await fetch(server.url + "/api/rooms/" + room.roomId + "/sharing", {
+      method: "PATCH",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({ linkAccess: "team" }),
+    });
+
+    assert.strictEqual(teamOnlyResp.status, 200);
+    gateTeamOnly.release();
+
+    const teamMsg = await guestTeamSock.next();
+
+    if (!Predicate.isTagged(teamMsg, "ServerError")) {
+      assert.fail("Team-only room must not send Welcome to guest");
+    }
+
+    assert.strictEqual(teamMsg.code, "TeamOnly");
+    const teamClosed = await guestTeamSock.waitClose();
+    assert.strictEqual(teamClosed.code, 4403);
+  });
+
+  it("closes live WebSocket connections immediately when their share link or member session expires", async () => {
+    let fakeNow = 1_700_000_000_000;
+    const { server } = await spawn({ now: () => fakeNow, heartbeatIntervalMs: 30 });
+    const doc = starterDesign();
+    const pageId = doc.pages[0].id;
+    const room = await createSharedRoom(server, doc, "anyone");
+
+    // Rotate share link with a 5-second TTL.
+    const rotateResp = await fetch(server.url + "/api/rooms/" + room.roomId + "/sharing", {
+      method: "PATCH",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({ rotateShareLink: true, shareLinkExpiresInMs: 5_000 }),
+    });
+
+    assert.strictEqual(rotateResp.status, 200);
+    const rotated = decodePatchSharing(await rotateResp.json());
+    assert.isDefined(rotated.shareLink);
+
+    // Connect guest with expiring share link and admin with 30-day session.
+    const guestSock = connect(server.wsUrl);
+    await guestSock.open();
+
+    guestSock.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("guest-live-expiry"),
+        token: rotated.shareLink.token,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Guest Expiring", pageId),
+      }),
+    );
+
+    await guestSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Guest Welcome",
+    );
+
+    const adminSock = connect(server.wsUrl);
+    await adminSock.open();
+
+    adminSock.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("admin-live-expiry"),
+        token: room.sessionToken,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Alice Admin", pageId),
+      }),
+    );
+
+    await adminSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Admin Welcome",
+    );
+
+    // Advance past 5s share-link TTL -> guest socket closes automatically with LinkExpired (4401).
+    fakeNow += 6_000;
+
+    const guestErr = await guestSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "ServerError" }> =>
+        Predicate.isTagged(msg, "ServerError"),
+      "Guest LinkExpired",
+    );
+
+    assert.strictEqual(guestErr.code, "LinkExpired");
+    const guestClosed = await guestSock.waitClose();
+    assert.strictEqual(guestClosed.code, 4401);
+
+    // Advance past 30-day member session TTL -> admin socket closes automatically with LinkExpired (4401).
+    fakeNow += 31 * 24 * 60 * 60 * 1000;
+
+    const adminErr = await adminSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "ServerError" }> =>
+        Predicate.isTagged(msg, "ServerError"),
+      "Admin LinkExpired",
+    );
+
+    assert.strictEqual(adminErr.code, "LinkExpired");
+    const adminClosed = await adminSock.waitClose();
+    assert.strictEqual(adminClosed.code, 4401);
+  });
 });
