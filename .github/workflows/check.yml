@@ -2,10 +2,13 @@ name: Verify
 on: [push, pull_request]
 permissions:
   contents: read
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
-  editor:
+  checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -13,5 +16,26 @@ jobs:
           node-version: 24
       - run: npm install --global pnpm@12.9.0
       - run: pnpm install --frozen-lockfile
+      - run: pnpm parity && pnpm typecheck && pnpm lint && pnpm fmt:check && pnpm test && pnpm knip && pnpm build
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm install --global pnpm@12.9.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
       - run: pnpm --filter @draftroom/editor exec playwright install --with-deps chromium
-      - run: pnpm check
+      - run: pnpm --filter @draftroom/editor exec playwright test --shard=${{ matrix.shard }}/4
+      - name: Typecheck exported TSX
+        run: |
+          if find apps/editor/test-results -name '*.tsx' -print -quit | grep -q .; then
+            pnpm exec tsc --project apps/editor/tsconfig.exports.json
+          fi
