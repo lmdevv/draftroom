@@ -65,6 +65,7 @@ import { ThemeControls, currentMode } from "./theme-controls.tsx";
 import { NumberVariables } from "./number-variables.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
+import { TransformControls } from "./transform-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
 import { MetricInput, NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
 import { session } from "./session.ts";
@@ -1303,6 +1304,7 @@ export function Inspector({
                 />
                 <SizeLimits id={id} widthSizing={widthSizing} heightSizing={heightSizing} />
                 <MetricInput label="°" field="rotation" layer={first} />
+                <TransformControls scene={scene} members={layers} />
                 {kind === "Path" ||
                 kind === "Ellipse" ||
                 kind === "Text" ||
@@ -1340,7 +1342,12 @@ export function Inspector({
             <NumberVariables layer={first} variables={numberVariables ?? []} />
             {isFrame ? <GuideControls key={id} layer={first} visibility={guides} /> : null}
           </>
-        ) : null}
+        ) : (
+          <section>
+            <h2>Layout</h2>
+            <TransformControls scene={scene} members={layers} />
+          </section>
+        )}
         <PaintControls
           colorTokens={colorTokens}
           paintMode={paintMode}

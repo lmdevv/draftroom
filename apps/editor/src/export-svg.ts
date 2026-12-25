@@ -1,5 +1,11 @@
 import { Effect, Predicate, Schema } from "effect";
-import { hasVisibleFilters, isShaderFill, visibleStroke, type Layer } from "@draftroom/core";
+import {
+  hasVisibleFilters,
+  isShaderFill,
+  layerSvgTransform,
+  visibleStroke,
+  type Layer,
+} from "@draftroom/core";
 import { borderInsets } from "./borders.ts";
 import { standalone } from "./export-html.ts";
 import { contentOffset, type Scene } from "./geometry.ts";
@@ -99,12 +105,7 @@ function nativeSvg(scene: Scene, source: Layer) {
     const group = element("g", {
       "aria-label": layer.name,
       opacity: layer.opacity,
-      transform:
-        "translate(" +
-        [x, y].join(" ") +
-        ") rotate(" +
-        [layer.rotation, layer.width / 2, layer.height / 2].join(" ") +
-        ")",
+      transform: layerSvgTransform(layer, x, y),
     });
 
     if (layer.path) {

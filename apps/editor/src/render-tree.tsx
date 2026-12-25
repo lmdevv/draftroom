@@ -6,6 +6,7 @@ import { borderInsets, borderOverlay } from "./borders.ts";
 import { memo, type ReactNode } from "react";
 import {
   isShaderFill,
+  layerFlipCss,
   typographyOf,
   type Command,
   type Layer,
@@ -124,7 +125,16 @@ function sameBranch(prev: LayerBranchProps, next: LayerBranchProps): boolean {
 
     if (
       prevAncestors.length !== nextAncestors.length ||
-      prevAncestors.some((item, index) => item.rotation !== nextAncestors[index]?.rotation)
+      prevAncestors.some((item, index) => {
+        const nextItem = nextAncestors[index];
+
+        return (
+          nextItem === undefined ||
+          item.rotation !== nextItem.rotation ||
+          item.flipX !== nextItem.flipX ||
+          item.flipY !== nextItem.flipY
+        );
+      })
     )
       return false;
   }
@@ -354,7 +364,13 @@ export function SelectionBounds({
   return (
     <span
       className="bounds"
-      style={{ top: -inset.top, right: -inset.right, bottom: -inset.bottom, left: -inset.left }}
+      style={{
+        top: -inset.top,
+        right: -inset.right,
+        bottom: -inset.bottom,
+        left: -inset.left,
+        transform: layerFlipCss(layer),
+      }}
     >
       {handles && !layer.locked ? (
         <TransformHandles scene={scene} layer={layer.id} zoom={zoom} />

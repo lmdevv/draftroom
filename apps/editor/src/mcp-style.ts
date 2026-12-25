@@ -3,6 +3,7 @@ import {
   blurFilter,
   Color,
   parseFilterCss,
+  parseLayerTransformCss,
   typographyOf,
   type FilterTarget,
   type Layer,
@@ -27,7 +28,8 @@ type StyleProperty =
   | "opacity"
   | "backgroundColor"
   | "color"
-  | "fontWeight";
+  | "fontWeight"
+  | "transform";
 
 type StyleValue = string | number;
 
@@ -44,6 +46,7 @@ const styleProperties: ReadonlyMap<string, StyleProperty> = new Map([
   ["color", "color"],
   ["fontWeight", "fontWeight"],
   ["font-weight", "fontWeight"],
+  ["transform", "transform"],
 ]);
 
 type Corner = keyof Exclude<Layer["radius"], number>;
@@ -158,6 +161,15 @@ function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Pat
     if (layer.kind !== "Text" || weight === undefined) return undefined;
 
     return { bold: weight >= 700, typography: { ...typographyOf(layer), weight } };
+  }
+
+  if (key === "transform") {
+    if (Predicate.isNumber(value)) return undefined;
+    const parsed = parseLayerTransformCss(value);
+
+    return parsed === undefined
+      ? undefined
+      : { rotation: parsed.rotation, flipX: parsed.flipX, flipY: parsed.flipY };
   }
 
   const px = parsePixel(value);

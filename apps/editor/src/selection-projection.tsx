@@ -1,7 +1,7 @@
 import { paintLayer } from "./fill-stack.ts";
 import type { ReactNode } from "react";
 import { borderSpace } from "./borders.ts";
-import type { LayerId } from "@draftroom/core";
+import { layerTransformCss, type LayerId } from "@draftroom/core";
 import { radiusStyle } from "./corners.ts";
 import { axis, type Scene } from "./geometry.ts";
 import { GradientHandles } from "./gradient-handles.tsx";
@@ -49,7 +49,7 @@ function renderBranch(
           width: node.width,
           height: node.height,
           zIndex: node.pins != null && axis(container) !== undefined ? 1 : undefined,
-          transform: "rotate(" + String(node.rotation) + "deg)",
+          transform: layerTransformCss(node),
           ...borderSpace(node.border),
           borderRadius: hasProjectedDescendant ? radiusStyle(node.radius) : undefined,
         }}

@@ -531,6 +531,8 @@ const layerFields = {
   width: dimension,
   height: dimension,
   rotation: Schema.Finite,
+  flipX: Schema.optionalKey(Schema.Boolean),
+  flipY: Schema.optionalKey(Schema.Boolean),
   fill: Fill,
   opacity,
   radius,

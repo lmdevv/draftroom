@@ -173,6 +173,24 @@ export {
   type TypographyTokenCommand,
 } from "./tokens.ts";
 
+export {
+  identityMatrix,
+  normalizeAngle,
+  layerMatrix,
+  invertOrthogonal,
+  mulMatrix,
+  applyMatrix,
+  matrixDeterminant,
+  decomposeOrthogonal,
+  layerTransformCss,
+  layerFlipCss,
+  layerSvgTransform,
+  parseLayerTransformCss,
+  type Matrix2D,
+  type LayerTransform,
+  type ParsedLayerTransform,
+} from "./transforms.ts";
+
 export { PageFill, defaultPageFill, pageFillOf } from "./page-fill.ts";
 
 export {
@@ -217,7 +235,9 @@ export type DimensionPatch = Partial<
 >;
 
 /** Target pose and optional dimension updates for each root moved by a reparent command. */
-export type ReparentPlacement = Pick<Layer, "x" | "y" | "rotation"> & DimensionPatch;
+export type ReparentPlacement = Pick<Layer, "x" | "y" | "rotation"> &
+  Partial<Pick<Layer, "flipX" | "flipY">> &
+  DimensionPatch;
 
 export type Patch = Partial<Omit<Layer, "id" | "parent" | "kind">>;
 
@@ -238,7 +258,9 @@ export type Command =
       readonly id: LayerId;
       readonly placements: ReadonlyMap<
         LayerId,
-        Pick<Layer, "x" | "y" | "rotation"> & DimensionPatch
+        Pick<Layer, "x" | "y" | "rotation"> &
+          Partial<Pick<Layer, "flipX" | "flipY">> &
+          DimensionPatch
       >;
     }
   | { readonly kind: "insert"; readonly id: LayerId; readonly before: LayerId | null }
@@ -308,6 +330,10 @@ function applyPlacement(
     height: placement.height ?? layer.height,
     pins,
   };
+
+  if (placement.flipX !== undefined) next = { ...next, flipX: placement.flipX };
+
+  if (placement.flipY !== undefined) next = { ...next, flipY: placement.flipY };
 
   if (placement.widthSizing !== undefined) next = { ...next, widthSizing: placement.widthSizing };
 
