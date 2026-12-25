@@ -90,6 +90,8 @@ const decodeServerMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Ser
 
 const utf8Encoder = new TextEncoder();
 
+const CONFIRMED_FLUSH_MS = 50;
+
 function sameOpId(a: OpId, b: OpId): boolean {
   return a.clientId === b.clientId && a.seq === b.seq;
 }
@@ -147,6 +149,8 @@ export class CollabClient {
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
+  private confirmedFlushTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastConfirmedFlush = 0;
   private closed = false;
   private startGeneration = 0;
   private tabStorage: TabStorageSession | null = null;
@@ -340,6 +344,7 @@ export class CollabClient {
 
   /** Close the WebSocket, cancel reconnect timers, and release this tab's exclusive Web Lock. */
   stop(): void {
+    if (this.confirmedFlushTimer !== null) this.flushConfirmed();
     this.closed = true;
     this.startGeneration += 1;
     this.clearTimers();
@@ -570,6 +575,40 @@ export class CollabClient {
     return changed || this.pending.length !== beforeLen;
   }
 
+  /** Publish at once when idle. In a burst, publish every 50 ms instead of once per patch. */
+  private scheduleConfirmedFlush(): void {
+    if (this.confirmedFlushTimer !== null) return;
+    const wait = this.lastConfirmedFlush + CONFIRMED_FLUSH_MS - Date.now();
+
+    if (wait <= 0) {
+      this.flushConfirmed();
+
+      return;
+    }
+
+    this.confirmedFlushTimer = setTimeout(() => this.flushConfirmed(), wait);
+  }
+
+  /** Rebase, save and publish everything confirmed since the last flush. */
+  private flushConfirmed(): void {
+    this.cancelConfirmedFlush();
+    this.lastConfirmedFlush = Date.now();
+    this.persistRoomSnapshot();
+    this.persistTabQueue();
+
+    if (this.confirmed !== null)
+      this.handlers?.onRemoteReplica(rebasePending(this.confirmed, this.pending));
+
+    if (this.joined) this.status = this.pending.length === 0 ? "synced" : "syncing";
+    this.emit();
+  }
+
+  private cancelConfirmedFlush(): void {
+    if (this.confirmedFlushTimer === null) return;
+    clearTimeout(this.confirmedFlushTimer);
+    this.confirmedFlushTimer = null;
+  }
+
   private handleRawMessage(raw: string): void {
     const parsed = decodeServerMessage(raw);
 
@@ -646,20 +685,7 @@ export class CollabClient {
           return;
         }
 
-        const prevPendingLen = this.pending.length;
-        const roomChanged = this.applyConfirmedPatch(confirmed);
-
-        if (roomChanged) this.persistRoomSnapshot();
-
-        if (this.pending.length !== prevPendingLen) this.persistTabQueue();
-
-        if (this.confirmed !== null) {
-          const effective = rebasePending(this.confirmed, this.pending);
-          this.handlers?.onRemoteReplica(effective);
-        }
-
-        this.status = this.pending.length === 0 ? "synced" : "syncing";
-        this.emit();
+        if (this.applyConfirmedPatch(confirmed)) this.scheduleConfirmedFlush();
       },
       PatchRejected: ({ opId, reason }) => {
         const notice = rejectNotice(reason);
