@@ -6,7 +6,7 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { LayerId, newLayer, typographyOf } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { PDFDocument } from "pdf-lib";
-import { createE2eDb, startStaticEditorServer } from "./collab-fixture.ts";
+import { createE2eDb, demoteMembersToViewer, startStaticEditorServer } from "./collab-fixture.ts";
 import { readAdminToken, readSentInvites } from "./desktop-collab-fixture.ts";
 import { button, invoke } from "./mcp-client.ts";
 import { launchDesktop, spawnSecondaryDesktop } from "./electron-launch.ts";
@@ -2408,6 +2408,70 @@ test("Desktop collaboration restores room tabs across quit and reopen including 
     expect(windowJsonAfterRemove).not.toContain(collabUrl);
   } finally {
     await app2.close();
+    await collabServer.close();
+    await db.remove();
+  }
+});
+
+test("Desktop Save copy keeps edits the room refused, and only then forgets them", async () => {
+  test.setTimeout(90_000);
+  const info = test.info();
+  const profile = info.outputPath("collab-refused-profile");
+  const savedCopy = info.outputPath("Refused.draftroom");
+  await mkdir(profile, { recursive: true });
+  const db = await createE2eDb();
+  const timing = { heartbeatIntervalMs: 1_000, peerTimeoutMs: 3_000 };
+
+  let collabServer: CollabServer = await startCollabServer({
+    host: "127.0.0.1",
+    port: 0,
+    dbPath: db.dbPath,
+    ...timing,
+  });
+
+  const { port } = collabServer;
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const shell = await firstShellPage(electronApp);
+    const tab = await firstEditorPage(electronApp);
+    await expect(tab.getByLabel("Draftroom menu")).toBeEnabled();
+    await tab.getByTestId("share-button").click();
+    const dialog = tab.getByTestId("share-dialog");
+    await dialog.getByLabel("Collaboration server").fill(collabServer.url);
+    await dialog.getByLabel("Your name").fill("Refused Alice");
+    await dialog.getByLabel("Your email").fill("refused.alice@example.test");
+    await dialog.getByLabel("Server admin credential").fill(readAdminToken(collabServer));
+    await queueConfirm(electronApp, true);
+    const reloaded = tab.waitForEvent("load");
+    await dialog.getByTestId("confirm-upload-share").click();
+    await reloaded;
+    await expect(tab.locator('[data-collab-status="synced"]')).toBeVisible({ timeout: 10_000 });
+    await tab.getByTestId("share-dialog").getByRole("button", { name: "Close" }).click();
+
+    // Edit while offline, then come back as a viewer. The room refuses the edit.
+    await collabServer.close();
+    await expect(tab.locator('[data-collab-status="offline"]')).toBeVisible({ timeout: 10_000 });
+    await tab.getByLabel("Document name").fill("Offline Work");
+    await tab.getByLabel("Document name").press("Enter");
+    demoteMembersToViewer(db.dbPath);
+    collabServer = await startCollabServer({
+      host: "127.0.0.1",
+      port,
+      dbPath: db.dbPath,
+      ...timing,
+    });
+    const backup = tab.getByTestId("download-unsynced-backup");
+    await expect(backup).toBeVisible({ timeout: 20_000 });
+    await expect(shell.locator('[role="tab"]').first()).toHaveAttribute("data-dirty", "true");
+
+    await queueSave(electronApp, savedCopy);
+    await tab.getByRole("button", { name: "Save copy" }).click();
+    await expect(backup).toHaveCount(0);
+    expect(await readFile(savedCopy, "utf8")).toContain("Offline Work");
+    await expect(shell.locator('[role="tab"]').first()).toHaveAttribute("data-dirty", "false");
+  } finally {
+    await electronApp.close();
     await collabServer.close();
     await db.remove();
   }

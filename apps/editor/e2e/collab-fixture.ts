@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 /** Temporary SQLite path helper for Playwright multiplayer tests. */
 export async function createE2eDb() {
@@ -12,6 +13,17 @@ export async function createE2eDb() {
     dbPath: join(dir, "collab.sqlite"),
     remove: () => rm(dir, { recursive: true, force: true }),
   };
+}
+
+/** Make every member a viewer while the server is stopped, as if an admin did so in the meantime. */
+export function demoteMembersToViewer(dbPath: string): void {
+  const db = new DatabaseSync(dbPath);
+
+  try {
+    db.exec("UPDATE team_members SET role = 'viewer'");
+  } finally {
+    db.close();
+  }
 }
 
 /** Read a downloaded UTF-8 artifact file in Playwright tests without importing `node:fs` alongside Effect. */

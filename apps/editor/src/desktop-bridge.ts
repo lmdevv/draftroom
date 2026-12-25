@@ -297,7 +297,8 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   }
 
   function saveCopy(target: string, overwrite: boolean) {
-    const current = session.get().design;
+    // Edits the room refused are no longer on the canvas, so the copy must come from the backup.
+    const current = collab.getSnapshot().unsyncedBackup?.design ?? session.get().design;
     const encoded = Effect.runSync(Effect.option(writeDesign(current)));
 
     if (Option.isNone(encoded)) {
@@ -617,12 +618,14 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         settleSave(stillDirty ? "dirty" : "saved");
       },
       SavedCopy: (next) => {
+        const backup = collab.getSnapshot().unsyncedBackup;
+        const savedBackup = backup !== null && backup.design === pending.current;
         pending.current = null;
         pendingSaveCopy.current = false;
         setRecent(next.recent);
 
-        if (collab.getSnapshot().unsyncedBackup !== null) collab.clearUnsyncedBackup();
-        session.reportNotice("Saved copy");
+        if (savedBackup) collab.clearUnsyncedBackup();
+        session.reportNotice(savedBackup ? "Saved copy with your unsynced edits" : "Saved copy");
         settleSave("saved");
       },
       Changed: (next) => {
