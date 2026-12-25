@@ -971,7 +971,7 @@
       "id": "artboards.breakpoint-variants",
       "area": "artboards",
       "title": "Responsive breakpoint artboards",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Creating or previewing responsive breakpoint artboards (e.g. mobile, tablet, desktop widths) lets designers verify responsive layout adaptation side by side.",
       "acceptanceCriteria": [
         "Resizing an artboard or previewing across defined breakpoint widths reflows responsive flex/grid and constrained children accurately.",
@@ -979,10 +979,10 @@
         "Code export emits corresponding responsive layout rules or breakpoint variants without manual rewrites."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/breakpoints.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Top-level frames support named positive breakpoint widths with presets (Mobile 375, Tablet 768, Desktop 1280), custom entries, active breakpoint canvas badges, live side-by-side responsive preview strips, one-step undo reflow of flex/grid/pinned children, backward-compatible persistence, and descending @media (max-width) rules in CSS and standalone HTML exports. Core tests live in packages/core/src/breakpoints.test.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "artboards.header-and-navigation",
@@ -1525,7 +1525,7 @@
       "id": "components.create-and-instantiate",
       "area": "components",
       "title": "Create reusable components and linked instances",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Promoting a frame to a component and placing multiple instances links every instance to the main component so structural and visual edits propagate automatically.",
       "acceptanceCriteria": [
         "Adding, moving, or restyling a child in the main component updates all linked instances immediately.",
@@ -1533,16 +1533,16 @@
         "Nested components inside another component propagate edits through multiple levels cleanly."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Frames can be promoted to main components and instantiated across pages with multi-level nested propagation, cycle guards, graceful auto-detach on main deletion, and full undo restoration. Core tests live in packages/core/src/components.test.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "components.instance-overrides",
       "area": "components",
       "title": "Selective instance overrides and reset",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Overriding text, fills, visibility, or slot content on a component instance preserves those overrides when unrelated main-component properties change, and supports resetting overrides.",
       "acceptanceCriteria": [
         "Editing text on one instance keeps that override intact when the main component's background color or padding changes.",
@@ -1550,16 +1550,16 @@
         "Instance overrides serialize and reload losslessly."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Instance slot overrides preserve per-slot text, fills, visibility and typography across unrelated main edits, support single and full reset, and survive save/reload. Direct Paper comparison remains pending."
     },
     {
       "id": "components.variants-and-props",
       "area": "components",
       "title": "Component variants and property controls",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Components support named variant axes and boolean/text properties so switching an instance's variant updates layout and styling while retaining compatible overrides.",
       "acceptanceCriteria": [
         "Switching a variant property (e.g. size or state) updates the instance's appearance to match the selected variant.",
@@ -1567,16 +1567,16 @@
         "Exported React/JSX reflects component variants as clean typed props."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Components support variant axes and text/boolean component properties that switch instance structure while keeping compatible overrides and emit typed React TSX props. Direct Paper comparison remains pending."
     },
     {
       "id": "components.detach-instance",
       "area": "components",
       "title": "Detach component instance",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Detaching a component instance converts it into an ordinary editable frame tree with identical rendered visuals and severs future propagation from the main component.",
       "acceptanceCriteria": [
         "Detaching preserves all resolved geometry, overrides, and nested children without visual shift.",
@@ -1584,10 +1584,10 @@
         "Detaching is a single undoable history operation."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Detaching converts a linked instance into standalone editable layers preserving resolved geometry and overrides in one undoable history step. Direct Paper comparison remains pending."
     },
     {
       "id": "collaboration.live-presence",

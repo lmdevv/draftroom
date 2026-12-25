@@ -582,8 +582,16 @@ Draftroom now exposes read-only and optional file-scoped edit tools to eligible 
 
 Opening a Figma JSON export or pasting marked JSON/SVG Figma clipboard payloads now creates editable native Draftroom layers in one undoable step. The [Figma importer](../apps/editor/src/import-figma.ts) preserves hierarchy, auto-layout, per-edge padding, corner radii, fills, strokes, typography and vector geometry while reporting unsupported constructs in an omission summary and rejecting malformed payloads without changing the document. Pen editing also uses measured vector positions inside auto-layout frames. [Unit tests](../apps/editor/src/import-figma.test.ts) and [browser tests](../apps/editor/e2e/figma-import.spec.ts) cover both JSON file open and clipboard paste. Proprietary binary clipboard payloads and live component links remain unsupported.
 
+## Responsive breakpoint artboards
+
+Top-level artboards now support named responsive breakpoints (including Mobile 375, Tablet 768 and Desktop 1280 presets plus custom widths), canvas breakpoint badges, and a live side-by-side responsive preview strip. Switching the active breakpoint resizes the artboard and reflows flex, grid and pinned descendants in one undoable step. Standalone HTML and Layer CSS exports emit descending `@media (max-width: ...)` rules and pinned child overrides. [Core breakpoint tests](../packages/core/src/breakpoints.test.ts) and [browser tests](../apps/editor/e2e/breakpoints.spec.ts) verify reflow, side-by-side preview, persistence, undo and exported media queries.
+
+## Reusable components, overrides, variants and detach
+
+Frames can now be promoted to reusable main components, instantiated across pages, nested inside other components, customized with selective slot overrides and variant/text/boolean properties, exported as typed React TSX props, and detached into standalone editable layers. Edits to a main component propagate across linked instances while preserving non-conflicting overrides, and deleting a main component detaches existing instances gracefully while remaining undoable. [Core component tests](../packages/core/src/components.test.ts) and [browser tests](../apps/editor/e2e/components.spec.ts) cover all four component workflows, reload persistence and compiled TSX output.
+
 ## Next
 
-Continue integrating the remaining Wave 1 branches (`artboards.breakpoint-variants`, `text.rich-ranges`, `components.*`, `rendering.shaders-and-textures`, `import.web-snapshot`, `rendering.vector-and-svg` and `rendering.high-dpi-performance`). Team workspaces and collaboration remain outside version one.
+Integrate the remaining active branches (`text.rich-ranges`, `rendering.shaders-and-textures`, `import.web-snapshot`, `rendering.vector-and-svg`, `rendering.high-dpi-performance`, `desktop.*`, `import.generate-*` / `mcp.image-generation`) and add the component-dependent MCP workflows (`mcp.find-nodes`, `mcp.component-modules`, `mcp.component-links`). Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.
