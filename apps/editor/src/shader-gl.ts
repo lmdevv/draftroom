@@ -939,7 +939,7 @@ export function renderShaderGl(
     const hasCustomImage = fill.image !== undefined;
 
     if (def.hasIsImageUniform === true) {
-      setInt(gl, uniforms, "u_isImage", hasCustomImage ? 1 : 0);
+      setInt(gl, uniforms, "u_isImage", hasCustomImage || def.image === "required" ? 1 : 0);
     }
 
     if (uniforms.has("u_image")) {

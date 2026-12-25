@@ -20,6 +20,7 @@ import { exportComponent, exportLinkedJsx } from "./export-jsx.ts";
 import { combineArtboards, InvalidPdfExport } from "./mcp-pdf.ts";
 import { screenshot } from "./raster.ts";
 import { findNodes, SearchScopeNotFound } from "./mcp-search.ts";
+import { describeShaders } from "./mcp-shaders.ts";
 import { pdfPageLimit, type ReadCall } from "./mcp-protocol.ts";
 import { inspectPage, treeReader } from "./mcp-tree.ts";
 
@@ -119,6 +120,8 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
         view.localFonts,
       ),
     };
+
+  if (call.name === "list_shaders") return { data: describeShaders(call.arguments) };
 
   if (call.name === "find_nodes") return yield* findNodes(design, call.arguments);
 
@@ -287,6 +290,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
     const jsx = yield* exportComponent(mainTree.scene, mainMeasured, styleMode, {
       variants: measuredVariants,
       linkedComponents: linkedComponentIndex(design),
+      liveShaders: call.arguments.liveShaders === true,
     });
 
     const propDescriptors: Schema.JsonObject[] = [];
@@ -366,8 +370,9 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
 
     const linkedComponents = linkedComponentIndex(design);
 
-    const { selected, props, linked } = yield* renderBranch(scene, node, "jsx", {
+    const { selected, props, linked, liveShaders } = yield* renderBranch(scene, node, "jsx", {
       linkedComponents,
+      liveShaders: call.arguments.liveShaders === true,
     });
 
     const { jsx, imports } = exportLinkedJsx(
@@ -376,6 +381,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       call.arguments.styles,
       undefined,
       linked,
+      liveShaders,
     );
 
     if (imports.length > 0) return { data: { nodeId, pageId, jsx, imports } };
