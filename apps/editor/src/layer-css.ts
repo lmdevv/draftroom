@@ -69,6 +69,7 @@ function layerProperties(layer: Layer, parent: Layer | undefined): CSSProperties
     }
 
     case "Rectangle":
+    case "Path":
     case "Ellipse":
       return base;
   }

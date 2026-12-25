@@ -267,17 +267,17 @@
       "id": "canvas.pen-paths",
       "area": "canvas",
       "title": "Draw and edit vector paths with the pen",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Choose the pen with P. Draw an open path and a closed path, then edit their nodes and curves.",
       "acceptanceCriteria": [
         "Compare adding, moving and deleting nodes, bending segments and changing curvature at a node.",
         "Edit fill and stroke, then check hit testing at different zoom levels, undo, reload and SVG output."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/pen.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/build-log describes the pen and direct path editing. Compare path completion, cancellation and editing gestures with an original fixture."
+      "notes": "https://paper.design/build-log describes the pen and direct path editing. Skiff tests open and closed drawing, cancel, node insertion and deletion, handles, bending, hit testing at three zooms, rotated frames, undo, reload, paints and SVG output. See apps/editor/src/path-geometry.test.ts and packages/core/src/path.test.ts for curve preservation and persistence. Direct comparison remains pending."
     },
     {
       "id": "canvas.layout-guides",
@@ -1234,7 +1234,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "The pen renders native paths. Embedded SVGs, line settings and the full zoom range remain open."
     },
     {
       "id": "rendering.shaders-and-textures",
@@ -1386,7 +1386,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "apps/editor/e2e/pen.spec.ts checks individual pen paths, solid fill, stroke bounds and a clipped gradient in Chromium. General shape and artboard SVG export and reimport remain open."
     },
     {
       "id": "output.css-copy-inspect",

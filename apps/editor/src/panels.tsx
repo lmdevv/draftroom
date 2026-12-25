@@ -16,6 +16,7 @@ import {
   Lock,
   LockOpen,
   MousePointer2,
+  PenTool,
   Pin as PinIcon,
   Square,
   Trash2,
@@ -55,6 +56,7 @@ const icons = {
   Frame,
   Rectangle: Square,
   Ellipse: Circle,
+  Path: PenTool,
   Text: Type,
   Select: MousePointer2,
   Hand,
@@ -68,6 +70,7 @@ export const keys = new Map<string, Tool>([
   ["f", "Frame"],
   ["r", "Rectangle"],
   ["o", "Ellipse"],
+  ["p", "Path"],
   ["t", "Text"],
 ]);
 
@@ -76,13 +79,14 @@ export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => 
     <div className="toolbar">
       {Array.from(keys, ([key, name]) => {
         const Icon = icons[name];
+        const label = name === "Path" ? "Pen" : name;
 
         return (
           <button
             key={name}
-            aria-label={name}
+            aria-label={label}
             aria-pressed={name === tool}
-            title={name + " (" + key.toUpperCase() + ")"}
+            title={label + " (" + key.toUpperCase() + ")"}
             onClick={() => choose(name)}
           >
             <Icon size={19} />
@@ -870,6 +874,7 @@ export function Inspector({
             ["Frame", "F"],
             ["Rectangle", "R"],
             ["Ellipse", "O"],
+            ["Pen", "P"],
             ["Text", "T"],
             ["Pan", "Space"],
             ["Zoom in / out", "Z / Alt Z"],
@@ -1056,7 +1061,10 @@ export function Inspector({
                 />
                 <SizeLimits id={id} widthSizing={widthSizing} heightSizing={heightSizing} />
                 <MetricInput label="°" field="rotation" layer={first} />
-                {kind === "Ellipse" || kind === "Text" || first.group === true ? null : (
+                {kind === "Path" ||
+                kind === "Ellipse" ||
+                kind === "Text" ||
+                first.group === true ? null : (
                   <CornerControls layer={first} />
                 )}
                 {parent !== undefined && !inFlow ? (

@@ -119,7 +119,8 @@ export function ExportControls({
   setScale,
   onExport,
 }: ExportControlsProps & Selection) {
-  const [format, setFormat] = useState<Format>("png");
+  const [selectedFormat, setFormat] = useState<Format>("png");
+  const format = selectedFormat === "svg" && !layer.path ? "png" : selectedFormat;
   const [pending, setPending] = useState(false);
   const fileType = format === "tailwind" ? "tsx" : format;
   const image = format === "png" || format === "jpeg" || format === "webp" || format === "avif";
@@ -140,7 +141,12 @@ export function ExportControls({
     <section>
       <h2>Export</h2>
       <div className="export-controls">
-        <SelectField label="Export format" value={format} options={formats} onChange={setFormat} />
+        <SelectField
+          label="Export format"
+          value={format}
+          options={layer.path ? [{ value: "svg", label: "SVG" }, ...formats] : formats}
+          onChange={setFormat}
+        />
         {image ? <ImageSize layer={layer} stage={stage} scale={scale} setScale={setScale} /> : null}
         <button
           type="button"

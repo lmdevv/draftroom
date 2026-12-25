@@ -1,3 +1,4 @@
+import { VectorPath } from "./path.ts";
 import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 import { Predicate, Schema, Struct } from "effect";
 import { Typography, typographyOf } from "./typography.ts";
@@ -379,7 +380,8 @@ export const Layer = Schema.Struct({
   overflow: Schema.optionalKey(Schema.Literals(["hidden", "visible", "scroll"])),
   id: LayerId,
   parent: Schema.NullOr(LayerId),
-  kind: Schema.Literals(["Frame", "Rectangle", "Ellipse", "Text"]),
+  path: Schema.optionalKey(VectorPath),
+  kind: Schema.Literals(["Frame", "Rectangle", "Ellipse", "Text", "Path"]),
   name: Schema.String,
   x: Schema.Finite,
   y: Schema.Finite,
@@ -543,6 +545,8 @@ export function validTree(doc: Pick<Sheet, "layers">) {
 
   for (const layer of doc.layers) {
     if (ids.has(layer.id) || (layer.parent !== null && !frames.has(layer.parent))) return false;
+
+    if ((layer.kind === "Path") !== (layer.path !== undefined)) return false;
 
     if (layer.themeMode !== undefined && (layer.kind !== "Frame" || layer.group === true))
       return false;

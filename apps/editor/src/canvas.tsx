@@ -1,3 +1,4 @@
+import { usePen } from "./pen.tsx";
 import { hasStack } from "./stack-style.ts";
 import { createPortal } from "react-dom";
 import { layerCss } from "./layer-css.ts";
@@ -343,7 +344,18 @@ export function Canvas({
     gradient?: { snapped: boolean; value: string | undefined };
   } | null>(null);
 
-  const pending = drop?.motion ?? null;
+  const pen = usePen({
+    doc,
+    tool,
+    zoom: camera.zoom,
+    snap: snapPixels,
+    selection,
+    select: setSelection,
+    choose,
+    fresh,
+  });
+
+  const pending = drop?.motion ?? pen.preview;
   const [editing, setEditing] = useState<{ kind: "title" | "text"; id: LayerId } | null>(null);
 
   const editor: InlineTextEditor | null =
@@ -391,6 +403,7 @@ export function Canvas({
       ? new Set(pending.roots)
       : new Set(editableRoots(doc.layers, marked).map((layer) => layer.id));
 
+  if (pen.active) outlines.clear();
   const guided = new Set<LayerId>();
 
   if (showGuides) {
@@ -428,6 +441,12 @@ export function Canvas({
       return false;
     const layer = editableRoots(doc.layers, id === undefined ? selection : new Set([id]))[0];
 
+    if (layer?.path && !layer.hidden) {
+      pen.edit(indexScene(doc, stage.current ?? undefined), layer.id);
+
+      return true;
+    }
+
     if (layer === undefined || layer.kind !== "Text" || layer.hidden) return false;
     setEditing({ kind: "text", id: layer.id });
 
@@ -459,12 +478,15 @@ export function Canvas({
   const copies = useRef<ReturnType<typeof prepareCopies> | null>(null);
 
   function cancel() {
+    pen.cancel();
     lastDrag.current = null;
     copies.current = null;
     keepParent.current = false;
     start(null);
     preview(null);
   }
+
+  const cancelOnBlur = useEffectEvent(cancel);
 
   const gestureKey = useEffectEvent((e: KeyboardEvent) => {
     const pressed = e.type === "keydown";
@@ -502,6 +524,12 @@ export function Canvas({
 
     if (!pressed) return;
 
+    if (gesture === null && pen.key(e)) {
+      e.preventDefault();
+
+      return;
+    }
+
     if (e.key === "Escape" && gesture !== null) {
       e.preventDefault();
       cancel();
@@ -515,12 +543,12 @@ export function Canvas({
 
     window.addEventListener("keydown", handleKey, true);
     window.addEventListener("keyup", handleKey, true);
-    window.addEventListener("blur", cancel);
+    window.addEventListener("blur", cancelOnBlur);
 
     return () => {
       window.removeEventListener("keydown", handleKey, true);
       window.removeEventListener("keyup", handleKey, true);
-      window.removeEventListener("blur", cancel);
+      window.removeEventListener("blur", cancelOnBlur);
     };
   }, []);
   useEffect(() => {
@@ -628,6 +656,12 @@ export function Canvas({
             selection,
             deep || deepSelection || tool !== "Select" ? "deep" : "shallow",
           );
+
+    if (pen.begin(scene, hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null), at, target)) {
+      e.preventDefault();
+
+      return;
+    }
 
     if (title && tool !== "Select") choose("Select");
 
@@ -797,6 +831,12 @@ export function Canvas({
   }
 
   function move(e: PointerEvent<HTMLDivElement>) {
+    if (e.isPrimary && gesture === null && pen.active) {
+      pen.move(toWorld(camera, location(e)), e.altKey, false);
+
+      return;
+    }
+
     if (!e.isPrimary || gesture === null) return;
     const point = location(e);
 
@@ -818,6 +858,12 @@ export function Canvas({
   }
 
   function finish(e: PointerEvent<HTMLDivElement>) {
+    if (e.isPrimary && gesture === null && pen.dragging) {
+      pen.move(toWorld(camera, location(e)), e.altKey, true);
+
+      return;
+    }
+
     if (!e.isPrimary || gesture === null) return;
 
     if (gesture.kind === "marquee") setSelection(marqueeResult(gesture, location(e)));
@@ -886,7 +932,7 @@ export function Canvas({
         }}
         ref={stage}
         className="stage"
-        data-gesture={gesture?.kind}
+        data-gesture={gesture?.kind ?? (pen.dragging ? "pen" : undefined)}
         data-gradient-snap={drop?.gradient?.snapped === true ? true : undefined}
         data-navigation={temporaryNavigation ?? undefined}
         data-testid="canvas"
@@ -909,13 +955,17 @@ export function Canvas({
 
           if (target === null || !e.currentTarget.contains(target)) return;
 
-          if (target.closest(".gradient-handles")) return;
+          if (pen.doubleClick(target) || target.closest(".gradient-handles")) return;
           const handle = handleAt(target);
 
           if (handle !== undefined) {
             if (handle === "rotate") return;
             e.preventDefault();
-            resizeSelection(e.altKey ? "fill" : "fit");
+            const [selected] = selection;
+
+            if (selection.size === 1 && selected && active.byId.get(selected)?.path && !e.altKey)
+              edit(selected);
+            else resizeSelection(e.altKey ? "fill" : "fit");
 
             return;
           }
@@ -941,7 +991,7 @@ export function Canvas({
           next.add(hit.id);
           setSelection(next);
 
-          if (hit.kind === "Text" && !e.shiftKey) edit(hit.id);
+          if ((hit.kind === "Text" || hit.path) && !e.shiftKey) edit(hit.id);
         }}
         onPointerDown={begin}
         onPointerMove={move}
@@ -970,6 +1020,7 @@ export function Canvas({
             pending?.kind === "copy" ? pending.marker : pending,
             outlines.size === 1,
           )}
+          {pen.overlay}
           {active.children
             .get(null)
             ?.filter(isVisibleArtboard)
@@ -994,11 +1045,13 @@ export function Canvas({
             />
           ) : null}
         </div>
+        {pen.hint !== null ? <div className="pen-hint">{pen.hint}</div> : null}
         {drop?.gradient?.value !== undefined ? (
           <output className="gradient-reading">{drop.gradient.value}</output>
         ) : null}
         {drop?.guides ? <SnapFeedback guides={drop.guides} camera={camera} /> : null}
         {gesture === null &&
+        !pen.active &&
         tool === "Select" &&
         temporaryNavigation === null &&
         editing === null &&

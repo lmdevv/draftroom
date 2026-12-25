@@ -18,6 +18,20 @@ function blur(value: number | undefined) {
 export function layerStyle(node: Layer, parent: Layer | undefined): CSSProperties {
   const free = flowAxis(parent, node) === undefined;
 
+  const placement: CSSProperties = {
+    position: free ? "absolute" : "relative",
+    ...sizeStyle(node, parent),
+    zIndex: node.pins != null && axis(parent) !== undefined ? 1 : undefined,
+    left: free ? node.x : undefined,
+    top: free ? node.y : undefined,
+    transform: "rotate(" + String(node.rotation) + "deg)",
+    opacity: node.opacity,
+    filter: blur(node.blur),
+    backdropFilter: blur(node.backdropBlur),
+    mixBlendMode: node.blendMode,
+  };
+
+  if (node.path) return placement;
   const glyphs = visibleStroke(node.textStroke);
   const text = node.kind === "Text";
   const stacked = hasStack(node);
@@ -34,16 +48,7 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
     : undefined;
 
   return {
-    position: free ? "absolute" : "relative",
-    ...sizeStyle(node, parent),
-    zIndex: node.pins != null && axis(parent) !== undefined ? 1 : undefined,
-    left: free ? node.x : undefined,
-    top: free ? node.y : undefined,
-    transform: "rotate(" + String(node.rotation) + "deg)",
-    opacity: node.opacity,
-    filter: blur(node.blur),
-    backdropFilter: blur(node.backdropBlur),
-    mixBlendMode: node.blendMode,
+    ...placement,
     boxShadow: shadowCss(node.shadows),
     ...borderStyle(node.border),
     color: text ? (solid ?? "transparent") : undefined,

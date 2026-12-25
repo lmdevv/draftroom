@@ -13,6 +13,12 @@ pnpm dev
 
 Open the local URL Vite prints. The starter poster is editable. Choose New document for an empty canvas. Draw a frame with F, then draw a rectangle, ellipse or text layer inside it with R, O or T. Press V to select. Shift-click adds to a selection. Double-click text to edit it directly. Press Escape to commit. Use the right panel to edit properties.
 
+Press **P** to draw a path. Click for corners or drag to create a smooth point. Backspace removes the last point. Press Enter or click the last point to leave the path open. After three points, click the first point to close and fill the shape. Escape discards the unfinished drawing.
+
+Double-click a path or select it and press Enter to edit its points. Click a segment to insert a point or drag the segment to bend it. Drag a point to move it and press Delete to remove it. Double-click a point to switch between a corner and a curve. Drag a handle with Alt or Option to leave the other handle in place. Escape cancels a drag or exits editing.
+
+Use **Fill** and **Stroke** to change a path’s colors and line weight. Select the path and choose **SVG** under **Export** to download it with the full stroke. Solid colors use SVG attributes. Complex fills use clipped HTML inside the SVG and require a viewer that supports `foreignObject`.
+
 Press F to see desktop, tablet, phone and social sizes in the right panel. Pick a size or enter whole pixel dimensions from 1 to 10,000 and choose **Create artboard**. The new frame appears to the right of existing artwork. Use **Fill** to change its background. To nest a frame inside another, press F and drag inside the parent.
 
 Each visible top-level frame has an artboard title. Drag the title to move the frame and its contents together, even over another frame. Double-click to rename it. Enter saves and Escape cancels. Open **Artboards** beside **Layers** and choose a title to fit it in view. You can also use the arrow keys and Enter. Locked artboards are view-only.
@@ -238,7 +244,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build, browser tests and a strict type check of the downloaded TSX. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include rich text, vector and image tools, MCP component tools and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include rich text, SVG import and artboard export, image tools, MCP component tools and the desktop app.
 
 ## Project structure
 

@@ -176,6 +176,7 @@ export function stylePatch(
       const radius = parseRadius(parts);
 
       if (
+        layer.kind === "Path" ||
         layer.kind === "Ellipse" ||
         layer.kind === "Text" ||
         layer.group === true ||

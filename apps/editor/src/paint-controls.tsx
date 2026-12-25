@@ -371,6 +371,7 @@ function StrokeEditor({
   setColor: (channel: PaintChannel, color: string) => void;
 }) {
   const [side, setSide] = useState<(typeof sides)[number]>("top");
+  const path = first.kind === "Path";
   const text = first.kind === "Text";
   const stroke = strokeOf(first);
   const enabled = visibleStroke(stroke) !== undefined;
@@ -397,12 +398,12 @@ function StrokeEditor({
   return (
     <section>
       <div className="fill-head">
-        <h2>{text ? "Text stroke" : "Border"}</h2>
+        <h2>{text ? "Text stroke" : path ? "Stroke" : "Border"}</h2>
         <SampleButton
-          name={text ? "Sample text stroke" : "Sample border"}
+          name={text ? "Sample text stroke" : path ? "Sample stroke" : "Sample border"}
           sample={() => sample(channel)}
         />
-        {!text ? (
+        {!text && !path ? (
           <button
             type="button"
             className="fill-toggle"
@@ -424,7 +425,7 @@ function StrokeEditor({
           </button>
         ) : null}
         <PaintToggle
-          name={text ? "text stroke" : "border"}
+          name={text ? "text stroke" : path ? "stroke" : "border"}
           enabled={enabled}
           toggle={() =>
             update(first.id, strokePatch(first, { ...stroke, width, enabled: !enabled }))
@@ -450,25 +451,25 @@ function StrokeEditor({
         <label className={enabled ? "field" : "field fill-off"}>
           <input
             type="color"
-            aria-label={text ? "Text stroke color" : "Border color"}
+            aria-label={text ? "Text stroke color" : path ? "Stroke color" : "Border color"}
             value={edge.color}
             onChange={(e) => setColor(channel, e.currentTarget.value)}
           />
           {edge.color.slice(1).toUpperCase()}
         </label>
         <NumberField
-          label={text ? "Text stroke width" : "Border width"}
+          label={text ? "Text stroke width" : path ? "Stroke width" : "Border width"}
           value={edge.width}
           onCommit={(next) => change({ width: next })}
         />
         <NumberField
-          label={text ? "Text stroke opacity" : "Border opacity"}
+          label={text ? "Text stroke opacity" : path ? "Stroke opacity" : "Border opacity"}
           caption="Opacity %"
           value={(edge.opacity ?? 1) * 100}
           max={100}
           onCommit={(value) => change({ opacity: value / 100 })}
         />
-        {!text ? (
+        {!text && !path ? (
           <>
             <SelectField
               label="Border style"

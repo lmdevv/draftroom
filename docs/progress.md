@@ -476,8 +476,14 @@ The [Harbor tests](../apps/editor/e2e/grid.spec.ts) compare four original tiles 
 
 The same tests cover dense flow, undo, freezing positions, restoring a pinned tile and binding both gaps to a variable. The saved file restores 24 px gaps and a CSS override changes both to 32 px. [Core tests](../packages/core/src/grid.test.ts) check old documents, saved grids, clipboard validation and variable updates. Named lines, named areas and CSS expressions in track sizes remain unsupported. Paper availability and direct comparison remain unconfirmed.
 
+## Pen paths
+
+The [Skiff browser tests](../apps/editor/e2e/pen.spec.ts) draw a four-point hull. The unfilled interior passes clicks through at 100%, 125% and 156.25% while the stroke selects the path. The closed hull measures 236 × 56. A 6 px centered stroke produces a 242 × 62 SVG and PNG with the expected stroke and fill colors and a transparent corner. The tests check HTML, a copied React curve, SVG in Chromium and reopening the saved document. SVG downloads currently cover individual paths. Gradients and stacked paints use clipped HTML inside SVG, which limits portability.
+
+Editing keeps a preview separate from the saved path. In a 90° frame, moving an anchor after resizing leaves the other end in place. Escape cancels the motion. Undo reverses the move and resize separately. [Geometry tests](../apps/editor/src/path-geometry.test.ts) check extrema, bending and splitting cubic curves, including the closing segment. [File tests](../packages/core/src/path.test.ts) cover the original viewport and relative control handles, reject malformed clipboard and file data and keep older layer kinds independent of the new path field. Direct comparison remains pending.
+
 ## Next
 
-Draw open and closed paths with the pen. Check moving and deleting nodes, editing curves, hit testing at different zooms, undo, reload and SVG output. Team workspaces and collaboration remain outside version one.
+Import an original multi-path SVG by paste and drop. Check viewBox scaling, transforms, colors, strokes, opacity and visible errors for malformed content. Reopen a downloaded path and compare its geometry. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

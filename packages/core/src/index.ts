@@ -3,6 +3,8 @@ import { updateLayers } from "./resize.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
 import { documentSchema, editableRoots, type Sheet, type Layer, type LayerId } from "./model.ts";
 
+export { VectorPath, type Anchor } from "./path.ts";
+
 export { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 
 export { constrained } from "./resize.ts";
@@ -407,13 +409,19 @@ export function newLayer(
   box: Box,
   parent: LayerId | null = null,
 ): Layer {
-  return {
+  const layer: Layer = {
     id,
     kind,
     parent,
     ...box,
     name: kind,
-    fill: { Frame: "#ffffff", Text: "#22222a", Rectangle: "#9d9bff", Ellipse: "#9d9bff" }[kind],
+    fill: {
+      Path: "#9d9bff",
+      Frame: "#ffffff",
+      Text: "#22222a",
+      Rectangle: "#9d9bff",
+      Ellipse: "#9d9bff",
+    }[kind],
     rotation: 0,
     opacity: 1,
     radius: 0,
@@ -422,5 +430,22 @@ export function newLayer(
     bold: false,
     hidden: false,
     locked: false,
+  };
+
+  if (kind !== "Path") return layer;
+
+  return {
+    ...layer,
+    path: {
+      width: box.width,
+      height: box.height,
+      closed: false,
+      nodes: [
+        { x: 0, y: 0 },
+        { x: box.width, y: box.height },
+      ],
+    },
+    fillEnabled: false,
+    border: { color: "#242333", width: 2, placement: "center" },
   };
 }

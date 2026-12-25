@@ -33,7 +33,7 @@ const styleSchema = Schema.Union([
     ...paint,
     radius: Layer.fields.radius,
   }),
-  Schema.Struct({ kind: Schema.Literal("Ellipse"), ...paint }),
+  Schema.Struct({ kind: Schema.Literals(["Ellipse", "Path"]), ...paint }),
 ]);
 
 type LayerStyle = typeof styleSchema.Type;
@@ -59,6 +59,7 @@ function styleFromLayer(layer: Layer): LayerStyle {
     case "Frame":
     case "Rectangle":
       return { ...common, kind: layer.kind, radius: layer.radius };
+    case "Path":
     case "Ellipse":
       return { ...common, kind: layer.kind };
   }
@@ -88,7 +89,9 @@ function applyStyle(layer: Layer, style: LayerStyle): Layer {
   const unbordered = Struct.omit(base, ["border"]);
   const next = style.stroke === undefined ? unbordered : { ...unbordered, border: style.stroke };
 
-  return layer.kind !== "Ellipse" && "radius" in style ? { ...next, radius: style.radius } : next;
+  return layer.kind !== "Ellipse" && layer.kind !== "Path" && "radius" in style
+    ? { ...next, radius: style.radius }
+    : next;
 }
 
 export function encodeStyles(layer: Layer) {

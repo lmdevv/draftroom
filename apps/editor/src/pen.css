@@ -1,0 +1,41 @@
+.pen-overlay {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 6;
+  transform-origin: 0 0;
+  stroke: var(--accent);
+  fill: none;
+}
+.pen-overlay [data-pen] {
+  pointer-events: all;
+  cursor: move;
+  fill: white;
+}
+.pen-overlay [data-pen="node"][data-active="true"] {
+  fill: var(--accent);
+  stroke: white;
+}
+.pen-overlay [data-pen="segment"] {
+  pointer-events: stroke;
+  fill: none;
+  cursor: crosshair;
+}
+.pen-hint {
+  position: absolute;
+  bottom: 88px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 95%;
+  width: max-content;
+  z-index: 7;
+  pointer-events: none;
+  line-height: 1.4;
+  text-align: center;
+  border-radius: 9px;
+  font-size: 12px;
+  color: white;
+  background: #242333;
+  padding: 7px 12px;
+  box-shadow: 0 2px 6px #14122c1f;
+}

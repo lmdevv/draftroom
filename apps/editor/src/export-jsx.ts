@@ -5,7 +5,25 @@ import { tailwindClass } from "./tailwind.ts";
 import { declarations, standalone } from "./export-html.ts";
 import type { CSSProperties } from "react";
 
-const attributes = ["id", "layer-name", "data-paper-locked", "data-final-line"];
+const attributes = [
+  "viewBox",
+  "width",
+  "height",
+  "preserveAspectRatio",
+  "overflow",
+  "d",
+  "fill",
+  "fill-opacity",
+  "stroke",
+  "stroke-width",
+  "stroke-opacity",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "id",
+  "layer-name",
+  "data-paper-locked",
+  "data-final-line",
+];
 
 function literal(value: string | CSSProperties) {
   return JSON.stringify(value).replace(
@@ -20,7 +38,7 @@ export function exportJsx(
   props: ReadonlyMap<HTMLElement, CSSProperties>,
   styles: "inline" | "tailwind" = "inline",
 ): string {
-  function serialize(element: HTMLElement, depth: number): string {
+  function serialize(element: Element, depth: number): string {
     const tag = element.localName;
     const pad = "  ".repeat(depth);
     const pairs = [];
@@ -28,10 +46,19 @@ export function exportJsx(
     for (const key of attributes) {
       const value = element.getAttribute(key);
 
-      if (value !== null) pairs.push(key + "={" + literal(value) + "}");
+      if (value !== null)
+        pairs.push(
+          key.replace(
+            /^(stroke|fill)-([a-z])/,
+            (_match, prop: string, letter: string) => prop + letter.toUpperCase(),
+          ) +
+            "={" +
+            literal(value) +
+            "}",
+        );
     }
 
-    const properties = props.get(element) ?? {};
+    const properties = element instanceof HTMLElement ? (props.get(element) ?? {}) : {};
 
     if (styles === "tailwind") {
       const { backgroundImage, ...rest } = properties;
@@ -47,7 +74,7 @@ export function exportJsx(
     } else pairs.push("style={" + literal(properties) + "}");
     const opening = pad + "<" + tag + " " + pairs.join(" ");
     const closing = "</" + tag + ">";
-    const children = Array.from(element.children).filter((child) => child instanceof HTMLElement);
+    const children = Array.from(element.children);
 
     if (children.length === 0) {
       const content = element.textContent;

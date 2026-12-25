@@ -1,3 +1,4 @@
+import { visibleStroke } from "@draftroom/core";
 import { borderOutsets } from "./borders.ts";
 import {
   movableLayer,
@@ -96,6 +97,18 @@ export function relocate(
 
 /** A raster includes the full outer stroke, rotated about the original layer center. */
 export function exportBounds(node: Layer) {
+  if (node.path) {
+    const pad = (visibleStroke(node.border)?.width ?? 0) / 2;
+    const box = enclosingBox([node]);
+
+    return {
+      x: box.x - pad,
+      y: box.y - pad,
+      width: box.width + 2 * pad,
+      height: box.height + 2 * pad,
+    };
+  }
+
   const { top, right, bottom, left } = borderOutsets(node.border);
 
   if (!(top || right || bottom || left)) return enclosingBox([node]);

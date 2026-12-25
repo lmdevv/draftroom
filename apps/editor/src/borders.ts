@@ -98,6 +98,7 @@ function outerCorners(node: Layer, outside: ReturnType<typeof borderOutsets>) {
 
 /** An absolute edge can straddle the layer without changing its size or clipping the frame contents. */
 export function borderOverlay(node: Layer): CSSProperties | undefined {
+  if (node.path) return undefined;
   const line = visibleStroke(node.border);
 
   if (!line || (line.placement !== "outside" && line.placement !== "center")) return undefined;

@@ -1,3 +1,4 @@
+import { PathArt } from "./path-art.tsx";
 import { borderInsets, borderOverlay } from "./borders.ts";
 import type { ReactNode } from "react";
 import { typographyOf, type Command, type Layer, type LayerId } from "@draftroom/core";
@@ -68,11 +69,12 @@ export function renderTree(
         style={{
           ...projection,
           ...paint,
-          pointerEvents: node.locked ? "none" : undefined,
+          pointerEvents: node.locked || node.path ? "none" : undefined,
           fontSize: node.fontSize,
           fontWeight: node.bold ? 800 : 400,
         }}
       >
+        {node.path ? <PathArt path={node.path} layer={node} /> : null}
         {editor?.id === node.id ? (
           editor.render(node)
         ) : type !== undefined ? (
@@ -122,7 +124,7 @@ export function SelectionBounds({
   zoom: number;
   handles: boolean;
 }) {
-  const inset = borderInsets(layer.border);
+  const inset = borderInsets(layer.path ? undefined : layer.border);
 
   return (
     <span

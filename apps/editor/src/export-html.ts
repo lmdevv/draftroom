@@ -1,3 +1,4 @@
+import { pathElement } from "./path-art.tsx";
 import { hasStack, stackMetadata } from "./stack-style.ts";
 import { imageMetadata } from "./image-fill.ts";
 import { borderOverlay } from "./borders.ts";
@@ -86,7 +87,8 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
 
     const edge = borderOverlay(node);
 
-    if (node.kind === "Frame") {
+    if (node.path) element.append(pathElement(doc, node, node.path, style));
+    else if (node.kind === "Frame") {
       const content = edge ? doc.createElement("div") : element;
 
       if (content !== element) {
