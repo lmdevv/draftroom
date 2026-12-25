@@ -1,6 +1,13 @@
 import { Effect, Exit } from "effect";
 import { describe, expect, it } from "vitest";
-import { decodeCommandPayload, decodeOpenExternalPayload, navigationDecision } from "./ipc.ts";
+import { ensureDraftroomExtension } from "./dialogs.ts";
+import {
+  decodeCommandPayload,
+  decodeConfirmPayload,
+  decodeDialogPathPayload,
+  decodeOpenExternalPayload,
+  navigationDecision,
+} from "./ipc.ts";
 
 describe("desktop IPC decoding", () => {
   it("accepts valid command payloads and rejects unknown commands or excess keys", async () => {
@@ -43,6 +50,54 @@ describe("desktop IPC decoding", () => {
     );
 
     for (const exit of exits) expect(Exit.isFailure(exit)).toBe(true);
+  });
+
+  it("validates file dialog and confirmation IPC payloads", async () => {
+    expect(await Effect.runPromise(decodeDialogPathPayload({}))).toEqual({});
+    expect(
+      await Effect.runPromise(decodeDialogPathPayload({ defaultPath: "/tmp/a.draftroom" })),
+    ).toEqual({ defaultPath: "/tmp/a.draftroom" });
+    expect(
+      await Effect.runPromise(
+        decodeConfirmPayload({
+          message: "Replace file?",
+          detail: "/tmp/a.draftroom",
+          confirmLabel: "Replace",
+          cancelLabel: "Cancel",
+        }),
+      ),
+    ).toEqual({
+      message: "Replace file?",
+      detail: "/tmp/a.draftroom",
+      confirmLabel: "Replace",
+      cancelLabel: "Cancel",
+    });
+
+    const invalidDialog = await Promise.all(
+      [null, { defaultPath: 42 }, { extra: true }].map((item) =>
+        Effect.runPromiseExit(decodeDialogPathPayload(item)),
+      ),
+    );
+
+    for (const exit of invalidDialog) expect(Exit.isFailure(exit)).toBe(true);
+
+    const invalidConfirm = await Promise.all(
+      [
+        null,
+        {},
+        { message: "", confirmLabel: "OK" },
+        { message: "OK", confirmLabel: "" },
+        { message: "OK", confirmLabel: "Yes", extra: 1 },
+      ].map((item) => Effect.runPromiseExit(decodeConfirmPayload(item))),
+    );
+
+    for (const exit of invalidConfirm) expect(Exit.isFailure(exit)).toBe(true);
+  });
+
+  it("normalizes save dialog paths to end with .draftroom", () => {
+    expect(ensureDraftroomExtension("/tmp/Poster")).toBe("/tmp/Poster.draftroom");
+    expect(ensureDraftroomExtension("/tmp/Poster.draftroom")).toBe("/tmp/Poster.draftroom");
+    expect(ensureDraftroomExtension("/tmp/Poster.DRAFTROOM")).toBe("/tmp/Poster.DRAFTROOM");
   });
 });
 

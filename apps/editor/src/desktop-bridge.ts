@@ -13,6 +13,8 @@ import {
   DesktopRequest,
   DesktopCommand,
   type DesktopFont,
+  type IpcConfirmPayload,
+  type IpcSaveDialogResult,
 } from "./desktop-protocol.ts";
 import { session } from "./session.ts";
 
@@ -63,14 +65,28 @@ type EditorActions = {
   busy: () => boolean;
 };
 
-function confirmDiscard() {
-  return window.confirm("Discard unsaved changes to this document?");
+async function confirmDialog(options: typeof IpcConfirmPayload.Type): Promise<boolean> {
+  if (desktopPreload !== undefined) return await desktopPreload.confirm(options);
+
+  const text =
+    options.detail !== undefined ? options.message + "\n\n" + options.detail : options.message;
+
+  return window.confirm(text);
+}
+
+function confirmDiscard(): Promise<boolean> {
+  return confirmDialog({
+    message: "Discard unsaved changes to this document?",
+    confirmLabel: "Discard",
+    cancelLabel: "Cancel",
+  });
 }
 
 /** The disk baseline remains independent of undo history and browser autosave. */
 export function useDesktop(design: DesignFile, actions: EditorActions) {
   const socket = useRef<WebSocket | null>(null);
   const pending = useRef<DesignFile | null>(null);
+  const dialogActive = useRef(false);
   const [saved, setSaved] = useState<DesignFile | null>(desktopKey ? design : null);
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
@@ -107,8 +123,19 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     return true;
   }
 
-  function open(target: string) {
-    if (!target || pending.current || (dirty && !confirmDiscard())) return;
+  async function open(target: string) {
+    if (!target || pending.current || dialogActive.current) return;
+
+    if (dirty) {
+      dialogActive.current = true;
+
+      try {
+        if (!(await confirmDiscard())) return;
+      } finally {
+        dialogActive.current = false;
+      }
+    }
+
     pending.current = session.get().design;
     send(request.Open.make({ path: target }));
   }
@@ -127,13 +154,22 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     send(request.Save.make({ path: target, source: encoded.value, overwrite }));
   }
 
-  function perform(next: Command) {
-    if (actions.busy() || pending.current) return;
+  async function perform(next: Command) {
+    if (actions.busy() || pending.current || dialogActive.current) return;
     setError("");
 
     switch (next) {
       case "New": {
-        if (dirty && !confirmDiscard()) return;
+        if (dirty) {
+          dialogActive.current = true;
+
+          try {
+            if (!(await confirmDiscard())) return;
+          } finally {
+            dialogActive.current = false;
+          }
+        }
+
         const blank = fromSheet({ version: 1, name: "Untitled", layers: [] });
         send(request.Detach.make({}));
         setPath("");
@@ -143,18 +179,68 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         break;
       }
 
-      case "Open":
-        open(window.prompt("Open a .draftroom file by absolute path", path) ?? "");
+      case "Open": {
+        if (desktopPreload === undefined) {
+          setError("Native file dialogs require the Draftroom desktop app.");
+          break;
+        }
+
+        dialogActive.current = true;
+
+        let chosen: string | null = null;
+
+        try {
+          if (dirty && !(await confirmDiscard())) return;
+          chosen = await desktopPreload.chooseOpenFile(path || undefined);
+        } finally {
+          dialogActive.current = false;
+        }
+
+        if (chosen !== null) {
+          pending.current = session.get().design;
+          send(request.Open.make({ path: chosen }));
+        }
+
         break;
+      }
+
       case "Save":
       case "Save As": {
-        const target =
-          next === "Save" && path
-            ? path
-            : window.prompt("Save to an absolute .draftroom path", path);
+        if (next === "Save" && path) {
+          save(path, false);
+          break;
+        }
 
-        if (target !== null && target.length > 0)
-          save(/\.draftroom$/i.test(target) ? target : target + ".draftroom", false);
+        if (desktopPreload === undefined) {
+          setError("Native file dialogs require the Draftroom desktop app.");
+          break;
+        }
+
+        dialogActive.current = true;
+
+        let chosen: typeof IpcSaveDialogResult.Type = {
+          path: null,
+          overwrite: false,
+        };
+
+        try {
+          const defaultPath =
+            path ||
+            (session.get().design.name.trim() || "Untitled").replaceAll(/[/\\:*?"<>|]/g, "-") +
+              ".draftroom";
+
+          chosen = await desktopPreload.chooseSaveFile(defaultPath);
+        } finally {
+          dialogActive.current = false;
+        }
+
+        if (chosen.path !== null) {
+          save(
+            /\.draftroom$/i.test(chosen.path) ? chosen.path : chosen.path + ".draftroom",
+            chosen.overwrite,
+          );
+        }
+
         break;
       }
 
@@ -184,33 +270,58 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         send(request.Detach.make({}));
         setReady(true);
       },
-      Command: ({ command: next }) => perform(next),
+      Command: ({ command: next }) => {
+        void perform(next);
+      },
       Opened: (next) => {
         const expected = pending.current;
         pending.current = null;
         const parsed = Effect.runSync(Effect.option(readDesign(next.source)));
 
-        if (Option.isNone(parsed) || (session.get().design !== expected && !confirmDiscard())) {
-          send(request.Detach.make({}));
-          setPath("");
-          setSaved(null);
-          setError("Open canceled. Save a copy of your changes.");
+        const applyOpen = async () => {
+          if (Option.isNone(parsed)) {
+            send(request.Detach.make({}));
+            setPath("");
+            setSaved(null);
+            setError("Open canceled. Save a copy of your changes.");
 
-          return;
-        }
+            return;
+          }
 
-        setPath(next.path);
-        setSaved(parsed.value);
-        setRecent(next.recent);
-        setConflict(false);
-        setError("");
-        session.loadDesktop(parsed.value);
+          if (session.get().design !== expected && !(await confirmDiscard())) {
+            send(request.Detach.make({}));
+            setPath("");
+            setSaved(null);
+            setError("Open canceled. Save a copy of your changes.");
+
+            return;
+          }
+
+          setPath(next.path);
+          setSaved(parsed.value);
+          setRecent(next.recent);
+          setConflict(false);
+          setError("");
+          session.loadDesktop(parsed.value);
+        };
+
+        void applyOpen();
       },
       Exists: (next) => {
         pending.current = null;
 
-        if (window.confirm("Replace the existing document at " + next.path + "?"))
-          save(next.path, true);
+        const askOverwrite = async () => {
+          const accepted = await confirmDialog({
+            message: "Replace the existing document?",
+            detail: next.path,
+            confirmLabel: "Replace",
+            cancelLabel: "Cancel",
+          });
+
+          if (accepted) save(next.path, true);
+        };
+
+        void askOverwrite();
       },
       Saved: (next) => {
         session.clearMessage();
@@ -336,7 +447,9 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     conflict,
     command,
     shortcut,
-    open,
+    open: (target: string) => {
+      void open(target);
+    },
     keep: () => send(request.Keep.make({ path })),
     dismiss: () => setError(""),
   };

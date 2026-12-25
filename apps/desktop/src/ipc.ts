@@ -1,4 +1,9 @@
-import { IpcCommandPayload, IpcOpenExternalPayload } from "@draftroom/editor/desktop-protocol";
+import {
+  IpcCommandPayload,
+  IpcConfirmPayload,
+  IpcDialogPathPayload,
+  IpcOpenExternalPayload,
+} from "@draftroom/editor/desktop-protocol";
 import { Schema } from "effect";
 
 /** Decode a renderer-to-main command IPC payload with excess properties rejected. */
@@ -8,6 +13,16 @@ export const decodeCommandPayload = Schema.decodeUnknownEffect(IpcCommandPayload
 
 /** Decode a renderer-to-main external link IPC payload with excess properties rejected. */
 export const decodeOpenExternalPayload = Schema.decodeUnknownEffect(IpcOpenExternalPayload, {
+  onExcessProperty: "error",
+});
+
+/** Decode a renderer-to-main file dialog options payload with excess properties rejected. */
+export const decodeDialogPathPayload = Schema.decodeUnknownEffect(IpcDialogPathPayload, {
+  onExcessProperty: "error",
+});
+
+/** Decode a renderer-to-main confirmation dialog payload with excess properties rejected. */
+export const decodeConfirmPayload = Schema.decodeUnknownEffect(IpcConfirmPayload, {
   onExcessProperty: "error",
 });
 

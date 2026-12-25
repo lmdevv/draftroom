@@ -3,12 +3,20 @@ import { Effect, Exit, Option, Redacted, Schema, Scope } from "effect";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { desktopIpcChannels, WindowBounds } from "@draftroom/editor/desktop-protocol";
+import { electronDialogs, ensureDraftroomExtension, type DialogProvider } from "./dialogs.ts";
 import { startDesktop } from "./host.ts";
-import { decodeCommandPayload, decodeOpenExternalPayload, navigationDecision } from "./ipc.ts";
+import {
+  decodeCommandPayload,
+  decodeConfirmPayload,
+  decodeDialogPathPayload,
+  decodeOpenExternalPayload,
+  navigationDecision,
+} from "./ipc.ts";
 
 export type ElectronAppOptions = {
   readonly profileDirectory?: string;
   readonly editorDist?: string;
+  readonly dialogs?: DialogProvider;
   readonly openExternal?: (url: string) => Promise<void>;
 };
 
@@ -45,6 +53,7 @@ function parseBounds(bounds: Rectangle): typeof WindowBounds.Type | undefined {
 export async function startElectronApp(options: ElectronAppOptions = {}): Promise<void> {
   const profileDirectory = resolveProfileDirectory(options.profileDirectory);
   const editorDist = resolveEditorDist(options.editorDist);
+  const dialogs = options.dialogs ?? electronDialogs();
   const openExternal = options.openExternal ?? ((url: string) => shell.openExternal(url));
 
   // Keep Chromium profile data inside the Draftroom profile directory.
@@ -70,6 +79,9 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     closed = true;
     ipcMain.removeHandler(desktopIpcChannels.command);
     ipcMain.removeHandler(desktopIpcChannels.openExternal);
+    ipcMain.removeHandler(desktopIpcChannels.chooseOpenFile);
+    ipcMain.removeHandler(desktopIpcChannels.chooseSaveFile);
+    ipcMain.removeHandler(desktopIpcChannels.confirm);
     await Effect.runPromise(Scope.close(scope, Exit.void));
   };
 
@@ -122,6 +134,52 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
             catch: () => "OpenExternalFailed" as const,
           }).pipe(Effect.orElseSucceed(() => false));
         }),
+        Effect.catchTag("SchemaError", () => Effect.succeed(false)),
+      ),
+    );
+  });
+
+  ipcMain.handle(desktopIpcChannels.chooseOpenFile, async (event, payload: Schema.Json) => {
+    if (navigationDecision(event.sender.getURL(), host.origin) !== "allow") return null;
+    const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+
+    return await Effect.runPromise(
+      decodeDialogPathPayload(payload).pipe(
+        Effect.flatMap((decoded) => dialogs.openFile(parent, decoded)),
+        Effect.map((chosen) => Option.getOrNull(chosen)),
+        Effect.catchTag("SchemaError", () => Effect.succeed(null)),
+      ),
+    );
+  });
+
+  ipcMain.handle(desktopIpcChannels.chooseSaveFile, async (event, payload: Schema.Json) => {
+    if (navigationDecision(event.sender.getURL(), host.origin) !== "allow")
+      return { path: null, overwrite: false };
+    const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+
+    return await Effect.runPromise(
+      decodeDialogPathPayload(payload).pipe(
+        Effect.flatMap((decoded) => dialogs.saveFile(parent, decoded)),
+        Effect.map((chosen) =>
+          Option.isSome(chosen)
+            ? {
+                path: ensureDraftroomExtension(chosen.value.path),
+                overwrite: chosen.value.overwrite,
+              }
+            : { path: null, overwrite: false },
+        ),
+        Effect.catchTag("SchemaError", () => Effect.succeed({ path: null, overwrite: false })),
+      ),
+    );
+  });
+
+  ipcMain.handle(desktopIpcChannels.confirm, async (event, payload: Schema.Json) => {
+    if (navigationDecision(event.sender.getURL(), host.origin) !== "allow") return false;
+    const parent = BrowserWindow.fromWebContents(event.sender) ?? undefined;
+
+    return await Effect.runPromise(
+      decodeConfirmPayload(payload).pipe(
+        Effect.flatMap((decoded) => dialogs.confirm(parent, decoded)),
         Effect.catchTag("SchemaError", () => Effect.succeed(false)),
       ),
     );

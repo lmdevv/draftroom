@@ -1,10 +1,14 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   desktopIpcChannels,
+  IpcSaveDialogResult,
   type DesktopCommand,
   type DesktopPreload,
+  type IpcConfirmPayload,
 } from "@draftroom/editor/desktop-protocol";
-import { Predicate } from "effect";
+import { Option, Predicate, Schema } from "effect";
+
+const decodeSaveResult = Schema.decodeUnknownOption(IpcSaveDialogResult);
 
 const api: DesktopPreload = {
   platform: process.platform,
@@ -23,6 +27,24 @@ const api: DesktopPreload = {
   },
   openExternal: async (url: string) => {
     const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.openExternal, { url });
+
+    return result === true;
+  },
+  chooseOpenFile: async (defaultPath?: string) => {
+    const payload = defaultPath !== undefined ? { defaultPath } : {};
+    const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.chooseOpenFile, payload);
+
+    return Predicate.isString(result) && result.length > 0 ? result : null;
+  },
+  chooseSaveFile: async (defaultPath?: string) => {
+    const payload = defaultPath !== undefined ? { defaultPath } : {};
+    const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.chooseSaveFile, payload);
+    const parsed = decodeSaveResult(result);
+
+    return Option.isSome(parsed) ? parsed.value : { path: null, overwrite: false };
+  },
+  confirm: async (options: typeof IpcConfirmPayload.Type) => {
+    const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.confirm, options);
 
     return result === true;
   },

@@ -11,7 +11,7 @@
     },
     "apps/desktop": {
       "project": ["src/**/*.ts"],
-      "entry": ["src/electron-main.ts", "src/preload.ts"]
+      "entry": ["src/electron-main.ts", "src/test-entry.ts", "src/preload.ts"]
     }
   }
 }

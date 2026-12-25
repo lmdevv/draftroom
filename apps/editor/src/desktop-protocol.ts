@@ -37,6 +37,9 @@ export const DesktopCommand = Schema.Literals([
 export const desktopIpcChannels = {
   command: "desktop:command",
   openExternal: "desktop:open-external",
+  chooseOpenFile: "desktop:choose-open-file",
+  chooseSaveFile: "desktop:choose-save-file",
+  confirm: "desktop:confirm",
 } as const;
 
 /** Validated renderer-to-main command dispatch payload. */
@@ -49,12 +52,34 @@ export const IpcOpenExternalPayload = Schema.Struct({
   url: Schema.NonEmptyString,
 });
 
+/** Validated renderer-to-main file dialog options payload. */
+export const IpcDialogPathPayload = Schema.Struct({
+  defaultPath: Schema.optionalKey(Schema.String),
+});
+
+/** Validated renderer-to-main confirmation dialog payload. */
+export const IpcConfirmPayload = Schema.Struct({
+  message: Schema.NonEmptyString,
+  detail: Schema.optionalKey(Schema.String),
+  confirmLabel: Schema.NonEmptyString,
+  cancelLabel: Schema.optionalKey(Schema.NonEmptyString),
+});
+
+/** Validated result returned by a save file dialog. */
+export const IpcSaveDialogResult = Schema.Struct({
+  path: Schema.NullOr(Schema.NonEmptyString),
+  overwrite: Schema.Boolean,
+});
+
 /** Minimal preload bridge exposed to the sandboxed Electron renderer. */
 export type DesktopPreload = {
   readonly platform: string;
   readonly sendCommand: (command: typeof DesktopCommand.Type) => Promise<void>;
   readonly onCommand: (listener: (command: string) => void) => () => void;
   readonly openExternal: (url: string) => Promise<boolean>;
+  readonly chooseOpenFile: (defaultPath?: string) => Promise<string | null>;
+  readonly chooseSaveFile: (defaultPath?: string) => Promise<typeof IpcSaveDialogResult.Type>;
+  readonly confirm: (options: typeof IpcConfirmPayload.Type) => Promise<boolean>;
 };
 
 /** Only the launched editor may send file operations. */

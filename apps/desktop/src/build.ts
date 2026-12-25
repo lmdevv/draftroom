@@ -46,6 +46,6 @@ async function bundleEntry(
 
 await bundleEntry("src/electron-main.ts", "main.mjs", "es", true);
 
-await bundleEntry("src/electron-app.ts", "app.mjs", "es", false);
+await bundleEntry("src/test-entry.ts", "test-entry.mjs", "es", false);
 
 await bundleEntry("src/preload.ts", "preload.cjs", "cjs", false);
