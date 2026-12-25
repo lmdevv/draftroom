@@ -1,0 +1,59 @@
+import { LocalFamily } from "@draftroom/core";
+import { Schema } from "effect";
+
+/** Position is signed so monitors to the left of the primary display work. */
+export const WindowBounds = Schema.Struct({
+  x: Schema.Int,
+  y: Schema.Int,
+  width: Schema.Int.check(Schema.isGreaterThan(0)),
+  height: Schema.Int.check(Schema.isGreaterThan(0)),
+});
+
+/** A short-lived handle to a face discovered by this host. */
+export const FontId = Schema.String.check(Schema.isUUID()).pipe(Schema.brand("FontId"));
+
+/** Canvas font metadata excludes filesystem paths. */
+export const DesktopFont = Schema.Struct({
+  id: FontId,
+  family: LocalFamily,
+  weight: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })),
+  italic: Schema.Boolean,
+});
+
+/** Commands are routed through the active window even when triggered by shortcuts. */
+export const DesktopCommand = Schema.Literals([
+  "New",
+  "Open",
+  "Save",
+  "Save As",
+  "Undo",
+  "Redo",
+  "Zoom In",
+  "Zoom Out",
+  "Zoom Reset",
+]);
+
+/** Only the launched editor may send file operations. */
+export const DesktopRequest = Schema.TaggedUnion({
+  Command: { command: DesktopCommand },
+  Bounds: { bounds: WindowBounds },
+  Dirty: { dirty: Schema.Boolean },
+  Detach: {},
+  Open: { path: Schema.NonEmptyString },
+  Keep: { path: Schema.NonEmptyString },
+  Save: { path: Schema.NonEmptyString, source: Schema.String, overwrite: Schema.Boolean },
+});
+
+/** An acknowledgement only applies to the revision the editor sent. */
+export const DesktopEvent = Schema.TaggedUnion({
+  Ready: { recent: Schema.Array(Schema.String), fonts: Schema.Array(DesktopFont) },
+  Command: { command: DesktopCommand },
+  Opened: { path: Schema.String, source: Schema.String, recent: Schema.Array(Schema.String) },
+  Saved: { path: Schema.String, recent: Schema.Array(Schema.String) },
+  Exists: { path: Schema.String },
+  Changed: { path: Schema.String },
+  SaveConflict: { path: Schema.String },
+  Warning: { message: Schema.String },
+  Kept: { path: Schema.String },
+  Error: { message: Schema.String },
+});

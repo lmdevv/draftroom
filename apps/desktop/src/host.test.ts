@@ -1,0 +1,205 @@
+import { join } from "node:path";
+import { Effect, Exit, Redacted, Schema, Scope } from "effect";
+import { expect, it } from "vitest";
+import { WebSocket } from "ws";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { DesktopEvent, DesktopRequest } from "@draftroom/editor/desktop-protocol";
+import { startDesktop } from "./host.ts";
+import { windowArguments } from "./launcher.ts";
+import { atomicWrite, readText } from "./disk.ts";
+import { fixture } from "./host-fixture.ts";
+
+const parseEvent = Schema.decodeSync(Schema.fromJsonString(DesktopEvent));
+
+const parseToken = Schema.decodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      token: Schema.RedactedFromValue(Schema.NonEmptyString, { disallowEncode: true }),
+    }),
+  ),
+);
+
+const request = DesktopRequest.cases;
+
+const source = (name: string) => JSON.stringify({ version: 1, name, layers: [] });
+
+function connect(url: URL, path = "/desktop") {
+  return new WebSocket("ws://" + url.host + path, url.hash.slice(1), { origin: url.origin });
+}
+
+function message(socket: WebSocket) {
+  return new Promise<string>((done, reject) => {
+    socket.once("message", (data) => {
+      if (Buffer.isBuffer(data)) done(data.toString("utf8"));
+      else reject(new Error("Expected a text frame"));
+    });
+  });
+}
+
+async function exchange(socket: WebSocket, operation: typeof DesktopRequest.Type) {
+  const reply = message(socket);
+  socket.send(JSON.stringify(operation));
+
+  return parseEvent(await reply);
+}
+
+async function start(root: string, dist: string) {
+  const scope = Scope.makeUnsafe();
+  const host = await Effect.runPromise(Scope.provide(startDesktop(root, dist), scope));
+
+  return {
+    host,
+    url: new URL(Redacted.value(host.url)),
+    close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
+  };
+}
+
+it("restores signed bounds and recent paths, updates files by rename and rejects stale or invalid writes", async () => {
+  const temp = await fixture();
+  const path = join(temp.root, "sample.draftroom");
+  const bounds = { x: -1230, y: 120, width: 1200, height: 850 };
+  const first = await start(temp.root, temp.dist);
+
+  try {
+    const ws = connect(first.url);
+    expect(parseEvent(await message(ws))).toMatchObject({ _tag: "Ready", recent: [] });
+    ws.send(JSON.stringify(request.Bounds.make({ bounds })));
+    ws.send(JSON.stringify(request.Dirty.make({ dirty: true })));
+    expect(await exchange(ws, request.Command.make({ command: "Save" }))).toMatchObject({
+      command: "Save",
+    });
+    expect(first.host.dirty()).toBe(true);
+
+    const save = (text: string) =>
+      exchange(ws, request.Save.make({ path, source: text, overwrite: false }));
+
+    expect(await save(source("First"))).toMatchObject({ _tag: "Saved", recent: [path] });
+    expect(first.host.dirty()).toBe(false);
+    const before = await temp.inode(path);
+    expect(await save(source("Second"))).toMatchObject({ _tag: "Saved" });
+    expect(await temp.inode(path)).not.toBe(before);
+    expect(await readText(path)).toBe(source("Second"));
+    expect(await save("{bad")).toMatchObject({ _tag: "Error" });
+    expect(await readText(path)).toBe(source("Second"));
+    const change = message(ws);
+    await atomicWrite(path, source("Remote"));
+    expect(parseEvent(await change)).toMatchObject({ _tag: "Changed", path });
+    expect(await save(source("Mine"))).toMatchObject({ _tag: "SaveConflict" });
+    expect(await readText(path)).toBe(source("Remote"));
+    expect(await exchange(ws, request.Keep.make({ path }))).toMatchObject({ _tag: "Kept" });
+    expect(first.host.dirty()).toBe(true);
+    expect(await save(source("Mine"))).toMatchObject({ _tag: "Saved" });
+    expect(await exchange(ws, request.Open.make({ path }))).toMatchObject({
+      _tag: "Opened",
+      source: source("Mine"),
+    });
+    expect(
+      await exchange(ws, request.Open.make({ path: join(temp.root, "window.json") })),
+    ).toMatchObject({ _tag: "Error" });
+    expect((await temp.entries()).toSorted()).toEqual(["dist", "sample.draftroom", "window.json"]);
+  } finally {
+    await first.close();
+  }
+
+  const next = await start(temp.root, temp.dist);
+
+  try {
+    expect(next.host.bounds).toEqual(bounds);
+    const args = windowArguments(next.host.url, temp.root, next.host.bounds);
+    expect(args).toContain("--window-position=-1230,120");
+    expect(args).toContain("--window-size=1200,850");
+    expect(args.some((arg) => arg.startsWith("--app=http://127.0.0.1:"))).toBe(true);
+    const ws = connect(next.url);
+    expect(parseEvent(await message(ws))).toMatchObject({ recent: [path] });
+    expect(
+      await exchange(ws, request.Save.make({ path, source: source("Lost"), overwrite: false })),
+    ).toMatchObject({ _tag: "Exists" });
+    expect(await readText(path)).toBe(source("Mine"));
+  } finally {
+    await next.close();
+    await temp.remove();
+  }
+});
+
+it("keeps corrupt settings intact", async () => {
+  const temp = await fixture();
+  const path = join(temp.root, "window.json");
+
+  try {
+    await atomicWrite(path, "{bad");
+    await expect(
+      Effect.runPromise(Effect.scoped(startDesktop(temp.root, temp.dist))),
+    ).rejects.toThrow(/Invalid window/);
+    expect(await readText(path)).toBe("{bad");
+  } finally {
+    await temp.remove();
+  }
+});
+
+it("serves offline assets and installed fonts by opaque ID, authorizes MCP and closes active sockets", async () => {
+  const temp = await fixture();
+  const app = await start(temp.root, temp.dist);
+  const { url } = app;
+  const client = new Client({ name: "test", version: "1" });
+
+  try {
+    expect(url.hostname).toBe("127.0.0.1");
+    const home = await fetch(url);
+    expect(await home.text()).toContain("draftroom-desktop");
+    expect(home.headers.get("Content-Security-Policy")).toContain("default-src 'self'");
+    const asset = await fetch(new URL("/assets/editor.js", url));
+    expect(await asset.text()).toContain("Offline");
+    expect((await fetch(new URL("/assets/%2fwindow.json", url))).status).toBe(404);
+    expect((await fetch(new URL("/fonts/window.json", url))).status).toBe(404);
+
+    const untrusted = new WebSocket("ws://" + url.host + "/desktop", crypto.randomUUID(), {
+      origin: url.origin,
+    });
+
+    await new Promise<void>((done, reject) => {
+      untrusted.once("open", () => reject(new Error("Unauthorized desktop connection")));
+      untrusted.once("error", () => done());
+    });
+
+    const ws = connect(url);
+    const ready = parseEvent(await message(ws));
+
+    if (!DesktopEvent.guards.Ready(ready)) throw new Error("No catalog");
+    const font = ready.fonts.at(0);
+
+    if (!font) throw new Error("Expected an installed system font");
+    expect(font.family.startsWith("local:")).toBe(true);
+    const face = await fetch(new URL("/fonts/" + font.id, url));
+    expect(face.headers.get("content-type")).toMatch(/^font\//);
+    expect((await face.arrayBuffer()).byteLength).toBeGreaterThan(64);
+    const endpoint = new URL("/mcp", url);
+    expect((await fetch(endpoint, { method: "POST" })).status).toBe(401);
+    expect(
+      (await fetch(endpoint, { method: "POST", headers: { origin: "https://invalid.example" } }))
+        .status,
+    ).toBe(403);
+    const peer = connect(url, "/mcp/editor");
+    const { token } = parseToken(await message(peer));
+    await client.connect(
+      new StreamableHTTPClientTransport(endpoint, {
+        requestInit: { headers: { authorization: "Bearer " + Redacted.value(token) } },
+      }),
+    );
+    const manifest = await client.listTools();
+    expect(manifest.tools.some((item) => item.name === "get_basic_info")).toBe(true);
+    expect(manifest.tools.some((item) => item.name === "set_text_content")).toBe(false);
+
+    const closed = [ws, peer].map(
+      (socket) => new Promise<void>((done) => socket.once("close", () => done())),
+    );
+
+    await app.close();
+    await Promise.all(closed);
+    await expect(fetch(endpoint)).rejects.toThrow();
+  } finally {
+    await client.close();
+    await app.close();
+    await temp.remove();
+  }
+});

@@ -1,0 +1,20 @@
+import { mkdir, mkdtemp, rm, writeFile, stat, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+/** A minimal build tree keeps host tests independent of Vite build order. */
+export async function fixture() {
+  const root = await mkdtemp(join(tmpdir(), "draftroom-test-"));
+  const dist = join(root, "dist");
+  await mkdir(join(dist, "assets"), { recursive: true });
+  await writeFile(join(dist, "index.html"), "<head></head><main>Editor</main>");
+  await writeFile(join(dist, "assets", "editor.js"), "document.title='Offline'");
+
+  return {
+    root,
+    dist,
+    remove: () => rm(root, { recursive: true, force: true }),
+    inode: async (path: string) => (await stat(path)).ino,
+    entries: () => readdir(root),
+  };
+}

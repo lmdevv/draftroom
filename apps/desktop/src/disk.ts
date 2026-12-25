@@ -1,0 +1,54 @@
+import { watch } from "node:fs";
+import { mkdir, readFile, rename, rm, writeFile, readdir } from "node:fs/promises";
+import { dirname, join, basename } from "node:path";
+import { randomUUID } from "node:crypto";
+
+/** Missing files are distinct from files that exist but cannot be read. */
+export async function readText(path: string): Promise<string | null> {
+  try {
+    return await readFile(path, "utf8");
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/** Publish completed bytes in one same-directory rename, including after interrupted writes. */
+export async function atomicWrite(path: string, source: string): Promise<void> {
+  const temp = join(dirname(path), "." + randomUUID() + ".tmp");
+
+  try {
+    await writeFile(temp, source, { flag: "wx", mode: 0o600, flush: true });
+    await rename(temp, path);
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
+/** Watch the parent so an atomic replacement does not detach the listener. */
+export function watchFile(path: string, changed: () => void, failed: () => void): () => void {
+  const watcher = watch(dirname(path), (_event, name) => {
+    if (name === null || name === basename(path)) changed();
+  });
+
+  watcher.on("error", failed);
+
+  return () => watcher.close();
+}
+
+/** The profile contains private state and the Chromium user data directory. */
+export async function prepareDirectory(path: string): Promise<void> {
+  await mkdir(path, { recursive: true, mode: 0o700 });
+}
+
+/** Avoid following symbolic links while walking fallback font directories. */
+export async function fontFiles(root: string): Promise<string[]> {
+  const entries = await readdir(root, { recursive: true, withFileTypes: true });
+
+  return entries.flatMap((entry) => (entry.isFile() ? [join(entry.parentPath, entry.name)] : []));
+}
+
+/** Read an asset selected from the build or the in-memory font catalog. */
+export function bytes(path: string): Promise<Buffer> {
+  return readFile(path);
+}

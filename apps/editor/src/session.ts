@@ -1,3 +1,4 @@
+import { desktopKey } from "./desktop-access.ts";
 import { figmaJson, figmaPayload, importFigma } from "./import-figma.ts";
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
@@ -108,21 +109,23 @@ const sendLayer = Effect.fn("layer.send")(function* (
   return "Downloaded " + name;
 });
 
-const initial = Effect.runSync(
-  loadFiles().pipe(
-    Effect.match({
-      onFailure: (error) => ({
-        design: fromSheet(sample),
-        directory: firstFile(),
-        readable: false,
-        message:
-          (Predicate.isTagged(error, "StorageFailure") ? error.reason : "Could not load") +
-          ". Autosave paused.",
-      }),
-      onSuccess: (files) => files,
-    }),
-  ),
-);
+const initial = desktopKey
+  ? { design: fromSheet(sample), directory: firstFile(), readable: true, message: "" }
+  : Effect.runSync(
+      loadFiles().pipe(
+        Effect.match({
+          onFailure: (error) => ({
+            design: fromSheet(sample),
+            directory: firstFile(),
+            readable: false,
+            message:
+              (Predicate.isTagged(error, "StorageFailure") ? error.reason : "Could not load") +
+              ". Autosave paused.",
+          }),
+          onSuccess: (files) => files,
+        }),
+      ),
+    );
 
 const state = Effect.runSync(
   SubscriptionRef.make<State>({
@@ -138,6 +141,8 @@ const state = Effect.runSync(
 );
 
 const persist = Effect.fn("document.persist")(function* (next: State, before?: State) {
+  if (desktopKey) return { ...next, message: "" };
+
   if (next.autosave === "paused") return { ...next, message: "Autosave paused. Download a copy." };
 
   const update =
@@ -716,6 +721,20 @@ const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCa
 });
 
 export const session = {
+  clearMessage: () => Effect.runSync(report("")),
+  /** Opening a disk document starts a new history and revokes the old editing capability. */
+  loadDesktop: (design: DesignFile) =>
+    Effect.runSync(
+      SubscriptionRef.update(state, (current) => ({
+        ...current,
+        design,
+        sheet: project(design),
+        file: Symbol(),
+        past: [],
+        future: [],
+        message: "",
+      })),
+    ),
   manageLibrary,
   readSource: () =>
     Effect.runPromise(

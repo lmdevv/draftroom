@@ -26,6 +26,7 @@ import { planEdit } from "./mcp-edit.ts";
 import { finishWorking, workingAfterEdit } from "./mcp-activity.ts";
 import { requestLocalFaces, type FontAccess } from "./mcp-local-fonts.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
+import { desktopKey } from "./desktop-access.ts";
 import { session } from "./session.ts";
 import { browserModelContext, registerWebMcp } from "./webmcp.ts";
 import { McpControls } from "./mcp-controls.tsx";
@@ -89,7 +90,7 @@ export function McpConnection(editor: LiveEditor) {
   const { setActivity } = editor;
 
   const local =
-    import.meta.env.DEV &&
+    (import.meta.env.DEV || desktopKey !== undefined) &&
     location.protocol === "http:" &&
     ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
@@ -293,7 +294,10 @@ export function McpConnection(editor: LiveEditor) {
     if (!socketActive || !local) return undefined;
     const lifetime = new AbortController();
 
-    const socket = new WebSocket("ws://" + location.host + mcpPaths[mode]);
+    const socket = new WebSocket(
+      "ws://" + location.host + mcpPaths[mode],
+      desktopKey ? Redacted.value(desktopKey) : undefined,
+    );
 
     function close() {
       lifetime.abort();

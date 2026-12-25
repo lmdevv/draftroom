@@ -18,8 +18,16 @@ export const webFontFamilies = [
 /** CSS families resolved by the host without a bundled face. */
 export const genericFontFamilies = ["system-ui", "serif", "sans-serif", "monospace"] as const;
 
+/** Portable font references carry the installed family name, never a machine path or font bytes. */
+export const LocalFamily = Schema.String.check(
+  Schema.isPattern(/^local:[\p{L}\p{N}][\p{L}\p{M}\p{N} ._()+-]{0,159}$/u),
+).pipe(Schema.brand("LocalFamily"));
+
 export const Typography = Schema.Struct({
-  family: Schema.Literals([...webFontFamilies, ...genericFontFamilies]),
+  family: Schema.Union([
+    Schema.Literals([...webFontFamilies, ...genericFontFamilies]),
+    LocalFamily,
+  ]),
   weight: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })),
   italic: Schema.optionalKey(Schema.Boolean),
   lineHeight: Schema.String.check(Schema.makeFilter((value) => isTypeMetric("lineHeight", value))),
