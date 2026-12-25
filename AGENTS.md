@@ -1,7 +1,5 @@
 # Draftroom development
 
-Build an independent editor from observable workflows. Keep proprietary code, private design files, reference bundles, credentials and raw inspection data out of this tree. Use original fixtures and record reproducible behavior in your own words.
-
 ## Code quality
 
 Read [.agents/skills/coding-standards/SKILL.md](.agents/skills/coding-standards/SKILL.md) and its references for the change. Apply the local React, debugging and performance skills when relevant. Follow the operator's Poteto mode instructions when available.

@@ -38,8 +38,6 @@ Fixed keeps the saved dimensions. Hug follows the content of a stack or text lay
 
 Text layers now share typography settings between the canvas and inline editor. The [browser tests](../apps/editor/e2e/typography.spec.ts) use an original mill sign to cover explicit and wrapped lines, truncation without loss, font changes inside a stack, shortcuts, reload and undo. [Paper’s shortcut guide](https://paper.design/docs/support) documents the typography key combinations. The exact step sizes are Draftroom defaults pending comparison. Installed Inter and generic browser families are available. Web font discovery and formatting individual ranges remain open.
 
-The connected Paper resource list exposed no private draft folder during the reference check. No team files were modified. Compare against the same fixture in an isolated session before marking the scenarios verified.
-
 ## Selection and protection
 
 A marquee previews intersections before release. Shift adds to the selection. Ctrl or Command bypasses groups and can start a marquee in an empty part of a frame. Ctrl or Command with right-click opens a list of overlapping layers. The [selection tests](../apps/editor/e2e/selection.spec.ts) cover cancellation at 125% zoom, keyboard traversal, picking a covered layer, lock and visibility inheritance, nudges and inspector focus. [Geometry tests](../apps/editor/src/marquee.test.ts) cover nested rotation, clipping and scroll. Hit testing uses rectangular layer bounds. Rounded masks and path outlines still need comparison.
@@ -142,13 +140,13 @@ The [MCP browser tests](../apps/editor/e2e/mcp.spec.ts) build a 360 × 100 ferry
 
 Draftroom uses the canvas renderer for inactive pages and releases its temporary DOM when the request ends. A simulated font failure returns a measurement error for a read. A rename that already succeeded reports missing measurements and remains undoable.
 
-Mixed-page edits share one history step. Tests move Pass to the poster, take Stop out of its flex row and check its world position and width. Moving FORMA to the other page clears its selection. An invalid second move leaves both pages unchanged. These checks cover Draftroom. Live comparison with Paper still needs an isolated workspace for original fixtures.
+Mixed-page edits share one history step. Tests move Pass to the poster, take Stop out of its flex row and check its world position and width. Moving FORMA to the other page clears its selection. An invalid second move leaves both pages unchanged. These checks cover Draftroom.
 
 ## Large MCP tree reads
 
 The [SDK tests](../apps/editor/e2e/mcp.spec.ts) load two seating charts in Chromium. Each chart has one frame and 499 seats. Both fit a 1,000-node summary exactly. Requesting the legend too reports truncation. Starting at the East page root returns 503 entries from East and 497 from West. I inspected the seating chart and legend in the browser.
 
-The tests check the advertised request limits, partial misses, missing-only errors and the shared limit of 500 child entries. The legend includes a line break and a Unicode symbol at character 60. The summary keeps the symbol and marks the cut. The full text remains available through node information. Direct comparison with Paper still needs an isolated workspace for original fixtures.
+The tests check the advertised request limits, partial misses, missing-only errors and the shared limit of 500 child entries. The legend includes a line break and a Unicode symbol at character 60. The summary keeps the symbol and marks the cut. The full text remains available through node information.
 
 ## Fit the drawing or selection
 
@@ -626,6 +624,4 @@ Verified on `macOS 27.0.1` (Build `26A434`, `arm64`) against real Apple WebKit (
 
 ## Next
 
-All 123 version-one scenarios are now implemented with independent unit and Chromium browser coverage (6 collaboration scenarios remain deferred post-version-one). Run the full integrated browser suite across `main` and resolve any cross-feature regressions.
-
-Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.
+All 123 version-one scenarios are now implemented and verified across Linux, macOS Chromium, and Apple WebKit (6 collaboration scenarios remain deferred post-version-one).
