@@ -33,7 +33,7 @@ export type GoogleFontEntry = {
 };
 
 /** Decoded offline Google Fonts catalog with case-insensitive lookup and axis labels. */
-type GoogleFontCatalog = {
+export type GoogleFontCatalog = {
   readonly families: readonly GoogleFontEntry[];
   readonly byKey: ReadonlyMap<string, GoogleFontEntry>;
   readonly axisLabels: ReadonlyMap<string, string>;

@@ -59,6 +59,19 @@ async function change(page: Page, label: string, value: string) {
   await field.press("Enter");
 }
 
+async function pickFont(page: Page, query: string, familyValue?: string) {
+  await page.getByRole("button", { name: "Font family", exact: true }).click();
+  const search = page.getByRole("combobox", { name: "Search fonts" });
+  await search.fill(query);
+
+  const option =
+    familyValue !== undefined
+      ? page.locator('[role="menuitemradio"][data-family="' + familyValue + '"]').first()
+      : page.getByRole("menuitemradio").filter({ hasText: query }).first();
+
+  await option.click();
+}
+
 test("hug preserves explicit newlines and wraps to a fixed width without losing trailing lines", async ({
   page,
 }) => {
@@ -228,7 +241,7 @@ test("typography controls change the stack, validate metrics and persist through
   const frame = page.locator('[data-id="placard"]');
   const before = await dimensions(frame);
   await change(page, "fontSize", "32");
-  await page.getByLabel("Font family").selectOption("monospace");
+  await pickFont(page, "Monospace", "monospace");
   await page.getByLabel("Font weight").selectOption("700");
   await change(page, "Line height", "1.5");
   await expect(copy).toHaveCSS("line-height", "48px");
@@ -290,7 +303,7 @@ test("a delayed variable face resizes the title and its hug frame and keeps exac
   });
 
   const frame = page.locator('[data-id="placard"]');
-  const family = page.getByLabel("Font family");
+  const family = page.getByRole("button", { name: "Font family", exact: true });
   const weight = page.getByLabel("Variable weight");
   const face = /source-serif-4-latin-wght-italic.*\.woff2/;
   const requested = page.waitForRequest(face);
@@ -302,7 +315,7 @@ test("a delayed variable face resizes the title and its hug frame and keeps exac
   let fallback;
 
   try {
-    await family.selectOption({ label: "Source Serif 4" });
+    await pickFont(page, "Source Serif 4", "Source Serif 4 Variable");
     await requested;
     await expect(weight).toHaveValue("475");
     await expect(weight).toHaveAttribute("min", "200");
@@ -335,9 +348,9 @@ test("a delayed variable face resizes the title and its hug frame and keeps exac
   await page.reload();
   await expect(item.locator(".copy")).toHaveCSS("font-weight", "635");
   await page.getByRole("button", { name: "Title", exact: true }).click();
-  await expect(family).toHaveValue("Source Serif 4 Variable");
+  await expect(family).toHaveAttribute("data-value", "Source Serif 4 Variable");
   await page.getByLabel("Font weight").selectOption("900");
-  await family.selectOption({ label: "JetBrains Mono" });
+  await pickFont(page, "JetBrains Mono", "JetBrains Mono Variable");
   await expect(weight).toHaveValue("800");
   await expect(page.getByLabel("Font weight").locator('option[value="900"]')).toHaveCount(0);
   await page.getByRole("button", { name: "Title", exact: true }).click();
@@ -347,7 +360,7 @@ test("a delayed variable face resizes the title and its hug frame and keeps exac
   await expect(item.locator(".copy")).toHaveCSS("font-family", '"Source Serif 4 Variable", serif');
   await expect(item.locator(".copy")).toHaveCSS("font-weight", "900");
   await page.getByRole("button", { name: "Title", exact: true }).click();
-  await expect(family).toHaveValue("Source Serif 4 Variable");
+  await expect(family).toHaveAttribute("data-value", "Source Serif 4 Variable");
   await expect(weight).toHaveValue("900");
 });
 

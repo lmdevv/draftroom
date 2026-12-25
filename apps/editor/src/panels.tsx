@@ -1370,7 +1370,12 @@ export function Inspector({
           swap={swap}
         />
         {layers.length === 1 && kind === "Text" ? (
-          <TypographyControls layer={first} tokens={typographyTokens ?? []} />
+          <TypographyControls
+            layer={first}
+            tokens={typographyTokens ?? []}
+            design={design}
+            googleFontsEnabled={googleFonts.enabled}
+          />
         ) : null}
       </ActiveMode>
       {selection.size === 1 ? (

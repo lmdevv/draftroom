@@ -518,6 +518,37 @@ function triggerLoad(
   inFlight.set(key, task);
 }
 
+const previewInFlight = new Set<string>();
+
+/** Lazily fetch a minimal `&text=<family>` subset preview for the font menu when allowed. */
+export function loadGooglePreview(
+  family: string,
+  enabled: boolean,
+  localFamilies: readonly string[],
+): void {
+  if (!enabled) return;
+  const key = family.toLowerCase();
+
+  if (previewInFlight.has(key) || states.get(key)?.status === "loaded") return;
+
+  if (normalizeLocalNames(localFamilies).has(key)) return;
+  previewInFlight.add(key);
+
+  void Effect.runPromise(
+    loadGoogleFontFace({
+      family,
+      italic: false,
+      weight: 400,
+      previewText: family,
+      text: family,
+      enabled,
+      localFamilies,
+    }).pipe(Effect.ignore),
+  ).finally(() => {
+    previewInFlight.delete(key);
+  });
+}
+
 /** Lazily load Google Fonts required by the active page, and report missing or blocked families. */
 export function usePageGoogleFonts(
   sheet: Sheet,

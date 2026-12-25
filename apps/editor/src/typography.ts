@@ -53,7 +53,7 @@ function underlineStyle(style: Typography, underlined: boolean): CSSProperties {
 }
 
 /** Resolve the CSS font-family stack for any bundled, local, Google or generic family. */
-function cssFontFamily(family: Typography["family"]): string {
+export function cssFontFamily(family: Typography["family"]): string {
   if (family.startsWith("local:")) return '"' + family + '", sans-serif';
 
   if (isGoogleFamily(family)) {

@@ -3,9 +3,9 @@ import { DesktopFonts } from "./desktop-bridge.ts";
 import "./typography.css";
 import {
   isTypeMetric,
-  webFontFamilies,
   typeStyleOf,
   TypographyTokenId,
+  type DesignFile,
   type TypographyToken,
   type Layer,
   type Typography,
@@ -14,14 +14,8 @@ import { editedWeight, webFontFor, webFonts } from "./web-fonts.ts";
 import { TokenControls } from "./token-controls.tsx";
 import { session } from "./session.ts";
 import { MetricInput, NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
-
-const familyOptions: readonly Choice<Typography["family"]>[] = [
-  ...webFontFamilies.map((value) => ({ value, label: webFonts[value].label })),
-  { value: "system-ui", label: "System UI" },
-  { value: "serif", label: "Serif" },
-  { value: "sans-serif", label: "Sans-serif" },
-  { value: "monospace", label: "Monospace" },
-];
+import { FontMenu } from "./font-menu.tsx";
+import { collectFileFamilies } from "./font-menu-model.ts";
 
 const weightOptions = [
   { value: "100", weight: 100, label: "100 Thin" },
@@ -148,21 +142,23 @@ function TypeFields({
   value,
   change,
   size,
+  fileFamilies,
+  googleFontsEnabled,
+  tokens,
+  activeTokenId,
+  onSelectToken,
 }: {
   value: TypeValue;
   change: (next: Typography) => void;
   size: React.ReactNode;
+  fileFamilies: readonly Typography["family"][];
+  googleFontsEnabled: boolean;
+  tokens?: readonly TypographyToken[];
+  activeTokenId?: TypographyTokenId;
+  onSelectToken?: (id: TypographyTokenId) => void;
 }) {
   const { typography } = value;
   const families = useContext(DesktopFonts);
-
-  const options: Choice<Typography["family"]>[] = [
-    ...familyOptions,
-    ...families.map((family) => ({ value: family, label: family.slice(6) + " · Local" })),
-  ];
-
-  if (!options.some((option) => option.value === typography.family))
-    options.push({ value: typography.family, label: typography.family.slice(6) + " · Missing" });
   const isBold = typography.weight >= 700;
   const weight = String(typography.weight);
 
@@ -183,10 +179,14 @@ function TypeFields({
 
   return (
     <div className="fields type-fields">
-      <SelectField
-        label="Font family"
+      <FontMenu
         value={typography.family}
-        options={options}
+        {...(tokens !== undefined && { tokens })}
+        {...(activeTokenId !== undefined && { activeTokenId })}
+        {...(onSelectToken !== undefined && { onSelectToken })}
+        fileFamilies={fileFamilies}
+        localFamilies={families}
+        googleFontsEnabled={googleFontsEnabled}
         onChange={(family) =>
           change({
             ...typography,
@@ -288,10 +288,16 @@ function TypeFields({
 export function TypographyControls({
   layer,
   tokens,
+  design,
+  googleFontsEnabled,
 }: {
   layer: Layer;
   tokens: readonly TypographyToken[];
+  design: DesignFile;
+  googleFontsEnabled: boolean;
 }) {
+  const fileFamilies = collectFileFamilies(design);
+
   return (
     <section>
       <h2>Typography</h2>
@@ -317,6 +323,8 @@ export function TypographyControls({
           <TypeFields
             value={value}
             change={(typography) => change({ ...value, typography })}
+            fileFamilies={fileFamilies}
+            googleFontsEnabled={googleFontsEnabled}
             size={
               <NumberField
                 label="Token font size"
@@ -332,6 +340,11 @@ export function TypographyControls({
         <TypeFields
           value={typeStyleOf(layer)}
           change={(typography) => update(layer.id, { typography, bold: typography.weight >= 700 })}
+          fileFamilies={fileFamilies}
+          googleFontsEnabled={googleFontsEnabled}
+          tokens={tokens}
+          {...(layer.typographyToken !== undefined && { activeTokenId: layer.typographyToken })}
+          onSelectToken={(id) => session.typographyToken({ kind: "bind", id, layerId: layer.id })}
           size={<MetricInput field="fontSize" label="Size" layer={layer} />}
         />
       </TokenControls>
