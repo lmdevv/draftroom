@@ -214,6 +214,12 @@ Pass a nonempty `nodeIds` array from one or more pages to `get_node_info`, `get_
 | `get_children`     | 50                | Up to 500 direct children. Compare the length of each returned list with its parent’s `childCount`.                                                                                          |
 | `get_tree_summary` | 20                | Up to 1,000 nodes including roots. The indented text in `summaries` previews 60 characters per text layer. Set `depth` to zero for roots only. A depth limit alone does not set `truncated`. |
 
+### Check a font family
+
+Call `get_font_family_info` with `{"family":"Inter"}`. Draftroom returns the declared normal and italic web faces and their CSS weight range, `100 900`. Generic families such as `system-ui` have no fixed list of faces. A `missing` result with `localFontsChecked: false` leaves installed fonts unknown.
+
+In browsers with local font access, enable **Allow local font lookup** in the connected MCP panel to include installed families. This gives anyone with the token access to matching font names and styles for that connection. Draftroom keeps a snapshot in memory. Uncheck the option or disconnect to clear it. Lookup requests never trigger a browser permission prompt or read font files. Local weights are estimates from style names. Unrecognized styles return `null` for weight. Finding a local font does not add it to the editor’s font picker.
+
 ### Read design tokens
 
 Call `get_tokens` without arguments to read `colorTokens`, `numberVariables` and `typographyTokens` across the file, including unused tokens. Each definition includes its Base `value` and any per-mode `overrides`.

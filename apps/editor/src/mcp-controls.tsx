@@ -9,11 +9,14 @@ import {
   type ToggleEvent,
 } from "react";
 import { Copy, Pencil, Plug, TriangleAlert, Unplug } from "lucide-react";
+import type { FontAccess } from "./mcp-local-fonts.ts";
 
 /** Connection lifecycle state for a tab-scoped local MCP session. */
 type McpStatus = "off" | "connecting" | "connected" | "failed";
 
 type McpControlsProps = {
+  readonly fontAccess: FontAccess["status"];
+  readonly shareFonts: (allow: boolean) => Promise<void>;
   readonly status: McpStatus;
   readonly editing: boolean;
   readonly enable: (editing: boolean) => void;
@@ -76,6 +79,14 @@ function describeStatus(status: McpStatus, editing: boolean): StatusPresentation
   return readOnlyStatusCopy[status];
 }
 
+const fontFeedback: Record<FontAccess["status"], string> = {
+  off: "Anyone with the token could check installed font names and styles. Font files stay private.",
+  requesting: "Waiting for browser permission…",
+  shared:
+    "Installed font names and styles are available for this connection. Uncheck to stop sharing.",
+  unavailable: "Local fonts unavailable. Check site permissions and try again.",
+};
+
 const copyFeedbackText: Record<Exclude<CopyResult, null>, string> = {
   copied: "Token copied to clipboard.",
   failed: "Could not copy token.",
@@ -90,6 +101,8 @@ const PANEL_GAP = 8;
  * Sessions default to read-only, require explicit opt-in for editing, and keep tokens out of the DOM.
  */
 export function McpControls({
+  fontAccess,
+  shareFonts,
   status,
   editing,
   enable,
@@ -102,6 +115,7 @@ export function McpControls({
   const scopeId = useId();
   const allowEditingId = useId();
   const editScopeId = useId();
+  const fontScopeId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDialogElement>(null);
   const copyRequest = useRef(0);
@@ -160,7 +174,7 @@ export function McpControls({
     if (panel !== null && document.activeElement === document.body) {
       panel.focus({ preventScroll: true });
     }
-  }, [open, status, activeEditing, allowEditingChecked, activeCopyResult]);
+  }, [open, status, activeEditing, allowEditingChecked, activeCopyResult, fontAccess]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -351,6 +365,24 @@ export function McpControls({
             <p id={editScopeId} className="mcp-opt-in-copy">
               The client can edit pages and change or delete editable layers and design tokens.
               Switching files disconnects it.
+            </p>
+          </div>
+        ) : null}
+
+        {status === "connected" && "queryLocalFonts" in window ? (
+          <div className="mcp-opt-in" data-checked={fontAccess === "shared"}>
+            <label className="mcp-opt-in-label">
+              <input
+                type="checkbox"
+                checked={fontAccess === "shared"}
+                disabled={fontAccess === "requesting"}
+                aria-describedby={fontScopeId}
+                onChange={(event) => void shareFonts(event.currentTarget.checked)}
+              />
+              Allow local font lookup
+            </label>
+            <p id={fontScopeId} className="mcp-opt-in-copy" aria-live="polite">
+              {fontFeedback[fontAccess]}
             </p>
           </div>
         ) : null}

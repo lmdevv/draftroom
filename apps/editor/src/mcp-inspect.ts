@@ -10,6 +10,7 @@ import {
   type Camera,
 } from "@draftroom/core";
 import { tokenLists } from "./mcp-bindings.ts";
+import { fontFamilyInfo, type LocalFace } from "./mcp-fonts.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
 import { renderBranch } from "./export-html.ts";
 import { exportJsx } from "./export-jsx.ts";
@@ -20,6 +21,7 @@ import { pdfPageLimit, type ReadCall } from "./mcp-protocol.ts";
 import { inspectPage, treeReader } from "./mcp-tree.ts";
 
 export type Inspection = {
+  localFonts: readonly LocalFace[] | null;
   design: DesignFile;
   sheet: Sheet;
   selection: ReadonlySet<LayerId>;
@@ -100,6 +102,15 @@ function renderedStyles(element: HTMLElement | undefined) {
 /** Resolve all IDs against a single file revision and retain the caller's order. */
 export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view: Inspection) {
   const { design, stage, camera, selection } = view;
+
+  if (call.name === "get_font_family_info")
+    return {
+      data: fontFamilyInfo(
+        call.arguments.family,
+        Array.from(stage.ownerDocument.fonts),
+        view.localFonts,
+      ),
+    };
 
   if (call.name === "find_nodes") return yield* findNodes(design, call.arguments);
 

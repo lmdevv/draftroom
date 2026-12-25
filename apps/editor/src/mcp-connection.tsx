@@ -14,6 +14,7 @@ import { describePages } from "./mcp-search.ts";
 import { tokenLists } from "./mcp-bindings.ts";
 import { planEdit } from "./mcp-edit.ts";
 import { finishWorking, workingAfterEdit } from "./mcp-activity.ts";
+import { requestLocalFaces, type FontAccess } from "./mcp-local-fonts.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
 import { session } from "./session.ts";
 import { McpControls } from "./mcp-controls.tsx";
@@ -34,11 +35,12 @@ class ReadOnly extends Schema.TaggedError<ReadOnly, { readonly brand: unique sym
 
 type Connection =
   | { readonly status: "off" | "failed"; readonly file: null }
-  | { readonly status: "connecting" | "connected"; readonly file: symbol | null };
+  | { readonly status: "connecting"; readonly file: symbol | null }
+  | { readonly status: "connected"; readonly file: symbol | null; readonly fonts: FontAccess };
 
 export type McpActivity = { readonly file: symbol; readonly boards: ReadonlySet<LayerId> };
 
-type LiveEditor = Omit<Inspection, "stage"> & {
+type LiveEditor = Omit<Inspection, "stage" | "localFonts"> & {
   file: symbol;
   setActivity: Dispatch<SetStateAction<McpActivity | null>>;
   busy: () => boolean;
@@ -55,6 +57,7 @@ export function McpConnection(editor: LiveEditor) {
   const status = expired ? "off" : connection.status;
   const active = status === "connecting" || status === "connected";
   const editing = active && access !== null;
+  const fonts = connection.status === "connected" ? connection.fonts : null;
   const credential = useRef<Redacted.Redacted | null>(null);
   const rendered = useRef(editor.sheet);
   const waiting = useRef(new Set<() => void>());
@@ -78,7 +81,8 @@ export function McpConnection(editor: LiveEditor) {
 
     const action = Effect.gen(function* () {
       if (!isEdit(call)) {
-        const read = inspect(call, { ...editor, stage });
+        const localFonts = fonts?.status === "shared" ? fonts.faces : null;
+        const read = inspect(call, { ...editor, stage, localFonts });
 
         // Allow five seconds to deliver a result before the bridge closes the request.
         return yield* call.name === "export_combined_pdf"
@@ -241,7 +245,9 @@ export function McpConnection(editor: LiveEditor) {
         if (Option.isNone(hello)) return fail();
         credential.current = hello.value.token;
         setConnection((current) =>
-          current.status === "connecting" ? { ...current, status: "connected" } : current,
+          current.status === "connecting"
+            ? { ...current, status: "connected", fonts: { status: "off" } }
+            : current,
         );
 
         return;
@@ -269,6 +275,31 @@ export function McpConnection(editor: LiveEditor) {
     return close;
   }, [active, editing, setActivity]);
 
+  async function shareFonts(allow: boolean) {
+    if (connection.status !== "connected") return;
+
+    if (!allow) {
+      setConnection({ ...connection, fonts: { status: "off" } });
+
+      return;
+    }
+
+    const pending = { ...connection, fonts: { status: "requesting" } } as const;
+    setConnection(pending);
+
+    const result = await Effect.runPromise(
+      requestLocalFaces.pipe(
+        Effect.match({
+          onFailure: (): FontAccess => ({ status: "unavailable" }),
+          onSuccess: (faces): FontAccess => ({ status: "shared", faces }),
+        }),
+      ),
+    );
+
+    // Permission may resolve after a disconnect or after a different token was issued.
+    setConnection((current) => (current === pending ? { ...current, fonts: result } : current));
+  }
+
   function copyToken() {
     const token = credential.current;
 
@@ -286,6 +317,8 @@ export function McpConnection(editor: LiveEditor) {
 
   return (
     <McpControls
+      fontAccess={fonts?.status ?? "off"}
+      shareFonts={shareFonts}
       status={status}
       copyToken={copyToken}
       endpoint={location.origin + "/mcp"}

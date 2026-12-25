@@ -528,8 +528,18 @@ The [Beacon tests](../apps/editor/e2e/mcp-activity.spec.ts) connect a local MCP 
 
 Activity follows edits on inactive pages and clears on disconnect or file change. [Unit tests](../apps/editor/src/mcp-activity.test.ts) cover reparenting, layer order, deleted boards, token updates and unchanged layers cloned by validation. Draftroom marks a board after a successful content change and keeps it marked until the client finishes or the connection ends. The timing and badge design await direct comparison.
 
+## Portable text in pixel comparisons
+
+The Day pass and Jetty tests failed on GitHub’s Linux runner at 1×. I reproduced all four failures by selecting RGB subpixel text in Fontconfig. With the same browser and files, disabling LCD text made Day pass match byte for byte and all three Jetty formats pass the existing glyph overlap check. Playwright now uses grayscale text for comparisons with portable image data. Production rendering retains the user’s display settings.
+
+## Font lookup through MCP
+
+The [Specimen tests](../apps/editor/e2e/mcp-fonts.spec.ts) query Inter through a read-only connection. Chromium reports normal and italic faces with weights 100 to 900. The browser lists a face per Unicode subset. Draftroom combines duplicate entries and distinguishes generic CSS families from missing names. Selection, saved JSON and undo history stay unchanged.
+
+I inspected the connected panel with local lookup enabled and tested a real installed face. A client cannot trigger the browser prompt. Chromium returned an empty list on denial, so Draftroom reports local fonts unchecked and lets the user retry. Disabling lookup and reconnecting both remove access. Local weights are estimates from style names. Adding a local family to the font picker remains separate work.
+
 ## Next
 
-Check font family availability through MCP. Distinguish bundled web fonts, local families, generic CSS choices and unavailable names. Keep lookup read-only and avoid triggering a permission dialog from an agent request. Team workspaces and collaboration remain outside version one.
+Support a static JSX branch in MCP insertion and replacement. Preserve neighboring layers and layout, reject executable expressions and verify undo. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

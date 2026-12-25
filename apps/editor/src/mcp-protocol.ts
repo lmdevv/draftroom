@@ -87,6 +87,13 @@ function tool<const Name extends string, Args extends Schema.Constraint>(
 /** The MCP manifest and both ends of the editor connection use the same argument schemas. */
 export const tools = [
   tool(
+    "get_font_family_info",
+    "Get styles and weights for one font family. Web faces report CSS weights or ranges. Generic families depend on the system. Local families require opt-in in the MCP panel. A missing match with localFontsChecked false leaves installed fonts unknown.",
+    Schema.Struct({
+      family: Schema.NonEmptyString.check(Schema.isMaxLength(256), Schema.isPattern(/\S/)),
+    }),
+  ),
+  tool(
     "get_basic_info",
     "List pages, root layers, artboards, fonts and document theme modes. Supply pageId to inspect a different page without switching. Inactive pages are measured offscreen.",
     Schema.Struct({ pageId: Schema.optionalKey(PageId) }),

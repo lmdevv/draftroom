@@ -2009,17 +2009,17 @@
       "id": "mcp.font-lookup",
       "area": "mcp",
       "title": "Inspect available font families",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An agent checks which fonts it can use before editing text.",
       "acceptanceCriteria": [
         "Report available weights and styles for local and web families.",
         "Distinguish a missing family from a supported one without modifying the file."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp-fonts.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper MCP advertises get_font_family_info. Live comparison pending."
+      "notes": "Specimen queries normal and italic Inter ranges, system-ui and a missing name through a read-only client. Chromium checks local styles after explicit opt-in, denial, revocation and reconnect. Local weights are inferred from style names and may be unknown. Direct comparison remains pending."
     },
     {
       "id": "mcp.write-tokens",
