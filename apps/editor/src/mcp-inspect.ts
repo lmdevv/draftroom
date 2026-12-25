@@ -1,9 +1,12 @@
 import { Effect, Schema } from "effect";
 import {
   activePage,
+  type ComponentId,
   type DesignFile,
+  type Layer,
   toWorld,
   typographyOf,
+  variantValue,
   type LayerId,
   type Sheet,
   type PageId,
@@ -12,8 +15,8 @@ import {
 import { tokenLists } from "./mcp-bindings.ts";
 import { fontFamilyInfo, type LocalFace } from "./mcp-fonts.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
-import { renderBranch } from "./export-html.ts";
-import { exportJsx } from "./export-jsx.ts";
+import { linkedComponentIndex, renderBranch } from "./export-html.ts";
+import { exportComponent, exportLinkedJsx } from "./export-jsx.ts";
 import { combineArtboards, InvalidPdfExport } from "./mcp-pdf.ts";
 import { screenshot } from "./raster.ts";
 import { findNodes, SearchScopeNotFound } from "./mcp-search.ts";
@@ -36,6 +39,11 @@ class NodeNotFound extends Schema.TaggedError<NodeNotFound, { readonly brand: un
 
 class NodeHidden extends Schema.TaggedError<NodeHidden, { readonly brand: unique symbol }>()(
   "NodeHidden",
+  { nodeId: Schema.String },
+) {}
+
+class NotAComponent extends Schema.TaggedError<NotAComponent, { readonly brand: unique symbol }>()(
+  "NotAComponent",
   { nodeId: Schema.String },
 ) {}
 
@@ -217,6 +225,130 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
     return yield* combineArtboards(design, targets, order, scale);
   }
 
+  if (call.name === "get_jsx_component") {
+    const mains = new Map<ComponentId, Layer>();
+
+    for (const page of design.pages) {
+      for (const layer of page.layers) {
+        if (layer.componentId !== undefined) mains.set(layer.componentId, layer);
+      }
+    }
+
+    let resolvedComponentId = call.arguments.componentId;
+
+    if (call.arguments.nodeId !== undefined) {
+      const targetLayer = layers.get(call.arguments.nodeId);
+
+      if (targetLayer === undefined)
+        return yield* new NodeNotFound({ nodeId: call.arguments.nodeId });
+      const ownerId = targetLayer.componentId ?? targetLayer.variantOf ?? targetLayer.instanceOf;
+
+      if (ownerId === undefined) return yield* new NotAComponent({ nodeId: call.arguments.nodeId });
+
+      if (resolvedComponentId !== undefined && resolvedComponentId !== ownerId)
+        return yield* new NotAComponent({ nodeId: call.arguments.nodeId });
+      resolvedComponentId = ownerId;
+    }
+
+    const main = resolvedComponentId === undefined ? undefined : mains.get(resolvedComponentId);
+
+    if (main === undefined || main.componentId === undefined)
+      return yield* new NodeNotFound({
+        nodeId: call.arguments.nodeId ?? call.arguments.componentId ?? "",
+      });
+
+    const mainPage = owners.get(main.id);
+
+    if (mainPage === undefined) return yield* new NodeNotFound({ nodeId: main.id });
+    const mainTree = yield* inspectSource(mainPage.id);
+    const mainMeasured = mainTree.scene.byId.get(main.id) ?? main;
+
+    const variantLayers: { readonly pageId: PageId; readonly layer: Layer }[] = [];
+    const instanceIds: LayerId[] = [];
+
+    for (const page of design.pages) {
+      for (const layer of page.layers) {
+        if (layer.variantOf === main.componentId) variantLayers.push({ pageId: page.id, layer });
+        else if (layer.instanceOf === main.componentId) instanceIds.push(layer.id);
+      }
+    }
+
+    const measuredVariants = yield* Effect.forEach(variantLayers, ({ pageId, layer }) =>
+      inspectSource(pageId).pipe(
+        Effect.map((tree) => ({
+          scene: tree.scene,
+          frame: tree.scene.byId.get(layer.id) ?? layer,
+        })),
+      ),
+    );
+
+    const styleMode = call.arguments.styles ?? "inline";
+
+    const jsx = yield* exportComponent(mainTree.scene, mainMeasured, styleMode, {
+      variants: measuredVariants,
+      linkedComponents: linkedComponentIndex(design),
+    });
+
+    const propDescriptors: Schema.JsonObject[] = [];
+
+    for (const prop of main.componentProps ?? []) {
+      if (prop.kind === "variant") {
+        const options = Array.from(
+          new Set([main, ...variantLayers.map((v) => v.layer)].map((f) => variantValue(f, prop))),
+        );
+
+        propDescriptors.push({
+          id: prop.id,
+          name: prop.name,
+          kind: prop.kind,
+          defaultValue: prop.defaultValue,
+          options,
+        });
+        continue;
+      }
+
+      const slotLayer = layers.get(prop.slot);
+
+      propDescriptors.push({
+        id: prop.id,
+        name: prop.name,
+        kind: prop.kind,
+        slot: prop.slot,
+        slotName: slotLayer?.name ?? null,
+        defaultValue:
+          prop.kind === "text"
+            ? (slotLayer?.text ?? "")
+            : slotLayer !== undefined
+              ? !slotLayer.hidden
+              : true,
+      });
+    }
+
+    const variantDescriptors: Schema.JsonObject[] = variantLayers.map(({ pageId, layer }) => ({
+      nodeId: layer.id,
+      variantId: layer.variantId ?? null,
+      pageId,
+      name: layer.name,
+      variantProps: layer.variantProps ?? {},
+    }));
+
+    return {
+      data: {
+        componentId: main.componentId,
+        nodeId: main.id,
+        pageId: mainPage.id,
+        name: main.name,
+        styles: styleMode,
+        jsx,
+        props: propDescriptors,
+        variants: variantDescriptors,
+        componentLink: main.componentLink ?? null,
+        instanceCount: instanceIds.length,
+        instanceIds,
+      },
+    };
+  }
+
   if (call.name === "get_screenshot" || call.name === "get_jsx") {
     const { nodeId } = call.arguments;
     const { scene, node, pageId } = yield* target(nodeId);
@@ -232,11 +364,23 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       return { data, attachment: { mimeType: "image/png" as const, data: png } };
     }
 
-    const { selected, props } = yield* renderBranch(scene, node, "jsx");
+    const linkedComponents = linkedComponentIndex(design);
 
-    return {
-      data: { nodeId, pageId, jsx: exportJsx(selected, props, call.arguments.styles) },
-    };
+    const { selected, props, linked } = yield* renderBranch(scene, node, "jsx", {
+      linkedComponents,
+    });
+
+    const { jsx, imports } = exportLinkedJsx(
+      selected,
+      props,
+      call.arguments.styles,
+      undefined,
+      linked,
+    );
+
+    if (imports.length > 0) return { data: { nodeId, pageId, jsx, imports } };
+
+    return { data: { nodeId, pageId, jsx } };
   }
 
   const nodes: Schema.JsonObject[] = [];

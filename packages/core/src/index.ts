@@ -85,6 +85,7 @@ export {
 
 export {
   ComponentId,
+  ComponentLink,
   ComponentPropId,
   VariantId,
   type ComponentProp,
@@ -146,6 +147,7 @@ export {
   changePage,
   fromSheet,
   design as designSchema,
+  isDesign,
   readDesign,
   writeDesign,
   withSheet,
