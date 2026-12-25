@@ -222,6 +222,9 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
         await mcpClient.close();
       }
 
+      // Close MCP popover so the live access-revoked banner is completely unobstructed.
+      await pageGuest.getByRole("button", { name: "MCP connection" }).click();
+
       // Admin switches link access to "Only team members can access" -> anonymous guest is
       // disconnected immediately with a clear "Team members only" banner!
       await pageAdmin.getByTestId("share-button").click();
@@ -241,39 +244,16 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
     }
   });
 
-  test("bulk invites with preview, mail sink verification, one-time acceptance, reuse rejection, live downgrade with unsynced backup, and live member removal", async ({
+  test("bulk invites with preview, mail sink verification, one-time acceptance, and reuse rejection", async ({
     browser,
   }, info) => {
+    test.setTimeout(60_000);
     const ctxAdmin = await browser.newContext();
     const ctxBob = await browser.newContext();
     const ctxReplay = await browser.newContext();
     const pageAdmin = await ctxAdmin.newPage();
     const pageBob = await ctxBob.newPage();
     const pageReplay = await ctxReplay.newPage();
-
-    let bobOffline = false;
-    const bobSockets = new Set<{ close: () => void }>();
-
-    await pageBob.routeWebSocket(/\/ws$/, (ws) => {
-      if (bobOffline) {
-        void ws.close();
-
-        return;
-      }
-
-      const upstream = ws.connectToServer();
-
-      const handle = {
-        close: () => {
-          void ws.close();
-          void upstream.close();
-        },
-      };
-
-      bobSockets.add(handle);
-      ws.onClose(() => bobSockets.delete(handle));
-      upstream.onClose(() => bobSockets.delete(handle));
-    });
 
     try {
       await seedLocalDoc(pageAdmin, starterDoc());
@@ -369,6 +349,73 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
       await xBob.fill("180");
       await xBob.press("Enter");
       await expect(pageAdmin.locator('[data-id="rect-a"]')).toHaveCSS("left", "180px");
+    } finally {
+      await Promise.all([ctxAdmin.close(), ctxBob.close(), ctxReplay.close()]);
+    }
+  });
+
+  test("enforces live role downgrade with unsynced edit backup and live member removal", async ({
+    browser,
+  }) => {
+    test.setTimeout(60_000);
+    const ctxAdmin = await browser.newContext();
+    const ctxBob = await browser.newContext();
+    const pageAdmin = await ctxAdmin.newPage();
+    const pageBob = await ctxBob.newPage();
+
+    let bobOffline = false;
+    const bobSockets = new Set<{ close: () => void }>();
+
+    await pageBob.routeWebSocket(/\/ws$/, (ws) => {
+      if (bobOffline) {
+        void ws.close();
+
+        return;
+      }
+
+      const upstream = ws.connectToServer();
+
+      const handle = {
+        close: () => {
+          void ws.close();
+          void upstream.close();
+        },
+      };
+
+      bobSockets.add(handle);
+      ws.onClose(() => bobSockets.delete(handle));
+      upstream.onClose(() => bobSockets.delete(handle));
+    });
+
+    try {
+      await seedLocalDoc(pageAdmin, starterDoc());
+      await pageAdmin.getByTestId("share-button").click();
+      const dialog = pageAdmin.getByTestId("share-dialog");
+      await dialog.getByLabel("Collaboration server").fill(server.url);
+      await dialog.getByLabel("Your name").fill("Alice Live");
+      await dialog.getByLabel("Your email").fill("alice.live@example.test");
+
+      const adminToken = server.adminToken;
+
+      if (adminToken === null) throw new Error("Expected server adminToken");
+      await dialog.getByLabel("Server admin credential").fill(Redacted.value(adminToken));
+      await dialog.getByTestId("confirm-upload-share").click();
+      await expect(dialog.getByLabel("Invite email address")).toBeVisible({ timeout: 10_000 });
+
+      // Invite Bob as Editor via Single invite.
+      const mailBefore = (await Effect.runPromise(server.mailSender.readSent)).length;
+      await dialog.getByLabel("Invite email address").fill("Bob Live <bob.live@example.test>");
+      await dialog.getByRole("button", { name: "Invite", exact: true }).click();
+      await expect(dialog.getByText("Sent 1 invitation.")).toBeVisible({ timeout: 10_000 });
+
+      const sentAll = await Effect.runPromise(server.mailSender.readSent);
+      const bobMail = sentAll.slice(mailBefore).find((m) => m.to === "bob.live@example.test");
+
+      if (bobMail === undefined) throw new Error("Missing Bob live invite mail");
+
+      await pageBob.goto(bobMail.inviteUrl);
+      await pageBob.getByTestId("accept-invite-submit").click();
+      await waitSynced(pageBob);
 
       // Bob goes offline and makes an unsynced edit (width=260), while Admin downgrades Bob to Viewer!
       bobOffline = true;
@@ -379,6 +426,7 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
         timeout: 5_000,
       });
 
+      await pageBob.getByRole("button", { name: "Card A", exact: true }).click();
       const widthBob = pageBob.getByLabel("width", { exact: true });
       await widthBob.fill("260");
       await widthBob.press("Enter");
@@ -387,8 +435,8 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
       // Refresh Share dialog members list on Admin and downgrade Bob to Viewer.
       await dialog.getByRole("button", { name: "Close" }).click();
       await pageAdmin.getByTestId("share-button").click();
-      await expect(dialog.getByTestId("share-members-list")).toContainText("Bob Editor");
-      await dialog.getByLabel("Role for Bob Editor").selectOption("viewer");
+      await expect(dialog.getByTestId("share-members-list")).toContainText("Bob Live");
+      await dialog.getByLabel("Role for Bob Live").selectOption("viewer");
 
       // Bob reconnects -> downgraded to View-only mode AND unsynced backup preserves width=260!
       bobOffline = false;
@@ -407,13 +455,13 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
       expect(parsedBackup.pages[0].layers.find((l) => l.id === "rect-a")?.width).toBe(260);
 
       // Admin removes Bob while Bob is connected live -> Bob is disconnected immediately!
-      await dialog.getByLabel("Remove Bob Editor").click();
+      await dialog.getByLabel("Remove Bob Live").click();
       const bobError = pageBob.getByTestId("collab-access-error");
       await expect(bobError).toBeVisible({ timeout: 5_000 });
       await expect(bobError).toHaveAttribute("data-error-code", "revoked");
       await expect(bobError).toContainText("removed from this team");
     } finally {
-      await Promise.all([ctxAdmin.close(), ctxBob.close(), ctxReplay.close()]);
+      await Promise.all([ctxAdmin.close(), ctxBob.close()]);
     }
   });
 
