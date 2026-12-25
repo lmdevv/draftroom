@@ -1,3 +1,4 @@
+import { figmaJson, figmaMarkup } from "./import-figma.ts";
 import { svgMarkup } from "./import-svg.ts";
 import type { ExportSize } from "./export-size.ts";
 import { Effect, Schema } from "effect";
@@ -21,8 +22,9 @@ export function writeClipboardText(text: string) {
   });
 }
 
+/** Rich clipboard content selected before placement. */
 export type LayerSource = {
-  readonly format: "native" | "svg" | "html" | "unsupported";
+  readonly format: "native" | "figma" | "svg" | "html" | "unsupported";
   readonly text: string;
 };
 
@@ -34,6 +36,10 @@ export const readClipboardText = Effect.tryPromise({
 /** Prefer native branch snapshots or literal markup over a competing HTML rendition. */
 export function layerSource(plain: string, html = "", svg = ""): LayerSource {
   if (plain.startsWith(layerClipboardMarker)) return { format: "native", text: plain };
+
+  if (figmaMarkup(html)) return { format: "figma", text: html };
+
+  if (figmaMarkup(plain) || figmaJson(plain)) return { format: "figma", text: plain };
 
   if (svgMarkup(svg)) return { format: "svg", text: svg };
 
@@ -60,11 +66,13 @@ export const readLayerSource = Effect.fn("layer.readClipboard")(function* () {
       const read = async (type: string) =>
         item.types.includes(type) ? await (await item.getType(type)).text() : "";
 
-      const source = layerSource(await read("text/plain"), "", await read("image/svg+xml"));
+      const [plain, html, svg] = await Promise.all([
+        read("text/plain"),
+        read("text/html"),
+        read("image/svg+xml"),
+      ]);
 
-      if (source.format !== "unsupported" || !item.types.includes("text/html")) return source;
-
-      return layerSource("", await (await item.getType("text/html")).text());
+      return layerSource(plain, html, svg);
     },
     catch: () => new ClipboardFailure(),
   });

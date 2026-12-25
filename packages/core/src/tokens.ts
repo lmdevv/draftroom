@@ -468,7 +468,13 @@ function assignNumber(layer: Layer, property: NumberProperty, value: number): La
       return Predicate.isNumber(layer.radius)
         ? layer
         : { ...layer, radius: { ...layer.radius, [property]: value } };
-    case "padding":
+    case "padding": {
+      if (!layout) return layer;
+      const { paddingSides: _sides, ...rest } = layout;
+
+      return { ...layer, layout: { ...rest, padding: value } };
+    }
+
     case "gap":
       return layout ? { ...layer, layout: { ...layout, [property]: value } } : layer;
     case "lineGap":

@@ -68,6 +68,15 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
 export function frameStyle(node: Layer): CSSProperties {
   const direction = axis(node);
   const layout = node.layout;
+  const sides = layout?.paddingSides;
+
+  const padding =
+    layout && sides
+      ? [layout.padding, sides.right, sides.bottom, sides.left]
+          .map((value) => String(value) + "px")
+          .join(" ")
+      : layout?.padding;
+
   const overflow = node.overflow === "scroll" ? "auto" : (node.overflow ?? "hidden");
 
   if (layout?.direction === "grid") {
@@ -76,7 +85,7 @@ export function frameStyle(node: Layer): CSSProperties {
     return {
       display: "grid",
       overflow,
-      padding: layout.padding,
+      padding,
       gridTemplateColumns: grid.columns,
       gridTemplateRows: grid.rows,
       gridAutoFlow: grid.autoFlow,
@@ -103,7 +112,7 @@ export function frameStyle(node: Layer): CSSProperties {
     overflow,
     display: direction === undefined ? undefined : "flex",
     flexDirection: direction,
-    padding: direction === undefined ? undefined : node.layout?.padding,
+    padding: direction === undefined ? undefined : padding,
     flexWrap: wrap ? "wrap" : undefined,
     alignContent: wrap?.align,
     gap: spacing,

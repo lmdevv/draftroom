@@ -615,7 +615,7 @@ function Editor() {
       data.getData("image/svg+xml"),
     );
 
-    if (source.format !== "native" && source.format !== "svg" && data.files.length > 0) {
+    if ((source.format === "html" || source.format === "unsupported") && data.files.length > 0) {
       event.preventDefault();
       void addImages(Array.from(data.files));
 
@@ -625,10 +625,10 @@ function Editor() {
     if (source.format === "unsupported") return;
     event.preventDefault();
 
-    if (source.format === "native") {
+    if (source.format === "native" || source.format === "figma") {
       if (selection.size > 0 && members.length === 0) return;
       const at = toWorld(camera, { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
-      selectPasted(session.pasteLayers(source.text, indexScene(sheet, stage), members, at, fresh));
+      selectPasted(session.pasteLayers(source, indexScene(sheet, stage), members, at, fresh));
 
       return;
     }
@@ -1122,7 +1122,7 @@ function Editor() {
           <FilePlus2 />
         </button>
         <button
-          title="Open a Draftroom document, HTML or image"
+          title="Open a Draftroom document, Figma JSON, HTML or image"
           aria-label="Open document"
           onClick={() => input.current?.click()}
         >
@@ -1144,7 +1144,7 @@ function Editor() {
               void addHtml(file, main.current);
             else if (file.type.startsWith("image/") || /\.(?:png|webp|jpe?g|svg)$/i.test(file.name))
               void addImages([file]);
-            else void session.open(file);
+            else void session.open(file, fresh);
           }}
         />
         <input

@@ -342,6 +342,10 @@ const layoutFields = {
   wrap: Schema.optionalKey(lineLayout),
   gap: spacing,
   padding: spacing,
+  // With independent edges, padding is the top edge. Older layouts use it for all four.
+  paddingSides: Schema.optionalKey(
+    Schema.Struct({ right: spacing, bottom: spacing, left: spacing }),
+  ),
   align: Schema.Literals(["start", "center", "end"]),
   justify: Schema.Literals(["start", "center", "end", "space-between"]),
 };

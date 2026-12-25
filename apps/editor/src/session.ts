@@ -1,4 +1,5 @@
-import { importSvg } from "./import-svg.ts";
+import { figmaJson, figmaPayload, importFigma } from "./import-figma.ts";
+import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
 import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
@@ -491,14 +492,55 @@ const edit = Effect.fn("document.edit")(function* (
   );
 });
 
-const pasteLayers = Effect.fn("document.pasteLayers")(function* (
+function withOmissions(next: State, omissions: readonly string[]): State {
+  if (omissions.length === 0 || next.autosave !== "ready") return next;
+
+  return { ...next, message: next.message + " · Figma import omitted " + omissions.join(", ") };
+}
+
+const figmaLayers = Effect.fn("document.figmaLayers")(function* (
   text: string,
+  fresh: () => LayerId,
+) {
+  const payload = yield* figmaPayload(text);
+
+  if (svgMarkup(payload)) {
+    const { layers } = yield* importSvg(payload, { x: 0, y: 0 }, fresh, "Figma");
+
+    return { layers, omissions: [] };
+  }
+
+  const { design, omissions } = yield* importFigma(payload, fresh);
+
+  if (design.pages.length > 1) omissions.push("page boundaries");
+
+  return { layers: design.pages.flatMap((page) => page.layers), omissions };
+});
+
+const openFile = Effect.fn("document.open")(function* (file: File, fresh: () => LayerId) {
+  const source = yield* readFile(file);
+
+  const { design, omissions } = figmaJson(source)
+    ? yield* importFigma(source, fresh)
+    : { design: yield* readDesign(source), omissions: [] };
+
+  yield* SubscriptionRef.updateEffect(state, (current) =>
+    record(current, design, true).pipe(Effect.map((next) => withOmissions(next, omissions))),
+  );
+});
+
+const pasteLayers = Effect.fn("document.pasteLayers")(function* (
+  input: LayerSource,
   scene: Scene,
   selection: readonly Layer[],
   center: Point,
   fresh: () => LayerId,
 ) {
-  const source = yield* decodeLayers(text);
+  const { layers: source, omissions } =
+    input.format === "figma"
+      ? yield* figmaLayers(input.text, fresh)
+      : { layers: yield* decodeLayers(input.text), omissions: [] };
+
   const { layers, roots } = placeBranches(source, scene, selection, center, fresh);
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
@@ -506,7 +548,7 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
       const sheet = yield* commit(current.sheet, { kind: "add", layers });
       const next = yield* replace(current, sheet);
 
-      return [roots, next] as const;
+      return [roots, withOmissions(next, omissions)] as const;
     }),
   );
 });
@@ -522,6 +564,20 @@ const targetSource = Effect.fn("document.targetSource")(function* (
   fresh: () => LayerId,
 ) {
   if (input.format === "native") return yield* decodeLayers(input.text);
+
+  if (input.format === "figma") {
+    const { layers, omissions } = yield* figmaLayers(input.text, fresh);
+
+    if (
+      omissions.length ||
+      layers.some((layer) => layer.parent === null && (layer.hidden || layer.locked))
+    )
+      return yield* new PasteSourceError({
+        reason: "Cannot paste incomplete or protected Figma layers here.",
+      });
+
+    return layers;
+  }
 
   if (input.format === "unsupported")
     return yield* new PasteSourceError({ reason: "Copy layers, HTML or SVG before pasting." });
@@ -655,6 +711,8 @@ export const session = {
     Effect.runSync(
       pasteAt(input, mode, selection, scene, fresh).pipe(
         Effect.catchTags({
+          FigmaImportError: (error) => report(error.reason),
+          SvgImportError: (error) => report(error.reason),
           PasteTargetError: (error) => report(error.reason),
           HtmlImportError: (error) => report(error.reason),
           PasteSourceError: (error) => report(error.reason),
@@ -677,15 +735,19 @@ export const session = {
       ),
     ),
   pasteLayers: (
-    text: string,
+    input: LayerSource,
     scene: Scene,
     selection: readonly Layer[],
     center: Point,
     fresh: () => LayerId,
   ) =>
     Effect.runSync(
-      pasteLayers(text, scene, selection, center, fresh).pipe(
-        Effect.catchTag("SchemaError", () => report("Invalid Draftroom layers. Nothing pasted.")),
+      pasteLayers(input, scene, selection, center, fresh).pipe(
+        Effect.catchTags({
+          FigmaImportError: (error) => report(error.reason),
+          SvgImportError: (error) => report(error.reason),
+          SchemaError: () => report("Invalid Draftroom layers. Nothing pasted."),
+        }),
       ),
     ),
   sampleFailed: () => Effect.runSync(report("Could not sample canvas colors.")),
@@ -773,17 +835,13 @@ export const session = {
         record(current, fromSheet({ version: 1, name: "Untitled", layers: [] }), true),
       ),
     ),
-  open: (file: File) =>
+  open: (file: File, fresh: () => LayerId) =>
     Effect.runPromise(
-      readFile(file).pipe(
-        Effect.flatMap(readDesign),
-        Effect.matchEffect({
-          onFailure: (error) =>
-            report(
-              Predicate.isTagged(error, "StorageFailure") ? error.reason : "Invalid Draftroom file",
-            ),
-          onSuccess: (design) =>
-            SubscriptionRef.updateEffect(state, (current) => record(current, design, true)),
+      openFile(file, fresh).pipe(
+        Effect.catchTags({
+          FigmaImportError: (error) => report(error.reason),
+          StorageFailure: (error) => report(error.reason),
+          SchemaError: () => report("Invalid Draftroom file"),
         }),
       ),
     ),
