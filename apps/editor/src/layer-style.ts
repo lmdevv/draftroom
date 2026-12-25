@@ -21,6 +21,7 @@ import { sizeStyle } from "./sizing.ts";
 type LayerStyleOptions = {
   readonly liveShader?: boolean;
   readonly pixelRatio?: number;
+  readonly time?: number;
 };
 
 /** Keep positioning, paint and layout consistent between the stage and standalone HTML. */
@@ -77,9 +78,16 @@ export function layerStyle(
     backgroundImage: gradient,
     ...(image && imageStyle(image, node.fillOpacity)),
     ...(shader &&
-      shaderStyle(shader, node.width, node.height, node.fillOpacity ?? 1, options.pixelRatio)),
+      shaderStyle(
+        shader,
+        node.width,
+        node.height,
+        node.fillOpacity ?? 1,
+        options.pixelRatio,
+        options.time,
+      )),
     backgroundClip: text && (image || shader || gradient !== undefined) ? "text" : undefined,
-    ...(stacked && stackStyle(node, undefined, options.pixelRatio)),
+    ...(stacked && stackStyle(node, undefined, options.pixelRatio, options.time)),
     paintOrder: glyphs === undefined ? undefined : "stroke",
     WebkitTextStrokeWidth: glyphs === undefined ? undefined : String(glyphs.width) + "px",
     WebkitTextStrokeColor: glyphs ? paintColor(glyphs) : undefined,

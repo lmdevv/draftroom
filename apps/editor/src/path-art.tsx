@@ -34,7 +34,12 @@ export type PathArtwork = {
  * Contours project into the layer's exact `width × height` viewBox so non-uniform container
  * resizing scales geometry proportionally while keeping uniform stroke widths undistorted.
  */
-export function pathArtwork(layer: Layer, path: VectorPath): PathArtwork {
+export function pathArtwork(
+  layer: Layer,
+  path: VectorPath,
+  pixelRatio = 1,
+  time?: number,
+): PathArtwork {
   const line = visibleStroke(layer.border);
 
   const d = sizedContours(path, layer)
@@ -45,7 +50,7 @@ export function pathArtwork(layer: Layer, path: VectorPath): PathArtwork {
 
   const surface = rich
     ? {
-        ...stackStyle(layer),
+        ...stackStyle(layer, undefined, pixelRatio, time),
         width: "100%",
         height: "100%",
         clipPath: (path.fillRule === "evenodd" ? 'path(evenodd, "' : 'path("') + d + '")',
@@ -116,8 +121,10 @@ export function pathElement(
   layer: Layer,
   path: VectorPath,
   style?: (element: HTMLElement, properties: CSSProperties) => void,
+  pixelRatio = 1,
+  time?: number,
 ) {
-  const { viewport, surface, ink } = pathArtwork(layer, path);
+  const { viewport, surface, ink } = pathArtwork(layer, path, pixelRatio, time);
   const svg = doc.createElementNS(namespace, "svg");
 
   for (const [key, value] of Object.entries(viewport)) svg.setAttribute(key, value);

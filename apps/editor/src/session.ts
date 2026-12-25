@@ -70,6 +70,7 @@ import {
   readLayerSource,
 } from "./copy-layer.ts";
 import { exportLayer, type ExportRequest } from "./export-layer.ts";
+import { exportVideo, type VideoExportOptions } from "./export-video.ts";
 import type { Scene } from "./geometry.ts";
 import { opacityValue } from "./numeric-shortcuts.ts";
 import { LibraryFailure, planLibrary } from "./mcp-files.ts";
@@ -1359,6 +1360,45 @@ export const session = {
                 RenderFailed: "Image export failed. Try another format.",
               }[reason],
             ),
+          StorageFailure: (error) => report(error.reason),
+        }),
+      ),
+    ),
+  exportVideoSelection: (scene: Scene, layer: Layer, options: VideoExportOptions) =>
+    Effect.runPromise(
+      exportVideo(scene, layer, options).pipe(
+        Effect.flatMap((result) =>
+          download(result.blob, result.name).pipe(
+            Effect.as(
+              result.missingFonts.length > 0
+                ? "Downloaded " +
+                    result.name +
+                    " (missing fonts: " +
+                    result.missingFonts.join(", ") +
+                    ")"
+                : "Downloaded " + result.name,
+            ),
+          ),
+        ),
+        Effect.flatMap(report),
+        Effect.catchTags({
+          VideoExportFailure: (error) => {
+            if (error.reason === "Cancelled") return report("Video export cancelled.");
+
+            return report(
+              error.detail ??
+                {
+                  UnsupportedBrowser:
+                    "Video export requires WebCodecs (VideoEncoder), which is unavailable in this browser.",
+                  UnsupportedCodec: "No supported MP4 video codec is available in this browser.",
+                  InvalidOptions: "Invalid video export settings.",
+                  VideoTooLarge: "Video dimensions are too large. Reduce the scale or layer size.",
+                  RenderFailed: "Could not render frames for video export.",
+                  EncodeFailed:
+                    "Video encoding failed. Try a smaller size or different frame rate.",
+                }[error.reason],
+            );
+          },
           StorageFailure: (error) => report(error.reason),
         }),
       ),

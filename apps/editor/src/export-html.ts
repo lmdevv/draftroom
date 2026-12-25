@@ -341,6 +341,7 @@ function render(
   pixelRatio = 1,
   linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>,
   liveShaders = false,
+  time?: number,
 ) {
   const responsive =
     target === "html" && !("camera" in source) ? buildResponsiveExport(scene, source) : undefined;
@@ -453,6 +454,7 @@ function render(
     const baseLayerStyle = layerStyle(node, parent, {
       pixelRatio,
       liveShader: emitLiveShader,
+      ...(time !== undefined && { time }),
     });
 
     const bpTarget = responsive?.targets.get(node.id);
@@ -469,7 +471,7 @@ function render(
 
     const edge = borderOverlay(node);
 
-    if (node.path) element.append(pathElement(doc, node, node.path, style));
+    if (node.path) element.append(pathElement(doc, node, node.path, style, pixelRatio, time));
     else if (node.kind === "Frame") {
       const content = edge ? doc.createElement("div") : element;
 
@@ -681,6 +683,8 @@ type RenderOptions = {
   readonly pixelRatio?: number;
   readonly linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>;
   readonly liveShaders?: boolean;
+  readonly time?: number;
+  readonly skipAssetPrepare?: boolean;
 };
 
 /** Render one layer subtree or visible viewport into an isolated HTML document. */
@@ -690,7 +694,9 @@ export const renderBranch = Effect.fn("html.renderBranch")(function* (
   target: Target,
   options: RenderOptions = {},
 ) {
-  const skipShaderRaster = options.liveShaders === true && (target === "jsx" || target === "tsx");
+  const skipShaderRaster =
+    options.skipAssetPrepare === true ||
+    (options.liveShaders === true && (target === "jsx" || target === "tsx"));
 
   if (!skipShaderRaster) {
     const layers =
@@ -711,6 +717,7 @@ export const renderBranch = Effect.fn("html.renderBranch")(function* (
         options.pixelRatio ?? 1,
         options.linkedComponents,
         options.liveShaders ?? false,
+        options.time,
       ),
     catch: () => new HtmlFailure({ reason: "Could not render HTML" }),
   });

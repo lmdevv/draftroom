@@ -17,6 +17,7 @@ export function paintSurface(
   variable?: string,
   size: SurfaceSize = defaultSurfaceSize,
   pixelRatio = 1,
+  time?: number,
 ) {
   if (Predicate.isString(fill)) {
     const ink = variable ?? paintColor({ color: fill, opacity: fillOpacity });
@@ -36,7 +37,7 @@ export function paintSurface(
     };
 
   if (isShaderFill(fill))
-    return shaderStyle(fill, size.width, size.height, fillOpacity, pixelRatio);
+    return shaderStyle(fill, size.width, size.height, fillOpacity, pixelRatio, time);
 
   return imageStyle(fill, fillOpacity);
 }
@@ -47,10 +48,11 @@ function composite(
   variable?: string,
   size: SurfaceSize = defaultSurfaceSize,
   pixelRatio = 1,
+  time?: number,
 ) {
   const surfaces = rows.flatMap((row, index) =>
     row.fillEnabled
-      ? [paintSurface(row, index === primary ? variable : undefined, size, pixelRatio)]
+      ? [paintSurface(row, index === primary ? variable : undefined, size, pixelRatio, time)]
       : [],
   );
 
@@ -66,13 +68,19 @@ function composite(
 }
 
 /** Keep paint ordering identical across canvas, raster, web and CSS token output. */
-export function stackStyle(node: Layer, variable?: string, pixelRatio = 1): CSSProperties {
+export function stackStyle(
+  node: Layer,
+  variable?: string,
+  pixelRatio = 1,
+  time?: number,
+): CSSProperties {
   const surface = composite(
     orderedFills(node),
     primaryIndex(node),
     variable,
     { width: node.width, height: node.height },
     pixelRatio,
+    time,
   );
 
   return node.kind === "Text"
