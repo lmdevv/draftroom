@@ -531,6 +531,26 @@ test("handles offline missing-font indicator with retry, active-page loading and
 
     await expect(page.locator(".font-notices")).toContainText("Google Fonts disabled");
     expect(server.requests.some((req) => req.url.includes("Lora"))).toBe(false);
+
+    // With Google Fonts disabled, HTML, PNG and MCP exports of uncached Lora make 0 requests.
+    const countBeforeExports = server.requests.length;
+    const htmlPending = page.waitForEvent("download");
+    await button(page, "Export HTML").click();
+    await htmlPending;
+
+    const pngPending = page.waitForEvent("download");
+    await button(page, "Download PNG").click();
+    await pngPending;
+
+    const { client } = await enable(page, false);
+
+    try {
+      await invoke(client, "get_screenshot", { nodeId: "p2-text" });
+    } finally {
+      await client.close();
+    }
+
+    expect(server.requests.length).toBe(countBeforeExports);
   } finally {
     await server.close();
   }

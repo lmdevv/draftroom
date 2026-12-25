@@ -3,6 +3,7 @@ import { loadGoogleFontCatalog, lookupGoogleFont } from "./google-fonts-catalog.
 import { googleFontCache } from "./google-fonts-cache.ts";
 import { unicodeRangeMatchesText } from "./google-fonts-css.ts";
 import { loadGoogleFontFace } from "./google-fonts-loader.ts";
+import { isGoogleFontsEnabled } from "./preferences.ts";
 
 /** One Google Font face usage collected from a rendered layer tree for standalone export. */
 export type GoogleExportFace = {
@@ -115,20 +116,6 @@ function detectFontFormat(bytes: Uint8Array) {
   return { mime: "font/ttf", format: "truetype" } as const;
 }
 
-function googleFontsAllowed(): boolean {
-  if (!("localStorage" in globalThis)) return true;
-
-  try {
-    return globalThis.localStorage.getItem("draftroom.google-fonts.v1") !== "off";
-  } catch {
-    return true;
-  }
-}
-
-/**
- * Embed only the Google Font faces actually used in an exported tree, together with the
- * family's license comment taken from the offline catalog (`OFL`, `Apache` or `UFL`).
- */
 export const embedGoogleFaces = Effect.fn("googleFonts.embedExport")(function* (
   faces: ReadonlyMap<string, GoogleExportFace>,
 ) {
@@ -137,7 +124,7 @@ export const embedGoogleFaces = Effect.fn("googleFonts.embedExport")(function* (
   if (faces.size === 0) return embedded;
 
   const catalog = yield* loadGoogleFontCatalog.pipe(Effect.orElseSucceed(() => undefined));
-  const enabled = googleFontsAllowed();
+  const enabled = isGoogleFontsEnabled();
 
   for (const request of faces.values()) {
     let cached = googleFontCache.cachedFacesFor(request.family, request.style);

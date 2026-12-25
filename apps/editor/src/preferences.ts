@@ -131,6 +131,23 @@ const googleFontsPreference: PreferenceOptions<boolean> = {
   saveWarning: "Could not save Google Fonts preference. Changes apply to this tab only.",
 };
 
+let googleFontsTabFallback: boolean | undefined;
+
+/** Read the shared Google Fonts privacy preference outside React (used by exports and MCP). */
+export function isGoogleFontsEnabled(): boolean {
+  if (googleFontsTabFallback !== undefined) return googleFontsTabFallback;
+
+  if (!("localStorage" in globalThis)) return googleFontsPreference.defaultValue;
+
+  return Effect.runSync(
+    loadPreference(
+      googleFontsPreference.key,
+      googleFontsPreference.codec,
+      googleFontsPreference.defaultValue,
+    ).pipe(Effect.orElseSucceed(() => googleFontsPreference.defaultValue)),
+  );
+}
+
 /** Browser-persisted toggle controlling whether Draftroom may contact Google Fonts. */
 export type GoogleFontsPreference = {
   /** Whether on-demand fetches to Google Fonts are allowed. */
@@ -143,7 +160,21 @@ export type GoogleFontsPreference = {
 
 /** Allow the user to turn off all network requests to Google Fonts. */
 export function useGoogleFontsPreference(): GoogleFontsPreference {
-  const { value: enabled, warning, update } = useLocalPreference(googleFontsPreference);
+  const { value: enabled, warning, update: rawUpdate } = useLocalPreference(googleFontsPreference);
+
+  function update(next: boolean) {
+    rawUpdate(next);
+
+    const persisted = Effect.runSync(
+      loadPreference(
+        googleFontsPreference.key,
+        googleFontsPreference.codec,
+        googleFontsPreference.defaultValue,
+      ).pipe(Effect.orElseSucceed(() => undefined)),
+    );
+
+    googleFontsTabFallback = persisted === next ? undefined : next;
+  }
 
   return { enabled, warning, update };
 }
