@@ -36,6 +36,7 @@ import {
 } from "@draftroom/core";
 import { themeCss } from "./theme-css.ts";
 import { importHtml } from "./import-html.ts";
+import { importSnapshot, omissionSummary, type SnapshotRequest } from "./import-snapshot.ts";
 import { placeBranches, targetedCopies } from "./layer-transfer.ts";
 import {
   readClipboardText,
@@ -468,6 +469,35 @@ const paste = Effect.fn("document.paste")(function* (
   );
 });
 
+/** Render first, then add the artboard in a single history entry if the page is still current. */
+const placeSnapshot = Effect.fn("document.importSnapshot")(function* (
+  request: typeof SnapshotRequest.Encoded,
+  at: Point,
+  fresh: () => LayerId,
+) {
+  const target = yield* SubscriptionRef.get(state);
+  const { layers, root, omitted } = yield* importSnapshot(request, at, fresh);
+
+  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+    Effect.gen(function* () {
+      if (
+        current.file !== target.file ||
+        current.design.activePageId !== target.design.activePageId
+      )
+        return yield* new StaleDocument();
+      const sheet = yield* commit(current.sheet, { kind: "add", layers });
+      const next = yield* replace(current, sheet);
+
+      if (next.autosave !== "ready") return [root, next] as const;
+      const summary = omissionSummary(omitted);
+
+      const message = "Imported web snapshot" + (summary === undefined ? "" : " · " + summary);
+
+      return [root, { ...next, message }] as const;
+    }),
+  );
+});
+
 class StaleDocument extends Schema.TaggedError<StaleDocument, { readonly brand: unique symbol }>()(
   "StaleDocument",
   {},
@@ -735,6 +765,17 @@ export const session = {
           HtmlImportError: (error) => report(error.reason),
           StorageFailure: (error) => report(error.reason),
           SchemaError: () => report("Invalid HTML layer properties"),
+        }),
+      ),
+    ),
+  /** Capture a sandboxed web snapshot as an artboard, returning its ID after a single commit. */
+  importSnapshot: (request: typeof SnapshotRequest.Encoded, at: Point, fresh: () => LayerId) =>
+    Effect.runPromise(
+      placeSnapshot(request, at, fresh).pipe(
+        Effect.catchTags({
+          StaleDocument: () => report("Page changed. Import the snapshot again."),
+          SnapshotImportError: (error) => report(error.reason),
+          SchemaError: () => report("Invalid snapshot layers. Nothing imported."),
         }),
       ),
     ),

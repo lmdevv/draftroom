@@ -26,6 +26,7 @@ import {
   Download,
   FilePlus2,
   ImagePlus,
+  Globe,
   FolderOpen,
   Layers as Stack,
   Maximize,
@@ -100,6 +101,8 @@ import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
 import { changeInterface, interfaceShortcut, type InterfaceMode } from "./interface-mode.ts";
 import { numericShortcut } from "./numeric-shortcuts.ts";
 import { session, type OpacityEntry } from "./session.ts";
+import { WebSnapshot } from "./web-snapshot.tsx";
+import type { SnapshotRequest } from "./import-snapshot.ts";
 
 const initialFolds: FoldState = new Map();
 
@@ -135,6 +138,7 @@ function Editor() {
   const deepSelection = useDeepSelection();
   const wheel = useWheelSettings();
   const [dashboard, setDashboard] = useState(false);
+  const [snapshot, setSnapshot] = useState(false);
   const [direct, setDirect] = useState(false);
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [activity, setActivity] = useState<McpActivity | null>(null);
@@ -582,6 +586,18 @@ function Editor() {
       setSelection(new Set([id]));
       choose("Select");
     }
+  }
+
+  async function addSnapshot(request: SnapshotRequest) {
+    const stage = main.current;
+
+    if (!stage || hasActiveGesture() || sample !== null) return;
+    setSnapshot(false);
+    const x = nextArtboardX(indexScene(sheet, stage).byId.values());
+    const id = await session.importSnapshot(request, { x, y: 0 }, fresh);
+    const artboard = session.get().sheet.layers.find((layer) => layer.id === id);
+
+    if (artboard !== undefined) jump(artboard);
   }
 
   const clipboard = useEffectEvent((event: ClipboardEvent) => {
@@ -1170,6 +1186,15 @@ function Editor() {
           <ImagePlus />
         </button>
         <button
+          type="button"
+          title="Import web snapshot"
+          aria-label="Import web snapshot"
+          aria-haspopup="dialog"
+          onClick={() => setSnapshot(true)}
+        >
+          <Globe />
+        </button>
+        <button
           className="download"
           data-autosave={autosave}
           title={
@@ -1184,6 +1209,14 @@ function Editor() {
           <span>{autosave === "ready" ? "Download" : "Download a copy"}</span>
         </button>
       </header>
+      {snapshot ? (
+        <WebSnapshot
+          close={() => setSnapshot(false)}
+          submit={(request) => {
+            void addSnapshot(request);
+          }}
+        />
+      ) : null}
       <aside className="left">
         <Pages design={design} change={session.pageCommand} />
         <div className="layers-bar">

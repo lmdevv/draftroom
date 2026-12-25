@@ -1,0 +1,139 @@
+.web-snapshot {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  color: inherit;
+  box-shadow: 0 24px 64px -24px rgb(20 20 40 / 0.35);
+}
+
+.web-snapshot::backdrop {
+  background: rgb(20 20 30 / 0.28);
+}
+
+.web-snapshot form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 18px 18px;
+}
+
+.web-snapshot-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.web-snapshot-header h2 {
+  font-size: 14px;
+  font-weight: 650;
+}
+
+.web-snapshot-hint {
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.web-snapshot textarea {
+  min-height: 200px;
+  resize: vertical;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--soft);
+  font-family: "JetBrains Mono Variable", monospace;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.web-snapshot-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.web-snapshot-file button {
+  border: 1px solid var(--line);
+  padding: 6px 10px;
+}
+
+.web-snapshot-file output {
+  color: var(--muted);
+}
+
+.web-snapshot-widths {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.web-snapshot-widths legend {
+  margin-bottom: 6px;
+  font-weight: 600;
+}
+
+.web-snapshot-widths label {
+  position: relative;
+  cursor: pointer;
+}
+
+.web-snapshot-widths input {
+  position: absolute;
+  opacity: 0;
+}
+
+.web-snapshot-widths span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.web-snapshot-widths small {
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 450;
+}
+
+.web-snapshot-widths input:checked + span {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.web-snapshot-widths input:focus-visible + span {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.web-snapshot-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.web-snapshot-actions button {
+  padding: 8px 14px;
+}
+
+.web-snapshot .web-snapshot-submit {
+  background: var(--accent);
+  color: white;
+}
+
+.web-snapshot .web-snapshot-submit:hover:not(:disabled) {
+  background: #5235d7;
+}
+
+.web-snapshot .web-snapshot-submit:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
