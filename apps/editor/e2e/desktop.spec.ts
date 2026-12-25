@@ -1470,13 +1470,25 @@ test("Quit/close handles busy state, in-flight edits during save, MCP edits duri
     const tabMid = await editorPageForTab(electronApp, tabMidId);
     await expect(tabMid.getByLabel("Draftroom menu")).toBeEnabled();
 
-    // Delay the Saved WS reply once so we can edit while the save is in flight (Finding 2).
+    // Hold the Saved WS reply on an explicit promise gate so we deterministically edit while the save is in flight (Finding 2).
+    let markSavedIntercepted: (() => void) | undefined;
+    let releaseSaved: (() => void) | undefined;
+
+    const savedIntercepted = new Promise<void>((resolveGate) => {
+      markSavedIntercepted = resolveGate;
+    });
+
+    const allowSaved = new Promise<void>((resolveGate) => {
+      releaseSaved = resolveGate;
+    });
+
     await tabMid.routeWebSocket(/\/desktop/, (ws) => {
       const server = ws.connectToServer();
       ws.onMessage((msg) => server.send(msg));
       server.onMessage((msg) => {
         if (!(msg instanceof Buffer) && msg.includes('"_tag":"Saved"')) {
-          setTimeout(() => ws.send(msg), 350);
+          markSavedIntercepted?.();
+          void allowSaved.then(() => ws.send(msg));
 
           return;
         }
@@ -1496,20 +1508,21 @@ test("Quit/close handles busy state, in-flight edits during save, MCP edits duri
     await expect(shell.locator('[role="tab"]').nth(1)).toHaveAttribute("data-dirty", "true");
 
     // Finding 1b: start a slow Save As, then trigger Close Tab while the save is already running.
-    // While Saved is delayed (350ms), edit to "Newer Version": Finding 2 must abort closing!
+    // Hold Saved until we type "Newer Version": Finding 2 must abort closing!
     await queueSave(electronApp, { path: inFlightFile, overwrite: true, delayMs: 250 });
     await queueUnsavedClose(electronApp, "save");
     await tabMid.keyboard.press("Control+s");
     await tabMid.waitForTimeout(80);
     await shell.locator('[role="tab"]').nth(1).locator(".tab-close").click();
 
-    // Wait for save dialog to finish and WS Save to be in flight, then type a newer edit.
-    await tabMid.waitForTimeout(260);
+    // Wait deterministically until the save dialog finished and the host sent Saved, then type a newer edit.
+    await savedIntercepted;
     await tabMid.getByLabel("Document name").fill("Newer Version");
     await tabMid.getByLabel("Document name").press("Enter");
+    releaseSaved?.();
 
-    // After delayed Saved arrives, stillDirty was true -> close must be aborted so Newer Version is kept!
-    await tabMid.waitForTimeout(550);
+    // After Saved arrives, stillDirty was true -> close must be aborted so Newer Version is kept!
+    await tabMid.waitForTimeout(250);
     await expect(shell.locator('[role="tab"]')).toHaveCount(2);
     await expect(tabMid.getByLabel("Document name")).toHaveValue("Newer Version");
     await expect(shell.locator('[role="tab"]').nth(1)).toHaveAttribute("data-dirty", "true");
@@ -1545,11 +1558,11 @@ test("Quit/close handles busy state, in-flight edits during save, MCP edits duri
       );
       await expect.poll(() => shellPages(electronApp).length).toBe(2);
 
-      // Finding 3: Window 1 (EdgeA) is clean when quit starts. Window 2's prompt stays open 450ms.
+      // Finding 3: Window 1 (EdgeA) is clean when quit starts. Window 2's prompt stays open 900ms.
       // While Window 2's prompt is open, MCP edits Window 1's EdgeA -> quit must re-check and
       // prompt Window 1 instead of exiting and dropping the MCP edit!
       const exited = electronApp.waitForEvent("close", { timeout: 10000 });
-      await queueUnsavedClose(electronApp, { choice: "save", delayMs: 450 });
+      await queueUnsavedClose(electronApp, { choice: "save", delayMs: 900 });
       await queueUnsavedClose(electronApp, "save");
 
       await electronApp.evaluate(({ app }) => {
