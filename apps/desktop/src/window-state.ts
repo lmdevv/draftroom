@@ -1,6 +1,7 @@
 import { WindowBounds } from "@draftroom/editor/desktop-protocol";
 import { Effect, Option, Schema, Semaphore } from "effect";
 import { isAbsolute, join } from "node:path";
+import { CollabHttpOrigin, PersistedRoomTab } from "./collab-servers.ts";
 import { atomicWrite, prepareDirectory, readText } from "./disk.ts";
 
 /** Default stable loopback port for Draftroom Desktop (distinct from Paper's 29979). */
@@ -23,6 +24,8 @@ const State = Schema.Struct({
   bounds: WindowBounds,
   recent: Schema.Array(DocumentPath),
   port: Schema.optionalKey(Port),
+  approvedCollabServers: Schema.optionalKey(Schema.Array(CollabHttpOrigin)),
+  openRoomTabs: Schema.optionalKey(Schema.Array(PersistedRoomTab)),
 });
 
 const decodeState = Schema.decodeEffect(Schema.fromJsonString(State), {
@@ -100,6 +103,64 @@ export const windowState = Effect.fn("window.restore")(function* (directory: str
         ...current,
         recent: [file, ...current.recent.filter((item) => item !== file)].slice(0, 12),
       })),
+    approvedCollabServers: (): readonly CollabHttpOrigin[] => state.approvedCollabServers ?? [],
+    approveCollabServer: (origin: CollabHttpOrigin) =>
+      commit((current) => {
+        const existing = current.approvedCollabServers ?? [];
+
+        if (existing.includes(origin)) return current;
+
+        return {
+          ...current,
+          approvedCollabServers: [...existing, origin],
+        };
+      }),
+    removeCollabServer: (origin: CollabHttpOrigin) =>
+      commit((current) => {
+        const nextServers = (current.approvedCollabServers ?? []).filter((item) => item !== origin);
+        const nextRooms = (current.openRoomTabs ?? []).filter((item) => item.httpOrigin !== origin);
+
+        const { approvedCollabServers: _prevServers, openRoomTabs: _prevRooms, ...rest } = current;
+
+        return {
+          ...rest,
+          ...(nextServers.length > 0 && { approvedCollabServers: nextServers }),
+          ...(nextRooms.length > 0 && { openRoomTabs: nextRooms }),
+        };
+      }),
+    openRoomTabs: (): readonly PersistedRoomTab[] => {
+      const approved = new Set(state.approvedCollabServers ?? []);
+
+      return (state.openRoomTabs ?? []).filter((tab) => approved.has(tab.httpOrigin));
+    },
+    upsertOpenRoomTab: (tab: PersistedRoomTab) =>
+      commit((current) => {
+        const existing = current.openRoomTabs ?? [];
+        const index = existing.findIndex((item) => item.tabId === tab.tabId);
+
+        const nextRooms =
+          index >= 0
+            ? existing.map((item, idx) => (idx === index ? tab : item))
+            : [...existing, tab];
+
+        return {
+          ...current,
+          openRoomTabs: nextRooms,
+        };
+      }),
+    removeOpenRoomTab: (tabId: string) =>
+      commit((current) => {
+        const existing = current.openRoomTabs ?? [];
+
+        if (!existing.some((item) => item.tabId === tabId)) return current;
+        const nextRooms = existing.filter((item) => item.tabId !== tabId);
+        const { openRoomTabs: _prevRooms, ...rest } = current;
+
+        return {
+          ...rest,
+          ...(nextRooms.length > 0 && { openRoomTabs: nextRooms }),
+        };
+      }),
     onRecentChange: (listener: (recent: readonly (typeof DocumentPath.Type)[]) => void) => {
       listeners.add(listener);
 
