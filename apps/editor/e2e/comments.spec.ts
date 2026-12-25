@@ -919,9 +919,9 @@ test.describe("canvas comments and comment MCP tools", () => {
       expect(Math.abs(pinBefore.x + pinBefore.width / 2 - clickX)).toBeLessThan(18);
       expect(Math.abs(pinBefore.y + pinBefore.height / 2 - clickY)).toBeLessThan(18);
 
-      // Flip the card horizontally via Shift+H -> pin mirrors across the card's horizontal axis!
+      // Flip the card horizontally via the inspector Flip horizontal button -> pin mirrors across the card's horizontal axis!
       await pageEditor.getByRole("button", { name: "Flipped Card", exact: true }).click();
-      await pageEditor.keyboard.press("Shift+H");
+      await pageEditor.getByRole("button", { name: "Flip horizontal", exact: true }).click();
 
       await expect
         .poll(async () => {
