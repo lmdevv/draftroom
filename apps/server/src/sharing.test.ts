@@ -2247,4 +2247,54 @@ describe("sharing, roles, invitations, and security enforcement", () => {
 
     assert.strictEqual(carolInspect.status, 410);
   });
+
+  it("returns 400 instead of 500 for malformed percent-encoding in room, member, and invitation paths", async () => {
+    const { server } = await spawn();
+    const doc = starterDesign();
+    const room = await createSharedRoom(server, doc, "team");
+
+    const badRoomResp = await fetch(server.url + "/api/rooms/%E0%A4%A/sharing", {
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+    });
+
+    assert.strictEqual(badRoomResp.status, 400);
+
+    const badMemberPatch = await fetch(server.url + "/api/rooms/" + room.roomId + "/members/%ZZ", {
+      method: "PATCH",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({ role: "viewer" }),
+    });
+
+    assert.strictEqual(badMemberPatch.status, 400);
+
+    const badMemberDelete = await fetch(server.url + "/api/rooms/" + room.roomId + "/members/%ZZ", {
+      method: "DELETE",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+    });
+
+    assert.strictEqual(badMemberDelete.status, 400);
+
+    const badInviteDelete = await fetch(
+      server.url + "/api/rooms/" + room.roomId + "/invitations/%ZZ",
+      {
+        method: "DELETE",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          Authorization: "Bearer " + room.sessionToken,
+        },
+      },
+    );
+
+    assert.strictEqual(badInviteDelete.status, 400);
+  });
 });

@@ -211,6 +211,16 @@ function serializeActiveShareLink(
   };
 }
 
+function safeDecodeUriSegment(raw: string | undefined): string | null {
+  if (raw === undefined) return null;
+
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
+  }
+}
+
 function sendJsonResponse(res: ServerResponse, status: number, body: Schema.Json): void {
   res.writeHead(status, { "Content-Type": "application/json" });
   res.end(JSON.stringify(body));
@@ -757,7 +767,17 @@ export async function handleSharingHttpRequest(
 
   if (roomMatch === null) return false;
 
-  const rawRoomId = decodeURIComponent(roomMatch[1] ?? "");
+  const rawRoomId = safeDecodeUriSegment(roomMatch[1]);
+
+  if (rawRoomId === null) {
+    sendJsonResponse(res, 400, {
+      error: "InvalidPathEncoding",
+      message: "Malformed percent-encoding in URL path.",
+    });
+
+    return true;
+  }
+
   const subpath = roomMatch[2] ?? "";
   const parsedRoomId = decodeRoomId(rawRoomId);
 
@@ -992,7 +1012,10 @@ export async function handleSharingHttpRequest(
 
   // PATCH /api/rooms/:roomId/members/:memberId
   if (memberMatch !== null && req.method === "PATCH") {
-    const parsedMemberId = decodeMemberId(decodeURIComponent(memberMatch[1] ?? ""));
+    const decodedMemberSegment = safeDecodeUriSegment(memberMatch[1]);
+
+    const parsedMemberId =
+      decodedMemberSegment !== null ? decodeMemberId(decodedMemberSegment) : Option.none();
 
     if (Option.isNone(parsedMemberId)) {
       sendJsonResponse(res, 400, { error: "InvalidMemberId" });
@@ -1097,7 +1120,10 @@ export async function handleSharingHttpRequest(
 
   // DELETE /api/rooms/:roomId/members/:memberId
   if (memberMatch !== null && req.method === "DELETE") {
-    const parsedMemberId = decodeMemberId(decodeURIComponent(memberMatch[1] ?? ""));
+    const decodedMemberSegment = safeDecodeUriSegment(memberMatch[1]);
+
+    const parsedMemberId =
+      decodedMemberSegment !== null ? decodeMemberId(decodedMemberSegment) : Option.none();
 
     if (Option.isNone(parsedMemberId)) {
       sendJsonResponse(res, 400, { error: "InvalidMemberId" });
@@ -1284,7 +1310,10 @@ export async function handleSharingHttpRequest(
 
   // DELETE /api/rooms/:roomId/invitations/:invitationId
   if (invitationItemMatch !== null && req.method === "DELETE") {
-    const parsedInvId = decodeInvitationId(decodeURIComponent(invitationItemMatch[1] ?? ""));
+    const decodedInvSegment = safeDecodeUriSegment(invitationItemMatch[1]);
+
+    const parsedInvId =
+      decodedInvSegment !== null ? decodeInvitationId(decodedInvSegment) : Option.none();
 
     if (Option.isNone(parsedInvId)) {
       sendJsonResponse(res, 400, { error: "InvalidInvitationId" });
