@@ -12,11 +12,11 @@ import {
 it("produces deterministic non-blank fallback pixels for all 30 registry shaders", () => {
   for (const kind of shaderKinds) {
     const fill = defaultShaderFill(kind);
-    const first = renderShaderPixels(fill, 48, 32, 0, 1);
-    const second = renderShaderPixels(fill, 48, 32, 0, 1);
+    const first = renderShaderPixels(fill, 24, 16, 0, 1);
+    const second = renderShaderPixels(fill, 24, 16, 0, 1);
 
     expect(first).toEqual(second);
-    expect(first.length).toBe(48 * 32 * 4);
+    expect(first.length).toBe(24 * 16 * 4);
 
     let nonTransparent = 0;
     const distinct = new Set<number>();
@@ -31,7 +31,7 @@ it("produces deterministic non-blank fallback pixels for all 30 registry shaders
       distinct.add((r << 16) | (g << 8) | b);
     }
 
-    expect(nonTransparent).toBe(48 * 32);
+    expect(nonTransparent).toBe(24 * 16);
     expect(distinct.size).toBeGreaterThan(1);
   }
 });

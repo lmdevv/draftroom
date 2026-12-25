@@ -30,6 +30,7 @@ import {
   MousePointer2,
   PenTool,
   Pin as PinIcon,
+  Sparkles,
   Square,
   Trash2,
   Type,
@@ -89,7 +90,17 @@ export const keys = new Map<string, Tool>([
   ["t", "Text"],
 ]);
 
-export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => void }) {
+export function Toolbar({
+  tool,
+  choose,
+  shadersOpen = false,
+  onToggleShaders,
+}: {
+  tool: Tool;
+  choose: (tool: Tool) => void;
+  shadersOpen?: boolean;
+  onToggleShaders?: () => void;
+}) {
   return (
     <div className="toolbar">
       {Array.from(keys, ([key, name]) => {
@@ -100,7 +111,7 @@ export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => 
           <button
             key={name}
             aria-label={label}
-            aria-pressed={name === tool}
+            aria-pressed={name === tool && !shadersOpen}
             title={label + " (" + key.toUpperCase() + ")"}
             onClick={() => choose(name)}
           >
@@ -108,6 +119,20 @@ export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => 
           </button>
         );
       })}
+      {onToggleShaders !== undefined ? (
+        <button
+          type="button"
+          data-shader-trigger="true"
+          aria-label="Shaders"
+          aria-keyshortcuts="S"
+          aria-pressed={shadersOpen}
+          aria-expanded={shadersOpen}
+          title="Shaders (S)"
+          onClick={onToggleShaders}
+        >
+          <Sparkles size={19} />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -1110,6 +1135,7 @@ export function Inspector({
             ["Ellipse", "O"],
             ["Pen", "P"],
             ["Text", "T"],
+            ["Shaders", "S"],
             ["Pan", "Space"],
             ["Zoom in / out", "Z / Alt Z"],
             ["Zoom to fit", "Shift 1"],
