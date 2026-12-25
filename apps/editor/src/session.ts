@@ -15,7 +15,9 @@ import {
   newLayer,
   encodeLayers,
   encodeStyles,
+  encodeTheme,
   pasteStyles,
+  pasteTheme,
   decodeLayers,
   pasteAtTargets,
   type PasteMode,
@@ -1009,6 +1011,43 @@ function copySnapshot(
   );
 }
 
+const applyTheme = Effect.fn("document.applyTheme")(function* (text: string) {
+  yield* SubscriptionRef.updateEffect(state, (current) =>
+    Effect.gen(function* () {
+      const { design, summary } = yield* pasteTheme(current.design, text);
+      const next = yield* record(current, design);
+      const parts: string[] = [];
+
+      if (summary.colorTokens > 0)
+        parts.push(
+          String(summary.colorTokens) + (summary.colorTokens === 1 ? " color" : " colors"),
+        );
+
+      if (summary.numberVariables > 0)
+        parts.push(
+          String(summary.numberVariables) +
+            (summary.numberVariables === 1 ? " number" : " numbers"),
+        );
+
+      if (summary.typographyTokens > 0)
+        parts.push(
+          String(summary.typographyTokens) +
+            (summary.typographyTokens === 1 ? " type token" : " type tokens"),
+        );
+
+      if (summary.modesAdded > 0)
+        parts.push(String(summary.modesAdded) + (summary.modesAdded === 1 ? " mode" : " modes"));
+
+      const detail = parts.length > 0 ? " (" + parts.join(", ") + ")" : "";
+      const renamed = summary.renamed > 0 ? " · " + String(summary.renamed) + " renamed" : "";
+
+      return next.autosave === "failed"
+        ? next
+        : { ...next, message: "Pasted theme" + detail + renamed };
+    }),
+  );
+});
+
 const applyStyles = Effect.fn("document.applyStyles")(function* (
   text: string,
   selection: ReadonlySet<LayerId>,
@@ -1138,6 +1177,34 @@ export const session = {
     ),
   copyBranches: (layers: readonly Layer[]) => copySnapshot(encodeLayers(layers), "layers"),
   copyStyles: (layer: Layer) => copySnapshot(encodeStyles(layer), "styles"),
+  copyTheme: () =>
+    Effect.runPromise(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap(({ design }) => encodeTheme(design)),
+        Effect.flatMap(writeClipboardText),
+        Effect.flatMap(() => report("Copied theme")),
+        Effect.as(true),
+        Effect.catchTags({
+          ClipboardFailure: () =>
+            Effect.as(report("Clipboard unavailable. Theme not copied."), false),
+          ThemeTransferError: (error) => Effect.as(report(error.reason), false),
+        }),
+      ),
+    ),
+  pasteTheme: () =>
+    Effect.runPromise(
+      readClipboardText.pipe(
+        Effect.flatMap((text) => applyTheme(text)),
+        Effect.catchTags({
+          ClipboardFailure: () => report("Clipboard unavailable. Nothing pasted."),
+          ThemeTransferError: (error) => report(error.reason),
+        }),
+      ),
+    ),
+  pasteThemeText: (text: string) =>
+    Effect.runSync(
+      applyTheme(text).pipe(Effect.catchTag("ThemeTransferError", (error) => report(error.reason))),
+    ),
   readStyles: () =>
     Effect.runPromise(
       readClipboardText.pipe(

@@ -86,6 +86,15 @@ export { decodeLayers, encodeLayers, layerClipboardMarker } from "./transfer.ts"
 
 export { encodeStyles, pasteStyles } from "./style-transfer.ts";
 
+export {
+  encodeTheme,
+  pasteTheme,
+  themeClipboardMarker,
+  ThemeTransferError,
+  type ThemePasteResult,
+  type ThemePasteSummary,
+} from "./theme-transfer.ts";
+
 export { pasteAtTargets, type PasteMode } from "./paste-at.ts";
 
 export {

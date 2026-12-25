@@ -56,6 +56,7 @@ import {
   newLayer,
   shaderDefinition,
   swapPaints,
+  themeClipboardMarker,
   toWorld,
   zoomAt,
   type Camera,
@@ -1052,12 +1053,16 @@ function Editor() {
 
     if (viewer || data === null) return;
     pendingTransfer.current = null;
+    const plain = data.getData("text/plain");
 
-    const source = layerSource(
-      data.getData("text/plain"),
-      data.getData("text/html"),
-      data.getData("image/svg+xml"),
-    );
+    if (plain.startsWith(themeClipboardMarker)) {
+      event.preventDefault();
+      session.pasteThemeText(plain);
+
+      return;
+    }
+
+    const source = layerSource(plain, data.getData("text/html"), data.getData("image/svg+xml"));
 
     if ((source.format === "html" || source.format === "unsupported") && data.files.length > 0) {
       event.preventDefault();

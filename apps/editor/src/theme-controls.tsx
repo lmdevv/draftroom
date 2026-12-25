@@ -51,6 +51,8 @@ export function ThemeControls({ design, frame }: { design: DesignFile; frame?: L
     (items) => (items?.length ?? 0) > 0,
   );
 
+  const hasTheme = hasTokens || modes.length > 0;
+
   function close() {
     setDraft(undefined);
     setError(undefined);
@@ -233,6 +235,16 @@ export function ThemeControls({ design, frame }: { design: DesignFile; frame?: L
           {hasTokens ? (
             <code title="CSS scope">{'data-theme="' + (active?.id ?? "base") + '"'}</code>
           ) : null}
+        </div>
+      ) : null}
+      {draft === undefined ? (
+        <div className="theme-transfer">
+          <button type="button" disabled={!hasTheme} onClick={() => void session.copyTheme()}>
+            Copy theme
+          </button>
+          <button type="button" onClick={() => void session.pasteTheme()}>
+            Paste theme
+          </button>
         </div>
       ) : null}
       {error !== undefined ? <p role="alert">{error}</p> : null}
