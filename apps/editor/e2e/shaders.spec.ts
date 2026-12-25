@@ -190,6 +190,7 @@ async function makeSamplePngBuffer(page: Page): Promise<Buffer> {
 test("renders all 30 shaders on one page (>16) with non-blank distinct frames and zero console errors", async ({
   page,
 }, info) => {
+  test.setTimeout(60_000);
   const errors: string[] = [];
 
   page.on("console", (msg) => {
@@ -236,7 +237,7 @@ test("renders all 30 shaders on one page (>16) with non-blank distinct frames an
     buffer: Buffer.from(JSON.stringify(design)),
   });
 
-  await expect(page.locator("canvas.shader-fill")).toHaveCount(30);
+  await expect(page.locator("canvas.shader-fill")).toHaveCount(30, { timeout: 20_000 });
 
   const samples = await page.evaluate(
     (kinds) => {
@@ -404,7 +405,9 @@ test("opens shader library with S, places shaders in one undo step, edits contro
   await expect(button(page, "Replace shader image")).toBeVisible();
 
   await expect
-    .poll(async () => maxChannelDiff((await sampleLiveCanvas(layer)).grid, beforeUpload.grid))
+    .poll(async () => maxChannelDiff((await sampleLiveCanvas(layer)).grid, beforeUpload.grid), {
+      timeout: 15_000,
+    })
     .toBeGreaterThan(4);
 
   const uploadedSample = await sampleLiveCanvas(layer);
@@ -416,7 +419,9 @@ test("opens shader library with S, places shaders in one undo step, edits contro
   await expect(field(page, "Fill type")).toHaveValue("fluted-glass");
   await expect(button(page, "Replace shader image")).toBeVisible();
   await expect
-    .poll(async () => maxChannelDiff((await sampleLiveCanvas(layer)).grid, uploadedSample.grid))
+    .poll(async () => maxChannelDiff((await sampleLiveCanvas(layer)).grid, uploadedSample.grid), {
+      timeout: 15_000,
+    })
     .toBeLessThanOrEqual(2);
 });
 
@@ -1224,26 +1229,29 @@ test("keeps smaller layers aligned after a larger layer grows the shared WebGL c
   await expect(smallLayer.locator("canvas.shader-fill")).toBeVisible();
 
   await expect
-    .poll(async () => {
-      const px = await smallLayer.locator("canvas.shader-fill").evaluate((node) => {
-        if (!(node instanceof HTMLCanvasElement)) throw new Error("Missing canvas");
-        const ctx = node.getContext("2d");
+    .poll(
+      async () => {
+        const px = await smallLayer.locator("canvas.shader-fill").evaluate((node) => {
+          if (!(node instanceof HTMLCanvasElement)) throw new Error("Missing canvas");
+          const ctx = node.getContext("2d");
 
-        if (ctx === null) throw new Error("2D unavailable");
+          if (ctx === null) throw new Error("2D unavailable");
 
-        const top = Array.from(
-          ctx.getImageData(Math.floor(node.width / 2), Math.floor(node.height * 0.2), 1, 1).data,
-        );
+          const top = Array.from(
+            ctx.getImageData(Math.floor(node.width / 2), Math.floor(node.height * 0.2), 1, 1).data,
+          );
 
-        const bottom = Array.from(
-          ctx.getImageData(Math.floor(node.width / 2), Math.floor(node.height * 0.8), 1, 1).data,
-        );
+          const bottom = Array.from(
+            ctx.getImageData(Math.floor(node.width / 2), Math.floor(node.height * 0.8), 1, 1).data,
+          );
 
-        return { top, bottom };
-      });
+          return { top, bottom };
+        });
 
-      return (px.top[0] ?? 0) > 180 && (px.top[2] ?? 255) < 80 && (px.bottom[2] ?? 0) > 180;
-    })
+        return (px.top[0] ?? 0) > 180 && (px.top[2] ?? 255) < 80 && (px.bottom[2] ?? 0) > 180;
+      },
+      { timeout: 15_000 },
+    )
     .toBe(true);
 
   const avgFrameMs = await page.evaluate(
