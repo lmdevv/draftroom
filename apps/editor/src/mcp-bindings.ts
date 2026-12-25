@@ -39,6 +39,14 @@ function describe<const Kind extends string, Id extends string, Value>(
   };
 }
 
+export function tokenLists(design: DesignFile) {
+  return {
+    colorTokens: design.colorTokens ?? [],
+    numberVariables: design.numberVariables ?? [],
+    typographyTokens: design.typographyTokens ?? [],
+  };
+}
+
 /** Resolve a validated file once per full inspection. Layer IDs are unique across pages. */
 export function bindingReader(file: DesignFile) {
   const colors = new Map(file.colorTokens?.map((token) => [token.id, token]));

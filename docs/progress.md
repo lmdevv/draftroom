@@ -510,8 +510,14 @@ Read-only clients can list file definitions and mode overrides with `get_tokens`
 
 In the [Pine browser test](../apps/editor/e2e/mcp.spec.ts), switching a frame from Night to Base changed its radius from 22 to 6 px and its heading from 34 to 26 px. The text color changed from `#cceedd` to `#214433`. I inspected both screenshots. The IDs stayed stable, the second page kept its explicit Base setting and undo restored the original values. Reads preserved the saved file and selection. The [binding tests](../apps/editor/src/mcp-bindings.test.ts) cover nested overrides, aliases and every numeric binding. Direct comparison of the MCP contract remains pending.
 
+## Design token edits through MCP
+
+The [Grove browser tests](../apps/editor/e2e/mcp.spec.ts) create color, spacing and typography tokens in an empty file. They check assigned IDs after reload, rename and recolor a token, remove the spacing token and undo the batch in one step. A read-only connection rejects both tools. Duplicate names, repeated targets, invalid arguments and a change reaching a locked branch on the inactive page leave the file unchanged. [Core tests](../packages/core/src/define-tokens.test.ts) cover unbound definitions and token file round trips.
+
+I inspected the permissions dialog and both states of the Pine fixture. A Night override changed the heading to gold at 40 px and the radius to 36 px. A Base edit propagated through the alias on the other page. Deleting the bindings kept the two distinct colors. Undo restored the mint heading at 34 px and the 22 px radius. The request formats are Draftroom’s own. Direct comparison remains pending.
+
 ## Next
 
-Create and edit named color and spacing tokens through MCP. Check read-only access, atomic batches, rename, deletion, propagation and undo on two pages. Team workspaces and collaboration remain outside version one.
+Export several artboards as a single PDF through MCP. Check page sizes and ordering with an original two-row fixture and reverse the requested column order. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

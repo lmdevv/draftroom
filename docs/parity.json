@@ -2025,17 +2025,17 @@
       "id": "mcp.write-tokens",
       "area": "mcp",
       "title": "Manage tokens through MCP",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An agent maintains named tokens across a file.",
       "acceptanceCriteria": [
         "Create color and spacing tokens and read back their identities and values.",
         "Rename and change one token, delete another and check unrelated tokens remain intact."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper MCP advertises create_tokens and set_tokens. Live comparison pending."
+      "notes": "Grove covers create_tokens and set_tokens for color, number and typography, including stable IDs, rename, deletion, theme overrides, aliases, protected branches, undo and read-only rejection. Direct comparison pending."
     },
     {
       "id": "mcp.insert-markup",

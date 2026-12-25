@@ -3,6 +3,7 @@ import { Effect, Redacted, Schema, Option, Match } from "effect";
 import type { LayerId } from "@draftroom/core";
 import { EditCall, Greeting, Query, type Reply } from "./mcp-protocol.ts";
 import { describePages } from "./mcp-search.ts";
+import { tokenLists } from "./mcp-bindings.ts";
 import { planEdit } from "./mcp-edit.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
 import { session } from "./session.ts";
@@ -69,7 +70,7 @@ export function McpConnection(editor: LiveEditor) {
       const batch = yield* planEdit(call, editor.design, stage);
       const next = yield* session.edit(access, editor.design, batch.design);
 
-      if (batch.kind !== "pages") {
+      if (batch.kind === "layers" || batch.kind === "move") {
         const remaining = new Set(next.layers.map((item) => item.id));
         const missing = editor.selection.difference(remaining);
 
@@ -86,6 +87,8 @@ export function McpConnection(editor: LiveEditor) {
             waiting.current.delete(notify);
           });
         });
+
+      if (batch.kind === "tokens") return { data: tokenLists(batch.design) };
 
       if (batch.kind === "pages") {
         const pages = describePages(batch.design);

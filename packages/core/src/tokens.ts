@@ -43,6 +43,7 @@ class InvalidTypographyToken extends Schema.TaggedError<
 >()("InvalidTypographyToken", { reason: Schema.String }) {}
 
 export type TokenCommand<Id extends string, Value> =
+  | { readonly kind: "define"; readonly id: Id; readonly name: string; readonly value: Value }
   | { readonly kind: "create"; readonly id: Id; readonly name: string; readonly layerId: LayerId }
   | { readonly kind: "bind"; readonly id: Id; readonly layerId: LayerId }
   | { readonly kind: "detach"; readonly layerId: LayerId }
@@ -235,6 +236,18 @@ function updateToken<Id extends string, Value>(
     )
       return yield* Effect.fail("A token with that name already exists.");
 
+    if (command.kind === "define") {
+      if (items.some((item) => item.id === command.id))
+        return yield* Effect.fail("Token ID already exists.");
+
+      if (!family.valid(command.value)) return yield* Effect.fail("Invalid token value.");
+
+      return family.save([
+        ...items,
+        { id: command.id, name: command.name.trim(), value: command.value },
+      ]);
+    }
+
     if ("layerId" in command) {
       const [layer] = editableRoots(activePage(file).layers, new Set([command.layerId]));
 
@@ -391,10 +404,12 @@ export const changeColorToken = Effect.fn("colorTokens.change")(function* (
   file: DesignFile,
   command: ColorTokenCommand,
 ) {
-  const edit =
-    command.kind === "edit" ? { ...command, value: command.value.trim().toLowerCase() } : command;
+  const normalized =
+    command.kind === "edit" || command.kind === "define"
+      ? { ...command, value: command.value.trim().toLowerCase() }
+      : command;
 
-  return yield* updateToken<ColorTokenId, string>(file, edit, {
+  return yield* updateToken<ColorTokenId, string>(file, normalized, {
     items: file.colorTokens ?? [],
     targets: [
       {

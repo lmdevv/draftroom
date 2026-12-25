@@ -8,6 +8,7 @@ import {
   type PageId,
   type Camera,
 } from "@draftroom/core";
+import { tokenLists } from "./mcp-bindings.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
 import { renderBranch } from "./export-html.ts";
 import { exportJsx } from "./export-jsx.ts";
@@ -111,9 +112,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
     return {
       data: {
         document,
-        colorTokens: design.colorTokens ?? [],
-        numberVariables: design.numberVariables ?? [],
-        typographyTokens: design.typographyTokens ?? [],
+        ...tokenLists(design),
       },
     };
   const { pages, owners, layers, roots, sources, summaries } = indexFile(design);

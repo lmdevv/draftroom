@@ -844,6 +844,7 @@ test("MCP requires fresh consent and a fresh token for edits", async ({ page, re
     await button(page, "Disconnect MCP").click();
     const option = page.getByRole("checkbox", { name: "Allow edits to this file" });
     await option.check();
+    await expect(option).toHaveAccessibleDescription(/design tokens/);
     await page.screenshot({ path: info.outputPath("edit-opt-in.png") });
     await page.keyboard.press("Escape");
     await expect(page.getByRole("dialog")).toBeHidden();
@@ -2550,6 +2551,281 @@ test("MCP reads inherited color, typography and number bindings across pages and
     await button(page, "Undo").click();
     expect(await read()).toMatchObject(night);
     expect(await saved()).toBe(before);
+  } finally {
+    await client.close();
+  }
+});
+
+const tokenIds = Schema.decodeUnknownSync(
+  Schema.Struct({
+    colorTokens: Schema.NonEmptyArray(Schema.Struct({ id: ColorTokenId })),
+    numberVariables: Schema.NonEmptyArray(Schema.Struct({ id: NumberVariableId })),
+    typographyTokens: Schema.NonEmptyArray(Schema.Struct({ id: TypographyTokenId })),
+  }),
+);
+
+test("MCP creates unbound tokens, edits by ID and protects the saved library on read-only connections", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    const type = { fontSize: 18, typography: typographyOf({ bold: false }) };
+
+    const tokens = [
+      { kind: "color", name: "Grove / Leaf", value: "#3E6953" },
+      { kind: "number", name: "Grove / Gap", value: 16 },
+      { kind: "typography", name: "Grove / Copy", value: type },
+    ];
+
+    const read = () => invoke(client, "get_tokens");
+    const create = { name: "create_tokens", arguments: { tokens } };
+    const before = await read();
+
+    const created = await invoke(client, create.name, create.arguments);
+    const ids = tokenIds(created);
+    const leaf = ids.colorTokens[0].id;
+    const gap = ids.numberVariables[0].id;
+    const copy = ids.typographyTokens[0].id;
+
+    const updates = [
+      { kind: "color", id: leaf, name: "Grove / Fern", value: "#238966" },
+      { kind: "number", id: gap, delete: true },
+    ];
+
+    const edit = { name: "set_tokens", arguments: { updates } };
+
+    const expected = {
+      colorTokens: [{ id: leaf, name: "Grove / Leaf", value: "#3e6953" }],
+      numberVariables: [{ id: gap, name: "Grove / Gap", value: 16 }],
+      typographyTokens: [{ id: copy, name: "Grove / Copy", value: type }],
+    };
+
+    expect(created).toEqual(expected);
+    expect(await read()).toMatchObject(expected);
+    await button(page, "Undo").click();
+    expect(await read()).toEqual(before);
+    await button(page, "Redo").click();
+    const restored = await read();
+    expect(restored).toMatchObject(expected);
+    const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    const snapshot = await saved();
+
+    const invalid = [
+      {
+        name: "create_tokens",
+        arguments: {
+          tokens: [
+            { kind: "color", name: "New", value: "#112233" },
+            { kind: "number", name: "grove / gap", value: 2 },
+          ],
+        },
+      },
+      {
+        name: "set_tokens",
+        arguments: { updates: [...updates, { kind: "color", id: "missing", delete: true }] },
+      },
+      { name: "set_tokens", arguments: { updates: [...updates, ...updates] } },
+      { name: "set_tokens", arguments: { updates: [{ kind: "number", id: gap, value: -1 }] } },
+      {
+        name: "set_tokens",
+        arguments: { updates: [{ kind: "number", id: gap, value: 20, delete: true }] },
+      },
+    ];
+
+    const responses = await Promise.all(invalid.map((request) => client.callTool(request)));
+
+    for (const result of responses) expect(result.isError).toBe(true);
+    expect(responses.map((result) => result.structuredContent)).toMatchObject([
+      { code: "InvalidEdit", reason: "A token with that name already exists." },
+      { code: "InvalidEdit", reason: "Token not found." },
+      { code: "InvalidEdit", reason: "Update a token only once per batch." },
+      { code: "InvalidArguments" },
+      { code: "InvalidArguments" },
+    ]);
+    expect(await saved()).toBe(snapshot);
+    const changed = await invoke(client, edit.name, edit.arguments);
+
+    const edited = {
+      colorTokens: [{ id: leaf, name: "Grove / Fern", value: "#238966" }],
+      numberVariables: [],
+      typographyTokens: [{ id: copy, name: "Grove / Copy", value: type }],
+    };
+
+    expect(changed).toEqual(edited);
+    expect(await read()).toMatchObject(edited);
+    await button(page, "Undo").click();
+    expect(await read()).toEqual(restored);
+    await button(page, "Undo").click();
+    expect(await read()).toEqual(before);
+    await button(page, "Redo").click();
+    await page.reload();
+    const reader = await enable(page);
+
+    try {
+      expect((await reader.client.listTools()).tools.map((tool) => tool.name)).not.toContain(
+        "set_tokens",
+      );
+      expect((await reader.client.callTool(edit)).isError).toBe(true);
+      expect(
+        (
+          await reader.client.callTool({
+            name: "create_tokens",
+            arguments: { tokens: [{ kind: "number", name: "Denied", value: 4 }] },
+          })
+        ).isError,
+      ).toBe(true);
+      expect(await invoke(reader.client, "get_tokens")).toMatchObject(expected);
+    } finally {
+      await reader.client.close();
+    }
+  } finally {
+    await client.close();
+  }
+});
+
+test("MCP token edits propagate through aliases and scoped themes in one undo step", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "grove.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(pine())),
+  });
+  await button(page, "Panel").click();
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+
+    const read = () =>
+      invoke(client, "get_node_info", { nodeIds: ["panel", "distant", "literal"] });
+
+    const before = await read();
+    const view = await invoke(client, "get_selection");
+    const heading = page.locator('[data-id="heading"] .copy');
+    const panel = page.locator('[data-id="panel"]');
+
+    const update = (updates: Schema.JsonObject[]) => invoke(client, "set_tokens", { updates });
+
+    const aliasEdit = await client.callTool({
+      name: "set_tokens",
+      arguments: { updates: [{ kind: "color", id: "label", value: "#aabbcc" }] },
+    });
+
+    expect(aliasEdit.isError).toBe(true);
+    expect(aliasEdit.structuredContent).toMatchObject({
+      code: "InvalidEdit",
+      reason: "Unlink this alias before editing its value.",
+    });
+    expect(await read()).toEqual(before);
+    await update([
+      { kind: "color", id: "ink", name: "Spruce", value: "#354698" },
+      { kind: "color", id: "label", name: "Caption" },
+      { kind: "number", id: "curve", modeId: "night", value: 36 },
+      {
+        kind: "typography",
+        id: "title",
+        modeId: "night",
+        value: { fontSize: 40, typography: typographyOf({ bold: true }) },
+      },
+    ]);
+    await expect(heading).toHaveCSS("color", "rgb(204, 238, 221)");
+    await expect(heading).toHaveCSS("font-size", "40px");
+    await expect(panel).toHaveCSS("border-radius", "36px");
+    const changed = await read();
+    expect(changed).toMatchObject({
+      nodes: [
+        {
+          ...expectedPanel("night", 36),
+          children: [
+            {
+              bindings: { fill: { id: "label", alias: "ink", name: "Caption", value: "#cceedd" } },
+            },
+          ],
+        },
+        {
+          id: "distant",
+          fill: "#354698",
+          bindings: { fill: { id: "label", alias: "ink", name: "Caption", value: "#354698" } },
+        },
+        { id: "literal", fill: "#214433" },
+      ],
+    });
+    expect(await invoke(client, "get_selection")).toEqual(view);
+    await update([{ kind: "color", id: "ink", modeId: "night", value: "#ffd891" }]);
+    await expect(heading).toHaveCSS("color", "rgb(255, 216, 145)");
+    await page.screenshot({ path: info.outputPath("grove-override.png") });
+    const warm = await read();
+    await update([
+      { kind: "color", id: "label", delete: true },
+      { kind: "number", id: "curve", delete: true },
+    ]);
+    const detached = await read();
+    expect(detached).toMatchObject({
+      nodes: [
+        { radius: 36, children: [{ fill: "#ffd891" }] },
+        { id: "distant", fill: "#354698" },
+        { id: "literal", fill: "#214433" },
+      ],
+    });
+    expect(readBindingEntries(detached).nodes[0]?.bindings).not.toHaveProperty("radius");
+    expect(readBindingEntries(detached).nodes[1]?.bindings).not.toHaveProperty("fill");
+    await button(page, "Undo").click();
+    expect(await read()).toEqual(warm);
+    await button(page, "Undo").click();
+    expect(await read()).toEqual(changed);
+    await button(page, "Undo").click();
+    expect(await read()).toEqual(before);
+    await expect(heading).toHaveCSS("font-size", "34px");
+    await page.screenshot({ path: info.outputPath("grove-restored.png") });
+  } finally {
+    await client.close();
+  }
+});
+
+test("MCP rejects a token batch that would restyle a locked branch on another page", async ({
+  page,
+}) => {
+  const file = pine();
+
+  const pages = file.pages.map((item) => ({
+    ...item,
+    layers: item.layers.map((layer) => (layer.id === "card" ? { ...layer, locked: true } : layer)),
+  }));
+
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "protected.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ ...file, pages })),
+  });
+  const { client } = await enable(page, true);
+
+  try {
+    const before = await invoke(client, "get_tokens");
+
+    const result = await client.callTool({
+      name: "set_tokens",
+      arguments: {
+        updates: [
+          { kind: "number", id: "curve", modeId: "night", value: 30 },
+          { kind: "color", id: "ink", value: "#aabbcc" },
+        ],
+      },
+    });
+
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent).toMatchObject({
+      code: "InvalidEdit",
+      reason: "Protected layer",
+    });
+    expect(await invoke(client, "get_tokens")).toEqual(before);
+    await expect(page.locator('[data-id="panel"]')).toHaveCSS("border-radius", "22px");
   } finally {
     await client.close();
   }

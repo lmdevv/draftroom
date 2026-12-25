@@ -228,12 +228,14 @@ Pass a single `nodeId` from any page to `get_screenshot` for a PNG or `get_jsx` 
 
 ### Edit the current file
 
-The connection starts read-only. To grant edit access, disconnect, check **Allow edits to this file**, choose **Enable editing** and copy the new token. The orange **MCP · Edit** indicator stays visible while editing is active. Anyone with this token can read all layers in this file, including hidden ones, and change or delete editable layers. Opening another file, creating a document or crossing a file boundary in undo or redo disconnects the client. Importing HTML adds layers to the current file.
+The connection starts read-only. To grant edit access, disconnect, check **Allow edits to this file**, choose **Enable editing** and copy the new token. The orange **MCP · Edit** indicator stays visible while editing is active. Anyone with this token can read all layers in this file, including hidden ones, edit pages and change or delete editable layers and design tokens. Opening another file, creating a document or crossing a file boundary in undo or redo disconnects the client. Importing HTML adds layers to the current file.
 
 Each batch that changes the file takes one undo step. Invalid updates reject the whole batch. Finish any active input or gesture before editing. A lost reply or `OutcomeUnknown` means the edit may have landed. Inspect the file before sending another request.
 
 | Tool               | Input                                                                                                                                     |
 | ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_tokens`    | `tokens` with a `kind`, `name` and Base `value` for each new token.                                                                       |
+| `set_tokens`       | `updates` with `kind`, `id` and a new `name`, `value` or both. Use `delete: true` alone with `kind` and `id` to remove a token.           |
 | `create_page`      | Optional `name` and `icon`. Returns the `pageId` of a new page after the current one.                                                     |
 | `update_pages`     | `updates` with a `pageId` and a new `name`, `icon` or both. Use `null` to reset the icon.                                                 |
 | `arrange_pages`    | Complete `order` of page and divider IDs. Insert `{"type":"divider"}` for each new separator. Omit dividers listed in `removeDividerIds`. |
@@ -244,6 +246,10 @@ Each batch that changes the file takes one undo step. Invalid updates reject the
 | `update_styles`    | `updates` with `nodeIds` and `styles`                                                                                                     |
 | `move_nodes`       | `moves` with `nodeId` and either `before`, `after` or `parentId` with an optional zero-based `index`. A null parent moves to the canvas   |
 | `delete_nodes`     | `nodeIds` identifying branches to remove                                                                                                  |
+
+Both token tools return the resulting `colorTokens`, `numberVariables` and `typographyTokens` lists. Names must be unique within a kind, ignoring case. New tokens start unbound. Use `color` with a six-digit hex color such as `#3e6953`, `number` with a nonnegative pixel value or `typography` with the full `{ fontSize, typography }` value shown by `get_tokens`.
+
+Update each token once per batch. A value changes Base unless you supply a `modeId`. Rename an alias without changing its target. To change its value, edit the source token. Deleting a token keeps each layer’s current appearance. An edit that would modify a hidden or locked layer on any page rejects the entire batch.
 
 Page tools preserve the active view and return the resulting page list. Use the IDs from `get_basic_info`. Each page and retained divider must appear exactly once. If someone changed the list, read it again before retrying. Dividers have no canvas. A padlock icon is decorative and does not restrict editing.
 

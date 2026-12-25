@@ -1,5 +1,16 @@
 import { Schema } from "effect";
-import { DividerId, LayerId, PageId, PageIcon, PageName, PageUpdate } from "@draftroom/core";
+import {
+  ColorToken,
+  NumberVariable,
+  TypographyToken,
+  ThemeModeId,
+  DividerId,
+  LayerId,
+  PageId,
+  PageIcon,
+  PageName,
+  PageUpdate,
+} from "@draftroom/core";
 
 const empty = Schema.Record(Schema.String, Schema.Never);
 
@@ -132,8 +143,50 @@ const rename = Schema.Struct({ nodeId: LayerId, name: Schema.NonEmptyString });
 
 const styleUpdate = Schema.Struct({ ...nodes, styles });
 
+function tokenSchemas<const Kind extends string, Id extends Schema.Top, Value extends Schema.Top>(
+  family: Kind,
+  { id, name, value }: { id: Id; name: typeof ColorToken.fields.name; value: Value },
+) {
+  const kind = Schema.Literal(family);
+
+  return {
+    create: Schema.Struct({ kind, name, value }),
+    update: Schema.Union([
+      Schema.Struct({ kind, id, delete: Schema.Literal(true) }),
+      Schema.Struct({ kind, id, name }),
+      Schema.Struct({
+        kind,
+        id,
+        name: Schema.optionalKey(name),
+        value,
+        modeId: Schema.optionalKey(ThemeModeId),
+      }),
+    ]),
+  };
+}
+
+const color = tokenSchemas("color", ColorToken.fields);
+
+const number = tokenSchemas("number", NumberVariable.fields);
+
+const typography = tokenSchemas("typography", TypographyToken.fields);
+
 /** These calls are only available on a separate file-scoped edit connection. */
 export const editTools = [
+  tool(
+    "create_tokens",
+    "Create unbound color, number or typography tokens in a single undo step. Use unique names within each kind. Returns the file token lists with assigned IDs.",
+    Schema.Struct({
+      tokens: Schema.NonEmptyArray(Schema.Union([color.create, number.create, typography.create])),
+    }),
+  ),
+  tool(
+    "set_tokens",
+    "Update each token once by kind and id. Set name, value or both. Include modeId with a value for a theme override. Use delete:true alone to remove a token and preserve literal styles. Returns the file token lists.",
+    Schema.Struct({
+      updates: Schema.NonEmptyArray(Schema.Union([color.update, number.update, typography.update])),
+    }),
+  ),
   tool(
     "create_page",
     "Insert a new page after the current page without switching. Returns pageId and the page list.",

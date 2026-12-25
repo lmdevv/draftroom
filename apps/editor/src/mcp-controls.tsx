@@ -302,7 +302,7 @@ export function McpControls({
                   : "Editing requested for this file."}
               </strong>{" "}
               Anyone with the token can read all layers (including hidden ones) and modify or delete
-              editable content. Access disconnects automatically if you change files.
+              editable layers and design tokens. Switching files disconnects the client.
             </p>
           </div>
         ) : null}
@@ -319,7 +319,7 @@ export function McpControls({
                 {allowEditingChecked ? "Current file" : "Read-only access"}
               </span>
               <p id={scopeId} className="mcp-detail-copy">
-                Anyone with the token can read all layers, including hidden ones,{" "}
+                Anyone with the token can read design tokens and all layers, including hidden ones,{" "}
                 {allowEditingChecked ? "in this file." : "in any file you open in this tab."}
               </p>
             </div>
@@ -349,7 +349,8 @@ export function McpControls({
               <span>Allow edits to this file</span>
             </label>
             <p id={editScopeId} className="mcp-opt-in-copy">
-              The client can change and delete editable layers. Switching files disconnects it.
+              The client can edit pages and change or delete editable layers and design tokens.
+              Switching files disconnects it.
             </p>
           </div>
         ) : null}
