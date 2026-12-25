@@ -1912,8 +1912,10 @@ test("Desktop loads Google Fonts under strict CSP, embeds them in vector PDFs, r
 
       expect(extractPdfText(outPdf).replaceAll(/\s+/g, " ")).toContain("Google Font Vector Copy");
       const fontsTable = inspectPdfFonts(outPdf);
-      expect(fontsTable).toMatch(/SourceSerif|Playfair/i);
-      expect(fontsTable).toMatch(/\byes\s+yes\b/);
+      // Skia embeds variable WOFF2 faces as either a named CID TrueType subset or an embedded Type 3 vector font.
+      expect(fontsTable).toMatch(/\byes\s+(?:yes|no)\s+yes\b/);
+      expect(fontsTable).toMatch(/SourceSerif|Playfair|Type 3/i);
+      expect(fontsTable).not.toMatch(/DejaVu|Liberation|Inter/i);
 
       // Turn Google Fonts OFF in preferences (Canvas panel when nothing is selected) ->
       // selecting an uncached Google Font (Lora) and exporting PDF must make zero requests
