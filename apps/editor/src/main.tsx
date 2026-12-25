@@ -151,6 +151,9 @@ function Editor() {
   const [showGrid, setShowGrid] = useState(true);
   const [measuring, setMeasuring] = useState(false);
   const [showGuides, setShowGuides] = useState(true);
+
+  const [breakpointPreview, setBreakpointPreview] = useState<ReadonlySet<LayerId>>(() => new Set());
+
   const [snapPixels, setSnapPixels] = useState(true);
   const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>("full");
@@ -200,6 +203,7 @@ function Editor() {
 
     if (saved === undefined) center("page");
     else setCamera(saved);
+    setBreakpointPreview(new Set());
     clear();
   });
 
@@ -233,6 +237,17 @@ function Editor() {
       setCamera(
         zoomAt(camera, { x: element.clientWidth / 2, y: element.clientHeight / 2 }, factor),
       );
+  }
+
+  function toggleBreakpointPreview(id: LayerId) {
+    setBreakpointPreview((current) => {
+      const next = new Set(current);
+
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+
+      return next;
+    });
   }
 
   function clear() {
@@ -1243,6 +1258,7 @@ function Editor() {
           temporaryNavigation={temporaryNavigation}
           snapPixels={snapPixels}
           showGuides={showGuides}
+          breakpointPreview={breakpointPreview}
           measuring={measuring}
           deepSelection={deepSelection.enabled || direct}
           wheelOptions={wheel.value}
@@ -1338,6 +1354,8 @@ function Editor() {
           }}
           swap={swapSelectionPaints}
           exportControls={{ scale, setScale, onExport: exportSelection }}
+          breakpointPreview={breakpointPreview}
+          toggleBreakpointPreview={toggleBreakpointPreview}
           nudge={nudge}
           deepSelection={deepSelection}
           wheel={wheel}

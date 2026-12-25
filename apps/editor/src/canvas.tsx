@@ -30,6 +30,7 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import { ArtboardTitle, isVisibleArtboard } from "./artboard-title.tsx";
+import { BreakpointPreviewStrip } from "./breakpoint-controls.tsx";
 import {
   ancestry,
   canvasLayer,
@@ -121,6 +122,7 @@ type View = {
   wheelOptions: WheelOptions;
   snapPixels: boolean;
   showGuides: boolean;
+  breakpointPreview: ReadonlySet<LayerId>;
   selection: ReadonlySet<LayerId>;
   exportScale: ExportSize;
   choose: (tool: Tool) => void;
@@ -326,6 +328,7 @@ export function Canvas({
   wheelOptions,
   snapPixels,
   showGuides,
+  breakpointPreview,
   selection,
   exportScale,
   setSelection,
@@ -1038,6 +1041,29 @@ export function Canvas({
                 finish={() => setEditing(null)}
               />
             ))}
+          {breakpointPreview.size > 0
+            ? (active.children.get(null) ?? []).flatMap((layer) =>
+                isVisibleArtboard(layer) &&
+                breakpointPreview.has(layer.id) &&
+                (layer.breakpoints?.length ?? 0) > 0
+                  ? [
+                      <BreakpointPreviewStrip
+                        key={"bp-preview-" + layer.id}
+                        doc={previewDoc}
+                        artboard={layer}
+                        zoom={camera.zoom}
+                        onSelectBreakpoint={(breakpointId) => {
+                          session.breakpoint({
+                            kind: "select",
+                            artboardId: layer.id,
+                            id: breakpointId,
+                          });
+                        }}
+                      />,
+                    ]
+                  : [],
+              )
+            : null}
           {guided.size > 0 || projected.size > 0 || outlines.size > 1 ? (
             <SelectionOverlay
               gradientIndex={editingPaint ? fillIndex : undefined}

@@ -1,6 +1,7 @@
 import { borderOutsets } from "./borders.ts";
 import { useLayoutEffect, useRef } from "react";
-import type { Layer } from "@draftroom/core";
+import { activeBreakpointOf, type Layer } from "@draftroom/core";
+import { formatBreakpointWidth } from "./breakpoint-controls.tsx";
 import { LayerName } from "./layer-name.tsx";
 
 export function isVisibleArtboard(layer: Layer) {
@@ -25,6 +26,7 @@ export function ArtboardTitle({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const responsive = layer.widthSizing !== undefined || layer.heightSizing !== undefined;
+  const activeBreakpoint = activeBreakpointOf(layer);
   useLayoutEffect(() => {
     const element = host.current;
 
@@ -73,9 +75,22 @@ export function ArtboardTitle({
           className="caption"
           data-artboard={layer.id}
           data-selected={selected || undefined}
-          title={layer.name}
+          title={
+            activeBreakpoint === undefined
+              ? layer.name
+              : (layer.name || "Untitled") +
+                " — " +
+                activeBreakpoint.label +
+                " (" +
+                formatBreakpointWidth(activeBreakpoint.width) +
+                "px)"
+          }
           style={{
-            maxWidth: editing ? undefined : "min(280px, 100%)",
+            maxWidth: editing
+              ? undefined
+              : activeBreakpoint !== undefined
+                ? "min(360px, 100%)"
+                : "min(280px, 100%)",
             pointerEvents: layer.locked ? "none" : "auto",
           }}
         >
@@ -89,9 +104,16 @@ export function ArtboardTitle({
           ) : null}
           {editing ? (
             <LayerName layer={layer} field={{ kind: "caption", finish }} />
+          ) : activeBreakpoint !== undefined ? (
+            <span className="caption-name">{layer.name || "Untitled"}</span>
           ) : (
             layer.name || "Untitled"
           )}
+          {!editing && activeBreakpoint !== undefined ? (
+            <span className="caption-breakpoint" data-breakpoint-badge={activeBreakpoint.id}>
+              {activeBreakpoint.label} · {formatBreakpointWidth(activeBreakpoint.width)}px
+            </span>
+          ) : null}
         </span>
       </div>
     </div>

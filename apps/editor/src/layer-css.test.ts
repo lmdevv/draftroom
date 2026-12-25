@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { LayerId, newLayer, typographyOf, type Layer } from "@draftroom/core";
+import { BreakpointId, LayerId, newLayer, typographyOf, type Layer } from "@draftroom/core";
 import { indexScene } from "./geometry.ts";
 import { layerCss } from "./layer-css.ts";
 
@@ -112,4 +112,60 @@ it("exports paint, borders and compositing independently of layer opacity", () =
   expect(rule).toContain("backdrop-filter: blur(12px);");
   expect(rule).toContain("mix-blend-mode: multiply;");
   expect(rule).toContain("border: 1.5px solid rgba(148, 163, 184, 0.5);");
+});
+
+it("emits descending @media breakpoint rules and pinned child overrides for breakpoint artboards", () => {
+  const artboard: Layer = {
+    ...newLayer(LayerId.make("landing"), "Frame", { x: 0, y: 0, width: 1280, height: 600 }),
+    name: "Landing",
+    breakpoints: [
+      { id: BreakpointId.make("mobile"), label: "Mobile", width: 375 },
+      { id: BreakpointId.make("desktop"), label: "Desktop", width: 1280 },
+      { id: BreakpointId.make("tablet"), label: "Tablet */ evil", width: 768 },
+    ],
+    activeBreakpoint: BreakpointId.make("desktop"),
+  };
+
+  const banner: Layer = {
+    ...newLayer(
+      LayerId.make("banner"),
+      "Rectangle",
+      { x: 20, y: 20, width: 1240, height: 80 },
+      artboard.id,
+    ),
+    name: "Banner",
+    pins: { horizontal: "stretch", vertical: "start" },
+  };
+
+  const badge: Layer = {
+    ...newLayer(
+      LayerId.make("badge"),
+      "Ellipse",
+      { x: 1200, y: 24, width: 40, height: 40 },
+      artboard.id,
+    ),
+    name: "Badge",
+    pins: { horizontal: "end", vertical: "start" },
+  };
+
+  const scene = indexScene({ version: 1, name: "Site", layers: [artboard, banner, badge] });
+  const rule = layerCss(scene, artboard);
+
+  expect(rule).toContain("max-width: 100%;");
+  const desktopAt = rule.indexOf("@media (max-width: 1280px)");
+  const tabletAt = rule.indexOf("@media (max-width: 768px)");
+  const mobileAt = rule.indexOf("@media (max-width: 375px)");
+  expect(desktopAt).toBeGreaterThan(-1);
+  expect(tabletAt).toBeGreaterThan(desktopAt);
+  expect(mobileAt).toBeGreaterThan(tabletAt);
+  // Comment escapes */ so custom labels cannot inject CSS
+  expect(rule).toContain("/* Breakpoint: Tablet * / evil (768px) */");
+  expect(rule).not.toContain("Tablet */ evil");
+  // Pinned children get responsive left/width overrides inside narrower media queries
+  expect(rule).toContain(".layer-landing .layer-banner");
+  expect(rule).toContain("width: 728px;");
+  expect(rule).toContain("width: 335px;");
+  expect(rule).toContain(".layer-landing .layer-badge");
+  expect(rule).toContain("left: 688px;");
+  expect(rule).toContain("left: 295px;");
 });

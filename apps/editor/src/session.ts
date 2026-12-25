@@ -15,6 +15,7 @@ import {
   editableRoots,
   activePage,
   changePage,
+  changeBreakpoint,
   changeColorToken,
   changeTheme,
   changeNumberVariable,
@@ -26,6 +27,7 @@ import {
   writeDesign,
   importTokens,
   exportTokens,
+  type BreakpointCommand,
   type DesignFile,
   type PageCommand,
   type PageId,
@@ -762,6 +764,20 @@ export const session = {
   setOpacity: (selection: ReadonlySet<LayerId>, input: OpacityInput) =>
     Effect.runSync(setOpacity(selection, input)),
   pageCommand,
+  breakpoint: (command: BreakpointCommand): string | null =>
+    Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
+        changeBreakpoint(current.sheet, command).pipe(
+          Effect.matchEffect({
+            onFailure: (error) => Effect.succeed([error.reason, current] as const),
+            onSuccess: (sheet) =>
+              sheet === current.sheet
+                ? Effect.succeed([null, current] as const)
+                : replace(current, sheet).pipe(Effect.map((next) => [null, next] as const)),
+          }),
+        ),
+      ),
+    ),
   numberVariable: tokenAction(changeNumberVariable),
   theme: tokenAction(changeTheme),
   colorToken: tokenAction(changeColorToken),

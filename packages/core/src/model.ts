@@ -82,6 +82,24 @@ export type TypographyToken = typeof TypographyToken.Type;
 
 export const sameTypeStyle = Schema.toEquivalence(TypographyToken.fields.value);
 
+/** Branded identifier for a responsive breakpoint defined on an artboard. */
+export const BreakpointId = Schema.NonEmptyString.check(
+  Schema.makeFilter((id) => id === id.trim()),
+).pipe(Schema.brand("BreakpointId"));
+
+/** Branded string type identifying an artboard breakpoint. */
+export type BreakpointId = typeof BreakpointId.Type;
+
+/** Named responsive width variant attached to a top-level artboard frame. */
+export const Breakpoint = Schema.Struct({
+  id: BreakpointId,
+  label: tokenName,
+  width: dimension,
+});
+
+/** Validated responsive breakpoint definition for a top-level artboard. */
+export type Breakpoint = typeof Breakpoint.Type;
+
 const opacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
 const percentage = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 100 }));
@@ -380,6 +398,8 @@ export const Layer = Schema.Struct({
   layout: Schema.optionalKey(layout),
   gridCell: Schema.optionalKey(Schema.Struct({ column: GridPlacement, row: GridPlacement })),
   layoutGuides: Schema.optionalKey(Schema.Array(layoutGuide)),
+  breakpoints: Schema.optionalKey(Schema.Array(Breakpoint)),
+  activeBreakpoint: Schema.optionalKey(BreakpointId),
   overflow: Schema.optionalKey(Schema.Literals(["hidden", "visible", "scroll"])),
   id: LayerId,
   parent: Schema.NullOr(LayerId),
@@ -542,12 +562,36 @@ export function editableRoots(nodes: readonly Layer[], selected: ReadonlySet<Lay
   return result;
 }
 
+/** Validates breakpoint ownership, uniqueness, and active membership on a single layer. */
+export function validLayerBreakpoints(layer: Layer): boolean {
+  if (layer.breakpoints === undefined && layer.activeBreakpoint === undefined) return true;
+
+  if (layer.parent !== null || layer.kind !== "Frame" || layer.group === true) return false;
+
+  if (layer.breakpoints === undefined) return false;
+
+  const ids = new Set<BreakpointId>();
+  const labels = new Set<string>();
+
+  for (const breakpoint of layer.breakpoints) {
+    const normalized = breakpoint.label.toLowerCase();
+
+    if (ids.has(breakpoint.id) || labels.has(normalized)) return false;
+    ids.add(breakpoint.id);
+    labels.add(normalized);
+  }
+
+  return layer.activeBreakpoint === undefined || ids.has(layer.activeBreakpoint);
+}
+
 export function validTree(doc: Pick<Sheet, "layers">) {
   const frames = new Set<LayerId>();
   const ids = new Set<LayerId>();
 
   for (const layer of doc.layers) {
     if (ids.has(layer.id) || (layer.parent !== null && !frames.has(layer.parent))) return false;
+
+    if (!validLayerBreakpoints(layer)) return false;
 
     if ((layer.kind === "Path") !== (layer.path !== undefined)) return false;
 

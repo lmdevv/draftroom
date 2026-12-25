@@ -25,12 +25,14 @@ import {
   Ungroup,
 } from "lucide-react";
 import {
+  isBreakpointArtboard,
   type DesignFile,
   movableLayer,
   type Layer,
   type LayerId,
   type LayerOrder,
 } from "@draftroom/core";
+import { BreakpointControls } from "./breakpoint-controls.tsx";
 import { CornerControls } from "./corner-controls.tsx";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { ResizeControls, RenderedSize } from "./resize-controls.tsx";
@@ -735,6 +737,8 @@ type Details = {
   order: (direction: LayerOrder) => void;
   arrangement: ArrangeControlsProps | undefined;
   exportControls: ExportControlsProps;
+  breakpointPreview: ReadonlySet<LayerId>;
+  toggleBreakpointPreview: (id: LayerId) => void;
   scene: Scene;
   layers: readonly Layer[];
   selection: ReadonlySet<LayerId>;
@@ -765,6 +769,8 @@ export function Inspector({
   order,
   arrangement,
   exportControls,
+  breakpointPreview,
+  toggleBreakpointPreview,
   scene,
   layers,
   selection,
@@ -1089,6 +1095,14 @@ export function Inspector({
               </div>
             </section>
             {isFrame ? <FrameControls layer={first} /> : null}
+            {isBreakpointArtboard(first) ? (
+              <BreakpointControls
+                key={"breakpoints-" + id}
+                layer={first}
+                previewing={breakpointPreview.has(id)}
+                onTogglePreview={() => toggleBreakpointPreview(id)}
+              />
+            ) : null}
             {isFrame ? <ThemeControls design={design} frame={first} /> : null}
             <NumberVariables layer={first} variables={numberVariables ?? []} />
             {isFrame ? <GuideControls key={id} layer={first} visibility={guides} /> : null}
