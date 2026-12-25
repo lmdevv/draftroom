@@ -14,6 +14,14 @@ export {
   formatCssColor,
 } from "./color.ts";
 
+export {
+  changeComponent,
+  detachInstance,
+  propagateComponents,
+  variantValue,
+  type ComponentCommand,
+} from "./components.ts";
+
 export { VectorPath, type Anchor } from "./path.ts";
 
 export { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
@@ -65,6 +73,11 @@ export {
 export type { LayerOrder } from "./order.ts";
 
 export {
+  ComponentId,
+  ComponentPropId,
+  VariantId,
+  type ComponentProp,
+  type SlotOverrides,
   borderStyles,
   type BorderEdge,
   type Border,

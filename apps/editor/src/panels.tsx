@@ -1,4 +1,5 @@
 import { Struct } from "effect";
+import { ComponentControls } from "./component-controls.tsx";
 import { GridControls, GridCellControls } from "./grid-controls.tsx";
 import "./frame-controls.css";
 import "./layer-tree.css";
@@ -7,6 +8,8 @@ import {
   ChevronDown,
   ChevronRight,
   Circle,
+  Component,
+  Diamond,
   CodeXml,
   Copy,
   Eye,
@@ -197,7 +200,16 @@ export function Layers({ scene, selected, select, reparent, folded, toggleFold }
       ?.toReversed()
       .map((layer) => {
         const { id, kind, hidden, locked } = layer;
-        const Icon = layer.group === true ? Group : icons[kind];
+
+        const Icon =
+          layer.componentId || layer.variantOf
+            ? Component
+            : layer.instanceOf
+              ? Diamond
+              : layer.group === true
+                ? Group
+                : icons[kind];
+
         const closed = folded.has(id);
         const blockedBranch = ancestorBlocked || locked || hidden;
         const isDragging = dragging === id;
@@ -247,7 +259,13 @@ export function Layers({ scene, selected, select, reparent, folded, toggleFold }
                 {...dropEvents(id)}
                 style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
               >
-                <Icon />
+                <Icon
+                  className={
+                    layer.componentId || layer.variantOf || layer.instanceOf
+                      ? "component-icon"
+                      : undefined
+                  }
+                />
                 <span>{layer.name}</span>
                 {containsSelection.has(id) ? (
                   <span className="selection-dot" aria-hidden="true" />
@@ -724,6 +742,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  focusLayer: (id: LayerId) => void;
   design: DesignFile;
   cssHostRef: Ref<HTMLDivElement>;
   paintMode: PaintMode;
@@ -756,6 +775,7 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
+  focusLayer,
   design,
   cssHostRef,
   paintMode,
@@ -788,6 +808,20 @@ export function Inspector({
   const { colorTokens, typographyTokens, numberVariables } = design;
   const first = layers[0];
   const [showCss, setShowCss] = useState(false);
+
+  const [selectedId] = selection;
+  const target = selection.size === 1 && selectedId ? scene.byId.get(selectedId) : undefined;
+
+  const components =
+    selection.size === 0 || (target && (first || target.sourceNodeId)) ? (
+      <ComponentControls
+        key={target?.id}
+        design={design}
+        scene={scene}
+        layer={target}
+        focusLayer={focusLayer}
+      />
+    ) : null;
 
   const css =
     selection.size === 1 ? (
@@ -832,6 +866,7 @@ export function Inspector({
               : "Select a layer to edit its properties."}
           </p>
         </section>
+        {components}
         {css}
         {selection.size === 0 ? (
           <>
@@ -1021,6 +1056,7 @@ export function Inspector({
           </div>
         ) : null}
       </section>
+      {components}
       {css}
       <ActiveMode value={theme}>
         {layers.length === 1 ? (

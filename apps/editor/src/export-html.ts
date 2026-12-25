@@ -9,6 +9,7 @@ import {
   resizeArtboardToWidth,
   sortBreakpoints,
   typographyOf,
+  type ComponentProp,
   type Camera,
   type Layer,
   type LayerId,
@@ -225,7 +226,12 @@ function buildResponsiveExport(scene: Scene, source: Layer): ResponsiveExport | 
   return { scene: baseScene, root: baseRoot, targets, css: lines.join("\n") };
 }
 
-function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
+function render(
+  scene: Scene,
+  source: Layer | SampleViewport,
+  target: Target,
+  definitions: readonly ComponentProp[],
+) {
   const responsive =
     target === "html" && !("camera" in source) ? buildResponsiveExport(scene, source) : undefined;
 
@@ -250,6 +256,13 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
   const styles = new Set<FaceLoader>();
 
   const props = new Map<HTMLElement, CSSProperties>();
+  const bindings = new Map<Element, { prop: ComponentProp; hidden: boolean }>();
+
+  function binding(layer: Layer, kind: "text" | "boolean") {
+    return definitions.find(
+      (prop) => prop.kind === kind && prop.slot === (layer.slotId ?? layer.id),
+    );
+  }
 
   function style(element: HTMLElement, properties: CSSProperties) {
     if (target === "jsx" || target === "tsx")
@@ -315,8 +328,12 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
       if (target === "image" && node.overflow === "scroll") content.style.overflow = "hidden";
 
       for (const child of activeScene.children.get(node.id) ?? []) {
-        if (child.hidden) continue;
+        const visible = binding(child, "boolean");
+
+        if (child.hidden && !visible) continue;
         const item = branch(child, node);
+
+        if (visible) bindings.set(item, { prop: visible, hidden: child.hidden });
 
         // A detached image has no interactive scrollport. Shift the painted children after flex layout.
         if (scroll !== undefined)
@@ -339,6 +356,9 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
         ...textBox(type),
       });
       copy.textContent = node.text;
+      const content = binding(node, "text");
+
+      if (content) bindings.set(copy, { prop: content, hidden: false });
 
       if (node.text === "" || node.text.endsWith("\n")) copy.setAttribute("data-final-line", "");
       element.append(copy);
@@ -415,13 +435,18 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
 
   doc.body.append(selected);
 
-  return { doc, styles, selected, props, responsiveCss: responsive?.css };
+  return { doc, styles, selected, props, bindings, responsiveCss: responsive?.css };
 }
 
 /** Render one layer subtree or visible viewport into an isolated HTML document. */
-export function renderBranch(scene: Scene, source: Layer | SampleViewport, target: Target) {
+export function renderBranch(
+  scene: Scene,
+  source: Layer | SampleViewport,
+  target: Target,
+  definitions: readonly ComponentProp[] = [],
+) {
   return Effect.try({
-    try: () => render(scene, source, target),
+    try: () => render(scene, source, target, definitions),
     catch: () => new HtmlFailure({ reason: "Could not render HTML" }),
   });
 }
@@ -431,11 +456,13 @@ export const standalone = Effect.fn("html.standalone")(function* (
   scene: Scene,
   source: Layer | SampleViewport,
   target: "image" | "html" | "tsx",
+  definitions: readonly ComponentProp[] = [],
 ) {
-  const { doc, styles, selected, props, responsiveCss } = yield* renderBranch(
+  const { doc, styles, selected, props, bindings, responsiveCss } = yield* renderBranch(
     scene,
     source,
     target,
+    definitions,
   );
 
   const css = doc.createElement("style");
@@ -458,7 +485,7 @@ export const standalone = Effect.fn("html.standalone")(function* (
   ].join("\n");
   doc.head.append(css);
 
-  return { doc, selected, css, props };
+  return { doc, selected, css, props, bindings };
 });
 
 export const exportHtml = Effect.fn("html.export")(function* (scene: Scene, root: Layer) {

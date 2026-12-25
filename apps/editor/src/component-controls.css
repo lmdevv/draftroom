@@ -1,0 +1,65 @@
+.component-controls,
+.component-controls form,
+.component-property {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.component-controls h2 {
+  margin: 0 0 4px;
+}
+.component-controls button {
+  font-weight: 550;
+  font-size: 11px;
+  background: var(--soft);
+}
+.component-controls button:hover:not(:disabled) {
+  background: var(--line);
+}
+.component-controls button.component-primary {
+  background: #f0edff;
+  color: #5034ce;
+}
+.component-controls h2,
+.row .component-icon {
+  color: var(--accent);
+}
+.component-controls svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.component-controls summary {
+  cursor: pointer;
+  padding: 5px 0;
+  font-weight: 550;
+}
+.component-controls form {
+  padding-block: 5px;
+}
+.component-controls small {
+  color: var(--muted);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.component-controls span {
+  flex-shrink: 0;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.component-controls .component-reset {
+  justify-content: flex-start;
+  white-space: nowrap;
+}
+.component-controls .component-reset small {
+  margin-left: auto;
+}
+.component-controls .field input {
+  text-align: right;
+}
+.component-controls [role="alert"] {
+  color: #a03438;
+}

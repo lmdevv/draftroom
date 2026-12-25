@@ -1,11 +1,11 @@
 import { Struct } from "effect";
-import type { Layer, LayerId } from "./model.ts";
+import { ordinaryLayer, type Layer, type LayerId } from "./model.ts";
 import type { DesignFile } from "./pages.ts";
 
 /**
  * Clones a parent-before-child layer subset with fresh IDs and remapped internal parent edges.
  * Applies `place` only to roots (layers with `parent: null` or a parent outside `source`),
- * preserving layer order, descendant fields, and nested pins.
+ * preserving layer order and nested pins. A copied main becomes a linked instance.
  */
 export function copyLayers(
   source: readonly Layer[],
@@ -18,7 +18,29 @@ export function copyLayers(
   const layers: Layer[] = [];
   const roots: LayerId[] = [];
 
-  for (const layer of source) {
+  const templates = new Set<LayerId>();
+  const linked = new Set<LayerId>();
+
+  for (const node of source) {
+    const component = node.componentId ?? node.variantOf;
+    let layer = node;
+
+    if (node.parent !== null && templates.has(node.parent)) {
+      templates.add(node.id);
+      layer = { ...ordinaryLayer(node), sourceNodeId: node.slotId ?? node.id };
+    } else if (component) {
+      templates.add(node.id);
+      layer = {
+        ...ordinaryLayer(node),
+        instanceOf: component,
+        variantProps: node.variantProps ?? {},
+      };
+    } else if (node.instanceOf || (node.parent !== null && linked.has(node.parent))) {
+      linked.add(node.id);
+    } else if (node.sourceNodeId || node.slotId) {
+      layer = ordinaryLayer(node);
+    }
+
     const id = fresh();
     const parent = layer.parent === null ? undefined : remapped.get(layer.parent);
     remapped.set(layer.id, id);

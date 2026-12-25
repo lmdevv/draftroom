@@ -1,0 +1,451 @@
+import { Predicate } from "effect";
+import { useState, type ReactNode } from "react";
+import { Component, Diamond, ArrowUpRight, Unlink, RotateCcw, Plus } from "lucide-react";
+import {
+  ComponentPropId,
+  LayerId,
+  indexBranches,
+  variantValue,
+  type Layer,
+  type ComponentCommand,
+  type DesignFile,
+  type SlotOverrides,
+} from "@draftroom/core";
+import { ancestry, type Scene } from "./geometry.ts";
+import { nextArtboardX } from "./artboard.ts";
+import { SelectField } from "./inspector-fields.tsx";
+import { session } from "./session.ts";
+import "./component-controls.css";
+
+type Run = (command: ComponentCommand) => void;
+
+type Controls = {
+  design: DesignFile;
+  scene: Scene;
+  layer: Layer | undefined;
+  focusLayer: (id: LayerId) => void;
+};
+
+function fieldText(data: FormData, key: string) {
+  const value = data.get(key);
+
+  return Predicate.isString(value) ? value : "";
+}
+
+function Field({
+  label,
+  value,
+  save,
+}: {
+  label: string;
+  value: string;
+  save: (value: string) => void;
+}) {
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <input
+        key={value}
+        aria-label={label}
+        defaultValue={value}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") event.currentTarget.value = value;
+
+          if (event.key === "Enter" || event.key === "Escape") event.currentTarget.blur();
+        }}
+        onBlur={(event) => {
+          const next = event.currentTarget.value;
+          event.currentTarget.value = value;
+
+          if (next !== value) save(next);
+        }}
+      />
+    </label>
+  );
+}
+
+function Definitions({
+  main,
+  frame,
+  branch,
+  run,
+}: {
+  main: Layer;
+  frame: Layer;
+  branch: readonly Layer[];
+  run: Run;
+}) {
+  const [kind, setKind] = useState<"text" | "boolean">("text");
+  const [axis, setAxis] = useState("State");
+  const props = main.componentProps ?? [];
+  const known = props.find((prop) => prop.kind === "variant" && prop.name === axis);
+
+  const slots = branch.filter(
+    (node) => node.id !== main.id && (kind === "boolean" || node.kind === "Text"),
+  );
+
+  return (
+    <>
+      {props.map((prop) => (
+        <div key={prop.id} className="component-property">
+          {frame === main ? (
+            <Field
+              label={prop.kind === "variant" ? "Axis name" : "Property name"}
+              value={prop.name}
+              save={(name) =>
+                run({ kind: "property", id: main.id, property: { ...prop, name: name.trim() } })
+              }
+            />
+          ) : null}
+          {prop.kind === "variant" ? (
+            <Field
+              label={prop.name}
+              value={variantValue(frame, prop)}
+              save={(value) =>
+                run({ kind: "option", id: frame.id, axis: prop.id, value: value.trim() })
+              }
+            />
+          ) : frame === main ? (
+            <SelectField
+              label={prop.kind === "text" ? "Text layer" : "Visibility layer"}
+              value={prop.slot}
+              options={branch.flatMap((item) =>
+                item.id !== main.id && (prop.kind === "boolean" || item.kind === "Text")
+                  ? [{ value: item.id, label: item.name }]
+                  : [],
+              )}
+              onChange={(slot) =>
+                run({ kind: "property", id: main.id, property: { ...prop, slot } })
+              }
+            />
+          ) : null}
+        </div>
+      ))}
+      <details>
+        <summary>Add variant</summary>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            const data = new FormData(event.currentTarget);
+            run({
+              kind: "variant",
+              source: frame.id,
+              id: LayerId.make(crypto.randomUUID()),
+              axis,
+              defaultValue: fieldText(data, "default"),
+              option: fieldText(data, "option"),
+            });
+          }}
+        >
+          <label className="field">
+            <span>Axis</span>
+            <input
+              aria-label="Variant axis"
+              required
+              value={axis}
+              onChange={(event) => setAxis(event.currentTarget.value)}
+            />
+          </label>
+          {!known ? (
+            <label className="field">
+              <span>Default</span>
+              <input required aria-label="Default option" name="default" defaultValue="Default" />
+            </label>
+          ) : null}
+          <label className="field">
+            <span>Option</span>
+            <input required aria-label="New option" name="option" placeholder="Hover" />
+          </label>
+          <button type="submit">
+            <Plus />
+            Create variant
+          </button>
+        </form>
+      </details>
+      {frame === main ? (
+        <details>
+          <summary>Add property</summary>
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const data = new FormData(event.currentTarget);
+              const slot = slots.find((node) => node.id === data.get("slot"));
+
+              if (slot)
+                run({
+                  kind: "property",
+                  id: main.id,
+                  property: {
+                    id: ComponentPropId.make(crypto.randomUUID()),
+                    kind,
+                    slot: slot.id,
+                    name: fieldText(data, "name").trim(),
+                  },
+                });
+            }}
+          >
+            <SelectField
+              label="Property type"
+              options={[
+                { value: "text", label: "Text" },
+                { value: "boolean", label: "Visibility" },
+              ]}
+              value={kind}
+              onChange={setKind}
+            />
+            <label className="field frame-select">
+              <span>Layer</span>
+              <select aria-label="Property layer" name="slot" required>
+                {slots.map((slot) => (
+                  <option key={slot.id} value={slot.id}>
+                    {slot.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <input
+              required
+              name="name"
+              aria-label="New property name"
+              className="wide"
+              placeholder="Property name"
+            />
+            {slots.length === 0 ? <small>Add a matching layer to this frame first.</small> : null}
+            <button type="submit" disabled={slots.length === 0}>
+              <Plus />
+              Create property
+            </button>
+          </form>
+        </details>
+      ) : null}
+    </>
+  );
+}
+
+const keys: readonly (keyof SlotOverrides)[] = ["text", "fill", "hidden", "typography", "opacity"];
+
+function Instance({
+  main,
+  root,
+  layer,
+  frames,
+  branch,
+  run,
+  focusLayer,
+}: {
+  main: Layer;
+  root: Layer;
+  layer: Layer;
+  frames: readonly Layer[];
+  branch: readonly Layer[];
+  run: Run;
+  focusLayer: Controls["focusLayer"];
+}) {
+  const id = root.id;
+  const props = main.componentProps ?? [];
+  const axes = props.filter((prop) => prop.kind === "variant");
+  const controls: ReactNode[] = [];
+
+  if (layer === root)
+    for (const prop of props) {
+      if (prop.kind === "variant") {
+        const options = Array.from(
+          new Set(frames.map((frame) => variantValue(frame, prop))),
+          (value) => ({ value, label: value }),
+        );
+
+        controls.push(
+          <SelectField
+            key={prop.id}
+            label={prop.name}
+            options={options}
+            value={variantValue(root, prop)}
+            onChange={(value) => {
+              const choices = frames.filter((frame) => variantValue(frame, prop) === value);
+
+              const match =
+                choices.find((frame) =>
+                  axes.every(
+                    (other) =>
+                      other === prop || variantValue(frame, other) === variantValue(root, other),
+                  ),
+                ) ?? choices[0];
+
+              if (match) run({ kind: "switch", id, frame: match.id });
+            }}
+          />,
+        );
+        continue;
+      }
+
+      const target = branch.find((node) => node.sourceNodeId === prop.slot);
+
+      if (!target) continue;
+      const slot = prop.slot;
+      controls.push(
+        prop.kind === "text" ? (
+          <Field
+            key={prop.id}
+            label={prop.name}
+            value={target.text}
+            save={(text) => run({ kind: "override", id, slot, value: { text } })}
+          />
+        ) : (
+          <label key={prop.id} className="canvas-option">
+            <input
+              type="checkbox"
+              checked={!target.hidden}
+              onChange={(event) =>
+                run({ kind: "override", id, slot, value: { hidden: !event.currentTarget.checked } })
+              }
+            />
+            {prop.name}
+          </label>
+        ),
+      );
+    }
+
+  return (
+    <>
+      <h2>
+        <Diamond /> {root === layer ? "Instance" : "Instance layer"}
+      </h2>
+      <button onClick={() => focusLayer(main.id)} title={main.name}>
+        <ArrowUpRight />
+        Go to main component
+      </button>
+      {controls}
+      {(layer === root ? branch : [layer]).map((node) => {
+        const slot = node.sourceNodeId ?? main.id;
+        const edits = root.overrides?.[slot];
+
+        return keys.map((key) =>
+          edits?.[key] === undefined ? null : (
+            <button
+              key={node.id + key}
+              className="component-reset"
+              onClick={() => run({ kind: "reset", id, field: { slot, key } })}
+            >
+              <RotateCcw />
+              Reset {key === "hidden" ? "visibility" : key}
+              <small>{node.name}</small>
+            </button>
+          ),
+        );
+      })}
+      <button
+        disabled={Object.keys(root.overrides ?? {}).length === 0 && root.variantProps === undefined}
+        onClick={() => run({ kind: "reset", id })}
+      >
+        Reset all overrides
+      </button>
+      <button onClick={() => run({ kind: "detach", id })}>
+        <Unlink />
+        Detach instance
+      </button>
+    </>
+  );
+}
+
+/** Components use the same selection, command history and ordinary style fields as other layers. */
+export function ComponentControls({ design, scene, layer, focusLayer }: Controls): ReactNode {
+  const [error, setError] = useState<string>();
+  const [source, setSource] = useState<string>();
+
+  if (layer && layer.kind !== "Frame" && !layer.sourceNodeId) return null;
+  const all = design.pages.flatMap((page) => page.layers);
+  const mains = all.filter((node) => node.componentId !== undefined);
+  const root = layer && ancestry(scene, layer.id).find((node) => node.instanceOf !== undefined);
+  const component = root?.instanceOf ?? layer?.componentId ?? layer?.variantOf;
+  const main = mains.find((node) => node.componentId === component);
+  const choices = mains.filter((item) => item !== main);
+  const selected = choices.find((item) => item.id === source) ?? choices[0];
+
+  function run(command: ComponentCommand) {
+    const message = session.component(command);
+    setError(message);
+
+    if (message === undefined && (command.kind === "instantiate" || command.kind === "variant"))
+      focusLayer(command.id);
+  }
+
+  function insert(item: Layer, parent: Layer | null) {
+    run({
+      kind: "instantiate",
+      id: LayerId.make(crypto.randomUUID()),
+      source: item.id,
+      parent: parent?.id ?? null,
+      x: parent ? 0 : nextArtboardX(scene.byId.values()),
+      y: parent ? 0 : item.y,
+    });
+  }
+
+  if ((!layer && !selected) || layer?.group) return null;
+  const lookup = indexBranches(design);
+
+  return (
+    <section className="component-controls" aria-label="Components">
+      {root && main ? (
+        <Instance
+          main={main}
+          root={root}
+          layer={layer}
+          frames={[main, ...all.filter((frame) => frame.variantOf === main.componentId)]}
+          branch={lookup(root.id) ?? []}
+          run={run}
+          focusLayer={focusLayer}
+        />
+      ) : (
+        <>
+          {layer && main ? (
+            <>
+              <h2>
+                <Component />
+                {layer.variantOf ? "Variant" : "Main component"}
+              </h2>
+              <button className="component-primary" onClick={() => insert(layer, null)}>
+                <Diamond />
+                Create instance
+              </button>
+              {layer.variantOf ? (
+                <button onClick={() => focusLayer(main.id)}>
+                  <ArrowUpRight />
+                  Go to main component
+                </button>
+              ) : null}
+              <Definitions main={main} frame={layer} branch={lookup(main.id) ?? []} run={run} />
+            </>
+          ) : layer ? (
+            <button
+              className="component-primary"
+              onClick={() => run({ kind: "promote", id: layer.id })}
+            >
+              <Component />
+              Create component
+            </button>
+          ) : (
+            <h2>
+              <Component />
+              Components
+            </h2>
+          )}
+          {selected ? (
+            <>
+              <SelectField
+                label="Component"
+                value={selected.id}
+                options={choices.map((node) => ({ label: node.name, value: node.id }))}
+                onChange={setSource}
+              />
+              <button onClick={() => insert(selected, layer ?? null)}>
+                <Plus />
+                {layer ? "Insert in frame" : "Insert instance"}
+              </button>
+            </>
+          ) : null}
+        </>
+      )}
+      {error !== undefined ? <p role="alert">{error}</p> : null}
+    </section>
+  );
+}
