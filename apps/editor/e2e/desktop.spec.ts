@@ -11,6 +11,7 @@ import { decodeMcpPdfResponse } from "./pdf-schema.ts";
 import {
   collectPageImages,
   extractPdfText,
+  inspectPdfFonts,
   inspectPdfInfo,
   measurePngScanline,
   renderPdfPagePng,
@@ -1746,6 +1747,237 @@ test("Desktop documents and collaboration storage stay isolated on the stable or
     expect(storageState.nudge).toBe(JSON.stringify({ small: 3, large: 15 }));
     expect(storageState.collabRecords.room).toEqual(seedRoomRecord);
     expect(storageState.collabRecords.tab).toEqual(seedTabRecord);
+  } finally {
+    await app2.close();
+  }
+});
+
+test("Desktop loads Google Fonts under strict CSP, embeds them in vector PDFs, respects privacy toggle, and persists favourites and preference across restart", async () => {
+  const info = test.info();
+  const profile = info.outputPath("google-fonts-profile");
+  await mkdir(profile, { recursive: true });
+
+  const serifWoff2 = await readFile(
+    resolve(
+      import.meta.dirname,
+      "../node_modules/@fontsource-variable/source-serif-4/files/source-serif-4-latin-standard-normal.woff2",
+    ),
+  );
+
+  const boardId = LayerId.make("gf-board");
+  const textId = LayerId.make("gf-text");
+
+  const doc = JSON.stringify({
+    version: 1,
+    name: "Google Specimen",
+    layers: [
+      {
+        ...newLayer(boardId, "Frame", { x: 0, y: 0, width: 320, height: 180 }),
+        name: "GF Board",
+        fill: "#fff9eb",
+      },
+      {
+        ...newLayer(textId, "Text", { x: 24, y: 36, width: 260, height: 64 }, boardId),
+        name: "Headline",
+        fill: "#173f37",
+        text: "Google Font Vector Copy",
+        fontSize: 24,
+      },
+    ],
+  });
+
+  const filePath = info.outputPath("GoogleSpecimen.draftroom");
+  await writeFile(filePath, doc);
+
+  const recordedUrls: string[] = [];
+
+  async function installFakeGoogleRoute(page: Page) {
+    await page.route(/^https:\/\/fonts\.(?:googleapis|gstatic)\.com\//, async (route) => {
+      const url = route.request().url();
+      recordedUrls.push(url);
+      const parsed = new URL(url);
+
+      if (parsed.hostname === "fonts.googleapis.com" && parsed.pathname === "/css2") {
+        const familySpec = parsed.searchParams.get("family") ?? "";
+        const rawName = familySpec.split(":")[0] ?? "Playfair Display";
+        const family = rawName.replaceAll("+", " ").trim();
+        const slug = encodeURIComponent(family.toLowerCase().replaceAll(" ", "-"));
+
+        const css = `@font-face {
+  font-family: '${family}';
+  font-style: normal;
+  font-weight: 200 900;
+  font-display: swap;
+  src: url(https://fonts.gstatic.com/s/${slug}.woff2) format('woff2');
+  unicode-range: U+0000-00FF;
+}`;
+
+        await route.fulfill({
+          status: 200,
+          contentType: "text/css; charset=utf-8",
+          headers: { "Access-Control-Allow-Origin": "*" },
+          body: css,
+        });
+
+        return;
+      }
+
+      if (parsed.hostname === "fonts.gstatic.com" && parsed.pathname.endsWith(".woff2")) {
+        await route.fulfill({
+          status: 200,
+          contentType: "font/woff2",
+          headers: { "Access-Control-Allow-Origin": "*" },
+          body: serifWoff2,
+        });
+
+        return;
+      }
+
+      await route.fulfill({ status: 404, body: "Not found" });
+    });
+  }
+
+  let firstOrigin = "";
+
+  const app1 = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const page = await firstEditorPage(app1);
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+    firstOrigin = new URL(page.url()).origin;
+
+    await installFakeGoogleRoute(page);
+
+    // CSP must still block non-Google external hosts (nothing wider than fonts.googleapis.com & fonts.gstatic.com).
+    const otherHostBlocked = await page.evaluate(async () => {
+      try {
+        await fetch("https://example.com/blocked.json");
+
+        return false;
+      } catch {
+        return true;
+      }
+    });
+
+    expect(otherHostBlocked).toBe(true);
+
+    await queueOpen(app1, filePath);
+    await button(page, "Open document").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Google Specimen");
+
+    // Select Headline, star Playfair Display as a favourite, and apply it (triggers fake Google Fonts CSS + WOFF2).
+    await button(page, "Headline").click();
+    await page.getByRole("button", { name: "Font family", exact: true }).click();
+    const search = page.getByRole("combobox", { name: "Search fonts" });
+    await search.fill("Playfair Display");
+    await page.getByRole("button", { name: "Add Playfair Display favourite" }).click();
+    await page
+      .locator('[role="menuitemradio"][data-family="google:Playfair Display"]')
+      .first()
+      .click();
+
+    await expect
+      .poll(() => recordedUrls.some((url) => url.startsWith("https://fonts.googleapis.com/css2")))
+      .toBe(true);
+    await expect
+      .poll(() =>
+        recordedUrls.some((url) =>
+          url.startsWith("https://fonts.gstatic.com/s/playfair-display.woff2"),
+        ),
+      )
+      .toBe(true);
+    await page.evaluate(async () => document.fonts.ready.then(() => true));
+
+    // Export vector PDF via Electron printToPDF and prove the Google font is embedded with selectable text.
+    const client = await connectMcp(app1, page);
+
+    try {
+      const response = await client.callTool({
+        name: "export_combined_pdf",
+        arguments: { nodeIds: [boardId], quality: "high" },
+      });
+
+      expect(response.isError).toBe(false);
+      expect(response.structuredContent).toMatchObject({
+        pages: [{ nodeId: boardId, width: 320, height: 180 }],
+        mode: "vector",
+      });
+      expect(response.structuredContent).not.toHaveProperty("missingFonts");
+
+      const outPdf = info.outputPath("desktop-google-font.pdf");
+      await writeFile(
+        outPdf,
+        Buffer.from(decodeMcpPdfResponse(response).content[0].resource.blob, "base64"),
+      );
+
+      expect(extractPdfText(outPdf).replaceAll(/\s+/g, " ")).toContain("Google Font Vector Copy");
+      const fontsTable = inspectPdfFonts(outPdf);
+      expect(fontsTable).toMatch(/SourceSerif|Playfair/i);
+      expect(fontsTable).toMatch(/\byes\s+yes\b/);
+
+      // Turn Google Fonts OFF in preferences (Canvas panel when nothing is selected) ->
+      // selecting an uncached Google Font (Lora) and exporting PDF must make zero requests
+      // and report missingFonts: ["Lora"].
+      await page.locator("main").click({ position: { x: 12, y: 12 } });
+      const toggle = page.getByRole("checkbox", { name: "Allow Google Fonts" });
+      await expect(toggle).toBeChecked();
+      await toggle.uncheck();
+      await expect(toggle).not.toBeChecked();
+
+      const countAfterDisable = recordedUrls.length;
+      await button(page, "Headline").click();
+      await page.getByRole("button", { name: "Font family", exact: true }).click();
+      await page.getByRole("combobox", { name: "Search fonts" }).fill("Lora");
+      await page.locator('[role="menuitemradio"][data-family="google:Lora"]').first().click();
+
+      await expect(page.locator(".font-notices")).toContainText("Google Fonts disabled");
+
+      const disabledPdf = await client.callTool({
+        name: "export_combined_pdf",
+        arguments: { nodeIds: [boardId], quality: "high" },
+      });
+
+      expect(disabledPdf.isError).toBe(false);
+      expect(disabledPdf.structuredContent).toMatchObject({
+        mode: "vector",
+        missingFonts: ["Lora"],
+      });
+
+      const disabledPdfPath = info.outputPath("desktop-google-font-disabled.pdf");
+      await writeFile(
+        disabledPdfPath,
+        Buffer.from(decodeMcpPdfResponse(disabledPdf).content[0].resource.blob, "base64"),
+      );
+      expect(extractPdfText(disabledPdfPath).replaceAll(/\s+/g, " ")).toContain(
+        "Google Font Vector Copy",
+      );
+      expect(recordedUrls.length).toBe(countAfterDisable);
+    } finally {
+      await client.close();
+    }
+  } finally {
+    await queueUnsavedClose(app1, "discard").catch(() => undefined);
+    await app1.close();
+  }
+
+  // Restart Electron on the same profile -> stable port/origin must persist both the Google Fonts preference and favourites!
+  const app2 = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const page2 = await firstEditorPage(app2);
+    await expect(page2.getByLabel("Draftroom menu")).toBeEnabled();
+    expect(new URL(page2.url()).origin).toBe(firstOrigin);
+
+    await expect(page2.getByRole("checkbox", { name: "Allow Google Fonts" })).not.toBeChecked();
+
+    await queueOpen(app2, filePath);
+    await button(page2, "Open document").click();
+    await button(page2, "Headline").click();
+
+    await page2.getByRole("button", { name: "Font family", exact: true }).click();
+    await expect(
+      page2.getByRole("button", { name: "Remove Playfair Display favourite" }),
+    ).toBeVisible();
   } finally {
     await app2.close();
   }

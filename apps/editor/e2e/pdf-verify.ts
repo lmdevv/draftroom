@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { PDFDict, type PDFDocument, PDFName, PDFNumber, PDFRawStream } from "pdf-lib";
 
-function resolvePopplerBinary(tool: "pdftotext" | "pdfinfo" | "pdftoppm"): string {
+function resolvePopplerBinary(tool: "pdftotext" | "pdfinfo" | "pdftoppm" | "pdffonts"): string {
   try {
     execFileSync(tool, ["-v"], { stdio: "ignore" });
 
@@ -49,6 +49,13 @@ export function extractPdfText(filePath: string): string {
 /** Inspect PDF metadata and page count using poppler `pdfinfo`. */
 export function inspectPdfInfo(filePath: string): string {
   return execFileSync(resolvePopplerBinary("pdfinfo"), [filePath], {
+    encoding: "utf8",
+  });
+}
+
+/** Inspect embedded fonts inside a PDF file using poppler `pdffonts`. */
+export function inspectPdfFonts(filePath: string): string {
+  return execFileSync(resolvePopplerBinary("pdffonts"), [filePath], {
     encoding: "utf8",
   });
 }

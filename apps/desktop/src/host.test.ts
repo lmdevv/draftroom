@@ -144,7 +144,15 @@ it("serves offline assets and installed fonts by opaque ID, authorizes MCP and c
     expect(url.hostname).toBe("127.0.0.1");
     const home = await fetch(url);
     expect(await home.text()).toContain("draftroom-desktop");
-    expect(home.headers.get("Content-Security-Policy")).toContain("default-src 'self'");
+    const csp = home.headers.get("Content-Security-Policy") ?? "";
+    expect(csp).toContain("default-src 'self'");
+    expect(csp).toContain(
+      "connect-src 'self' blob: data: https://fonts.googleapis.com https://fonts.gstatic.com ws://" +
+        url.host +
+        ";",
+    );
+    expect(csp).not.toContain("https://api.figma.com");
+    expect(csp).not.toContain("https:*");
     const asset = await fetch(new URL("/assets/editor.js", url));
     expect(await asset.text()).toContain("Offline");
     expect((await fetch(new URL("/assets/%2fwindow.json", url))).status).toBe(404);
