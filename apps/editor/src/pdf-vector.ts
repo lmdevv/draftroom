@@ -780,7 +780,7 @@ export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* 
 
   const downsampled = yield* downsampleSceneRasters(scene, layer, width, quality);
   const flattened = yield* flattenBackdropFilters(downsampled.scene, downsampled.root, quality);
-  const { doc } = yield* standalone(flattened.scene, flattened.root, "html");
+  const { doc, missingFonts } = yield* standalone(flattened.scene, flattened.root, "html");
   const printStyle = doc.createElement("style");
   printStyle.textContent = printPageStyles(width, height, currentDesktopFonts());
   doc.head.append(printStyle);
@@ -791,7 +791,7 @@ export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* 
     height,
   } satisfies typeof IpcPrintPdfPage.Type;
 
-  return { page, warnings: flattened.warnings };
+  return { page, warnings: flattened.warnings, missingFonts };
 });
 
 /** Print validated HTML pages to vector PDF through Electron IPC or the local dev server host. */

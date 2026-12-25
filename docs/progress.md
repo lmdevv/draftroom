@@ -636,8 +636,14 @@ Several people can edit one file through the self-hosted server in `apps/server`
 
 A room opens only from a link fragment today. The server still writes a full snapshot on its main thread every 50 edits, which can pause large rooms with many images.
 
+## Google Fonts, font menu and text details
+
+The font menu searches the full Google Fonts catalog offline and loads a font only when it is used or previewed. Favourites, fonts in the file and typography tokens are in the same menu. The Text details panel edits variable axes, OpenType features and the underline. Exports embed the fonts they use and name any that could not be loaded. A preference stops all requests to Google. See the [font tests](../apps/editor/e2e/google-fonts.spec.ts) and [token tests](../apps/editor/e2e/typography-tokens.spec.ts).
+
+The desktop app blocks requests to Google Fonts until its content policy allows them. Add `fonts.googleapis.com` and `fonts.gstatic.com` when the Electron branch merges.
+
 ## Next
 
-127 scenarios have a passing product test, 25 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
+130 scenarios have a passing product test, 22 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
 
-Next, build sharing, roles, invitations and comments on the multiplayer server. Fonts, shaders, the Electron shell and a set of canvas controls are in progress on separate branches. The shader branch must render at full resolution and keep the look of old halftone files before it merges. The desktop app must not lose unsaved work on quit or reload.
+Next, build sharing, roles, invitations and comments on the multiplayer server. Shaders, the Electron shell and a set of canvas controls are in progress on separate branches. The shader branch must render at full resolution and keep the look of old halftone files before it merges. The desktop app must not lose unsaved work on quit or reload.

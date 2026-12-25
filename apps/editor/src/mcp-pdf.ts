@@ -24,6 +24,16 @@ const maxEncodedLength = 90 * 1024 * 1024;
 
 const emptyWarnings: readonly string[] = [];
 
+function collectMissingFonts(groups: readonly (readonly string[])[]): readonly string[] {
+  const unique = new Set<string>();
+
+  for (const group of groups) {
+    for (const family of group) unique.add(family);
+  }
+
+  return Array.from(unique);
+}
+
 export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
   file: DesignFile,
   targets: readonly Target[],
@@ -59,11 +69,22 @@ export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
   const renderRaster = () =>
     Effect.forEach(boards, ({ scene, node, bounds }) =>
       screenshot(scene, node, scale).pipe(
-        Effect.map(({ png }) => ({ width: bounds.width, height: bounds.height, png })),
+        Effect.map(({ png, missingFonts }) => ({
+          image: { width: bounds.width, height: bounds.height, png },
+          missingFonts,
+        })),
       ),
     ).pipe(
-      Effect.flatMap(encodePdf),
-      Effect.map((pdf) => ({ pdf, mode: "raster" as const, warnings: emptyWarnings })),
+      Effect.flatMap((rendered) =>
+        encodePdf(rendered.map((item) => item.image)).pipe(
+          Effect.map((pdf) => ({
+            pdf,
+            mode: "raster" as const,
+            warnings: emptyWarnings,
+            missingFonts: collectMissingFonts(rendered.map((item) => item.missingFonts)),
+          })),
+        ),
+      ),
     );
 
   const renderVector = () =>
@@ -74,15 +95,16 @@ export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
 
       const pagesToPrint = printable.map((entry) => entry.page);
       const warnings = printable.flatMap((entry) => entry.warnings);
+      const missingFonts = collectMissingFonts(printable.map((entry) => entry.missingFonts));
       const [first, ...rest] = pagesToPrint;
 
       if (first === undefined) return yield* new InvalidPdfExport({ reason: "NoArtboards" });
       const pdf = yield* printVectorPdfPages([first, ...rest]);
 
-      return { pdf, mode: "vector" as const, warnings };
+      return { pdf, mode: "vector" as const, warnings, missingFonts };
     });
 
-  const { pdf, mode, warnings } = yield* renderVector().pipe(
+  const { pdf, mode, warnings, missingFonts } = yield* renderVector().pipe(
     Effect.catchTag("PrintHostUnavailable", renderRaster),
     Effect.catchTags({
       HtmlFailure: () => Effect.fail(new PdfFailure()),
@@ -101,10 +123,15 @@ export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
   }));
 
   return {
-    data:
-      warnings.length > 0
-        ? { pages, order, scale, quality, mode, warnings: [...warnings] }
-        : { pages, order, scale, quality, mode },
+    data: {
+      pages,
+      order,
+      scale,
+      quality,
+      mode,
+      ...(warnings.length > 0 && { warnings: [...warnings] }),
+      ...(missingFonts.length > 0 && { missingFonts }),
+    },
     attachment: { mimeType: "application/pdf" as const, data: pdf },
   };
 });

@@ -1,16 +1,26 @@
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Option, Predicate, Schema, Struct } from "effect";
 import {
   blurFilter,
   Color,
+  FontAxes,
+  FontFeatures,
+  genericFontFamilies,
+  googleFamilyOf,
+  LocalFamily,
   parseFilterCss,
   typographyOf,
+  underlineBounds,
+  underlineStyles,
   type FilterTarget,
   type Layer,
   type LayerFilter,
   type Patch,
+  type TextUnderline,
+  type Typography,
 } from "@draftroom/core";
 import { expandedCorners, parseRadius } from "./corners.ts";
 import { fixedDimensions } from "./sizing.ts";
+import { webFontFor } from "./web-fonts.ts";
 
 /** Failure returned when an MCP style payload is empty, unsupported, or violates layer constraints. */
 export class InvalidStyle extends Schema.TaggedError<
@@ -27,7 +37,17 @@ type StyleProperty =
   | "opacity"
   | "backgroundColor"
   | "color"
-  | "fontWeight";
+  | "fontFamily"
+  | "fontWeight"
+  | "fontStyle"
+  | "fontOpticalSizing"
+  | "fontVariationSettings"
+  | "fontFeatureSettings"
+  | "textDecoration"
+  | "textDecorationColor"
+  | "textDecorationThickness"
+  | "textUnderlineOffset"
+  | "textDecorationStyle";
 
 type StyleValue = string | number;
 
@@ -42,8 +62,30 @@ const styleProperties: ReadonlyMap<string, StyleProperty> = new Map([
   ["backgroundColor", "backgroundColor"],
   ["background-color", "backgroundColor"],
   ["color", "color"],
+  ["fontFamily", "fontFamily"],
+  ["font-family", "fontFamily"],
   ["fontWeight", "fontWeight"],
   ["font-weight", "fontWeight"],
+  ["fontStyle", "fontStyle"],
+  ["font-style", "fontStyle"],
+  ["fontOpticalSizing", "fontOpticalSizing"],
+  ["font-optical-sizing", "fontOpticalSizing"],
+  ["fontVariationSettings", "fontVariationSettings"],
+  ["font-variation-settings", "fontVariationSettings"],
+  ["fontFeatureSettings", "fontFeatureSettings"],
+  ["font-feature-settings", "fontFeatureSettings"],
+  ["textDecoration", "textDecoration"],
+  ["text-decoration", "textDecoration"],
+  ["textDecorationLine", "textDecoration"],
+  ["text-decoration-line", "textDecoration"],
+  ["textDecorationColor", "textDecorationColor"],
+  ["text-decoration-color", "textDecorationColor"],
+  ["textDecorationThickness", "textDecorationThickness"],
+  ["text-decoration-thickness", "textDecorationThickness"],
+  ["textUnderlineOffset", "textUnderlineOffset"],
+  ["text-underline-offset", "textUnderlineOffset"],
+  ["textDecorationStyle", "textDecorationStyle"],
+  ["text-decoration-style", "textDecorationStyle"],
 ]);
 
 type Corner = keyof Exclude<Layer["radius"], number>;
@@ -78,6 +120,16 @@ const pixelPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i;
 const decimalPattern = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
 const isColor = Schema.is(Color);
+
+const isLocalFamily = Schema.is(LocalFamily);
+
+const decodeAxes = Schema.decodeUnknownOption(FontAxes);
+
+const decodeFeatures = Schema.decodeUnknownOption(FontFeatures);
+
+const genericSet = new Set<string>(genericFontFamilies);
+
+const underlineStyleSet = new Set<string>(underlineStyles);
 
 const weightPattern = /^[1-9]\d*$/;
 
@@ -121,6 +173,31 @@ function parsePaint(value: StyleValue): string | undefined {
   return trimmed.toLowerCase();
 }
 
+function parseFontFamily(value: StyleValue): Typography["family"] | undefined {
+  if (Predicate.isNumber(value)) return undefined;
+
+  const trimmed = value
+    .trim()
+    .replace(/^(['"])(.*)\1$/, "$2")
+    .trim();
+
+  if (trimmed === "") return undefined;
+
+  const web = webFontFor(trimmed);
+
+  if (web !== undefined) return web;
+
+  const lower = trimmed.toLowerCase();
+
+  for (const generic of genericFontFamilies) {
+    if (generic === lower && genericSet.has(lower)) return generic;
+  }
+
+  if (isLocalFamily(trimmed)) return trimmed;
+
+  return googleFamilyOf(trimmed);
+}
+
 function parseFontWeight(value: StyleValue): number | undefined {
   if (Predicate.isNumber(value))
     return Number.isInteger(value) && value >= 1 && value <= 1000 ? value : undefined;
@@ -134,6 +211,126 @@ function parseFontWeight(value: StyleValue): number | undefined {
   const parsed = Number.parseInt(trimmed, 10);
 
   return Number.isInteger(parsed) && parsed >= 1 && parsed <= 1000 ? parsed : undefined;
+}
+
+function parseFontStyle(value: StyleValue): boolean | undefined {
+  if (Predicate.isNumber(value)) return undefined;
+  const trimmed = value.trim().toLowerCase();
+
+  if (trimmed === "normal") return false;
+
+  if (trimmed === "italic") return true;
+
+  return undefined;
+}
+
+function parseOpticalSizing(value: StyleValue): "auto" | "none" | undefined {
+  if (Predicate.isNumber(value)) return undefined;
+  const trimmed = value.trim().toLowerCase();
+
+  if (trimmed === "auto" || trimmed === "none") return trimmed;
+
+  return undefined;
+}
+
+function parseVariationSettings(
+  value: StyleValue,
+): { readonly kind: "clear" } | { readonly kind: "set"; readonly axes: FontAxes } | undefined {
+  if (Predicate.isNumber(value)) return undefined;
+  const trimmed = value.trim();
+
+  if (trimmed.toLowerCase() === "normal") return { kind: "clear" };
+
+  if (trimmed === "") return undefined;
+
+  const record: Record<string, number> = {};
+
+  for (const part of trimmed.split(",")) {
+    const match = /^\s*["']([^"']{4})["']\s+([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*$/.exec(part);
+
+    if (match?.[1] === undefined || match[2] === undefined) return undefined;
+    const num = Number.parseFloat(match[2]);
+
+    if (!Number.isFinite(num)) return undefined;
+    record[match[1]] = normalizeZero(num);
+  }
+
+  if (Object.keys(record).length === 0) return undefined;
+
+  const decoded = decodeAxes(record);
+
+  return Option.isSome(decoded) ? { kind: "set", axes: decoded.value } : undefined;
+}
+
+function parseFeatureSettings(
+  value: StyleValue,
+):
+  | { readonly kind: "clear" }
+  | { readonly kind: "set"; readonly features: FontFeatures }
+  | undefined {
+  if (Predicate.isNumber(value)) return undefined;
+  const trimmed = value.trim();
+
+  if (trimmed.toLowerCase() === "normal") return { kind: "clear" };
+
+  if (trimmed === "") return undefined;
+
+  const record: Record<string, number> = {};
+
+  for (const part of trimmed.split(",")) {
+    const match = /^\s*["']([^"']{4})["'](?:\s+(on|off|\d+))?\s*$/i.exec(part);
+
+    if (match?.[1] === undefined) return undefined;
+    const rawVal = match[2]?.toLowerCase();
+
+    const num =
+      rawVal === undefined || rawVal === "on"
+        ? 1
+        : rawVal === "off"
+          ? 0
+          : Number.parseInt(rawVal, 10);
+
+    if (!Number.isInteger(num)) return undefined;
+    record[match[1]] = num;
+  }
+
+  if (Object.keys(record).length === 0) return undefined;
+
+  const decoded = decodeFeatures(record);
+
+  return Option.isSome(decoded) ? { kind: "set", features: decoded.value } : undefined;
+}
+
+function parseDecorationLine(value: StyleValue): Typography["decoration"] | undefined {
+  if (Predicate.isNumber(value)) return undefined;
+  const trimmed = value.trim().toLowerCase();
+
+  if (trimmed === "none" || trimmed === "underline" || trimmed === "line-through") return trimmed;
+
+  return undefined;
+}
+
+function parseUnderlineStyle(value: StyleValue): (typeof underlineStyles)[number] | undefined {
+  if (Predicate.isNumber(value)) return undefined;
+  const trimmed = value.trim().toLowerCase();
+
+  for (const item of underlineStyles) {
+    if (item === trimmed && underlineStyleSet.has(trimmed)) return item;
+  }
+
+  return undefined;
+}
+
+function updateUnderline(
+  current: Typography,
+  updater: (underline: TextUnderline) => TextUnderline,
+): Patch {
+  const next = updater(current.underline ?? {});
+  const base = Struct.omit(current, ["underline"]);
+
+  return {
+    typography: Object.keys(next).length > 0 ? { ...base, underline: next } : base,
+  };
 }
 
 function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Patch | undefined {
@@ -152,12 +349,121 @@ function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Pat
     return opacity === undefined ? undefined : { opacity };
   }
 
+  if (key === "fontFamily") {
+    const family = parseFontFamily(value);
+
+    if (layer.kind !== "Text" || family === undefined) return undefined;
+
+    return { typography: { ...typographyOf(layer), family } };
+  }
+
   if (key === "fontWeight") {
     const weight = parseFontWeight(value);
 
     if (layer.kind !== "Text" || weight === undefined) return undefined;
 
     return { bold: weight >= 700, typography: { ...typographyOf(layer), weight } };
+  }
+
+  if (key === "fontStyle") {
+    const italic = parseFontStyle(value);
+
+    if (layer.kind !== "Text" || italic === undefined) return undefined;
+
+    return { typography: { ...typographyOf(layer), italic } };
+  }
+
+  if (key === "fontOpticalSizing") {
+    const opticalSizing = parseOpticalSizing(value);
+
+    if (layer.kind !== "Text" || opticalSizing === undefined) return undefined;
+
+    return { typography: { ...typographyOf(layer), opticalSizing } };
+  }
+
+  if (key === "fontVariationSettings") {
+    const parsed = parseVariationSettings(value);
+
+    if (layer.kind !== "Text" || parsed === undefined) return undefined;
+    const current = typographyOf(layer);
+    const base = Struct.omit(current, ["axes"]);
+
+    return {
+      typography: parsed.kind === "clear" ? base : { ...base, axes: parsed.axes },
+    };
+  }
+
+  if (key === "fontFeatureSettings") {
+    const parsed = parseFeatureSettings(value);
+
+    if (layer.kind !== "Text" || parsed === undefined) return undefined;
+    const current = typographyOf(layer);
+    const base = Struct.omit(current, ["features"]);
+
+    return {
+      typography: parsed.kind === "clear" ? base : { ...base, features: parsed.features },
+    };
+  }
+
+  if (key === "textDecoration") {
+    const decoration = parseDecorationLine(value);
+
+    if (layer.kind !== "Text" || decoration === undefined) return undefined;
+
+    return { typography: { ...typographyOf(layer), decoration } };
+  }
+
+  if (key === "textDecorationColor") {
+    if (layer.kind !== "Text" || Predicate.isNumber(value)) return undefined;
+    const trimmed = value.trim().toLowerCase();
+
+    if (trimmed === "auto" || trimmed === "currentcolor") {
+      return updateUnderline(typographyOf(layer), (u) => Struct.omit(u, ["color"]));
+    }
+
+    const color = parsePaint(value);
+
+    if (color === undefined) return undefined;
+
+    return updateUnderline(typographyOf(layer), (u) => ({ ...u, color }));
+  }
+
+  if (key === "textDecorationThickness") {
+    if (layer.kind !== "Text") return undefined;
+
+    if (Predicate.isString(value) && value.trim().toLowerCase() === "auto") {
+      return updateUnderline(typographyOf(layer), (u) => Struct.omit(u, ["thickness"]));
+    }
+
+    const px = parsePixel(value);
+
+    if (px === undefined || px < underlineBounds.thicknessMin || px > underlineBounds.thicknessMax)
+      return undefined;
+
+    return updateUnderline(typographyOf(layer), (u) => ({ ...u, thickness: px }));
+  }
+
+  if (key === "textUnderlineOffset") {
+    if (layer.kind !== "Text") return undefined;
+
+    if (Predicate.isString(value) && value.trim().toLowerCase() === "auto") {
+      return updateUnderline(typographyOf(layer), (u) => Struct.omit(u, ["offset"]));
+    }
+
+    const px = parsePixel(value);
+
+    if (px === undefined || px < underlineBounds.offsetMin || px > underlineBounds.offsetMax)
+      return undefined;
+
+    return updateUnderline(typographyOf(layer), (u) => ({ ...u, offset: px }));
+  }
+
+  if (key === "textDecorationStyle") {
+    const style = parseUnderlineStyle(value);
+
+    if (layer.kind !== "Text" || style === undefined) return undefined;
+
+    return updateUnderline(typographyOf(layer), (u) => ({ ...u, style }));
   }
 
   const px = parsePixel(value);
@@ -261,7 +567,7 @@ export function stylePatch(
     const key = styleProperties.get(property);
 
     if (key === undefined || seen.has(key)) return Effect.fail(new InvalidStyle({ property }));
-    const change = propertyPatch(layer, key, raw);
+    const change = propertyPatch({ ...layer, ...patch }, key, raw);
 
     if (change === undefined) return Effect.fail(new InvalidStyle({ property }));
     Object.assign(patch, change);

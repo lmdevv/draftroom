@@ -2381,48 +2381,48 @@
       "id": "text.font-axes-and-features",
       "area": "text",
       "title": "Font axes and OpenType features",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Edit variable axes and OpenType features of a text layer.",
       "acceptanceCriteria": [
         "Each visible axis of a variable font has a control, including automatic optical size.",
         "OpenType features can be toggled and survive weight changes, export and reload."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/google-fonts.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "The Text details panel reads axes and OpenType features from the font file itself and hides axes the font marks as hidden. Automatic optical size can be turned off. Tests use a local copy of the Google Fonts responses. The real service was checked by hand on 2026-12-25. Direct Paper comparison remains pending."
     },
     {
       "id": "text.font-favorites",
       "area": "text",
       "title": "Favourite fonts and tokens in the font menu",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Mark a font as a favourite and pick it again.",
       "acceptanceCriteria": [
         "Favourites persist and appear first.",
         "Typography tokens can be applied from the same menu."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/typography-tokens.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "Favourites appear first and persist per browser; see also apps/editor/e2e/google-fonts.spec.ts. Typography tokens are listed in the same menu and apply in one undo step. Direct Paper comparison remains pending."
     },
     {
       "id": "text.decoration-panel",
       "area": "text",
       "title": "Underline style panel",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Edit the style of an underline.",
       "acceptanceCriteria": [
         "Colour, thickness, offset and line style can be changed and exported."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/google-fonts.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. Text layers have an Underline panel."
+      "notes": "The Underline section edits colour, thickness, offset and line style, and exports them. Direct Paper comparison remains pending."
     },
     {
       "id": "output.video-export",

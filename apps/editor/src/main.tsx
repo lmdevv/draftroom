@@ -81,7 +81,8 @@ import {
   styleShortcut,
   type TransferAction,
 } from "./layer-transfer.ts";
-import { useDeepSelection, useWheelSettings } from "./preferences.ts";
+import { useDeepSelection, useGoogleFontsPreference, useWheelSettings } from "./preferences.ts";
+import { usePageGoogleFonts } from "./google-fonts-loader.ts";
 import { useNudgeSettings } from "./nudge.ts";
 import { resizeShortcut } from "./resize-controls.tsx";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
@@ -142,6 +143,8 @@ const collabStatusLabels = {
 
 const emptyLayerIds: ReadonlySet<LayerId> = new Set();
 
+const noDesktopFamilies: readonly string[] = [];
+
 const offsets = new Map([
   ["ArrowUp", { x: 0, y: -1 }],
   ["ArrowDown", { x: 0, y: 1 }],
@@ -177,6 +180,7 @@ function Editor() {
   const nudge = useNudgeSettings();
   const deepSelection = useDeepSelection();
   const wheel = useWheelSettings();
+  const googleFonts = useGoogleFontsPreference();
   const safariBrowser = useMemo(() => isSafariBrowser(navigator.userAgent), []);
 
   const [viewerMode, setViewerMode] = useState<ViewerMode>(() =>
@@ -1043,6 +1047,11 @@ function Editor() {
 
       if (trimmed !== sheet.name) session.dispatch({ kind: "rename", name: trimmed });
     },
+  });
+
+  const pageFonts = usePageGoogleFonts(sheet, {
+    enabled: googleFonts.enabled,
+    desktopFamilies: desktop?.families ?? noDesktopFamilies,
   });
 
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
@@ -1923,6 +1932,17 @@ function Editor() {
           </button>
         )}
       </header>
+      {pageFonts.missing.length > 0 ? (
+        <div className="font-notices">
+          <output>
+            Missing font · {pageFonts.missing.join(", ")}.
+            {pageFonts.disabled ? " Google Fonts disabled in preferences." : " Using fallback."}
+          </output>
+          <button type="button" onClick={pageFonts.retry}>
+            Retry
+          </button>
+        </div>
+      ) : null}
       <aside className="left">
         <Pages
           design={design}
@@ -2269,6 +2289,7 @@ function Editor() {
             nudge={nudge}
             deepSelection={deepSelection}
             wheel={wheel}
+            googleFonts={googleFonts}
             order={order}
             arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
             wrap={canWrap ? wrap : undefined}

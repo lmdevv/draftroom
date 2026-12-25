@@ -128,7 +128,7 @@ function tool<const Name extends string, Args extends Schema.Constraint>(
 export const tools = [
   tool(
     "get_font_family_info",
-    "Get styles and weights for one font family. Web faces report CSS weights or ranges. Generic families depend on the system. Local families require opt-in in the MCP panel. A missing match with localFontsChecked false leaves installed fonts unknown.",
+    "Get styles, weights, variable axes and license for one font family. Checks loaded web faces, CSS generics, local fonts (when opted in) and the offline Google Fonts catalog. Local copies take precedence over Google.",
     Schema.Struct({
       family: Schema.NonEmptyString.check(Schema.isMaxLength(256), Schema.isPattern(/\S/)),
     }),
@@ -372,7 +372,7 @@ export const editTools = [
   ),
   tool(
     "update_styles",
-    "Apply pixel size, position, borderRadius (one to four pixel values), individual corner radii, opacity, font size and sRGB hex or Display P3 colors to editable nodes.",
+    "Apply pixel size, position, borderRadius (one to four pixel values), individual corner radii, opacity, sRGB hex or Display P3 colors, and typography (fontFamily, fontSize, fontWeight, fontStyle, fontOpticalSizing, fontVariationSettings, fontFeatureSettings, textDecoration, textDecorationColor, textDecorationThickness, textUnderlineOffset, textDecorationStyle) to editable nodes.",
     Schema.Struct({ updates: Schema.NonEmptyArray(styleUpdate) }),
   ),
   tool(

@@ -851,3 +851,24 @@ textarea.inline:focus-visible {
   font-variant-numeric: tabular-nums;
   text-align: right;
 }
+.font-notices {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: fixed;
+  z-index: 30;
+  top: 66px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 8px 12px;
+  color: #6c3909;
+  background: #fff6da;
+  border: 1px solid #edcf91;
+  box-shadow: 0 3px 12px #31260312;
+  border-radius: 9px;
+}
+.font-notices button {
+  background: white;
+  color: #242429;
+  padding: 4px 10px;
+}

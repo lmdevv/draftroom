@@ -139,11 +139,12 @@ const sendLayer = Effect.fn("layer.send")(function* (
   yield* download(exported.blob, exported.name);
   const warnings = "warnings" in exported ? exported.warnings : undefined;
 
-  if (warnings !== undefined && warnings.length > 0) {
-    return "Downloaded " + exported.name + " · " + warnings.join(" ");
-  }
+  const base =
+    exported.missingFonts.length > 0
+      ? "Downloaded " + exported.name + " (missing fonts: " + exported.missingFonts.join(", ") + ")"
+      : "Downloaded " + exported.name;
 
-  return "Downloaded " + exported.name;
+  return warnings !== undefined && warnings.length > 0 ? base + " · " + warnings.join(" ") : base;
 });
 
 const initial = desktopKey
