@@ -38,6 +38,12 @@ type EmbeddedGoogleFont = {
   readonly license: string;
 };
 
+/** Result of embedding Google Fonts for export, including any families that could not be embedded. */
+export type EmbedGoogleResult = {
+  readonly fonts: readonly EmbeddedGoogleFont[];
+  readonly missing: readonly string[];
+};
+
 const oflNotice =
   "SIL OPEN FONT LICENSE Version 1.1\n" +
   "This Font Software is licensed under the SIL Open Font License, Version 1.1.\n" +
@@ -172,10 +178,11 @@ type EmbedGoogleOptions = {
 export const embedGoogleFaces = Effect.fn("googleFonts.embedExport")(function* (
   faces: ReadonlyMap<string, GoogleExportFace>,
   options: EmbedGoogleOptions = {},
-) {
+): Effect.fn.Return<EmbedGoogleResult> {
   const embedded: EmbeddedGoogleFont[] = [];
+  const missing = new Set<string>();
 
-  if (faces.size === 0) return embedded;
+  if (faces.size === 0) return { fonts: embedded, missing: [] };
 
   const catalog = yield* loadGoogleFontCatalog.pipe(Effect.orElseSucceed(() => undefined));
   const enabled = isGoogleFontsEnabled();
@@ -185,6 +192,7 @@ export const embedGoogleFaces = Effect.fn("googleFonts.embedExport")(function* (
 
   for (const request of faces.values()) {
     const entry = catalog !== undefined ? lookupGoogleFont(catalog, request.family) : undefined;
+    const displayFamily = entry?.family ?? request.family;
 
     const cssRequest = {
       family: request.family,
@@ -209,7 +217,10 @@ export const embedGoogleFaces = Effect.fn("googleFonts.embedExport")(function* (
       selected = yield* resolveCachedFaces(cache, cssUrl, request.text);
     }
 
-    if (selected === undefined || selected.length === 0) continue;
+    if (selected === undefined || selected.length === 0) {
+      missing.add(displayFamily);
+      continue;
+    }
 
     const freshFaces = selected.filter((face) => !emittedUrls.has(face.url));
 
@@ -217,7 +228,7 @@ export const embedGoogleFaces = Effect.fn("googleFonts.embedExport")(function* (
 
     for (const face of freshFaces) emittedUrls.add(face.url);
 
-    const license = googleLicenseComment(entry?.family ?? request.family, entry?.license ?? "OFL");
+    const license = googleLicenseComment(displayFamily, entry?.license ?? "OFL");
 
     const rules = freshFaces.map((face) => {
       const { mime, format } = detectFontFormat(face.bytes);
@@ -245,5 +256,5 @@ export const embedGoogleFaces = Effect.fn("googleFonts.embedExport")(function* (
     embedded.push({ css: rules.join("\n"), license });
   }
 
-  return embedded;
+  return { fonts: embedded, missing: Array.from(missing) };
 });

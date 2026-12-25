@@ -291,6 +291,7 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
     lines.push("};", "", "export default function DraftroomLayer(props: DraftroomProps = {}) {");
   } else lines.push("export default function DraftroomLayer() {");
   const fonts = new Set<string>();
+  const missingFonts = new Set<string>();
   const collector = new ImportCollector();
 
   for (const entry of [...variantEntries, { scene, frame: node }]) {
@@ -301,14 +302,18 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
         ? { definitions, linkedComponents: options.linkedComponents }
         : { definitions };
 
-    const { selected, css, props, bindings, linked } = yield* standalone(
-      frameScene,
-      frame,
-      "tsx",
-      renderOptions,
-    );
+    const {
+      selected,
+      css,
+      props,
+      bindings,
+      linked,
+      missingFonts: variantMissing,
+    } = yield* standalone(frameScene, frame, "tsx", renderOptions);
 
     fonts.add(css.textContent);
+
+    for (const family of variantMissing) missingFonts.add(family);
 
     const body = serializeTree(selected, props, styles, bindings, linked, collector)
       .split("\n")
@@ -340,12 +345,15 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
   const importLines = collector.lines();
   const header = importLines.length > 0 ? [...importLines, ""] : [];
 
-  return [
-    ...header,
-    ...lines,
-    "}",
-    "",
-    "const styles = " + literal(Array.from(fonts).join("\n")) + ";",
-    "",
-  ].join("\n");
+  return {
+    code: [
+      ...header,
+      ...lines,
+      "}",
+      "",
+      "const styles = " + literal(Array.from(fonts).join("\n")) + ";",
+      "",
+    ].join("\n"),
+    missingFonts: Array.from(missingFonts),
+  };
 });

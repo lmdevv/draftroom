@@ -109,10 +109,12 @@ const sendLayer = Effect.fn("layer.send")(function* (
 ) {
   if (request.destination === "clipboard") return yield* copyLayer(scene, layer, request);
 
-  const { name, blob } = yield* exportLayer(scene, layer, request);
+  const { name, blob, missingFonts } = yield* exportLayer(scene, layer, request);
   yield* download(blob, name);
 
-  return "Downloaded " + name;
+  return missingFonts.length > 0
+    ? "Downloaded " + name + " (missing fonts: " + missingFonts.join(", ") + ")"
+    : "Downloaded " + name;
 });
 
 const initial = desktopKey

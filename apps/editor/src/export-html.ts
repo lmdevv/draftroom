@@ -684,22 +684,22 @@ export const standalone = Effect.fn("html.standalone")(function* (
     { concurrency: 2 },
   );
 
-  const googleEmbedded = yield* embedGoogleFaces(googleFaces);
+  const { fonts: googleEmbedded, missing: missingFonts } = yield* embedGoogleFaces(googleFaces);
   const allFonts = [...fonts, ...googleEmbedded];
 
   css.textContent = [
     '[data-final-line]::after { content: "\\200b" }',
     ...(responsiveCss !== undefined ? [responsiveCss] : []),
-    ...new Set(allFonts.map((font) => font.license)),
+    ...new Set(allFonts.flatMap((font) => (font.license === "" ? [] : [font.license]))),
     ...allFonts.map((font) => font.css),
   ].join("\n");
   doc.head.append(css);
 
-  return { doc, selected, css, props, bindings, linked };
+  return { doc, selected, css, props, bindings, linked, missingFonts };
 });
 
 export const exportHtml = Effect.fn("html.export")(function* (scene: Scene, root: Layer) {
-  const { doc } = yield* standalone(scene, root, "html");
+  const { doc, missingFonts } = yield* standalone(scene, root, "html");
 
-  return "<!doctype html>\n" + doc.documentElement.outerHTML;
+  return { html: "<!doctype html>\n" + doc.documentElement.outerHTML, missingFonts };
 });

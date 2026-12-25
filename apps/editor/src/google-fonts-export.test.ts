@@ -64,7 +64,7 @@ describe("Google Fonts export privacy", () => {
 
       const embedded = await Effect.runPromise(embedGoogleFaces(faces));
       expect(requested).toEqual([]);
-      expect(embedded).toEqual([]);
+      expect(embedded).toEqual({ fonts: [], missing: ["Lora"] });
     });
 
     await withMockStorage([["draftroom.google-fonts.v1", "true"]], async () => {
@@ -140,7 +140,8 @@ describe("Google Fonts export privacy", () => {
     ]);
 
     const embedded = await Effect.runPromise(embedGoogleFaces(faces, { baseUrl: base }));
-    const css = embedded.map((item) => item.css).join("\n");
+    expect(embedded.missing).toEqual([]);
+    const css = embedded.fonts.map((item) => item.css).join("\n");
 
     const previewB64 = Buffer.from(previewBytes).toString("base64");
     const w400B64 = Buffer.from(weight400Bytes).toString("base64");
@@ -178,5 +179,24 @@ describe("Google Fonts export privacy", () => {
     const requests = collectPageGoogleFonts([layer]);
     const weights = requests.map((item) => item.weight).toSorted((a, b) => a - b);
     expect(weights).toEqual([400, 700, 800]);
+  });
+
+  it("reports missing Google font families when loading fails or Google Fonts are disabled", async () => {
+    const base = "http://127.0.0.1:4322";
+
+    globalThis.fetch = () => Promise.resolve(new Response("Offline", { status: 503 }));
+
+    const faces = new Map<string, GoogleExportFace>([
+      ["lora|normal|400", { family: "Lora", style: "normal", weight: 400, text: "Hello" }],
+      ["ubuntu|normal|700", { family: "Ubuntu", style: "normal", weight: 700, text: "Bold" }],
+    ]);
+
+    const offlineResult = await Effect.runPromise(embedGoogleFaces(faces, { baseUrl: base }));
+    expect(offlineResult).toEqual({ fonts: [], missing: ["Lora", "Ubuntu"] });
+
+    await withMockStorage([["draftroom.google-fonts.v1", "false"]], async () => {
+      const disabledResult = await Effect.runPromise(embedGoogleFaces(faces, { baseUrl: base }));
+      expect(disabledResult).toEqual({ fonts: [], missing: ["Lora", "Ubuntu"] });
+    });
   });
 });

@@ -297,10 +297,15 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
 
     const styleMode = call.arguments.styles ?? "inline";
 
-    const jsx = yield* exportComponent(mainTree.scene, mainMeasured, styleMode, {
-      variants: measuredVariants,
-      linkedComponents: linkedComponentIndex(design),
-    });
+    const { code: jsx, missingFonts } = yield* exportComponent(
+      mainTree.scene,
+      mainMeasured,
+      styleMode,
+      {
+        variants: measuredVariants,
+        linkedComponents: linkedComponentIndex(design),
+      },
+    );
 
     const propDescriptors: Schema.JsonObject[] = [];
 
@@ -358,6 +363,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
         componentLink: main.componentLink ?? null,
         instanceCount: instanceIds.length,
         instanceIds,
+        ...(missingFonts.length > 0 && { missingFonts }),
       },
     };
   }
