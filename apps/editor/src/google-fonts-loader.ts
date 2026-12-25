@@ -386,8 +386,12 @@ export const loadGoogleFontFace = Effect.fn("googleFonts.loadFace")(function* (
   const source = fromNetwork ? ("google" as const) : ("cache" as const);
 
   if (!isPreview) {
-    states.set(familyKey, { status: "loaded", source });
-    emit();
+    const previous = states.get(familyKey);
+
+    if (previous?.status !== "loaded" || previous.source !== source) {
+      states.set(familyKey, { status: "loaded", source });
+      emit();
+    }
   }
 
   return source;
@@ -557,15 +561,17 @@ export function usePageGoogleFonts(
   const store = useSyncExternalStore(subscribeGoogleFonts, getGoogleFontsSnapshot);
   const requests = collectPageGoogleFonts(sheet.layers);
   const { enabled, desktopFamilies } = options;
+  const desktopKey = desktopFamilies.join("\0");
 
   useEffect(() => {
-    syncInstalledLocals(desktopFamilies);
+    const locals = desktopKey === "" ? [] : desktopKey.split("\0");
+    syncInstalledLocals(locals);
     const activeRequests = collectPageGoogleFonts(sheet.layers);
 
     for (const request of activeRequests) {
-      triggerLoad(request, enabled, desktopFamilies);
+      triggerLoad(request, enabled, locals);
     }
-  }, [sheet.layers, enabled, desktopFamilies]);
+  }, [sheet.layers, enabled, desktopKey]);
 
   const missing: string[] = [];
   let disabled = false;

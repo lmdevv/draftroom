@@ -1,6 +1,15 @@
 import { assert, describe, it } from "vitest";
 import { Effect, Predicate, Schema } from "effect";
-import { commit, LayerId, newLayer, type Layer, type Patch, type Sheet } from "@draftroom/core";
+import {
+  commit,
+  FontAxisTag,
+  FontFeatureTag,
+  LayerId,
+  newLayer,
+  type Layer,
+  type Patch,
+  type Sheet,
+} from "@draftroom/core";
 import { InvalidStyle, stylePatch } from "./mcp-style.ts";
 
 const rect = newLayer(LayerId.make("rect"), "Rectangle", { x: 10, y: 20, width: 120, height: 80 });
@@ -402,5 +411,89 @@ describe("corner edits", () => {
       "borderTopLeftRadius",
     );
     assert.equal(failStyle(ellipse, { borderTopRightRadius: 4 }).property, "borderTopRightRadius");
+  });
+});
+
+describe("Google Fonts, variable axes, OpenType features and underline styles", () => {
+  it("merges multiple typography properties in one update_styles payload", () => {
+    const patch = succeedPatch(text, {
+      fontFamily: "Playfair Display",
+      fontWeight: 600,
+      fontStyle: "italic",
+      fontOpticalSizing: "none",
+      fontVariationSettings: '"opsz" 32, "wdth" 110',
+      fontFeatureSettings: '"smcp" 1, "tnum" on, "liga" off',
+      textDecoration: "underline",
+      textDecorationColor: "#e11d48",
+      textDecorationThickness: "2.5px",
+      textUnderlineOffset: "4px",
+      textDecorationStyle: "wavy",
+    });
+
+    assert.equal(patch.bold, false);
+    assert.equal(patch.typography?.family, "google:Playfair Display");
+    assert.equal(patch.typography?.weight, 600);
+    assert.equal(patch.typography?.italic, true);
+    assert.equal(patch.typography?.opticalSizing, "none");
+    assert.deepEqual(patch.typography?.axes, {
+      [FontAxisTag.make("opsz")]: 32,
+      [FontAxisTag.make("wdth")]: 110,
+    });
+    assert.deepEqual(patch.typography?.features, {
+      [FontFeatureTag.make("smcp")]: 1,
+      [FontFeatureTag.make("tnum")]: 1,
+      [FontFeatureTag.make("liga")]: 0,
+    });
+    assert.equal(patch.typography?.decoration, "underline");
+    assert.deepEqual(patch.typography?.underline, {
+      color: "#e11d48",
+      thickness: 2.5,
+      offset: 4,
+      style: "wavy",
+    });
+
+    const cleared = succeedPatch(
+      { ...text, ...patch },
+      {
+        "font-variation-settings": "normal",
+        "font-feature-settings": "normal",
+        "text-decoration-color": "auto",
+        "text-decoration-thickness": "auto",
+        "text-underline-offset": "auto",
+      },
+    );
+
+    assert.equal(cleared.typography?.axes, undefined);
+    assert.equal(cleared.typography?.features, undefined);
+    assert.deepEqual(cleared.typography?.underline, { style: "wavy" });
+  });
+
+  it("rejects URL font families, malformed axis/feature tags and out-of-range underline bounds", () => {
+    assert.equal(
+      failStyle(text, { fontFamily: "https://fonts.googleapis.com/css2?family=Inter" }).property,
+      "fontFamily",
+    );
+    assert.equal(
+      failStyle(text, { fontVariationSettings: '"bad" 10' }).property,
+      "fontVariationSettings",
+    );
+    assert.equal(
+      failStyle(text, { fontFeatureSettings: '"smcp" 120' }).property,
+      "fontFeatureSettings",
+    );
+    assert.equal(
+      failStyle(text, { textDecorationThickness: "0.1px" }).property,
+      "textDecorationThickness",
+    );
+    assert.equal(failStyle(text, { textUnderlineOffset: "200px" }).property, "textUnderlineOffset");
+    assert.equal(
+      failStyle(text, { textDecorationStyle: "groove" }).property,
+      "textDecorationStyle",
+    );
+    assert.equal(failStyle(rect, { fontFamily: "Inter" }).property, "fontFamily");
+    assert.equal(
+      failStyle(text, { textDecoration: "underline", "text-decoration-line": "none" }).property,
+      "text-decoration-line",
+    );
   });
 });

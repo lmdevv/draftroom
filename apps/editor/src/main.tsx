@@ -119,6 +119,8 @@ const initialFolds: FoldState = new Map();
 
 const emptyLayerIds: ReadonlySet<LayerId> = new Set();
 
+const noDesktopFamilies: readonly string[] = [];
+
 const offsets = new Map([
   ["ArrowUp", { x: 0, y: -1 }],
   ["ArrowDown", { x: 0, y: 1 }],
@@ -728,7 +730,7 @@ function Editor() {
 
   const pageFonts = usePageGoogleFonts(sheet, {
     enabled: googleFonts.enabled,
-    desktopFamilies: desktop?.families ?? [],
+    desktopFamilies: desktop?.families ?? noDesktopFamilies,
   });
 
   const shortcut = useEffectEvent((e: KeyboardEvent) => {

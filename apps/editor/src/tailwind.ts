@@ -38,6 +38,11 @@ const keywords: ReadonlyMap<string, string> = new Map([
   ["text-decoration:none", "no-underline"],
   ["text-decoration:underline", "underline"],
   ["text-decoration:line-through", "line-through"],
+  ["text-decoration-style:solid", "decoration-solid"],
+  ["text-decoration-style:double", "decoration-double"],
+  ["text-decoration-style:dotted", "decoration-dotted"],
+  ["text-decoration-style:dashed", "decoration-dashed"],
+  ["text-decoration-style:wavy", "decoration-wavy"],
   ["white-space:pre-wrap", "whitespace-pre-wrap"],
   ["white-space:nowrap", "whitespace-nowrap"],
   ["overflow-wrap:break-word", "wrap-break-word"],
@@ -63,6 +68,9 @@ const arbitrary: ReadonlyMap<string, string> = new Map([
   ["font-weight", "font"],
   ["letter-spacing", "tracking"],
   ["line-height", "leading"],
+  ["text-decoration-color", "decoration"],
+  ["text-decoration-thickness", "decoration"],
+  ["text-underline-offset", "underline-offset"],
   ["z-index", "z"],
   ["opacity", "opacity"],
   ["flex", "flex"],
@@ -88,6 +96,10 @@ export function tailwindClass(property: string, value: string): string {
   if (keyword !== undefined) return keyword;
 
   if (property === "font-family") return "font-[" + fontFamily(trimmed) + "]";
+
+  if (property === "font-variation-settings" || property === "font-feature-settings") {
+    return "[" + property + ":" + encode(trimmed).replaceAll('"', "'") + "]";
+  }
 
   const prefix = arbitrary.get(property);
 

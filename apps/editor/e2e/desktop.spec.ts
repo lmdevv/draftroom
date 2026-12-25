@@ -105,6 +105,10 @@ test("offline desktop edits, saves, watches, loads local type and serves the liv
     const text = page.locator('[data-id="sign"]');
     const width = await text.evaluate((node) => node.getBoundingClientRect().width);
 
+    const font = page.waitForResponse(
+      (response) => response.url().startsWith(url.origin + "/fonts/") && response.ok(),
+    );
+
     await type.click();
     const search = page.getByRole("combobox", { name: "Search fonts" });
     await search.fill("Mono");
@@ -115,17 +119,13 @@ test("offline desktop edits, saves, watches, loads local type and serves the liv
       .first();
 
     if ((await localOption.count()) === 0) {
-      await search.fill("local:");
+      await search.fill("");
       localOption = page.locator('[role="menuitemradio"][data-family^="local:"]').first();
     }
 
     const local = await localOption.getAttribute("data-family");
 
     if (local === null) throw new Error("No installed test font");
-
-    const font = page.waitForResponse(
-      (response) => response.url().startsWith(url.origin + "/fonts/") && response.ok(),
-    );
 
     await localOption.click();
     await font;

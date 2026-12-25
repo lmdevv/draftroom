@@ -6,7 +6,9 @@ import { shaderMetadata } from "./shader-render.ts";
 import { borderOverlay } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
+  googleFamilyName,
   isBreakpointArtboard,
+  isGoogleFamily,
   isShaderFill,
   resizeArtboardToWidth,
   sortBreakpoints,
@@ -23,6 +25,11 @@ import {
 } from "@draftroom/core";
 import type { CSSProperties } from "react";
 import { indexScene, type Scene } from "./geometry.ts";
+import {
+  embedGoogleFaces,
+  trackGoogleExportFace,
+  type GoogleExportFace,
+} from "./google-fonts-export.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { runStyle, textBox, typeStyle } from "./typography.ts";
@@ -353,6 +360,7 @@ function render(
 
   doc.body.style.margin = "0";
   const styles = new Set<FaceLoader>();
+  const googleFaces = new Map<string, GoogleExportFace & { text: string }>();
 
   const props = new Map<HTMLElement, CSSProperties>();
   const bindings = new Map<Element, { prop: ComponentProp; hidden: boolean }>();
@@ -474,6 +482,17 @@ function render(
 
       if (family !== undefined)
         styles.add(fontLoaders[family][type.italic === true ? "italic" : "normal"]);
+      else if (isGoogleFamily(type.family)) {
+        trackGoogleExportFace(googleFaces, {
+          family: googleFamilyName(type.family),
+          style: type.italic === true ? "italic" : "normal",
+          weight: type.weight,
+          ...(type.axes !== undefined && { axes: type.axes }),
+          ...(type.opticalSizing !== undefined && { opticalSizing: type.opticalSizing }),
+          text: node.text,
+        });
+      }
+
       style(element, { margin: 0, fontSize: node.fontSize, ...typeStyle(type, node.runs) });
       const copy = doc.createElement("span");
       style(copy, {
@@ -496,6 +515,16 @@ function render(
 
           if (family !== undefined && run.italic !== undefined)
             styles.add(fontLoaders[family][run.italic ? "italic" : "normal"]);
+          else if (isGoogleFamily(type.family) && run.italic !== undefined) {
+            trackGoogleExportFace(googleFaces, {
+              family: googleFamilyName(type.family),
+              style: run.italic ? "italic" : "normal",
+              weight: run.weight ?? type.weight,
+              ...(type.axes !== undefined && { axes: type.axes }),
+              ...(type.opticalSizing !== undefined && { opticalSizing: type.opticalSizing }),
+              text: run.text,
+            });
+          }
 
           if (target === "html") {
             if (run.bold !== undefined) part.dataset.draftroomBold = String(run.bold);
@@ -587,7 +616,16 @@ function render(
 
   doc.body.append(selected);
 
-  return { doc, styles, selected, props, bindings, linked, responsiveCss: responsive?.css };
+  return {
+    doc,
+    styles,
+    googleFaces,
+    selected,
+    props,
+    bindings,
+    linked,
+    responsiveCss: responsive?.css,
+  };
 }
 
 type RenderOptions = {
@@ -624,12 +662,8 @@ export const standalone = Effect.fn("html.standalone")(function* (
   target: "image" | "html" | "tsx",
   options: RenderOptions = {},
 ) {
-  const { doc, styles, selected, props, bindings, linked, responsiveCss } = yield* renderBranch(
-    scene,
-    source,
-    target,
-    options,
-  );
+  const { doc, styles, googleFaces, selected, props, bindings, linked, responsiveCss } =
+    yield* renderBranch(scene, source, target, options);
 
   const css = doc.createElement("style");
 
@@ -643,11 +677,14 @@ export const standalone = Effect.fn("html.standalone")(function* (
     { concurrency: 2 },
   );
 
+  const googleEmbedded = yield* embedGoogleFaces(googleFaces);
+  const allFonts = [...fonts, ...googleEmbedded];
+
   css.textContent = [
     '[data-final-line]::after { content: "\\200b" }',
     ...(responsiveCss !== undefined ? [responsiveCss] : []),
-    ...new Set(fonts.map((font) => font.license)),
-    ...fonts.map((font) => font.css),
+    ...new Set(allFonts.map((font) => font.license)),
+    ...allFonts.map((font) => font.css),
   ].join("\n");
   doc.head.append(css);
 

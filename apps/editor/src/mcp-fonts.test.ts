@@ -1,4 +1,6 @@
+import { Effect } from "effect";
 import { expect, it } from "vitest";
+import { loadGoogleFontCatalog } from "./google-fonts-catalog.ts";
 import { fontFamilyInfo } from "./mcp-fonts.ts";
 
 const inter = { family: '"Inter Variable"', weight: "100 900", style: "normal" };
@@ -146,5 +148,48 @@ it("distinguishes CSS generic families from names and font stacks", () => {
     source: "missing",
     faces: [],
     localFontsChecked: false,
+  });
+});
+
+it("resolves offline Google catalog families and prefers installed local copies over Google", async () => {
+  const catalog = await Effect.runPromise(loadGoogleFontCatalog);
+
+  const playfair = fontFamilyInfo("Playfair Display", web, null, catalog);
+  expect(playfair.source).toBe("google");
+  expect(playfair.family).toBe("Playfair Display");
+  expect(playfair.category).toBe("serif");
+  expect(playfair.license).toBe("OFL");
+  expect(playfair.faces.some((face) => face.style === "normal")).toBe(true);
+  expect(playfair.faces.some((face) => face.style === "italic")).toBe(true);
+  expect(fontFamilyInfo("google:Playfair Display", web, null, catalog)).toEqual(playfair);
+
+  const ubuntu = fontFamilyInfo("Ubuntu", web, null, catalog);
+  expect(ubuntu.source).toBe("google");
+  expect(ubuntu.license).toBe("UFL");
+
+  const aclonica = fontFamilyInfo("Aclonica", web, null, catalog);
+  expect(aclonica.source).toBe("google");
+  expect(aclonica.license).toBe("Apache");
+
+  // Installed local copy takes precedence over the Google Fonts catalog.
+  const local = [{ family: "Playfair Display", style: "Regular" }];
+  expect(fontFamilyInfo("Playfair Display", web, local, catalog)).toEqual({
+    family: "Playfair Display",
+    source: "local",
+    localFontsChecked: true,
+    faces: [{ style: "Regular", weight: "400" }],
+  });
+
+  // Bundled web fonts still win over the catalog.
+  expect(fontFamilyInfo("Inter", web, null, catalog).source).toBe("web");
+
+  // Dynamically loaded Google faces in document.fonts still report catalog metadata and license.
+  const loadedGoogle = [...web, { family: "Playfair Display", weight: "400 900", style: "normal" }];
+
+  expect(fontFamilyInfo("Playfair Display", loadedGoogle, null, catalog)).toMatchObject({
+    family: "Playfair Display",
+    source: "google",
+    category: "serif",
+    license: "OFL",
   });
 });
