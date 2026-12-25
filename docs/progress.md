@@ -594,8 +594,12 @@ Frames can now be promoted to reusable main components, instantiated across page
 
 Draftroom now supports Mesh, Grain and Halftone procedural fills as a discriminated `Fill` variant alongside solid, gradient and image fills. The deterministic 2D renderer respects corner radius, clipping, fill opacity and pause state, while inspector controls commit parameter edits in one undoable step. PNG, JPEG, WebP, SVG, offline HTML, Layer CSS and React/Tailwind exports embed deterministic static fallback frames plus `draftroom-shader` configuration metadata that round-trips on HTML import. [Core shader tests](../packages/core/src/shaders.test.ts), [renderer tests](../apps/editor/src/shader-render.test.ts) and [browser tests](../apps/editor/e2e/shaders.spec.ts) verify validation, live rendering and exports.
 
+## Crisp vector rendering and HiDPI large-document performance
+
+Vector paths now support `vectorEffect: "non-scaling-stroke"`, line cap, line join and fill-rule controls in the inspector, SVG import and JSX export, while resizing vector group containers scales unpinned children proportionally without breaking pinned constraints. Canvas rendering now memoizes unchanged layer branches, culls offscreen root artboards (with offscreen fallback for inactive/culled measurements), coalesces wheel and pointermove bursts on `requestAnimationFrame` and aligns pixel-grid hairlines to `devicePixelRatio`. [Vector unit tests](../apps/editor/src/vector-rendering.test.ts) and [browser tests](../apps/editor/e2e/vector-hi-dpi.spec.ts) verify 800% vector sharpness, non-scaling strokes and 250-layer interaction at DPR 2.
+
 ## Next
 
-Integrate the remaining active Wave 1 and Wave 2 branches (`rendering.vector-and-svg`, `rendering.high-dpi-performance`, `desktop.*`, `text.rich-ranges`, `import.web-snapshot`, `import.generate-*` / `mcp.image-generation`, `mcp.find-nodes`, `mcp.component-modules`, `mcp.component-links`) and check WebKit/Safari viewing (`documents.safari-viewing`). Team workspaces and collaboration remain outside version one.
+Integrate the remaining 5 active worktree branches (`desktop.*`, `text.rich-ranges`, `import.web-snapshot`, `import.generate-*` / `mcp.image-generation`, and `mcp.find-nodes` / `mcp.component-modules` / `mcp.component-links`) and check WebKit/Safari viewing (`documents.safari-viewing`). Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

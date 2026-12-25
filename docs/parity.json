@@ -1223,7 +1223,7 @@
       "id": "rendering.vector-and-svg",
       "area": "rendering",
       "title": "Crisp vector geometry and embedded SVG rendering",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Vector shapes, custom paths, and embedded SVGs remain razor-sharp at arbitrary zoom levels from 10% to 800% without raster blurriness.",
       "acceptanceCriteria": [
         "Zooming to 400%+ keeps vector edges, strokes, and SVG paths crisp without pixelation.",
@@ -1231,10 +1231,10 @@
         "Resizing vector containers preserves aspect ratio or path scaling according to constraints."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/vector-hi-dpi.spec.ts",
         "parityComparison": null
       },
-      "notes": "The pen and SVG importer render native paths, including compound contours, caps and joins. Unequal stroke scaling, advanced paints and the full zoom range remain open."
+      "notes": "Vector paths support non-scaling-stroke, line caps, line joins and fill rules across canvas rendering, inspector controls, SVG import and JSX export. Resizing vector group containers scales unpinned children proportionally while respecting pins and limits, and native SVG geometry stays crisp through 800% zoom. Unit tests live in apps/editor/src/vector-rendering.test.ts and packages/core/src/path.test.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "rendering.shaders-and-textures",
@@ -1257,7 +1257,7 @@
       "id": "rendering.high-dpi-performance",
       "area": "rendering",
       "title": "HiDPI sharpness and large-document frame pacing",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Documents with 100+ mixed frames, text layers, and effects maintain crisp HiDPI rendering and smooth interactive pan/zoom/drag responsiveness.",
       "acceptanceCriteria": [
         "Canvas rendering accounts for devicePixelRatio so 1px hairlines and text stay crisp on HiDPI screens.",
@@ -1265,10 +1265,10 @@
         "Offscreen artboards do not degrade interaction latency on the visible viewport."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/vector-hi-dpi.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Memoized LayerBranch rendering, world-viewport culling of offscreen root artboards (with offscreen measurement fallback), RAF-coalesced wheel and pointermove bursts, and DPR-aligned pixel grid hairlines keep 250-layer documents sharp at deviceScaleFactor 2 and responsive during pan, zoom and drag. Unit tests live in apps/editor/src/vector-rendering.test.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "output.html-css-export",
