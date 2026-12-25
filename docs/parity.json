@@ -1240,7 +1240,7 @@
       "id": "rendering.shaders-and-textures",
       "area": "rendering",
       "title": "Procedural shader and texture fills",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Procedural shader fills (such as mesh gradients, grain, or animated WebGL/Canvas shaders) render smoothly inside layers with editable parameters and deterministic export fallbacks.",
       "acceptanceCriteria": [
         "Adding a shader fill renders live inside the layer bounds (respecting corner radius and clipping) and updates immediately as parameters change.",
@@ -1248,10 +1248,10 @@
         "Code export emits runnable shader configuration or documented fallback markup."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/shaders.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Mesh, grain and halftone procedural fills render deterministically inside rounded clipped layer bounds with editable colors, scale, intensity, seed, speed and pause toggle. Raster, SVG, offline HTML, CSS and React/Tailwind exports emit deterministic static PNG data-URI fallbacks plus draftroom-shader configuration metadata and round-trip on HTML import. Unit tests live in packages/core/src/shaders.test.ts and apps/editor/src/shader-render.test.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "rendering.high-dpi-performance",

@@ -590,8 +590,12 @@ Top-level artboards now support named responsive breakpoints (including Mobile 3
 
 Frames can now be promoted to reusable main components, instantiated across pages, nested inside other components, customized with selective slot overrides and variant/text/boolean properties, exported as typed React TSX props, and detached into standalone editable layers. Edits to a main component propagate across linked instances while preserving non-conflicting overrides, and deleting a main component detaches existing instances gracefully while remaining undoable. [Core component tests](../packages/core/src/components.test.ts) and [browser tests](../apps/editor/e2e/components.spec.ts) cover all four component workflows, reload persistence and compiled TSX output.
 
+## Procedural shader and texture fills
+
+Draftroom now supports Mesh, Grain and Halftone procedural fills as a discriminated `Fill` variant alongside solid, gradient and image fills. The deterministic 2D renderer respects corner radius, clipping, fill opacity and pause state, while inspector controls commit parameter edits in one undoable step. PNG, JPEG, WebP, SVG, offline HTML, Layer CSS and React/Tailwind exports embed deterministic static fallback frames plus `draftroom-shader` configuration metadata that round-trips on HTML import. [Core shader tests](../packages/core/src/shaders.test.ts), [renderer tests](../apps/editor/src/shader-render.test.ts) and [browser tests](../apps/editor/e2e/shaders.spec.ts) verify validation, live rendering and exports.
+
 ## Next
 
-Integrate the remaining active branches (`text.rich-ranges`, `rendering.shaders-and-textures`, `import.web-snapshot`, `rendering.vector-and-svg`, `rendering.high-dpi-performance`, `desktop.*`, `import.generate-*` / `mcp.image-generation`) and add the component-dependent MCP workflows (`mcp.find-nodes`, `mcp.component-modules`, `mcp.component-links`). Team workspaces and collaboration remain outside version one.
+Integrate the remaining active Wave 1 and Wave 2 branches (`rendering.vector-and-svg`, `rendering.high-dpi-performance`, `desktop.*`, `text.rich-ranges`, `import.web-snapshot`, `import.generate-*` / `mcp.image-generation`, `mcp.find-nodes`, `mcp.component-modules`, `mcp.component-links`) and check WebKit/Safari viewing (`documents.safari-viewing`). Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.
