@@ -578,7 +578,7 @@ Draftroom now exposes read-only and optional file-scoped edit tools to eligible 
 
 ## Figma JSON and clipboard import
 
-Opening a Figma JSON export or pasting marked JSON/SVG Figma clipboard payloads now creates editable native Draftroom layers in one undoable step. The [Figma importer](../apps/editor/src/import-figma.ts) preserves hierarchy, auto-layout, per-edge padding, corner radii, fills, strokes, typography and vector geometry while reporting unsupported constructs in an omission summary and rejecting malformed payloads without changing the document. Pen editing also uses measured vector positions inside auto-layout frames. [Unit tests](../apps/editor/src/import-figma.test.ts) and [browser tests](../apps/editor/e2e/figma-import.spec.ts) cover both JSON file open and clipboard paste. Proprietary binary clipboard payloads and live component links remain unsupported.
+Opening a Figma JSON export or pasting marked JSON/SVG Figma clipboard payloads now creates editable native Draftroom layers in one undoable step. The [Figma importer](../apps/editor/src/import-figma.ts) preserves hierarchy, auto-layout, per-edge padding, corner radii, fills, strokes, typography and vector geometry while reporting unsupported constructs in an omission summary and rejecting malformed payloads without changing the document. Pen editing also uses measured vector positions inside auto-layout frames. [Unit tests](../apps/editor/src/import-figma.test.ts) and [browser tests](../apps/editor/e2e/figma-import.spec.ts) cover both JSON file open and clipboard paste. The importer also reads Figma's binary clipboard format, including paste on top and paste to replace. Components arrive as detached layers. Missing images can be fetched with a Figma token, which is not saved. The binary tests use generated payloads. A copy from the real Figma app is still untested, and live component links remain unsupported.
 
 ## Responsive breakpoint artboards
 
@@ -634,4 +634,4 @@ The desktop host does not serve this image endpoint yet. Mount `createRemoteImag
 
 124 scenarios have a passing product test, 28 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
 
-Next, merge the multiplayer server once its fixes for lost edits pass review. Comments, sharing and invitations build on it. Fonts, shaders, Figma clipboard import and the Electron shell are in progress on separate branches.
+Next, merge the multiplayer server once its fixes for lost edits pass review. Comments, sharing and invitations build on it. Fonts, shaders and the Electron shell are in progress on separate branches. The shader branch must render at full resolution and keep the look of old halftone files before it merges.
