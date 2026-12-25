@@ -1,5 +1,5 @@
 import { Effect, Predicate } from "effect";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createGoogleFontCache } from "./google-fonts-cache.ts";
 import { GoogleFontLoadError, loadGoogleFontFace } from "./google-fonts-loader.ts";
 
@@ -263,6 +263,36 @@ describe("Google Fonts bounded cache and privacy loader", () => {
     expect(storedFaces.has("http://127.0.0.1:9000/gamma.woff2")).toBe(true);
     expect(storedSheets.has("http://127.0.0.1:9000/css2?family=Gamma")).toBe(true);
   });
+
+  it("does not rewrite a font on every read just to record its last use", async () => {
+    const backing: BackingStores = new Map();
+    restoreIdb = installMockIndexedDb(backing);
+    const cache = createGoogleFontCache({ persistent: true });
+    const url = "http://127.0.0.1:9000/alpha.woff2";
+
+    await Effect.runPromise(
+      cache.putFace({
+        url,
+        family: "Alpha",
+        style: "normal",
+        weight: "400",
+        bytes: new Uint8Array(400),
+        accessedAt: 100,
+      }),
+    );
+
+    const store = backing.get("faces");
+
+    if (store === undefined) throw new Error("Expected a saved font");
+    const writes = vi.spyOn(store, "set");
+
+    await Effect.runPromise(cache.getFace(url));
+    expect(writes).toHaveBeenCalledTimes(1);
+    await Effect.runPromise(cache.getFace(url));
+    await Effect.runPromise(cache.getFace(url));
+    expect(writes).toHaveBeenCalledTimes(1);
+  });
+
   it("evicts least-recently-accessed faces when exceeding the byte limit", async () => {
     const cache = createGoogleFontCache({ maxBytes: 10, persistent: false });
 

@@ -92,6 +92,8 @@ export type GoogleFontCache = {
   readonly clear: () => Effect.Effect<void>;
 };
 
+const useSaveIntervalMs = 24 * 60 * 60 * 1000;
+
 const dbName = "draftroom-google-fonts-v1";
 
 const faceStoreName = "faces";
@@ -293,6 +295,7 @@ export function createGoogleFontCache(
   const sheets = new Map<string, CachedStylesheet>();
   const faceIndex = new Map<string, FaceIndexEntry>();
   const sheetIndex = new Map<string, SheetIndexEntry>();
+  const savedUses = new Map<string, number>();
   let bytesUsed = 0;
   let dbPromise: Promise<IDBDatabase | null> | null = null;
   let hydratedPromise: Promise<void> | null = null;
@@ -302,6 +305,20 @@ export function createGoogleFontCache(
     dbPromise ??= openDb();
 
     return dbPromise;
+  }
+
+  /** Save the last use at most once a day, because each save rewrites the whole font. */
+  async function persistUse(
+    database: IDBDatabase | null,
+    storeName: string,
+    previousUse: number,
+    entry: CachedFontFace | CachedStylesheet,
+  ): Promise<void> {
+    const savedUse = savedUses.get(entry.url) ?? previousUse;
+
+    if (database === null || entry.accessedAt - savedUse < useSaveIntervalMs) return;
+    savedUses.set(entry.url, entry.accessedAt);
+    await idbWrite(database, storeName, entry);
   }
 
   function removeSheet(url: string, evictedSheets: string[]): void {
@@ -456,7 +473,7 @@ export function createGoogleFontCache(
 
             if (meta !== undefined) meta.accessedAt = refreshed.accessedAt;
 
-            if (database !== null) await idbWrite(database, sheetStoreName, refreshed);
+            await persistUse(database, sheetStoreName, memory.accessedAt, refreshed);
 
             return refreshed;
           }
@@ -470,7 +487,7 @@ export function createGoogleFontCache(
           const meta = sheetIndex.get(url);
 
           if (meta !== undefined) meta.accessedAt = refreshed.accessedAt;
-          await idbWrite(database, sheetStoreName, refreshed);
+          await persistUse(database, sheetStoreName, stored.accessedAt, refreshed);
 
           return refreshed;
         },
@@ -507,7 +524,7 @@ export function createGoogleFontCache(
 
             if (meta !== undefined) meta.accessedAt = refreshed.accessedAt;
 
-            if (database !== null) await idbWrite(database, faceStoreName, refreshed);
+            await persistUse(database, faceStoreName, memory.accessedAt, refreshed);
 
             return refreshed;
           }
@@ -521,7 +538,7 @@ export function createGoogleFontCache(
           const meta = faceIndex.get(url);
 
           if (meta !== undefined) meta.accessedAt = refreshed.accessedAt;
-          await idbWrite(database, faceStoreName, refreshed);
+          await persistUse(database, faceStoreName, stored.accessedAt, refreshed);
 
           return refreshed;
         },
