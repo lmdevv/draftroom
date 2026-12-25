@@ -2,11 +2,12 @@ import { createContext, useEffect, useEffectEvent, useRef, useState } from "reac
 import { Effect, Option, Redacted, Schema } from "effect";
 import {
   fromSheet,
-  readDesign,
-  writeDesign,
+  readDesignWithComments,
+  writeDesignWithComments,
   type DesignFile,
   type LocalFamily,
 } from "@draftroom/core";
+import { commentStore } from "./comment-store.ts";
 import { desktopKey } from "./desktop-access.ts";
 import {
   DesktopEvent,
@@ -115,7 +116,10 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
   function save(target: string, overwrite: boolean) {
     const current = session.get().design;
-    const encoded = Effect.runSync(Effect.option(writeDesign(current)));
+
+    const encoded = Effect.runSync(
+      Effect.option(writeDesignWithComments(current, commentStore.getThreadsForExport())),
+    );
 
     if (Option.isNone(encoded)) {
       setError("Could not encode this document.");
@@ -140,6 +144,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         setConflict(false);
         setSaved(blank);
         session.loadDesktop(blank);
+        commentStore.loadOpenedFileComments(session.get().directory.current.id, []);
         break;
       }
 
@@ -188,7 +193,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       Opened: (next) => {
         const expected = pending.current;
         pending.current = null;
-        const parsed = Effect.runSync(Effect.option(readDesign(next.source)));
+        const parsed = Effect.runSync(Effect.option(readDesignWithComments(next.source)));
 
         if (Option.isNone(parsed) || (session.get().design !== expected && !confirmDiscard())) {
           send(request.Detach.make({}));
@@ -200,11 +205,15 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         }
 
         setPath(next.path);
-        setSaved(parsed.value);
+        setSaved(parsed.value.design);
         setRecent(next.recent);
         setConflict(false);
         setError("");
-        session.loadDesktop(parsed.value);
+        session.loadDesktop(parsed.value.design);
+        commentStore.loadOpenedFileComments(
+          session.get().directory.current.id,
+          parsed.value.comments,
+        );
       },
       Exists: (next) => {
         pending.current = null;

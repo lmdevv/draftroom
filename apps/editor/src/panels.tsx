@@ -27,6 +27,7 @@ import {
   Hand,
   Lock,
   LockOpen,
+  MessageCircle,
   MousePointer2,
   PenTool,
   Pin as PinIcon,
@@ -76,6 +77,7 @@ const icons = {
   Text: Type,
   Select: MousePointer2,
   Hand,
+  Comment: MessageCircle,
 };
 
 export type Tool = keyof typeof icons;
@@ -88,6 +90,7 @@ export const keys = new Map<string, Tool>([
   ["o", "Ellipse"],
   ["p", "Path"],
   ["t", "Text"],
+  ["c", "Comment"],
 ]);
 
 export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => void }) {
