@@ -107,6 +107,7 @@ type Gesture =
     ));
 
 type View = {
+  working: ReadonlySet<LayerId> | undefined;
   dropImages: (files: readonly File[], point: Point) => Promise<void>;
   cssHost: HTMLDivElement | null;
   fillIndex: number;
@@ -311,6 +312,7 @@ function wheelInput(event: WheelEvent, stage: HTMLElement): WheelInput {
 }
 
 export function Canvas({
+  working,
   dropImages,
   cssHost,
   fillIndex,
@@ -1026,6 +1028,7 @@ export function Canvas({
             ?.filter(isVisibleArtboard)
             .map((layer) => (
               <ArtboardTitle
+                working={working?.has(layer.id) === true}
                 key={layer.id}
                 layer={layer}
                 zoom={camera.zoom}

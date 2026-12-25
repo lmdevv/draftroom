@@ -25,6 +25,8 @@ import { importHtml } from "./import-html.ts";
 import { stylePatch } from "./mcp-style.ts";
 import type { EditCall } from "./mcp-protocol.ts";
 
+type FileEdit = Exclude<EditCall, { name: "finish_working_on_nodes" }>;
+
 function fresh() {
   return LayerId.make(crypto.randomUUID());
 }
@@ -65,7 +67,7 @@ function removal(sheet: Sheet, ids: readonly LayerId[]) {
 /** Plan the complete edit without publishing intermediate sheets or mutating selection. */
 const planLayers = Effect.fn("mcp.planLayers")(function* (
   call: Exclude<
-    EditCall,
+    FileEdit,
     {
       name:
         | "create_page"
@@ -197,7 +199,7 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
 
 /** Resolve a file edit against one revision before the session takes ownership of history. */
 export const planEdit = Effect.fn("mcp.planEdit")(function* (
-  call: EditCall,
+  call: FileEdit,
   file: DesignFile,
   stage: HTMLElement,
 ) {

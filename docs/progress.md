@@ -522,8 +522,14 @@ The [Atlas tests](../apps/editor/e2e/mcp-pdf.spec.ts) use a read-only client to 
 
 Tests decode PDF image streams, check both colors and dimensions, export the current selection and check that hidden, missing, repeated, oversized and nested targets cannot produce a partial document. A failed worker load leaves the next export usable. With a cold dependency cache, the first export disconnected MCP until Vite prebundled the writer. The cold-start run now passes. Artwork and text are rasterized. The page ordering rule and CSS pixel conversion are Draftroom choices pending direct comparison.
 
+## Artboard activity during MCP edits
+
+The [Beacon tests](../apps/editor/e2e/mcp-activity.spec.ts) connect a local MCP client, edit Amber and a child of Moss together, then finish Amber through a descendant. I inspected both badges and the remaining Moss badge in Chromium. At low zoom the badge became wider than the artboard, so narrow titles now use a dot. Finishing leaves saved JSON, selection and exported JSX unchanged. One undo reverses the batch. A draft title survives a finish request.
+
+Activity follows edits on inactive pages and clears on disconnect or file change. [Unit tests](../apps/editor/src/mcp-activity.test.ts) cover reparenting, layer order, deleted boards, token updates and unchanged layers cloned by validation. Draftroom marks a board after a successful content change and keeps it marked until the client finishes or the connection ends. The timing and badge design await direct comparison.
+
 ## Next
 
-Show which artboards an MCP client is editing. Check clearing one board, clearing all and disconnecting without changing document history. Team workspaces and collaboration remain outside version one.
+Check font family availability through MCP. Distinguish bundled web fonts, local families, generic CSS choices and unavailable names. Keep lookup read-only and avoid triggering a permission dialog from an agent request. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

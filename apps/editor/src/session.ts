@@ -478,7 +478,7 @@ const edit = Effect.fn("document.edit")(function* (
       const next =
         design === before ? current : yield* record(current, reconcileTokens(design, before));
 
-      return [next.sheet, next] as const;
+      return [{ sheet: next.sheet, design: next.design }, next] as const;
     }),
   );
 });

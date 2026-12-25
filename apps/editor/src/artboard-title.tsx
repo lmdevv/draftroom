@@ -9,12 +9,14 @@ export function isVisibleArtboard(layer: Layer) {
 
 /** Keep the label outside the frame's opacity and clipping, in its rotated coordinate space. */
 export function ArtboardTitle({
+  working,
   layer,
   zoom,
   selected,
   editing,
   finish,
 }: {
+  working: boolean;
   layer: Layer;
   zoom: number;
   selected: boolean;
@@ -59,24 +61,39 @@ export function ArtboardTitle({
         transform: "rotate(" + String(layer.rotation) + "deg)",
       }}
     >
-      <span
-        className="caption"
-        data-artboard={layer.id}
-        data-selected={selected || undefined}
-        title={layer.name}
+      <div
+        className="caption-space"
         style={{
           bottom: "calc(100% + " + String(borderOutsets(layer.border).top) + "px)",
           transform: "scale(" + String(1 / zoom) + ")",
-          maxWidth: editing ? undefined : "min(280px, " + String(zoom * 100) + "%)",
-          pointerEvents: layer.locked ? "none" : "auto",
+          width: String(zoom * 100) + "%",
         }}
       >
-        {editing ? (
-          <LayerName layer={layer} field={{ kind: "caption", finish }} />
-        ) : (
-          layer.name || "Untitled"
-        )}
-      </span>
+        <span
+          className="caption"
+          data-artboard={layer.id}
+          data-selected={selected || undefined}
+          title={layer.name}
+          style={{
+            maxWidth: editing ? undefined : "min(280px, 100%)",
+            pointerEvents: layer.locked ? "none" : "auto",
+          }}
+        >
+          {working ? (
+            <output
+              className="caption-activity"
+              aria-label={"MCP editing " + (layer.name || "Untitled")}
+            >
+              MCP
+            </output>
+          ) : null}
+          {editing ? (
+            <LayerName layer={layer} field={{ kind: "caption", finish }} />
+          ) : (
+            layer.name || "Untitled"
+          )}
+        </span>
+      </div>
     </div>
   );
 }

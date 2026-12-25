@@ -238,22 +238,25 @@ A single request accepts up to 100 different artboards and 33,554,432 rendered p
 
 The connection starts read-only. To grant edit access, disconnect, check **Allow edits to this file**, choose **Enable editing** and copy the new token. The orange **MCP · Edit** indicator stays visible while editing is active. Anyone with this token can read all layers in this file, including hidden ones, edit pages and change or delete editable layers and design tokens. Opening another file, creating a document or crossing a file boundary in undo or redo disconnects the client. Importing HTML adds layers to the current file.
 
+An orange **MCP** badge appears beside each artboard title after a client changes that artboard or its contents. Narrow titles show a dot. Call `finish_working_on_nodes` with an artboard or child ID to clear its badge. Omit `nodeIds` to clear all badges across pages. Disconnecting also clears them. Badges stay out of saved files, exports and undo history.
+
 Each batch that changes the file takes one undo step. Invalid updates reject the whole batch. Finish any active input or gesture before editing. A lost reply or `OutcomeUnknown` means the edit may have landed. Inspect the file before sending another request.
 
-| Tool               | Input                                                                                                                                     |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `create_tokens`    | `tokens` with a `kind`, `name` and Base `value` for each new token.                                                                       |
-| `set_tokens`       | `updates` with `kind`, `id` and a new `name`, `value` or both. Use `delete: true` alone with `kind` and `id` to remove a token.           |
-| `create_page`      | Optional `name` and `icon`. Returns the `pageId` of a new page after the current one.                                                     |
-| `update_pages`     | `updates` with a `pageId` and a new `name`, `icon` or both. Use `null` to reset the icon.                                                 |
-| `arrange_pages`    | Complete `order` of page and divider IDs. Insert `{"type":"divider"}` for each new separator. Omit dividers listed in `removeDividerIds`. |
-| `create_artboard`  | `name` and `styles` with positive width and height. Supply `pageId` to target another page                                                |
-| `write_html`       | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Uses the editor’s HTML importer                                      |
-| `rename_nodes`     | `updates` with `nodeId` and `name`                                                                                                        |
-| `set_text_content` | `updates` with `nodeId` and `html`. Use escaped text and optional `<br>` breaks                                                           |
-| `update_styles`    | `updates` with `nodeIds` and `styles`                                                                                                     |
-| `move_nodes`       | `moves` with `nodeId` and either `before`, `after` or `parentId` with an optional zero-based `index`. A null parent moves to the canvas   |
-| `delete_nodes`     | `nodeIds` identifying branches to remove                                                                                                  |
+| Tool                      | Input                                                                                                                                     |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `create_tokens`           | `tokens` with a `kind`, `name` and Base `value` for each new token.                                                                       |
+| `set_tokens`              | `updates` with `kind`, `id` and a new `name`, `value` or both. Use `delete: true` alone with `kind` and `id` to remove a token.           |
+| `create_page`             | Optional `name` and `icon`. Returns the `pageId` of a new page after the current one.                                                     |
+| `update_pages`            | `updates` with a `pageId` and a new `name`, `icon` or both. Use `null` to reset the icon.                                                 |
+| `arrange_pages`           | Complete `order` of page and divider IDs. Insert `{"type":"divider"}` for each new separator. Omit dividers listed in `removeDividerIds`. |
+| `create_artboard`         | `name` and `styles` with positive width and height. Supply `pageId` to target another page                                                |
+| `write_html`              | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Uses the editor’s HTML importer                                      |
+| `rename_nodes`            | `updates` with `nodeId` and `name`                                                                                                        |
+| `set_text_content`        | `updates` with `nodeId` and `html`. Use escaped text and optional `<br>` breaks                                                           |
+| `update_styles`           | `updates` with `nodeIds` and `styles`                                                                                                     |
+| `move_nodes`              | `moves` with `nodeId` and either `before`, `after` or `parentId` with an optional zero-based `index`. A null parent moves to the canvas   |
+| `delete_nodes`            | `nodeIds` identifying branches to remove                                                                                                  |
+| `finish_working_on_nodes` | Optional `nodeIds` with 1 to 100 artboard or descendant IDs. Unknown IDs have no effect.                                                  |
 
 Both token tools return the resulting `colorTokens`, `numberVariables` and `typographyTokens` lists. Names must be unique within a kind, ignoring case. New tokens start unbound. Use `color` with a six-digit hex color such as `#3e6953`, `number` with a nonnegative pixel value or `typography` with the full `{ fontSize, typography }` value shown by `get_tokens`.
 

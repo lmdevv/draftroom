@@ -187,6 +187,11 @@ const typography = tokenSchemas("typography", TypographyToken.fields);
 /** These calls are only available on a separate file-scoped edit connection. */
 export const editTools = [
   tool(
+    "finish_working_on_nodes",
+    "Clear MCP activity on the artboards containing these nodes. Omit nodeIds to clear all artboards in this file. Leaves the document and undo history unchanged.",
+    Schema.Struct({ nodeIds: Schema.optionalKey(boundedNodeIds(100)) }),
+  ),
+  tool(
     "create_tokens",
     "Create unbound color, number or typography tokens in a single undo step. Use unique names within each kind. Returns the file token lists with assigned IDs.",
     Schema.Struct({

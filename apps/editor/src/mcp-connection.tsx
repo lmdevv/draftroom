@@ -1,10 +1,19 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { Effect, Redacted, Schema, Option, Match } from "effect";
 import type { LayerId } from "@draftroom/core";
 import { EditCall, Greeting, Query, type Reply } from "./mcp-protocol.ts";
 import { describePages } from "./mcp-search.ts";
 import { tokenLists } from "./mcp-bindings.ts";
 import { planEdit } from "./mcp-edit.ts";
+import { finishWorking, workingAfterEdit } from "./mcp-activity.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
 import { session } from "./session.ts";
 import { McpControls } from "./mcp-controls.tsx";
@@ -27,8 +36,11 @@ type Connection =
   | { readonly status: "off" | "failed"; readonly file: null }
   | { readonly status: "connecting" | "connected"; readonly file: symbol | null };
 
+export type McpActivity = { readonly file: symbol; readonly boards: ReadonlySet<LayerId> };
+
 type LiveEditor = Omit<Inspection, "stage"> & {
   file: symbol;
+  setActivity: Dispatch<SetStateAction<McpActivity | null>>;
   busy: () => boolean;
   removeFromSelection: (removed: ReadonlySet<LayerId>) => void;
   stage: { readonly current: HTMLElement | null };
@@ -36,6 +48,7 @@ type LiveEditor = Omit<Inspection, "stage"> & {
 
 /** A session is bound to the current tab and is never restored from storage. */
 export function McpConnection(editor: LiveEditor) {
+  const { setActivity } = editor;
   const [connection, setConnection] = useState<Connection>({ status: "off", file: null });
   const access = connection.file;
   const expired = access !== null && access !== editor.file;
@@ -60,7 +73,7 @@ export function McpConnection(editor: LiveEditor) {
     if (!active || stage === null || (editing && session.get().file !== access))
       return Effect.succeed({ id, isError: true, data: { code: "EditorUnavailable" } });
 
-    if (isEdit(call) && editor.busy())
+    if (isEdit(call) && call.name !== "finish_working_on_nodes" && editor.busy())
       return Effect.succeed({ id, isError: true, data: { code: "EditorBusy" } });
 
     const action = Effect.gen(function* () {
@@ -74,8 +87,33 @@ export function McpConnection(editor: LiveEditor) {
       }
 
       if (access === null) return yield* new ReadOnly();
+
+      if (call.name === "finish_working_on_nodes") {
+        setActivity((current) =>
+          current?.file === access
+            ? {
+                file: access,
+                boards: finishWorking(current.boards, editor.design, call.arguments.nodeIds),
+              }
+            : current,
+        );
+
+        return { data: { finished: true } };
+      }
+
       const batch = yield* planEdit(call, editor.design, stage);
-      const next = yield* session.edit(access, editor.design, batch.design);
+      const { sheet: next, design } = yield* session.edit(access, editor.design, batch.design);
+
+      if (batch.kind !== "pages") {
+        setActivity((current) => ({
+          file: access,
+          boards: workingAfterEdit(
+            current?.file === access ? current.boards : new Set(),
+            editor.design,
+            design,
+          ),
+        }));
+      }
 
       if (batch.kind === "layers" || batch.kind === "move") {
         const remaining = new Set(next.layers.map((item) => item.id));
@@ -183,6 +221,8 @@ export function McpConnection(editor: LiveEditor) {
 
     function close() {
       lifetime.abort();
+
+      if (editing) setActivity(null);
       credential.current = null;
       socket.removeEventListener("message", receive);
       socket.removeEventListener("close", fail);
@@ -227,7 +267,7 @@ export function McpConnection(editor: LiveEditor) {
     socket.addEventListener("message", receive);
 
     return close;
-  }, [active, editing]);
+  }, [active, editing, setActivity]);
 
   function copyToken() {
     const token = credential.current;

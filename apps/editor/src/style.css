@@ -370,11 +370,14 @@ main[data-interface="hidden"] {
   pointer-events: none;
   z-index: 3;
 }
-.caption {
+.caption-space {
   position: absolute;
   left: 0;
-  bottom: 100%;
   transform-origin: left bottom;
+  container-type: inline-size;
+}
+.caption {
+  display: block;
   width: max-content;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -385,6 +388,30 @@ main[data-interface="hidden"] {
   line-height: 16px;
   font-weight: 500;
   cursor: grab;
+}
+.caption-activity {
+  display: inline-block;
+  margin-right: 5px;
+  padding: 0 5px;
+  border-radius: 5px;
+  background: #fff1e6;
+  box-shadow: inset 0 0 0 1px #f3a661;
+  color: #9a3412;
+  font-size: 10px;
+  font-weight: 600;
+  pointer-events: none;
+}
+/* Reserve room for the name when the whole frame is narrower than a short title. */
+@container (width < 76px) {
+  .caption-activity {
+    width: 7px;
+    height: 7px;
+    margin-right: 3px;
+    padding: 0;
+    vertical-align: middle;
+    background: #df570c;
+    font-size: 0;
+  }
 }
 .caption[data-selected],
 .caption:hover {

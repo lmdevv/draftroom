@@ -2089,17 +2089,17 @@
       "id": "mcp.working-indicators",
       "area": "mcp",
       "title": "Show which artboards an agent is editing",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Users follow the progress of an agent working on two artboards.",
       "acceptanceCriteria": [
         "Observe the working indicator while each artboard is being edited.",
         "Finish work on one artboard, then clear remaining indicators without modifying content."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp-activity.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper MCP advertises finish_working_on_nodes. Live comparison pending."
+      "notes": "Beacon checks badges after committed edits, selective finish by root or descendant, clearing all, inactive pages, disconnect and file changes. Saved JSON, selection, JSX and undo history survive finish requests. Indicator timing and appearance await direct comparison."
     },
     {
       "id": "mcp.page-management",

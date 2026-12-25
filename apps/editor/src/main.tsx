@@ -86,7 +86,7 @@ import { arrangementEdits, type Arrangement } from "./arrange.ts";
 import { stackShortcut } from "./stack-controls.tsx";
 import { arrangementShortcut } from "./arrange-controls.tsx";
 import { textShortcuts } from "./typography.ts";
-import { McpConnection } from "./mcp-connection.tsx";
+import { McpConnection, type McpActivity } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
 import { layerSource, type CopyOptions } from "./copy-layer.ts";
 import type { ExportSize } from "./export-size.ts";
@@ -130,6 +130,7 @@ function Editor() {
   const wheel = useWheelSettings();
   const [direct, setDirect] = useState(false);
   const [selection, setSelection] = useState(new Set<LayerId>());
+  const [activity, setActivity] = useState<McpActivity | null>(null);
   const [folds, fold] = useReducer(foldLayers, initialFolds);
   const [tool, choose] = useState<Tool>("Select");
 
@@ -1045,6 +1046,7 @@ function Editor() {
         location.protocol === "http:" &&
         ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) ? (
           <McpConnection
+            setActivity={setActivity}
             design={design}
             file={activeFile}
             busy={() => sample !== null || isEditing(document.activeElement) || hasActiveGesture()}
@@ -1194,6 +1196,7 @@ function Editor() {
         }
       >
         <Canvas
+          working={activity?.file === activeFile ? activity.boards : undefined}
           dropImages={addImages}
           cssHost={cssHost}
           fillIndex={fillIndex}
