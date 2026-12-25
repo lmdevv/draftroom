@@ -80,3 +80,17 @@ export function parseRoomFragment(hash: string, fallbackWsUrl?: string): RoomCon
     color,
   };
 }
+
+/**
+ * Resolve the initial multiplayer room config for this browsing context.
+ * Desktop tabs (`isDesktop === true`) stay strictly isolated from browser collaboration rooms and storage.
+ */
+export function resolveInitialRoomConfig(
+  hash: string,
+  isDesktop: boolean,
+  fallbackWsUrl?: string,
+): RoomConfig | null {
+  if (isDesktop) return null;
+
+  return parseRoomFragment(hash, fallbackWsUrl);
+}

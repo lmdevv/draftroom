@@ -20,7 +20,7 @@ import {
   type DesignFile,
   type SyncPatch,
 } from "@draftroom/core";
-import { parseRoomFragment, type RoomConfig } from "./collab-config.ts";
+import { parseRoomFragment, resolveInitialRoomConfig, type RoomConfig } from "./collab-config.ts";
 import { collab, CollabClient } from "./collab-client.ts";
 import {
   createMemoryCollabStorage,
@@ -637,5 +637,13 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
     expect(afterRedo.find((l) => l.id === rect.id)?.x).toBe(120);
     expect(afterRedo.find((l) => l.id === rect.id)?.fill).toBe("#e04f5f");
     expect(afterRedo.find((l) => l.id === remoteRect.id)).toBeDefined();
+  });
+
+  it("ignores room fragments when running inside a desktop tab so collaboration and desktop storage stay isolated", () => {
+    const hash = "#room=room_iso_1&token=secret-token&server=ws://127.0.0.1:41999/ws";
+    const browserConfig = resolveInitialRoomConfig(hash, false);
+    expect(browserConfig?.roomId).toBe("room_iso_1");
+
+    expect(resolveInitialRoomConfig(hash, true)).toBeNull();
   });
 });

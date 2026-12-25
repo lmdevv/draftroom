@@ -23,6 +23,7 @@ import {
   shaderSpeedBounds,
 } from "@draftroom/core";
 import { artworkFields } from "./artwork.ts";
+import { PdfQuality } from "./desktop-protocol.ts";
 import { FileId } from "./file-directory.ts";
 import { FolderId } from "./file-folders.ts";
 
@@ -60,6 +61,7 @@ const combinedPdf = Schema.Struct({
   nodeIds: Schema.optionalKey(boundedNodeIds(pdfPageLimit)),
   order: Schema.optionalKey(Schema.Literals(["canvas", "request"])),
   scale: Schema.optionalKey(Schema.Literals([1, 2, 3])),
+  quality: Schema.optionalKey(PdfQuality),
 });
 
 const screenshot = Schema.Struct({
@@ -173,7 +175,7 @@ export const tools = [
   ),
   tool(
     "export_combined_pdf",
-    "Return a PDF resource with one page per visible artboard. Supply distinct nodeIds or omit for the current selection. Defaults to file page, top edge and left edge order. Use order 'request' for the supplied order. Scale 1, 2 or 3 controls raster density only.",
+    "Return a PDF resource with one page per visible artboard at its exact CSS pixel size. Supply distinct nodeIds or omit for the current selection. Defaults to file page, top edge and left edge order. Use order 'request' for the supplied order. Quality ('high', 'medium', 'low') controls embedded raster image downsampling during vector printing; scale 1, 2 or 3 applies to plain-browser raster fallback.",
     combinedPdf,
   ),
   tool(

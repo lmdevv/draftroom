@@ -1,6 +1,6 @@
 {
   "extends": "../../tsconfig.base.json",
-  "include": ["src", "extension/*.js"],
+  "include": ["src"],
   "compilerOptions": {
     "plugins": [
       {
@@ -76,13 +76,10 @@
           "unnecessaryTypeofType": "error",
           "unstableApiUsage": "error"
         },
-        "diagnostics": false,
-        "allowedUnstableApis": ["@effect/platform-node/NodeRuntime"]
+        "diagnostics": false
       }
     ],
-    "allowJs": true,
-    "checkJs": true,
-    "types": ["node", "chrome"],
+    "types": ["node"],
     "lib": ["ESNext", "DOM"]
   }
 }

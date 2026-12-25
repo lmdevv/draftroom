@@ -8,10 +8,15 @@ import {
   type Layer,
   type LayerId,
 } from "@draftroom/core";
+import { desktopKey } from "./desktop-access.ts";
 import type { MissingFigmaImage } from "./import-figma.ts";
 import { readImage } from "./import-image.ts";
 
 const FIGMA_API_ORIGIN = "https://api.figma.com";
+
+const HOST_FIGMA_IMAGES_PATH = "/api/figma-images";
+
+const HOST_FETCH_IMAGE_PATH = "/api/fetch-image";
 
 const MAX_IMAGE_BYTES = 20 * 1024 * 1024;
 
@@ -128,6 +133,7 @@ type FetchFigmaImagesOptions = {
   readonly fileKey: string;
   readonly token: Redacted.Redacted;
   readonly items: readonly MissingFigmaImage[];
+  readonly useHostProxy?: boolean;
   readonly fetchImpl?: FigmaFetchLike;
   readonly decodeImageFile?: (file: File) => Effect.Effect<ImageFill, FigmaImageFetchError>;
 };
@@ -207,14 +213,28 @@ export const fetchFigmaImages = Effect.fn("figma.fetchImages")(function* (
 
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
 
+  const useHostProxy =
+    options.useHostProxy ?? (options.fetchImpl === undefined && desktopKey !== undefined);
+
   const response = yield* Effect.tryPromise({
     try: () =>
-      fetchImpl(apiUrl.toString(), {
-        method: "GET",
-        headers: { "X-Figma-Token": secret },
-        credentials: "omit",
-        referrerPolicy: "no-referrer",
-      }),
+      useHostProxy
+        ? fetchImpl(HOST_FIGMA_IMAGES_PATH, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "X-Figma-Token": secret,
+            },
+            body: JSON.stringify({ fileKey }),
+            credentials: "same-origin",
+            referrerPolicy: "no-referrer",
+          })
+        : fetchImpl(apiUrl.toString(), {
+            method: "GET",
+            headers: { "X-Figma-Token": secret },
+            credentials: "omit",
+            referrerPolicy: "no-referrer",
+          }),
     catch: () =>
       fetchError("NetworkFailed", "Could not reach api.figma.com. Check your connection."),
   });
@@ -275,11 +295,19 @@ export const fetchFigmaImages = Effect.fn("figma.fetchImages")(function* (
 
     const imageResp = yield* Effect.tryPromise({
       try: () =>
-        fetchImpl(safeUrl.toString(), {
-          method: "GET",
-          credentials: "omit",
-          referrerPolicy: "no-referrer",
-        }),
+        useHostProxy
+          ? fetchImpl(HOST_FETCH_IMAGE_PATH, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ url: safeUrl.toString() }),
+              credentials: "same-origin",
+              referrerPolicy: "no-referrer",
+            })
+          : fetchImpl(safeUrl.toString(), {
+              method: "GET",
+              credentials: "omit",
+              referrerPolicy: "no-referrer",
+            }),
       catch: () => undefined,
     }).pipe(Effect.orElseSucceed(() => undefined));
 

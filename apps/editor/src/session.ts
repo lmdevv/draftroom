@@ -135,12 +135,16 @@ const sendLayer = Effect.fn("layer.send")(function* (
 ) {
   if (request.destination === "clipboard") return yield* copyLayer(scene, layer, request);
 
-  const { name, blob, missingFonts } = yield* exportLayer(scene, layer, request);
-  yield* download(blob, name);
+  const exported = yield* exportLayer(scene, layer, request);
+  yield* download(exported.blob, exported.name);
+  const warnings = "warnings" in exported ? exported.warnings : undefined;
 
-  return missingFonts.length > 0
-    ? "Downloaded " + name + " (missing fonts: " + missingFonts.join(", ") + ")"
-    : "Downloaded " + name;
+  const base =
+    exported.missingFonts.length > 0
+      ? "Downloaded " + exported.name + " (missing fonts: " + exported.missingFonts.join(", ") + ")"
+      : "Downloaded " + exported.name;
+
+  return warnings !== undefined && warnings.length > 0 ? base + " · " + warnings.join(" ") : base;
 });
 
 const initial = desktopKey
@@ -1345,6 +1349,7 @@ export const session = {
             ),
           VectorFailure: () => report("Could not export SVG."),
           HtmlFailure: (error) => report(error.reason),
+          PdfFailure: () => report("Could not export PDF."),
           ShaderAssetFailure: ({ reason }) =>
             report(
               reason === "AssetTimeout"
