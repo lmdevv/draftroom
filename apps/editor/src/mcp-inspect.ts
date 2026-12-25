@@ -76,6 +76,8 @@ function renderedStyles(element: HTMLElement | undefined) {
     borderLeft: stroke.borderLeft,
     borderPlacement: overlay?.getAttribute("data-border") ?? "inside",
     borderRadius: box.borderRadius,
+    outline: box.outline,
+    outlineOffset: box.outlineOffset,
     transform: box.transform,
     color: inner.color,
     WebkitTextStrokeColor: inner.webkitTextStrokeColor,

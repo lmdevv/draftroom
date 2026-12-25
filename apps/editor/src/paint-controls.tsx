@@ -26,6 +26,7 @@ import {
   type LayerId,
 } from "@draftroom/core";
 import { FilterControls } from "./filter-controls.tsx";
+import { OutlineControls } from "./outline-controls.tsx";
 import { TokenControls } from "./token-controls.tsx";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
@@ -324,6 +325,14 @@ export function PaintControls({
       </section>
       {single ? (
         <StrokeEditor key={first.id} first={first} sample={sample} setColor={setColor} />
+      ) : null}
+      {single ? (
+        <OutlineControls
+          key={"outline-" + first.id}
+          layer={first}
+          sample={sample}
+          setColor={setColor}
+        />
       ) : null}
       {single ? (
         <section className="compositing">

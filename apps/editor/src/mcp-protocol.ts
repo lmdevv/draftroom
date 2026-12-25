@@ -421,7 +421,7 @@ export const editTools = [
   ),
   tool(
     "update_pages",
-    "Change page names or decorative icons in one undo step. Set icon to null to restore the default.",
+    "Change page names, decorative icons, or page background fills in one undo step. Set icon or fill to null to restore the default.",
     Schema.Struct({ updates: Schema.NonEmptyArray(PageUpdate) }),
   ),
   tool(

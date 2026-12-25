@@ -37,6 +37,7 @@ import {
   Ungroup,
 } from "lucide-react";
 import {
+  activePage,
   formatFilterCss,
   isBreakpointArtboard,
   typographyOf,
@@ -58,12 +59,15 @@ import { GuideControls, type GuideVisibility } from "./guide-controls.tsx";
 import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
 import { PaintControls, SampleButton, type PaintMode } from "./paint-controls.tsx";
+import { PageFillControls } from "./page-fill-controls.tsx";
+import { SelectionColorsControls } from "./selection-colors.tsx";
 import { StackControls } from "./stack-controls.tsx";
 import { ActiveMode } from "./token-controls.tsx";
 import { ThemeControls, currentMode } from "./theme-controls.tsx";
 import { NumberVariables } from "./number-variables.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
+import { TransformControls } from "./transform-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
 import { MetricInput, NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
 import { session } from "./session.ts";
@@ -1100,6 +1104,7 @@ export function Inspector({
         {css}
         {selection.size === 0 ? (
           <>
+            <PageFillControls page={activePage(design)} />
             <ThemeControls design={design} />
             <section>
               <label className="canvas-option">
@@ -1172,6 +1177,9 @@ export function Inspector({
             ["Paste", "⌘ / Ctrl V"],
             ["Duplicate", "⌘ / Ctrl D"],
             ["Rename layer", "⌘ / Ctrl R"],
+            ["Lock / Unlock", "⌘ / Ctrl Shift L"],
+            ["Unlock all", "⌘ / Ctrl Shift Alt L"],
+            ["Hide / Show", "⌘ / Ctrl Shift H"],
             ["Collapse layers", "Alt / Option L"],
             ["Minimize interface", "Shift ."],
             ["Hide interface", "⌘ / Ctrl ."],
@@ -1349,6 +1357,7 @@ export function Inspector({
                 />
                 <SizeLimits id={id} widthSizing={widthSizing} heightSizing={heightSizing} />
                 <MetricInput label="°" field="rotation" layer={first} />
+                <TransformControls scene={scene} members={layers} />
                 {kind === "Path" ||
                 kind === "Ellipse" ||
                 kind === "Text" ||
@@ -1386,7 +1395,12 @@ export function Inspector({
             <NumberVariables layer={first} variables={numberVariables ?? []} />
             {isFrame ? <GuideControls key={id} layer={first} visibility={guides} /> : null}
           </>
-        ) : null}
+        ) : (
+          <section>
+            <h2>Layout</h2>
+            <TransformControls scene={scene} members={layers} />
+          </section>
+        )}
         <PaintControls
           colorTokens={colorTokens}
           paintMode={paintMode}
@@ -1396,6 +1410,7 @@ export function Inspector({
           selection={selection}
           swap={swap}
         />
+        <SelectionColorsControls scene={scene} roots={layers} colorTokens={colorTokens} />
         {layers.length === 1 && kind === "Text" ? (
           <TypographyControls
             layer={first}

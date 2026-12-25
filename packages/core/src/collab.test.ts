@@ -1395,3 +1395,87 @@ it("syncs the filters register independently of other layer registers and suppor
   assert.isTrue(isDesign(cleared));
   assert.isUndefined(cleared.pages[0].layers.find((layer) => layer.id === rectId)?.filters);
 });
+
+it("syncs a page color, keeps other page edits and reverts only the local change", () => {
+  const base = starterDesign();
+  const baseReplica = designToReplica(base);
+  const page = base.pages[0];
+  const fill = { color: "#123456", opacity: 0.5 };
+  const colored: DesignFile = { ...base, pages: [{ ...page, fill }] };
+  const renamed: DesignFile = { ...base, pages: [{ ...page, name: "Renamed" }] };
+
+  assert.deepEqual(replicaToDesign(designToReplica(colored), base.activePageId), colored);
+
+  const colorPatch = decodeSyncPatch(
+    encodeSyncPatch(diffReplica(baseReplica, colored, makeOpId("a", 1))),
+  );
+
+  const merged = applyPatch(
+    applyPatch(baseReplica, colorPatch, ServerSeq.make(1)),
+    diffReplica(baseReplica, renamed, makeOpId("b", 1)),
+    ServerSeq.make(2),
+  );
+
+  assert.deepEqual(normalizeReplica(merged).pages[0].fill, fill);
+  assert.strictEqual(normalizeReplica(merged).pages[0].name, "Renamed");
+
+  const { patch, inverse } = buildUndoPatch(
+    merged,
+    captureUndoEntry(baseReplica, colorPatch),
+    makeOpId("a", 2),
+  );
+
+  const undone = applyPatch(merged, patch, ServerSeq.make(3));
+
+  assert.isUndefined(normalizeReplica(undone).pages[0].fill);
+  assert.strictEqual(normalizeReplica(undone).pages[0].name, "Renamed");
+
+  const redo = buildUndoPatch(undone, inverse, makeOpId("a", 3));
+  assert.deepEqual(normalizeReplica(applyPatch(undone, redo.patch)).pages[0].fill, fill);
+});
+
+it("keeps the color of a page created in a room", () => {
+  const base = starterDesign();
+  const fill = { color: "#fafafa", opacity: 1 };
+
+  const added: DesignFile = {
+    ...base,
+    pages: [...base.pages, { id: PageId.make("second"), name: "Second", fill, layers: [] }],
+  };
+
+  const before = designToReplica(base);
+  const patch = decodeSyncPatch(encodeSyncPatch(diffReplica(before, added, makeOpId("a", 1))));
+  assert.deepEqual(normalizeReplica(applyPatch(before, patch)).pages[1]?.fill, fill);
+});
+
+it("syncs flips and the outline as separate layer registers", () => {
+  const base = starterDesign();
+  const page = base.pages[0];
+  const outline = { width: 4, style: "dashed", color: "#e11d48", offset: 6 } as const;
+
+  const changed: DesignFile = {
+    ...base,
+    pages: [
+      {
+        ...page,
+        layers: page.layers.map((layer) =>
+          layer.id === "rect-1"
+            ? Object.assign({}, layer, { flipX: true, flipY: true, outline })
+            : layer,
+        ),
+      },
+    ],
+  };
+
+  const before = designToReplica(base);
+  const patch = decodeSyncPatch(encodeSyncPatch(diffReplica(before, changed, makeOpId("a", 1))));
+
+  const rect = normalizeReplica(applyPatch(before, patch)).pages[0].layers.find(
+    (layer) => layer.id === "rect-1",
+  );
+
+  assert.isDefined(rect);
+  assert.isTrue(rect.flipX);
+  assert.isTrue(rect.flipY);
+  assert.deepEqual(rect.outline, outline);
+});

@@ -35,6 +35,7 @@ import {
   orderKeysBetween,
   type OrderKey,
 } from "./order-key.ts";
+import { samePageFill } from "./page-fill.ts";
 import { PageId, pageList, type DesignFile, type DividerId } from "./pages.ts";
 import { validTextRuns } from "./rich-text.ts";
 import {
@@ -557,6 +558,19 @@ function planOrderKeys<Id extends string>(
   return result;
 }
 
+type PageExtras = Pick<PageRecord, "icon" | "fill">;
+
+/** Copy only the optional page fields that are set. */
+function pageExtras({ icon, fill }: PageExtras): PageExtras {
+  return { ...(icon !== undefined && { icon }), ...(fill !== undefined && { fill }) };
+}
+
+function equalPageFill(a: PageRecord["fill"] | null, b: PageRecord["fill"] | null): boolean {
+  if (a == null || b == null) return a == b;
+
+  return samePageFill(a, b);
+}
+
 function layerToFields(layer: Layer): LayerFieldsRecord {
   return Struct.omit(layer, ["id", "parent"]);
 }
@@ -583,10 +597,13 @@ export function designToReplica(design: DesignFile): Replica {
       continue;
     }
 
-    pages[entry.id] =
-      entry.icon === undefined
-        ? { id: entry.id, alive: true, name: entry.name, order }
-        : { id: entry.id, alive: true, name: entry.name, icon: entry.icon, order };
+    pages[entry.id] = {
+      id: entry.id,
+      alive: true,
+      name: entry.name,
+      ...pageExtras(entry),
+      order,
+    };
 
     const byParent = new Map<LayerId | null, Layer[]>();
 
@@ -721,6 +738,9 @@ const layerFieldReaders: LayerFieldReaders = {
     f.textStroke === undefined ? undefined : { field: "textStroke", value: f.textStroke },
   shadows: (f) => (f.shadows === undefined ? undefined : { field: "shadows", value: f.shadows }),
   filters: (f) => (f.filters === undefined ? undefined : { field: "filters", value: f.filters }),
+  outline: (f) => (f.outline === undefined ? undefined : { field: "outline", value: f.outline }),
+  flipX: (f) => (f.flipX === undefined ? undefined : { field: "flipX", value: f.flipX }),
+  flipY: (f) => (f.flipY === undefined ? undefined : { field: "flipY", value: f.flipY }),
   blendMode: (f) =>
     f.blendMode === undefined ? undefined : { field: "blendMode", value: f.blendMode },
   group: (f) => (f.group === undefined ? undefined : { field: "group", value: f.group }),
@@ -831,6 +851,12 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, shadows: set.value };
     case "filters":
       return { ...fields, filters: set.value };
+    case "outline":
+      return { ...fields, outline: set.value };
+    case "flipX":
+      return { ...fields, flipX: set.value };
+    case "flipY":
+      return { ...fields, flipY: set.value };
     case "blendMode":
       return { ...fields, blendMode: set.value };
     case "group":
@@ -930,11 +956,13 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
     const prev = before.pages[entry.id];
 
     if (prev === undefined) {
-      ops.push(
-        entry.icon === undefined
-          ? { op: "page.create", id: entry.id, name: entry.name, order }
-          : { op: "page.create", id: entry.id, name: entry.name, icon: entry.icon, order },
-      );
+      ops.push({
+        op: "page.create",
+        id: entry.id,
+        name: entry.name,
+        ...pageExtras(entry),
+        order,
+      });
     } else {
       if (!prev.alive) ops.push({ op: "page.alive", id: entry.id, value: true });
 
@@ -942,6 +970,9 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
 
       if ((prev.icon ?? null) !== (entry.icon ?? null))
         ops.push({ op: "page.icon", id: entry.id, value: entry.icon ?? null });
+
+      if (!equalPageFill(prev.fill, entry.fill))
+        ops.push({ op: "page.fill", id: entry.id, value: entry.fill ?? null });
 
       if (prev.order !== order) ops.push({ op: "page.order", id: entry.id, value: order });
     }
@@ -1150,10 +1181,13 @@ export function applyPatch(
         themeMode = op.value ?? undefined;
         break;
       case "page.create":
-        pages[op.id] =
-          op.icon === undefined
-            ? { id: op.id, alive: true, name: op.name, order: op.order }
-            : { id: op.id, alive: true, name: op.name, icon: op.icon, order: op.order };
+        pages[op.id] = {
+          id: op.id,
+          alive: true,
+          name: op.name,
+          ...pageExtras(op),
+          order: op.order,
+        };
         break;
       case "page.alive": {
         const cur = pages[op.id];
@@ -1175,6 +1209,17 @@ export function applyPatch(
         if (cur !== undefined) {
           pages[op.id] =
             op.value === null ? Struct.omit(cur, ["icon"]) : { ...cur, icon: op.value };
+        }
+
+        break;
+      }
+
+      case "page.fill": {
+        const cur = pages[op.id];
+
+        if (cur !== undefined) {
+          pages[op.id] =
+            op.value === null ? Struct.omit(cur, ["fill"]) : { ...cur, fill: op.value };
         }
 
         break;
@@ -2137,11 +2182,7 @@ export function normalizeReplica(
     return stableCompare(a.id, b.id);
   });
 
-  const pageEntries: {
-    readonly id: PageId;
-    readonly name: string;
-    readonly icon?: PageRecord["icon"];
-  }[] = [];
+  const pageEntries: (PageExtras & { readonly id: PageId; readonly name: string })[] = [];
 
   const pageIdSet = new Set<string>();
 
@@ -2150,7 +2191,7 @@ export function normalizeReplica(
       pageEntries.push({
         id: entry.id,
         name: entry.record.name.trim() || "Page",
-        ...(entry.record.icon !== undefined && { icon: entry.record.icon }),
+        ...pageExtras(entry.record),
       });
       pageIdSet.add(entry.id);
     }
@@ -2360,9 +2401,9 @@ export function normalizeReplica(
 
     visit(null);
 
-    return entry.icon === undefined
-      ? { id: entry.id, name: entry.name, layers: ordered }
-      : { id: entry.id, name: entry.name, icon: entry.icon, layers: ordered };
+    return Object.assign({ id: entry.id, name: entry.name }, pageExtras(entry), {
+      layers: ordered,
+    });
   });
 
   if (!Arr.isArrayNonEmpty(builtPages)) {
@@ -2446,6 +2487,12 @@ export type RegisterDelta =
       readonly id: PageId;
       readonly expected: NonNullable<PageRecord["icon"]> | null;
       readonly restore: NonNullable<PageRecord["icon"]> | null;
+    }
+  | {
+      readonly kind: "page.fill";
+      readonly id: PageId;
+      readonly expected: NonNullable<PageRecord["fill"]> | null;
+      readonly restore: NonNullable<PageRecord["fill"]> | null;
     }
   | {
       readonly kind: "page.order";
@@ -2614,10 +2661,13 @@ export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly Re
           id: op.id,
           expected: true,
           restore: false,
-          snapshot:
-            op.icon === undefined
-              ? { id: op.id, alive: true, name: op.name, order: op.order }
-              : { id: op.id, alive: true, name: op.name, icon: op.icon, order: op.order },
+          snapshot: {
+            id: op.id,
+            alive: true,
+            name: op.name,
+            ...pageExtras(op),
+            order: op.order,
+          },
         });
         break;
       case "page.alive": {
@@ -2653,6 +2703,21 @@ export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly Re
             id: op.id,
             expected: op.value,
             restore: cur.icon ?? null,
+          });
+        }
+
+        break;
+      }
+
+      case "page.fill": {
+        const cur = before.pages[op.id];
+
+        if (cur !== undefined) {
+          deltas.push({
+            kind: "page.fill",
+            id: op.id,
+            expected: op.value,
+            restore: cur.fill ?? null,
           });
         }
 
@@ -3001,17 +3066,13 @@ export function buildUndoPatch(
         if (curAlive === delta.expected) {
           if (delta.restore && cur === undefined && delta.snapshot !== undefined) {
             const snap = delta.snapshot;
-            ops.push(
-              snap.icon === undefined
-                ? { op: "page.create", id: snap.id, name: snap.name, order: snap.order }
-                : {
-                    op: "page.create",
-                    id: snap.id,
-                    name: snap.name,
-                    icon: snap.icon,
-                    order: snap.order,
-                  },
-            );
+            ops.push({
+              op: "page.create",
+              id: snap.id,
+              name: snap.name,
+              ...pageExtras(snap),
+              order: snap.order,
+            });
           } else {
             ops.push({ op: "page.alive", id: delta.id, value: delta.restore });
           }
@@ -3039,6 +3100,22 @@ export function buildUndoPatch(
           ops.push({ op: "page.name", id: delta.id, value: delta.restore });
           inverse.push({
             kind: "page.name",
+            id: delta.id,
+            expected: delta.restore,
+            restore: delta.expected,
+          });
+        }
+
+        break;
+      }
+
+      case "page.fill": {
+        const cur = current.pages[delta.id];
+
+        if (cur !== undefined && equalPageFill(cur.fill, delta.expected)) {
+          ops.push({ op: "page.fill", id: delta.id, value: delta.restore });
+          inverse.push({
+            kind: "page.fill",
             id: delta.id,
             expected: delta.restore,
             restore: delta.expected,

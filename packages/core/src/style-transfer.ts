@@ -8,6 +8,7 @@ const paintFields = [
   "fillEnabled",
   "fillStack",
   "fillOpacity",
+  "outline",
   "opacity",
   "shadows",
   "filters",

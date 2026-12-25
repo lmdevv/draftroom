@@ -1,8 +1,14 @@
 import { borderInsets } from "./borders.ts";
 import {
+  applyMatrix,
   copyLayers,
   descendants,
+  identityMatrix,
+  invertOrthogonal,
+  layerMatrix,
+  mulMatrix,
   type Layer,
+  type Matrix2D,
   type Sheet,
   type Point,
   LayerId,
@@ -114,8 +120,7 @@ export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
       // offsetLeft and offsetTop round half-pixel positions. Project rendered centers instead.
       const offset = contentOffset(scene, frame);
       const bounds = container.getBoundingClientRect();
-      const rotation = ancestry(scene, id).reduce((total, node) => total + node.rotation, 0);
-      const toLocal = localPoint({ ...frame, x: -frame.width / 2, y: -frame.height / 2, rotation });
+      const inverse = invertOrthogonal(worldMatrix(scene, id));
 
       for (const child of element.children) {
         if (!(child instanceof HTMLElement) || child.dataset.id === undefined) continue;
@@ -124,10 +129,15 @@ export function indexScene(doc: Sheet, stage?: HTMLElement): Scene {
         if (layer === undefined || layer.pins != null) continue;
         const rect = child.getBoundingClientRect();
 
-        const center = toLocal({
+        const centerOffset = applyMatrix(inverse, {
           x: (rect.left - bounds.left + (rect.width - bounds.width) / 2) / zoom,
           y: (rect.top - bounds.top + (rect.height - bounds.height) / 2) / zoom,
         });
+
+        const center = {
+          x: centerOffset.x + frame.width / 2,
+          y: centerOffset.y + frame.height / 2,
+        };
 
         byId.set(layer.id, {
           ...layer,
@@ -154,8 +164,19 @@ export function ancestry(scene: Scene, parent: LayerId | null) {
   return ancestors;
 }
 
-/** Maps points from parent content space into a layer's local box space. */
-export function localPoint(layer: Layer): (point: Point) => Point {
+/** Composes the linear 2x2 transform from `parent` content space into world space. */
+export function worldMatrix(scene: Scene, parent: LayerId | null): Matrix2D {
+  let matrix = identityMatrix;
+
+  for (const frame of ancestry(scene, parent).toReversed()) {
+    matrix = mulMatrix(matrix, layerMatrix(frame));
+  }
+
+  return matrix;
+}
+
+/** Maps points from parent content space into a layer's unflipped rotated box space. */
+export function unflippedLocalPoint(layer: Layer): (point: Point) => Point {
   if (layer.rotation === 0) {
     return (point) => ({ x: point.x - layer.x, y: point.y - layer.y });
   }
@@ -175,6 +196,31 @@ export function localPoint(layer: Layer): (point: Point) => Point {
     return {
       x: dx * cos - dy * sin + halfWidth,
       y: dx * sin + dy * cos + halfHeight,
+    };
+  };
+}
+
+/** Maps points from parent content space into a layer's local box space (including flips). */
+export function localPoint(layer: Layer): (point: Point) => Point {
+  const flipX = layer.flipX === true;
+  const flipY = layer.flipY === true;
+
+  if (layer.rotation === 0 && !flipX && !flipY) {
+    return (point) => ({ x: point.x - layer.x, y: point.y - layer.y });
+  }
+
+  const inverse = invertOrthogonal(layerMatrix(layer));
+  const halfWidth = layer.width / 2;
+  const halfHeight = layer.height / 2;
+  const centerX = layer.x + halfWidth;
+  const centerY = layer.y + halfHeight;
+
+  return (point) => {
+    const local = applyMatrix(inverse, { x: point.x - centerX, y: point.y - centerY });
+
+    return {
+      x: local.x + halfWidth,
+      y: local.y + halfHeight,
     };
   };
 }

@@ -362,6 +362,14 @@ textarea {
   gap: 5px;
   margin: 10px 0 -6px;
 }
+.transform-actions {
+  margin: 0;
+  gap: 4px;
+}
+.transform-actions button[aria-pressed="true"] {
+  background: #eeeaff;
+  color: var(--accent);
+}
 main {
   position: relative;
   isolation: isolate;

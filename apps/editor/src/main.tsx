@@ -50,6 +50,7 @@ import {
   GalleryVerticalEnd,
 } from "lucide-react";
 import {
+  activePage,
   defaultShaderFill,
   editableRoots,
   newLayer,
@@ -1461,6 +1462,10 @@ function Editor() {
     }
 
     if (command && e.shiftKey && (e.code === "KeyL" || (!e.altKey && e.code === "KeyH"))) {
+      e.preventDefault();
+
+      if (e.repeat || hasActiveGesture()) return;
+
       const edits = protectionEdits(
         sheet.layers,
         selection,
@@ -1469,7 +1474,6 @@ function Editor() {
       );
 
       if (edits.size > 0) session.dispatch({ kind: "change", edits });
-      e.preventDefault();
 
       return;
     }
@@ -2045,6 +2049,7 @@ function Editor() {
       >
         <Canvas
           readOnly={viewer}
+          pageFill={activePage(design).fill}
           working={activity?.file === activeFile ? activity.boards : undefined}
           dropImages={addImages}
           cssHost={cssHost}
