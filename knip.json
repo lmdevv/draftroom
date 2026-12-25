@@ -10,8 +10,7 @@
       "project": ["src/**/*.ts"]
     },
     "apps/server": {
-      "project": ["src/**/*.ts"],
-      "entry": ["src/index.ts", "src/cli.ts"]
+      "project": ["src/**/*.ts"]
     },
     "apps/desktop": {
       "project": ["src/**/*.ts"],

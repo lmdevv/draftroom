@@ -111,10 +111,17 @@ import { numericShortcut } from "./numeric-shortcuts.ts";
 import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
 import { DesktopMenu } from "./desktop-menu.tsx";
 import { session, type OpacityEntry } from "./session.ts";
+import { collab } from "./collab-client.ts";
 import { WebSnapshotDialog, type WebSnapshotSubmission } from "./web-snapshot-dialog.tsx";
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
 
 const initialFolds: FoldState = new Map();
+
+const collabStatusLabels = {
+  synced: "Synced",
+  syncing: "Syncing",
+  offline: "Offline",
+} as const;
 
 const emptyLayerIds: ReadonlySet<LayerId> = new Set();
 
@@ -148,6 +155,7 @@ function Editor() {
     directory,
   } = useSyncExternalStore(session.subscribe, session.get);
 
+  const collabState = useSyncExternalStore(collab.subscribe, collab.getSnapshot);
   const nudge = useNudgeSettings();
   const deepSelection = useDeepSelection();
   const wheel = useWheelSettings();
@@ -157,7 +165,8 @@ function Editor() {
     resolveInitialViewerMode(window.location.search, navigator.userAgent),
   );
 
-  const viewer = viewerMode === "view";
+  const collabViewer = collabState.status !== "local" && collabState.role === "viewer";
+  const viewer = viewerMode === "view" || collabViewer;
   const [dashboard, setDashboard] = useState(false);
   const [snapshotDialog, setSnapshotDialog] = useState(false);
   const [direct, setDirect] = useState(false);
@@ -235,6 +244,31 @@ function Editor() {
   useLayoutEffect(() => {
     restoreView();
   }, [activeFile, design.activePageId]);
+
+  useEffect(() => {
+    if (!collab.isCollaborative()) return undefined;
+
+    collab.start({
+      onRemoteReplica: (replica, notice) => {
+        session.applyRemoteReplica(replica, notice);
+      },
+      onPeersSnapshot: () => undefined,
+      onPeerUpdate: () => undefined,
+      onPeerLeft: () => undefined,
+      getInitialPresence: () => ({
+        name: collab.getSnapshot().name,
+        color: collab.getSnapshot().color,
+        kind: "user",
+        pageId: session.get().design.activePageId,
+        cursor: null,
+        selection: [],
+      }),
+    });
+
+    return () => {
+      collab.stop();
+    };
+  }, []);
 
   function showInterface(next: InterfaceMode) {
     const stage = main.current;
@@ -1342,6 +1376,16 @@ function Editor() {
               (desktop.dirty ? "Unsaved changes" : desktop.path ? "Saved" : "Local document")
             : message}
         </output>
+        {collabState.status === "local" ? null : (
+          <output
+            className="collab-status"
+            data-collab-status={collabState.status}
+            aria-label={"Collaboration status: " + collabStatusLabels[collabState.status]}
+          >
+            <span className="collab-dot" aria-hidden="true" />
+            <span>{collabStatusLabels[collabState.status]}</span>
+          </output>
+        )}
         {viewer ? null : (
           <>
             <McpConnection
@@ -1716,16 +1760,18 @@ function Editor() {
                 {interfaceMode === "full" ? <PanelLeftClose /> : <PanelLeftOpen />}
               </button>
             </div>
-            <button
-              type="button"
-              className="viewer-edit-button"
-              onClick={() => {
-                setViewerMode("edit");
-                choose("Select");
-              }}
-            >
-              Switch to editing
-            </button>
+            {collabViewer ? null : (
+              <button
+                type="button"
+                className="viewer-edit-button"
+                onClick={() => {
+                  setViewerMode("edit");
+                  choose("Select");
+                }}
+              >
+                Switch to editing
+              </button>
+            )}
           </div>
         ) : (
           <>
