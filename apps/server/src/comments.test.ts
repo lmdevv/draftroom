@@ -966,4 +966,234 @@ describe("Draftroom server comments", () => {
       await tmp.remove();
     }
   });
+
+  it("purges deleted message text/images and replaced edit text from SQLite, WAL, and catch-up sync", async () => {
+    const tmp = await createTempDb();
+    const server = await startCollabServer({ dbPath: tmp.dbPath, port: 0 });
+
+    try {
+      const team = await createTeamMemberRoom(server);
+
+      const { client: alice } = await joinRoom(
+        server,
+        team.roomId,
+        "alice-purge-tab",
+        team.alice.token,
+        "Alice",
+        "#6346ed",
+      );
+
+      const { client: bob } = await joinRoom(
+        server,
+        team.roomId,
+        "bob-purge-tab",
+        team.bob.token,
+        "Bob",
+        "#e04f5f",
+      );
+
+      // Build a valid PNG containing a distinctive marker sequence so we can scan raw DB bytes.
+      const imageMarker = "UNIQUE_PNG_SECRET_8822_MARKER";
+      const pngBytes = Buffer.alloc(128, 0x00);
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]).copy(pngBytes, 0);
+      Buffer.from(imageMarker, "utf8").copy(pngBytes, 32);
+      const imageBase64 = pngBytes.toString("base64");
+      const secretImageUrl = "data:image/png;base64," + imageBase64;
+      const base64MarkerSlice = imageBase64.slice(48, 76);
+
+      const secretDeletedText = "SECRET_DELETED_COMMENT_BODY_9911";
+      const secretOldEditText = "SECRET_REPLACED_EDIT_BODY_7733";
+      const cleanNewEditText = "CLEAN_FINAL_EDITED_BODY_4455";
+      const secretDeletedReplyText = "SECRET_DELETED_REPLY_BODY_6644";
+
+      // Seq 1: Thread 1 with secret text + secret image (will be deleted completely).
+      const t1 = CommentThreadId.make("purge-thread-1");
+      const m1 = CommentMessageId.make("purge-msg-1");
+
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-purge-tab",
+            1,
+            CommentAction.cases.CreateThread.make({
+              threadId: t1,
+              messageId: m1,
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 10, y: 10 },
+              body: secretDeletedText,
+              attachments: [
+                {
+                  id: CommentAttachmentId.make("purge-att-1"),
+                  name: "secret.png",
+                  mimeType: "image/png",
+                  dataUrl: secretImageUrl,
+                },
+              ],
+            }),
+          ),
+        }),
+      );
+
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+      await bob.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      // Bob disconnects at commentSeq = 1 (right before the subsequent thread/edit/delete).
+      await bob.close();
+
+      // Seq 2: Thread 2 with secret text that will be replaced via EditMessage.
+      const t2 = CommentThreadId.make("purge-thread-2");
+      const m2 = CommentMessageId.make("purge-msg-2");
+      const m2Reply = CommentMessageId.make("purge-msg-2-reply");
+
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-purge-tab",
+            2,
+            CommentAction.cases.CreateThread.make({
+              threadId: t2,
+              messageId: m2,
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 30, y: 30 },
+              body: secretOldEditText,
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      // Seq 3: Reply on Thread 2 that will be deleted.
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-purge-tab",
+            3,
+            CommentAction.cases.AddReply.make({
+              threadId: t2,
+              messageId: m2Reply,
+              body: secretDeletedReplyText,
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      // Seq 4: Edit Thread 2 root message to replace secretOldEditText with cleanNewEditText.
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-purge-tab",
+            4,
+            CommentAction.cases.EditMessage.make({
+              threadId: t2,
+              messageId: m2,
+              body: cleanNewEditText,
+            }),
+          ),
+        }),
+      );
+
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      // Seq 5: Delete Thread 1 (solo root -> removes thread + secret text + secret image).
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-purge-tab",
+            5,
+            CommentAction.cases.DeleteMessage.make({
+              threadId: t1,
+              messageId: m1,
+            }),
+          ),
+        }),
+      );
+
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      // Seq 6: Delete Thread 2 reply.
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-purge-tab",
+            6,
+            CommentAction.cases.DeleteMessage.make({
+              threadId: t2,
+              messageId: m2Reply,
+            }),
+          ),
+        }),
+      );
+
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      // 1. Bob reconnects from lastCommentSeq = 1 -> catch-up must NEVER contain deleted/replaced content!
+      const { client: bobCatchupClient, sync: bobSync } = await joinRoom(
+        server,
+        team.roomId,
+        "bob-purge-tab",
+        team.bob.token,
+        "Bob",
+        "#e04f5f",
+        1,
+      );
+
+      const syncSerialized = JSON.stringify(bobSync);
+      expect(syncSerialized).toContain(cleanNewEditText);
+      expect(syncSerialized).not.toContain(secretDeletedText);
+      expect(syncSerialized).not.toContain(secretOldEditText);
+      expect(syncSerialized).not.toContain(secretDeletedReplyText);
+      expect(syncSerialized).not.toContain(base64MarkerSlice);
+
+      // Retrying the deleted CreateThread opId (seq 1) must still deduplicate cleanly without re-creating or leaking!
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-purge-tab",
+            1,
+            CommentAction.cases.CreateThread.make({
+              threadId: t1,
+              messageId: m1,
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 10, y: 10 },
+              body: secretDeletedText,
+              attachments: [
+                {
+                  id: CommentAttachmentId.make("purge-att-1"),
+                  name: "secret.png",
+                  mimeType: "image/png",
+                  dataUrl: secretImageUrl,
+                },
+              ],
+            }),
+          ),
+        }),
+      );
+
+      const dedupResponse = await alice.nextMessage(
+        (m) => Predicate.isTagged(m, "CommentsSync") || Predicate.isTagged(m, "CommentAccepted"),
+      );
+
+      expect(JSON.stringify(dedupResponse)).not.toContain(secretDeletedText);
+      expect(JSON.stringify(dedupResponse)).not.toContain(base64MarkerSlice);
+
+      // 2. Checkpoint the WAL and scan raw bytes of BOTH the SQLite file and WAL file.
+      server.store.database.exec("PRAGMA wal_checkpoint(TRUNCATE);");
+
+      const combined = await tmp.readRawBytes();
+
+      expect(combined.indexOf(Buffer.from(cleanNewEditText, "utf8"))).toBeGreaterThanOrEqual(0);
+      expect(combined.indexOf(Buffer.from(secretDeletedText, "utf8"))).toBe(-1);
+      expect(combined.indexOf(Buffer.from(secretOldEditText, "utf8"))).toBe(-1);
+      expect(combined.indexOf(Buffer.from(secretDeletedReplyText, "utf8"))).toBe(-1);
+      expect(combined.indexOf(Buffer.from(imageMarker, "utf8"))).toBe(-1);
+      expect(combined.indexOf(Buffer.from(base64MarkerSlice, "utf8"))).toBe(-1);
+
+      await Promise.all([alice.close(), bobCatchupClient.close()]);
+    } finally {
+      await server.close();
+      await tmp.remove();
+    }
+  });
 });

@@ -584,6 +584,7 @@ export function applyCommentAction(
                     ...msg,
                     body: "",
                     attachments: [],
+                    reactions: [],
                     deleted: true,
                     editedAt: safeTime,
                   }

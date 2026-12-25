@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { Effect, Schema } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 import {
   applyCommentAction,
   authorizeCommentAction,
@@ -66,7 +66,8 @@ export type LoadedComments = {
 /** Result of durably committing one idempotent comment mutation. */
 export type CommentCommitResult = {
   readonly deduplicated: boolean;
-  readonly event: ConfirmedCommentEvent;
+  readonly seq: CommentSeq;
+  readonly event: ConfirmedCommentEvent | null;
 };
 
 /** SQLite persistence capability for room-scoped comment threads and idempotent event logs. */
@@ -131,6 +132,8 @@ export function openCommentStore(roomStore: RoomStore): CommentStore {
   const db = roomStore.database;
 
   db.exec(`
+    PRAGMA secure_delete = ON;
+
     CREATE TABLE IF NOT EXISTS comment_rooms (
       room_id TEXT PRIMARY KEY,
       comment_seq INTEGER NOT NULL,
@@ -187,6 +190,10 @@ export function openCommentStore(roomStore: RoomStore): CommentStore {
 
   const stmtInsertEvent = db.prepare(
     "INSERT INTO comment_events (room_id, comment_seq, client_id, op_seq, event_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+  );
+
+  const stmtPurgeRoomEventsBefore = db.prepare(
+    "DELETE FROM comment_events WHERE room_id = ? AND comment_seq < ?",
   );
 
   const stmtSelectDedup = db.prepare(
@@ -373,10 +380,11 @@ export function openCommentStore(roomStore: RoomStore): CommentStore {
         );
 
         if (storedRaw === undefined) {
-          return yield* new StorageError({
-            operation: "selectDedupEvent",
-            reason: "Missing committed comment event for deduplicated operation ID",
-          });
+          return {
+            deduplicated: true,
+            seq: CommentSeq.make(dedup.comment_seq),
+            event: null,
+          } satisfies CommentCommitResult;
         }
 
         const storedRow = yield* decodeStorageSchema(
@@ -389,7 +397,7 @@ export function openCommentStore(roomStore: RoomStore): CommentStore {
           decodeEvent(storedRow.event_json),
         );
 
-        return { deduplicated: true, event } satisfies CommentCommitResult;
+        return { deduplicated: true, seq: event.seq, event } satisfies CommentCommitResult;
       }
 
       const current = yield* loadRoomThreads(roomId);
@@ -429,7 +437,15 @@ export function openCommentStore(roomStore: RoomStore): CommentStore {
         encodeThreads(nextThreads),
       );
 
+      const purgesPriorContent =
+        Predicate.isTagged(mutation.action, "EditMessage") ||
+        Predicate.isTagged(mutation.action, "DeleteMessage");
+
       yield* sqlEffect("insertCommentCommit", () => {
+        if (purgesPriorContent) {
+          stmtPurgeRoomEventsBefore.run(roomId, nextSeq);
+        }
+
         stmtInsertEvent.run(
           roomId,
           nextSeq,
@@ -442,7 +458,7 @@ export function openCommentStore(roomStore: RoomStore): CommentStore {
         stmtUpsertCommentRoom.run(roomId, nextSeq, encodedThreads, now);
       });
 
-      return { deduplicated: false, event } satisfies CommentCommitResult;
+      return { deduplicated: false, seq: nextSeq, event } satisfies CommentCommitResult;
     });
 
     return yield* body.pipe(

@@ -809,6 +809,7 @@ export const ServerMessage = Schema.TaggedUnion({
     commentSeq: CommentSeq,
     threads: Schema.NullOr(Schema.Array(CommentThread)),
     events: Schema.Array(ConfirmedCommentEvent),
+    ackedOpId: Schema.optionalKey(OpId),
   },
   CommentAccepted: {
     event: ConfirmedCommentEvent,

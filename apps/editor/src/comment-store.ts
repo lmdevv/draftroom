@@ -716,8 +716,21 @@ export class CommentStore {
     readonly commentSeq: CommentSeq;
     readonly threads: readonly CommentThread[] | null;
     readonly events: readonly ConfirmedCommentEvent[];
+    readonly ackedOpId?: OpId;
   }): void {
     this.selfAuthorId = payload.selfAuthorId;
+
+    if (payload.ackedOpId !== undefined) {
+      const acked = payload.ackedOpId;
+      this.pending = this.pending.filter((item) => !sameOpId(item.opId, acked));
+      const opKey = acked.clientId + ":" + String(acked.seq);
+      const waiter = this.pendingWaiters.get(opKey);
+
+      if (waiter !== undefined) {
+        this.pendingWaiters.delete(opKey);
+        waiter({ ok: true });
+      }
+    }
 
     if (payload.threads !== null) {
       this.confirmed = payload.threads;

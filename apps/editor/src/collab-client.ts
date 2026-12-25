@@ -93,6 +93,7 @@ export interface CollabCommentHooks {
     readonly commentSeq: CommentSeq;
     readonly threads: readonly CommentThread[] | null;
     readonly events: readonly ConfirmedCommentEvent[];
+    readonly ackedOpId?: OpId;
   }) => void;
   readonly onCommentAccepted: (event: ConfirmedCommentEvent) => void;
   readonly onCommentRejected: (opId: OpId, reason: CommentRejectReason) => void;
@@ -1010,8 +1011,14 @@ export class CollabClient {
         this.status = this.pending.length === 0 ? "synced" : "syncing";
         this.emit();
       },
-      CommentsSync: ({ selfAuthorId, commentSeq, threads, events }) => {
-        this.commentHooks?.onCommentsSync({ selfAuthorId, commentSeq, threads, events });
+      CommentsSync: ({ selfAuthorId, commentSeq, threads, events, ackedOpId }) => {
+        this.commentHooks?.onCommentsSync({
+          selfAuthorId,
+          commentSeq,
+          threads,
+          events,
+          ...(ackedOpId !== undefined && { ackedOpId }),
+        });
       },
       CommentAccepted: ({ event }) => {
         this.commentHooks?.onCommentAccepted(event);

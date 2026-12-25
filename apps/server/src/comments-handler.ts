@@ -139,6 +139,36 @@ export async function handlePushComment(
     return;
   }
 
+  if (outcome.committed.event === null) {
+    // Deduplicated retry of a purged (edited/deleted) or pruned event: send current sanitized state.
+    const synced = await Effect.runPromise(
+      commentStore.loadComments(roomId, CommentSeq.make(0)).pipe(
+        Effect.match({
+          onFailure: () => ({ ok: false as const }),
+          onSuccess: (loaded) => ({ ok: true as const, loaded }),
+        }),
+      ),
+    );
+
+    if (!synced.ok) {
+      transport.failInternal("Could not load room comments");
+
+      return;
+    }
+
+    transport.send(
+      ServerMessage.cases.CommentsSync.make({
+        selfAuthorId: author.id,
+        commentSeq: synced.loaded.commentSeq,
+        threads: synced.loaded.threads === null ? [] : [...synced.loaded.threads],
+        events: [],
+        ackedOpId: mutation.opId,
+      }),
+    );
+
+    return;
+  }
+
   const accepted = ServerMessage.cases.CommentAccepted.make({ event: outcome.committed.event });
 
   if (outcome.committed.deduplicated) {
