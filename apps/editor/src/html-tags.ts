@@ -38,6 +38,7 @@ const blocks = new Set([
   "H6",
   "HEADER",
   "HR",
+  "IMG",
   "INPUT",
   "LI",
   "MAIN",

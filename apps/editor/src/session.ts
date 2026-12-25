@@ -43,6 +43,7 @@ import {
 } from "@draftroom/core";
 import { themeCss } from "./theme-css.ts";
 import { importHtml } from "./import-html.ts";
+import { resolveHtmlRemoteImages } from "./import-remote-images.ts";
 import {
   defaultSnapshotViewportWidth,
   importWebSnapshot,
@@ -559,6 +560,8 @@ const paste = Effect.fn("document.paste")(function* (
     );
   }
 
+  const images = yield* resolveHtmlRemoteImages(html);
+
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
       if (
@@ -566,10 +569,29 @@ const paste = Effect.fn("document.paste")(function* (
         current.design.activePageId !== target.design.activePageId
       )
         return yield* new StaleDocument();
-      const { layers, root, skipped } = yield* importHtml(html, center, fresh, current.design);
+
+      const { layers, root, skipped, failedImages } = yield* importHtml(
+        html,
+        center,
+        fresh,
+        current.design,
+        { images },
+      );
+
       const sheet = yield* commit(current.sheet, { kind: "add", layers });
       const next = yield* replace(current, sheet);
-      const message = skipped ? next.message + " · Some HTML omitted" : next.message;
+      const notes: string[] = [];
+
+      if (failedImages.length > 0)
+        notes.push(
+          "Could not load " +
+            (failedImages.length === 1 ? "image" : "images") +
+            ": " +
+            failedImages.join(", "),
+        );
+
+      if (skipped) notes.push("Some HTML omitted");
+      const message = notes.length === 0 ? next.message : next.message + " · " + notes.join(" · ");
 
       return [root, { ...next, message }] as const;
     }),

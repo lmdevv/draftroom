@@ -1,4 +1,13 @@
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import { Predicate } from "effect";
 import { expect, test, type Page } from "@playwright/test";
+import { createRemoteImageHandler, remoteImagePath } from "../server/remote-image.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -84,7 +93,7 @@ test("a raw HTML paste creates editable stacks and typography with one undo", as
   expect(file.suggestedFilename()).toBe("Field pass.html");
 });
 
-test("paste never activates original nodes, external resources or event handlers", async ({
+test("paste never activates original nodes, non-image external resources or event handlers", async ({
   page,
 }) => {
   const requests: string[] = [];
@@ -96,12 +105,13 @@ test("paste never activates original nodes, external resources or event handlers
   await button(page, "New document").click();
   await paste(
     page,
-    `<script>document.title='changed'</script><iframe src="https://fixture.invalid/one"></iframe><img src="https://fixture.invalid/two" onerror="document.title='changed'"><style>body{display:none}</style><div style="background-image:url(https://fixture.invalid/three)" layer-name="Local" onclick="document.title='changed'">Safe &amp; sound</div>`,
+    `<script>document.title='changed'</script><iframe src="https://fixture.invalid/one"></iframe><img layer-name="Missing" src="https://fixture.invalid/two" onerror="document.title='changed'"><style>body{display:none}</style><div style="background-image:url(https://fixture.invalid/three)" layer-name="Local" onclick="document.title='changed'">Safe &amp; sound</div>`,
   );
   await expect(object(page, "Local")).toHaveText("Safe & sound");
   await object(page, "Local").click();
   expect(await page.title()).not.toBe("changed");
-  expect(requests).toEqual([]);
+  expect(requests).not.toContain("https://fixture.invalid/one");
+  await expect(page.locator("output.status")).toContainText("Missing");
   await expect(page.locator("main iframe,main img,main script")).toHaveCount(0);
   await page.keyboard.press("Control+z");
   await expect(page.locator("[data-id]")).toHaveCount(0);
@@ -527,4 +537,208 @@ test("Copy clone tag escapes the selected ID and pastes a live file reference fr
   await expect(page.locator('.camera > [data-kind="Text"]')).toHaveText("Recent changes");
   await button(page, "Undo").click();
   await expect(page.locator(".camera [data-id]")).toHaveCount(0);
+});
+
+const redPng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwHwyZGBgYABiEA/0wB9l2AAAAAElFTkSuQmCC",
+  "base64",
+);
+
+const bluePng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGNgYPj/HwyZGBgYABgIA/2a3pQ4AAAAAElFTkSuQmCC",
+  "base64",
+);
+
+function startLocalServer(
+  handler: (req: IncomingMessage, res: ServerResponse) => void,
+): Promise<{ readonly server: Server; readonly port: number }> {
+  return new Promise((resolve, reject) => {
+    const server = createServer(handler);
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+
+      if (addr === null || Predicate.isString(addr)) {
+        reject(new Error("No port"));
+
+        return;
+      }
+
+      resolve({ server, port: addr.port });
+    });
+  });
+}
+
+function stopLocalServer(server: Server): Promise<void> {
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+    server.closeAllConnections();
+  });
+}
+
+test("HTML paste fetches CORS images, leaves sized placeholders for failures, and blocks loopback on default host proxy", async ({
+  page,
+}) => {
+  const seen: { readonly url: string | undefined; readonly referer: string | undefined }[] = [];
+
+  const { server, port } = await startLocalServer((req, res) => {
+    seen.push({ url: req.url, referer: req.headers.referer });
+
+    if (req.url === "/hero.png") {
+      res
+        .writeHead(200, {
+          "Content-Type": "image/png",
+          "Access-Control-Allow-Origin": "*",
+        })
+        .end(redPng);
+
+      return;
+    }
+
+    if (req.url === "/backdrop.png") {
+      res
+        .writeHead(200, {
+          "Content-Type": "image/png",
+          "Access-Control-Allow-Origin": "*",
+        })
+        .end(bluePng);
+
+      return;
+    }
+
+    if (req.url === "/no-cors.png") {
+      res.writeHead(200, { "Content-Type": "image/png" }).end(redPng);
+
+      return;
+    }
+
+    res.writeHead(404, { "Access-Control-Allow-Origin": "*" }).end();
+  });
+
+  try {
+    await page.goto("/");
+    await button(page, "New document").click();
+    const origin = "http://127.0.0.1:" + String(port);
+
+    await paste(
+      page,
+      `<section layer-name="Gallery" style="display:flex;gap:12px;width:520px;height:140px;padding:10px">` +
+        `<img layer-name="Hero" src="${origin}/hero.png" style="width:80px;height:80px;object-fit:cover">` +
+        `<div layer-name="Tile" style="width:90px;height:90px;background-image:url(${origin}/backdrop.png);background-size:contain"></div>` +
+        `<img layer-name="Broken" src="${origin}/missing.png" style="width:110px;height:70px">` +
+        `<img layer-name="Private" src="${origin}/no-cors.png" style="width:100px;height:60px">` +
+        `</section>`,
+    );
+
+    const gallery = object(page, "Gallery");
+    await expect(gallery).toBeVisible();
+    await expect(object(page, "Hero")).toHaveCSS("background-image", /data:image\/png;base64,/);
+    await expect(object(page, "Hero")).toHaveCSS("width", "80px");
+    await expect(object(page, "Tile")).toHaveCSS("background-image", /data:image\/png;base64,/);
+    await expect(object(page, "Tile")).toHaveCSS("background-size", "contain");
+
+    // Failed images leave sized placeholders and are named in status
+    await expect(object(page, "Broken")).toHaveCSS("width", "110px");
+    await expect(object(page, "Broken")).toHaveCSS("height", "70px");
+    await expect(object(page, "Broken")).toHaveCSS("border-top-style", "dashed");
+    await expect(object(page, "Private")).toHaveCSS("width", "100px");
+    await expect(object(page, "Private")).toHaveCSS("height", "60px");
+    await expect(page.locator("output.status")).toContainText("Broken");
+    await expect(page.locator("output.status")).toContainText("Private");
+
+    // Direct CORS fetch sent no Referer
+    expect(seen.find((item) => item.url === "/hero.png")?.referer).toBeUndefined();
+
+    // Single undo removes the entire pasted branch
+    await button(page, "Undo").click();
+    await expect(gallery).toHaveCount(0);
+    await button(page, "Redo").click();
+    await page.reload();
+    await expect(object(page, "Hero")).toHaveCSS("background-image", /data:image\/png;base64,/);
+  } finally {
+    await stopLocalServer(server);
+  }
+});
+
+test("HTML paste falls back to the host fetch endpoint for non-CORS images when allowed by the guard", async ({
+  page,
+  baseURL,
+}) => {
+  if (baseURL === undefined) throw new Error("Missing baseURL");
+  const upstreamUrl = new URL(baseURL);
+  const cookiesSeen: (string | undefined)[] = [];
+
+  const imageServer = await startLocalServer((req, res) => {
+    cookiesSeen.push(req.headers.cookie);
+
+    if (req.url === "/private-photo.png") {
+      res.writeHead(200, { "Content-Type": "image/png" }).end(redPng);
+
+      return;
+    }
+
+    if (req.url === "/private-bg.png") {
+      res.writeHead(200, { "Content-Type": "image/png" }).end(bluePng);
+
+      return;
+    }
+
+    res.writeHead(404).end();
+  });
+
+  const remoteHandler = createRemoteImageHandler({
+    addressGuard: (ip) => ip === "127.0.0.1",
+  });
+
+  const hostProxy = await startLocalServer((req, res) => {
+    if (req.url === remoteImagePath) {
+      remoteHandler(req, res);
+
+      return;
+    }
+
+    const forward = httpRequest(
+      {
+        hostname: upstreamUrl.hostname,
+        port: Number(upstreamUrl.port),
+        path: req.url,
+        method: req.method,
+        headers: { ...req.headers, host: upstreamUrl.host },
+      },
+      (upstreamRes) => {
+        res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+        upstreamRes.pipe(res);
+      },
+    );
+
+    req.pipe(forward);
+  });
+
+  try {
+    const appOrigin = "http://127.0.0.1:" + String(hostProxy.port);
+    const imgOrigin = "http://127.0.0.1:" + String(imageServer.port);
+
+    await page.goto(appOrigin + "/");
+    await button(page, "New document").click();
+
+    await paste(
+      page,
+      `<div layer-name="Album" style="display:flex;gap:10px;width:300px;height:120px">` +
+        `<img layer-name="Photo" src="${imgOrigin}/private-photo.png" style="width:96px;height:96px">` +
+        `<div layer-name="Surface" style="width:96px;height:96px;background-image:url(${imgOrigin}/private-bg.png)"></div>` +
+        `</div>`,
+    );
+
+    await expect(object(page, "Photo")).toHaveCSS("background-image", /data:image\/png;base64,/);
+    await expect(object(page, "Surface")).toHaveCSS("background-image", /data:image\/png;base64,/);
+    await expect(page.locator("output.status")).toHaveText("Saved locally");
+    expect(cookiesSeen.every((cookie) => cookie === undefined)).toBe(true);
+
+    // Single undo removes everything cleanly
+    await button(page, "Undo").click();
+    await expect(object(page, "Album")).toHaveCount(0);
+  } finally {
+    await stopLocalServer(hostProxy.server);
+    await stopLocalServer(imageServer.server);
+  }
 });

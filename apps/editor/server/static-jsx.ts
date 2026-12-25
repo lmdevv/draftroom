@@ -23,7 +23,7 @@ const attributes = new Set([
   "hidden",
 ]);
 
-const voidTags = new Set(["input", "br", "hr"]);
+const voidTags = new Set(["img", "input", "br", "hr"]);
 
 function escape(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll('"', "&quot;");
