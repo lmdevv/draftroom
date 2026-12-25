@@ -17,7 +17,7 @@ Press **P** to draw a path. Click for corners or drag to create a smooth point. 
 
 Double-click a path or select it and press Enter to edit its points. Click a segment to insert a point or drag the segment to bend it. Drag a point to move it and press Delete to remove it. Double-click a point to switch between a corner and a curve. Drag a handle with Alt or Option to leave the other handle in place. Escape cancels a drag or exits editing.
 
-Use **Fill** and **Stroke** to change a path’s colors and line weight. Select the path and choose **SVG** under **Export** to download it with the full stroke. Solid colors use SVG attributes. Complex fills use clipped HTML inside the SVG and require a viewer that supports `foreignObject`.
+Use **Fill** and **Stroke** to change a path’s colors and line weight. Select the path and choose **SVG** under **Export** to download it with the full stroke.
 
 Press F to see desktop, tablet, phone and social sizes in the right panel. Pick a size or enter whole pixel dimensions from 1 to 10,000 and choose **Create artboard**. The new frame appears to the right of existing artwork. Use **Fill** to change its background. To nest a frame inside another, press F and drag inside the parent.
 
@@ -119,7 +119,7 @@ To import HTML, paste a snippet on the canvas or choose an HTML file with Open. 
 
 Paste SVG markup, drop an SVG file or choose it with **Open**. The drawing appears as a group at the pointer or in the center of the canvas. Select a path in **Layers** and press Enter to edit its points, including the edges of cutouts. You can insert SVG and bitmap files together and undo the entire batch in one step.
 
-The importer accepts paths, rectangles, circles, ellipses, lines, polygons and polylines with solid colors. It converts arcs to cubic curves and approximates stroke widths under uneven scaling. Convert text to paths before importing. SVG gradients, filters, masks and external resources are unsupported. A rejected file leaves the document unchanged.
+The importer accepts paths, rectangles, circles, ellipses, lines, polygons and polylines with solid colors or supported local linear and radial gradients. It can reopen groups with rectangular and rounded rectangular clips. It converts arcs to cubic curves and approximates stroke widths under uneven scaling. Convert text to paths before importing. Filters, masks, external resources and embedded HTML are unsupported. A rejected file leaves the document unchanged.
 
 Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at its natural size. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
 
@@ -168,6 +168,10 @@ Press **I** to sample a canvas color into the selected fills. With nothing selec
 Press Shift+X or click Swap fill and stroke to exchange solid colors and visibility across the selection. Undo restores the selection’s paints in one step. Use the eye buttons to hide a paint and keep its settings. Turning a fill into a stroke reuses its previous positive width or starts at one pixel.
 
 Select a single editable layer and scroll to **Export** in the inspector. Choose PNG, WebP or AVIF for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, or enter a width or height in pixels. The other dimension follows the aspect ratio of the rotated artwork. Export starts at 2× and ignores canvas zoom. AVIF uses a local WebAssembly encoder that loads on demand.
+
+Choose **SVG** to export a shape, group or artboard. Draftroom writes native paths, linear and radial gradients, solid strokes and rectangular clips for supported vector artwork. Reopening the SVG creates editable paths. A shape’s fill and stroke can become separate paths. Keep the Draftroom file to preserve the original layer types and layout.
+
+For text, bitmap fills, stacked paints, conic gradients and CSS effects, Draftroom embeds the selection as HTML in the SVG. These files need a viewer that supports `foreignObject` and cannot be reopened as editable vectors.
 
 Select one layer and expand **Inspect CSS** to see its rule change while you edit or drag it. Use **Copy** beside the heading or right-click the selection and choose **CSS**. To save the rule, choose **CSS** under **Export** on an editable layer. Locked layers still allow inspection and copying. If clipboard access fails, select the rule and press Ctrl/Command+C.
 
@@ -248,7 +252,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build, browser tests and a strict type check of the downloaded TSX. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include rich text, SVG gradients and artboard export, image tools, MCP component tools and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include rich text, advanced SVG import and combined PDF export, image tools, MCP component tools and the desktop app.
 
 ## Project structure
 

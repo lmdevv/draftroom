@@ -726,7 +726,7 @@ export const session = {
                 ? "Clipboard unavailable. Select the text in Inspect CSS to copy it."
                 : "Clipboard unavailable. Download the layer instead.",
             ),
-          VectorFailure: () => report("Select a path to download SVG."),
+          VectorFailure: () => report("Could not export SVG."),
           HtmlFailure: (error) => report(error.reason),
           RasterFailure: ({ reason }) =>
             report(

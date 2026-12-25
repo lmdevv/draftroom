@@ -314,6 +314,12 @@ for (const [label, markup] of [
   ["unsupported inline effect", '<svg><path style="filter:blur(2px)" d="M0 0L9 9"/></svg>'],
   ["malformed opacity", '<svg><path opacity="%" d="M0 0L9 9"/></svg>'],
   ["active content", '<svg onload="window.name=123"><path d="M0 0L9 9"/></svg>'],
+  ["unresolved local paint", '<svg><path fill="url(#missing)" d="M0 0L10 10"/></svg>'],
+  ["unresolved local clip", '<svg><g clip-path="url(#missing)"><path d="M0 0L10 10"/></g></svg>'],
+  [
+    "incomplete gradient",
+    '<svg><defs><linearGradient id="bad"><stop offset="30%" stop-color="red"/></linearGradient></defs><rect width="12" height="30" fill="url(#bad)"/></svg>',
+  ],
   ["external paint", '<svg><path fill="url(https://pennant.invalid/file)" d="M0 0L9 9"/></svg>'],
 ] as const) {
   test("reject " + label + " before creating any layers", async ({ page }) => {

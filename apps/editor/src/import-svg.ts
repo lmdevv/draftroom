@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import { newLayer, type Layer, type LayerId, type Point } from "@draftroom/core";
+import { clipBox, localPaint, readGradient } from "./svg-definitions.ts";
 import { enclosingBox } from "./hierarchy.ts";
 import { importColor } from "./import-paint.ts";
 import { drawPath } from "./pen-motion.ts";
@@ -84,14 +85,18 @@ function context(element: Element, parent: Context) {
   return { matrix, paint, opacity, hidden };
 }
 
-function ink({ paint, matrix }: Context) {
+function ink({ paint, matrix }: Context, element: Element, layer: Layer) {
   const resolve = (token: string) =>
     token === "none"
       ? null
       : importColor(token.toLowerCase() === "currentcolor" ? paint.color : token);
 
-  const fill = resolve(paint.fill),
-    stroke = resolve(paint.stroke);
+  const gradient = localPaint(paint.fill)
+    ? readGradient(element, paint.fill, layer, matrix)
+    : undefined;
+
+  const fill = gradient ? { color: gradient, opacity: 1 } : resolve(paint.fill);
+  const stroke = resolve(paint.stroke);
 
   const fillAlpha = svgAlpha(paint["fill-opacity"]),
     strokeAlpha = svgAlpha(paint["stroke-opacity"]);
@@ -158,6 +163,11 @@ const metadata = new Set(["title", "desc", "metadata"]);
 
 const tags = new Set([
   "svg",
+  "defs",
+  "clipPath",
+  "linearGradient",
+  "radialGradient",
+  "stop",
   "g",
   "path",
   "rect",
@@ -176,11 +186,22 @@ function supported(element: Element) {
   if (element.namespaceURI !== null && element.namespaceURI !== "http://www.w3.org/2000/svg")
     return false;
 
-  if (element.localName !== "svg" && element.localName !== "g") {
+  if (
+    !["svg", "g", "defs", "clipPath", "linearGradient", "radialGradient"].includes(
+      element.localName,
+    )
+  ) {
     for (const child of element.children) if (!metadata.has(child.localName)) return false;
   }
 
   for (const attr of element.attributes) {
+    if (
+      (attr.localName === "fill" ||
+        (element.localName === "g" && attr.localName === "clip-path")) &&
+      localPaint(attr.value)
+    )
+      continue;
+
     if (
       /^on|^(?:href|clip-path|mask|filter|stroke-dasharray|vector-effect)$/i.test(attr.localName) ||
       /url\s*\(/i.test(attr.value)
@@ -229,15 +250,38 @@ function parse(
     const { opacity, hidden } = placement;
 
     if (element.localName === "g") {
-      const branches = collect(element, id, placement);
+      const { matrix: transform } = placement;
+
+      const rigid =
+        Math.abs(transform.a - transform.d) < 1e-9 &&
+        Math.abs(transform.b + transform.c) < 1e-9 &&
+        Math.abs(Math.hypot(transform.a, transform.b) - 1) < 1e-9;
+
+      const ref = element.getAttribute("clip-path");
+      const clip = ref === null ? undefined : clipBox(element, ref);
+
+      if (ref !== null && (!clip || !rigid)) return undefined;
+
+      // Keep rigid transforms on the group so child gradients and clipping stay in local coordinates.
+      const branches = collect(
+        element,
+        id,
+        rigid ? { ...placement, matrix: new DOMMatrix() } : placement,
+      );
 
       if (!branches) return undefined;
-      const box = enclosingBox(branches.map(([layer]) => layer));
+      const box = clip ?? enclosingBox(branches.map(([layer]) => layer));
+      const midpoint = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      const projected = rigid ? transform.transformPoint(midpoint) : midpoint;
 
       const group = {
         ...newLayer(id, "Frame", box, parent),
+        x: projected.x - box.width / 2,
+        y: projected.y - box.height / 2,
+        rotation: rigid ? (Math.atan2(transform.b, transform.a) * 180) / Math.PI : 0,
+        radius: clip?.radius ?? 0,
         group: true,
-        overflow: "visible",
+        overflow: clip ? "hidden" : "visible",
         opacity,
         hidden,
         name: label(element, "Group"),
@@ -248,15 +292,16 @@ function parse(
 
     const commands = elementCommands(element);
     const parsed = commands === undefined ? undefined : parseContours(commands);
-    const colors = ink(placement);
 
-    if (!parsed || !colors) return undefined;
+    if (!parsed) return undefined;
     const [first, ...rest] = parsed.map((contour) => transformContour(contour, placement.matrix));
 
     if (!first) return undefined;
     const layer = drawPath(id, parent, first, rest);
 
-    if (!layer.path) return undefined;
+    const colors = ink(placement, element, layer);
+
+    if (!layer.path || !colors) return undefined;
     const { lineCap, lineJoin, fillRule, ...surface } = colors;
 
     return [
@@ -275,7 +320,7 @@ function parse(
     const branches: Branch[] = [];
 
     for (const child of element.children) {
-      if (metadata.has(child.localName)) continue;
+      if (metadata.has(child.localName) || child.localName === "defs") continue;
       const branch = visit(child, parent, base);
 
       if (!branch) return undefined;

@@ -28,26 +28,27 @@ type DrawSurface = {
   readonly backdrop: string | undefined;
 };
 
+/** Self-contained SVG for browser painting when a layer needs HTML layout or CSS effects. */
+export function surfaceSvg(options: Omit<DrawSurface, "backdrop">) {
+  const xml = new XMLSerializer();
+
+  const viewBox = [options.area.x, options.area.y, options.area.width, options.area.height].join(
+    " ",
+  );
+
+  return [
+    `<svg xmlns="http://www.w3.org/2000/svg" width="${String(options.width)}" height="${String(options.height)}" viewBox="${viewBox}" preserveAspectRatio="none">`,
+    `<foreignObject width="${String(options.bounds.width)}" height="${String(options.bounds.height)}">`,
+    xml.serializeToString(options.css),
+    xml.serializeToString(options.selected),
+    "</foreignObject></svg>",
+  ].join("");
+}
+
 function drawSurface(options: DrawSurface) {
   return Effect.tryPromise({
     try: async () => {
-      const xml = new XMLSerializer();
-
-      const viewBox = [
-        options.area.x,
-        options.area.y,
-        options.area.width,
-        options.area.height,
-      ].join(" ");
-
-      const svg = [
-        `<svg xmlns="http://www.w3.org/2000/svg" width="${String(options.width)}" height="${String(options.height)}" viewBox="${viewBox}" preserveAspectRatio="none">`,
-        `<foreignObject width="${String(options.bounds.width)}" height="${String(options.bounds.height)}">`,
-        xml.serializeToString(options.css),
-        xml.serializeToString(options.selected),
-        "</foreignObject></svg>",
-      ].join("");
-
+      const svg = surfaceSvg(options);
       const image = new Image();
       image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
       await image.decode();

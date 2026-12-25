@@ -1,6 +1,6 @@
 import type { ExportSize } from "./export-size.ts";
-import { pathFile } from "./path-art.tsx";
-import { Effect, Schema } from "effect";
+import { exportSvg } from "./export-svg.ts";
+import { Effect } from "effect";
 import type { Layer } from "@draftroom/core";
 import type { CopyOptions } from "./copy-layer.ts";
 import type { Scene } from "./geometry.ts";
@@ -8,11 +8,6 @@ import { layerCss } from "./layer-css.ts";
 import { exportHtml } from "./export-html.ts";
 import { exportComponent } from "./export-jsx.ts";
 import { encodeImage, type ImageFormat } from "./raster.ts";
-
-class VectorFailure extends Schema.TaggedError<VectorFailure, { readonly brand: unique symbol }>()(
-  "VectorFailure",
-  {},
-) {}
 
 export type ExportOptions =
   | { readonly format: ImageFormat; readonly scale: ExportSize }
@@ -33,8 +28,7 @@ export const exportLayer = Effect.fn("layer.export")(function* (
 
   switch (options.format) {
     case "svg": {
-      if (!layer.path) return yield* new VectorFailure();
-      const source = pathFile(layer, layer.path);
+      const source = yield* exportSvg(scene, layer);
 
       return {
         name: name + "svg",

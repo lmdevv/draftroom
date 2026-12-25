@@ -1,0 +1,219 @@
+import { Effect, Predicate, Schema } from "effect";
+import { visibleStroke, type Layer } from "@draftroom/core";
+import { borderInsets } from "./borders.ts";
+import { standalone } from "./export-html.ts";
+import { contentOffset, type Scene } from "./geometry.ts";
+import { gradientTrack } from "./gradient-motion.ts";
+import { exportBounds } from "./hierarchy.ts";
+import { pathElement } from "./path-art.tsx";
+import { surfaceSvg } from "./raster.ts";
+import { hasStack } from "./stack-style.ts";
+import { svgOutline } from "./svg-shape.ts";
+
+class VectorFailure extends Schema.TaggedError<VectorFailure, { readonly brand: unique symbol }>()(
+  "VectorFailure",
+  {},
+) {}
+
+function element(tag: string, attributes: Record<string, string | number> = {}) {
+  const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, String(value));
+
+  return node;
+}
+
+function reference(defs: Element, node: Element) {
+  const id = "paint-" + String(defs.childElementCount + 1);
+  node.setAttribute("id", id);
+  defs.append(node);
+
+  return "url(#" + id + ")";
+}
+
+function paint(defs: Element, layer: Layer) {
+  if (layer.fillEnabled === false || layer.group === true) return "none";
+  const fill = layer.fill;
+
+  if (Predicate.isString(fill)) return fill;
+
+  if (fill.kind === "image" || fill.kind === "conic") return undefined;
+  const { start, end } = gradientTrack(fill, layer.width, layer.height, 1);
+
+  const dx = Math.abs(end.x - start.x),
+    dy = Math.abs(end.y - start.y);
+
+  const radius = Math.hypot(dx, dy);
+  const rx = fill.kind === "radial" && fill.contour === "ellipse" ? dx * Math.SQRT2 : radius;
+  const ry = fill.kind === "radial" && fill.contour === "ellipse" ? dy * Math.SQRT2 : radius;
+
+  const gradient =
+    fill.kind === "linear"
+      ? element("linearGradient", { x1: start.x, y1: start.y, x2: end.x, y2: end.y })
+      : element("radialGradient", {
+          cx: 0,
+          cy: 0,
+          r: 1,
+          gradientTransform: "matrix(" + [rx, 0, 0, ry, start.x, start.y].join(" ") + ")",
+        });
+
+  gradient.setAttribute("gradientUnits", "userSpaceOnUse");
+
+  for (const stop of fill.stops)
+    gradient.append(
+      element("stop", {
+        offset: String(stop.position) + "%",
+        "stop-color": stop.color,
+        "stop-opacity": stop.opacity,
+      }),
+    );
+
+  return reference(defs, gradient);
+}
+
+function nativeSvg(scene: Scene, source: Layer) {
+  const bounds = exportBounds({ ...source, x: 0, y: 0 });
+
+  const svg = element("svg", {
+    width: bounds.width,
+    height: bounds.height,
+    viewBox: [bounds.x, bounds.y, bounds.width, bounds.height].join(" "),
+    "aria-label": source.name,
+  });
+
+  const defs = element("defs");
+
+  function branch(layer: Layer, x: number, y: number): Element | undefined {
+    if (
+      layer.kind === "Text" ||
+      hasStack(layer) ||
+      (layer.blur ?? 0) > 0 ||
+      (layer.backdropBlur ?? 0) > 0 ||
+      layer.shadows?.some((shadow) => shadow.visible) === true ||
+      (layer.blendMode && layer.blendMode !== "normal")
+    )
+      return undefined;
+    const fill = paint(defs, layer);
+
+    if (fill === undefined) return undefined;
+
+    const group = element("g", {
+      "aria-label": layer.name,
+      opacity: layer.opacity,
+      transform:
+        "translate(" +
+        [x, y].join(" ") +
+        ") rotate(" +
+        [layer.rotation, layer.width / 2, layer.height / 2].join(" ") +
+        ")",
+    });
+
+    if (layer.path) {
+      const path = pathElement(document, { ...layer, fill }, layer.path).querySelector("path");
+
+      if (!path) return undefined;
+      group.append(path);
+
+      return group;
+    }
+
+    const stroke = visibleStroke(layer.border);
+
+    if (stroke?.sides || (stroke?.style && stroke.style !== "solid")) return undefined;
+    const d = svgOutline(layer, 0);
+
+    if (d === undefined) return undefined;
+
+    if (fill !== "none")
+      group.append(element("path", { d, fill, "fill-opacity": layer.fillOpacity ?? 1 }));
+
+    if (stroke) {
+      const inset =
+        { inside: 0.5, center: 0, outside: -0.5 }[stroke.placement ?? "inside"] * stroke.width;
+
+      const outline = svgOutline(layer, inset);
+
+      if (outline === undefined) return undefined;
+      group.append(
+        element("path", {
+          d: outline,
+          fill: "none",
+          stroke: stroke.color,
+          "stroke-opacity": stroke.opacity ?? 1,
+          "stroke-width": stroke.width,
+        }),
+      );
+    }
+
+    const children = (scene.children.get(layer.id) ?? []).filter((child) => !child.hidden);
+
+    if (children.length > 0) {
+      const offset = contentOffset(scene, layer);
+      const content = element("g");
+
+      if (layer.overflow !== "visible") {
+        if (!Predicate.isNumber(layer.radius)) return undefined;
+        const inset = borderInsets(layer.border);
+        const clip = element("clipPath");
+        clip.append(
+          element("rect", {
+            x: inset.left,
+            y: inset.top,
+            width: layer.width - inset.left - inset.right,
+            height: layer.height - inset.top - inset.bottom,
+            rx: Math.max(0, layer.radius - inset.left),
+          }),
+        );
+        content.setAttribute("clip-path", reference(defs, clip));
+      }
+
+      for (const entry of children) {
+        const child = scene.byId.get(entry.id) ?? entry;
+        const item = branch(child, child.x - offset.x, child.y - offset.y);
+
+        if (!item) return undefined;
+        content.append(item);
+      }
+
+      group.append(content);
+    }
+
+    if (!group.childElementCount) group.append(element("path", { d, fill: "none" }));
+
+    return group;
+  }
+
+  const root = branch(source, 0, 0);
+
+  if (!root) return undefined;
+
+  if (defs.childElementCount) svg.append(defs);
+  svg.append(root);
+
+  return new XMLSerializer().serializeToString(svg);
+}
+
+/** Prefer native shapes. Keep an unsupported branch together so CSS compositing and layout survive. */
+export const exportSvg = Effect.fn("svg.export")(function* (scene: Scene, layer: Layer) {
+  const native = yield* Effect.try({
+    try: () => nativeSvg(scene, layer),
+    catch: () => new VectorFailure(),
+  });
+
+  if (native !== undefined) return native;
+  const { css, selected } = yield* standalone(scene, layer, "image");
+  const bounds = exportBounds(layer);
+
+  return yield* Effect.try({
+    try: () =>
+      surfaceSvg({
+        css,
+        selected,
+        bounds,
+        width: bounds.width,
+        height: bounds.height,
+        area: { ...bounds, x: 0, y: 0 },
+      }),
+    catch: () => new VectorFailure(),
+  });
+});

@@ -490,8 +490,16 @@ The [Pennant browser tests](../apps/editor/e2e/svg-import.spec.ts) compare a 240
 
 The importer uses svg-pathdata 8.0.0. Arcs use cubic approximations. Unequal scaling uses a single stroke width based on the geometric mean of the scales. SVG paint servers, text, filters, masks and embedded documents remain unsupported. These checks use original fixtures and Chromium. Direct comparison remains pending.
 
+## SVG artboards and groups
+
+Choose SVG in Export for a shape, group or frame. Draftroom writes the measured layers in document order, omits hidden branches, and uses SVG paths, group transforms, local gradient definitions and rectangular clips. The importer now reads supported local paint and clip references and rejects missing references before insertion.
+
+The [Reef browser tests](../apps/editor/e2e/svg-export.spec.ts) export a 280 × 180 artboard with a rotated gradient rectangle at 85% opacity and an ellipse with a centered stroke. I inspected the original, the standalone SVG in Chromium and the reopened drawing. The viewBox and dimensions match, and five sampled colors agree within two levels per channel. Tests check clipped group contents, off-center radial gradients, outside stroke bounds and Chromium hit testing at ten points on a box with unequal oversized radii. The [outline tests](../apps/editor/src/svg-shape.test.ts) cover corner scaling and insets, ellipse geometry and reopening paths. The [pen test](../apps/editor/e2e/pen.spec.ts) checks that the downloaded gradient curve uses native SVG stops.
+
+Reopening preserves the sampled appearance but may split fill and stroke into separate paths. Arbitrary clips, transformed gradient coordinates and uneven scaling remain limited. A selection with text, images, stacked paints, conic gradients or unsupported effects uses a self-contained HTML branch in `foreignObject`. The conic fixture checks every pixel against the canvas in Chromium. This output needs browser support and cannot be imported as editable vectors. Direct comparison remains pending.
+
 ## Next
 
-Export a group or artboard containing multiple vector layers to SVG. Check rounded corners, transforms, opacity, strokes, gradient fills and viewport bounds in Chromium, then reopen the file and compare geometry. Team workspaces and collaboration remain outside version one.
+Export an original artboard mixing a bitmap, gradient, shadow and embedded font to PNG, JPEG and WebP at 1×, 2× and 3×. Check decoded dimensions, transparency, text and paint against the canvas. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

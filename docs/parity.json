@@ -1375,7 +1375,7 @@
       "id": "output.svg-export",
       "area": "output",
       "title": "Standards-compliant SVG export",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Exporting vector shapes, icons, or artboards to SVG generates well-formed XML with accurate viewBox, geometry, fills, strokes, and gradients.",
       "acceptanceCriteria": [
         "Exported SVG parses as valid XML with matching width, height, and viewBox attributes.",
@@ -1383,10 +1383,10 @@
         "Re-importing the exported SVG preserves visual geometry cleanly."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/svg-export.spec.ts",
         "parityComparison": null
       },
-      "notes": "The pen and SVG import browser tests cover single paths, stroke bounds, a clipped gradient in Chromium and reopening a solid compound path. General shape and artboard export and native gradients remain open."
+      "notes": "Reef checks native XML, rotated geometry, independent radii, clipping, gradients, stroke bounds, hidden layers and reopening. CSS-only artwork uses foreignObject and needs a browser. Reopened strokes can be separate paths. Direct comparison pending."
     },
     {
       "id": "output.css-copy-inspect",
@@ -1689,7 +1689,7 @@
         "productTest": "apps/editor/e2e/svg-import.spec.ts",
         "parityComparison": null
       },
-      "notes": "Pennant checks paste, zoomed drop, nested transforms, native Chromium geometry, inherited paint, compound contour editing, SVG reopen and atomic recovery. Solid paints only. Nonuniform transforms approximate stroke width. Direct comparison pending."
+      "notes": "Pennant checks paste, zoomed drop, nested transforms, native Chromium geometry, inherited paint, compound contour editing, SVG reopen and atomic recovery. Reef also checks supported local gradients and rounded rectangular clips. Nonuniform transforms approximate stroke width. Direct comparison pending."
     },
     {
       "id": "import.generate-images",

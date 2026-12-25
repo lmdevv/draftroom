@@ -3,7 +3,6 @@ import type { CSSProperties } from "react";
 import { Predicate } from "effect";
 import { pathData, sizedContours } from "./path-geometry.ts";
 import { hasStack, stackStyle } from "./stack-style.ts";
-import { exportBounds } from "./hierarchy.ts";
 
 function artwork(layer: Layer, path: VectorPath) {
   const line = visibleStroke(layer.border);
@@ -106,23 +105,4 @@ export function pathElement(
   svg.append(curve);
 
   return svg;
-}
-
-/** Include the full rotated stroke while retaining editable path commands. */
-export function pathFile(layer: Layer, path: VectorPath) {
-  const bounds = exportBounds({ ...layer, x: 0, y: 0 });
-  const root = document.createElementNS(namespace, "svg");
-  root.setAttribute("width", String(bounds.width));
-  root.setAttribute("height", String(bounds.height));
-  root.setAttribute("viewBox", [bounds.x, bounds.y, bounds.width, bounds.height].join(" "));
-  const group = document.createElementNS(namespace, "g");
-  group.setAttribute(
-    "transform",
-    "rotate(" + [layer.rotation, layer.width / 2, layer.height / 2].join(" ") + ")",
-  );
-  group.setAttribute("opacity", String(layer.opacity));
-  group.append(...Array.from(pathElement(document, layer, path).children));
-  root.append(group);
-
-  return new XMLSerializer().serializeToString(root);
 }

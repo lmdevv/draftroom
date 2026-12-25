@@ -287,9 +287,8 @@ test("painted curves keep their clip and path commands in SVG and copied React",
   await output.goto(pathToFileURL(svg).href);
   await expect(output.locator("parsererror")).toHaveCount(0);
   await expect(output.locator("svg path").first()).toHaveAttribute("d", curve);
-  await expect(output.locator("foreignObject div").first()).toHaveCSS(
-    "background-image",
-    /linear-gradient/,
-  );
+  await expect(output.locator("foreignObject")).toHaveCount(0);
+  await expect(output.locator("linearGradient stop")).toHaveCount(2);
+  await expect(output.locator("svg path")).toHaveAttribute("fill", /^url\(#/);
   await output.close();
 });
