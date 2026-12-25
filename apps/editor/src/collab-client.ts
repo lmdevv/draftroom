@@ -90,6 +90,8 @@ interface CollabSnapshot {
   readonly storageWarning: string | null;
   readonly unsyncedBackup: UnsyncedBackup | null;
   readonly accessError: CollabAccessError | null;
+  /** False until the room's document has arrived from the server or this browser's saved copy. */
+  readonly documentLoaded: boolean;
 }
 
 /** Callbacks supplied by the document session and presence store. */
@@ -624,6 +626,7 @@ export class CollabClient {
       storageWarning: this.storageWarning,
       unsyncedBackup: this.unsyncedBackup,
       accessError: this.accessError,
+      documentLoaded: this.confirmed !== null,
     };
   }
 

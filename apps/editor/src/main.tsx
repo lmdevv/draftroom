@@ -1153,8 +1153,11 @@ function Editor() {
   const { copyPageLink, copyLayerLink } = useDeepLink({
     design,
     directory,
-    collabStatus: collabState.status,
-    collabRoomId: collabState.roomId,
+    room:
+      collabState.roomId === null || collabState.wsUrl === null
+        ? null
+        : { id: collabState.roomId, wsUrl: collabState.wsUrl },
+    roomLoaded: collabState.documentLoaded,
     desktopReady: desktop === null ? null : desktop.ready,
     onExpandPage: (pageId) => fold({ kind: "expand", page: pageId }),
     onSelect: setSelection,

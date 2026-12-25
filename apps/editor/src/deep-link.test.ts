@@ -96,15 +96,28 @@ describe("buildDeepLink", () => {
     const room = buildDeepLink({
       origin: "https://draftroom.example",
       pathname: "/app",
-      context: { kind: "room", roomId: RoomId.make("room_42") },
+      context: {
+        kind: "room",
+        roomId: RoomId.make("room_42"),
+        wsUrl: "wss://rooms.example.test/ws",
+      },
       pageId: PageId.make("page-2"),
       layerId: LayerId.make("rect-1"),
     });
 
-    assert.equal(room.url, "https://draftroom.example/app#room=room_42&page=page-2&node=rect-1");
     assert.notInclude(room.url, "token");
-    assert.notInclude(room.url, "server");
-    assert.match(room.notice, /room token omitted/i);
+    assert.match(room.notice, /access to this file/i);
+
+    // The copied link names its server, so a teammate's browser knows which room to join.
+    const opened = parseUrlFragment(new URL(room.url).hash);
+    assert.equal(opened.room?.roomId, "room_42");
+    assert.equal(opened.room?.wsUrl, "wss://rooms.example.test/ws");
+    assert.isUndefined(opened.room?.token);
+    assert.deepEqual(opened.target, {
+      roomId: RoomId.make("room_42"),
+      pageId: PageId.make("page-2"),
+      layerId: LayerId.make("rect-1"),
+    });
 
     const desktop = buildDeepLink({
       origin: "http://127.0.0.1:4176",

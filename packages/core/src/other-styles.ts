@@ -136,7 +136,6 @@ const structuredProperties = new Set([
   "column-rule-color",
   "accent-color",
   "caret-color",
-  "transform-origin",
   "object-position",
   "perspective",
   "vertical-align",
@@ -351,12 +350,10 @@ function isValidStructuredValue(property: string, value: string): boolean {
     case "accent-color":
     case "caret-color":
       return isValidColorProp(value, true);
-    case "transform-origin":
     case "object-position": {
       const tokens = value.split(/\s+/);
-      const maxTokens = property === "transform-origin" ? 3 : 4;
 
-      if (tokens.length === 0 || tokens.length > maxTokens) return false;
+      if (tokens.length === 0 || tokens.length > 4) return false;
 
       return tokens.every(
         (token) => positionKeywords.has(token.toLowerCase()) || signedLengthPattern.test(token),

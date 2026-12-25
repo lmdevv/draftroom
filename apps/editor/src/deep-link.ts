@@ -31,7 +31,7 @@ export type ParsedUrlFragment = {
 /** Context describing where the current document lives so copied links omit all secrets. */
 export type DeepLinkContext =
   | { readonly kind: "local"; readonly fileId: FileId }
-  | { readonly kind: "room"; readonly roomId: RoomId }
+  | { readonly kind: "room"; readonly roomId: RoomId; readonly wsUrl: string }
   | { readonly kind: "desktop" };
 
 /** Input to {@link buildDeepLink}. Deliberately excludes room tokens and desktop keys. */
@@ -125,8 +125,9 @@ export function parseUrlFragment(
 }
 
 /**
- * Build a shareable deep link for a page or layer without ever embedding room tokens,
- * server credentials, or the desktop session key.
+ * Build a shareable deep link for a page or layer without ever embedding room tokens or the
+ * desktop session key. A shared file's link names its server, as invite links do, because the
+ * room cannot be found without it.
  */
 export function buildDeepLink(options: BuildDeepLinkOptions): BuiltDeepLink {
   const params = new URLSearchParams();
@@ -137,6 +138,7 @@ export function buildDeepLink(options: BuildDeepLinkOptions): BuiltDeepLink {
       break;
     case "room":
       params.set("room", options.context.roomId);
+      params.set("server", options.context.wsUrl);
       break;
     case "desktop":
       break;
@@ -157,7 +159,7 @@ export function buildDeepLink(options: BuildDeepLinkOptions): BuiltDeepLink {
     case "room":
       return {
         url,
-        notice: "Copied link to shared room (room token omitted)",
+        notice: "Copied link. It opens for people who already have access to this file",
       };
     case "desktop":
       return {

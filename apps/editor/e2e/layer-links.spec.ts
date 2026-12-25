@@ -181,7 +181,7 @@ test("shared room links omit room tokens and resolve beside room auth fragments"
         "true",
       );
 
-      // Copy link from the layer menu inside the room -> MUST NOT include room token or server.
+      // Copy link from the layer menu inside the room -> names the server, never the room token.
       await page.getByRole("button", { name: "Room Badge", exact: true }).click({
         button: "right",
       });
@@ -189,7 +189,7 @@ test("shared room links omit room tokens and resolve beside room auth fragments"
         .getByRole("dialog", { name: "Layer actions" })
         .getByRole("button", { name: "Copy link" })
         .click();
-      await expect(page.locator("output.status")).toContainText("room token omitted");
+      await expect(page.locator("output.status")).toContainText("access to this file");
 
       const copied = await page.evaluate(() => navigator.clipboard.readText());
       expect(copied).toContain("#room=" + room.roomId);
@@ -197,16 +197,17 @@ test("shared room links omit room tokens and resolve beside room auth fragments"
       expect(copied).toContain("node=" + badge.id);
       expect(copied).not.toContain(token);
       expect(copied).not.toContain("token=");
-      expect(copied).not.toContain("server=");
+      expect(new URLSearchParams(new URL(copied).hash.slice(1)).get("server")).toBe(
+        activeServer.wsUrl,
+      );
 
-      // Opening the tokenless room link in an unauthenticated tab explains how to open the room.
+      // Someone without access is refused by the room itself instead of being shown its content.
       const guest = await ctx.newPage();
 
       try {
         await guest.goto(copied);
-        await expect(guest.locator("output.status")).toContainText(
-          'shared room "' + room.roomId + '"',
-        );
+        await expect(guest.getByTestId("collab-access-error")).toBeVisible();
+        await expect(guest.getByRole("button", { name: "Room Badge", exact: true })).toHaveCount(0);
       } finally {
         await guest.close();
       }

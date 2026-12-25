@@ -236,3 +236,46 @@ test("flips and rotates single and multiple selections with intact handles, resi
   expect(afterUndoFlip.find((item) => item.id === leftBox.id)?.x).toBe(340);
   expect(afterUndoFlip.find((item) => item.id === leftBox.id)?.flipX).toBeUndefined();
 });
+
+test("imports a layer turned about its corner where the source page shows it", async ({ page }) => {
+  const html =
+    '<section layer-name="Card" style="position:relative;width:400px;height:300px;background:#e2e8f0">' +
+    '<div layer-name="Ribbon" style="position:absolute;left:220px;top:40px;width:120px;height:30px;background:#dc2626;transform:rotate(90deg);transform-origin:left top"></div></section>';
+
+  // Measure the source as a browser draws it.
+  await page.setContent(html);
+
+  const source = await page.evaluate(() => {
+    const frame = document.querySelector("section")?.getBoundingClientRect();
+    const ribbon = document.querySelector("section > div")?.getBoundingClientRect();
+
+    if (frame === undefined || ribbon === undefined) throw new Error("Missing source boxes");
+
+    return { x: ribbon.x - frame.x, y: ribbon.y - frame.y };
+  });
+
+  await page.goto("/");
+  await page.getByRole("button", { name: "New document", exact: true }).click();
+  await page.getByLabel("Open file", { exact: true }).setInputFiles({
+    name: "ribbon.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(html),
+  });
+
+  const ribbon = page.locator('[data-name="Ribbon"]');
+  await expect(ribbon).toBeVisible();
+
+  // The canvas may be zoomed, so compare in the card's own units.
+  const imported = await ribbon.evaluate((node) => {
+    const frame = document.querySelector('[data-name="Card"]')?.getBoundingClientRect();
+    const box = node.getBoundingClientRect();
+
+    if (frame === undefined) throw new Error("Missing imported card");
+    const scale = frame.width / 400;
+
+    return { x: (box.x - frame.x) / scale, y: (box.y - frame.y) / scale };
+  });
+
+  expect(imported.x).toBeCloseTo(source.x, 0);
+  expect(imported.y).toBeCloseTo(source.y, 0);
+});

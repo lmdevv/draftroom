@@ -17,8 +17,8 @@ import { session } from "./session.ts";
 type UseDeepLinkOptions = {
   readonly design: DesignFile;
   readonly directory: Directory;
-  readonly collabStatus: "local" | "synced" | "syncing" | "offline" | "access-denied";
-  readonly collabRoomId: RoomId | null;
+  readonly room: { readonly id: RoomId; readonly wsUrl: string } | null;
+  readonly roomLoaded: boolean;
   readonly desktopReady: boolean | null;
   readonly onExpandPage: (pageId: PageId) => void;
   readonly onSelect: (ids: Set<LayerId>) => void;
@@ -38,8 +38,8 @@ export type DeepLinkActions = {
 export function useDeepLink({
   design,
   directory,
-  collabStatus,
-  collabRoomId,
+  room,
+  roomLoaded,
   desktopReady,
   onExpandPage,
   onSelect,
@@ -48,6 +48,9 @@ export function useDeepLink({
   const expand = useEffectEvent(onExpandPage);
   const select = useEffectEvent(onSelect);
   const center = useEffectEvent(onCenter);
+
+  const roomId = room?.id ?? null;
+  const roomServer = room?.wsUrl ?? null;
 
   const [pending, setPending] = useState<LinkTarget | null>(
     () => parseUrlFragment(window.location.hash, window.location.search).target,
@@ -68,26 +71,23 @@ export function useDeepLink({
   useEffect(() => {
     if (pending === null) return;
 
-    // 1. Room-scoped links verify we are connected to the target room and wait for its snapshot.
+    // 1. Room-scoped links wait for the room's document, including while someone signs in.
     if (pending.roomId !== undefined) {
-      if (collabRoomId === null || collabRoomId !== pending.roomId) {
+      if (roomId !== pending.roomId) {
+        const { room: linked } = parseUrlFragment(window.location.hash, window.location.search);
+
+        // An open tab ignores a pasted address. Reloading is left to the person editing.
         session.reportNotice(
-          'This link points to shared room "' +
-            pending.roomId +
-            '". Open that room with an invite link to view the target.',
+          linked?.roomId === pending.roomId
+            ? "This link points to another shared file. Reload the page to open it."
+            : "This link does not say which server its shared file is on. Ask for an invite link.",
         );
         setPending(null);
 
         return;
       }
 
-      if (collabStatus === "access-denied") {
-        setPending(null);
-
-        return;
-      }
-
-      if (collabStatus === "syncing" && design.name === "Connecting…") return;
+      if (!roomLoaded) return;
     } else if (pending.fileId !== undefined) {
       // 2. Local-file links switch within the browser library or explain why another computer cannot open them.
       if (collab.isCollaborative()) {
@@ -158,14 +158,14 @@ export function useDeepLink({
     select(nextSelection);
     center(nextSelection);
     setPending(null);
-  }, [pending, design, directory, collabStatus, collabRoomId, desktopReady]);
+  }, [pending, design, directory, roomId, roomLoaded, desktopReady]);
 
   const copyLink = useCallback(
     (pageId: PageId, layerId?: LayerId) => {
       const context: DeepLinkContext = desktopKey
         ? { kind: "desktop" }
-        : collabRoomId !== null
-          ? { kind: "room", roomId: collabRoomId }
+        : roomId !== null && roomServer !== null
+          ? { kind: "room", roomId, wsUrl: roomServer }
           : { kind: "local", fileId: directory.current.id };
 
       const built = buildDeepLink({
@@ -185,7 +185,7 @@ export function useDeepLink({
         ),
       );
     },
-    [collabRoomId, directory],
+    [roomId, roomServer, directory],
   );
 
   const copyPageLink = useCallback((pageId: PageId) => copyLink(pageId), [copyLink]);

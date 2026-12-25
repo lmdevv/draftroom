@@ -265,6 +265,7 @@ export {
   layerFlipCss,
   layerSvgTransform,
   parseLayerTransformCss,
+  transformOriginShift,
   type Matrix2D,
   type LayerTransform,
   type ParsedLayerTransform,

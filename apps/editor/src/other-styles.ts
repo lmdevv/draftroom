@@ -163,7 +163,6 @@ const writers: ReadonlyMap<string, PropertyWriter> = new Map<string, PropertyWri
   ["aspect-ratio", (target, value) => (target.aspectRatio = value)],
   ["accent-color", (target, value) => (target.accentColor = value)],
   ["caret-color", (target, value) => (target.caretColor = value)],
-  ["transform-origin", (target, value) => (target.transformOrigin = value)],
   ["perspective", (target, value) => (target.perspective = value)],
   ["vertical-align", (target, value) => (target.verticalAlign = value)],
   ["font-stretch", (target, value) => (target.fontStretch = value)],
