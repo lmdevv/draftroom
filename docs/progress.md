@@ -634,7 +634,7 @@ Pasted HTML loads `<img>` and inline background images. When a site blocks cross
 
 Several people can edit one file through the self-hosted server in `apps/server`. Edits merge per property, work offline and survive closing the tab. Undo reverts only your own changes. Cursors, selections, avatars, follow mode and cursor chat are live and never saved. The [collaboration decision](decisions/0002-collaboration.md) explains the design. [Browser tests](../apps/editor/e2e/collaboration.spec.ts), [server tests](../apps/server/src/server.test.ts) and [merge tests](../packages/core/src/collab.test.ts) cover it.
 
-A room opens only from a link fragment today. The server still writes a full snapshot on its main thread every 50 edits, which can pause large rooms with many images.
+The server still writes a full snapshot on its main thread every 50 edits, which can pause large rooms with many images.
 
 ## Google Fonts, font menu and text details
 
@@ -648,8 +648,14 @@ The shader menu (S) places any of 30 shaders and image filters as a layer, each 
 
 Layers can be flipped, turned by a quarter and given an outline that does not affect layout. The inspector lists every color in a selection and changes all its uses at once. Flex frames have gap and padding handles on the canvas. Pages have their own background color, and one shortcut unlocks every layer. New page and layer fields fail to compile unless multiplayer syncs them. See the tests for [flips](../apps/editor/e2e/flip-rotate.spec.ts), [outlines](../apps/editor/e2e/outline.spec.ts), [selection colors](../apps/editor/e2e/selection-colors.spec.ts), [spacing handles](../apps/editor/e2e/gap-padding-handles.spec.ts) and [page color](../apps/editor/e2e/page-fill.spec.ts).
 
+## Sharing, roles and invitations
+
+The Share dialog uploads the open file to a chosen server after a confirmation. A team has Admins, Editors and Viewers. A document can be limited to the team or opened to anyone with a view-only link. Admins can invite many people at once, review malformed and repeated addresses first, change roles, remove members and revoke links. A change takes effect at once in open editors, and anyone who loses edit access can download edits that had not synced. The [sharing decision](decisions/0003-sharing.md) explains the design. [Browser tests](../apps/editor/e2e/sharing.spec.ts) and [server tests](../apps/server/src/sharing.test.ts) cover it.
+
+Invitations are written to files on the server. Connecting a real mail service is still open. The desktop app blocks collaboration servers until its content policy allows a chosen one.
+
 ## Next
 
-138 scenarios have a passing product test, 14 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
+140 scenarios have a passing product test, 12 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
 
-Sharing, comments, wide color input, theme copy, layer links, video export, HEIC images and vectorizing are in progress on separate branches. After them come the stdio and remote MCP servers and live AI models. The desktop app must allow a chosen collaboration server in its content policy when sharing merges.
+Comments, wide color input, theme copy, layer links, other styles, video export, HEIC images, vectorizing and the command-line MCP relay are in progress on separate branches. Rooms in the desktop app and the remote MCP server come next. Live AI models need a provider and a key.
