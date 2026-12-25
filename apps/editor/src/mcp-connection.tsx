@@ -31,6 +31,7 @@ import { session } from "./session.ts";
 import { browserModelContext, registerWebMcp } from "./webmcp.ts";
 import { McpControls } from "./mcp-controls.tsx";
 import { inspect, type Inspection } from "./mcp-inspect.ts";
+import { presence } from "./presence.ts";
 
 const decodeGreeting = Schema.decodeUnknownOption(Schema.fromJsonString(Greeting));
 
@@ -79,6 +80,7 @@ export type McpActivity = { readonly file: symbol; readonly boards: ReadonlySet<
 
 type LiveEditor = Omit<Inspection, "stage" | "localFonts"> & {
   file: symbol;
+  workingBoards: ReadonlySet<LayerId> | undefined;
   setActivity: Dispatch<SetStateAction<McpActivity | null>>;
   busy: () => boolean;
   removeFromSelection: (removed: ReadonlySet<LayerId>) => void;
@@ -117,6 +119,27 @@ export function McpConnection(editor: LiveEditor) {
     for (const notify of waiting.current) queueMicrotask(notify);
     waiting.current.clear();
   }, [editor.sheet]);
+
+  const mcpConnected = status === "connected" || status === "browser";
+  const mcpAgentName = peer?.name ?? (status === "browser" ? "Browser Agent" : "MCP Agent");
+
+  useEffect(() => {
+    if (!mcpConnected) {
+      presence.setLocalMcpAgent(null);
+
+      return undefined;
+    }
+
+    presence.setLocalMcpAgent({
+      name: mcpAgentName,
+      pageId: editor.design.activePageId,
+      selection: editor.workingBoards === undefined ? [] : [...editor.workingBoards],
+    });
+
+    return () => {
+      presence.setLocalMcpAgent(null);
+    };
+  }, [mcpConnected, mcpAgentName, editor.design.activePageId, editor.workingBoards]);
 
   const answer = useEffectEvent(({ id, call }: typeof Query.Type): Effect.Effect<Reply> => {
     const stage = editor.stage.current;
@@ -288,6 +311,7 @@ export function McpConnection(editor: LiveEditor) {
               PdfFailure: () => ({ code: "PdfFailed" }),
               InvalidPdfExport: ({ reason }) => ({ code: reason }),
               RasterFailure: ({ reason }) => ({ code: reason }),
+              ShaderAssetFailure: ({ reason }) => ({ code: reason }),
               HtmlFailure: () => ({ code: "RenderFailed" }),
               HtmlImportError: ({ reason }) => ({ code: "InvalidHTML", reason }),
               InvalidPageEdit: ({ reason }) => ({ code: "InvalidPageEdit", reason }),

@@ -202,11 +202,16 @@ export const exportSvg = Effect.fn("svg.export")(function* (scene: Scene, layer:
     catch: () => new VectorFailure(),
   });
 
-  if (native !== undefined) return native;
-  const { css, selected } = yield* standalone(scene, layer, "image");
+  if (native !== undefined) {
+    const missingFonts: readonly string[] = [];
+
+    return { svg: native, missingFonts };
+  }
+
+  const { css, selected, missingFonts } = yield* standalone(scene, layer, "image");
   const bounds = exportBounds(layer);
 
-  return yield* Effect.try({
+  const svg = yield* Effect.try({
     try: () =>
       surfaceSvg({
         css,
@@ -218,4 +223,6 @@ export const exportSvg = Effect.fn("svg.export")(function* (scene: Scene, layer:
       }),
     catch: () => new VectorFailure(),
   });
+
+  return { svg, missingFonts };
 });

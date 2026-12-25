@@ -1,4 +1,6 @@
 import {
+  googleFamilyName,
+  isGoogleFamily,
   typographyOf,
   type Layer,
   type Typography,
@@ -6,28 +8,96 @@ import {
   type Patch,
   type LayerId,
 } from "@draftroom/core";
+import { googleFallbackFor, localOverrideFor } from "./google-fonts-loader.ts";
 import { editedWeight, webFontFor, webFonts } from "./web-fonts.ts";
 import type { CSSProperties } from "react";
 
+function formatVariationSettings(style: Typography): string | undefined {
+  if (style.axes === undefined) return undefined;
+
+  const entries = Object.entries(style.axes)
+    .filter(([tag]) => tag !== "wght" && !(tag === "opsz" && style.opticalSizing !== "none"))
+    .toSorted(([a], [b]) => a.localeCompare(b));
+
+  if (entries.length === 0) return undefined;
+
+  return entries
+    .map(([tag, value]) => '"' + tag + '" ' + String(Number(value.toFixed(4))))
+    .join(", ");
+}
+
+function formatFeatureSettings(style: Typography): string | undefined {
+  if (style.features === undefined) return undefined;
+  const entries = Object.entries(style.features).toSorted(([a], [b]) => a.localeCompare(b));
+
+  if (entries.length === 0) return undefined;
+
+  return entries.map(([tag, value]) => '"' + tag + '" ' + String(value)).join(", ");
+}
+
+function underlineStyle(style: Typography, underlined: boolean): CSSProperties {
+  if (!underlined || style.underline === undefined) return {};
+  const { color, thickness, offset, style: lineStyle } = style.underline;
+  const result: CSSProperties = {};
+
+  if (color !== undefined) result.textDecorationColor = color;
+
+  if (thickness !== undefined)
+    result.textDecorationThickness = String(Number(thickness.toFixed(4))) + "px";
+
+  if (offset !== undefined) result.textUnderlineOffset = String(Number(offset.toFixed(4))) + "px";
+
+  if (lineStyle !== undefined) result.textDecorationStyle = lineStyle;
+
+  return result;
+}
+
+/** Resolve the CSS font-family stack for any bundled, local, Google or generic family. */
+export function cssFontFamily(family: Typography["family"]): string {
+  if (family.startsWith("local:")) return '"' + family + '", sans-serif';
+
+  if (isGoogleFamily(family)) {
+    const bare = googleFamilyName(family);
+    const local = localOverrideFor(bare);
+    const fallback = googleFallbackFor(bare);
+
+    return local !== undefined
+      ? '"' + local + '", "' + bare + '", ' + fallback
+      : '"' + bare + '", ' + fallback;
+  }
+
+  const face = webFontFor(family);
+
+  return face === undefined ? family : webFonts[face].stack;
+}
+
 /** The editor, measurement span and displayed label use identical font metrics. */
 export function typeStyle(style: Typography, runs?: Layer["runs"]): CSSProperties {
-  const face = webFontFor(style.family);
   const tracking = Number.parseFloat(style.letterSpacing);
+  const hasRuns = (runs?.length ?? 0) > 0;
+  const variation = formatVariationSettings(style);
+  const features = formatFeatureSettings(style);
 
-  return {
-    fontFamily: style.family.startsWith("local:")
-      ? '"' + style.family + '", sans-serif'
-      : face === undefined
-        ? style.family
-        : webFonts[face].stack,
+  const result: CSSProperties = {
+    fontFamily: cssFontFamily(style.family),
     fontWeight: style.weight,
     fontStyle: style.italic === true ? "italic" : "normal",
     letterSpacing: style.letterSpacing.endsWith("%") ? String(tracking / 100) + "em" : tracking,
     lineHeight: style.lineHeight,
     textAlign: style.align,
     textTransform: style.transform,
-    textDecoration: (runs?.length ?? 0) > 0 ? "none" : style.decoration,
+    textDecoration: hasRuns ? "none" : style.decoration,
   };
+
+  if (!hasRuns) Object.assign(result, underlineStyle(style, style.decoration === "underline"));
+
+  if (style.opticalSizing !== undefined) result.fontOpticalSizing = style.opticalSizing;
+
+  if (variation !== undefined) result.fontVariationSettings = variation;
+
+  if (features !== undefined) result.fontFeatureSettings = features;
+
+  return result;
 }
 
 /** Clip the visible copy while retaining the full source for editing. */
@@ -139,12 +209,15 @@ export function textShortcuts(event: KeyboardEvent, layers: readonly Layer[]) {
 
 /** Scope decorations to each segment because CSS paints ancestor decorations across all inline descendants. */
 export function runStyle(run: TextRun, type: Typography): CSSProperties {
+  const decoration =
+    run.decoration ??
+    (run.href !== undefined && type.decoration === "none" ? "underline" : type.decoration);
+
   return {
     fontWeight: run.weight ?? (run.bold === undefined ? undefined : run.bold ? 800 : 400),
     fontStyle: run.italic === undefined ? undefined : run.italic ? "italic" : "normal",
     color: run.color ?? (run.href === undefined ? undefined : "inherit"),
-    textDecoration:
-      run.decoration ??
-      (run.href !== undefined && type.decoration === "none" ? "underline" : type.decoration),
+    textDecoration: decoration,
+    ...underlineStyle(type, decoration === "underline"),
   };
 }

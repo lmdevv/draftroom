@@ -5,11 +5,14 @@ import {
   LayerId,
   apply,
   collectSelectionColors,
+  defaultShaderFill,
   fromSheet,
+  isShaderFill,
   newLayer,
   reconcileTokens,
   replaceSelectionColor,
   selectionColorScope,
+  typographyOf,
   withSheet,
   type ColorToken,
   type Layer,
@@ -127,4 +130,48 @@ it("collects distinct colors with layer counts across fills, gradients, borders,
   assert.isUndefined(updated[3]?.fillToken);
   assert.equal(updated[5]?.fill, shared);
   assert.equal(updated[5]?.fillToken, accentId);
+});
+
+it("lists and replaces shader settings and underline colors", () => {
+  const box = { x: 0, y: 0, width: 80, height: 60 };
+  const shader = defaultShaderFill("dot-grid");
+
+  const pattern: Layer = {
+    ...newLayer(LayerId.make("pattern"), "Rectangle", box),
+    fill: {
+      ...shader,
+      params: {
+        ...shader.params,
+        colorBack: "#ffffff00",
+        colorFill: "#12345680",
+        colorStroke: "#abcdef",
+      },
+    },
+  };
+
+  const label = newLayer(LayerId.make("label"), "Text", box);
+
+  const underlined: Layer = {
+    ...label,
+    fill: "#111827",
+    typography: {
+      ...typographyOf(label),
+      decoration: "underline",
+      underline: { color: "#123456" },
+    },
+  };
+
+  const layers = [pattern, underlined];
+  const entry = collectSelectionColors(layers).find((item) => item.color === "#123456");
+  assert.strictEqual(entry?.layerCount, 2);
+  assert.isFalse(collectSelectionColors(layers).some((item) => item.color === "#ffffff"));
+
+  const edits = replaceSelectionColor(layers, "#123456", "#00ff00");
+  const fill = edits.get(pattern.id)?.fill;
+
+  if (fill === undefined || Predicate.isString(fill) || !isShaderFill(fill))
+    throw new Error("Expected a shader fill");
+  assert.strictEqual(fill.params.colorFill, "#00ff0080");
+  assert.strictEqual(fill.params.colorStroke, "#abcdef");
+  assert.strictEqual(edits.get(underlined.id)?.typography?.underline?.color, "#00ff00");
 });

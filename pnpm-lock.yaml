@@ -266,6 +266,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.3
         version: 1.32.3(zod@4.6.7)
+      '@paper-design/shaders':
+        specifier: 0.0.84
+        version: 0.0.84
       effect:
         specifier: 'catalog:'
         version: 4.0.3
@@ -297,6 +300,9 @@ importers:
         specifier: 8.23.4
         version: 8.23.4
     devDependencies:
+      '@draftroom/server':
+        specifier: workspace:*
+        version: link:../server
       '@playwright/test':
         specifier: 1.64.0
         version: 1.64.0
@@ -318,6 +324,22 @@ importers:
       vite:
         specifier: 8.2.2
         version: 8.2.2(@types/node@26.4.1)(jiti@2.7.0)(yaml@2.9.1)
+
+  apps/server:
+    dependencies:
+      '@draftroom/core':
+        specifier: workspace:*
+        version: link:../../packages/core
+      effect:
+        specifier: 'catalog:'
+        version: 4.0.3
+      ws:
+        specifier: 8.23.4
+        version: 8.23.4
+    devDependencies:
+      '@types/ws':
+        specifier: 8.18.2
+        version: 8.18.2
 
   packages/core:
     dependencies:
@@ -970,6 +992,9 @@ packages:
   '@oxlint/plugins@1.94.0':
     resolution: {integrity: sha512-YT6htikBOBQ00XDxZpRZLZ0anEDo7h9s4+YvjRU0/Ng/cLd0D6SZQ3tsms4g/GDer/z8UKlegC5iptEfyRXJcw==}
     engines: {node: ^12.22.0 || ^14.17.0 || >=16.0.0}
+
+  '@paper-design/shaders@0.0.84':
+    resolution: {integrity: sha512-Ujcxv+nMB6Mvp7Ew3fRWU/QtEXSxR4KOZTKrgMkVV7Q66EEuDlhpFasbMcmIs9Qd2mzfnIGDxpYCTS0Q1gdQxA==}
 
   '@pdf-lib/standard-fonts@1.0.0':
     resolution: {integrity: sha512-hU30BK9IUN/su0Mn9VdlVKsWBS6GyhVfqjwl1FjZN4TxP6cCw0jP2w7V3Hf5uX7M0AZJ16vey9yE0ny7Sa59ZA==}
@@ -2646,6 +2671,8 @@ snapshots:
     optional: true
 
   '@oxlint/plugins@1.94.0': {}
+
+  '@paper-design/shaders@0.0.84': {}
 
   '@pdf-lib/standard-fonts@1.0.0':
     dependencies:

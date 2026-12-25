@@ -30,6 +30,7 @@ import {
   MousePointer2,
   PenTool,
   Pin as PinIcon,
+  Sparkles,
   Square,
   Trash2,
   Type,
@@ -53,7 +54,7 @@ import { ResizeControls, RenderedSize } from "./resize-controls.tsx";
 import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
 import type { SampleTarget } from "./eyedropper.tsx";
-import type { DeepSelection, WheelSettings } from "./preferences.ts";
+import type { DeepSelection, GoogleFontsPreference, WheelSettings } from "./preferences.ts";
 import { GuideControls, type GuideVisibility } from "./guide-controls.tsx";
 import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
@@ -94,7 +95,17 @@ export const keys = new Map<string, Tool>([
   ["t", "Text"],
 ]);
 
-export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => void }) {
+export function Toolbar({
+  tool,
+  choose,
+  shadersOpen = false,
+  onToggleShaders,
+}: {
+  tool: Tool;
+  choose: (tool: Tool) => void;
+  shadersOpen?: boolean;
+  onToggleShaders?: () => void;
+}) {
   return (
     <div className="toolbar">
       {Array.from(keys, ([key, name]) => {
@@ -105,7 +116,7 @@ export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => 
           <button
             key={name}
             aria-label={label}
-            aria-pressed={name === tool}
+            aria-pressed={name === tool && !shadersOpen}
             title={label + " (" + key.toUpperCase() + ")"}
             onClick={() => choose(name)}
           >
@@ -113,6 +124,20 @@ export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => 
           </button>
         );
       })}
+      {onToggleShaders !== undefined ? (
+        <button
+          type="button"
+          data-shader-trigger="true"
+          aria-label="Shaders"
+          aria-keyshortcuts="S"
+          aria-pressed={shadersOpen}
+          aria-expanded={shadersOpen}
+          title="Shaders (S)"
+          onClick={onToggleShaders}
+        >
+          <Sparkles size={19} />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -792,6 +817,7 @@ type Details = {
   nudge: NudgeSettings;
   deepSelection: DeepSelection;
   wheel: WheelSettings;
+  googleFonts: GoogleFontsPreference;
   duplicate: () => void;
   remove: () => void;
   setAbsolute: (layer: Layer, mode: PositionMode) => void;
@@ -826,6 +852,7 @@ export function Inspector({
   nudge,
   deepSelection,
   wheel,
+  googleFonts,
   duplicate,
   remove,
   setAbsolute,
@@ -933,6 +960,18 @@ export function Inspector({
               </label>
               <p>Hold Shift to pan horizontally.</p>
               {wheel.warning !== null ? <p role="alert">{wheel.warning}</p> : null}
+            </section>
+            <section>
+              <label className="canvas-option">
+                <input
+                  type="checkbox"
+                  checked={googleFonts.enabled}
+                  onChange={(event) => googleFonts.update(event.currentTarget.checked)}
+                />
+                Allow Google Fonts
+              </label>
+              <p>Load Google Fonts on demand when a family is used or previewed.</p>
+              {googleFonts.warning !== null ? <p role="alert">{googleFonts.warning}</p> : null}
             </section>
             <section>
               <h2>Shortcuts</h2>
@@ -1104,6 +1143,18 @@ export function Inspector({
               <p>Hold Shift to pan horizontally.</p>
               {wheel.warning !== null ? <p role="alert">{wheel.warning}</p> : null}
             </section>
+            <section>
+              <label className="canvas-option">
+                <input
+                  type="checkbox"
+                  checked={googleFonts.enabled}
+                  onChange={(event) => googleFonts.update(event.currentTarget.checked)}
+                />
+                Allow Google Fonts
+              </label>
+              <p>Load Google Fonts on demand when a family is used or previewed.</p>
+              {googleFonts.warning !== null ? <p role="alert">{googleFonts.warning}</p> : null}
+            </section>
             <NudgeControls nudge={nudge} />
           </>
         ) : null}
@@ -1116,6 +1167,7 @@ export function Inspector({
             ["Ellipse", "O"],
             ["Pen", "P"],
             ["Text", "T"],
+            ["Shaders", "S"],
             ["Pan", "Space"],
             ["Zoom in / out", "Z / Alt Z"],
             ["Zoom to fit", "Shift 1"],
@@ -1360,7 +1412,12 @@ export function Inspector({
         />
         <SelectionColorsControls scene={scene} roots={layers} colorTokens={colorTokens} />
         {layers.length === 1 && kind === "Text" ? (
-          <TypographyControls layer={first} tokens={typographyTokens ?? []} />
+          <TypographyControls
+            layer={first}
+            tokens={typographyTokens ?? []}
+            design={design}
+            googleFontsEnabled={googleFonts.enabled}
+          />
         ) : null}
       </ActiveMode>
       {selection.size === 1 ? (

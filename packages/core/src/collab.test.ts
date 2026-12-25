@@ -1,0 +1,1481 @@
+import { assert, it } from "@effect/vitest";
+import { Effect, Schema, Struct } from "effect";
+import {
+  apply,
+  applyPatch,
+  BreakpointId,
+  buildUndoPatch,
+  canonicalDesignJson,
+  captureUndoEntry,
+  changeBreakpoint,
+  changeColorToken,
+  changeComponent,
+  changeNumberVariable,
+  changePage,
+  changeTheme,
+  changeTypographyToken,
+  ClientId,
+  ColorTokenId,
+  compareOrderKeys,
+  ComponentPropId,
+  designToReplica,
+  diffDesigns,
+  diffReplica,
+  DividerId,
+  fromSheet,
+  initialOrderKeys,
+  isDesign,
+  LayerId,
+  newLayer,
+  normalizeReplica,
+  NumberVariableId,
+  OperationSeq,
+  OrderKey,
+  orderKeyBetween,
+  PageId,
+  rebasePending,
+  replicaToDesign,
+  SafeUrl,
+  ServerSeq,
+  styleRange,
+  SyncPatch,
+  ThemeModeId,
+  TypographyTokenId,
+  withSheet,
+  type ConfirmedPatch,
+  type DesignFile,
+  type OpId,
+  type Replica,
+} from "./index.ts";
+
+const encodeSyncPatch = Schema.encodeSync(Schema.fromJsonString(SyncPatch));
+
+const decodeSyncPatch = Schema.decodeSync(Schema.fromJsonString(SyncPatch));
+
+function makeOpId(client: string, seq: number): OpId {
+  return { clientId: ClientId.make(client), seq: OperationSeq.make(seq) };
+}
+
+function starterDesign(): DesignFile {
+  const frameA = newLayer(LayerId.make("frame-a"), "Frame", {
+    x: 0,
+    y: 0,
+    width: 400,
+    height: 300,
+  });
+
+  const frameB = newLayer(LayerId.make("frame-b"), "Frame", {
+    x: 450,
+    y: 0,
+    width: 400,
+    height: 300,
+  });
+
+  const rect1 = newLayer(
+    LayerId.make("rect-1"),
+    "Rectangle",
+    { x: 20, y: 20, width: 100, height: 80 },
+    frameA.id,
+  );
+
+  const text1 = newLayer(
+    LayerId.make("text-1"),
+    "Text",
+    { x: 20, y: 120, width: 180, height: 40 },
+    frameA.id,
+  );
+
+  return fromSheet({
+    version: 1,
+    name: "Starter",
+    layers: [frameA, rect1, text1, frameB],
+  });
+}
+
+it.prop(
+  "fractional order keys stay strictly ordered under random left/right/middle insertions",
+  [
+    Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 60 }))).check(
+      Schema.isMaxLength(40),
+    ),
+  ],
+  ([positions]) => {
+    const keys: OrderKey[] = [...initialOrderKeys(3)];
+
+    for (const rawPos of positions) {
+      const idx = rawPos % (keys.length + 1);
+      const before = idx > 0 ? (keys[idx - 1] ?? null) : null;
+      const after = idx < keys.length ? (keys[idx] ?? null) : null;
+      const next = orderKeyBetween(before, after);
+      assert.isTrue(Schema.is(OrderKey)(next));
+      assert.isFalse(next.endsWith("0"));
+
+      if (before !== null) assert.strictEqual(compareOrderKeys(before, next), -1);
+
+      if (after !== null) assert.strictEqual(compareOrderKeys(next, after), -1);
+      keys.splice(idx, 0, next);
+    }
+
+    for (let i = 1; i < keys.length; i++) {
+      const prev = keys[i - 1];
+      const cur = keys[i];
+
+      if (prev !== undefined && cur !== undefined) {
+        assert.strictEqual(compareOrderKeys(prev, cur), -1);
+      }
+    }
+  },
+);
+
+it("emits minimal order-key writes when reordering one sibling among many", () => {
+  const layers = Array.from({ length: 20 }, (_, i) =>
+    newLayer(LayerId.make("layer-" + String(i)), "Rectangle", {
+      x: i * 10,
+      y: 0,
+      width: 50,
+      height: 50,
+    }),
+  );
+
+  const before = fromSheet({ version: 1, name: "Order", layers });
+  const moved = layers[0];
+
+  if (moved === undefined) throw new Error("expected layer");
+  const after = fromSheet({ version: 1, name: "Order", layers: [...layers.slice(1), moved] });
+  const replica = designToReplica(before);
+  const patch = diffReplica(replica, after, makeOpId("c1", 1));
+
+  const orderOps = patch.ops.filter((op) => op.op === "layer.order");
+  assert.strictEqual(orderOps.length, 1);
+  assert.strictEqual(orderOps[0]?.id, moved.id);
+
+  const applied = applyPatch(replica, patch, ServerSeq.make(1));
+  assert.strictEqual(canonicalDesignJson(replicaToDesign(applied)), canonicalDesignJson(after));
+});
+
+it("emits minimal order-key writes when reordering one page with dividers", () => {
+  let doc = fromSheet({ version: 1, name: "Pages", layers: [] });
+
+  for (let i = 2; i <= 6; i++) {
+    doc = changePage(doc, {
+      kind: "add",
+      id: PageId.make("p-" + String(i)),
+      name: "Page " + String(i),
+    });
+  }
+
+  doc = changePage(doc, {
+    kind: "insertDivider",
+    id: DividerId.make("div-1"),
+    after: PageId.make("p-3"),
+  });
+
+  const moved = changePage(doc, { kind: "move", id: PageId.make("p-2"), index: 6 });
+  const replica = designToReplica(doc);
+  const patch = diffReplica(replica, moved, makeOpId("c1", 1));
+  const orderOps = patch.ops.filter((op) => op.op === "page.order" || op.op === "divider.order");
+
+  assert.strictEqual(orderOps.length, 1);
+  assert.strictEqual(
+    canonicalDesignJson(replicaToDesign(applyPatch(replica, patch), moved.activePageId)),
+    canonicalDesignJson(moved),
+  );
+});
+
+it("enforces delete-beats-concurrent-edit regardless of delivery order", () => {
+  const base = starterDesign();
+  const baseReplica = designToReplica(base);
+  const targetId = LayerId.make("rect-1");
+
+  const deletedDoc = withSheet(
+    base,
+    apply(
+      { version: 1, name: base.name, layers: base.pages[0].layers },
+      {
+        kind: "remove",
+        ids: new Set([targetId]),
+      },
+    ),
+  );
+
+  const editedDoc = withSheet(
+    base,
+    apply(
+      { version: 1, name: base.name, layers: base.pages[0].layers },
+      {
+        kind: "change",
+        edits: new Map([[targetId, { x: 999, fill: "#ff0000" }]]),
+      },
+    ),
+  );
+
+  const deletePatch = diffReplica(baseReplica, deletedDoc, makeOpId("a", 1));
+  const editPatch = diffReplica(baseReplica, editedDoc, makeOpId("b", 1));
+
+  // Order 1: delete then edit
+  const r1 = applyPatch(
+    applyPatch(baseReplica, deletePatch, ServerSeq.make(1)),
+    editPatch,
+    ServerSeq.make(2),
+  );
+  // Order 2: edit then delete
+
+  const r2 = applyPatch(
+    applyPatch(baseReplica, editPatch, ServerSeq.make(1)),
+    deletePatch,
+    ServerSeq.make(2),
+  );
+
+  const d1 = normalizeReplica(r1);
+  const d2 = normalizeReplica(r2);
+
+  assert.isTrue(isDesign(d1));
+  assert.isTrue(isDesign(d2));
+  assert.isUndefined(d1.pages[0].layers.find((l) => l.id === targetId));
+  assert.strictEqual(canonicalDesignJson(d1), canonicalDesignJson(d2));
+});
+
+it("reattaches children concurrently added to a deleted frame to the nearest surviving ancestor or page root", () => {
+  const outer = newLayer(LayerId.make("outer"), "Frame", { x: 0, y: 0, width: 500, height: 500 });
+
+  const inner = newLayer(
+    LayerId.make("inner"),
+    "Frame",
+    { x: 20, y: 20, width: 200, height: 200 },
+    outer.id,
+  );
+
+  const base = fromSheet({ version: 1, name: "Nested", layers: [outer, inner] });
+  const baseReplica = designToReplica(base);
+
+  // Client A deletes inner frame
+  const afterDelete = fromSheet({ version: 1, name: "Nested", layers: [outer] });
+  const patchDelete = diffReplica(baseReplica, afterDelete, makeOpId("a", 1));
+
+  // Client B adds a pinned child inside inner
+  const child = {
+    ...newLayer(
+      LayerId.make("child"),
+      "Rectangle",
+      { x: 10, y: 10, width: 40, height: 40 },
+      inner.id,
+    ),
+    pins: { horizontal: "start" as const, vertical: "start" as const },
+  };
+
+  const afterAdd = fromSheet({ version: 1, name: "Nested", layers: [outer, inner, child] });
+  const patchAdd = diffReplica(baseReplica, afterAdd, makeOpId("b", 1));
+
+  const merged1 = normalizeReplica(
+    applyPatch(
+      applyPatch(baseReplica, patchDelete, ServerSeq.make(1)),
+      patchAdd,
+      ServerSeq.make(2),
+    ),
+  );
+
+  const merged2 = normalizeReplica(
+    applyPatch(
+      applyPatch(baseReplica, patchAdd, ServerSeq.make(1)),
+      patchDelete,
+      ServerSeq.make(2),
+    ),
+  );
+
+  assert.isTrue(isDesign(merged1));
+  assert.strictEqual(canonicalDesignJson(merged1), canonicalDesignJson(merged2));
+  const survivedChild = merged1.pages[0].layers.find((l) => l.id === child.id);
+  assert.isDefined(survivedChild);
+  assert.strictEqual(survivedChild.parent, outer.id);
+
+  // Now also delete outer -> child reattaches to page root and pins are cleared cleanly
+  const deleteOuter = diffReplica(
+    baseReplica,
+    fromSheet({ version: 1, name: "Nested", layers: [] }),
+    makeOpId("a", 2),
+  );
+
+  const rootAttached = normalizeReplica(
+    applyPatch(
+      applyPatch(baseReplica, deleteOuter, ServerSeq.make(1)),
+      patchAdd,
+      ServerSeq.make(2),
+    ),
+  );
+
+  assert.isTrue(isDesign(rootAttached));
+  const atRoot = rootAttached.pages[0].layers.find((l) => l.id === child.id);
+  assert.isDefined(atRoot);
+  assert.strictEqual(atRoot.parent, null);
+  assert.isUndefined(atRoot.pins);
+});
+
+it("ignores the later move when two concurrent moves would form a cycle", () => {
+  const frameA = newLayer(LayerId.make("frame-a"), "Frame", {
+    x: 0,
+    y: 0,
+    width: 300,
+    height: 300,
+  });
+
+  const frameB = newLayer(LayerId.make("frame-b"), "Frame", {
+    x: 400,
+    y: 0,
+    width: 300,
+    height: 300,
+  });
+
+  const base = fromSheet({ version: 1, name: "Cycles", layers: [frameA, frameB] });
+  const baseReplica = designToReplica(base);
+
+  // Move B into A (earlier seq 1)
+  const moveBIntoA = diffReplica(
+    baseReplica,
+    fromSheet({ version: 1, name: "Cycles", layers: [frameA, { ...frameB, parent: frameA.id }] }),
+    makeOpId("a", 1),
+  );
+
+  // Concurrently move A into B (later seq 2)
+  const moveAIntoB = diffReplica(
+    baseReplica,
+    fromSheet({ version: 1, name: "Cycles", layers: [frameB, { ...frameA, parent: frameB.id }] }),
+    makeOpId("b", 1),
+  );
+
+  const after1 = applyPatch(baseReplica, moveBIntoA, ServerSeq.make(1));
+  const after2 = applyPatch(after1, moveAIntoB, ServerSeq.make(2));
+  const design = normalizeReplica(after2);
+
+  assert.isTrue(isDesign(design));
+  const outA = design.pages[0].layers.find((l) => l.id === frameA.id);
+  const outB = design.pages[0].layers.find((l) => l.id === frameB.id);
+  assert.strictEqual(outA?.parent, null);
+  assert.strictEqual(outB?.parent, frameA.id);
+});
+
+it.effect("resolves dangling tokens, aliases, theme modes, components, and duplicate names", () =>
+  Effect.gen(function* () {
+    const base = starterDesign();
+    const dark = ThemeModeId.make("dark");
+    const primary = ColorTokenId.make("primary");
+    const accent = ColorTokenId.make("accent");
+    const gapVar = NumberVariableId.make("gap");
+
+    let doc = yield* changeTheme(base, { kind: "create", id: dark, name: "Dark" });
+    doc = yield* changeColorToken(doc, {
+      kind: "define",
+      id: primary,
+      name: "Brand",
+      value: "#112233",
+    });
+    doc = yield* changeColorToken(doc, {
+      kind: "define",
+      id: accent,
+      name: "Accent",
+      value: "#445566",
+    });
+    doc = yield* changeColorToken(doc, {
+      kind: "alias",
+      id: accent,
+      name: "Accent",
+      target: primary,
+    });
+    doc = yield* changeColorToken(doc, {
+      kind: "bind",
+      id: primary,
+      layerId: LayerId.make("rect-1"),
+    });
+    doc = yield* changeNumberVariable(doc, {
+      kind: "define",
+      id: gapVar,
+      name: "Width",
+      value: 120,
+    });
+    doc = yield* changeNumberVariable(doc, {
+      kind: "bind",
+      id: gapVar,
+      layerId: LayerId.make("rect-1"),
+      property: "width",
+    });
+
+    // Promote frame-a to a component and instantiate it
+    doc = yield* changeComponent(doc, { kind: "promote", id: LayerId.make("frame-a") });
+    doc = yield* changeComponent(doc, {
+      kind: "instantiate",
+      id: LayerId.make("inst-1"),
+      source: LayerId.make("frame-a"),
+      parent: null,
+      x: 900,
+      y: 0,
+    });
+
+    const rep = designToReplica(doc);
+
+    // Concurrently: delete primary color token, delete dark mode, delete component main frame-a,
+    // and add a duplicate-named color token.
+    const patch: SyncPatch = {
+      opId: makeOpId("c1", 1),
+      ops: [
+        { op: "colorToken.alive", id: primary, value: false },
+        { op: "themeMode.alive", id: dark, value: false },
+        { op: "layer.alive", id: LayerId.make("frame-a"), value: false },
+        {
+          op: "colorToken.create",
+          id: ColorTokenId.make("accent-dup"),
+          name: "Accent",
+          value: "#778899",
+          order: OrderKey.make("z"),
+        },
+      ],
+    };
+
+    const normalized = normalizeReplica(applyPatch(rep, patch, ServerSeq.make(1)));
+    assert.isTrue(isDesign(normalized));
+
+    // Accent unlinked its dangling alias to primary; duplicate Accent got deterministic suffix "Accent 2"
+    const names = (normalized.colorTokens ?? []).map((t) => t.name);
+    assert.deepEqual(names, ["Accent", "Accent 2"]);
+    assert.isUndefined(normalized.colorTokens?.[0]?.alias);
+    assert.isUndefined(normalized.themeMode);
+
+    // Instance detached cleanly into ordinary layers when its component main was deleted
+    const inst = normalized.pages[0].layers.find((l) => l.id === LayerId.make("inst-1"));
+    assert.isDefined(inst);
+    assert.isUndefined(inst.instanceOf);
+  }),
+);
+
+it("synthesizes a valid fallback page if all pages are concurrently deleted", () => {
+  const base = starterDesign();
+  const rep = designToReplica(base);
+  const pageId = base.pages[0].id;
+
+  const after = applyPatch(
+    rep,
+    { opId: makeOpId("a", 1), ops: [{ op: "page.alive", id: pageId, value: false }] },
+    ServerSeq.make(1),
+  );
+
+  const normalized = normalizeReplica(after);
+  assert.isTrue(isDesign(normalized));
+  assert.strictEqual(normalized.pages.length, 1);
+});
+
+it("operation-based undo reverts only local registers and never reverts remote collaborators", () => {
+  const base = starterDesign();
+  const r0 = designToReplica(base);
+  const rectId = LayerId.make("rect-1");
+  const textId = LayerId.make("text-1");
+
+  // User A moves rect-1.x from 20 -> 150
+  const aDoc = withSheet(
+    base,
+    apply(
+      { version: 1, name: base.name, layers: base.pages[0].layers },
+      {
+        kind: "change",
+        edits: new Map([[rectId, { x: 150 }]]),
+      },
+    ),
+  );
+
+  const patchA = diffReplica(r0, aDoc, makeOpId("a", 1));
+  const undoDeltasA = captureUndoEntry(r0, patchA);
+  const r1 = applyPatch(r0, patchA, ServerSeq.make(1));
+
+  // User B concurrently edits rect-1.fill and text-1.x
+  const bDoc = withSheet(
+    replicaToDesign(r1),
+    apply(
+      { version: 1, name: base.name, layers: replicaToDesign(r1).pages[0].layers },
+      {
+        kind: "change",
+        edits: new Map([
+          [rectId, { fill: "#ff0055" }],
+          [textId, { x: 333 }],
+        ]),
+      },
+    ),
+  );
+
+  const patchB = diffReplica(r1, bDoc, makeOpId("b", 1));
+  const r2 = applyPatch(r1, patchB, ServerSeq.make(2));
+
+  // User A hits Undo: rect-1.x reverts to 20, while B's rect-1.fill and text-1.x remain intact!
+  const { patch: undoPatchA, inverse: redoDeltasA } = buildUndoPatch(
+    r2,
+    undoDeltasA,
+    makeOpId("a", 2),
+  );
+
+  const r3 = applyPatch(r2, undoPatchA, ServerSeq.make(3));
+  const d3 = normalizeReplica(r3);
+  assert.isTrue(isDesign(d3));
+  const rect3 = d3.pages[0].layers.find((l) => l.id === rectId);
+  const text3 = d3.pages[0].layers.find((l) => l.id === textId);
+  assert.strictEqual(rect3?.x, 20);
+  assert.strictEqual(rect3?.fill, "#ff0055");
+  assert.strictEqual(text3?.x, 333);
+
+  // Now User B edits rect-1.x to 250; User A hits Redo -> rect-1.x is no longer 20 so Redo does NOT clobber B!
+  const bOverwrite = diffReplica(
+    r3,
+    withSheet(
+      d3,
+      apply(
+        { version: 1, name: d3.name, layers: d3.pages[0].layers },
+        {
+          kind: "change",
+          edits: new Map([[rectId, { x: 250 }]]),
+        },
+      ),
+    ),
+    makeOpId("b", 2),
+  );
+
+  const r4 = applyPatch(r3, bOverwrite, ServerSeq.make(4));
+  const { patch: redoPatchA } = buildUndoPatch(r4, redoDeltasA, makeOpId("a", 3));
+  assert.strictEqual(redoPatchA.ops.length, 0);
+  const d5 = normalizeReplica(applyPatch(r4, redoPatchA, ServerSeq.make(5)));
+  assert.strictEqual(d5.pages[0].layers.find((l) => l.id === rectId)?.x, 250);
+});
+
+const ActionStep = Schema.Struct({
+  replica: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })),
+  action: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 11 })),
+  target: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 20 })),
+  value: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 1000 })),
+  deliver: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })),
+});
+
+type ActionStep = typeof ActionStep.Type;
+
+const palette = ["#112233", "#e63946", "#2a9d8f", "#f4a261", "#6346ed", "#264653"] as const;
+
+type SimulatedClient = {
+  readonly id: ClientId;
+  nextOpSeq: number;
+  confirmedSeq: number;
+  confirmed: Replica;
+  pending: SyncPatch[];
+  online: boolean;
+  inbox: ConfirmedPatch[];
+};
+
+function makeLocalEdit(
+  client: SimulatedClient,
+  step: ActionStep,
+  stepIndex: number,
+): SyncPatch | null {
+  const effective = rebasePending(client.confirmed, client.pending);
+  const current = normalizeReplica(effective);
+  const page = current.pages[step.target % current.pages.length];
+
+  if (page === undefined) return null;
+  const pageDoc: DesignFile = { ...current, activePageId: page.id };
+  const sheet = { version: 1 as const, name: pageDoc.name, layers: page.layers };
+  const layers = page.layers;
+  const frames = layers.filter((l) => l.kind === "Frame" && l.group !== true);
+
+  let nextDesign: DesignFile = pageDoc;
+
+  switch (step.action) {
+    case 0: {
+      // Add a Rectangle or Text inside a random frame or page root
+      const parent =
+        frames.length > 0 && step.value % 2 === 0
+          ? (frames[step.target % frames.length]?.id ?? null)
+          : null;
+
+      const kind = step.value % 3 === 0 ? "Text" : "Rectangle";
+      const id = LayerId.make(client.id + "-l-" + String(stepIndex));
+
+      const layer = newLayer(
+        id,
+        kind,
+        {
+          x: (step.value % 200) + 10,
+          y: ((step.value * 7) % 200) + 10,
+          width: (step.value % 120) + 20,
+          height: ((step.value * 3) % 100) + 20,
+        },
+        parent,
+      );
+
+      nextDesign = withSheet(pageDoc, apply(sheet, { kind: "add", layers: [layer] }));
+      break;
+    }
+
+    case 1: {
+      // Add a new Frame at root
+      const id = LayerId.make(client.id + "-f-" + String(stepIndex));
+
+      const frame = newLayer(id, "Frame", {
+        x: step.value % 400,
+        y: (step.value * 5) % 300,
+        width: 240,
+        height: 200,
+      });
+
+      nextDesign = withSheet(pageDoc, apply(sheet, { kind: "add", layers: [frame] }));
+      break;
+    }
+
+    case 2: {
+      // Move a layer's x/y
+      const layer = layers[step.target % Math.max(1, layers.length)];
+
+      if (layer === undefined) return null;
+
+      nextDesign = withSheet(
+        pageDoc,
+        apply(sheet, {
+          kind: "change",
+          edits: new Map([[layer.id, { x: step.value % 500, y: (step.value * 3) % 400 }]]),
+        }),
+      );
+      break;
+    }
+
+    case 3: {
+      // Change fill and opacity
+      const layer = layers[step.target % Math.max(1, layers.length)];
+
+      if (layer === undefined) return null;
+      const color = palette[step.value % palette.length] ?? "#112233";
+
+      nextDesign = withSheet(
+        pageDoc,
+        apply(sheet, {
+          kind: "change",
+          edits: new Map([
+            [layer.id, { fill: color, opacity: Math.max(0.1, (step.value % 10) / 10) }],
+          ]),
+        }),
+      );
+      break;
+    }
+
+    case 4: {
+      // Change width/height/name
+      const layer = layers[step.target % Math.max(1, layers.length)];
+
+      if (layer === undefined) return null;
+
+      nextDesign = withSheet(
+        pageDoc,
+        apply(sheet, {
+          kind: "change",
+          edits: new Map([
+            [
+              layer.id,
+              {
+                width: (step.value % 300) + 20,
+                height: ((step.value * 2) % 240) + 20,
+                name: "N-" + String(step.value),
+              },
+            ],
+          ]),
+        }),
+      );
+      break;
+    }
+
+    case 5: {
+      // Delete a layer
+      const layer = layers[step.target % Math.max(1, layers.length)];
+
+      if (layer === undefined) return null;
+      nextDesign = withSheet(pageDoc, apply(sheet, { kind: "remove", ids: new Set([layer.id]) }));
+      break;
+    }
+
+    case 6: {
+      // Reparent a layer into another frame or page root
+      const layer = layers[step.target % Math.max(1, layers.length)];
+
+      if (layer === undefined) return null;
+      const candidateFrame = frames[step.value % Math.max(1, frames.length)];
+
+      const newParent =
+        candidateFrame !== undefined && candidateFrame.id !== layer.id && step.value % 3 !== 0
+          ? candidateFrame.id
+          : null;
+
+      const reparented = apply(sheet, {
+        kind: "reparent",
+        parent: newParent,
+        placements: new Map([[layer.id, { x: layer.x, y: layer.y, rotation: layer.rotation }]]),
+      });
+
+      nextDesign = withSheet(pageDoc, reparented);
+      break;
+    }
+
+    case 7: {
+      // Reorder a layer among its siblings
+      const layer = layers[step.target % Math.max(1, layers.length)];
+
+      if (layer === undefined) return null;
+      const dir = step.value % 2 === 0 ? "front" : "back";
+      nextDesign = withSheet(
+        pageDoc,
+        apply(sheet, { kind: "order", ids: new Set([layer.id]), direction: dir }),
+      );
+      break;
+    }
+
+    case 8: {
+      // Add or rename a page
+      if (step.value % 2 === 0 && pageDoc.pages.length < 4) {
+        nextDesign = changePage(pageDoc, {
+          kind: "add",
+          id: PageId.make(client.id + "-p-" + String(stepIndex)),
+          name: "Page " + String(step.value),
+        });
+      } else {
+        nextDesign = changePage(pageDoc, {
+          kind: "rename",
+          id: page.id,
+          name: "P-" + String(step.value),
+        });
+      }
+
+      break;
+    }
+
+    case 9: {
+      // Delete a page (if > 1)
+      if (pageDoc.pages.length > 1) {
+        nextDesign = changePage(pageDoc, { kind: "delete", id: page.id });
+      }
+
+      break;
+    }
+
+    case 10: {
+      // Rename document
+      nextDesign = { ...pageDoc, name: "Doc-" + String(step.value) };
+      break;
+    }
+
+    case 11: {
+      // Toggle offline / online for this client
+      client.online = !client.online;
+
+      return null;
+    }
+  }
+
+  if (!isDesign(nextDesign)) return null;
+  const opId: OpId = { clientId: client.id, seq: OperationSeq.make(client.nextOpSeq) };
+  const patch = diffReplica(effective, nextDesign, opId);
+
+  if (patch.ops.length === 0) return null;
+  client.nextOpSeq += 1;
+
+  // Verify wire JSON round trip on every generated patch.
+  return decodeSyncPatch(encodeSyncPatch(patch));
+}
+
+it.prop(
+  "3 concurrent replicas with random delays, duplicates, and offline gaps converge to byte-identical valid canonical JSON",
+  [Schema.Array(ActionStep).check(Schema.isMinLength(5), Schema.isMaxLength(45))],
+  ([steps]) => {
+    const initial = starterDesign();
+    const initialReplica = designToReplica(initial);
+
+    let serverReplica = initialReplica;
+    let serverSeq = 0;
+    const serverApplied = new Map<string, ConfirmedPatch>();
+    const serverLog: ConfirmedPatch[] = [];
+
+    const clients: SimulatedClient[] = [0, 1, 2].map((idx) => ({
+      id: ClientId.make("client-" + String(idx)),
+      nextOpSeq: 1,
+      confirmedSeq: 0,
+      confirmed: initialReplica,
+      pending: [],
+      online: true,
+      inbox: [],
+    }));
+
+    function serverAccept(patch: SyncPatch): ConfirmedPatch {
+      const key = patch.opId.clientId + ":" + String(patch.opId.seq);
+      const existing = serverApplied.get(key);
+
+      if (existing !== undefined) return existing;
+      serverSeq += 1;
+      const seq = ServerSeq.make(serverSeq);
+      serverReplica = applyPatch(serverReplica, patch, seq);
+      const confirmed: ConfirmedPatch = { serverSeq: seq, patch };
+      serverApplied.set(key, confirmed);
+      serverLog.push(confirmed);
+
+      for (const peer of clients) {
+        if (peer.online) {
+          peer.inbox.push(confirmed);
+
+          // Randomly inject duplicate broadcast deliveries.
+          if (serverSeq % 5 === 0) peer.inbox.push(confirmed);
+        }
+      }
+
+      return confirmed;
+    }
+
+    function deliverOne(client: SimulatedClient): void {
+      const msg = client.inbox.shift();
+
+      if (msg === undefined) return;
+
+      if (msg.serverSeq <= client.confirmedSeq) return;
+      client.confirmed = applyPatch(client.confirmed, msg.patch, msg.serverSeq);
+      client.confirmedSeq = msg.serverSeq;
+      client.pending = client.pending.filter(
+        (p) => !(p.opId.clientId === msg.patch.opId.clientId && p.opId.seq === msg.patch.opId.seq),
+      );
+    }
+
+    for (const [idx, step] of steps.entries()) {
+      const client = clients[step.replica];
+
+      if (client === undefined) continue;
+      const wasOnline = client.online;
+      const patch = makeLocalEdit(client, step, idx);
+
+      if (patch !== null) {
+        client.pending.push(patch);
+
+        if (client.online) {
+          serverAccept(patch);
+
+          // Randomly simulate client resending the same opId (must be a server no-op).
+          if (step.deliver === 0) serverAccept(patch);
+        }
+      }
+
+      // On reconnect, catch up missed log entries and flush pending patches.
+      if (!wasOnline && client.online) {
+        for (const entry of serverLog) {
+          if (entry.serverSeq > client.confirmedSeq) client.inbox.push(entry);
+        }
+
+        for (const pendingPatch of client.pending) serverAccept(pendingPatch);
+      }
+
+      // Partial/delayed delivery to a peer
+      const receiver = clients[step.deliver % clients.length];
+
+      if (receiver !== undefined && receiver.online) deliverOne(receiver);
+    }
+
+    // Final sync: bring all 3 clients online, replay pending patches, drain all confirmed log entries.
+    for (const client of clients) {
+      client.online = true;
+
+      for (const pendingPatch of client.pending) serverAccept(pendingPatch);
+    }
+
+    for (const client of clients) {
+      for (const entry of serverLog) {
+        if (entry.serverSeq > client.confirmedSeq) {
+          client.confirmed = applyPatch(client.confirmed, entry.patch, entry.serverSeq);
+          client.confirmedSeq = entry.serverSeq;
+          client.pending = client.pending.filter(
+            (p) =>
+              !(
+                p.opId.clientId === entry.patch.opId.clientId && p.opId.seq === entry.patch.opId.seq
+              ),
+          );
+        }
+      }
+
+      assert.strictEqual(client.pending.length, 0);
+    }
+
+    const expected = normalizeReplica(serverReplica);
+    assert.isTrue(isDesign(expected));
+    const expectedJson = canonicalDesignJson(expected);
+
+    // Check zero duplicate IDs and zero orphan nodes across all pages.
+    const seenLayerIds = new Set<LayerId>();
+
+    for (const page of expected.pages) {
+      const frames = new Set<LayerId>();
+
+      for (const layer of page.layers) {
+        assert.isFalse(seenLayerIds.has(layer.id));
+        seenLayerIds.add(layer.id);
+
+        if (layer.parent !== null) assert.isTrue(frames.has(layer.parent));
+
+        if (layer.kind === "Frame") frames.add(layer.id);
+      }
+    }
+
+    for (const client of clients) {
+      const design = normalizeReplica(rebasePending(client.confirmed, client.pending));
+      assert.isTrue(isDesign(design));
+      assert.strictEqual(canonicalDesignJson(design), expectedJson);
+    }
+  },
+  { timeout: 20_000 },
+);
+
+it("preserves slotId on non-Frame variant children through replica normalization", () => {
+  const base = starterDesign();
+
+  const promoted = Effect.runSync(
+    changeComponent(base, { kind: "promote", id: LayerId.make("frame-a") }),
+  );
+
+  const withVariant = Effect.runSync(
+    changeComponent(promoted, {
+      kind: "variant",
+      id: LayerId.make("variant-compact"),
+      source: LayerId.make("frame-a"),
+      axis: "Size",
+      option: "Compact",
+      defaultValue: "Regular",
+    }),
+  );
+
+  const normalized = normalizeReplica(designToReplica(withVariant));
+  assert.isTrue(isDesign(normalized));
+
+  const variantChildren = normalized.pages[0].layers.filter(
+    (l) => l.parent === LayerId.make("variant-compact"),
+  );
+
+  assert.strictEqual(variantChildren.length, 2);
+
+  for (const child of variantChildren) {
+    assert.isDefined(child.slotId);
+  }
+});
+
+it("diffDesigns convenience wrapper round-trips cleanly", () => {
+  const before = starterDesign();
+  const after = { ...before, name: "Renamed" };
+  const patch = diffDesigns(before, after, makeOpId("c1", 1));
+  const merged = normalizeReplica(applyPatch(designToReplica(before), patch, ServerSeq.make(1)));
+  assert.strictEqual(canonicalDesignJson(merged), canonicalDesignJson(after));
+});
+
+const ValidDocSeed = Schema.Struct({
+  extraPages: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })),
+  includeDivider: Schema.Boolean,
+  activePagePick: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })),
+  themeCount: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })),
+  activeThemePick: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })),
+  useColorAlias: Schema.Boolean,
+  useTypographyToken: Schema.Boolean,
+  useNumberBindings: Schema.Boolean,
+  includeComponents: Schema.Boolean,
+  includeVariant: Schema.Boolean,
+  includeInstanceOverride: Schema.Boolean,
+  includeBreakpoints: Schema.Boolean,
+  activateBreakpoint: Schema.Boolean,
+  includeRichText: Schema.Boolean,
+  includePathAndEffects: Schema.Boolean,
+  accentIndex: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })),
+});
+
+type ValidDocSeed = typeof ValidDocSeed.Type;
+
+function buildValidDocument(seed: ValidDocSeed): DesignFile {
+  const mainFrameId = LayerId.make("artboard-main");
+  const cardTextId = LayerId.make("card-title");
+  const cardBadgeId = LayerId.make("card-badge");
+  const extraFrameId = LayerId.make("artboard-extra");
+  const accent = palette[seed.accentIndex % palette.length] ?? "#6346ed";
+
+  const mainFrame = {
+    ...newLayer(mainFrameId, "Frame", { x: 0, y: 0, width: 420, height: 320 }),
+    name: "Card",
+    fill: "#ffffff",
+    radius: 12,
+    ...(seed.includePathAndEffects && {
+      filters: [
+        {
+          kind: "blur" as const,
+          target: "layer" as const,
+          visible: true,
+          value: 2,
+          unit: "px" as const,
+        },
+        {
+          kind: "blur" as const,
+          target: "backdrop" as const,
+          visible: true,
+          value: 4,
+          unit: "px" as const,
+        },
+        {
+          kind: "contrast" as const,
+          target: "layer" as const,
+          visible: true,
+          value: 120,
+          unit: "%" as const,
+        },
+      ],
+      blendMode: "multiply" as const,
+      shadows: [
+        {
+          inset: false,
+          visible: true,
+          x: 0,
+          y: 4,
+          blur: 12,
+          spread: 0,
+          color: "#000000",
+          opacity: 0.15,
+        },
+      ],
+      border: { color: "#d4d4d8", width: 1, placement: "inside" as const },
+    }),
+  };
+
+  const titleText = "Hello Draftroom Multiplayer";
+
+  const runs = seed.includeRichText
+    ? styleRange(titleText, styleRange(titleText, [], 0, 5, { bold: true, color: accent }), 6, 15, {
+        italic: true,
+        decoration: "underline",
+        href: SafeUrl.make("https://draftroom.dev"),
+      })
+    : undefined;
+
+  const cardText = {
+    ...newLayer(cardTextId, "Text", { x: 24, y: 24, width: 260, height: 42 }, mainFrameId),
+    name: "Title",
+    text: titleText,
+    fontSize: 20,
+    ...(runs !== undefined && { runs }),
+  };
+
+  const cardBadge = {
+    ...newLayer(cardBadgeId, "Rectangle", { x: 24, y: 84, width: 96, height: 32 }, mainFrameId),
+    name: "Badge",
+    fill: accent,
+    radius: 8,
+  };
+
+  const baseLayers = [mainFrame, cardText, cardBadge];
+
+  if (seed.includePathAndEffects) {
+    baseLayers.push(
+      newLayer(
+        LayerId.make("vector-icon"),
+        "Path",
+        { x: 140, y: 84, width: 48, height: 48 },
+        mainFrameId,
+      ),
+    );
+  }
+
+  baseLayers.push(newLayer(extraFrameId, "Frame", { x: 500, y: 0, width: 375, height: 640 }));
+
+  let doc = fromSheet({ version: 1, name: "Generated Valid Doc", layers: baseLayers });
+
+  // Pages & dividers
+  const pageIds: PageId[] = [doc.pages[0].id];
+
+  for (let i = 0; i < seed.extraPages; i++) {
+    const pid = PageId.make("page-" + String(i + 2));
+    doc = changePage(doc, { kind: "add", id: pid, name: "Page " + String(i + 2) });
+    pageIds.push(pid);
+  }
+
+  if (seed.includeDivider && pageIds.length > 1) {
+    const afterPage = pageIds[0];
+
+    if (afterPage !== undefined) {
+      doc = changePage(doc, {
+        kind: "insertDivider",
+        id: DividerId.make("div-main"),
+        after: afterPage,
+      });
+    }
+  }
+
+  // Return to first page while authoring layers/tokens/components.
+  const primaryPage = pageIds[0];
+
+  if (primaryPage !== undefined) doc = changePage(doc, { kind: "select", id: primaryPage });
+
+  // Theme modes
+  const darkId = ThemeModeId.make("mode-dark");
+  const hcId = ThemeModeId.make("mode-hc");
+
+  if (seed.themeCount >= 1) {
+    doc = Effect.runSync(changeTheme(doc, { kind: "create", id: darkId, name: "Dark" }));
+  }
+
+  if (seed.themeCount >= 2) {
+    doc = Effect.runSync(changeTheme(doc, { kind: "create", id: hcId, name: "High Contrast" }));
+  }
+
+  if (seed.themeCount >= 1 && seed.activeThemePick === 1) {
+    doc = Effect.runSync(changeTheme(doc, { kind: "document", mode: darkId }));
+  } else if (seed.themeCount >= 2 && seed.activeThemePick === 2) {
+    doc = Effect.runSync(changeTheme(doc, { kind: "document", mode: hcId }));
+  }
+
+  // Color tokens (+ optional alias + mode override)
+  const brandId = ColorTokenId.make("tok-brand");
+  const surfaceId = ColorTokenId.make("tok-surface");
+
+  doc = Effect.runSync(
+    changeColorToken(doc, { kind: "define", id: brandId, name: "Brand", value: accent }),
+  );
+
+  if (seed.themeCount >= 1) {
+    doc = Effect.runSync(
+      changeColorToken(doc, {
+        kind: "edit",
+        id: brandId,
+        name: "Brand",
+        modeId: darkId,
+        value: "#1f2937",
+      }),
+    );
+  }
+
+  if (seed.useColorAlias) {
+    doc = Effect.runSync(
+      changeColorToken(doc, {
+        kind: "define",
+        id: surfaceId,
+        name: "Surface",
+        value: accent,
+      }),
+    );
+    doc = Effect.runSync(
+      changeColorToken(doc, {
+        kind: "alias",
+        id: surfaceId,
+        name: "Surface",
+        target: brandId,
+      }),
+    );
+    doc = Effect.runSync(
+      changeColorToken(doc, { kind: "bind", id: surfaceId, layerId: cardBadgeId }),
+    );
+  } else {
+    doc = Effect.runSync(
+      changeColorToken(doc, { kind: "bind", id: brandId, layerId: cardBadgeId }),
+    );
+  }
+
+  // Typography tokens
+  if (seed.useTypographyToken) {
+    const headingId = TypographyTokenId.make("tok-heading");
+    doc = Effect.runSync(
+      changeTypographyToken(doc, {
+        kind: "define",
+        id: headingId,
+        name: "Heading",
+        value: {
+          fontSize: 22,
+          typography: {
+            family: "Inter Variable",
+            weight: 700,
+            italic: false,
+            lineHeight: "1.2",
+            letterSpacing: "-2%",
+            align: "left",
+            transform: "none",
+            decoration: "none",
+            overflow: "visible",
+            lines: 2,
+          },
+        },
+      }),
+    );
+    doc = Effect.runSync(
+      changeTypographyToken(doc, { kind: "bind", id: headingId, layerId: cardTextId }),
+    );
+  }
+
+  // Number variables
+  if (seed.useNumberBindings) {
+    const radiusVar = NumberVariableId.make("num-radius");
+    doc = Effect.runSync(
+      changeNumberVariable(doc, {
+        kind: "define",
+        id: radiusVar,
+        name: "Card Radius",
+        value: 16,
+      }),
+    );
+    doc = Effect.runSync(
+      changeNumberVariable(doc, {
+        kind: "bind",
+        id: radiusVar,
+        layerId: cardBadgeId,
+        property: "radius",
+      }),
+    );
+  }
+
+  // Breakpoints on the extra artboard
+  if (seed.includeBreakpoints) {
+    const mobileBp = BreakpointId.make("bp-mobile");
+    const desktopBp = BreakpointId.make("bp-desktop");
+
+    let sheet = { version: 1 as const, name: doc.name, layers: doc.pages[0].layers };
+    sheet = Effect.runSync(
+      changeBreakpoint(sheet, {
+        kind: "add",
+        artboardId: extraFrameId,
+        breakpoint: { id: mobileBp, label: "Mobile", width: 375 },
+        activate: seed.activateBreakpoint,
+      }),
+    );
+    sheet = Effect.runSync(
+      changeBreakpoint(sheet, {
+        kind: "add",
+        artboardId: extraFrameId,
+        breakpoint: { id: desktopBp, label: "Desktop", width: 1280 },
+      }),
+    );
+    doc = withSheet(doc, sheet);
+  }
+
+  // Components, variants, and instances
+  if (seed.includeComponents) {
+    doc = Effect.runSync(changeComponent(doc, { kind: "promote", id: mainFrameId }));
+    doc = Effect.runSync(
+      changeComponent(doc, {
+        kind: "property",
+        id: mainFrameId,
+        property: {
+          kind: "text",
+          id: ComponentPropId.make("prop-title"),
+          name: "Heading",
+          slot: cardTextId,
+        },
+      }),
+    );
+
+    const variantFrameId = LayerId.make("card-variant-compact");
+
+    if (seed.includeVariant) {
+      doc = Effect.runSync(
+        changeComponent(doc, {
+          kind: "variant",
+          id: variantFrameId,
+          source: mainFrameId,
+          axis: "Density",
+          option: "Compact",
+          defaultValue: "Regular",
+        }),
+      );
+    }
+
+    const instId = LayerId.make("card-instance-1");
+    doc = Effect.runSync(
+      changeComponent(doc, {
+        kind: "instantiate",
+        id: instId,
+        source: seed.includeVariant ? variantFrameId : mainFrameId,
+        parent: null,
+        x: 960,
+        y: 0,
+      }),
+    );
+
+    if (seed.includeInstanceOverride) {
+      doc = Effect.runSync(
+        changeComponent(doc, {
+          kind: "override",
+          id: instId,
+          slot: cardTextId,
+          value: { text: "Overridden Instance Title" },
+        }),
+      );
+    }
+  }
+
+  // Pick final active page
+  const chosenPage = pageIds[seed.activePagePick % pageIds.length];
+
+  if (chosenPage !== undefined) doc = changePage(doc, { kind: "select", id: chosenPage });
+
+  return doc;
+}
+
+it.prop(
+  "replicaToDesign(designToReplica(doc)) equals doc for any valid document with components, variants, breakpoints, tokens, themes, and rich text",
+  [ValidDocSeed],
+  ([seed]) => {
+    const doc = buildValidDocument(seed);
+    assert.isTrue(isDesign(doc));
+
+    const roundTripped = replicaToDesign(designToReplica(doc), doc.activePageId);
+    assert.isTrue(isDesign(roundTripped));
+    assert.strictEqual(canonicalDesignJson(roundTripped), canonicalDesignJson(doc));
+    assert.deepEqual(roundTripped, doc);
+  },
+);
+
+it("syncs the filters register independently of other layer registers and supports unsetting it", () => {
+  const base = starterDesign();
+  const baseReplica = designToReplica(base);
+  const rectId = LayerId.make("rect-1");
+
+  const withFilters = withSheet(
+    base,
+    apply(
+      { version: 1, name: base.name, layers: base.pages[0].layers },
+      {
+        kind: "change",
+        edits: new Map([
+          [
+            rectId,
+            {
+              filters: [
+                { kind: "blur", target: "layer", visible: true, value: 6, unit: "px" },
+                { kind: "saturate", target: "backdrop", visible: true, value: 140, unit: "%" },
+              ],
+            },
+          ],
+        ]),
+      },
+    ),
+  );
+
+  const withFill = withSheet(
+    base,
+    apply(
+      { version: 1, name: base.name, layers: base.pages[0].layers },
+      {
+        kind: "change",
+        edits: new Map([[rectId, { fill: "#2a9d8f" }]]),
+      },
+    ),
+  );
+
+  const patchFilters = decodeSyncPatch(
+    encodeSyncPatch(diffReplica(baseReplica, withFilters, makeOpId("a", 1))),
+  );
+
+  const patchFill = decodeSyncPatch(
+    encodeSyncPatch(diffReplica(baseReplica, withFill, makeOpId("b", 1))),
+  );
+
+  const mergedReplica = applyPatch(
+    applyPatch(baseReplica, patchFilters, ServerSeq.make(1)),
+    patchFill,
+    ServerSeq.make(2),
+  );
+
+  const merged = normalizeReplica(mergedReplica);
+  assert.isTrue(isDesign(merged));
+  const mergedRect = merged.pages[0].layers.find((layer) => layer.id === rectId);
+  assert.strictEqual(mergedRect?.fill, "#2a9d8f");
+  assert.strictEqual(mergedRect?.filters?.length, 2);
+  assert.strictEqual(mergedRect?.filters?.[0]?.kind, "blur");
+
+  // Removing filters emits layer.unset and clears the register cleanly.
+  const clearedDoc = withSheet(merged, {
+    version: 1,
+    name: merged.name,
+    layers: merged.pages[0].layers.map((layer) =>
+      layer.id === rectId ? Struct.omit(layer, ["filters"]) : layer,
+    ),
+  });
+
+  const clearPatch = diffReplica(mergedReplica, clearedDoc, makeOpId("a", 2));
+  assert.isTrue(clearPatch.ops.some((op) => op.op === "layer.unset" && op.field === "filters"));
+
+  const cleared = normalizeReplica(applyPatch(mergedReplica, clearPatch, ServerSeq.make(3)));
+  assert.isTrue(isDesign(cleared));
+  assert.isUndefined(cleared.pages[0].layers.find((layer) => layer.id === rectId)?.filters);
+});
+
+it("syncs a page color, keeps other page edits and reverts only the local change", () => {
+  const base = starterDesign();
+  const baseReplica = designToReplica(base);
+  const page = base.pages[0];
+  const fill = { color: "#123456", opacity: 0.5 };
+  const colored: DesignFile = { ...base, pages: [{ ...page, fill }] };
+  const renamed: DesignFile = { ...base, pages: [{ ...page, name: "Renamed" }] };
+
+  assert.deepEqual(replicaToDesign(designToReplica(colored), base.activePageId), colored);
+
+  const colorPatch = decodeSyncPatch(
+    encodeSyncPatch(diffReplica(baseReplica, colored, makeOpId("a", 1))),
+  );
+
+  const merged = applyPatch(
+    applyPatch(baseReplica, colorPatch, ServerSeq.make(1)),
+    diffReplica(baseReplica, renamed, makeOpId("b", 1)),
+    ServerSeq.make(2),
+  );
+
+  assert.deepEqual(normalizeReplica(merged).pages[0].fill, fill);
+  assert.strictEqual(normalizeReplica(merged).pages[0].name, "Renamed");
+
+  const { patch, inverse } = buildUndoPatch(
+    merged,
+    captureUndoEntry(baseReplica, colorPatch),
+    makeOpId("a", 2),
+  );
+
+  const undone = applyPatch(merged, patch, ServerSeq.make(3));
+
+  assert.isUndefined(normalizeReplica(undone).pages[0].fill);
+  assert.strictEqual(normalizeReplica(undone).pages[0].name, "Renamed");
+
+  const redo = buildUndoPatch(undone, inverse, makeOpId("a", 3));
+  assert.deepEqual(normalizeReplica(applyPatch(undone, redo.patch)).pages[0].fill, fill);
+});
+
+it("keeps the color of a page created in a room", () => {
+  const base = starterDesign();
+  const fill = { color: "#fafafa", opacity: 1 };
+
+  const added: DesignFile = {
+    ...base,
+    pages: [...base.pages, { id: PageId.make("second"), name: "Second", fill, layers: [] }],
+  };
+
+  const before = designToReplica(base);
+  const patch = decodeSyncPatch(encodeSyncPatch(diffReplica(before, added, makeOpId("a", 1))));
+  assert.deepEqual(normalizeReplica(applyPatch(before, patch)).pages[1]?.fill, fill);
+});
+
+it("syncs flips and the outline as separate layer registers", () => {
+  const base = starterDesign();
+  const page = base.pages[0];
+  const outline = { width: 4, style: "dashed", color: "#e11d48", offset: 6 } as const;
+
+  const changed: DesignFile = {
+    ...base,
+    pages: [
+      {
+        ...page,
+        layers: page.layers.map((layer) =>
+          layer.id === "rect-1"
+            ? Object.assign({}, layer, { flipX: true, flipY: true, outline })
+            : layer,
+        ),
+      },
+    ],
+  };
+
+  const before = designToReplica(base);
+  const patch = decodeSyncPatch(encodeSyncPatch(diffReplica(before, changed, makeOpId("a", 1))));
+
+  const rect = normalizeReplica(applyPatch(before, patch)).pages[0].layers.find(
+    (layer) => layer.id === "rect-1",
+  );
+
+  assert.isDefined(rect);
+  assert.isTrue(rect.flipX);
+  assert.isTrue(rect.flipY);
+  assert.deepEqual(rect.outline, outline);
+});

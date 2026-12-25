@@ -3,10 +3,14 @@ import { pathElement } from "./path-art.tsx";
 import { hasStack, stackMetadata } from "./stack-style.ts";
 import { imageMetadata } from "./image-fill.ts";
 import { shaderMetadata } from "./shader-render.ts";
+import { prepareShaderAssets } from "./shader-gl.ts";
+import type { LiveShaderBinding } from "./shader-react.ts";
 import { borderOverlay } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
+  googleFamilyName,
   isBreakpointArtboard,
+  isGoogleFamily,
   isShaderFill,
   resizeArtboardToWidth,
   sortBreakpoints,
@@ -23,6 +27,11 @@ import {
 } from "@draftroom/core";
 import type { CSSProperties } from "react";
 import { indexScene, type Scene } from "./geometry.ts";
+import {
+  embedGoogleFaces,
+  trackGoogleExportFace,
+  type GoogleExportFace,
+} from "./google-fonts-export.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { runStyle, textBox, typeStyle } from "./typography.ts";
@@ -85,7 +94,8 @@ function safeComment(label: string): string {
   return label.replaceAll("*/", "* /").replaceAll(/[\r\n]+/g, " ");
 }
 
-function collectVisibleSubtree(scene: Scene, root: Layer): Layer[] {
+/** Collect `root` and its visible descendants in document order for export and asset preparation. */
+export function collectVisibleSubtree(scene: Scene, root: Layer): Layer[] {
   const result: Layer[] = [];
   const stack: Layer[] = [root];
 
@@ -330,6 +340,7 @@ function render(
   definitions: readonly ComponentProp[],
   pixelRatio = 1,
   linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>,
+  liveShaders = false,
 ) {
   const responsive =
     target === "html" && !("camera" in source) ? buildResponsiveExport(scene, source) : undefined;
@@ -353,11 +364,13 @@ function render(
 
   doc.body.style.margin = "0";
   const styles = new Set<FaceLoader>();
+  const googleFaces = new Map<string, GoogleExportFace & { text: string }>();
 
   const props = new Map<HTMLElement, CSSProperties>();
   const webkitBackdrops = new Map<HTMLElement, string>();
   const bindings = new Map<Element, { prop: ComponentProp; hidden: boolean }>();
   const linked = new Map<Element, LinkedInstance>();
+  const liveShaderBindings = new Map<Element, LiveShaderBinding>();
 
   function binding(layer: Layer, kind: "text" | "boolean") {
     return definitions.find(
@@ -423,7 +436,25 @@ function render(
     if (target === "jsx") element.id = node.id;
 
     if (node.locked) element.setAttribute("data-paper-locked", "");
-    const baseLayerStyle = layerStyle(node, parent, { pixelRatio });
+
+    const emitLiveShader =
+      liveShaders &&
+      (target === "jsx" || target === "tsx") &&
+      !node.path &&
+      !text &&
+      !hasStack(node) &&
+      node.fillEnabled !== false &&
+      node.group !== true &&
+      isShaderFill(node.fill);
+
+    if (emitLiveShader && isShaderFill(node.fill))
+      liveShaderBindings.set(element, { fill: node.fill, opacity: node.fillOpacity ?? 1 });
+
+    const baseLayerStyle = layerStyle(node, parent, {
+      pixelRatio,
+      liveShader: emitLiveShader,
+    });
+
     const bpTarget = responsive?.targets.get(node.id);
 
     if (bpTarget !== undefined) {
@@ -479,6 +510,17 @@ function render(
 
       if (family !== undefined)
         styles.add(fontLoaders[family][type.italic === true ? "italic" : "normal"]);
+      else if (isGoogleFamily(type.family)) {
+        trackGoogleExportFace(googleFaces, {
+          family: googleFamilyName(type.family),
+          style: type.italic === true ? "italic" : "normal",
+          weight: type.weight,
+          ...(type.axes !== undefined && { axes: type.axes }),
+          ...(type.opticalSizing !== undefined && { opticalSizing: type.opticalSizing }),
+          text: node.text,
+        });
+      }
+
       style(element, { margin: 0, fontSize: node.fontSize, ...typeStyle(type, node.runs) });
       const copy = doc.createElement("span");
       style(copy, {
@@ -501,6 +543,23 @@ function render(
 
           if (family !== undefined && run.italic !== undefined)
             styles.add(fontLoaders[family][run.italic ? "italic" : "normal"]);
+          else if (isGoogleFamily(type.family)) {
+            const runItalic = run.italic ?? type.italic === true;
+
+            const runWeight =
+              run.weight ?? (run.bold === undefined ? type.weight : run.bold ? 800 : 400);
+
+            if (runItalic !== (type.italic === true) || runWeight !== type.weight) {
+              trackGoogleExportFace(googleFaces, {
+                family: googleFamilyName(type.family),
+                style: runItalic ? "italic" : "normal",
+                weight: runWeight,
+                ...(type.axes !== undefined && { axes: type.axes }),
+                ...(type.opticalSizing !== undefined && { opticalSizing: type.opticalSizing }),
+                text: run.text,
+              });
+            }
+          }
 
           if (target === "html") {
             if (run.bold !== undefined) part.dataset.draftroomBold = String(run.bold);
@@ -604,23 +663,45 @@ function render(
     }
   }
 
-  return { doc, styles, selected, props, bindings, linked, responsiveCss: responsive?.css };
+  return {
+    doc,
+    styles,
+    googleFaces,
+    selected,
+    props,
+    bindings,
+    linked,
+    liveShaders: liveShaderBindings,
+    responsiveCss: responsive?.css,
+  };
 }
 
 type RenderOptions = {
   readonly definitions?: readonly ComponentProp[];
   readonly pixelRatio?: number;
   readonly linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>;
+  readonly liveShaders?: boolean;
 };
 
 /** Render one layer subtree or visible viewport into an isolated HTML document. */
-export function renderBranch(
+export const renderBranch = Effect.fn("html.renderBranch")(function* (
   scene: Scene,
   source: Layer | SampleViewport,
   target: Target,
   options: RenderOptions = {},
 ) {
-  return Effect.try({
+  const skipShaderRaster = options.liveShaders === true && (target === "jsx" || target === "tsx");
+
+  if (!skipShaderRaster) {
+    const layers =
+      "camera" in source
+        ? Array.from(scene.byId.values()).filter((layer) => !layer.hidden)
+        : collectVisibleSubtree(scene, source);
+
+    yield* prepareShaderAssets(layers);
+  }
+
+  return yield* Effect.try({
     try: () =>
       render(
         scene,
@@ -629,10 +710,11 @@ export function renderBranch(
         options.definitions ?? [],
         options.pixelRatio ?? 1,
         options.linkedComponents,
+        options.liveShaders ?? false,
       ),
     catch: () => new HtmlFailure({ reason: "Could not render HTML" }),
   });
-}
+});
 
 /** Render a layer subtree or viewport together with its embedded font stylesheet. */
 export const standalone = Effect.fn("html.standalone")(function* (
@@ -641,12 +723,17 @@ export const standalone = Effect.fn("html.standalone")(function* (
   target: "image" | "html" | "tsx",
   options: RenderOptions = {},
 ) {
-  const { doc, styles, selected, props, bindings, linked, responsiveCss } = yield* renderBranch(
-    scene,
-    source,
-    target,
-    options,
-  );
+  const {
+    doc,
+    styles,
+    googleFaces,
+    selected,
+    props,
+    bindings,
+    linked,
+    liveShaders,
+    responsiveCss,
+  } = yield* renderBranch(scene, source, target, options);
 
   const css = doc.createElement("style");
 
@@ -660,19 +747,22 @@ export const standalone = Effect.fn("html.standalone")(function* (
     { concurrency: 2 },
   );
 
+  const { fonts: googleEmbedded, missing: missingFonts } = yield* embedGoogleFaces(googleFaces);
+  const allFonts = [...fonts, ...googleEmbedded];
+
   css.textContent = [
     '[data-final-line]::after { content: "\\200b" }',
     ...(responsiveCss !== undefined ? [responsiveCss] : []),
-    ...new Set(fonts.map((font) => font.license)),
-    ...fonts.map((font) => font.css),
+    ...new Set(allFonts.flatMap((font) => (font.license === "" ? [] : [font.license]))),
+    ...allFonts.map((font) => font.css),
   ].join("\n");
   doc.head.append(css);
 
-  return { doc, selected, css, props, bindings, linked };
+  return { doc, selected, css, props, bindings, linked, liveShaders, missingFonts };
 });
 
 export const exportHtml = Effect.fn("html.export")(function* (scene: Scene, root: Layer) {
-  const { doc } = yield* standalone(scene, root, "html");
+  const { doc, missingFonts } = yield* standalone(scene, root, "html");
 
-  return "<!doctype html>\n" + doc.documentElement.outerHTML;
+  return { html: "<!doctype html>\n" + doc.documentElement.outerHTML, missingFonts };
 });

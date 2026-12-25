@@ -13,6 +13,7 @@ import {
   type Camera,
 } from "@draftroom/core";
 import { tokenLists } from "./mcp-bindings.ts";
+import { loadGoogleFontCatalog } from "./google-fonts-catalog.ts";
 import { fontFamilyInfo, type LocalFace } from "./mcp-fonts.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
 import { linkedComponentIndex, renderBranch } from "./export-html.ts";
@@ -20,6 +21,7 @@ import { exportComponent, exportLinkedJsx } from "./export-jsx.ts";
 import { combineArtboards, InvalidPdfExport } from "./mcp-pdf.ts";
 import { screenshot } from "./raster.ts";
 import { findNodes, SearchScopeNotFound } from "./mcp-search.ts";
+import { describeShaders } from "./mcp-shaders.ts";
 import { pdfPageLimit, type ReadCall } from "./mcp-protocol.ts";
 import { inspectPage, treeReader } from "./mcp-tree.ts";
 
@@ -102,10 +104,18 @@ function renderedStyles(element: HTMLElement | undefined) {
     fontSize: inner.fontSize,
     fontWeight: inner.fontWeight,
     fontStyle: inner.fontStyle,
+    fontOpticalSizing: inner.fontOpticalSizing,
+    fontVariationSettings: inner.fontVariationSettings,
+    fontFeatureSettings: inner.fontFeatureSettings,
     lineHeight: inner.lineHeight,
     letterSpacing: inner.letterSpacing,
     textAlign: inner.textAlign,
     textTransform: inner.textTransform,
+    textDecorationLine: inner.textDecorationLine,
+    textDecorationColor: inner.textDecorationColor,
+    textDecorationThickness: inner.textDecorationThickness,
+    textUnderlineOffset: inner.textUnderlineOffset,
+    textDecorationStyle: inner.textDecorationStyle,
   };
 }
 
@@ -113,14 +123,20 @@ function renderedStyles(element: HTMLElement | undefined) {
 export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view: Inspection) {
   const { design, stage, camera, selection } = view;
 
-  if (call.name === "get_font_family_info")
+  if (call.name === "get_font_family_info") {
+    const catalog = yield* loadGoogleFontCatalog.pipe(Effect.orElseSucceed(() => undefined));
+
     return {
       data: fontFamilyInfo(
         call.arguments.family,
         Array.from(stage.ownerDocument.fonts),
         view.localFonts,
+        catalog,
       ),
     };
+  }
+
+  if (call.name === "list_shaders") return { data: describeShaders(call.arguments) };
 
   if (call.name === "find_nodes") return yield* findNodes(design, call.arguments);
 
@@ -286,10 +302,16 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
 
     const styleMode = call.arguments.styles ?? "inline";
 
-    const jsx = yield* exportComponent(mainTree.scene, mainMeasured, styleMode, {
-      variants: measuredVariants,
-      linkedComponents: linkedComponentIndex(design),
-    });
+    const { code: jsx, missingFonts } = yield* exportComponent(
+      mainTree.scene,
+      mainMeasured,
+      styleMode,
+      {
+        variants: measuredVariants,
+        linkedComponents: linkedComponentIndex(design),
+        liveShaders: call.arguments.liveShaders === true,
+      },
+    );
 
     const propDescriptors: Schema.JsonObject[] = [];
 
@@ -347,6 +369,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
         componentLink: main.componentLink ?? null,
         instanceCount: instanceIds.length,
         instanceIds,
+        ...(missingFonts.length > 0 && { missingFonts }),
       },
     };
   }
@@ -368,8 +391,9 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
 
     const linkedComponents = linkedComponentIndex(design);
 
-    const { selected, props, linked } = yield* renderBranch(scene, node, "jsx", {
+    const { selected, props, linked, liveShaders } = yield* renderBranch(scene, node, "jsx", {
       linkedComponents,
+      liveShaders: call.arguments.liveShaders === true,
     });
 
     const { jsx, imports } = exportLinkedJsx(
@@ -378,6 +402,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       call.arguments.styles,
       undefined,
       linked,
+      liveShaders,
     );
 
     if (imports.length > 0) return { data: { nodeId, pageId, jsx, imports } };

@@ -1560,10 +1560,12 @@ function SelectionOverlay({
 
     for (const element of stage.querySelectorAll("[data-responsive]")) observer.observe(element);
     stage.addEventListener("scroll", refresh, true);
+    document.fonts.addEventListener("loadingdone", refresh);
 
     return () => {
       observer.disconnect();
       stage.removeEventListener("scroll", refresh, true);
+      document.fonts.removeEventListener("loadingdone", refresh);
     };
   }, [doc]);
 

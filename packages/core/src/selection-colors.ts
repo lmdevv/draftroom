@@ -11,6 +11,8 @@ import {
 } from "./model.ts";
 import { visibleOutline } from "./outline.ts";
 import { visibleStroke } from "./paints.ts";
+import { shaderDefinition, type ShaderFill, type ShaderParamValue } from "./shaders.ts";
+import { typographyOf } from "./typography.ts";
 
 /** One distinct color used across a selection, with its layer count and any bound token names. */
 export type SelectionColorEntry = {
@@ -23,13 +25,38 @@ function colorKey(color: string): string {
   return color.trim().toLowerCase();
 }
 
-function isGradient(
-  fill: Fill,
-): fill is Exclude<Fill, string | { kind: "image" | "mesh" | "grain" | "halftone" }> {
+function isGradient(fill: Fill): fill is Extract<Fill, { readonly stops: unknown }> {
   return (
     !Predicate.isString(fill) &&
     (fill.kind === "linear" || fill.kind === "radial" || fill.kind === "conic")
   );
+}
+
+/** A shader color can end in two digits for transparency. The panel edits only the color part. */
+const opaqueLength = 7;
+
+function shaderColor(value: ShaderParamValue | undefined): Color | undefined {
+  if (!Predicate.isString(value) || value.toLowerCase().slice(opaqueLength) === "00")
+    return undefined;
+
+  return value.slice(0, opaqueLength);
+}
+
+function shaderColorKeys(fill: ShaderFill): readonly string[] {
+  return shaderDefinition(fill.kind)
+    .params.filter((param) => param.type === "color")
+    .map((param) => param.key);
+}
+
+/** An underline color shows only where the text or one of its runs is underlined. */
+function visibleUnderlineColor(layer: Layer): Color | undefined {
+  const type = typographyOf(layer);
+
+  const underlined =
+    type.decoration === "underline" ||
+    (layer.runs ?? []).some((run) => run.decoration === "underline" || run.href !== undefined);
+
+  return underlined ? type.underline?.color : undefined;
 }
 
 /** Collect editable roots and their visible, unlocked descendants in document order. */
@@ -78,7 +105,16 @@ function recordPaintColors(
   }
 
   if (isShaderFill(fill)) {
-    for (const color of fill.colors) add(color, layerId);
+    const values = [
+      ...(fill.colors ?? []),
+      ...shaderColorKeys(fill).map((key) => fill.params[key]),
+    ];
+
+    for (const value of values) {
+      const color = shaderColor(value);
+
+      if (color !== undefined) add(color, layerId);
+    }
   }
 }
 
@@ -139,6 +175,10 @@ export function collectSelectionColors(
       for (const run of layer.runs ?? []) {
         if (run.color !== undefined) add(run.color, layer.id);
       }
+
+      const underline = visibleUnderlineColor(layer);
+
+      if (underline !== undefined) add(underline, layer.id);
     }
 
     const outline = visibleOutline(layer.outline);
@@ -172,12 +212,31 @@ function replaceInFill(fill: Fill, targetKey: string, nextColor: Color): Fill | 
 
   if (isShaderFill(fill)) {
     const hex = toSrgbHex(nextColor);
+    const params = { ...fill.params };
 
-    const colors = fill.colors.map((color) => (colorKey(color) === targetKey ? hex : color));
+    const replace = (value: string) => {
+      const color = shaderColor(value);
 
-    return colors.some((color, index) => color !== fill.colors[index])
-      ? { ...fill, colors }
-      : undefined;
+      return color === undefined || colorKey(color) !== targetKey
+        ? value
+        : hex + value.slice(opaqueLength);
+    };
+
+    for (const key of shaderColorKeys(fill)) {
+      const value = params[key];
+
+      if (Predicate.isString(value)) params[key] = replace(value);
+    }
+
+    const colors = fill.colors?.map(replace);
+
+    const changed =
+      shaderColorKeys(fill).some((key) => params[key] !== fill.params[key]) ||
+      (colors ?? []).some((color, index) => color !== fill.colors?.[index]);
+
+    if (!changed) return undefined;
+
+    return colors === undefined ? { ...fill, params } : { ...fill, params, colors };
   }
 
   return undefined;
@@ -288,6 +347,13 @@ export function replaceSelectionColor(
 
       if (textStroke !== undefined && colorKey(textStroke.color) === targetKey) {
         assign({ textStroke: { ...textStroke, color: to } });
+      }
+
+      const underline = visibleUnderlineColor(layer);
+
+      if (underline !== undefined && colorKey(underline) === targetKey) {
+        const type = typographyOf(layer);
+        assign({ typography: { ...type, underline: { ...type.underline, color: to } } });
       }
 
       if (layer.runs !== undefined) {

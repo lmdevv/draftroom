@@ -66,6 +66,13 @@ test("a read-only client distinguishes variable web fonts, CSS generics and unkn
       source: "generic",
       faces: [],
     });
+    expect(await invoke(client, lookup, { family: "Playfair Display" })).toMatchObject({
+      family: "Playfair Display",
+      source: "google",
+      category: "serif",
+      license: "OFL",
+      localFontsChecked: false,
+    });
     expect(await invoke(client, lookup, { family: "Draftroom Absent 527" })).toMatchObject({
       source: "missing",
       faces: [],
@@ -105,12 +112,23 @@ test("local font access needs explicit consent for each connection and can be re
 
       const fonts = await browser.queryLocalFonts?.();
 
+      const excluded = [
+        "Inter",
+        "Source Serif 4",
+        "JetBrains Mono",
+        "Ubuntu",
+        "Noto",
+        "Roboto",
+        "Open Sans",
+        "Lato",
+        "Arimo",
+        "Tinos",
+        "Cousine",
+      ];
+
       const font = fonts?.find(
         (face) =>
-          face.style === "Regular" &&
-          !["Inter", "Source Serif 4", "JetBrains Mono"].some((bundled) =>
-            face.family.startsWith(bundled),
-          ),
+          face.style === "Regular" && !excluded.some((name) => face.family.startsWith(name)),
       );
 
       return font?.family;
