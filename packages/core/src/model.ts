@@ -2,7 +2,8 @@ import { TextRun, validTextRuns } from "./rich-text.ts";
 import { Color } from "./color.ts";
 import { VectorPath } from "./path.ts";
 import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
-import { Predicate, Schema, Struct } from "effect";
+import { Predicate, Schema, SchemaTransformation, Struct } from "effect";
+import { LayerFilter, migrateLegacyBlur } from "./filters.ts";
 import { ShaderFill } from "./shaders.ts";
 import { Typography, typographyOf } from "./typography.ts";
 
@@ -488,8 +489,7 @@ const overrides = Schema.Struct({
 /** Only explicit edits mask values inherited from a source slot. */
 export type SlotOverrides = typeof overrides.Type;
 
-/** Freeform layer coordinates are retained while a parent arranges its children in flow. */
-export const Layer = Schema.Struct({
+const layerFields = {
   componentId: Schema.optionalKey(ComponentId),
   componentProps: Schema.optionalKey(Schema.Array(componentProperty)),
   componentLink: Schema.optionalKey(ComponentLink),
@@ -511,8 +511,7 @@ export const Layer = Schema.Struct({
   border: Schema.optionalKey(border),
   textStroke: Schema.optionalKey(stroke),
   shadows: Schema.optionalKey(Schema.Array(shadow)),
-  blur: Schema.optionalKey(spacing),
-  backdropBlur: Schema.optionalKey(spacing),
+  filters: Schema.optionalKey(Schema.Array(LayerFilter)),
   blendMode: Schema.optionalKey(Schema.Literals(blendModes)),
   group: Schema.optionalKey(Schema.Literal(true)),
   pins: Schema.optionalKey(Schema.NullOr(pins)),
@@ -543,13 +542,46 @@ export const Layer = Schema.Struct({
   bold: Schema.Boolean,
   hidden: Schema.Boolean,
   locked: Schema.Boolean,
-}).check(
+};
+
+/** Freeform layer coordinates are retained while a parent arranges its children in flow. */
+export const Layer = Schema.Struct(layerFields).check(
   Schema.makeFilter(
     ({ kind, text, runs }) => runs === undefined || (kind === "Text" && validTextRuns(text, runs)),
   ),
 );
 
 export type Layer = typeof Layer.Type;
+
+const legacyLayer = Schema.Struct({
+  ...layerFields,
+  blur: Schema.optionalKey(spacing),
+  backdropBlur: Schema.optionalKey(spacing),
+}).check(
+  Schema.makeFilter(
+    ({ kind, text, runs, filters, blur, backdropBlur }) =>
+      (runs === undefined || (kind === "Text" && validTextRuns(text, runs))) &&
+      (filters === undefined || (blur === undefined && backdropBlur === undefined)),
+  ),
+);
+
+/** Boundary codec that migrates legacy `blur`/`backdropBlur` fields into `filters` on decode. */
+export const MigratedLayer = legacyLayer.pipe(
+  Schema.decodeTo(
+    Schema.toType(Layer),
+    SchemaTransformation.transform({
+      decode: (input): Layer => {
+        const { blur, backdropBlur, ...rest } = input;
+
+        if (blur === undefined && backdropBlur === undefined) return rest;
+        const migrated = migrateLegacyBlur(blur, backdropBlur);
+
+        return migrated === undefined ? rest : { ...rest, filters: migrated };
+      },
+      encode: (layer) => layer,
+    }),
+  ),
+);
 
 const links = [
   "componentId",
@@ -802,3 +834,14 @@ export function validTree(doc: Pick<Sheet, "layers">) {
 }
 
 export const documentSchema = sheet.check(Schema.makeFilter((value) => validTree(value)));
+
+const storedSheet = Schema.Struct({
+  version: Schema.Literal(1),
+  name: Schema.String,
+  layers: Schema.Array(MigratedLayer),
+});
+
+/** Boundary schema for reading v1 sheets that may contain legacy `blur`/`backdropBlur` fields. */
+export const storedDocumentSchema = storedSheet.check(
+  Schema.makeFilter((value) => validTree(value)),
+);

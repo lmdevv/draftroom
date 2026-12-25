@@ -16,10 +16,14 @@ export const inline = new Set([
   "U",
 ]);
 
-export const cloneTag = "X-PAPER-CLONE";
+const cloneTags = new Set(["X-PAPER-CLONE", "X-DRAFTROOM-CLONE"]);
+
+export function isCloneTag(tag: string) {
+  return cloneTags.has(tag);
+}
 
 const blocks = new Set([
-  cloneTag,
+  ...cloneTags,
   "ADDRESS",
   "ARTICLE",
   "ASIDE",
@@ -38,6 +42,7 @@ const blocks = new Set([
   "H6",
   "HEADER",
   "HR",
+  "IMG",
   "INPUT",
   "LI",
   "MAIN",

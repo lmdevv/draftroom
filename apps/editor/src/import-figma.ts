@@ -1,6 +1,8 @@
 import { Array as Arr, Effect, Option, Predicate, Schema } from "effect";
 import {
+  blurFilter,
   designSchema,
+  type LayerFilter,
   newLayer,
   PageId,
   SafeUrl,
@@ -121,6 +123,7 @@ const effectItem = Schema.Struct({
   offset: optional(point),
   radius: number,
   spread: number,
+  blurType: string,
 });
 
 const geometry = optional(
@@ -567,12 +570,18 @@ function surface(
   return { ...result, border };
 }
 
-// Keep effect translation localized here so filter-model updates remain a small diff.
+function uniformBlur(kind: string | undefined): boolean {
+  return kind === undefined || kind === "NORMAL";
+}
+
 function applyEffects(input: Node, layer: Layer, omitted: Omissions): Layer {
   if (input.effects === undefined || input.effects.length === 0) return layer;
   const shadows: NonNullable<Layer["shadows"]>[number][] = [];
-  let blur: number | undefined;
-  let backdropBlur: number | undefined;
+  const filters: LayerFilter[] = [];
+
+  // Figma blur radius is 2x CSS standard deviation.
+  const addBlur = (radius: number, target: "layer" | "backdrop", visible: boolean) =>
+    filters.push(blurFilter(Number((radius / 2).toFixed(4)), target, visible));
 
   for (const raw of input.effects) {
     const parsed = decodeEffectItem(raw);
@@ -606,24 +615,23 @@ function applyEffects(input: Node, layer: Layer, omitted: Omissions): Layer {
         opacity: item.color.a ?? 1,
       });
     } else if (kind === "LAYER_BLUR" || kind === "FOREGROUND_BLUR") {
-      if (item.radius === undefined || item.radius < 0) {
+      if (item.radius === undefined || item.radius < 0 || !uniformBlur(item.blurType)) {
         omitted.add("effects");
         continue;
       }
 
-      // Figma blur radius is 2x CSS standard deviation.
-      if (item.visible !== false) blur = item.radius / 2;
+      addBlur(item.radius, "layer", item.visible !== false);
     } else if (kind === "BACKGROUND_BLUR") {
-      if (item.radius === undefined || item.radius < 0) {
+      if (item.radius === undefined || item.radius < 0 || !uniformBlur(item.blurType)) {
         omitted.add("effects");
         continue;
       }
 
-      if (item.visible !== false) backdropBlur = item.radius / 2;
+      addBlur(item.radius, "backdrop", item.visible !== false);
     } else if (kind === "GLASS") {
       omitted.add("glass effects");
 
-      if (item.visible !== false) backdropBlur = Math.max(0, item.radius ?? 24) / 2;
+      addBlur(Math.max(0, item.radius ?? 24), "backdrop", item.visible !== false);
     } else if (kind === "NOISE") {
       omitted.add("noise");
     } else if (kind === "TEXTURE") {
@@ -641,9 +649,7 @@ function applyEffects(input: Node, layer: Layer, omitted: Omissions): Layer {
 
   if (shadows.length > 0) next = { ...next, shadows };
 
-  if (blur !== undefined && blur > 0) next = { ...next, blur };
-
-  if (backdropBlur !== undefined && backdropBlur > 0) next = { ...next, backdropBlur };
+  if (filters.length > 0) next = { ...next, filters };
 
   return next;
 }

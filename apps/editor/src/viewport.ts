@@ -1,4 +1,11 @@
-import { clampZoom, type Box, type Camera, type Layer, type LayerId } from "@draftroom/core";
+import {
+  clampZoom,
+  totalLayerBlur,
+  type Box,
+  type Camera,
+  type Layer,
+  type LayerId,
+} from "@draftroom/core";
 import { ancestry, type Scene } from "./geometry.ts";
 import { enclosingBox, exportBounds, relativePose } from "./hierarchy.ts";
 
@@ -74,7 +81,7 @@ export function visibleWorldBounds(
 
 function paintedLayerBounds(layer: Layer): Box {
   const base = exportBounds(layer);
-  const blurPad = (layer.blur ?? 0) * 3;
+  const blurPad = totalLayerBlur(layer.filters) * 3;
   let left = base.x - blurPad;
   let top = base.y - blurPad;
   let right = base.x + base.width + blurPad;

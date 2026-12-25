@@ -274,6 +274,33 @@ function decodeVectorNetworkBlob(
   // No regions: trace open or closed polylines/curves from raw segments.
   const visited = new Uint8Array(segments.length);
   const openPaths: string[] = [];
+  const touching = new Map<number, number[]>();
+
+  // Later segments go in first, so the earliest one is taken first.
+  for (const [index, segment] of [...segments.entries()].toReversed()) {
+    for (const vertex of new Set([segment.start, segment.end])) {
+      const entry = touching.get(vertex);
+
+      if (entry === undefined) touching.set(vertex, [index]);
+      else entry.push(index);
+    }
+  }
+
+  // Each vertex entry is taken once, so tracing stays linear in the number of segments.
+  function takeSegmentAt(vertex: number): NetSegment | undefined {
+    const entry = touching.get(vertex);
+
+    if (entry === undefined) return undefined;
+
+    for (let index = entry.pop(); index !== undefined; index = entry.pop()) {
+      if (visited[index] === 1) continue;
+      visited[index] = 1;
+
+      return segments[index];
+    }
+
+    return undefined;
+  }
 
   for (let i = 0; i < segments.length; i += 1) {
     if (visited[i] === 1) continue;
@@ -291,40 +318,17 @@ function decodeVectorNetworkBlob(
     cmds.push(firstCmd);
     let current = first.end;
 
-    // Follow connected unvisited segments.
-    for (let step = 0; step < segments.length; step += 1) {
-      let nextIndex = -1;
-      let reversed = false;
-
-      for (let j = 0; j < segments.length; j += 1) {
-        if (visited[j] === 1) continue;
-        const candidate = segments[j];
-
-        if (candidate === undefined) continue;
-
-        if (candidate.start === current) {
-          nextIndex = j;
-          reversed = false;
-          break;
-        }
-
-        if (candidate.end === current) {
-          nextIndex = j;
-          reversed = true;
-          break;
-        }
-      }
-
-      if (nextIndex < 0) break;
-      const seg = segments[nextIndex];
-
-      if (seg === undefined) break;
-      visited[nextIndex] = 1;
-      const cmd = segmentCommand(vertices, seg, reversed);
+    for (
+      let segment = takeSegmentAt(current);
+      segment !== undefined;
+      segment = takeSegmentAt(current)
+    ) {
+      const reversed = segment.start !== current;
+      const cmd = segmentCommand(vertices, segment, reversed);
 
       if (cmd === undefined) break;
       cmds.push(cmd);
-      current = reversed ? seg.start : seg.end;
+      current = reversed ? segment.start : segment.end;
     }
 
     openPaths.push(cmds.join(" "));

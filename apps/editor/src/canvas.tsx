@@ -18,6 +18,7 @@ import {
 } from "react";
 import {
   apply,
+  hasVisibleFilters,
   LayerId,
   newLayer,
   editableRoots,
@@ -471,7 +472,7 @@ export function Canvas({
         ancestry(active, id).some(
           (layer) =>
             layer.opacity < 1 ||
-            (layer.blur ?? 0) > 0 ||
+            hasVisibleFilters(layer.filters, "layer") ||
             (layer.blendMode ?? "normal") !== "normal",
         )
       )

@@ -1,4 +1,4 @@
-import { inline, cloneTag, isImportTag } from "./html-tags.ts";
+import { inline, isCloneTag, isImportTag } from "./html-tags.ts";
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
@@ -9,6 +9,7 @@ import {
   sliceTextRuns,
   SafeUrl,
   Typography,
+  type ImageFill,
   type TextRun,
   GridDefinition,
   GridPlacement,
@@ -17,6 +18,7 @@ import {
   copyLayers,
   indexBranches,
   newLayer,
+  parseFilterCss,
   type DesignFile,
   type Layer,
   type LayerId,
@@ -24,6 +26,12 @@ import {
 } from "@draftroom/core";
 import { importColor, importShadows } from "./import-paint.ts";
 import { importGradient } from "./import-gradient.ts";
+import {
+  extractCssBackgroundUrl,
+  imageUrlLabel,
+  normalizeImageUrl,
+  type ResolvedRemoteImage,
+} from "./import-remote-images.ts";
 import { parseRadius } from "./corners.ts";
 import { importedType, textProperties, type ImportedType } from "./import-type.ts";
 
@@ -41,13 +49,6 @@ function pixels(value: string) {
   const n = Number.parseFloat(value);
 
   return Number.isFinite(n) ? n : undefined;
-}
-
-function blurRadius(value: string) {
-  if (["", "none", "initial"].includes(value)) return 0;
-  const length = /^blur\((.+)\)$/.exec(value)?.[1];
-
-  return length === undefined ? undefined : pixels(length);
 }
 
 function inlineStyleValue(element: HTMLElement, property: string): string {
@@ -200,12 +201,66 @@ function origin(
     : { x: pixels(style.left) ?? 0, y: pixels(style.top) ?? 0 };
 }
 
+function htmlDimension(element: HTMLElement, attr: "width" | "height"): number | undefined {
+  const raw = element.getAttribute(attr)?.trim();
+
+  if (raw === undefined || raw === "") return undefined;
+
+  if (/^\d+(?:\.\d+)?$/.test(raw)) {
+    const value = Number.parseFloat(raw);
+
+    return Number.isFinite(value) && value > 0 ? value : undefined;
+  }
+
+  const parsed = pixels(raw);
+
+  return parsed !== undefined && parsed > 0 ? parsed : undefined;
+}
+
+function objectFitToImageFit(value: string): ImageFill["fit"] {
+  if (value === "contain") return "contain";
+
+  if (value === "cover") return "cover";
+
+  return "fill";
+}
+
+function backgroundSizeToImageFit(value: string): ImageFill["fit"] {
+  const lower = value.trim().toLowerCase();
+
+  if (lower === "contain") return "contain";
+
+  if (lower === "100% 100%") return "fill";
+
+  return "cover";
+}
+
+const placeholderBorder: NonNullable<Layer["border"]> = {
+  width: 1,
+  color: "#94a3b8",
+  style: "dashed",
+};
+
+const placeholderFill = "#e2e8f0";
+
+type HtmlImportOptions = {
+  readonly images?: ReadonlyMap<string, ResolvedRemoteImage>;
+};
+
 /** Keep HTML nodes inert. Clone references only resolve against the original file. */
-function parse(source: string, center: Point, fresh: () => LayerId, file: DesignFile) {
+function parse(
+  source: string,
+  center: Point,
+  fresh: () => LayerId,
+  file: DesignFile,
+  options?: HtmlImportOptions,
+) {
   const template = document.createElement("template");
   template.innerHTML = source;
   let skipped = false;
+  const failedImages: string[] = [];
   let branch: ReturnType<typeof indexBranches> | undefined;
+  const images = options?.images;
 
   function childrenOf(group: HTMLElement | DocumentFragment) {
     const result: HTMLElement[] = [];
@@ -237,7 +292,7 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
 
   const first = roots[0];
 
-  if (first === undefined) return { layers, skipped };
+  if (first === undefined) return { layers, skipped, failedImages };
   const root = roots.length === 1 ? first : template.content.ownerDocument.createElement("div");
 
   if (root !== first) root.append(...roots);
@@ -257,9 +312,11 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     ].find((candidate) => candidate !== null && candidate.trim() !== "");
 
     const hidden = element.hasAttribute("hidden") || style.display === "none";
-    const locked = element.hasAttribute("data-paper-locked");
 
-    if (tagName === cloneTag) {
+    const locked =
+      element.hasAttribute("data-paper-locked") || element.hasAttribute("data-draftroom-locked");
+
+    if (isCloneTag(tagName)) {
       const id = element.getAttribute("node-id");
 
       if (id === null || id.trim() === "")
@@ -317,6 +374,7 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     const layoutStyle = content.style;
     const children = childrenOf(content);
     const input = element instanceof HTMLInputElement;
+    const img = element instanceof HTMLImageElement;
 
     if (style.fontWeight === "" && (tagName === "STRONG" || tagName === "B"))
       style.fontWeight = "bold";
@@ -331,9 +389,51 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     const stack = importStack(element);
     const image = stack ? undefined : importImagePaint(element);
     const shader = stack || image ? undefined : importShaderPaint(element);
+    const gradient = stack || image || shader ? undefined : importGradient(style.backgroundImage);
+
+    let imgFill: ImageFill | undefined;
+    let imgFailed = false;
+    let imgName: string | undefined;
+
+    if (img) {
+      const rawSrc = element.getAttribute("src") ?? "";
+      const imgUrl = normalizeImageUrl(rawSrc);
+      const alt = element.getAttribute("alt")?.trim();
+      const resolved = imgUrl !== undefined ? images?.get(imgUrl) : undefined;
+      imgName =
+        labelName ??
+        (alt !== undefined && alt !== "" ? alt : undefined) ??
+        (imgUrl !== undefined ? imageUrlLabel(imgUrl) : undefined);
+
+      if (resolved?.ok === true) {
+        imgFill = { ...resolved.fill, fit: objectFitToImageFit(style.objectFit) };
+      } else if (rawSrc.trim() !== "") {
+        imgFailed = true;
+        failedImages.push(imgName ?? "Image");
+      }
+    }
+
+    let remoteBgFill: ImageFill | undefined;
+    let bgFailed = false;
+
+    const bgUrl =
+      !img && !stack && !image && !shader && gradient === undefined
+        ? extractCssBackgroundUrl(style.backgroundImage)
+        : undefined;
+
+    if (bgUrl !== undefined) {
+      const resolved = images?.get(bgUrl);
+
+      if (resolved?.ok === true) {
+        remoteBgFill = { ...resolved.fill, fit: backgroundSizeToImageFit(style.backgroundSize) };
+      } else {
+        bgFailed = true;
+        failedImages.push(labelName ?? imageUrlLabel(bgUrl));
+      }
+    }
 
     const backgroundPaint =
-      stack?.fill ?? image?.fill ?? shader?.fill ?? importGradient(style.backgroundImage);
+      imgFill ?? stack?.fill ?? image?.fill ?? shader?.fill ?? remoteBgFill ?? gradient;
 
     const clippedPaint = backgroundPaint !== undefined && style.backgroundClip === "text";
     const background = importColor(style.backgroundColor);
@@ -343,22 +443,28 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
         ? undefined
         : background?.color;
 
-    const blur = blurRadius(style.filter);
+    const layerFilters = parseFilterCss(style.filter, "layer", { clamp: true });
 
     const backdropFilter =
       style.backdropFilter || inlineStyleValue(element, "-webkit-backdrop-filter");
 
-    const backdropBlur = blurRadius(backdropFilter);
+    const backdropFilters = parseFilterCss(backdropFilter, "backdrop", { clamp: true });
     const blendMode = blendModes.find((mode) => mode === style.mixBlendMode);
-    const paint = clippedPaint ? solid : (backgroundPaint ?? solid);
-    const width = pixels(style.width);
-    const height = pixels(style.height);
+    const empty = !input && !img && children.length === 0;
+    const placeholder = imgFailed || (bgFailed && empty);
+
+    const paint = clippedPaint
+      ? solid
+      : (backgroundPaint ?? solid ?? (placeholder ? placeholderFill : undefined));
+
+    const width = pixels(style.width) ?? (img ? htmlDimension(element, "width") : undefined);
+    const height = pixels(style.height) ?? (img ? htmlDimension(element, "height") : undefined);
     const imported = importBorder(edge?.style ?? style, current);
 
     const outline: Layer["border"] =
       imported.border && edge && (placement === "center" || placement === "outside")
         ? { ...imported.border, placement }
-        : imported.border;
+        : (imported.border ?? (placeholder ? placeholderBorder : undefined));
 
     const automatic =
       gridDisplay(layoutStyle) ||
@@ -367,15 +473,17 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
 
     const flatten =
       !input &&
+      !img &&
       !automatic &&
       children.length > 0 &&
       children.every(
         (child) =>
           inline.has(child.tagName) &&
-          child.querySelector("x-paper-clone") === null &&
+          child.querySelector("x-paper-clone, x-draftroom-clone") === null &&
           !child.hasAttribute("hidden") &&
           child.style.display !== "none" &&
-          !child.hasAttribute("data-paper-locked"),
+          !child.hasAttribute("data-paper-locked") &&
+          !child.hasAttribute("data-draftroom-locked"),
       );
 
     const hint = element.getAttribute("data-draftroom-kind");
@@ -386,19 +494,45 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
       (outline === undefined || (hint === "Text" && tagName === "P")) &&
       (pixels(style.padding) ?? 0) === 0;
 
-    const empty = !input && children.length === 0;
-
-    const kind = plain
-      ? "Text"
-      : empty && !automatic
-        ? emptyKind(element, hint, paint !== undefined)
-        : "Frame";
+    const kind = img
+      ? style.borderRadius === "50%"
+        ? "Ellipse"
+        : "Rectangle"
+      : plain
+        ? "Text"
+        : empty && !automatic
+          ? emptyKind(element, hint, paint !== undefined)
+          : "Frame";
 
     const frame = kind === "Frame";
     const layout = layoutOf(layoutStyle, children);
     const intrinsic = plain || (frame && !empty && layout.direction !== "free");
-    const w = width ?? (plain ? 160 : 100);
-    const h = height ?? (plain ? Math.ceil(type.fontSize * 1.2) : 100);
+
+    let w: number;
+    let h: number;
+
+    if (imgFill !== undefined) {
+      if (width !== undefined && height !== undefined) {
+        w = width;
+        h = height;
+      } else if (width !== undefined) {
+        w = width;
+        h = Math.max(1, Math.round((width * imgFill.height) / imgFill.width));
+      } else if (height !== undefined) {
+        w = Math.max(1, Math.round((height * imgFill.width) / imgFill.height));
+        h = height;
+      } else {
+        w = imgFill.width;
+        h = imgFill.height;
+      }
+    } else if (placeholder) {
+      w = width ?? 160;
+      h = height ?? 120;
+    } else {
+      w = width ?? (plain ? 160 : 100);
+      h = height ?? (plain ? Math.ceil(type.fontSize * 1.2) : 100);
+    }
+
     const { x, y } = origin(style, center, parent, w, h);
     const base = newLayer(fresh(), kind, { x, y, width: w, height: h }, parent?.id ?? null);
     const rotation = style.transform.match(/^rotate\((-?[\d.]+)deg\)$/)?.[1];
@@ -419,7 +553,7 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
 
     let common: Layer = {
       ...base,
-      name: labelName ?? base.name,
+      name: imgName ?? labelName ?? (img ? "Image" : base.name),
       hidden,
       locked,
       opacity: style.opacity === "" ? 1 : Number(style.opacity),
@@ -452,9 +586,9 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
 
     if (shader !== undefined) common = { ...common, fillOpacity: shader.opacity };
 
-    if (blur !== undefined && blur > 0) common = { ...common, blur };
+    const filters = [...(layerFilters?.filters ?? []), ...(backdropFilters?.filters ?? [])];
 
-    if (backdropBlur !== undefined && backdropBlur > 0) common = { ...common, backdropBlur };
+    if (filters.length > 0) common = { ...common, filters };
 
     if (blendMode !== undefined && blendMode !== "normal") common = { ...common, blendMode };
 
@@ -465,13 +599,20 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     if (positioned) common = { ...common, pins: { horizontal: "start", vertical: "start" } };
 
     if (
-      blur === undefined ||
-      backdropBlur === undefined ||
+      layerFilters === undefined ||
+      layerFilters.unsupported ||
+      backdropFilters === undefined ||
+      backdropFilters.unsupported ||
       (blendMode === undefined && !["", "initial"].includes(style.mixBlendMode)) ||
       shadows === undefined ||
       !supportedRadius ||
-      (backgroundPaint === undefined && !["", "none", "initial"].includes(style.backgroundImage)) ||
-      (backgroundPaint !== undefined && (solid !== undefined || clippedPaint !== plain)) ||
+      (backgroundPaint === undefined &&
+        !bgFailed &&
+        !["", "none", "initial"].includes(style.backgroundImage)) ||
+      (backgroundPaint !== undefined &&
+        !img &&
+        remoteBgFill === undefined &&
+        (solid !== undefined || clippedPaint !== plain)) ||
       imported.skipped ||
       (style.padding !== "" && pixels(style.padding) === undefined) ||
       (style.transform !== "" && style.transform !== "none" && rotation === undefined) ||
@@ -547,6 +688,30 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
       else label.append(...element.childNodes);
 
       if (label.textContent !== "") return visit(label, node, textType);
+
+      if (input) {
+        const textId = fresh();
+
+        const emptyLabel = newLayer(
+          textId,
+          "Text",
+          {
+            x: 0,
+            y: 0,
+            width: Math.max(1, node.width),
+            height: Math.ceil(textType.fontSize * 1.2),
+          },
+          node.id,
+        );
+
+        layers.push({
+          ...emptyLabel,
+          ...textProperties(textType),
+          text: "",
+          widthSizing: { mode: "hug", min: null, max: null },
+          heightSizing: { mode: "hug", min: null, max: null },
+        });
+      }
     } else {
       // A frame's clipping does not truncate each descendant's text.
       const childType: ImportedType = {
@@ -568,7 +733,7 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
 
   if (error !== undefined) return error;
 
-  return { layers, skipped };
+  return { layers, skipped, failedImages };
 }
 
 type InlineStyle = Omit<TextRun, "start" | "end">;
@@ -654,22 +819,27 @@ export const importHtml = Effect.fn("html.import")(function* (
   center: Point,
   fresh: () => LayerId,
   file: DesignFile,
+  options?: HtmlImportOptions,
 ) {
-  if (svgMarkup(source))
+  if (svgMarkup(source)) {
+    const failedImages: readonly string[] = [];
+
     return yield* importSvg(source, center, fresh).pipe(
+      Effect.map((result) => ({ ...result, failedImages })),
       Effect.mapError((error) => new HtmlImportError({ reason: error.reason })),
     );
+  }
 
   const parsed = yield* Effect.try({
-    try: () => parse(source, center, fresh, file),
+    try: () => parse(source, center, fresh, file, options),
     catch: () => new HtmlImportError({ reason: "Could not import HTML" }),
   });
 
   if (parsed instanceof HtmlImportError) return yield* parsed;
-  const { layers, skipped } = parsed;
+  const { layers, skipped, failedImages } = parsed;
 
   if (!Arr.isArrayNonEmpty(layers))
     return yield* new HtmlImportError({ reason: "No supported HTML layers" });
 
-  return { layers, skipped, root: layers[0].id };
+  return { layers, skipped, failedImages, root: layers[0].id };
 });

@@ -421,8 +421,10 @@ describe("figma kiwi translation through shared converter", () => {
     const byName = new Map(design.pages[0].layers.map((layer) => [layer.name, layer]));
 
     expect(byName.get("Showcase")).toMatchObject({
-      blur: 4,
-      backdropBlur: 8,
+      filters: [
+        { kind: "blur", target: "layer", visible: true, value: 4, unit: "px" },
+        { kind: "blur", target: "backdrop", visible: true, value: 8, unit: "px" },
+      ],
       shadows: [{ inset: false, x: 0, y: 6, blur: 12, spread: 1, color: "#000000", opacity: 0.25 }],
     });
 
@@ -633,4 +635,47 @@ describe("figma kiwi translation through shared converter", () => {
       expect(result.design.pages[0].layers.length).toBeGreaterThan(0);
     },
   );
+
+  it("traces a long open vector whose segments are stored out of order", async () => {
+    const count = 60_000;
+
+    const blob = encodeVectorNetworkBlob({
+      vertices: Array.from({ length: count + 1 }, (_, index) => ({ x: index, y: index % 2 })),
+      segments: Array.from({ length: count }, (_, index) => ({
+        start: count - index,
+        end: count - index - 1,
+      })).toReversed(),
+      regions: [],
+    });
+
+    const archive = await Effect.runPromise(
+      decodeFigmaClipboardHtml(
+        buildFigmaClipboardHtml({
+          message: {
+            type: "NODE_CHANGES",
+            nodeChanges: [
+              doc,
+              page,
+              {
+                guid: { sessionID: 9, localID: 1 },
+                parentIndex: { guid: page.guid, position: "!" },
+                type: "VECTOR",
+                name: "Zigzag",
+                size: { x: count, y: 1 },
+                transform: identity,
+                strokePaints: [{ type: "SOLID", color: { r: 0, g: 0, b: 0, a: 1 }, visible: true }],
+                strokeWeight: 1,
+                vectorData: { vectorNetworkBlob: 0, normalizedSize: { x: count, y: 1 } },
+              },
+            ],
+            blobs: [{ bytes: blob }],
+          },
+        }),
+      ),
+    );
+
+    const started = performance.now();
+    await Effect.runPromise(Effect.result(importFigmaArchive(archive, ids())));
+    expect(performance.now() - started).toBeLessThan(3_000);
+  });
 });

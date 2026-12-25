@@ -46,6 +46,7 @@ import {
 } from "@draftroom/core";
 import { themeCss } from "./theme-css.ts";
 import { importHtml } from "./import-html.ts";
+import { failedImagesText, resolveHtmlRemoteImages } from "./import-remote-images.ts";
 import {
   defaultSnapshotViewportWidth,
   importWebSnapshot,
@@ -562,6 +563,8 @@ const paste = Effect.fn("document.paste")(function* (
     );
   }
 
+  const images = yield* resolveHtmlRemoteImages(html);
+
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
       if (
@@ -569,10 +572,23 @@ const paste = Effect.fn("document.paste")(function* (
         current.design.activePageId !== target.design.activePageId
       )
         return yield* new StaleDocument();
-      const { layers, root, skipped } = yield* importHtml(html, center, fresh, current.design);
+
+      const { layers, root, skipped, failedImages } = yield* importHtml(
+        html,
+        center,
+        fresh,
+        current.design,
+        { images },
+      );
+
       const sheet = yield* commit(current.sheet, { kind: "add", layers });
       const next = yield* replace(current, sheet);
-      const message = skipped ? next.message + " · Some HTML omitted" : next.message;
+      const notes: string[] = [];
+
+      if (failedImages.length > 0) notes.push(failedImagesText(failedImages));
+
+      if (skipped) notes.push("Some HTML omitted");
+      const message = notes.length === 0 ? next.message : next.message + " · " + notes.join(" · ");
 
       return [root, { ...next, message }] as const;
     }),
@@ -759,13 +775,17 @@ const targetSource = Effect.fn("document.targetSource")(function* (
 
   if (input.format === "unsupported")
     return yield* new PasteSourceError({ reason: "Copy layers, HTML or SVG before pasting." });
-  const imported = yield* importHtml(input.text, { x: 0, y: 0 }, fresh, design);
+  const images = yield* resolveHtmlRemoteImages(input.text);
+  const imported = yield* importHtml(input.text, { x: 0, y: 0 }, fresh, design, { images });
   const [root] = imported.layers;
 
   if (imported.skipped || root.hidden || root.locked)
     return yield* new PasteSourceError({
       reason: "Cannot paste incomplete or protected markup here.",
     });
+
+  if (imported.failedImages.length > 0)
+    return yield* new PasteSourceError({ reason: failedImagesText(imported.failedImages) });
 
   return {
     layers: imported.layers,
