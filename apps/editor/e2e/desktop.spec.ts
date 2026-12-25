@@ -1572,6 +1572,181 @@ test("Quit/close handles busy state, in-flight edits during save, MCP edits duri
   }
 });
 
+test("Desktop documents and collaboration storage stay isolated on the stable origin", async () => {
+  const info = test.info();
+  const profile = info.outputPath("collab-isolation-profile");
+  await mkdir(profile, { recursive: true });
+
+  const fileA = info.outputPath("IsoA.draftroom");
+  const fileB = info.outputPath("IsoB.draftroom");
+  await writeFile(fileA, makeDoc("IsoA", "Desktop A", "Inter Variable"));
+  await writeFile(fileB, makeDoc("IsoB", "Desktop B", "Inter Variable"));
+
+  const seedRoomRecord = {
+    version: 2,
+    roomId: "room_iso_sentinel",
+    lastSeq: 7,
+    confirmed: null,
+  };
+
+  const seedTabRecord = {
+    version: 2,
+    key: "room_iso_sentinel:client_sentinel",
+    roomId: "room_iso_sentinel",
+    clientId: "client_sentinel",
+    nextOpSeq: 4,
+    pending: [],
+  };
+
+  const seedBrowserDoc = makeDoc("BrowserOnlyDoc", "NeverLeakIntoDesktop", "Inter Variable");
+  let firstOrigin = "";
+
+  const app1 = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const shell = await firstShellPage(app1);
+    const tab1 = await firstEditorPage(app1);
+    await expect(tab1.getByLabel("Draftroom menu")).toBeEnabled();
+    firstOrigin = new URL(tab1.url()).origin;
+
+    // Seed collaboration IndexedDB (draftroom.collab.v2), browser local-files storage, and user preferences on the stable origin.
+    await tab1.evaluate(
+      async ({ roomRecord, tabRecord, browserDoc }) => {
+        localStorage.setItem("draftroom.document.v1", browserDoc);
+        localStorage.setItem("draftroom.nudge.v1", JSON.stringify({ small: 3, large: 15 }));
+
+        await new Promise<void>((resolveDone, rejectDone) => {
+          const req = indexedDB.open("draftroom.collab.v2", 1);
+
+          req.addEventListener("upgradeneeded", () => {
+            const db = req.result;
+
+            if (!db.objectStoreNames.contains("rooms")) {
+              db.createObjectStore("rooms", { keyPath: "roomId" });
+            }
+
+            if (!db.objectStoreNames.contains("tabs")) {
+              const store = db.createObjectStore("tabs", { keyPath: "key" });
+              store.createIndex("byRoom", "roomId", { unique: false });
+            }
+          });
+
+          req.addEventListener("success", () => {
+            const db = req.result;
+            const tx = db.transaction(["rooms", "tabs"], "readwrite");
+            tx.objectStore("rooms").put(roomRecord);
+            tx.objectStore("tabs").put(tabRecord);
+            tx.addEventListener("complete", () => {
+              db.close();
+              resolveDone();
+            });
+            tx.addEventListener("error", () => {
+              db.close();
+              rejectDone(tx.error ?? new Error("IndexedDB seed failed"));
+            });
+          });
+
+          req.addEventListener("error", () =>
+            rejectDone(req.error ?? new Error("IndexedDB open failed")),
+          );
+        });
+      },
+      { roomRecord: seedRoomRecord, tabRecord: seedTabRecord, browserDoc: seedBrowserDoc },
+    );
+
+    // Reload tab1 through the desktop shell to prove seeded collab storage and browser localStorage never hijack a desktop tab.
+    const reloaded = tab1.waitForEvent("load");
+    await tab1.keyboard.press("Control+r");
+    await reloaded;
+    await expect(tab1.getByLabel("Draftroom menu")).toBeEnabled();
+    await expect(tab1.getByLabel("Document name")).not.toHaveValue("Connecting…");
+    await expect(tab1.getByLabel("Document name")).not.toHaveValue("BrowserOnlyDoc");
+
+    // Open, edit, and save IsoA in Tab 1; open and edit IsoB in Tab 2.
+    await queueOpen(app1, fileA);
+    await button(tab1, "Open document").click();
+    await expect(tab1.getByLabel("Document name")).toHaveValue("IsoA");
+    await tab1.getByLabel("Document name").fill("IsoA Edited");
+    await tab1.getByLabel("Document name").press("Enter");
+    await tab1.keyboard.press("Control+s");
+    await expect(tab1.locator("output.status")).toHaveText("Saved");
+
+    await shell.getByLabel("New tab").click();
+    await expect(shell.locator('[role="tab"]')).toHaveCount(2);
+    const tab2Id = await shell.locator('[role="tab"]').nth(1).getAttribute("data-tab-id");
+
+    if (tab2Id === null) throw new Error("Missing tab2");
+    const tab2 = await editorPageForTab(app1, tab2Id);
+    await expect(tab2.getByLabel("Draftroom menu")).toBeEnabled();
+    await queueOpen(app1, fileB);
+    await button(tab2, "Open document").click();
+    await expect(tab2.getByLabel("Document name")).toHaveValue("IsoB");
+    await tab2.getByLabel("Document name").fill("IsoB Edited");
+    await tab2.getByLabel("Document name").press("Enter");
+    await tab2.keyboard.press("Control+s");
+    await expect(tab2.locator("output.status")).toHaveText("Saved");
+  } finally {
+    await app1.close();
+  }
+
+  // Disk files reflect only their respective desktop edits.
+  expect(await readFile(fileA, "utf8")).toContain('"IsoA Edited"');
+  expect(await readFile(fileB, "utf8")).toContain('"IsoB Edited"');
+
+  // Restart Electron on the same profile -> exact same origin, collab storage & browser localStorage untouched, preferences preserved!
+  const app2 = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const page = await firstEditorPage(app2);
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+    expect(new URL(page.url()).origin).toBe(firstOrigin);
+    await expect(page.getByLabel("Document name")).not.toHaveValue("BrowserOnlyDoc");
+
+    const storageState = await page.evaluate(async () => {
+      const browserDoc = localStorage.getItem("draftroom.document.v1");
+      const nudge = localStorage.getItem("draftroom.nudge.v1");
+
+      const collabRecords = await new Promise<{
+        readonly room: unknown;
+        readonly tab: unknown;
+      }>((resolveDone, rejectDone) => {
+        const req = indexedDB.open("draftroom.collab.v2", 1);
+
+        req.addEventListener("success", () => {
+          const db = req.result;
+          const tx = db.transaction(["rooms", "tabs"], "readonly");
+          const roomReq = tx.objectStore("rooms").get("room_iso_sentinel");
+          const tabReq = tx.objectStore("tabs").get("room_iso_sentinel:client_sentinel");
+
+          tx.addEventListener("complete", () => {
+            const room: unknown = roomReq.result;
+            const tab: unknown = tabReq.result;
+            db.close();
+            resolveDone({ room, tab });
+          });
+          tx.addEventListener("error", () => {
+            db.close();
+            rejectDone(tx.error ?? new Error("IndexedDB read failed"));
+          });
+        });
+
+        req.addEventListener("error", () =>
+          rejectDone(req.error ?? new Error("IndexedDB open failed")),
+        );
+      });
+
+      return { browserDoc, nudge, collabRecords };
+    });
+
+    expect(storageState.browserDoc).toBe(seedBrowserDoc);
+    expect(storageState.nudge).toBe(JSON.stringify({ small: 3, large: 15 }));
+    expect(storageState.collabRecords.room).toEqual(seedRoomRecord);
+    expect(storageState.collabRecords.tab).toEqual(seedTabRecord);
+  } finally {
+    await app2.close();
+  }
+});
+
 test("Production Electron entrypoint boots and shuts down cleanly", async () => {
   const info = test.info();
   const profile = info.outputPath("prod-profile");

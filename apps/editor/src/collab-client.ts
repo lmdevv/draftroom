@@ -20,7 +20,8 @@ import {
   type RoomId,
   type SyncPatch,
 } from "@draftroom/core";
-import { parseRoomFragment, peerColorFor, type RoomConfig } from "./collab-config.ts";
+import { peerColorFor, resolveInitialRoomConfig, type RoomConfig } from "./collab-config.ts";
+import { desktopKey } from "./desktop-access.ts";
 import {
   openTabStorage,
   type CollabStorageBackend,
@@ -708,7 +709,10 @@ export class CollabClient {
   }
 }
 
-const initialConfig = "window" in globalThis ? parseRoomFragment(window.location.hash) : null;
+const initialConfig =
+  "window" in globalThis
+    ? resolveInitialRoomConfig(window.location.hash, desktopKey !== undefined)
+    : null;
 
 /** Singleton collaboration client for the active browser tab (inert when no `#room=` is set). */
 export const collab = new CollabClient(initialConfig);
