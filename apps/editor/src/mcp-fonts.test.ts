@@ -3,21 +3,103 @@ import { fontFamilyInfo } from "./mcp-fonts.ts";
 
 const inter = { family: '"Inter Variable"', weight: "100 900", style: "normal" };
 
-const web = [inter, { ...inter }, { ...inter, style: "italic" }];
+const sourceSerif = { family: '"Source Serif 4 Variable"', weight: "200 900", style: "normal" };
 
-it("combines Unicode subsets and prefers declared web faces to local matches", () => {
+const jetbrainsMono = { family: '"JetBrains Mono Variable"', weight: "100 800", style: "normal" };
+
+const web = [
+  inter,
+  { ...inter },
+  { ...inter, style: "italic" },
+  sourceSerif,
+  { ...sourceSerif },
+  { ...sourceSerif, style: "italic" },
+  jetbrainsMono,
+  { ...jetbrainsMono },
+  { ...jetbrainsMono, style: "italic" },
+];
+
+it("matches bundled web families by canonical or short name, dedupes subsets, and prefers web over local", () => {
+  const local = [
+    { family: "Inter Variable", style: "Regular" },
+    { family: "Source Serif 4 Variable", style: "Regular" },
+    { family: "JetBrains Mono Variable", style: "Regular" },
+  ];
+
+  const cases = [
+    {
+      queries: ["  'inter'  ", "Inter Variable"],
+      family: "Inter Variable",
+      weight: "100 900",
+    },
+    {
+      queries: [' "source serif 4" ', "Source Serif 4 Variable"],
+      family: "Source Serif 4 Variable",
+      weight: "200 900",
+    },
+    {
+      queries: ["  JetBrains Mono  ", "jetbrains mono variable"],
+      family: "JetBrains Mono Variable",
+      weight: "100 800",
+    },
+  ] as const;
+
+  for (const { queries, family, weight } of cases)
+    for (const query of queries)
+      expect(fontFamilyInfo(query, web, local)).toEqual({
+        family,
+        source: "web",
+        localFontsChecked: true,
+        faces: [
+          { style: "normal", weight },
+          { style: "italic", weight },
+        ],
+      });
+});
+
+it("prefers exact declared web faces before bundled short-name aliases", () => {
+  const exact = { family: "Source Serif 4", weight: "400", style: "normal" };
+  const mixed = [sourceSerif, exact, { ...exact }];
+
+  expect(fontFamilyInfo("Source Serif 4", mixed, null)).toEqual({
+    family: "Source Serif 4",
+    source: "web",
+    localFontsChecked: false,
+    faces: [{ style: "normal", weight: "400" }],
+  });
+  expect(fontFamilyInfo("Source Serif 4 Variable", mixed, null)).toEqual({
+    family: "Source Serif 4 Variable",
+    source: "web",
+    localFontsChecked: false,
+    faces: [{ style: "normal", weight: "200 900" }],
+  });
+});
+
+it("does not classify missing bundled web fonts as generic and preserves local fallback", () => {
   const local = [{ family: "Inter Variable", style: "Regular" }];
 
-  expect(fontFamilyInfo("  'inter'  ", web, local)).toEqual({
-    family: "Inter Variable",
-    source: "web",
-    localFontsChecked: true,
-    faces: [
-      { style: "normal", weight: "100 900" },
-      { style: "italic", weight: "100 900" },
-    ],
-  });
+  for (const family of [
+    "Inter Variable",
+    "Source Serif 4 Variable",
+    "JetBrains Mono Variable",
+    "Inter",
+    "Source Serif 4",
+    "JetBrains Mono",
+  ])
+    expect(fontFamilyInfo(family, [], null)).toEqual({
+      family,
+      source: "missing",
+      faces: [],
+      localFontsChecked: false,
+    });
+
   expect(fontFamilyInfo("Inter", [], local).source).toBe("missing");
+  expect(fontFamilyInfo("Inter Variable", [], local)).toEqual({
+    family: "Inter Variable",
+    source: "local",
+    localFontsChecked: true,
+    faces: [{ style: "Regular", weight: "400" }],
+  });
 });
 
 it("only reports styles of the requested family and leaves uncertain weights unknown", () => {

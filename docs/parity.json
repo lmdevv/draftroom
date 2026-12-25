@@ -905,7 +905,7 @@
       "id": "text.web-fonts",
       "area": "text",
       "title": "Web fonts and variable font weights",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Selecting a Google/web font or variable font weight loads the typeface reliably, renders accurate glyphs, and re-measures affected auto-sized text layers when loaded.",
       "acceptanceCriteria": [
         "Choosing a web font from the font picker loads the required weight/style and renders it on canvas.",
@@ -913,10 +913,10 @@
         "Exported HTML/CSS includes the font-family stack and required font loading metadata."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/typography.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Bundled variable faces cover Inter (100-900), Source Serif 4 (200-900) and JetBrains Mono (100-800) in normal and italic styles. Orchard browser tests delay the italic woff2 load, verify auto-sized text and hug frame reflow, variable weight edits, axis clamping on family switch and keyboard steps, offline HTML with embedded @font-face and OFL metadata, Layer CSS font stacks and HTML round-trip. Unit tests in apps/editor/src/web-fonts.test.ts and apps/editor/src/mcp-fonts.test.ts cover Tailwind 4 scanning and MCP lookup. Arbitrary remote web font catalogs and direct Paper comparison remain open."
     },
     {
       "id": "text.stroke",

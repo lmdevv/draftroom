@@ -1,0 +1,74 @@
+import { compile } from "tailwindcss";
+import { Scanner } from "@tailwindcss/oxide";
+import { expect, it } from "vitest";
+import { LayerId, newLayer, typographyOf } from "@draftroom/core";
+import { indexScene } from "./geometry.ts";
+import { layerCss } from "./layer-css.ts";
+import { tailwindClass } from "./tailwind.ts";
+import { typeStyle } from "./typography.ts";
+import { editedWeight, webFontFor, webFonts } from "./web-fonts.ts";
+
+it("resolves canonical names and picker labels for bundled web fonts", () => {
+  expect(webFontFor("Inter")).toBe("Inter Variable");
+  expect(webFontFor(" inter variable ")).toBe("Inter Variable");
+  expect(webFontFor("Source Serif 4")).toBe("Source Serif 4 Variable");
+  expect(webFontFor("source serif 4 variable")).toBe("Source Serif 4 Variable");
+  expect(webFontFor("JetBrains Mono")).toBe("JetBrains Mono Variable");
+  expect(webFontFor("jetbrains mono variable")).toBe("JetBrains Mono Variable");
+  expect(webFontFor("serif")).toBeUndefined();
+  expect(webFontFor("Unknown")).toBeUndefined();
+});
+
+it("clamps weight edits to each web font axis and standard generic bounds", () => {
+  expect(editedWeight("Source Serif 4 Variable", 100)).toBe(200);
+  expect(editedWeight("Source Serif 4 Variable", 635)).toBe(635);
+  expect(editedWeight("Source Serif 4 Variable", 1000)).toBe(900);
+  expect(editedWeight("JetBrains Mono Variable", 100)).toBe(100);
+  expect(editedWeight("JetBrains Mono Variable", 900)).toBe(800);
+  expect(editedWeight("Inter Variable", 50)).toBe(100);
+  expect(editedWeight("serif", 950)).toBe(900);
+});
+
+it("emits font stacks in layer CSS and Tailwind utilities that scan cleanly from TSX", async () => {
+  const frame = newLayer(LayerId.make("card"), "Frame", { x: 0, y: 0, width: 320, height: 120 });
+  const tailwind = await compile("@tailwind utilities;");
+
+  const cases = [
+    {
+      family: "Inter Variable",
+      layer: "Inter Variable",
+      compiled: "'Inter Variable'",
+    },
+    {
+      family: "Source Serif 4 Variable",
+      layer: '"Source Serif 4 Variable", serif',
+      compiled: "'Source Serif 4 Variable', serif",
+    },
+    {
+      family: "JetBrains Mono Variable",
+      layer: '"JetBrains Mono Variable", monospace',
+      compiled: "'JetBrains Mono Variable', monospace",
+    },
+  ] as const;
+
+  for (const { family, layer, compiled } of cases) {
+    const label = {
+      ...newLayer(LayerId.make("label"), "Text", { x: 0, y: 0, width: 200, height: 40 }, frame.id),
+      typography: { ...typographyOf({ bold: false }), family, weight: 635 },
+    };
+
+    const stack = webFonts[family].stack;
+    expect(stack).toBe(layer);
+    expect(typeStyle(label.typography).fontFamily).toBe(layer);
+    expect(
+      layerCss(indexScene({ version: 1, name: "Spec", layers: [frame, label] }), label),
+    ).toContain("font-family: " + layer + ";");
+
+    const utility = tailwindClass("font-family", layer);
+    expect(utility).not.toContain('"');
+    const tsx = "<p className={" + JSON.stringify(utility) + "}>Specimen</p>";
+    const candidates = new Scanner({}).scanFiles([{ extension: "tsx", content: tsx }]);
+    const css = tailwind.build(candidates);
+    expect(css).toContain("font-family: " + compiled + ";");
+  }
+});

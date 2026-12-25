@@ -1,21 +1,25 @@
-import normalCss from "@fontsource-variable/inter/index.css?raw";
-import cyrillicExtNormal from "@fontsource-variable/inter/files/inter-cyrillic-ext-wght-normal.woff2?inline";
-import cyrillicNormal from "@fontsource-variable/inter/files/inter-cyrillic-wght-normal.woff2?inline";
-import greekExtNormal from "@fontsource-variable/inter/files/inter-greek-ext-wght-normal.woff2?inline";
-import greekNormal from "@fontsource-variable/inter/files/inter-greek-wght-normal.woff2?inline";
-import vietnameseNormal from "@fontsource-variable/inter/files/inter-vietnamese-wght-normal.woff2?inline";
-import latinExtNormal from "@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2?inline";
-import latinNormal from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?inline";
-import { inlineFontUrls, licenseComment } from "./export-fonts.ts";
+import css from "@fontsource-variable/inter/index.css?raw";
+import license from "@fontsource-variable/inter/LICENSE?raw";
+import cyrillicExt from "@fontsource-variable/inter/files/inter-cyrillic-ext-wght-normal.woff2?inline";
+import cyrillic from "@fontsource-variable/inter/files/inter-cyrillic-wght-normal.woff2?inline";
+import greekExt from "@fontsource-variable/inter/files/inter-greek-ext-wght-normal.woff2?inline";
+import greek from "@fontsource-variable/inter/files/inter-greek-wght-normal.woff2?inline";
+import vietnamese from "@fontsource-variable/inter/files/inter-vietnamese-wght-normal.woff2?inline";
+import latinExt from "@fontsource-variable/inter/files/inter-latin-ext-wght-normal.woff2?inline";
+import latin from "@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?inline";
+import { embedFont } from "./export-fonts.ts";
 
-const assets: ReadonlyMap<string, string> = new Map([
-  ["./files/inter-cyrillic-ext-wght-normal.woff2", cyrillicExtNormal],
-  ["./files/inter-cyrillic-wght-normal.woff2", cyrillicNormal],
-  ["./files/inter-greek-ext-wght-normal.woff2", greekExtNormal],
-  ["./files/inter-greek-wght-normal.woff2", greekNormal],
-  ["./files/inter-vietnamese-wght-normal.woff2", vietnameseNormal],
-  ["./files/inter-latin-ext-wght-normal.woff2", latinExtNormal],
-  ["./files/inter-latin-wght-normal.woff2", latinNormal],
-]);
-
-export const font = { css: inlineFontUrls(normalCss, assets), license: licenseComment };
+/** Load just this face and its unicode subsets for standalone output. */
+export const font = embedFont(
+  css,
+  license,
+  new Map([
+    ["./files/inter-cyrillic-ext-wght-normal.woff2", cyrillicExt],
+    ["./files/inter-cyrillic-wght-normal.woff2", cyrillic],
+    ["./files/inter-greek-ext-wght-normal.woff2", greekExt],
+    ["./files/inter-greek-wght-normal.woff2", greek],
+    ["./files/inter-vietnamese-wght-normal.woff2", vietnamese],
+    ["./files/inter-latin-ext-wght-normal.woff2", latinExt],
+    ["./files/inter-latin-wght-normal.woff2", latin],
+  ]),
+);

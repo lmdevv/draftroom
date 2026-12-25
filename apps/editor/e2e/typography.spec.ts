@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { LayerId, newLayer, typographyOf, type Sheet, type Layer } from "@draftroom/core";
 
@@ -274,4 +275,216 @@ test("imported custom weight stays exact through italic edits and Bold undo", as
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(copy).toHaveCSS("font-weight", "475");
   await expect(copy).toHaveCSS("font-style", "italic");
+});
+
+test("a delayed variable face resizes the title and its hug frame and keeps exact weights", async ({
+  page,
+}, info) => {
+  const item = await open(page, {
+    ...line,
+    text: "Orchard Index",
+    fontSize: 52,
+    typography: { ...typographyOf(line), weight: 475, italic: true },
+  });
+
+  const frame = page.locator('[data-id="placard"]');
+  const family = page.getByLabel("Font family");
+  const weight = page.getByLabel("Variable weight");
+  const face = /source-serif-4-latin-wght-italic.*\.woff2/;
+  const requested = page.waitForRequest(face);
+  const gate = Promise.withResolvers<void>();
+  await page.route(face, async (route) => {
+    await gate.promise;
+    await route.continue();
+  });
+  let fallback;
+
+  try {
+    await family.selectOption({ label: "Source Serif 4" });
+    await requested;
+    await expect(weight).toHaveValue("475");
+    await expect(weight).toHaveAttribute("min", "200");
+    fallback = await dimensions(item);
+    expect((await dimensions(frame)).width).toBe(fallback.width + 2 * placard.layout.padding);
+  } finally {
+    gate.resolve();
+  }
+
+  await page.evaluate(() => document.fonts.ready);
+  await expect(item.locator(".copy")).toHaveCSS("font-family", '"Source Serif 4 Variable", serif');
+  await expect(item.locator(".copy")).toHaveCSS("font-style", "italic");
+  const loaded = await dimensions(item);
+  expect(loaded.width).not.toBe(fallback.width);
+  expect((await dimensions(frame)).width).toBe(loaded.width + 2 * placard.layout.padding);
+  await change(page, "Variable weight", "635");
+  await expect(page.getByLabel("Font weight")).toHaveValue("635");
+  await expect(item.locator(".copy")).toHaveCSS("font-weight", "635");
+  await page.screenshot({ path: info.outputPath("orchard.png") });
+  await page.setViewportSize({ width: 900, height: 900 });
+  await page.getByLabel("Variable weight").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("orchard-narrow.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.keyboard.press("Control+z");
+  await expect(item.locator(".copy")).toHaveCSS("font-weight", "475");
+  await page.getByRole("button", { name: "Title", exact: true }).click();
+  await expect(weight).toHaveValue("475");
+  await page.keyboard.press("Control+Shift+z");
+  await expect(item.locator(".copy")).toHaveCSS("font-weight", "635");
+  await page.reload();
+  await expect(item.locator(".copy")).toHaveCSS("font-weight", "635");
+  await page.getByRole("button", { name: "Title", exact: true }).click();
+  await expect(family).toHaveValue("Source Serif 4 Variable");
+  await page.getByLabel("Font weight").selectOption("900");
+  await family.selectOption({ label: "JetBrains Mono" });
+  await expect(weight).toHaveValue("800");
+  await expect(page.getByLabel("Font weight").locator('option[value="900"]')).toHaveCount(0);
+  await page.getByRole("button", { name: "Title", exact: true }).click();
+  await page.keyboard.press("Control+Alt+Period");
+  await expect(weight).toHaveValue("800");
+  await page.keyboard.press("Control+z");
+  await expect(item.locator(".copy")).toHaveCSS("font-family", '"Source Serif 4 Variable", serif');
+  await expect(item.locator(".copy")).toHaveCSS("font-weight", "900");
+  await page.getByRole("button", { name: "Title", exact: true }).click();
+  await expect(family).toHaveValue("Source Serif 4 Variable");
+  await expect(weight).toHaveValue("900");
+});
+
+test("exported HTML, CSS and reimport preserve bundled web font stacks and offline faces", async ({
+  page,
+}, info) => {
+  const headline = {
+    ...line,
+    text: "Orchard Index",
+    fontSize: 44,
+    typography: {
+      ...typographyOf(line),
+      family: "Source Serif 4 Variable" as const,
+      weight: 635,
+      italic: true,
+      lineHeight: "52px",
+      letterSpacing: "0px",
+    },
+  };
+
+  const code = {
+    ...line,
+    id: LayerId.make("code"),
+    name: "Catalogue",
+    text: "LOT-042 · 550",
+    fontSize: 18,
+    typography: {
+      ...typographyOf(line),
+      family: "JetBrains Mono Variable" as const,
+      weight: 550,
+      italic: false,
+      lineHeight: "24px",
+      letterSpacing: "0px",
+    },
+  };
+
+  await open(page, headline, [code]);
+  await page.getByRole("button", { name: "Inspect CSS", exact: true }).click();
+  await expect(page.getByLabel("Layer CSS")).toHaveValue(
+    /font-family: "Source Serif 4 Variable", serif;/,
+  );
+  await expect(page.getByLabel("Layer CSS")).toHaveValue(/font-weight: 635;/);
+
+  await page.getByRole("button", { name: "Placard", exact: true }).click();
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export HTML", exact: true }).click();
+  const file = await pending;
+  const path = info.outputPath("placard-webfonts.html");
+  await file.saveAs(path);
+
+  const offline = await page
+    .context()
+    .browser()
+    ?.newPage({ offline: true, javaScriptEnabled: false, viewport: { width: 1440, height: 900 } });
+
+  if (offline === undefined) throw new Error("No browser for offline web font check");
+
+  let markup = "";
+
+  try {
+    await offline.goto(pathToFileURL(path).href);
+    await offline.evaluate(() => document.fonts.ready);
+    markup = await offline.content();
+
+    expect(markup).toContain("SIL OPEN FONT LICENSE");
+    expect(markup).toContain("Source Serif 4 Variable");
+    expect(markup).toContain("JetBrains Mono Variable");
+    expect(markup).not.toContain("Inter Variable");
+
+    const loaded = await offline.evaluate(() =>
+      Array.from(document.fonts)
+        .filter((face) => face.status === "loaded")
+        .map((face) => ({ family: face.family.replace(/^["']|["']$/g, ""), style: face.style })),
+    );
+
+    expect(loaded).toEqual(
+      expect.arrayContaining([
+        { family: "Source Serif 4 Variable", style: "italic" },
+        { family: "JetBrains Mono Variable", style: "normal" },
+      ]),
+    );
+
+    await expect(offline.locator('[layer-name="Title"]')).toHaveCSS(
+      "font-family",
+      '"Source Serif 4 Variable", serif',
+    );
+    await expect(offline.locator('[layer-name="Title"]')).toHaveCSS("font-weight", "635");
+    await expect(offline.locator('[layer-name="Title"]')).toHaveCSS("font-style", "italic");
+    await expect(offline.locator('[layer-name="Catalogue"]')).toHaveCSS(
+      "font-family",
+      '"JetBrains Mono Variable", monospace',
+    );
+    await expect(offline.locator('[layer-name="Catalogue"]')).toHaveCSS("font-weight", "550");
+
+    await page.keyboard.press("Escape");
+    await page.mouse.move(2, 2);
+    const source = page.locator('[data-id="placard"]');
+    const result = offline.locator('[layer-name="Placard"]');
+    const bounds = await source.boundingBox();
+
+    if (bounds === null) throw new Error("Missing canvas placard");
+    await offline.evaluate(({ x, y }) => {
+      document.documentElement.style.padding = String(y) + "px 0 0 " + String(x) + "px";
+    }, bounds);
+    const exportedBounds = await result.boundingBox();
+    expect(exportedBounds).not.toBeNull();
+    expect(exportedBounds?.width).toBeCloseTo(bounds.width, 1);
+    expect(exportedBounds?.height).toBeCloseTo(bounds.height, 1);
+
+    // Clip to whole interior pixels so the editor's artboard shadow on fractional hug edges stays out.
+    const clip = {
+      x: Math.ceil(bounds.x),
+      y: Math.ceil(bounds.y),
+      width: Math.floor(bounds.x + bounds.width) - Math.ceil(bounds.x),
+      height: Math.floor(bounds.y + bounds.height) - Math.ceil(bounds.y),
+    };
+
+    const before = await page.screenshot({ clip, path: info.outputPath("webfonts-canvas.png") });
+    const after = await offline.screenshot({ clip, path: info.outputPath("webfonts-offline.png") });
+    expect(after.equals(before)).toBe(true);
+  } finally {
+    await offline.close();
+  }
+
+  await page.getByRole("button", { name: "New document" }).click();
+  await page.getByLabel("Open file").setInputFiles({
+    name: "placard-webfonts.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(markup),
+  });
+  await expect(page.locator('[data-name="Title"] .copy')).toHaveCSS(
+    "font-family",
+    '"Source Serif 4 Variable", serif',
+  );
+  await expect(page.locator('[data-name="Title"] .copy')).toHaveCSS("font-weight", "635");
+  await expect(page.locator('[data-name="Title"] .copy')).toHaveCSS("font-style", "italic");
+  await expect(page.locator('[data-name="Catalogue"] .copy')).toHaveCSS(
+    "font-family",
+    '"JetBrains Mono Variable", monospace',
+  );
+  await expect(page.locator('[data-name="Catalogue"] .copy')).toHaveCSS("font-weight", "550");
 });

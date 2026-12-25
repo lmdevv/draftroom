@@ -8,8 +8,18 @@ export function isTypeMetric(field: "lineHeight" | "letterSpacing", value: strin
   return Number.isFinite(number) && (field === "letterSpacing" || number > 0);
 }
 
+/** Canonical family names stored in layers and typography tokens. */
+export const webFontFamilies = [
+  "Inter Variable",
+  "Source Serif 4 Variable",
+  "JetBrains Mono Variable",
+] as const;
+
+/** CSS families resolved by the host without a bundled face. */
+export const genericFontFamilies = ["system-ui", "serif", "sans-serif", "monospace"] as const;
+
 export const Typography = Schema.Struct({
-  family: Schema.Literals(["Inter Variable", "system-ui", "serif", "sans-serif", "monospace"]),
+  family: Schema.Literals([...webFontFamilies, ...genericFontFamilies]),
   weight: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })),
   italic: Schema.optionalKey(Schema.Boolean),
   lineHeight: Schema.String.check(Schema.makeFilter((value) => isTypeMetric("lineHeight", value))),

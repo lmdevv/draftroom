@@ -44,6 +44,24 @@ test("a read-only client distinguishes variable web fonts, CSS generics and unkn
       ]),
     });
     expect(await invoke(client, lookup, { family: " inter variable " })).toEqual(inter);
+    expect(await invoke(client, lookup, { family: "Source Serif 4" })).toEqual({
+      family: "Source Serif 4 Variable",
+      source: "web",
+      localFontsChecked: false,
+      faces: expect.arrayContaining([
+        { style: "normal", weight: "200 900" },
+        { style: "italic", weight: "200 900" },
+      ]),
+    });
+    expect(await invoke(client, lookup, { family: "JetBrains Mono" })).toEqual({
+      family: "JetBrains Mono Variable",
+      source: "web",
+      localFontsChecked: false,
+      faces: expect.arrayContaining([
+        { style: "normal", weight: "100 800" },
+        { style: "italic", weight: "100 800" },
+      ]),
+    });
     expect(await invoke(client, lookup, { family: "system-ui" })).toMatchObject({
       source: "generic",
       faces: [],
@@ -88,7 +106,11 @@ test("local font access needs explicit consent for each connection and can be re
       const fonts = await browser.queryLocalFonts?.();
 
       const font = fonts?.find(
-        (face) => face.style === "Regular" && !face.family.startsWith("Inter"),
+        (face) =>
+          face.style === "Regular" &&
+          !["Inter", "Source Serif 4", "JetBrains Mono"].some((bundled) =>
+            face.family.startsWith(bundled),
+          ),
       );
 
       return font?.family;

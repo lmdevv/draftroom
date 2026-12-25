@@ -11,6 +11,27 @@ import { exportBounds } from "./hierarchy.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { textBox, typeStyle } from "./typography.ts";
 
+import { webFontFor, type WebFamily } from "./web-fonts.ts";
+
+type FaceLoader = () => Promise<{
+  readonly font: { readonly css: string; readonly license: string };
+}>;
+
+const fontLoaders = {
+  "Inter Variable": {
+    normal: () => import("./inter-normal.ts"),
+    italic: () => import("./inter-italic.ts"),
+  },
+  "Source Serif 4 Variable": {
+    normal: () => import("./source-serif-4-normal.ts"),
+    italic: () => import("./source-serif-4-italic.ts"),
+  },
+  "JetBrains Mono Variable": {
+    normal: () => import("./jetbrains-mono-normal.ts"),
+    italic: () => import("./jetbrains-mono-italic.ts"),
+  },
+} satisfies Record<WebFamily, Record<"normal" | "italic", FaceLoader>>;
+
 class HtmlFailure extends Schema.TaggedError<HtmlFailure, { readonly brand: unique symbol }>()(
   "HtmlFailure",
   { reason: Schema.String },
@@ -49,7 +70,7 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
   charset.setAttribute("charset", "utf-8");
   doc.head.prepend(charset);
   doc.body.style.margin = "0";
-  const styles = new Set<"normal" | "italic">();
+  const styles = new Set<FaceLoader>();
 
   const props = new Map<HTMLElement, CSSProperties>();
 
@@ -117,7 +138,10 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
     } else if (text) {
       const type = typographyOf(node);
 
-      if (type.family === "Inter Variable") styles.add(type.italic === true ? "italic" : "normal");
+      const family = webFontFor(type.family);
+
+      if (family !== undefined)
+        styles.add(fontLoaders[family][type.italic === true ? "italic" : "normal"]);
       style(element, { margin: 0, fontSize: node.fontSize, ...typeStyle(type) });
       const copy = doc.createElement("span");
       style(copy, {
@@ -216,10 +240,7 @@ export const standalone = Effect.fn("html.standalone")(function* (
     styles,
     (face) =>
       Effect.tryPromise({
-        try: async () =>
-          face === "normal"
-            ? (await import("./inter-normal.ts")).font
-            : (await import("./inter-italic.ts")).font,
+        try: async () => (await face()).font,
         catch: () => new HtmlFailure({ reason: "Could not embed fonts" }),
       }),
     { concurrency: 2 },
@@ -227,7 +248,7 @@ export const standalone = Effect.fn("html.standalone")(function* (
 
   css.textContent = [
     '[data-final-line]::after { content: "\\200b" }',
-    fonts[0]?.license ?? "",
+    ...new Set(fonts.map((font) => font.license)),
     ...fonts.map((font) => font.css),
   ].join("\n");
   doc.head.append(css);

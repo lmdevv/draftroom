@@ -1,18 +1,20 @@
 import "./typography.css";
 import {
   isTypeMetric,
+  webFontFamilies,
   typeStyleOf,
   TypographyTokenId,
   type TypographyToken,
   type Layer,
   type Typography,
 } from "@draftroom/core";
+import { editedWeight, webFontFor, webFonts } from "./web-fonts.ts";
 import { TokenControls } from "./token-controls.tsx";
 import { session } from "./session.ts";
 import { MetricInput, NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
 
 const familyOptions: readonly Choice<Typography["family"]>[] = [
-  { value: "Inter Variable", label: "Inter" },
+  ...webFontFamilies.map((value) => ({ value, label: webFonts[value].label })),
   { value: "system-ui", label: "System UI" },
   { value: "serif", label: "Serif" },
   { value: "sans-serif", label: "Sans-serif" },
@@ -153,21 +155,37 @@ function TypeFields({
   const isBold = typography.weight >= 700;
   const weight = String(typography.weight);
 
-  const weights = weightOptions.some((option) => option.value === weight)
-    ? weightOptions
-    : [...weightOptions, { label: weight, value: weight, weight: typography.weight }];
+  const familyKey = webFontFor(typography.family);
+  const face = familyKey === undefined ? undefined : webFonts[familyKey];
+
+  const presets = weightOptions.filter(
+    (option) => face === undefined || (option.weight >= face.min && option.weight <= face.max),
+  );
+
+  const weights = presets.some((option) => option.value === weight)
+    ? presets
+    : [...presets, { label: weight, value: weight, weight: typography.weight }];
 
   function setWeight(next: number) {
     change({ ...typography, weight: next });
   }
 
   return (
-    <div className="fields">
+    <div className="fields type-fields">
       <SelectField
         label="Font family"
         value={typography.family}
         options={familyOptions}
-        onChange={(family) => change({ ...typography, family })}
+        onChange={(family) =>
+          change({
+            ...typography,
+            family,
+            weight:
+              webFontFor(family) === undefined
+                ? typography.weight
+                : editedWeight(family, typography.weight),
+          })
+        }
       />
       <SelectField
         label="Font weight"
@@ -180,6 +198,17 @@ function TypeFields({
         }}
       />
       {size}
+      {face === undefined ? null : (
+        <NumberField
+          label="Variable weight"
+          caption="Weight"
+          integer
+          min={face.min}
+          max={face.max}
+          value={typography.weight}
+          onCommit={setWeight}
+        />
+      )}
       <div className="type-emphasis">
         <button
           type="button"

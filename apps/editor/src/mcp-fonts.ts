@@ -1,4 +1,5 @@
-import { Typography } from "@draftroom/core";
+import { genericFontFamilies } from "@draftroom/core";
+import { webFontFor } from "./web-fonts.ts";
 
 export type LocalFace = { readonly family: string; readonly style: string };
 
@@ -6,9 +7,7 @@ type WebFace = LocalFace & { readonly weight: string };
 
 type Face = { readonly style: string; readonly weight: string | null };
 
-const generics = new Set<string>(
-  Typography.fields.family.literals.filter((family) => family !== "Inter Variable"),
-);
+const generics = new Set<string>(genericFontFamilies);
 
 // The Local Font Access API supplies style names, not numeric weights.
 const weights = new Map<string, string>([
@@ -65,15 +64,26 @@ function lookup(entries: readonly (WebFace | LocalFace)[], key: string) {
   return family === undefined ? undefined : { family, faces: [...faces.values()] };
 }
 
+type FontFamilyInfo = {
+  readonly family: string;
+  readonly source: "web" | "generic" | "local" | "missing";
+  readonly faces: readonly Face[];
+  readonly localFontsChecked: boolean;
+};
+
 export function fontFamilyInfo(
   family: string,
   web: readonly WebFace[],
   local: readonly LocalFace[] | null,
-) {
+): FontFamilyInfo {
   const requested = unquote(family);
   const key = requested.toLowerCase();
   const localFontsChecked = local !== null;
-  const webHit = lookup(web, key) ?? (key === "inter" ? lookup(web, "inter variable") : undefined);
+  const canonical = webFontFor(requested)?.toLowerCase();
+
+  const webHit =
+    lookup(web, key) ??
+    (canonical !== undefined && canonical !== key ? lookup(web, canonical) : undefined);
 
   if (webHit) return { ...webHit, source: "web", localFontsChecked };
 

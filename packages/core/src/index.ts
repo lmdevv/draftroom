@@ -95,7 +95,13 @@ export {
   type PageCommand,
 } from "./pages.ts";
 
-export { typographyOf, isTypeMetric, Typography } from "./typography.ts";
+export {
+  webFontFamilies,
+  genericFontFamilies,
+  typographyOf,
+  isTypeMetric,
+  Typography,
+} from "./typography.ts";
 
 export type Box = Pick<Layer, "x" | "y" | "width" | "height">;
 

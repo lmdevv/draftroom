@@ -5,14 +5,16 @@ import {
   type Patch,
   type LayerId,
 } from "@draftroom/core";
+import { editedWeight, webFontFor, webFonts } from "./web-fonts.ts";
 import type { CSSProperties } from "react";
 
 /** The editor, measurement span and displayed label use identical font metrics. */
 export function typeStyle(style: Typography): CSSProperties {
+  const face = webFontFor(style.family);
   const tracking = Number.parseFloat(style.letterSpacing);
 
   return {
-    fontFamily: style.family,
+    fontFamily: face === undefined ? style.family : webFonts[face].stack,
     fontWeight: style.weight,
     fontStyle: style.italic === true ? "italic" : "normal",
     letterSpacing: style.letterSpacing.endsWith("%") ? String(tracking / 100) + "em" : tracking,
@@ -100,9 +102,11 @@ function formatKey(event: KeyboardEvent, layer: Layer): Patch | undefined {
   if (command && !altKey && shiftKey) return { fontSize: Math.max(1, layer.fontSize + step) };
 
   if (command && altKey && !shiftKey) {
-    const weight = Math.max(100, Math.min(900, style.weight + step * 100));
+    const weight = editedWeight(style.family, style.weight + step * 100);
 
-    return { bold: weight >= 700, typography: { ...style, weight } };
+    return weight === style.weight
+      ? undefined
+      : { bold: weight >= 700, typography: { ...style, weight } };
   }
 
   if (!command && altKey) {

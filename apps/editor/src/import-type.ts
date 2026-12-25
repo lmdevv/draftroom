@@ -1,4 +1,5 @@
 import { isTypeMetric, type Layer, type Typography } from "@draftroom/core";
+import { webFontFor } from "./web-fonts.ts";
 import { importColor, importStroke } from "./import-paint.ts";
 
 type ConcretePaint =
@@ -68,8 +69,6 @@ function parseCssPaint(value: string): ConcretePaint | undefined {
 }
 
 const fontFamilies: ReadonlyMap<string, Typography["family"]> = new Map([
-  ["inter variable", "Inter Variable"],
-  ["inter", "Inter Variable"],
   ["inter var", "Inter Variable"],
   ["system-ui", "system-ui"],
   ["-apple-system", "system-ui"],
@@ -141,7 +140,7 @@ function parseFamily(raw: string): Typography["family"] | undefined {
       .replace(/^["']|["']$/g, "")
       .toLowerCase();
 
-    const matched = fontFamilies.get(normalized);
+    const matched = webFontFor(normalized) ?? fontFamilies.get(normalized);
 
     if (matched !== undefined) return matched;
   }

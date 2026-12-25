@@ -3,6 +3,10 @@ import { imageTypes } from "./import-image.ts";
 import { isGradient } from "./gradients.ts";
 import "@fontsource-variable/inter/index.css";
 import "@fontsource-variable/inter/wght-italic.css";
+import "@fontsource-variable/source-serif-4/index.css";
+import "@fontsource-variable/source-serif-4/wght-italic.css";
+import "@fontsource-variable/jetbrains-mono/index.css";
+import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "./style.css";
 
 import {

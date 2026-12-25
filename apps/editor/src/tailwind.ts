@@ -73,10 +73,9 @@ function encode(value: string): string {
 }
 
 function fontFamily(value: string): string {
-  const encoded = encode(value);
+  const encoded = encode(value).replaceAll('"', "'");
 
-  if (/\s/.test(value) && !value.startsWith("'") && !value.startsWith('"'))
-    return "'" + encoded + "'";
+  if (/\s/.test(value) && !encoded.startsWith("'")) return "'" + encoded + "'";
 
   return encoded;
 }
