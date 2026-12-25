@@ -1,10 +1,13 @@
+import { orderedFills } from "./fill-stack.ts";
 import { hasStack, stackStyle } from "./stack-style.ts";
+import { shaderCssComment } from "./shader-render.ts";
 import { borderOverlay } from "./borders.ts";
 import { Predicate, Struct } from "effect";
 import type { CSSProperties } from "react";
 import {
   colorSpaceOf,
   isBreakpointArtboard,
+  isShaderFill,
   resizeArtboardToWidth,
   sortBreakpoints,
   typographyOf,
@@ -285,8 +288,17 @@ export function layerCss(scene: Scene, layer: Layer): string {
     return "  " + property + ": " + css + ";";
   });
 
+  const shaderComments =
+    layer.group === true
+      ? []
+      : orderedFills(layer).flatMap((row) =>
+          row.fillEnabled && isShaderFill(row.fill)
+            ? ["  " + shaderCssComment(row.fill, row.fillOpacity)]
+            : [],
+        );
+
   const selector = ".layer-" + selectorSlug(layer);
-  const rules = [selector + " {", ...lines, "}"];
+  const rules = [selector + " {", ...shaderComments, ...lines, "}"];
 
   if (edge)
     rules.push(

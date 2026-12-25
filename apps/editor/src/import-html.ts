@@ -2,6 +2,7 @@ import { inline, cloneTag, isImportTag } from "./html-tags.ts";
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
+import { importShaderPaint } from "./shader-render.ts";
 import { importBorder } from "./import-border.ts";
 import { Array as Arr, Effect, Option, Predicate, Schema } from "effect";
 import {
@@ -306,7 +307,11 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     const shadows = importShadows(style.boxShadow, current);
     const stack = importStack(element);
     const image = stack ? undefined : importImagePaint(element);
-    const backgroundPaint = stack?.fill ?? image?.fill ?? importGradient(style.backgroundImage);
+    const shader = stack || image ? undefined : importShaderPaint(element);
+
+    const backgroundPaint =
+      stack?.fill ?? image?.fill ?? shader?.fill ?? importGradient(style.backgroundImage);
+
     const clippedPaint = backgroundPaint !== undefined && style.backgroundClip === "text";
     const background = importColor(style.backgroundColor);
 
@@ -418,6 +423,8 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
 
     if (image !== undefined) common = { ...common, fillOpacity: image.opacity };
 
+    if (shader !== undefined) common = { ...common, fillOpacity: shader.opacity };
+
     if (blur !== undefined && blur > 0) common = { ...common, blur };
 
     if (backdropBlur !== undefined && backdropBlur > 0) common = { ...common, backdropBlur };
@@ -469,7 +476,7 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
               ...label,
               fill: backgroundPaint,
               fillEnabled: true,
-              fillOpacity: stack?.fillOpacity ?? image?.opacity ?? 1,
+              fillOpacity: stack?.fillOpacity ?? image?.opacity ?? shader?.opacity ?? 1,
             }
           : label,
       );

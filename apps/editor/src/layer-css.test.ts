@@ -1,5 +1,12 @@
 import { expect, it } from "vitest";
-import { BreakpointId, LayerId, newLayer, typographyOf, type Layer } from "@draftroom/core";
+import {
+  BreakpointId,
+  defaultShaderFill,
+  LayerId,
+  newLayer,
+  typographyOf,
+  type Layer,
+} from "@draftroom/core";
 import { indexScene } from "./geometry.ts";
 import { layerCss } from "./layer-css.ts";
 
@@ -168,4 +175,21 @@ it("emits descending @media breakpoint rules and pinned child overrides for brea
   expect(rule).toContain(".layer-landing .layer-badge");
   expect(rule).toContain("left: 688px;");
   expect(rule).toContain("left: 295px;");
+});
+
+it("emits deterministic shader data URI fallback and configuration comment", () => {
+  const shader = defaultShaderFill("mesh");
+
+  const rule = css({
+    ...frame,
+    fill: shader,
+    fillOpacity: 0.75,
+    radius: 24,
+  });
+
+  expect(rule).toContain("/* draftroom-shader: ");
+  expect(rule).toContain('"kind":"mesh"');
+  expect(rule).toContain('"opacity":0.75');
+  expect(rule).toContain('background-image: url("data:image/png;base64,iVBORw0KGgo');
+  expect(rule).toContain("border-radius: 24px;");
 });

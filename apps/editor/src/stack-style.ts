@@ -1,13 +1,23 @@
-import { FillPaint, ImageFill, type Layer } from "@draftroom/core";
+import { FillPaint, ImageFill, isShaderFill, type Layer } from "@draftroom/core";
 import { Option, Predicate, Schema } from "effect";
 import type { CSSProperties } from "react";
 import { orderedFills, primaryIndex } from "./fill-stack.ts";
 import { gradientCss, isGradient } from "./gradients.ts";
 import { imageStyle } from "./image-fill.ts";
+import { shaderStyle } from "./shader-render.ts";
 import { paintColor } from "./paint-css.ts";
 
+type SurfaceSize = { readonly width: number; readonly height: number };
+
+const defaultSurfaceSize: SurfaceSize = { width: 128, height: 128 };
+
 /** Render a paint as an image so solid colors can also appear between other fills. */
-export function paintSurface({ fill, fillOpacity }: FillPaint, variable?: string) {
+export function paintSurface(
+  { fill, fillOpacity }: FillPaint,
+  variable?: string,
+  size: SurfaceSize = defaultSurfaceSize,
+  pixelRatio = 1,
+) {
   if (Predicate.isString(fill)) {
     const ink = variable ?? paintColor({ color: fill, opacity: fillOpacity });
 
@@ -25,12 +35,23 @@ export function paintSurface({ fill, fillOpacity }: FillPaint, variable?: string
       backgroundOrigin: "padding-box",
     };
 
+  if (isShaderFill(fill))
+    return shaderStyle(fill, size.width, size.height, fillOpacity, pixelRatio);
+
   return imageStyle(fill, fillOpacity);
 }
 
-function composite(rows: readonly FillPaint[], primary?: number, variable?: string) {
+function composite(
+  rows: readonly FillPaint[],
+  primary?: number,
+  variable?: string,
+  size: SurfaceSize = defaultSurfaceSize,
+  pixelRatio = 1,
+) {
   const surfaces = rows.flatMap((row, index) =>
-    row.fillEnabled ? [paintSurface(row, index === primary ? variable : undefined)] : [],
+    row.fillEnabled
+      ? [paintSurface(row, index === primary ? variable : undefined, size, pixelRatio)]
+      : [],
   );
 
   if (surfaces.length === 0) return { backgroundImage: "none" };
@@ -45,8 +66,14 @@ function composite(rows: readonly FillPaint[], primary?: number, variable?: stri
 }
 
 /** Keep paint ordering identical across canvas, raster, web and CSS token output. */
-export function stackStyle(node: Layer, variable?: string): CSSProperties {
-  const surface = composite(orderedFills(node), primaryIndex(node), variable);
+export function stackStyle(node: Layer, variable?: string, pixelRatio = 1): CSSProperties {
+  const surface = composite(
+    orderedFills(node),
+    primaryIndex(node),
+    variable,
+    { width: node.width, height: node.height },
+    pixelRatio,
+  );
 
   return node.kind === "Text"
     ? { ...surface, color: "transparent", backgroundClip: "text" }
@@ -121,6 +148,11 @@ export function importStack(element: HTMLElement) {
 
       if (fill.src !== null || !Schema.is(ImageFill.fields.src)(src)) return undefined;
       rows.push({ ...row, fill: { ...fill, src } });
+    } else if (isShaderFill(fill)) {
+      const src = urls.next().value?.[0];
+
+      if (src === undefined) return undefined;
+      rows.push({ ...row, fill });
     } else rows.push({ ...row, fill });
   }
 
@@ -128,8 +160,16 @@ export function importStack(element: HTMLElement) {
   const primary = rows[index];
 
   if (!primary) return undefined;
+  const width = Number.parseFloat(element.style.width);
+  const height = Number.parseFloat(element.style.height);
+
+  const size =
+    Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0
+      ? { width, height }
+      : defaultSurfaceSize;
+
   const style = document.createElement("div").style;
-  style.backgroundImage = composite(rows).backgroundImage;
+  style.backgroundImage = composite(rows, undefined, undefined, size).backgroundImage;
 
   if (!style.backgroundImage || style.backgroundImage !== element.style.backgroundImage)
     return undefined;

@@ -1,13 +1,28 @@
 import { Predicate } from "effect";
-import { colorSpaceOf, displayP3, parseColor, toDisplayP3, type Layer } from "@draftroom/core";
+import {
+  colorSpaceOf,
+  defaultShaderFill,
+  displayP3,
+  isShaderFill,
+  parseColor,
+  toDisplayP3,
+  toSrgbHex,
+  type ImageFill,
+  type Layer,
+  type ShaderFill,
+  type ShaderKind,
+} from "@draftroom/core";
 import { paintColor } from "./paint-css.ts";
 
 /** Only stop-based paints can be edited with the gradient handles. */
-export type Gradient = Exclude<Layer["fill"], string | { kind: "image" }>;
+export type Gradient = Exclude<Layer["fill"], string | ImageFill | ShaderFill>;
 
 /** Narrow a layer paint before reading gradient geometry or stops. */
 export function isGradient(fill: Layer["fill"]): fill is Gradient {
-  return !Predicate.isString(fill) && fill.kind !== "image";
+  return (
+    !Predicate.isString(fill) &&
+    (fill.kind === "linear" || fill.kind === "radial" || fill.kind === "conic")
+  );
 }
 
 export type ColorStop = Gradient["stops"][number];
@@ -34,9 +49,12 @@ export function gradientCss(gradient: Gradient, opacity = 1): string {
   return gradient.kind + "-gradient(" + [geometry(gradient), ...stops].join(", ") + ")";
 }
 
+function isLightColor(color: string): boolean {
+  return parseColor(color).components.reduce((a, b) => a + b, 0) > 1.5;
+}
+
 function initialStops(color: string): Gradient["stops"] {
-  const channels = parseColor(color).components;
-  const light = channels.reduce((a, b) => a + b, 0) > 1.5;
+  const light = isLightColor(color);
 
   return [
     { position: 0, color, opacity: 1 },
@@ -44,8 +62,57 @@ function initialStops(color: string): Gradient["stops"] {
   ];
 }
 
-/** Keep shared geometry and stops when the user changes the fill type. */
-export function changeFill(fill: Layer["fill"], kind: Gradient["kind"] | "solid"): Layer["fill"] {
+function stopsFromColors(colors: readonly string[]): Gradient["stops"] {
+  if (colors.length < 2) return initialStops(colors[0] ?? "#9d9bff");
+  const last = colors.length - 1;
+
+  return colors.map((color, index) => ({
+    position: Math.round((index / last) * 100),
+    color,
+    opacity: 1,
+  }));
+}
+
+/** Keep shared geometry, colors, or stops when the user changes the fill type. */
+export function changeFill(
+  fill: Layer["fill"],
+  kind: Gradient["kind"] | ShaderKind | "solid",
+): Layer["fill"] {
+  if (kind === "mesh" || kind === "grain" || kind === "halftone") {
+    if (isShaderFill(fill)) return { ...fill, kind };
+
+    if (Predicate.isString(fill)) {
+      const hex = toSrgbHex(fill);
+      const light = isLightColor(fill);
+
+      if (kind === "grain") return defaultShaderFill(kind, [hex, light ? "#1f2430" : "#f4e8c1"]);
+
+      if (kind === "halftone")
+        return defaultShaderFill(kind, [hex, light ? "#2d2a4a" : "#f7f3e8", "#e85d75"]);
+
+      return defaultShaderFill(kind, [hex, "#f472b6", "#38bdf8"]);
+    }
+
+    if (isGradient(fill)) {
+      const colors = fill.stops.slice(0, 4).map((stop) => toSrgbHex(stop.color));
+
+      return defaultShaderFill(kind, colors);
+    }
+
+    return defaultShaderFill(kind);
+  }
+
+  if (isShaderFill(fill)) {
+    if (kind === "solid") return fill.colors[0] ?? "#9d9bff";
+    const stops = stopsFromColors(fill.colors);
+
+    if (kind === "linear") return { kind, angle: 90, stops };
+
+    return kind === "conic"
+      ? { kind, x: 50, y: 50, angle: 90, stops }
+      : { kind, x: 50, y: 50, contour: "ellipse", stops };
+  }
+
   if (!Predicate.isString(fill) && fill.kind === "image") return changeFill("#9d9bff", kind);
   const solid = Predicate.isString(fill);
 

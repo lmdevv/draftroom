@@ -1,5 +1,5 @@
 import { Effect, Predicate, Schema } from "effect";
-import { visibleStroke, type Layer } from "@draftroom/core";
+import { isShaderFill, visibleStroke, type Layer } from "@draftroom/core";
 import { borderInsets } from "./borders.ts";
 import { standalone } from "./export-html.ts";
 import { contentOffset, type Scene } from "./geometry.ts";
@@ -37,7 +37,7 @@ function paint(defs: Element, layer: Layer) {
 
   if (Predicate.isString(fill)) return fill;
 
-  if (fill.kind === "image" || fill.kind === "conic") return undefined;
+  if (fill.kind === "image" || fill.kind === "conic" || isShaderFill(fill)) return undefined;
   const { start, end } = gradientTrack(fill, layer.width, layer.height, 1);
 
   const dx = Math.abs(end.x - start.x),

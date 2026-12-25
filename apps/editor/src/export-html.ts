@@ -2,10 +2,12 @@ import { cssDeclaration } from "./react-css.ts";
 import { pathElement } from "./path-art.tsx";
 import { hasStack, stackMetadata } from "./stack-style.ts";
 import { imageMetadata } from "./image-fill.ts";
+import { shaderMetadata } from "./shader-render.ts";
 import { borderOverlay } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
   isBreakpointArtboard,
+  isShaderFill,
   resizeArtboardToWidth,
   sortBreakpoints,
   typographyOf,
@@ -231,6 +233,7 @@ function render(
   source: Layer | SampleViewport,
   target: Target,
   definitions: readonly ComponentProp[],
+  pixelRatio = 1,
 ) {
   const responsive =
     target === "html" && !("camera" in source) ? buildResponsiveExport(scene, source) : undefined;
@@ -288,10 +291,19 @@ function render(
         element.setAttribute("data-draftroom-image", imageMetadata(node.fill, node.fillOpacity));
     }
 
+    if (
+      (target === "html" || target === "jsx" || target === "tsx") &&
+      !hasStack(node) &&
+      node.fillEnabled !== false &&
+      node.group !== true &&
+      isShaderFill(node.fill)
+    )
+      element.setAttribute("data-draftroom-shader", shaderMetadata(node.fill, node.fillOpacity));
+
     if (target === "jsx") element.id = node.id;
 
     if (node.locked) element.setAttribute("data-paper-locked", "");
-    const baseLayerStyle = layerStyle(node, parent);
+    const baseLayerStyle = layerStyle(node, parent, { pixelRatio });
     const bpTarget = responsive?.targets.get(node.id);
 
     if (bpTarget !== undefined) {
@@ -438,15 +450,20 @@ function render(
   return { doc, styles, selected, props, bindings, responsiveCss: responsive?.css };
 }
 
+type RenderOptions = {
+  readonly definitions?: readonly ComponentProp[];
+  readonly pixelRatio?: number;
+};
+
 /** Render one layer subtree or visible viewport into an isolated HTML document. */
 export function renderBranch(
   scene: Scene,
   source: Layer | SampleViewport,
   target: Target,
-  definitions: readonly ComponentProp[] = [],
+  options: RenderOptions = {},
 ) {
   return Effect.try({
-    try: () => render(scene, source, target, definitions),
+    try: () => render(scene, source, target, options.definitions ?? [], options.pixelRatio ?? 1),
     catch: () => new HtmlFailure({ reason: "Could not render HTML" }),
   });
 }
@@ -456,13 +473,13 @@ export const standalone = Effect.fn("html.standalone")(function* (
   scene: Scene,
   source: Layer | SampleViewport,
   target: "image" | "html" | "tsx",
-  definitions: readonly ComponentProp[] = [],
+  options: RenderOptions = {},
 ) {
   const { doc, styles, selected, props, bindings, responsiveCss } = yield* renderBranch(
     scene,
     source,
     target,
-    definitions,
+    options,
   );
 
   const css = doc.createElement("style");

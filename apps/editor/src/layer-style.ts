@@ -1,21 +1,31 @@
 import { hasStack, stackStyle } from "./stack-style.ts";
 import { imageStyle } from "./image-fill.ts";
+import { shaderStyle } from "./shader-render.ts";
 import { borderStyle } from "./borders.ts";
 import type { CSSProperties } from "react";
 import { Predicate } from "effect";
-import { visibleStroke, type Layer } from "@draftroom/core";
+import { isShaderFill, visibleStroke, type Layer } from "@draftroom/core";
 import { paintColor, shadowCss } from "./paint-css.ts";
 import { gradientCss, isGradient } from "./gradients.ts";
 import { radiusStyle } from "./corners.ts";
 import { axis, flowAxis } from "./geometry.ts";
 import { sizeStyle } from "./sizing.ts";
 
+type LayerStyleOptions = {
+  readonly liveShader?: boolean;
+  readonly pixelRatio?: number;
+};
+
 function blur(value: number | undefined) {
   return value === undefined || value === 0 ? undefined : "blur(" + String(value) + "px)";
 }
 
 /** Keep positioning, paint and layout consistent between the stage and standalone HTML. */
-export function layerStyle(node: Layer, parent: Layer | undefined): CSSProperties {
+export function layerStyle(
+  node: Layer,
+  parent: Layer | undefined,
+  options: LayerStyleOptions = {},
+): CSSProperties {
   const free = flowAxis(parent, node) === undefined;
 
   const placement: CSSProperties = {
@@ -43,6 +53,11 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
   const image =
     fill !== undefined && !Predicate.isString(fill) && fill.kind === "image" ? fill : undefined;
 
+  const shader =
+    fill !== undefined && isShaderFill(fill) && (text || options.liveShader !== true)
+      ? fill
+      : undefined;
+
   const solid = Predicate.isString(fill)
     ? paintColor({ color: fill, opacity: node.fillOpacity ?? 1 })
     : undefined;
@@ -54,8 +69,10 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
     color: text ? (solid ?? "transparent") : undefined,
     backgroundImage: gradient,
     ...(image && imageStyle(image, node.fillOpacity)),
-    backgroundClip: text && (image || gradient !== undefined) ? "text" : undefined,
-    ...(stacked && stackStyle(node)),
+    ...(shader &&
+      shaderStyle(shader, node.width, node.height, node.fillOpacity ?? 1, options.pixelRatio)),
+    backgroundClip: text && (image || shader || gradient !== undefined) ? "text" : undefined,
+    ...(stacked && stackStyle(node, undefined, options.pixelRatio)),
     paintOrder: glyphs === undefined ? undefined : "stroke",
     WebkitTextStrokeWidth: glyphs === undefined ? undefined : String(glyphs.width) + "px",
     WebkitTextStrokeColor: glyphs ? paintColor(glyphs) : undefined,

@@ -24,6 +24,7 @@ const attributes = [
   "layer-name",
   "data-paper-locked",
   "data-final-line",
+  "data-draftroom-shader",
 ];
 
 function literal(value: string | CSSProperties) {
@@ -148,7 +149,10 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
   const fonts = new Set<string>();
 
   for (const frame of [...variants, node]) {
-    const { selected, css, props, bindings } = yield* standalone(scene, frame, "tsx", definitions);
+    const { selected, css, props, bindings } = yield* standalone(scene, frame, "tsx", {
+      definitions,
+    });
+
     fonts.add(css.textContent);
 
     const body = exportJsx(selected, props, styles, bindings)
