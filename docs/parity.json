@@ -1251,7 +1251,7 @@
         "productTest": "apps/editor/e2e/shaders.spec.ts",
         "parityComparison": null
       },
-      "notes": "Mesh, grain and halftone procedural fills render deterministically inside rounded clipped layer bounds with editable colors, scale, intensity, seed, speed and pause toggle. Raster, SVG, offline HTML, CSS and React/Tailwind exports emit deterministic static PNG data-URI fallbacks plus draftroom-shader configuration metadata and round-trip on HTML import. Unit tests live in packages/core/src/shaders.test.ts and apps/editor/src/shader-render.test.ts. Direct Paper comparison remains pending."
+      "notes": "Shader fills draw with WebGL2 at the library's resolution and fall back to a static frame without it. Raster, SVG, offline HTML, CSS and React exports use static frames, and React can also use live shaders. Older mesh and grain fills open as the matching shaders. Older halftone fills open as dots that keep every color but not the smooth color fade. Unit tests live in packages/core/src/shaders.test.ts and apps/editor/src/shader-render.test.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "rendering.high-dpi-performance",
@@ -2238,7 +2238,7 @@
       "id": "rendering.shader-library",
       "area": "rendering",
       "title": "Full shader library",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Open the shader menu and place each shader or image filter as a layer.",
       "acceptanceCriteria": [
         "The menu offers the 29 shaders that Paper lists, grouped as image filters, logo animations and effects.",
@@ -2246,10 +2246,10 @@
         "Animation, pause, undo, reload and export work for every shader."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/shaders.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. Draftroom has mesh, grain and halftone. The @paper-design/shaders package is licensed under Apache-2.0, so it can be used with attribution."
+      "notes": "Press S to open the menu. It has 30 shaders from @paper-design/shaders 0.0.84 (Apache-2.0), one more than Paper listed on 2026-12-25. Each has its own controls and presets, and image shaders accept an image. A browser test checks that every shader animates, reloads and matches its PNG export. Direct Paper comparison remains pending."
     },
     {
       "id": "rendering.filters",

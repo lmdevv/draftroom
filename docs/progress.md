@@ -642,8 +642,12 @@ The font menu searches the full Google Fonts catalog offline and loads a font on
 
 The desktop app blocks requests to Google Fonts until its content policy allows them. Add `fonts.googleapis.com` and `fonts.gstatic.com` when the Electron branch merges.
 
+## Full shader library
+
+The shader menu (S) places any of 30 shaders and image filters as a layer, each with its own controls and presets. They draw at full resolution, keep their place when paused or edited, and wait for their images before an export. Older shader files migrate on open. MCP can list and set shaders. See the [browser tests](../apps/editor/e2e/shaders.spec.ts) and [model tests](../packages/core/src/shaders.test.ts).
+
 ## Next
 
-130 scenarios have a passing product test, 22 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
+131 scenarios have a passing product test, 21 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
 
-Next, build sharing, roles, invitations and comments on the multiplayer server. Shaders, the Electron shell and a set of canvas controls are in progress on separate branches. The shader branch must render at full resolution and keep the look of old halftone files before it merges. The desktop app must not lose unsaved work on quit or reload.
+Next, build sharing, roles, invitations and comments on the multiplayer server. The Electron shell and a set of canvas controls are in progress on separate branches. The desktop app must not lose unsaved work on quit or reload.

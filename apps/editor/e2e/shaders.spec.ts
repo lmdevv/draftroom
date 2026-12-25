@@ -311,6 +311,135 @@ test("renders all 30 shaders on one page (>16) with non-blank distinct frames an
   expect(errors).toEqual([]);
 });
 
+/** Lay the shaders out six to a row inside one frame. */
+function shaderTile(index: number) {
+  return {
+    x: 10 + (index % 6) * 128,
+    y: 10 + Math.floor(index / 6) * 98,
+    width: 118,
+    height: 88,
+  };
+}
+
+test("every shader animates, survives a reload and matches its PNG export", async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const pageId = PageId.make("shader-wall");
+
+  const wall = {
+    ...newLayer(LayerId.make("wall"), "Frame", { x: 0, y: 0, width: 780, height: 500 }),
+    name: "Wall",
+    fill: "#ffffff",
+  };
+
+  const design = (paused: boolean): DesignFile => ({
+    name: "Shader wall",
+    version: 2,
+    activePageId: pageId,
+    pages: [
+      {
+        id: pageId,
+        name: "Wall",
+        layers: [
+          wall,
+          ...shaderKinds.map((kind, index) => ({
+            ...newLayer(LayerId.make(kind), "Rectangle", shaderTile(index), wall.id),
+            name: "Tile " + kind,
+            fill: { ...defaultShaderFill(kind), paused, frame: 1200 },
+          })),
+        ],
+      },
+    ],
+  });
+
+  const open = async (paused: boolean) => {
+    await field(page, "Open file").setInputFiles({
+      name: "wall.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(design(paused))),
+    });
+    await expect(page.locator("canvas.shader-fill")).toHaveCount(shaderKinds.length);
+  };
+
+  await page.goto("/");
+  await open(false);
+
+  await Promise.all(
+    shaderRegistry.map(async ({ kind, animated, defaultSpeed }) => {
+      const canvas = page.locator('canvas[data-shader-kind="' + kind + '"]');
+
+      if (!animated || defaultSpeed === 0) {
+        await expect(canvas).toHaveAttribute("data-shader-playing", "false");
+
+        return;
+      }
+
+      await expect
+        .poll(() => canvas.getAttribute("data-shader-elapsed-ms").then(Number), {
+          message: kind + " animates",
+          timeout: 20_000,
+        })
+        .toBeGreaterThan(0);
+    }),
+  );
+
+  await open(true);
+  await page.reload();
+  await expect(page.locator("canvas.shader-fill")).toHaveCount(shaderKinds.length);
+  await expect(page.locator('canvas[data-shader-playing="true"]')).toHaveCount(0);
+  await button(page, "Wall").click();
+  await field(page, "Export scale").selectOption("1");
+  const file = await downloadExport(page, "png", "Download PNG", "shader-wall.png");
+  const png = "data:image/png;base64," + (await readFile(file)).toString("base64");
+
+  const tiles = shaderKinds.map((kind, index) => ({ kind, ...shaderTile(index) }));
+
+  const differences = await page.evaluate(
+    async ({ png: source, tiles: list }) => {
+      const image = new Image();
+      image.src = source;
+      await image.decode();
+
+      // Average small blocks so a half-pixel shift in resampling does not count as a difference.
+      const canvas = document.createElement("canvas");
+      canvas.width = 12;
+      canvas.height = 9;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+
+      if (context === null) throw new Error("2D context unavailable");
+      context.fillStyle = "#ffffff";
+      context.imageSmoothingQuality = "high";
+
+      const shrink = (from: CanvasImageSource, box: readonly [number, number, number, number]) => {
+        context.fillRect(0, 0, 12, 9);
+        context.drawImage(from, ...box, 0, 0, 12, 9);
+
+        return context.getImageData(0, 0, 12, 9).data;
+      };
+
+      const scale = image.naturalWidth / 780;
+
+      return list.map(({ kind, x, y, width, height }) => {
+        const live = document.querySelector('canvas[data-shader-kind="' + kind + '"]');
+
+        if (!(live instanceof HTMLCanvasElement)) throw new Error("Missing shader " + kind);
+        const a = shrink(live, [0, 0, live.width, live.height]);
+        const b = shrink(image, [x * scale, y * scale, width * scale, height * scale]);
+        const total = a.reduce((sum, value, at) => sum + Math.abs(value - (b[at] ?? 0)), 0);
+
+        return { kind, mean: total / a.length };
+      });
+    },
+    { png, tiles },
+  );
+
+  await info.attach("differences", { body: JSON.stringify(differences) });
+
+  for (const { kind, mean } of differences)
+    expect(mean, kind + " export differs from the canvas").toBeLessThan(12);
+});
+
 test("opens shader library with S, places shaders in one undo step, edits controls, stabilizes when paused, and survives reload", async ({
   page,
 }, info) => {
