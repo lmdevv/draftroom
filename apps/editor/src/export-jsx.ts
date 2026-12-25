@@ -12,6 +12,8 @@ import {
 import type { CSSProperties } from "react";
 
 const attributes = [
+  "href",
+  "rel",
   "viewBox",
   "width",
   "height",
@@ -197,6 +199,15 @@ function serializeTree(
         "\n",
       );
     });
+
+    const binding = bindings?.get(element);
+
+    if (binding?.prop.kind === "text")
+      return [
+        opening + ">{props[" + literal(binding.prop.name) + "] ?? (<>",
+        ...body,
+        pad + "</>)}" + closing,
+      ].join("\n");
 
     return [opening + ">", ...body, pad + closing].join("\n");
   }
