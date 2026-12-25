@@ -675,6 +675,16 @@ test("text details axes, hidden axis suppression, OpenType features surviving we
     await expect(page.getByRole("checkbox", { name: "Tabular figures (tnum)" })).toBeVisible();
     await expect(page.getByRole("checkbox", { name: "Automatic optical size" })).toHaveCount(0);
     await expect(page.getByRole("slider", { name: "Optical Size" })).toHaveCount(0);
+
+    // Axes, features and the underline are still there after a reload.
+    await button(page, "Headline").click();
+    await opszSlider.fill("48");
+    await expect(copy).toHaveCSS("font-variation-settings", /"opsz" 48/);
+    await page.reload();
+    await expect(copy).toHaveCSS("font-variation-settings", /"opsz" 48/);
+    await expect(copy).toHaveCSS("font-feature-settings", /"tnum"/);
+    await expect(copy).toHaveCSS("text-decoration-color", "rgb(225, 29, 72)");
+    await expect(copy).toHaveCSS("text-decoration-thickness", "3px");
   } finally {
     await server.close();
   }

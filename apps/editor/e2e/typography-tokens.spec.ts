@@ -58,6 +58,20 @@ async function pickFont(page: Page, query: string, familyValue: string) {
     .click();
 }
 
+test("the font menu applies a typography token in one undo step", async ({ page }) => {
+  const id = await start(page);
+  await button(page, "Subhead").click();
+  await expect(binding(page)).toHaveValue("");
+  await button(page, "Font family").click();
+  await page.getByRole("combobox", { name: "Search fonts" }).fill("Harbour");
+  await page.locator('[data-token="' + id + '"]').click();
+  await expect(binding(page)).toHaveValue(id);
+  await expect(label(page, "Subhead")).toHaveCSS("font-family", "serif");
+  await expect(label(page, "Subhead")).toHaveCSS("font-weight", "700");
+  await button(page, "Undo").click();
+  await expect(label(page, "Subhead")).not.toHaveCSS("font-family", "serif");
+});
+
 test("Quay edits a shared style across pages in one undo step and reopens the file", async ({
   page,
 }, info) => {
