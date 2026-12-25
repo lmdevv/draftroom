@@ -51,6 +51,7 @@ export interface CollabServerOptions {
   readonly dbPath: string;
   readonly allowedOrigins?: readonly string[];
   readonly maxPayloadBytes?: number;
+  readonly maxPreJoinPayloadBytes?: number;
   readonly maxPatchesPerSecond?: number;
   readonly maxPresencePerSecond?: number;
   readonly compactionThreshold?: number;
@@ -104,6 +105,35 @@ function consumeRate(bucket: RateBucket, perSecond: number, now: number): boolea
   return true;
 }
 
+/**
+ * Reserve one patch token under back-pressure, returning how many milliseconds the serial queue
+ * must wait (with the socket paused) before committing the patch. Valid edits are never dropped.
+ */
+function reservePatchDelayMs(bucket: RateBucket, perSecond: number, now: number): number {
+  const elapsedSeconds = Math.max(0, (now - bucket.lastRefill) / 1000);
+  bucket.tokens = Math.min(perSecond, bucket.tokens + elapsedSeconds * perSecond);
+  bucket.lastRefill = now;
+
+  if (bucket.tokens >= 1) {
+    bucket.tokens -= 1;
+
+    return 0;
+  }
+
+  const deficit = 1 - bucket.tokens;
+  const delayMs = Math.ceil((deficit / perSecond) * 1000);
+  bucket.tokens = 0;
+  bucket.lastRefill = now + delayMs;
+
+  return delayMs;
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 type RoomClient = {
   readonly socket: WebSocket;
   readonly roomId: RoomId;
@@ -112,6 +142,7 @@ type RoomClient = {
   presence: PeerPresence;
   readonly agents: Map<ClientId, PeerPresence>;
   lastSeenAt: number;
+  backpressureActive: boolean;
   readonly patchBucket: RateBucket;
   readonly presenceBucket: RateBucket;
 };
@@ -211,7 +242,8 @@ function toPeerPresence(clientId: ClientId, payload: PresencePayload): PeerPrese
 export async function startCollabServer(options: CollabServerOptions): Promise<CollabServer> {
   const host = options.host ?? "127.0.0.1";
   const requestedPort = options.port ?? 4176;
-  const maxPayloadBytes = options.maxPayloadBytes ?? 1024 * 1024;
+  const maxPayloadBytes = options.maxPayloadBytes ?? 64 * 1024 * 1024;
+  const maxPreJoinPayloadBytes = options.maxPreJoinPayloadBytes ?? 64 * 1024;
   const maxPatchesPerSecond = options.maxPatchesPerSecond ?? 60;
   const maxPresencePerSecond = options.maxPresencePerSecond ?? 60;
   const heartbeatIntervalMs = options.heartbeatIntervalMs ?? 10_000;
@@ -288,7 +320,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       client,
     );
 
-    if (members.size === 0) rooms.delete(client.roomId);
+    if (members.size === 0) {
+      rooms.delete(client.roomId);
+      store.evictRoom(client.roomId);
+    }
   }
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: maxPayloadBytes });
@@ -296,10 +331,12 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   wss.on("connection", (socket: WebSocket, req: IncomingMessage) => {
     const headerToken = parseBearer(req.headers.authorization);
     let activeClient: RoomClient | null = null;
+    let aborted = false;
     let queue: Promise<void> = Promise.resolve();
 
     const handshakeTimer = setTimeout(() => {
       if (activeClient === null && socket.readyState === WebSocket.OPEN) {
+        aborted = true;
         sendServerError(socket, "Unauthorized", "Join handshake timed out", 4401);
       }
     }, handshakeTimeoutMs);
@@ -309,10 +346,12 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     });
 
     socket.on("error", () => {
+      aborted = true;
       socket.terminate();
     });
 
     socket.on("close", () => {
+      aborted = true;
       clearTimeout(handshakeTimer);
 
       if (activeClient !== null) {
@@ -321,10 +360,20 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       }
     });
 
-    const handleMessage = async (raw: string): Promise<void> => {
+    const handleMessage = async (raw: string, byteLength: number): Promise<void> => {
+      if (aborted || socket.readyState !== WebSocket.OPEN) return;
+
+      if (activeClient === null && byteLength > maxPreJoinPayloadBytes) {
+        aborted = true;
+        sendServerError(socket, "InvalidMessage", "Pre-join message exceeds size limit", 1009);
+
+        return;
+      }
+
       const decoded = decodeClientMessage(raw);
 
       if (Option.isNone(decoded)) {
+        aborted = true;
         sendServerError(socket, "InvalidMessage", "Malformed collaboration message", 4400);
 
         return;
@@ -348,6 +397,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             );
 
             if (!grantResult.ok) {
+              aborted = true;
               sendServerError(socket, "Unauthorized", "Invalid or missing room credentials", 4401);
 
               return;
@@ -363,6 +413,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             );
 
             if (!loadedResult.ok) {
+              aborted = true;
+
               const code: ServerErrorCode = Predicate.isTagged(loadedResult.error, "RoomNotFound")
                 ? "RoomNotFound"
                 : "InternalError";
@@ -377,7 +429,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               return;
             }
 
-            if (socket.readyState !== WebSocket.OPEN) return;
+            if (aborted || socket.readyState !== WebSocket.OPEN) return;
 
             const now = Date.now();
             const peerPresence = toPeerPresence(clientId, presence);
@@ -390,6 +442,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               presence: peerPresence,
               agents: new Map(),
               lastSeenAt: now,
+              backpressureActive: false,
               patchBucket: { tokens: maxPatchesPerSecond, lastRefill: now },
               presenceBucket: { tokens: maxPresencePerSecond, lastRefill: now },
             };
@@ -418,12 +471,15 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             );
           },
           PushPatch: async () => {
+            aborted = true;
             sendServerError(socket, "Unauthorized", "Join a room before sending patches", 4401);
           },
           PresenceUpdate: async () => {
+            aborted = true;
             sendServerError(socket, "Unauthorized", "Join a room before sending presence", 4401);
           },
           AgentPresence: async () => {
+            aborted = true;
             sendServerError(
               socket,
               "Unauthorized",
@@ -447,16 +503,28 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           sendServerError(socket, "InvalidMessage", "Already joined a room");
         },
         PushPatch: async ({ patch }) => {
-          if (!consumeRate(client.patchBucket, maxPatchesPerSecond, Date.now())) {
-            sendReject(socket, patch.opId, "RateLimited");
-
-            return;
-          }
-
           if (client.role !== "editor") {
             sendReject(socket, patch.opId, "Unauthorized");
 
             return;
+          }
+
+          const delayMs = reservePatchDelayMs(client.patchBucket, maxPatchesPerSecond, Date.now());
+
+          if (delayMs > 0) {
+            client.backpressureActive = true;
+            socket.pause();
+
+            try {
+              await sleepMs(delayMs);
+            } finally {
+              client.backpressureActive = false;
+              client.lastSeenAt = Date.now();
+
+              if (socket.readyState === WebSocket.OPEN) socket.resume();
+            }
+
+            if (aborted || socket.readyState !== WebSocket.OPEN) return;
           }
 
           const committed = await Effect.runPromise(
@@ -475,7 +543,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               return;
             }
 
-            sendServerError(socket, "InternalError", "Could not persist patch");
+            aborted = true;
+            sendServerError(socket, "InternalError", "Could not persist patch", 1011);
 
             return;
           }
@@ -532,17 +601,29 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     };
 
     socket.on("message", (data, isBinary) => {
+      if (aborted) return;
+
       if (isBinary || !Buffer.isBuffer(data)) {
+        aborted = true;
         sendServerError(socket, "InvalidMessage", "Text JSON frames required", 4400);
 
         return;
       }
 
+      if (activeClient === null && data.byteLength > maxPreJoinPayloadBytes) {
+        aborted = true;
+        sendServerError(socket, "InvalidMessage", "Pre-join message exceeds size limit", 1009);
+
+        return;
+      }
+
+      const byteLength = data.byteLength;
       const text = data.toString("utf8");
 
       queue = queue
-        .then(() => handleMessage(text))
+        .then(() => handleMessage(text, byteLength))
         .catch(() => {
+          aborted = true;
           sendServerError(socket, "InternalError", "Unexpected server failure", 1011);
         });
     });
@@ -553,6 +634,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
     for (const members of rooms.values()) {
       for (const client of members) {
+        if (client.backpressureActive) continue;
+
         if (now - client.lastSeenAt > peerTimeoutMs) {
           removeClient(client);
           client.socket.terminate();

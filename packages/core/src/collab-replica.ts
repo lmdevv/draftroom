@@ -1574,6 +1574,62 @@ function sanitizeBreakpoints(layer: Layer): Layer {
     : { ...base, breakpoints: nextBreakpoints, activeBreakpoint };
 }
 
+function omitLayerKeys(layer: Layer, keys: readonly OptionalLayerField[]): Layer {
+  for (const key of keys) {
+    if (layer[key] !== undefined) return Struct.omit(layer, keys);
+  }
+
+  return layer;
+}
+
+const nonFrameKeys = [
+  "layout",
+  "layoutGuides",
+  "overflow",
+  "group",
+  "themeMode",
+  "breakpoints",
+  "activeBreakpoint",
+  "componentId",
+  "componentProps",
+  "componentLink",
+  "variantOf",
+  "variantId",
+  "variantProps",
+  "instanceOf",
+  "overrides",
+] as const;
+
+const nonTextKeys = ["typographyToken", "typography", "textStroke", "runs"] as const;
+
+const groupKeys = [
+  "fillToken",
+  "fillStack",
+  "shadows",
+  "themeMode",
+  "breakpoints",
+  "activeBreakpoint",
+  "componentId",
+  "componentProps",
+  "componentLink",
+  "variantOf",
+  "variantId",
+  "variantProps",
+  "instanceOf",
+  "overrides",
+] as const;
+
+const nonComponentKeys = [
+  "componentId",
+  "componentProps",
+  "componentLink",
+  "variantOf",
+  "variantId",
+  "variantProps",
+  "instanceOf",
+  "overrides",
+] as const;
+
 function sanitizeLayerFields(
   id: LayerId,
   parent: LayerId | null,
@@ -1583,23 +1639,7 @@ function sanitizeLayerFields(
   let layer: Layer = fieldsToLayer(id, parent, rawFields);
 
   if (layer.kind !== "Frame") {
-    layer = Struct.omit(layer, [
-      "layout",
-      "layoutGuides",
-      "overflow",
-      "group",
-      "themeMode",
-      "breakpoints",
-      "activeBreakpoint",
-      "componentId",
-      "componentProps",
-      "componentLink",
-      "variantOf",
-      "variantId",
-      "variantProps",
-      "instanceOf",
-      "overrides",
-    ]);
+    layer = omitLayerKeys(layer, nonFrameKeys);
   }
 
   if (layer.kind !== "Path" && layer.path !== undefined) {
@@ -1620,28 +1660,13 @@ function sanitizeLayerFields(
   }
 
   if (layer.kind !== "Text") {
-    layer = Struct.omit(layer, ["typographyToken", "typography", "textStroke", "runs"]);
+    layer = omitLayerKeys(layer, nonTextKeys);
   } else if (layer.runs !== undefined && !validTextRuns(layer.text, layer.runs)) {
     layer = Struct.omit(layer, ["runs"]);
   }
 
   if (layer.group === true) {
-    layer = Struct.omit(layer, [
-      "fillToken",
-      "fillStack",
-      "shadows",
-      "themeMode",
-      "breakpoints",
-      "activeBreakpoint",
-      "componentId",
-      "componentProps",
-      "componentLink",
-      "variantOf",
-      "variantId",
-      "variantProps",
-      "instanceOf",
-      "overrides",
-    ]);
+    layer = omitLayerKeys(layer, groupKeys);
 
     if (!Predicate.isString(layer.fill)) layer = { ...layer, fill: "#000000" };
 
@@ -1669,7 +1694,7 @@ function sanitizeLayerFields(
 
   // Enforce exclusive component role and paired metadata.
   if (layer.componentId !== undefined) {
-    layer = Struct.omit(layer, [
+    layer = omitLayerKeys(layer, [
       "variantOf",
       "variantId",
       "variantProps",
@@ -1693,7 +1718,7 @@ function sanitizeLayerFields(
       layer = { ...layer, componentProps: nextProps };
     }
   } else if (layer.variantOf !== undefined && layer.variantId !== undefined) {
-    layer = Struct.omit(layer, [
+    layer = omitLayerKeys(layer, [
       "componentProps",
       "componentLink",
       "instanceOf",
@@ -1701,7 +1726,7 @@ function sanitizeLayerFields(
       "sourceNodeId",
     ]);
   } else if (layer.instanceOf !== undefined) {
-    layer = Struct.omit(layer, [
+    layer = omitLayerKeys(layer, [
       "componentProps",
       "componentLink",
       "variantOf",
@@ -1709,16 +1734,7 @@ function sanitizeLayerFields(
       "sourceNodeId",
     ]);
   } else {
-    layer = Struct.omit(layer, [
-      "componentId",
-      "componentProps",
-      "componentLink",
-      "variantOf",
-      "variantId",
-      "variantProps",
-      "instanceOf",
-      "overrides",
-    ]);
+    layer = omitLayerKeys(layer, nonComponentKeys);
   }
 
   return layer;
@@ -1957,6 +1973,17 @@ function variantSignature(main: Layer, frame: Layer): string {
 }
 
 function reconcileAllTokens(file: DesignFile): DesignFile {
+  const hasAnyBinding = file.pages.some((page) =>
+    page.layers.some(
+      (layer) =>
+        layer.fillToken !== undefined ||
+        layer.typographyToken !== undefined ||
+        layer.numberBindings !== undefined,
+    ),
+  );
+
+  if (!hasAnyBinding) return file;
+
   const colors = new Map((file.colorTokens ?? []).map((t) => [t.id, t]));
   const types = new Map((file.typographyTokens ?? []).map((t) => [t.id, t]));
   const numbers = new Map((file.numberVariables ?? []).map((t) => [t.id, t]));
@@ -2053,11 +2080,32 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
   return { ...file, pages };
 }
 
+/** Optional cached previous projection allowing `normalizeReplica` to reuse untouched `Layer` objects. */
+export type NormalizationCache = {
+  readonly replica: Replica;
+  readonly validModeIds: ReadonlySet<ThemeModeId>;
+  readonly layers: ReadonlyMap<LayerId, Layer>;
+};
+
+function sameModeSet(a: ReadonlySet<ThemeModeId>, b: ReadonlySet<ThemeModeId>): boolean {
+  if (a.size !== b.size) return false;
+
+  for (const id of a) {
+    if (!b.has(id)) return false;
+  }
+
+  return true;
+}
+
 /**
  * Deterministically project any `Replica` into a valid `DesignFile` guaranteed to pass
  * `designSchema`.
  */
-export function normalizeReplica(replica: Replica, preferredActivePageId?: PageId): DesignFile {
+export function normalizeReplica(
+  replica: Replica,
+  preferredActivePageId?: PageId,
+  previous?: NormalizationCache,
+): DesignFile {
   // 1. Pages & dividers
   const combined: (
     | {
@@ -2284,6 +2332,8 @@ export function normalizeReplica(replica: Replica, preferredActivePageId?: PageI
     map.set(parent, list);
   }
 
+  const reuseUnchanged = previous !== undefined && sameModeSet(previous.validModeIds, validModeIds);
+
   const builtPages = pageEntries.map((entry) => {
     const map = pageChildren.get(entry.id) ?? new Map<LayerId | null, LayerRecord[]>();
 
@@ -2297,7 +2347,16 @@ export function normalizeReplica(replica: Replica, preferredActivePageId?: PageI
       if (siblings === undefined) return;
 
       for (const rec of siblings) {
-        ordered.push(sanitizeLayerFields(rec.id, parent, rec.fields, validModeIds));
+        const cachedLayer =
+          reuseUnchanged && previous.replica.layers[rec.id] === rec
+            ? previous.layers.get(rec.id)
+            : undefined;
+
+        ordered.push(
+          cachedLayer !== undefined && cachedLayer.parent === parent
+            ? cachedLayer
+            : sanitizeLayerFields(rec.id, parent, rec.fields, validModeIds),
+        );
         visit(rec.id);
       }
     }

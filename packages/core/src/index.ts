@@ -162,6 +162,7 @@ export {
   fromSheet,
   design as designSchema,
   isDesign,
+  isDesignIncremental,
   readDesign,
   writeDesign,
   withSheet,
@@ -224,6 +225,7 @@ export {
   normalizeReplica,
   rebasePending,
   replicaToDesign,
+  type NormalizationCache,
   type RegisterDelta,
   type UndoPatchResult,
 } from "./collab-replica.ts";

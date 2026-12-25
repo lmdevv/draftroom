@@ -80,6 +80,114 @@ function tokenIndex<T extends { id: string; name: string }>(items: readonly T[])
   return byId;
 }
 
+const pageHeader = Schema.Struct({
+  id: PageId,
+  name: PageName,
+  icon: Schema.optionalKey(PageIcon),
+});
+
+const designHeader = Schema.Struct({
+  version: Schema.Literal(2),
+  name: Schema.String,
+  activePageId: PageId,
+  pages: Schema.NonEmptyArray(pageHeader),
+  dividers: Schema.optionalKey(Schema.Array(divider)),
+  themeModes: Schema.optionalKey(Schema.Array(ThemeMode)),
+  themeMode: Schema.optionalKey(ThemeModeId),
+  numberVariables: Schema.optionalKey(Schema.Array(NumberVariable)),
+  colorTokens: Schema.optionalKey(Schema.Array(ColorToken)),
+  typographyTokens: Schema.optionalKey(Schema.Array(TypographyToken)),
+});
+
+const isDesignHeader = Schema.is(designHeader);
+
+const isLayer = Schema.is(Layer);
+
+function validDesignInvariants({
+  pages,
+  activePageId,
+  dividers = [],
+  colorTokens = [],
+  typographyTokens = [],
+  numberVariables = [],
+  themeModes = [],
+  themeMode,
+}: {
+  readonly pages: readonly { readonly id: PageId; readonly layers: readonly Layer[] }[];
+  readonly activePageId: PageId;
+  readonly dividers?: readonly (typeof divider.Type)[];
+  readonly colorTokens?: readonly ColorToken[];
+  readonly typographyTokens?: readonly TypographyToken[];
+  readonly numberVariables?: readonly NumberVariable[];
+  readonly themeModes?: readonly ThemeMode[];
+  readonly themeMode?: ThemeModeId;
+}): boolean {
+  const ids = new Set<string>();
+  const layers = new Set<LayerId>();
+  const colors = tokenIndex(colorTokens);
+  const types = tokenIndex(typographyTokens);
+  const numbers = tokenIndex(numberVariables);
+  const themes = tokenIndex(themeModes);
+
+  if (
+    !numbers ||
+    !colors ||
+    !types ||
+    !themes ||
+    !validAliases(colorTokens) ||
+    !validAliases(numberVariables) ||
+    !validAliases(typographyTokens) ||
+    (themeMode !== undefined && !themes.has(themeMode))
+  )
+    return false;
+
+  for (const token of [...colorTokens, ...typographyTokens, ...numberVariables]) {
+    if (token.overrides === undefined) continue;
+    const seen = new Set<ThemeModeId>();
+
+    for (const { modeId } of token.overrides) {
+      if (!themes.has(modeId) || seen.has(modeId)) return false;
+      seen.add(modeId);
+    }
+  }
+
+  for (const item of pages) {
+    if (ids.has(item.id)) return false;
+    ids.add(item.id);
+
+    const modes = layerModes(item.layers, themeMode);
+
+    for (const layer of item.layers) {
+      const mode = modes.get(layer.id) ?? null;
+
+      if (mode !== null && !themes.has(mode)) return false;
+
+      if (layers.has(layer.id)) return false;
+      layers.add(layer.id);
+
+      if (
+        layer.numberBindings &&
+        !numberProperties.every((key) => validNumberBinding(layer, key, numbers, mode))
+      )
+        return false;
+
+      if (!validFillToken(layer, colors, mode) || !validTypographyToken(layer, types, mode))
+        return false;
+    }
+  }
+
+  if (!ids.has(activePageId) || !validComponents(pages)) return false;
+  let last = -1;
+
+  for (const { id, index } of dividers) {
+    if (ids.has(id) || index <= last || index >= pages.length + dividers.length) return false;
+    ids.add(id);
+    last = index;
+  }
+
+  return true;
+}
+
 /** Validated multi-page file embedded in local archives and standalone downloads. */
 export const design = Schema.Struct({
   version: Schema.Literal(2),
@@ -92,90 +200,32 @@ export const design = Schema.Struct({
   numberVariables: Schema.optionalKey(Schema.Array(NumberVariable)),
   colorTokens: Schema.optionalKey(Schema.Array(ColorToken)),
   typographyTokens: Schema.optionalKey(Schema.Array(TypographyToken)),
-}).check(
-  Schema.makeFilter(
-    ({
-      pages,
-      activePageId,
-      dividers = [],
-      colorTokens = [],
-      typographyTokens = [],
-      numberVariables = [],
-      themeModes = [],
-      themeMode,
-    }) => {
-      const ids = new Set<string>();
-      const layers = new Set<LayerId>();
-      const colors = tokenIndex(colorTokens);
-      const types = tokenIndex(typographyTokens);
-
-      const numbers = tokenIndex(numberVariables);
-      const themes = tokenIndex(themeModes);
-
-      if (
-        !numbers ||
-        !colors ||
-        !types ||
-        !themes ||
-        !validAliases(colorTokens) ||
-        !validAliases(numberVariables) ||
-        !validAliases(typographyTokens) ||
-        (themeMode !== undefined && !themes.has(themeMode))
-      )
-        return false;
-
-      for (const token of [...colorTokens, ...typographyTokens, ...numberVariables]) {
-        if (token.overrides === undefined) continue;
-        const seen = new Set<ThemeModeId>();
-
-        for (const { modeId } of token.overrides) {
-          if (!themes.has(modeId) || seen.has(modeId)) return false;
-          seen.add(modeId);
-        }
-      }
-
-      for (const item of pages) {
-        if (ids.has(item.id)) return false;
-        ids.add(item.id);
-
-        const modes = layerModes(item.layers, themeMode);
-
-        for (const layer of item.layers) {
-          const mode = modes.get(layer.id) ?? null;
-
-          if (mode !== null && !themes.has(mode)) return false;
-
-          if (layers.has(layer.id)) return false;
-          layers.add(layer.id);
-
-          if (
-            layer.numberBindings &&
-            !numberProperties.every((key) => validNumberBinding(layer, key, numbers, mode))
-          )
-            return false;
-
-          if (!validFillToken(layer, colors, mode) || !validTypographyToken(layer, types, mode))
-            return false;
-        }
-      }
-
-      if (!ids.has(activePageId) || !validComponents(pages)) return false;
-      let last = -1;
-
-      for (const { id, index } of dividers) {
-        if (ids.has(id) || index <= last || index >= pages.length + dividers.length) return false;
-        ids.add(id);
-        last = index;
-      }
-
-      return true;
-    },
-  ),
-);
+}).check(Schema.makeFilter(validDesignInvariants));
 
 export type DesignFile = typeof design.Type;
 
 export const isDesign = Schema.is(design);
+
+/**
+ * Validate a `DesignFile` against every `design` invariant while skipping per-layer `Layer`
+ * schema re-validation for layer object references already validated in a prior revision.
+ */
+export function isDesignIncremental(
+  candidate: DesignFile,
+  trustedLayers: ReadonlySet<Layer>,
+): boolean {
+  if (!isDesignHeader(candidate)) return false;
+
+  for (const item of candidate.pages) {
+    for (const layer of item.layers) {
+      if (!trustedLayers.has(layer) && !isLayer(layer)) return false;
+    }
+
+    if (!validTree(item)) return false;
+  }
+
+  return validDesignInvariants(candidate);
+}
 
 export type PageCommand =
   | {

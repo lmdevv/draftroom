@@ -7,6 +7,7 @@ import {
   designToReplica,
   fromSheet,
   isDesign,
+  isDesignIncremental,
   normalizeReplica,
   Replica,
   RoomId,
@@ -14,6 +15,10 @@ import {
   SyncPatch,
   type ConfirmedPatch,
   type DesignFile,
+  type Layer,
+  type LayerId,
+  type NormalizationCache,
+  type ThemeModeId,
 } from "@draftroom/core";
 
 /** Recoverable SQLite persistence failure in the collaboration server. */
@@ -52,6 +57,8 @@ const decodeReplica = Schema.decodeEffect(ReplicaJson, { onExcessProperty: "erro
 const encodePatch = Schema.encodeEffect(SyncPatchJson);
 
 const decodePatch = Schema.decodeEffect(SyncPatchJson, { onExcessProperty: "error" });
+
+const equalSyncPatch = Schema.toEquivalence(SyncPatch);
 
 const RoomRow = Schema.Struct({
   room_id: Schema.String,
@@ -165,6 +172,8 @@ export interface RoomStore {
     roomId: RoomId,
     patch: SyncPatch,
   ) => Effect.Effect<CommitResult, RoomNotFound | InvalidPatchError | StorageError>;
+  readonly evictRoom: (roomId: RoomId) => void;
+  readonly isRoomCached: (roomId: RoomId) => boolean;
   readonly storeToken: (input: {
     readonly roomId: RoomId;
     readonly role: AccessRole;
@@ -195,6 +204,38 @@ function decodeStorageSchema<A>(
   return effect.pipe(
     Effect.mapError((error) => new StorageError({ operation, reason: error.message })),
   );
+}
+
+type CachedRoom = {
+  readonly snapshotSeq: ServerSeq;
+  readonly replica: Replica;
+  readonly currentSeq: ServerSeq;
+  readonly normalization?: NormalizationCache;
+  readonly trustedLayers?: ReadonlySet<Layer>;
+};
+
+type CommitTxOutcome = {
+  readonly result: CommitResult;
+  readonly nextCache?: CachedRoom;
+};
+
+function buildValidationCache(replica: Replica, design: DesignFile) {
+  const layers = new Map<LayerId, Layer>();
+  const trustedLayers = new Set<Layer>();
+
+  for (const page of design.pages) {
+    for (const layer of page.layers) {
+      layers.set(layer.id, layer);
+      trustedLayers.add(layer);
+    }
+  }
+
+  const validModeIds = new Set<ThemeModeId>((design.themeModes ?? []).map((mode) => mode.id));
+
+  return {
+    normalization: { replica, validModeIds, layers },
+    trustedLayers,
+  };
 }
 
 /** Open or initialize a durable WAL-mode SQLite store for collaboration rooms. */
@@ -292,6 +333,8 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
 
   const stmtDeleteToken = db.prepare("DELETE FROM room_tokens WHERE token_hash = ?");
 
+  const activeCache = new Map<RoomId, CachedRoom>();
+
   const loadFullState = Effect.fn("roomStore.loadFullState")(function* (roomId: RoomId) {
     const rawRoom = yield* sqlEffect("selectRoom", () => stmtSelectRoom.get(roomId));
 
@@ -340,6 +383,12 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
   const loadRoom = Effect.fn("roomStore.loadRoom")(function* (roomId: RoomId, sinceSeq: ServerSeq) {
     const state = yield* loadFullState(roomId);
 
+    activeCache.set(roomId, {
+      snapshotSeq: state.snapshotSeq,
+      replica: state.replica,
+      currentSeq: state.currentSeq,
+    });
+
     if (sinceSeq > 0 && sinceSeq >= state.snapshotSeq) {
       const missed = state.patches.filter((entry) => entry.serverSeq > sinceSeq);
 
@@ -360,6 +409,9 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
   });
 
   const currentReplica = Effect.fn("roomStore.currentReplica")(function* (roomId: RoomId) {
+    const cached = activeCache.get(roomId);
+
+    if (cached !== undefined) return cached.replica;
     const state = yield* loadFullState(roomId);
 
     return state.replica;
@@ -386,26 +438,43 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
           decodePatch(dedup.patch_json),
         );
 
+        if (!equalSyncPatch(existingPatch, patch)) {
+          return yield* new InvalidPatchError({
+            reason: "Conflicting patch submitted under an already-committed operation ID",
+          });
+        }
+
         const confirmed: ConfirmedPatch = {
           serverSeq: ServerSeq.make(dedup.server_seq),
           patch: existingPatch,
         };
 
-        return { deduplicated: true, confirmed, compacted: false };
+        const outcome: CommitTxOutcome = {
+          result: { deduplicated: true, confirmed, compacted: false },
+        };
+
+        return outcome;
       }
 
-      const state = yield* loadFullState(roomId);
-      const targetError = validatePatchTargets(state.replica, patch);
+      const cached = activeCache.get(roomId);
+      const base = cached ?? (yield* loadFullState(roomId));
+      const targetError = validatePatchTargets(base.replica, patch);
 
       if (targetError !== undefined) {
         return yield* new InvalidPatchError({ reason: targetError });
       }
 
-      const nextSeq = ServerSeq.make(state.currentSeq + 1);
-      const nextReplica = applyPatch(state.replica, patch, nextSeq);
-      const normalized = normalizeReplica(nextReplica);
+      const nextSeq = ServerSeq.make(base.currentSeq + 1);
+      const nextReplica = applyPatch(base.replica, patch, nextSeq);
 
-      if (!isDesign(normalized)) {
+      const normalized = normalizeReplica(nextReplica, undefined, cached?.normalization);
+
+      const valid =
+        cached?.trustedLayers !== undefined
+          ? isDesignIncremental(normalized, cached.trustedLayers)
+          : isDesign(normalized);
+
+      if (!valid) {
         return yield* new InvalidPatchError({
           reason: "Normalized document failed schema validation",
         });
@@ -429,6 +498,7 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
       const countRaw = yield* sqlEffect("countPatches", () => stmtCountPatches.get(roomId));
       const countRow = yield* decodeStorageSchema("decodeCount", decodeCountRow(countRaw));
       let compacted = false;
+      let nextSnapshotSeq = base.snapshotSeq;
 
       if (countRow.count >= compactionThreshold) {
         const encodedSnapshot = yield* decodeStorageSchema(
@@ -441,21 +511,41 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
           stmtDeleteCompactedPatches.run(roomId, nextSeq);
         });
         compacted = true;
+        nextSnapshotSeq = nextSeq;
       }
 
       const confirmed: ConfirmedPatch = { serverSeq: nextSeq, patch };
+      const validationCache = buildValidationCache(nextReplica, normalized);
 
-      return { deduplicated: false, confirmed, compacted };
+      return {
+        result: { deduplicated: false, confirmed, compacted } satisfies CommitResult,
+        nextCache: {
+          snapshotSeq: nextSnapshotSeq,
+          replica: nextReplica,
+          currentSeq: nextSeq,
+          normalization: validationCache.normalization,
+          trustedLayers: validationCache.trustedLayers,
+        } satisfies CachedRoom,
+      };
     });
 
     return yield* body.pipe(
-      Effect.tap(() =>
+      Effect.tap(({ nextCache }) =>
         sqlEffect("commitTransaction", () => {
           db.exec("COMMIT");
-        }),
+        }).pipe(
+          Effect.tap(() =>
+            Effect.sync(() => {
+              if (nextCache !== undefined) activeCache.set(roomId, nextCache);
+            }),
+          ),
+        ),
       ),
+      Effect.map(({ result }) => result),
       Effect.onError(() =>
         Effect.sync(() => {
+          activeCache.delete(roomId);
+
           if (db.isTransaction) db.exec("ROLLBACK");
         }),
       ),
@@ -512,10 +602,15 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
     loadRoom,
     currentReplica,
     commitPatch,
+    evictRoom: (roomId: RoomId) => {
+      activeCache.delete(roomId);
+    },
+    isRoomCached: (roomId: RoomId) => activeCache.has(roomId),
     storeToken,
     lookupToken,
     deleteToken,
     close: () => {
+      activeCache.clear();
       db.close();
     },
   };
