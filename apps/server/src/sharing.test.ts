@@ -19,6 +19,11 @@ import {
   type PresencePayload,
   type SyncPatch,
 } from "@draftroom/core";
+import {
+  MailDeliveryError,
+  type InviteMailMessage,
+  type MailSenderInterface,
+} from "./mail-sink.ts";
 import { startCollabServer, type CollabServer } from "./server.ts";
 import { createTempDb } from "./temp-db.ts";
 
@@ -1632,5 +1637,121 @@ describe("sharing, roles, invitations, and security enforcement", () => {
       await probeIdentity(room.roomId, ClientId.make("shared-tab")),
       room.member.principalId,
     );
+  });
+
+  it("allows safe retry after failed mail delivery without ever sending twice after a success", async () => {
+    let failCarolOnce = true;
+    const delivered: InviteMailMessage[] = [];
+    const failedUrls: string[] = [];
+
+    const flakyMailSender: MailSenderInterface = {
+      send: (message) => {
+        if (message.to === "carol-retry@example.test" && failCarolOnce) {
+          failCarolOnce = false;
+          failedUrls.push(message.inviteUrl);
+
+          return Effect.fail(
+            new MailDeliveryError({ recipient: message.to, reason: "Simulated SMTP failure" }),
+          );
+        }
+
+        delivered.push(message);
+
+        return Effect.void;
+      },
+      readSent: Effect.succeed(delivered),
+    };
+
+    const { server } = await spawn({ mailSender: flakyMailSender });
+    const doc = starterDesign();
+    const room = await createSharedRoom(server, doc, "team");
+
+    // Attempt 1: Bob succeeds, Carol fails mail delivery.
+    const attempt1Resp = await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({
+        recipients: [
+          { email: "bob-ok@example.test", role: "editor" },
+          { email: "carol-retry@example.test", role: "viewer" },
+        ],
+      }),
+    });
+
+    assert.strictEqual(attempt1Resp.status, 201);
+    const attempt1 = decodeInviteCreate(await attempt1Resp.json());
+    assert.deepStrictEqual(
+      attempt1.created.map((item) => item.email),
+      ["bob-ok@example.test"],
+    );
+    assert.strictEqual(attempt1.deliveryFailures.length, 1);
+    assert.strictEqual(attempt1.deliveryFailures[0]?.email, "carol-retry@example.test");
+
+    // Undelivered failed token must be revoked so it cannot be redeemed.
+    const failedToken = extractInviteTokenFromUrl(failedUrls[0] ?? "");
+
+    const failedInspect = await fetch(server.url + "/api/invitations/inspect", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + failedToken,
+      },
+    });
+
+    assert.strictEqual(failedInspect.status, 410);
+
+    // Attempt 2: Retry both Bob and Carol -> Bob is skipped (never sent twice!), Carol succeeds!
+    const attempt2Resp = await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({
+        recipients: [
+          { email: "bob-ok@example.test", role: "editor" },
+          { email: "carol-retry@example.test", role: "viewer" },
+        ],
+      }),
+    });
+
+    assert.strictEqual(attempt2Resp.status, 201);
+    const attempt2 = decodeInviteCreate(await attempt2Resp.json());
+    assert.deepStrictEqual(
+      attempt2.created.map((item) => item.email),
+      ["carol-retry@example.test"],
+    );
+    assert.deepStrictEqual(attempt2.skipped, [
+      { email: "bob-ok@example.test", reason: "already_invited" },
+    ]);
+    assert.strictEqual(attempt2.deliveryFailures.length, 0);
+
+    // Attempt 3: Retrying Carol after success skips her and never sends twice.
+    const attempt3Resp = await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({
+        recipients: [{ email: "carol-retry@example.test", role: "viewer" }],
+      }),
+    });
+
+    assert.strictEqual(attempt3Resp.status, 201);
+    const attempt3 = decodeInviteCreate(await attempt3Resp.json());
+    assert.strictEqual(attempt3.created.length, 0);
+    assert.deepStrictEqual(attempt3.skipped, [
+      { email: "carol-retry@example.test", reason: "already_invited" },
+    ]);
+
+    assert.strictEqual(delivered.filter((m) => m.to === "bob-ok@example.test").length, 1);
+    assert.strictEqual(delivered.filter((m) => m.to === "carol-retry@example.test").length, 1);
   });
 });
