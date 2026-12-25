@@ -2,6 +2,11 @@ import { Array as Arr, Effect, Predicate, Schema, Struct } from "effect";
 import {
   editableRoots,
   ColorToken,
+  canSize,
+  layerModes,
+  tokenValue,
+  type ModeValue,
+  type ThemeModeId,
   numberProperties,
   numberValue,
   validNumberBinding,
@@ -36,17 +41,23 @@ class InvalidTypographyToken extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("InvalidTypographyToken", { reason: Schema.String }) {}
 
-type Token<Id extends string, Value> = {
+type Token<Id extends string, Value> = ModeValue<Value> & {
   readonly id: Id;
   readonly name: string;
-  readonly value: Value;
 };
 
 export type TokenCommand<Id extends string, Value> =
   | { readonly kind: "create"; readonly id: Id; readonly name: string; readonly layerId: LayerId }
   | { readonly kind: "bind"; readonly id: Id; readonly layerId: LayerId }
   | { readonly kind: "detach"; readonly layerId: LayerId }
-  | ({ readonly kind: "edit" } & Token<Id, Value>)
+  | {
+      readonly kind: "edit";
+      readonly id: Id;
+      readonly name: string;
+      readonly value: Value;
+      readonly modeId?: ThemeModeId;
+    }
+  | { readonly kind: "reset"; readonly id: Id; readonly modeId: ThemeModeId }
   | { readonly kind: "delete"; readonly id: Id };
 
 export type ColorTokenCommand = TokenCommand<ColorTokenId, string>;
@@ -62,13 +73,20 @@ export type NumberVariableCommand =
 type Page = DesignFile["pages"][number];
 
 function mapPages(
-  pages: DesignFile["pages"],
-  update: (layer: Layer) => Layer,
+  file: DesignFile,
+  update: (layer: Layer, mode: ThemeModeId | null) => Layer,
   skip?: (page: Page, index: number) => boolean,
 ): DesignFile["pages"] {
+  const { pages } = file;
+  const available = file.themeModes ? new Set(file.themeModes.map(({ id }) => id)) : undefined;
+
   const revised = Arr.map(pages, (page, index) => {
     if (skip?.(page, index) === true) return page;
-    const layers = updateLayers(page.layers, update);
+    const modes = available ? layerModes(page.layers, file.themeMode, available) : undefined;
+
+    const layers = updateLayers(page.layers, (layer) =>
+      update(layer, modes?.get(layer.id) ?? null),
+    );
 
     return layers.every((layer, i) => layer === page.layers[i]) ? page : { ...page, layers };
   });
@@ -85,37 +103,103 @@ function detachNumber(layer: Layer, property: NumberProperty): Layer {
     : { ...layer, numberBindings };
 }
 
-/** Raw overrides and foreign pastes detach only the affected properties. */
+/** Match an edit against the old scope before resolving the new parent or document mode. */
 export function reconcileTokens(file: DesignFile, previous?: DesignFile): DesignFile {
   const colors = new Map((file.colorTokens ?? []).map((token) => [token.id, token]));
-  const numbers = new Map((file.numberVariables ?? []).map((variable) => [variable.id, variable]));
+  const numbers = new Map((file.numberVariables ?? []).map((token) => [token.id, token]));
   const types = new Map((file.typographyTokens ?? []).map((token) => [token.id, token]));
+  const themes = new Set(file.themeModes?.map((mode) => mode.id));
+  const prior = new Map<LayerId, ThemeModeId | null>();
+
+  const unchanged = (page: Page, index: number) =>
+    previous?.themeMode === file.themeMode &&
+    previous?.themeModes === file.themeModes &&
+    previous?.numberVariables === file.numberVariables &&
+    previous?.colorTokens === file.colorTokens &&
+    previous?.typographyTokens === file.typographyTokens &&
+    previous?.pages[index]?.layers === page.layers;
+
+  if (previous && ((previous.themeModes?.length ?? 0) > 0 || themes.size > 0)) {
+    for (const [index, page] of previous.pages.entries()) {
+      const current = file.pages[index];
+
+      if (current && unchanged(current, index)) continue;
+
+      for (const [id, mode] of layerModes(page.layers, previous.themeMode)) prior.set(id, mode);
+    }
+  }
 
   const pages = mapPages(
-    file.pages,
-    (layer) => {
-      const next = validFillToken(layer, colors) ? layer : Struct.omit(layer, ["fillToken"]);
+    file,
+    (layer, mode) => {
+      const old = prior.get(layer.id);
+      const source = old === undefined ? mode : old;
 
-      let result: Layer = validTypographyToken(next, types)
-        ? next
-        : Struct.omit(next, ["typographyToken"]);
+      const matches = (valid: (candidate: ThemeModeId | null) => boolean) =>
+        valid(source) ||
+        (old === undefined &&
+          previous !== undefined &&
+          themes.size > 0 &&
+          (valid(null) || previous.themeModes?.some((entry) => valid(entry.id)) === true));
 
-      if (result.numberBindings) {
+      let result = layer;
+
+      if (layer.themeMode != null && !themes.has(layer.themeMode))
+        result = Struct.omit(result, ["themeMode"]);
+
+      if (layer.fillToken !== undefined) {
+        const token = colors.get(layer.fillToken);
+
+        if (!token || !matches((candidate) => validFillToken(layer, colors, candidate)))
+          result = Struct.omit(result, ["fillToken"]);
+        else if (!validFillToken(layer, colors, mode))
+          result = { ...result, fill: tokenValue(token, mode) };
+      }
+
+      if (layer.typographyToken !== undefined) {
+        const token = types.get(layer.typographyToken);
+
+        if (!token || !matches((candidate) => validTypographyToken(layer, types, candidate)))
+          result = Struct.omit(result, ["typographyToken"]);
+        else if (!validTypographyToken(layer, types, mode))
+          result = applyType(result, token.id, tokenValue(token, mode));
+      }
+
+      if (layer.numberBindings) {
         for (const key of numberProperties) {
-          if (!validNumberBinding(result, key, numbers)) result = detachNumber(result, key);
+          const id = layer.numberBindings[key];
+
+          if (id === undefined) continue;
+          const token = numbers.get(id);
+
+          if (!token || !matches((candidate) => validNumberBinding(layer, key, numbers, candidate)))
+            result = detachNumber(result, key);
+          else if (!validNumberBinding(layer, key, numbers, mode))
+            result = assignNumber(result, key, tokenValue(token, mode));
         }
       }
 
       return result;
     },
-    (page, index) =>
-      previous?.numberVariables === file.numberVariables &&
-      previous?.colorTokens === file.colorTokens &&
-      previous?.typographyTokens === file.typographyTokens &&
-      previous?.pages[index]?.layers === page.layers,
+    unchanged,
   );
 
   return pages === file.pages ? file : { ...file, pages };
+}
+
+function applyType(layer: Layer, id: TypographyTokenId, value: TypographyToken["value"]): Layer {
+  return { ...layer, ...value, bold: value.typography.weight >= 700, typographyToken: id };
+}
+
+export function removeOverride<Value, Item extends ModeValue<Value>>(
+  item: Item,
+  modeId: ThemeModeId,
+) {
+  const overrides = item.overrides?.filter((entry) => entry.modeId !== modeId);
+
+  if (!overrides || overrides.length === item.overrides?.length) return item;
+
+  return overrides.length ? { ...item, overrides } : Struct.omit(item, ["overrides"]);
 }
 
 type TokenTarget<Id extends string, Value> = {
@@ -185,11 +269,12 @@ function updateToken<Id extends string, Value>(
         if (!token) return yield* Effect.fail("Token not found.");
 
         if (current === command.id) return file;
-        next = target.apply(layer, token);
+        const mode = layerModes(activePage(file).layers, file.themeMode).get(layer.id);
+        next = target.apply(layer, { ...token, value: tokenValue(token, mode) });
       }
 
       const pages = mapPages(
-        file.pages,
+        file,
         (item) => (item === layer ? next : item),
         (page) => page.id !== file.activePageId,
       );
@@ -202,12 +287,15 @@ function updateToken<Id extends string, Value>(
     if (!token) return yield* Effect.fail("Token not found.");
 
     function replaceUses(id: Id, next?: Token<Id, Value>) {
-      return mapPages(file.pages, (layer) => {
+      return mapPages(file, (layer, mode) => {
         let updated = layer;
 
         for (const target of family.targets) {
           if (target.bound(updated) !== id) continue;
-          updated = next === undefined ? target.detach(updated) : target.apply(updated, next);
+          updated =
+            next === undefined
+              ? target.detach(updated)
+              : target.apply(updated, { ...next, value: tokenValue(next, mode) });
         }
 
         return updated;
@@ -220,12 +308,42 @@ function updateToken<Id extends string, Value>(
       return { ...family.save(items.filter((item) => item !== token)), pages };
     }
 
-    if (!family.valid(command.value)) return yield* Effect.fail("Invalid token value.");
-    const updated = { id: token.id, name: command.name.trim(), value: command.value };
-    const same = family.equal(token.value, updated.value);
+    const { modeId } = command;
 
-    if (same && token.name === updated.name) return file;
+    if (modeId !== undefined && file.themeModes?.some((mode) => mode.id === modeId) !== true)
+      return yield* Effect.fail("Theme mode not found.");
 
+    let updated: Token<Id, Value>;
+
+    if (command.kind === "reset") {
+      updated = removeOverride(token, command.modeId);
+
+      if (updated === token) return file;
+    } else {
+      if (!family.valid(command.value)) return yield* Effect.fail("Invalid token value.");
+      const nextName = command.name.trim();
+
+      const current =
+        modeId === undefined
+          ? token.value
+          : token.overrides?.find((entry) => entry.modeId === modeId)?.value;
+
+      if (current !== undefined && family.equal(current, command.value) && token.name === nextName)
+        return file;
+      updated =
+        modeId === undefined
+          ? { ...token, name: nextName, value: command.value }
+          : {
+              ...token,
+              name: nextName,
+              overrides: [
+                ...(token.overrides ?? []).filter((entry) => entry.modeId !== modeId),
+                { modeId, value: command.value },
+              ],
+            };
+    }
+
+    const same = family.equal(tokenValue(token, modeId), tokenValue(updated, modeId));
     const pages = same ? file.pages : replaceUses(token.id, updated);
 
     return { ...family.save(items.map((item) => (item === token ? updated : item))), pages };
@@ -269,12 +387,7 @@ export const changeTypographyToken = Effect.fn("typographyTokens.change")(functi
         accepts: (layer) => layer.kind === "Text",
         read: typeStyleOf,
         bound: (layer) => layer.typographyToken,
-        apply: (layer, token) => ({
-          ...layer,
-          ...token.value,
-          bold: token.value.typography.weight >= 700,
-          typographyToken: token.id,
-        }),
+        apply: (layer, token) => applyType(layer, token.id, token.value),
         detach: (layer) => Struct.omit(layer, ["typographyToken"]),
       },
     ],
@@ -338,7 +451,7 @@ export const changeNumberVariable = Effect.fn("numberVariables.change")(function
   const zeroDimension =
     command.kind === "bind"
       ? (command.property === "width" || command.property === "height") &&
-        items.some((entry) => entry.id === command.id && entry.value === 0)
+        items.some((entry) => entry.id === command.id && !canSize(entry))
       : command.kind === "edit" &&
         command.value === 0 &&
         file.pages.some((page) =>

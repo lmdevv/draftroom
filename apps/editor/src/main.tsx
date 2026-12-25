@@ -1210,9 +1210,7 @@ function Editor() {
         <ArtboardPresets create={addArtboard} cancel={() => choose("Select")} />
       ) : (
         <Inspector
-          typographyTokens={design.typographyTokens}
-          numberVariables={design.numberVariables}
-          colorTokens={design.colorTokens}
+          design={design}
           cssHostRef={setCssHost}
           gradientMode={{ active: gradientEditing, toggle: toggleGradient }}
           guides={{ shown: showGuides, setShown: setShowGuides }}

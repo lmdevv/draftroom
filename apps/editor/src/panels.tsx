@@ -40,6 +40,8 @@ import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
 import { PaintControls, SampleButton, type GradientMode } from "./paint-controls.tsx";
 import { StackControls } from "./stack-controls.tsx";
+import { ActiveMode } from "./token-controls.tsx";
+import { ThemeControls, currentMode } from "./theme-controls.tsx";
 import { NumberVariables } from "./number-variables.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
@@ -695,9 +697,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
-  numberVariables: DesignFile["numberVariables"];
-  typographyTokens: DesignFile["typographyTokens"];
-  colorTokens: DesignFile["colorTokens"];
+  design: DesignFile;
   cssHostRef: Ref<HTMLDivElement>;
   gradientMode: GradientMode;
   guides: GuideVisibility;
@@ -727,9 +727,7 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
-  typographyTokens,
-  numberVariables,
-  colorTokens,
+  design,
   cssHostRef,
   gradientMode,
   guides,
@@ -756,6 +754,7 @@ export function Inspector({
   wrap,
   removeFlex,
 }: Details) {
+  const { colorTokens, typographyTokens, numberVariables } = design;
   const first = layers[0];
   const [showCss, setShowCss] = useState(false);
 
@@ -805,6 +804,7 @@ export function Inspector({
         {css}
         {selection.size === 0 ? (
           <>
+            <ThemeControls design={design} />
             <section>
               <label className="canvas-option">
                 <input
@@ -895,6 +895,7 @@ export function Inspector({
   const widthMode = effectiveSizingMode(first.widthSizing, canHug, canFill);
   const heightMode = effectiveSizingMode(first.heightSizing, canHug, canFill);
   const isFrame = kind === "Frame" && first.group !== true;
+  const theme = currentMode(design, scene, first);
 
   return (
     <aside className="right" key={id}>
@@ -985,86 +986,91 @@ export function Inspector({
         ) : null}
       </section>
       {css}
-      {layers.length === 1 ? (
-        <>
-          <section>
-            <div className="fill-head">
-              <h2>Layout</h2>
-              {widthMode !== "fixed" || heightMode !== "fixed" ? (
-                <RenderedSize key={id} layer={first} stage={stage} />
-              ) : null}
-            </div>
-            <div className="fields">
-              {inStack ? (
+      <ActiveMode value={theme}>
+        {layers.length === 1 ? (
+          <>
+            <section>
+              <div className="fill-head">
+                <h2>Layout</h2>
+                {widthMode !== "fixed" || heightMode !== "fixed" ? (
+                  <RenderedSize key={id} layer={first} stage={stage} />
+                ) : null}
+              </div>
+              <div className="fields">
+                {inStack ? (
+                  <SelectField
+                    label="Position"
+                    value={inFlow ? "flow" : "absolute"}
+                    options={positionOptions}
+                    onChange={(mode) => setAbsolute(first, mode)}
+                  />
+                ) : null}
+                {inFlow ? null : (
+                  <>
+                    <MetricInput label="X" field="x" layer={first} />
+                    <MetricInput label="Y" field="y" layer={first} />
+                  </>
+                )}
+                {widthMode === "fixed" ? (
+                  <MetricInput label="W" field="width" layer={first} />
+                ) : null}
+                {heightMode === "fixed" ? (
+                  <MetricInput label="H" field="height" layer={first} />
+                ) : null}
                 <SelectField
-                  label="Position"
-                  value={inFlow ? "flow" : "absolute"}
-                  options={positionOptions}
-                  onChange={(mode) => setAbsolute(first, mode)}
+                  label="Width sizing"
+                  value={widthMode}
+                  options={sizingChoices}
+                  onChange={(mode) => update(id, { widthSizing: { ...widthSizing, mode } })}
                 />
-              ) : null}
-              {inFlow ? null : (
-                <>
-                  <MetricInput label="X" field="x" layer={first} />
-                  <MetricInput label="Y" field="y" layer={first} />
-                </>
-              )}
-              {widthMode === "fixed" ? <MetricInput label="W" field="width" layer={first} /> : null}
-              {heightMode === "fixed" ? (
-                <MetricInput label="H" field="height" layer={first} />
-              ) : null}
-              <SelectField
-                label="Width sizing"
-                value={widthMode}
-                options={sizingChoices}
-                onChange={(mode) => update(id, { widthSizing: { ...widthSizing, mode } })}
-              />
-              <SelectField
-                label="Height sizing"
-                value={heightMode}
-                options={sizingChoices}
-                onChange={(mode) => update(id, { heightSizing: { ...heightSizing, mode } })}
-              />
-              <SizeLimits id={id} widthSizing={widthSizing} heightSizing={heightSizing} />
-              <MetricInput label="°" field="rotation" layer={first} />
-              {kind === "Ellipse" || kind === "Text" || first.group === true ? null : (
-                <CornerControls layer={first} />
-              )}
-              {parent !== undefined && !inFlow ? (
-                <>
-                  <SelectField
-                    label="Horizontal pin"
-                    value={pins.horizontal}
-                    options={horizontalPinOptions}
-                    onChange={(horizontal) => update(id, { pins: { ...pins, horizontal } })}
-                  />
-                  <SelectField
-                    label="Vertical pin"
-                    value={pins.vertical}
-                    options={verticalPinOptions}
-                    onChange={(vertical) => update(id, { pins: { ...pins, vertical } })}
-                  />
-                </>
-              ) : null}
-            </div>
-          </section>
-          {isFrame ? <FrameControls layer={first} /> : null}
-          <NumberVariables layer={first} variables={numberVariables ?? []} />
-          {isFrame ? <GuideControls key={id} layer={first} visibility={guides} /> : null}
-        </>
-      ) : null}
-      <PaintControls
-        colorTokens={colorTokens}
-        gradientMode={gradientMode}
-        styles={styles}
-        sample={sample}
-        layers={layers}
-        selection={selection}
-        swap={swap}
-      />
-      {layers.length === 1 && kind === "Text" ? (
-        <TypographyControls layer={first} tokens={typographyTokens ?? []} />
-      ) : null}
+                <SelectField
+                  label="Height sizing"
+                  value={heightMode}
+                  options={sizingChoices}
+                  onChange={(mode) => update(id, { heightSizing: { ...heightSizing, mode } })}
+                />
+                <SizeLimits id={id} widthSizing={widthSizing} heightSizing={heightSizing} />
+                <MetricInput label="°" field="rotation" layer={first} />
+                {kind === "Ellipse" || kind === "Text" || first.group === true ? null : (
+                  <CornerControls layer={first} />
+                )}
+                {parent !== undefined && !inFlow ? (
+                  <>
+                    <SelectField
+                      label="Horizontal pin"
+                      value={pins.horizontal}
+                      options={horizontalPinOptions}
+                      onChange={(horizontal) => update(id, { pins: { ...pins, horizontal } })}
+                    />
+                    <SelectField
+                      label="Vertical pin"
+                      value={pins.vertical}
+                      options={verticalPinOptions}
+                      onChange={(vertical) => update(id, { pins: { ...pins, vertical } })}
+                    />
+                  </>
+                ) : null}
+              </div>
+            </section>
+            {isFrame ? <FrameControls layer={first} /> : null}
+            {isFrame ? <ThemeControls design={design} frame={first} /> : null}
+            <NumberVariables layer={first} variables={numberVariables ?? []} />
+            {isFrame ? <GuideControls key={id} layer={first} visibility={guides} /> : null}
+          </>
+        ) : null}
+        <PaintControls
+          colorTokens={colorTokens}
+          gradientMode={gradientMode}
+          styles={styles}
+          sample={sample}
+          layers={layers}
+          selection={selection}
+          swap={swap}
+        />
+        {layers.length === 1 && kind === "Text" ? (
+          <TypographyControls layer={first} tokens={typographyTokens ?? []} />
+        ) : null}
+      </ActiveMode>
       {selection.size === 1 ? (
         <ExportControls {...exportControls} stage={stage} layer={first} />
       ) : null}

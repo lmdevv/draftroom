@@ -5,6 +5,8 @@ import { documentSchema, editableRoots, type Sheet, type Layer, type LayerId } f
 
 export { constrained } from "./resize.ts";
 
+export { changeTheme, type ThemeCommand } from "./themes.ts";
+
 export { copyLayers, indexBranches } from "./copy.ts";
 
 export { decodeLayers, encodeLayers, layerClipboardMarker } from "./transfer.ts";
@@ -26,6 +28,11 @@ export type { LayerOrder } from "./order.ts";
 
 export {
   blendModes,
+  ThemeMode,
+  ThemeModeId,
+  layerModes,
+  tokenValue,
+  type ModeValue,
   NumberVariable,
   NumberVariableId,
   numberProperties,

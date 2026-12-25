@@ -1,6 +1,9 @@
 import { Array as Arr, Effect, Predicate, Schema, Struct } from "effect";
 import {
   ColorToken,
+  ThemeModeId,
+  ThemeMode,
+  layerModes,
   NumberVariable,
   numberProperties,
   validNumberBinding,
@@ -81,6 +84,8 @@ const design = Schema.Struct({
   activePageId: PageId,
   pages: Schema.NonEmptyArray(page),
   dividers: Schema.optionalKey(Schema.Array(divider)),
+  themeModes: Schema.optionalKey(Schema.Array(ThemeMode)),
+  themeMode: Schema.optionalKey(ThemeModeId),
   numberVariables: Schema.optionalKey(Schema.Array(NumberVariable)),
   colorTokens: Schema.optionalKey(Schema.Array(ColorToken)),
   typographyTokens: Schema.optionalKey(Schema.Array(TypographyToken)),
@@ -93,6 +98,8 @@ const design = Schema.Struct({
       colorTokens = [],
       typographyTokens = [],
       numberVariables = [],
+      themeModes = [],
+      themeMode,
     }) => {
       const ids = new Set<string>();
       const layers = new Set<LayerId>();
@@ -100,24 +107,49 @@ const design = Schema.Struct({
       const types = tokenIndex(typographyTokens);
 
       const numbers = tokenIndex(numberVariables);
+      const themes = tokenIndex(themeModes);
 
-      if (!numbers || !colors || !types) return false;
+      if (
+        !numbers ||
+        !colors ||
+        !types ||
+        !themes ||
+        (themeMode !== undefined && !themes.has(themeMode))
+      )
+        return false;
+
+      for (const token of [...colorTokens, ...typographyTokens, ...numberVariables]) {
+        if (token.overrides === undefined) continue;
+        const seen = new Set<ThemeModeId>();
+
+        for (const { modeId } of token.overrides) {
+          if (!themes.has(modeId) || seen.has(modeId)) return false;
+          seen.add(modeId);
+        }
+      }
 
       for (const item of pages) {
         if (ids.has(item.id)) return false;
         ids.add(item.id);
 
+        const modes = layerModes(item.layers, themeMode);
+
         for (const layer of item.layers) {
+          const mode = modes.get(layer.id) ?? null;
+
+          if (mode !== null && !themes.has(mode)) return false;
+
           if (layers.has(layer.id)) return false;
           layers.add(layer.id);
 
           if (
             layer.numberBindings &&
-            !numberProperties.every((key) => validNumberBinding(layer, key, numbers))
+            !numberProperties.every((key) => validNumberBinding(layer, key, numbers, mode))
           )
             return false;
 
-          if (!validFillToken(layer, colors) || !validTypographyToken(layer, types)) return false;
+          if (!validFillToken(layer, colors, mode) || !validTypographyToken(layer, types, mode))
+            return false;
         }
       }
 
@@ -154,6 +186,7 @@ export type PageCommand =
 
 function hasBinding(layer: Layer) {
   return (
+    layer.themeMode !== undefined ||
     layer.numberBindings !== undefined ||
     layer.fillToken !== undefined ||
     layer.typographyToken !== undefined
@@ -167,7 +200,7 @@ export function fromSheet(sheet: Sheet): DesignFile {
   const layers = sheet.layers.some(hasBinding)
     ? sheet.layers.map((layer) =>
         hasBinding(layer)
-          ? Struct.omit(layer, ["fillToken", "typographyToken", "numberBindings"])
+          ? Struct.omit(layer, ["fillToken", "typographyToken", "numberBindings", "themeMode"])
           : layer,
       )
     : sheet.layers;

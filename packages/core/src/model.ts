@@ -24,11 +24,43 @@ export type ColorTokenId = typeof ColorTokenId.Type;
 
 const tokenName = Schema.NonEmptyString.check(Schema.makeFilter((name) => name === name.trim()));
 
+export const ThemeModeId = tokenId
+  .check(Schema.makeFilter((id) => id !== "base" && id !== "inherit"))
+  .pipe(Schema.brand("ThemeModeId"));
+
+export type ThemeModeId = typeof ThemeModeId.Type;
+
+export const ThemeMode = Schema.Struct({
+  id: ThemeModeId,
+  name: tokenName.check(Schema.makeFilter((name) => !/^(base|inherit)$/i.test(name))),
+});
+
+export type ThemeMode = typeof ThemeMode.Type;
+
+export type ModeValue<Value> = {
+  readonly value: Value;
+  readonly overrides?: readonly { readonly modeId: ThemeModeId; readonly value: Value }[];
+};
+
+export function tokenValue<Value>(
+  token: ModeValue<Value>,
+  modeId: ThemeModeId | null | undefined,
+): Value {
+  return token.overrides?.find((entry) => entry.modeId === modeId)?.value ?? token.value;
+}
+
+function values<S extends Schema.Top>(value: S) {
+  return {
+    value,
+    overrides: Schema.optionalKey(Schema.Array(Schema.Struct({ modeId: ThemeModeId, value }))),
+  };
+}
+
 /** File-scoped solid fill color token with a trimmed nonblank name and six-digit hex value. */
 export const ColorToken = Schema.Struct({
   id: ColorTokenId,
   name: tokenName,
-  value: color,
+  ...values(color),
 });
 
 export type ColorToken = typeof ColorToken.Type;
@@ -40,7 +72,7 @@ export type TypographyTokenId = typeof TypographyTokenId.Type;
 export const TypographyToken = Schema.Struct({
   id: TypographyTokenId,
   name: tokenName,
-  value: Schema.Struct({ fontSize: dimension, typography: Typography }),
+  ...values(Schema.Struct({ fontSize: dimension, typography: Typography })),
 });
 
 export type TypographyToken = typeof TypographyToken.Type;
@@ -105,7 +137,7 @@ export type NumberVariableId = typeof NumberVariableId.Type;
 export const NumberVariable = Schema.Struct({
   id: NumberVariableId,
   name: tokenName,
-  value: spacing,
+  ...values(spacing),
 });
 
 export type NumberVariable = typeof NumberVariable.Type;
@@ -243,6 +275,7 @@ export const Layer = Schema.Struct({
   fillEnabled: Schema.optionalKey(Schema.Boolean),
   fillOpacity: Schema.optionalKey(opacity),
   fillToken: Schema.optionalKey(ColorTokenId),
+  themeMode: Schema.optionalKey(Schema.NullOr(ThemeModeId)),
   numberBindings: Schema.optionalKey(numberBindings),
   border: Schema.optionalKey(stroke),
   textStroke: Schema.optionalKey(stroke),
@@ -278,13 +311,37 @@ export const Layer = Schema.Struct({
 
 export type Layer = typeof Layer.Type;
 
-/** Bound layers keep a resolved solid fill for rendering and portable copies. */
-export function validFillToken(layer: Layer, tokens: ReadonlyMap<ColorTokenId, ColorToken>) {
+/** Frames inherit from their parent. Explicit null opts out of any enclosing mode. */
+export function layerModes(
+  layers: readonly Layer[],
+  documentMode?: ThemeModeId,
+  available?: ReadonlySet<ThemeModeId>,
+) {
+  const modes = new Map<LayerId, ThemeModeId | null>();
+
+  for (const layer of layers) {
+    const inherited = layer.parent === null ? documentMode : modes.get(layer.parent);
+    const override = layer.themeMode;
+    const missing = override != null && available !== undefined && !available.has(override);
+    modes.set(layer.id, override === undefined || missing ? (inherited ?? null) : override);
+  }
+
+  return modes;
+}
+
+export function validFillToken(
+  layer: Layer,
+  tokens: ReadonlyMap<ColorTokenId, ColorToken>,
+  mode: ThemeModeId | null,
+) {
+  if (layer.fillToken === undefined) return true;
+  const token = tokens.get(layer.fillToken);
+
   return (
-    layer.fillToken === undefined ||
-    (layer.group !== true &&
-      Predicate.isString(layer.fill) &&
-      tokens.get(layer.fillToken)?.value.toLowerCase() === layer.fill.toLowerCase())
+    layer.group !== true &&
+    Predicate.isString(layer.fill) &&
+    token !== undefined &&
+    tokenValue(token, mode).toLowerCase() === layer.fill.toLowerCase()
   );
 }
 
@@ -324,13 +381,22 @@ export function validNumberBinding(
   layer: Layer,
   property: NumberProperty,
   variables: ReadonlyMap<NumberVariableId, NumberVariable>,
+  mode: ThemeModeId | null,
 ) {
   const id = layer.numberBindings?.[property];
 
   if (id === undefined) return true;
   const variable = variables.get(id);
 
-  return variable !== undefined && numberValue(layer, property) === variable.value;
+  if (!variable) return false;
+
+  if ((property === "width" || property === "height") && !canSize(variable)) return false;
+
+  return numberValue(layer, property) === tokenValue(variable, mode);
+}
+
+export function canSize(variable: NumberVariable) {
+  return variable.value > 0 && variable.overrides?.some((entry) => entry.value === 0) !== true;
 }
 
 export function typeStyleOf(layer: Layer): TypographyToken["value"] {
@@ -340,12 +406,15 @@ export function typeStyleOf(layer: Layer): TypographyToken["value"] {
 export function validTypographyToken(
   layer: Layer,
   tokens: ReadonlyMap<TypographyTokenId, TypographyToken>,
+  mode: ThemeModeId | null,
 ) {
   if (layer.typographyToken === undefined) return true;
   const token = tokens.get(layer.typographyToken);
 
   return (
-    layer.kind === "Text" && token !== undefined && sameTypeStyle(typeStyleOf(layer), token.value)
+    layer.kind === "Text" &&
+    token !== undefined &&
+    sameTypeStyle(typeStyleOf(layer), tokenValue(token, mode))
   );
 }
 
@@ -383,6 +452,9 @@ export function validTree(doc: Pick<Sheet, "layers">) {
 
   for (const layer of doc.layers) {
     if (ids.has(layer.id) || (layer.parent !== null && !frames.has(layer.parent))) return false;
+
+    if (layer.themeMode !== undefined && (layer.kind !== "Frame" || layer.group === true))
+      return false;
 
     if (layer.parent === null && layer.pins != null) return false;
 

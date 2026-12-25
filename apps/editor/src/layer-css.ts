@@ -1,9 +1,10 @@
 import { Predicate, Struct } from "effect";
 import type { CSSProperties } from "react";
-import { typographyOf, type Layer } from "@draftroom/core";
+import { typographyOf, typeStyleOf, type Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { declarations } from "./export-html.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
+import { tokenTypeStyle } from "./theme-css.ts";
 import { textBox, typeStyle } from "./typography.ts";
 
 function selectorSlug(layer: Layer): string {
@@ -51,15 +52,17 @@ function layerProperties(layer: Layer, parent: Layer | undefined): CSSProperties
     case "Text": {
       const type = typographyOf(layer);
 
-      return {
-        ...base,
-        margin: 0,
-        fontSize: layer.fontSize,
-        ...typeStyle(type),
-        whiteSpace: "pre-wrap",
-        overflowWrap: "break-word",
-        ...Struct.omit(textBox(type), ["maxHeight"]),
-      };
+      const properties =
+        layer.typographyToken === undefined
+          ? {
+              fontSize: layer.fontSize,
+              ...typeStyle(type),
+              whiteSpace: "pre-wrap",
+              ...Struct.omit(textBox(type), ["maxHeight"]),
+            }
+          : tokenTypeStyle(typeStyleOf(layer));
+
+      return { ...base, margin: 0, overflowWrap: "break-word", ...properties };
     }
 
     case "Rectangle":
@@ -119,6 +122,8 @@ const tokenProperties = new Set([
   "text-align",
   "text-transform",
   "text-decoration",
+  "display",
+  "-webkit-box-orient",
   "-webkit-line-clamp",
   "text-overflow",
   "white-space",

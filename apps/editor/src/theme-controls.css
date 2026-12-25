@@ -1,0 +1,49 @@
+.theme-controls .fill-head {
+  margin-bottom: 0;
+}
+.theme-controls .fill-head h2 {
+  margin-right: auto;
+}
+.theme-controls .theme-fields,
+.theme-controls form {
+  display: grid;
+  gap: 6px;
+  margin-top: 10px;
+}
+.theme-controls .frame-select {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  height: auto;
+  gap: 2px;
+  padding-block: 6px;
+}
+.theme-controls .frame-select span {
+  font-size: 10px;
+}
+.theme-controls .frame-select select {
+  text-align: left;
+  text-overflow: ellipsis;
+}
+.theme-controls code,
+.theme-controls small,
+.token-source {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.theme-controls code {
+  user-select: all;
+}
+.theme-controls [role="alert"] {
+  color: #ae3423;
+}
+.token-source {
+  display: block;
+  margin-top: 5px;
+}
+.token-controls .reset-mode {
+  justify-content: flex-start;
+  color: var(--accent);
+  font-size: 11px;
+}

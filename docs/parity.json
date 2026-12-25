@@ -1474,7 +1474,7 @@
       "id": "styles.theme-modes",
       "area": "styles",
       "title": "Multi-mode themes (light, dark, brand)",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Defining variable modes such as Light and Dark lets a document or individual artboard switch theme modes live on the canvas and in generated CSS.",
       "acceptanceCriteria": [
         "Assigning Light mode to one artboard and Dark mode to a sibling artboard renders both simultaneously with distinct resolved token values.",
@@ -1482,10 +1482,10 @@
         "Exported CSS emits mode-scoped custom property overrides accurately."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/theme-modes.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Beacon shows sibling frames with shared color, spacing and type bindings under different modes. Chromium checks nested inheritance, explicit Base, reset, rename, deletion, undo, reload and JSON reopen. An offline page loads the downloaded stylesheet with copied layer CSS and checks nested resets and overrides. packages/core/src/themes.test.ts covers moved branches and inactive locked layers. Direct comparison remains open."
     },
     {
       "id": "styles.token-export",
@@ -1502,7 +1502,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "The CSS download has offline browser coverage in apps/editor/e2e/theme-modes.spec.ts. apps/editor/src/theme-css.test.ts checks stable selectors and complete property sets. Grouping, aliases, structured token JSON and re-import remain open."
     },
     {
       "id": "components.create-and-instantiate",

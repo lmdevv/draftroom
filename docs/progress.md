@@ -436,8 +436,16 @@ The [Slip browser tests](../apps/editor/e2e/number-variables.spec.ts) link a fra
 
 A separate offline page checks fallback values and a CSS override. Tests also cover wrapped row and column gaps, independent corners in clockwise order, fractional values and pin constraints. [Core tests](../packages/core/src/number-variables.test.ts) cover protected and inactive layers, legacy files and invalid references. Grid gaps remain open with CSS Grid. Direct comparison remains pending.
 
+## Document and frame themes
+
+At `bab0009` the Beacon fixture could link colors and numbers but offered no theme controls. Modes now apply to the document or an individual frame. Descendants inherit the nearest mode unless a frame chooses Base or another mode. A mode can override a token’s color, numeric value or whole text style. Selecting Base edits the shared default. Reset removes one override. Deleting a mode clears its references and restores inheritance. Each command records one revision.
+
+The [Beacon browser tests](../apps/editor/e2e/theme-modes.spec.ts) show Day and Night frames side by side with 16 and 32 px gaps and 30 and 24 px nested headings. I inspected both frames at 1440 pixels and the renamed mode in the 900 pixel inspector. Undo, redo, reload and opening a downloaded document keep the expected links. The tests also create a document mode with no selection, switch nested frames, reject duplicate names and undo a confirmed deletion. [Core tests](../packages/core/src/themes.test.ts) exercise reparenting, protected layers, malformed documents and independent overrides.
+
+The theme download provides complete CSS scopes so a nested frame can clear an inherited line clamp as well as change colors and dimensions. A fresh offline Chromium page loads the downloaded file with two inspected rules, then switches modes using the exported attributes. [CSS tests](../apps/editor/src/theme-css.test.ts) check the individual custom properties. Direct comparison remains pending.
+
 ## Next
 
-Add theme modes for document and frame overrides, then export the shared definitions. Keep CSS Grid and its gap variables, multi-fill editing, image fills and border placement open. Team workspaces and collaboration remain outside version one.
+Add structured token JSON export and import, including groups, aliases and mode values. Keep CSS Grid and its gap variables, multi-fill editing, image fills and border placement open. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

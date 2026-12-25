@@ -1,8 +1,16 @@
 import "./token-controls.css";
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { createContext, useContext, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
-import type { LayerId, TokenCommand } from "@draftroom/core";
+import {
+  tokenValue,
+  type ModeValue,
+  type ThemeMode,
+  type LayerId,
+  type TokenCommand,
+} from "@draftroom/core";
 import { SelectField } from "./inspector-fields.tsx";
+
+export const ActiveMode = createContext<ThemeMode | undefined>(undefined);
 
 const labels = {
   color: { item: "color token", name: "Color token name", select: "Fill token" },
@@ -14,7 +22,7 @@ type Props<Id extends string, Value> = {
   layerId: LayerId;
   binding: Id | undefined;
   kind: "color" | "typography" | "number";
-  tokens: readonly { readonly id: Id; readonly name: string; readonly value: Value }[];
+  tokens: readonly (ModeValue<Value> & { readonly id: Id; readonly name: string })[];
   identify: (id: string) => Id;
   dispatch: (command: TokenCommand<Id, Value>) => string | undefined;
   renderFields: (value: Value, update: (next: Value) => void) => ReactNode;
@@ -22,7 +30,7 @@ type Props<Id extends string, Value> = {
 };
 
 /** Keep a readable, stable CSS property even when the token is renamed. */
-function tokenId(name: string) {
+export function tokenId(name: string) {
   const slug =
     name
       .toLowerCase()
@@ -43,7 +51,14 @@ function revealError(alert: HTMLParagraphElement | null) {
   alert.scrollIntoView({ block: "nearest" });
 }
 
-export function TokenControls<Id extends string, Value>({
+export function TokenControls<Id extends string, Value>(props: Props<Id, Value>) {
+  const mode = useContext(ActiveMode);
+
+  return <TokenForm key={mode?.id ?? "base"} mode={mode} {...props} />;
+}
+
+function TokenForm<Id extends string, Value>({
+  mode,
   layerId,
   binding,
   kind,
@@ -52,7 +67,7 @@ export function TokenControls<Id extends string, Value>({
   dispatch,
   renderFields,
   children,
-}: Props<Id, Value>) {
+}: Props<Id, Value> & { mode: ThemeMode | undefined }) {
   type Draft =
     | Extract<TokenCommand<Id, Value>, { kind: "edit" }>
     | { kind: "create"; name: string };
@@ -103,7 +118,15 @@ export function TokenControls<Id extends string, Value>({
               className="fill-toggle"
               title={"Edit " + item}
               aria-label={"Edit " + item}
-              onClick={() => setDraft({ kind: "edit", ...bound })}
+              onClick={() =>
+                setDraft({
+                  kind: "edit",
+                  name: bound.name,
+                  id: bound.id,
+                  value: tokenValue(bound, mode?.id),
+                  ...(mode && { modeId: mode.id }),
+                })
+              }
             >
               <Pencil />
             </button>
@@ -145,7 +168,20 @@ export function TokenControls<Id extends string, Value>({
           </label>
           {draft.kind === "edit" ? (
             <>
-              <small>Changes apply across all pages. Deleting keeps the current style.</small>
+              <small>
+                {mode
+                  ? "Value for " + mode.name + " only. Names and deletion apply to all modes."
+                  : "Changes apply across all pages. Deleting keeps the current style."}
+              </small>
+              {mode && bound?.overrides?.some((entry) => entry.modeId === mode.id) === true ? (
+                <button
+                  type="button"
+                  className="reset-mode"
+                  onClick={() => commit({ kind: "reset", id: draft.id, modeId: mode.id })}
+                >
+                  Reset to Base
+                </button>
+              ) : null}
               {renderFields(draft.value, (value) => setDraft({ ...draft, value }))}
             </>
           ) : null}
@@ -173,6 +209,14 @@ export function TokenControls<Id extends string, Value>({
         <p role="alert" ref={revealError}>
           {error}
         </p>
+      ) : null}
+      {draft === undefined && mode && bound ? (
+        <small className="token-source">
+          {mode.name} ·{" "}
+          {bound.overrides?.some((entry) => entry.modeId === mode.id) === true
+            ? "Override"
+            : "Using Base"}
+        </small>
       ) : null}
       {draft?.kind !== "edit" ? children : null}
     </div>

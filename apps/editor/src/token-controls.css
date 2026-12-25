@@ -43,13 +43,13 @@
   line-height: 1.5;
   color: var(--muted);
 }
-.token-controls form > .token-row button {
+:is(.theme-controls, .token-controls) form > .token-row button {
   height: 28px;
   background: var(--soft);
   padding: 0 9px;
   font-size: 11px;
 }
-.token-controls form > .token-row button[type="submit"] {
+:is(.theme-controls, .token-controls) form > .token-row button[type="submit"] {
   margin-left: auto;
   color: white;
   background: var(--accent);

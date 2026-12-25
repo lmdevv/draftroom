@@ -11,6 +11,7 @@ import {
   activePage,
   changePage,
   changeColorToken,
+  changeTheme,
   changeNumberVariable,
   reconcileTokens,
   changeTypographyToken,
@@ -27,6 +28,7 @@ import {
   type LayerId,
   type Point,
 } from "@draftroom/core";
+import { themeCss } from "./theme-css.ts";
 import { importHtml } from "./import-html.ts";
 import { placeBranches, targetedCopies } from "./layer-transfer.ts";
 import {
@@ -525,6 +527,7 @@ export const session = {
     Effect.runSync(setOpacity(selection, input)),
   pageCommand,
   numberVariable: tokenAction(changeNumberVariable),
+  theme: tokenAction(changeTheme),
   colorToken: tokenAction(changeColorToken),
   typographyToken: tokenAction(changeTypographyToken),
   get: () => Effect.runSync(SubscriptionRef.get(state)),
@@ -603,6 +606,18 @@ export const session = {
               }[reason],
             ),
           StorageFailure: (error) => report(error.reason),
+        }),
+      ),
+    ),
+  downloadThemes: () =>
+    Effect.runSync(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap(({ design }) =>
+          download(new Blob([themeCss(design)], { type: "text/css" }), design.name + ".themes.css"),
+        ),
+        Effect.matchEffect({
+          onSuccess: () => report("Downloaded theme CSS"),
+          onFailure: (error) => report(error.reason),
         }),
       ),
     ),
