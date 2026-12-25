@@ -22,13 +22,16 @@ import {
 } from "@draftroom/core";
 import {
   buildShareLink,
+  isAllowedServerTransport,
   parseInviteFragment,
   parseRoomFragment,
   parseRoomLink,
+  validateServerUrl,
   type RoomConfig,
 } from "./collab-config.ts";
 import { collab, CollabClient } from "./collab-client.ts";
 import { formatPeerLabel } from "./presence-ui.tsx";
+import { createSharedRoom, inspectInvitation } from "./share-client.ts";
 import {
   createMemoryCollabStorage,
   createMemoryLockProvider,
@@ -763,5 +766,90 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
     expect(formatPeerLabel({ name: "Visitor (Guest)", isGuest: true })).toBe("Visitor (Guest)");
     expect(formatPeerLabel({ name: "Alice Admin" })).toBe("Alice Admin");
     expect(formatPeerLabel({ name: "Bob Editor", isGuest: false })).toBe("Bob Editor");
+  });
+
+  it("refuses sending credentials over non-loopback http: or ws: servers", async () => {
+    expect(isAllowedServerTransport("https://collab.example.test")).toBe(true);
+    expect(isAllowedServerTransport("wss://collab.example.test/ws")).toBe(true);
+    expect(isAllowedServerTransport("http://127.0.0.1:4176")).toBe(true);
+    expect(isAllowedServerTransport("http://localhost:4176")).toBe(true);
+    expect(isAllowedServerTransport("ws://[::1]:4176/ws")).toBe(true);
+    expect(isAllowedServerTransport("http://collab.example.test")).toBe(false);
+    expect(isAllowedServerTransport("ws://collab.example.test/ws")).toBe(false);
+
+    const validated = validateServerUrl("http://collab.example.test");
+    expect(validated.ok).toBe(false);
+
+    if (!validated.ok) {
+      expect(validated.reason).toBe("insecure");
+      expect(validated.message).toContain("https://");
+    }
+
+    const fetchSpy = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    try {
+      const createResult = await createSharedRoom({
+        httpUrl: "http://collab.example.test",
+        design: twoFrameDesign(),
+        teamName: "Team",
+        ownerName: "Alice",
+        ownerEmail: "alice@example.test",
+        linkAccess: "team",
+        authToken: Redacted.make("secret-admin-token"),
+      });
+
+      expect(createResult.ok).toBe(false);
+
+      if (!createResult.ok) {
+        expect(createResult.error.code).toBe("InsecureTransport");
+        expect(createResult.error.message).toContain("https://");
+      }
+
+      const inspectResult = await inspectInvitation({
+        httpUrl: "http://192.168.1.50:4176",
+        inviteToken: Redacted.make("secret-invite-token"),
+      });
+
+      expect(inspectResult.ok).toBe(false);
+
+      if (!inspectResult.ok) {
+        expect(inspectResult.error.code).toBe("InsecureTransport");
+      }
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const wsCtorSpy = vi.fn();
+
+    function MockWebSocket(url: string): void {
+      wsCtorSpy(url);
+    }
+
+    vi.stubGlobal("WebSocket", MockWebSocket);
+
+    try {
+      const client = new CollabClient(
+        {
+          ...testRoomConfig("room_insecure_ws"),
+          wsUrl: "ws://collab.example.test/ws",
+          httpUrl: "http://collab.example.test",
+        },
+        {
+          storageBackend: createMemoryCollabStorage(),
+          lockProvider: createMemoryLockProvider(),
+        },
+      );
+
+      await client.start(quietHandlers());
+      expect(wsCtorSpy).not.toHaveBeenCalled();
+      expect(client.getSnapshot().status).toBe("access-denied");
+      expect(client.getSnapshot().accessError?.message).toContain("wss://");
+      client.stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
