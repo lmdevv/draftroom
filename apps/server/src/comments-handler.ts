@@ -19,7 +19,7 @@ import {
 import type * as Access from "./access.ts";
 import type { CommentAuthor } from "./comments-author.ts";
 import type { CommentStore } from "./comments-store.ts";
-import { createRateLimiter, type SlidingWindowLimiter } from "./rate-limit.ts";
+import { clientAddress, createRateLimiter, type SlidingWindowLimiter } from "./rate-limit.ts";
 import type { StorageError } from "./storage.ts";
 
 /** Per-room comment limits and dedicated comment rate-limit options. */
@@ -57,6 +57,8 @@ export interface CommentHttpContext {
     req: IncomingMessage,
     roomId: RoomId,
   ) => Effect.Effect<Access.AccessGrant, Access.AccessDenied | StorageError>;
+  readonly authLimiter: SlidingWindowLimiter;
+  readonly trustProxy: boolean;
   readonly readBody: (req: IncomingMessage, maxBytes: number) => Promise<string | null>;
   readonly maxPayloadBytes: number;
 }
@@ -394,6 +396,7 @@ export async function handleCommentsHttpRequest(
 
     const roomId = parsedRoomId.value;
     const attachmentId = parsedAttachmentId.value;
+    const rateKey = clientAddress(req, ctx.trustProxy);
 
     const grantResult = await Effect.runPromise(
       ctx.authorizeRequest(req, roomId).pipe(
@@ -406,6 +409,21 @@ export async function handleCommentsHttpRequest(
 
     if (!grantResult.ok) {
       if (Predicate.isTagged(grantResult.error, "AccessDenied")) {
+        const decision = ctx.authLimiter.consume(rateKey);
+
+        if (!decision.allowed) {
+          res.setHeader(
+            "Retry-After",
+            String(Math.max(1, Math.ceil(decision.retryAfterMs / 1000))),
+          );
+          sendJson(res, 429, {
+            error: "RateLimited",
+            message: "Too many access attempts. Please wait and try again.",
+          });
+
+          return true;
+        }
+
         sendJson(res, accessDeniedStatus(grantResult.error.code), {
           error: grantResult.error.code,
           message: grantResult.error.reason,
@@ -479,6 +497,7 @@ export async function handleCommentsHttpRequest(
   }
 
   const roomId = parsedRoomId.value;
+  const rateKey = clientAddress(req, ctx.trustProxy);
 
   const grantResult = await Effect.runPromise(
     ctx.authorizeRequest(req, roomId).pipe(
@@ -491,6 +510,18 @@ export async function handleCommentsHttpRequest(
 
   if (!grantResult.ok) {
     if (Predicate.isTagged(grantResult.error, "AccessDenied")) {
+      const decision = ctx.authLimiter.consume(rateKey);
+
+      if (!decision.allowed) {
+        res.setHeader("Retry-After", String(Math.max(1, Math.ceil(decision.retryAfterMs / 1000))));
+        sendJson(res, 429, {
+          error: "RateLimited",
+          message: "Too many access attempts. Please wait and try again.",
+        });
+
+        return true;
+      }
+
       sendJson(res, accessDeniedStatus(grantResult.error.code), {
         error: grantResult.error.code,
         message: grantResult.error.reason,

@@ -229,6 +229,10 @@ export interface InvitationStore {
     readonly teamId: TeamId;
     readonly invitationId: InvitationId;
   }) => Effect.Effect<void, InvitationNotFound | StorageError>;
+  readonly revokePendingInvitationsByActor: (input: {
+    readonly teamId: TeamId;
+    readonly invitedBy: PrincipalId;
+  }) => Effect.Effect<number, StorageError>;
   readonly inspectInvitation: (
     token: Redacted.Redacted,
   ) => Effect.Effect<
@@ -297,6 +301,10 @@ export function openInvitationStore(
 
   const stmtRevokeInvitation = db.prepare(
     "UPDATE invitations SET status = 'revoked', revoked_at = ? WHERE invitation_id = ? AND team_id = ? AND status = 'pending'",
+  );
+
+  const stmtRevokeInvitationsByActor = db.prepare(
+    "UPDATE invitations SET status = 'revoked', revoked_at = ? WHERE team_id = ? AND invited_by = ? AND status = 'pending'",
   );
 
   const stmtInspectByHash = db.prepare(
@@ -554,6 +562,16 @@ export function openInvitationStore(
     return undefined;
   });
 
+  const revokePendingInvitationsByActor = Effect.fn("invitations.revokePendingInvitationsByActor")(
+    function* (input: { readonly teamId: TeamId; readonly invitedBy: PrincipalId }) {
+      return yield* sqlEffect("revokeInvitationsByActor", () => {
+        const result = stmtRevokeInvitationsByActor.run(now(), input.teamId, input.invitedBy);
+
+        return Number(result.changes);
+      });
+    },
+  );
+
   const inspectInvitation = Effect.fn("invitations.inspectInvitation")(function* (
     token: Redacted.Redacted,
   ) {
@@ -660,6 +678,8 @@ export function openInvitationStore(
     createInvitations,
     listPendingInvitations: (teamId) => store.exclusive(listPendingInvitations(teamId)),
     revokeInvitation: (input) => store.exclusive(revokeInvitation(input)),
+    revokePendingInvitationsByActor: (input) =>
+      store.exclusive(revokePendingInvitationsByActor(input)),
     inspectInvitation: (token) => store.exclusive(inspectInvitation(token)),
     acceptInvitation: (token, input) => store.exclusive(acceptInvitation(token, input)),
   };

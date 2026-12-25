@@ -142,6 +142,12 @@ describe("CommentStore", () => {
     expect(store2.getSnapshot().pendingCount).toBe(0);
     expect(store2.getSnapshot().threads).toHaveLength(2);
 
+    // Re-delivering an already-applied CommentAccepted event (e.g. from join backlog) is harmless.
+    collab2.receiveServerMessage(
+      encodeServer(ServerMessage.cases.CommentAccepted.make({ event: peerEvent })),
+    );
+    expect(store2.getSnapshot().threads).toHaveLength(2);
+
     store2.stopCollab();
     collab2.stop();
   });

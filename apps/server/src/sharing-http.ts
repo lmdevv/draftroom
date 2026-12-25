@@ -18,8 +18,8 @@ import {
 import type * as Access from "./access.ts";
 import type { InvitationStore } from "./invitations.ts";
 import type { MailSenderInterface } from "./mail-sink.ts";
-import type { MembersStore } from "./members.ts";
-import type { SlidingWindowLimiter } from "./rate-limit.ts";
+import type { ActiveShareLinkInfo, MembersStore } from "./members.ts";
+import { clientAddress, type SlidingWindowLimiter } from "./rate-limit.ts";
 import type { RoomStore } from "./storage.ts";
 
 const decodeRoomId = Schema.decodeUnknownOption(RoomId);
@@ -182,19 +182,28 @@ function validateInvitePublicUrl(publicWsUrl: string, editorBaseUrl: string): st
   }
 }
 
-function clientRateKey(req: IncomingMessage, trustProxy: boolean): string {
-  if (trustProxy) {
-    const header = req.headers["x-forwarded-for"];
-    const raw = Array.isArray(header) ? header[0] : header;
+function serializeActiveShareLink(
+  link: ActiveShareLinkInfo | null,
+  includeViewOnlyToken: boolean,
+): Schema.Json {
+  if (link === null) return null;
 
-    if (raw !== undefined) {
-      const first = raw.split(",")[0]?.trim();
+  return {
+    linkId: link.linkId,
+    ...(includeViewOnlyToken && link.token !== undefined && { token: Redacted.value(link.token) }),
+    createdAt: link.createdAt,
+    expiresAt: link.expiresAt,
+  };
+}
 
-      if (first !== undefined && first.length > 0) return first;
-    }
+function safeDecodeUriSegment(raw: string | undefined): string | null {
+  if (raw === undefined) return null;
+
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return null;
   }
-
-  return req.socket.remoteAddress ?? "unknown";
 }
 
 function sendJsonResponse(res: ServerResponse, status: number, body: Schema.Json): void {
@@ -267,7 +276,7 @@ async function authorizeRoomHttp(
   roomId: RoomId,
   ctx: SharingHttpContext,
 ): Promise<Access.AccessGrant | null> {
-  const rateKey = clientRateKey(req, ctx.trustProxy);
+  const rateKey = clientAddress(req, ctx.trustProxy);
   const token = ctx.parseBearer(req.headers.authorization);
   const shareToken = parseOptionalHeaderToken(req, "x-draftroom-share-token");
 
@@ -325,7 +334,7 @@ export async function handleSharingHttpRequest(
 ): Promise<boolean> {
   // GET /api/server-info — non-sensitive discovery for the Share dialog.
   if (req.method === "GET" && pathname === "/api/server-info") {
-    const isLoopbackClient = loopbackRemoteAddresses.has(clientRateKey(req, ctx.trustProxy));
+    const isLoopbackClient = loopbackRemoteAddresses.has(clientAddress(req, ctx.trustProxy));
 
     const canCreateWithoutAdminToken =
       ctx.allowLoopbackCreate && ctx.isLoopbackHost && isLoopbackClient;
@@ -344,7 +353,7 @@ export async function handleSharingHttpRequest(
   // POST /api/rooms — protected by server admin credential or active team Admin session
   // (with optional opt-in loopback convenience for local-only servers).
   if (req.method === "POST" && pathname === "/api/rooms") {
-    const rateKey = clientRateKey(req, ctx.trustProxy);
+    const rateKey = clientAddress(req, ctx.trustProxy);
     const token = ctx.parseBearer(req.headers.authorization);
 
     let existingAdminMember: { readonly teamId: TeamId; readonly principalId: PrincipalId } | null =
@@ -513,7 +522,7 @@ export async function handleSharingHttpRequest(
 
   // POST /api/invitations/inspect — read-only preview without consuming the one-time token.
   if (req.method === "POST" && pathname === "/api/invitations/inspect") {
-    const rateKey = clientRateKey(req, ctx.trustProxy);
+    const rateKey = clientAddress(req, ctx.trustProxy);
     const token = ctx.parseBearer(req.headers.authorization);
 
     if (token === undefined) {
@@ -595,7 +604,7 @@ export async function handleSharingHttpRequest(
 
   // POST /api/invitations/accept — atomic one-time redemption creating a member session.
   if (req.method === "POST" && pathname === "/api/invitations/accept") {
-    const rateKey = clientRateKey(req, ctx.trustProxy);
+    const rateKey = clientAddress(req, ctx.trustProxy);
     const token = ctx.parseBearer(req.headers.authorization);
 
     if (token === undefined) {
@@ -743,7 +752,17 @@ export async function handleSharingHttpRequest(
 
   if (roomMatch === null) return false;
 
-  const rawRoomId = decodeURIComponent(roomMatch[1] ?? "");
+  const rawRoomId = safeDecodeUriSegment(roomMatch[1]);
+
+  if (rawRoomId === null) {
+    sendJsonResponse(res, 400, {
+      error: "InvalidPathEncoding",
+      message: "Malformed percent-encoding in URL path.",
+    });
+
+    return true;
+  }
+
   const subpath = roomMatch[2] ?? "";
   const parsedRoomId = decodeRoomId(rawRoomId);
 
@@ -813,7 +832,10 @@ export async function handleSharingHttpRequest(
       teamName: sharing.teamName,
       linkAccess: sharing.linkAccess,
       publicWsUrl: ctx.publicWsUrl,
-      activeShareLink: sharing.activeShareLink === null ? null : { ...sharing.activeShareLink },
+      activeShareLink: serializeActiveShareLink(
+        sharing.activeShareLink,
+        isTeamMember && sharing.linkAccess === "anyone",
+      ),
       currentUser: {
         principalId: grant.principalId,
         displayName: grant.displayName,
@@ -961,11 +983,12 @@ export async function handleSharingHttpRequest(
     const refreshed = await Effect.runPromise(ctx.members.getRoomSharing(roomId));
 
     const activeLink = refreshed?.activeShareLink ?? null;
+    const effectiveLinkAccess = refreshed?.linkAccess ?? nextLinkAccess;
 
     sendJsonResponse(res, 200, {
       roomId,
-      linkAccess: refreshed?.linkAccess ?? nextLinkAccess,
-      activeShareLink: activeLink === null ? null : { ...activeLink },
+      linkAccess: effectiveLinkAccess,
+      activeShareLink: serializeActiveShareLink(activeLink, effectiveLinkAccess === "anyone"),
       ...(newShareLink !== null && { shareLink: newShareLink }),
     });
 
@@ -974,7 +997,10 @@ export async function handleSharingHttpRequest(
 
   // PATCH /api/rooms/:roomId/members/:memberId
   if (memberMatch !== null && req.method === "PATCH") {
-    const parsedMemberId = decodeMemberId(decodeURIComponent(memberMatch[1] ?? ""));
+    const decodedMemberSegment = safeDecodeUriSegment(memberMatch[1]);
+
+    const parsedMemberId =
+      decodedMemberSegment !== null ? decodeMemberId(decodedMemberSegment) : Option.none();
 
     if (Option.isNone(parsedMemberId)) {
       sendJsonResponse(res, 400, { error: "InvalidMemberId" });
@@ -1039,6 +1065,15 @@ export async function handleSharingHttpRequest(
       return true;
     }
 
+    if (!canManageAccessRole(updated.member.role)) {
+      await Effect.runPromise(
+        ctx.invitations.revokePendingInvitationsByActor({
+          teamId: sharing.teamId,
+          invitedBy: updated.member.principalId,
+        }),
+      );
+    }
+
     const teamRooms = await Effect.runPromise(ctx.members.listTeamRooms(sharing.teamId));
 
     const roleLabel = Match.value(updated.member.role).pipe(
@@ -1070,7 +1105,10 @@ export async function handleSharingHttpRequest(
 
   // DELETE /api/rooms/:roomId/members/:memberId
   if (memberMatch !== null && req.method === "DELETE") {
-    const parsedMemberId = decodeMemberId(decodeURIComponent(memberMatch[1] ?? ""));
+    const decodedMemberSegment = safeDecodeUriSegment(memberMatch[1]);
+
+    const parsedMemberId =
+      decodedMemberSegment !== null ? decodeMemberId(decodedMemberSegment) : Option.none();
 
     if (Option.isNone(parsedMemberId)) {
       sendJsonResponse(res, 400, { error: "InvalidMemberId" });
@@ -1118,6 +1156,13 @@ export async function handleSharingHttpRequest(
       return true;
     }
 
+    await Effect.runPromise(
+      ctx.invitations.revokePendingInvitationsByActor({
+        teamId: sharing.teamId,
+        invitedBy: removed.value.principalId,
+      }),
+    );
+
     const teamRooms = await Effect.runPromise(ctx.members.listTeamRooms(sharing.teamId));
 
     ctx.enforcer.disconnectMember(
@@ -1154,7 +1199,7 @@ export async function handleSharingHttpRequest(
       return true;
     }
 
-    const inviteRateKey = clientRateKey(req, ctx.trustProxy) + ":" + sharing.teamId;
+    const inviteRateKey = clientAddress(req, ctx.trustProxy) + ":" + sharing.teamId;
     const rateDecision = ctx.inviteLimiter.consume(inviteRateKey, parsed.value.recipients.length);
 
     if (!rateDecision.allowed) {
@@ -1250,7 +1295,10 @@ export async function handleSharingHttpRequest(
 
   // DELETE /api/rooms/:roomId/invitations/:invitationId
   if (invitationItemMatch !== null && req.method === "DELETE") {
-    const parsedInvId = decodeInvitationId(decodeURIComponent(invitationItemMatch[1] ?? ""));
+    const decodedInvSegment = safeDecodeUriSegment(invitationItemMatch[1]);
+
+    const parsedInvId =
+      decodedInvSegment !== null ? decodeInvitationId(decodedInvSegment) : Option.none();
 
     if (Option.isNone(parsedInvId)) {
       sendJsonResponse(res, 400, { error: "InvalidInvitationId" });

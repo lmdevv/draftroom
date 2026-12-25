@@ -1,0 +1,54 @@
+appId: dev.draftroom.desktop
+productName: Draftroom
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+
+directories:
+  output: release
+  buildResources: build
+
+asar: true
+asarUnpack:
+  - "**/node_modules/@oxc-parser/**"
+  - "**/node_modules/oxc-parser/**"
+
+files:
+  - dist/main.mjs
+  - dist/preload.cjs
+  - dist/preload-shell.cjs
+  - package.json
+  - "!dist/test-entry.mjs"
+  - "!src/**"
+  - "!node_modules/@draftroom/**"
+  - "!node_modules/effect/**"
+  - "!node_modules/ws/**"
+
+extraResources:
+  - from: ../editor/dist
+    to: editor
+
+npmRebuild: false
+publish: null
+
+fileAssociations:
+  - ext: draftroom
+    name: Draftroom Document
+    description: Draftroom design document
+    role: Editor
+    mimeType: application/vnd.draftroom+json
+
+linux:
+  target:
+    - AppImage
+  category: Graphics
+  icon: build/icon.png
+  maintainer: Draftroom
+
+mac:
+  target:
+    - dmg
+    - dir
+  category: public.app-category.graphics-design
+  icon: build/icon.png
+  identity: null
+  hardenedRuntime: false
+  gatekeeperAssess: false

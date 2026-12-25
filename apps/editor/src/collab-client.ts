@@ -32,8 +32,8 @@ import {
 import {
   INSECURE_SERVER_MESSAGE,
   isAllowedServerTransport,
-  parseRoomFragment,
   peerColorFor,
+  resolveInitialRoomConfig,
   type RoomConfig,
 } from "./collab-config.ts";
 import {
@@ -54,7 +54,14 @@ type CollabStatus = "local" | "synced" | "syncing" | "offline" | "access-denied"
 
 /** Structured terminal access failure surfaced to the editor UI (distinct from generic offline). */
 export interface CollabAccessError {
-  readonly code: "invalid" | "revoked" | "expired" | "team_only" | "not_found" | "rate_limited";
+  readonly code:
+    | "invalid"
+    | "revoked"
+    | "expired"
+    | "team_only"
+    | "not_found"
+    | "rate_limited"
+    | "superseded";
   readonly title: string;
   readonly message: string;
 }
@@ -231,6 +238,8 @@ function mapServerErrorToAccessError(
             ? serverMessage
             : "Too many access attempts. Please wait a moment before trying again.",
       };
+    // The server still holds this tab's dropped connection. Reconnecting works once it times out.
+    case "ClientIdInUse":
     case "InvalidMessage":
     case "InternalError":
       return null;
@@ -261,6 +270,14 @@ function fallbackCloseAccessError(closeCode: number): CollabAccessError | null {
       code: "invalid",
       title: "Invalid or revoked link",
       message: "This access link is invalid, revoked, or expired.",
+    };
+  }
+
+  if (closeCode === 4000) {
+    return {
+      code: "superseded",
+      title: "Open in another tab",
+      message: "This document was opened in another tab. Reload this tab to edit here.",
     };
   }
 
@@ -1121,8 +1138,8 @@ export class CollabClient {
 }
 
 const initialConfig =
-  desktopKey === undefined && "window" in globalThis
-    ? parseRoomFragment(window.location.hash)
+  "window" in globalThis
+    ? resolveInitialRoomConfig(window.location.hash, desktopKey !== undefined)
     : null;
 
 /** Singleton collaboration client for the active browser tab (inert when no room is open). */

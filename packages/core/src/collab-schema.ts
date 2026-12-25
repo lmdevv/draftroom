@@ -745,6 +745,7 @@ export const ServerErrorCode = Schema.Literals([
   "TeamOnly",
   "AccessRevoked",
   "RoomNotFound",
+  "ClientIdInUse",
   "InvalidMessage",
   "RateLimited",
   "InternalError",

@@ -175,6 +175,11 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
       await expect(pageGuest.locator('.viewer-bar[data-viewer-mode="true"]')).toBeVisible();
       await expect(pageGuest.locator('[data-id="rect-a"]')).toHaveCSS("left", "120px");
 
+      // Admin sees the anonymous visitor marked clearly as a guest in presence avatars.
+      const guestAvatar = pageAdmin.locator('.presence-avatar[data-peer-guest="true"]');
+      await expect(guestAvatar).toBeVisible({ timeout: 5_000 });
+      await expect(guestAvatar).toHaveAttribute("aria-label", /Guest/);
+
       // Viewer can zoom, select layer, inspect CSS, and export, but cannot delete or edit.
       const zoomReadout = pageGuest.getByRole("button", { name: "Actual size", exact: true });
       const initialZoom = await zoomReadout.textContent();
@@ -249,7 +254,11 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
   }, info) => {
     test.setTimeout(60_000);
     const ctxAdmin = await browser.newContext();
-    const ctxBob = await browser.newContext();
+
+    const ctxBob = await browser.newContext({
+      permissions: ["clipboard-read", "clipboard-write"],
+    });
+
     const ctxReplay = await browser.newContext();
     const pageAdmin = await ctxAdmin.newPage();
     const pageBob = await ctxBob.newPage();
@@ -353,6 +362,21 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
       await xBob.fill("180");
       await xBob.press("Enter");
       await expect(pageAdmin.locator('[data-id="rect-a"]')).toHaveCSS("left", "180px");
+
+      // Admin enables public view link -> Bob in his separate browser can copy the current link without rotating!
+      await dialog.getByRole("radio", { name: /Anyone with the link can access/ }).click();
+      await expect(dialog.getByText(/Anyone with the link can now view/)).toBeVisible({
+        timeout: 5_000,
+      });
+
+      await pageBob.getByTestId("share-button").click();
+      const bobDialog = pageBob.getByTestId("share-dialog");
+      await expect(bobDialog).toBeVisible();
+      await bobDialog.getByTestId("copy-share-link").click();
+      const bobCopiedLink = await pageBob.evaluate(() => navigator.clipboard.readText());
+      expect(bobCopiedLink).toContain("#room=");
+      expect(bobCopiedLink).toContain("token=");
+      await bobDialog.getByRole("button", { name: "Close" }).click();
     } finally {
       await Promise.all([ctxAdmin.close(), ctxBob.close(), ctxReplay.close()]);
     }

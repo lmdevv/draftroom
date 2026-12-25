@@ -598,7 +598,9 @@ Vector paths now support `vectorEffect: "non-scaling-stroke"`, line cap, line jo
 
 ## Native desktop shell, local files, fonts and offline MCP bridge
 
-`apps/desktop` (`@draftroom/desktop`, launched via `pnpm desktop`) now hosts Draftroom offline in a standalone Chromium app window with persisted signed window bounds, context-menu command dispatch, unsaved-close confirmation, atomic `.draftroom` local file open/save/recent-file tracking with external disk-change conflict prompts, native OS local font enumeration and missing-font indicators, and the shared localhost Streamable HTTP MCP bridge with clean shutdown. [Desktop host tests](../apps/desktop/src/host.test.ts) and [browser tests](../apps/editor/e2e/desktop.spec.ts) cover offline editing, font remeasurement, conflict recovery, MCP mutations and unsaved-close handling.
+`apps/desktop` is an Electron app started with `pnpm desktop`. It has tabs, several windows, native menus and native file dialogs. Quitting, closing and reloading never drop unsaved work without asking, and recovery copies survive a crash. It keeps one local address, so saved MCP connections and preferences survive a restart. Local fonts, Google Fonts, pasted web images and the MCP bridge work inside it. [Desktop tests](../apps/editor/e2e/desktop.spec.ts) run the real app on Linux. The macOS app and DMG are configured but have never been built or run.
+
+PDF export prints vector pages with selectable text. See the [PDF tests](../apps/editor/e2e/mcp-pdf.spec.ts).
 
 ## MCP component search, component modules and code links
 
@@ -628,19 +630,15 @@ The inspector has a Filters panel with eight filter types for a layer or its bac
 
 Pasted HTML loads `<img>` and inline background images. When a site blocks cross-origin reads, the local server fetches the image. It refuses private and loopback addresses and checks every redirect. A normal paste leaves a sized placeholder and names each image that failed. MCP edits and paste to replace are refused instead. See the [paste tests](../apps/editor/e2e/paste.spec.ts) and [fetcher tests](../apps/editor/server/remote-image.test.ts).
 
-The desktop host does not serve this image endpoint yet. Mount `createRemoteImageHandler` there when the Electron shell merges.
-
 ## Multiplayer editing and live presence
 
 Several people can edit one file through the self-hosted server in `apps/server`. Edits merge per property, work offline and survive closing the tab. Undo reverts only your own changes. Cursors, selections, avatars, follow mode and cursor chat are live and never saved. The [collaboration decision](decisions/0002-collaboration.md) explains the design. [Browser tests](../apps/editor/e2e/collaboration.spec.ts), [server tests](../apps/server/src/server.test.ts) and [merge tests](../packages/core/src/collab.test.ts) cover it.
 
-A room opens only from a link fragment today. The server still writes a full snapshot on its main thread every 50 edits, which can pause large rooms with many images.
+The server still writes a full snapshot on its main thread every 50 edits, which can pause large rooms with many images.
 
 ## Google Fonts, font menu and text details
 
 The font menu searches the full Google Fonts catalog offline and loads a font only when it is used or previewed. Favourites, fonts in the file and typography tokens are in the same menu. The Text details panel edits variable axes, OpenType features and the underline. Exports embed the fonts they use and name any that could not be loaded. A preference stops all requests to Google. See the [font tests](../apps/editor/e2e/google-fonts.spec.ts) and [token tests](../apps/editor/e2e/typography-tokens.spec.ts).
-
-The desktop app blocks requests to Google Fonts until its content policy allows them. Add `fonts.googleapis.com` and `fonts.gstatic.com` when the Electron branch merges.
 
 ## Full shader library
 
@@ -650,8 +648,14 @@ The shader menu (S) places any of 30 shaders and image filters as a layer, each 
 
 Layers can be flipped, turned by a quarter and given an outline that does not affect layout. The inspector lists every color in a selection and changes all its uses at once. Flex frames have gap and padding handles on the canvas. Pages have their own background color, and one shortcut unlocks every layer. New page and layer fields fail to compile unless multiplayer syncs them. See the tests for [flips](../apps/editor/e2e/flip-rotate.spec.ts), [outlines](../apps/editor/e2e/outline.spec.ts), [selection colors](../apps/editor/e2e/selection-colors.spec.ts), [spacing handles](../apps/editor/e2e/gap-padding-handles.spec.ts) and [page color](../apps/editor/e2e/page-fill.spec.ts).
 
+## Sharing, roles and invitations
+
+The Share dialog uploads the open file to a chosen server after a confirmation. A team has Admins, Editors and Viewers. A document can be limited to the team or opened to anyone with a view-only link. Admins can invite many people at once, review malformed and repeated addresses first, change roles, remove members and revoke links. A change takes effect at once in open editors, and anyone who loses edit access can download edits that had not synced. The [sharing decision](decisions/0003-sharing.md) explains the design. [Browser tests](../apps/editor/e2e/sharing.spec.ts) and [server tests](../apps/server/src/sharing.test.ts) cover it.
+
+Invitations are written to files on the server. Connecting a real mail service is still open. The desktop app blocks collaboration servers until its content policy allows a chosen one.
+
 ## Next
 
-137 scenarios have a passing product test, 15 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
+140 scenarios have a passing product test, 12 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
 
-Sharing, comments and the Electron shell are in progress on separate branches. After them come wide color input, theme copy, layer links, video export, HEIC images, vectorizing, the stdio and remote MCP servers and live AI models. The desktop app must not lose unsaved work on quit or reload.
+Comments, wide color input, theme copy, layer links, other styles, video export, HEIC images, vectorizing and the command-line MCP relay are in progress on separate branches. Rooms in the desktop app and the remote MCP server come next. Live AI models need a provider and a key.

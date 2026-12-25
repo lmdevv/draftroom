@@ -528,7 +528,7 @@ describe("Draftroom server comments", () => {
       );
 
       const dupError = await bobLiveDup.nextMessage((m) => Predicate.isTagged(m, "ServerError"));
-      expect(Predicate.isTagged(dupError, "ServerError") && dupError.code).toBe("Unauthorized");
+      expect(Predicate.isTagged(dupError, "ServerError") && dupError.code).toBe("ClientIdInUse");
       await bobLiveDup.close();
 
       // 2b. Forged clientId after Alice disconnects: Bob joins with Alice's previous clientId and presence name.

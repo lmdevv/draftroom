@@ -37,7 +37,7 @@ import { defaultMailSinkDir } from "./file-io.ts";
 import { openInvitationStore, type InvitationStore } from "./invitations.ts";
 import { makeFileMailSink, type MailSenderInterface } from "./mail-sink.ts";
 import { openMembersStore, type MembersStore } from "./members.ts";
-import { createRateLimiter } from "./rate-limit.ts";
+import { clientAddress, createRateLimiter } from "./rate-limit.ts";
 import { sharingAccessLayer } from "./sharing.ts";
 import { handleSharingHttpRequest, type LiveAccessEnforcer } from "./sharing-http.ts";
 import { openRoomStore, type RoomStore, type StorageError } from "./storage.ts";
@@ -95,7 +95,7 @@ export interface CollabServerOptions {
   readonly handshakeTimeoutMs?: number;
   /** Public external HTTP(S) origin used for share and invitation links (e.g. behind HTTPS proxy). */
   readonly publicUrl?: string;
-  /** Trust leftmost `X-Forwarded-For` client IP when running behind an explicitly configured reverse proxy. */
+  /** Read the client IP from the last `X-Forwarded-For` entry, added by a configured reverse proxy. */
   readonly trustProxy?: boolean;
   /** Pre-configured server admin credential for `POST /api/rooms` (hashed in SQLite). */
   readonly adminToken?: Redacted.Redacted;
@@ -220,6 +220,12 @@ type RoomClient = {
   readonly presenceBucket: RateBucket;
 };
 
+/** Messages sent to a room after a joiner's copy was loaded and before its `Welcome`. */
+type JoinBacklog = {
+  readonly roomId: RoomId;
+  readonly messages: string[];
+};
+
 type WsAccessRejection = {
   readonly code: ServerErrorCode;
   readonly closeCode: number;
@@ -244,21 +250,6 @@ function mapAccessDeniedToWs(error: Access.AccessDenied): WsAccessRejection {
   }
 
   return error.code satisfies never;
-}
-
-function resolveClientIp(req: IncomingMessage, trustProxy: boolean): string {
-  if (trustProxy) {
-    const header = req.headers["x-forwarded-for"];
-    const raw = Array.isArray(header) ? header[0] : header;
-
-    if (raw !== undefined) {
-      const first = raw.split(",")[0]?.trim();
-
-      if (first !== undefined && first.length > 0) return first;
-    }
-  }
-
-  return req.socket.remoteAddress ?? "unknown";
 }
 
 function parseBearer(header: string | undefined): Redacted.Redacted | undefined {
@@ -483,6 +474,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   );
 
   const rooms = new Map<RoomId, Set<RoomClient>>();
+  const joinBacklogs = new Set<JoinBacklog>();
 
   function roomClients(roomId: RoomId): Set<RoomClient> {
     let set = rooms.get(roomId);
@@ -496,10 +488,21 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   }
 
   function broadcast(roomId: RoomId, message: ServerMessage, except?: RoomClient): void {
+    const encoded = encodeServerMessage(message);
+
+    // `Welcome` lists the current peers, so a joiner only needs the other messages it missed.
+    if (
+      !Predicate.isTagged(message, "PresenceBroadcast") &&
+      !Predicate.isTagged(message, "PeerLeft")
+    ) {
+      for (const backlog of joinBacklogs) {
+        if (backlog.roomId === roomId) backlog.messages.push(encoded);
+      }
+    }
+
     const members = rooms.get(roomId);
 
     if (members === undefined) return;
-    const encoded = encodeServerMessage(message);
 
     for (const member of members) {
       if (member === except || member.pendingJoin || member.socket.readyState !== WebSocket.OPEN) {
@@ -718,6 +721,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     let activeClient: RoomClient | null = null;
     let aborted = false;
     let queue: Promise<void> = Promise.resolve();
+    let joinBacklog: JoinBacklog | null = null;
 
     function isSocketDead(): boolean {
       return aborted || socket.readyState !== WebSocket.OPEN;
@@ -785,7 +789,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             presence,
           }) => {
             clearTimeout(handshakeTimer);
-            const rateKey = resolveClientIp(req, trustProxy);
+            const rateKey = clientAddress(req, trustProxy);
             const effectiveToken = token !== undefined ? Redacted.make(token) : headerToken;
             const effectiveShare = shareToken !== undefined ? Redacted.make(shareToken) : undefined;
 
@@ -846,7 +850,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               aborted = true;
               sendServerError(
                 socket,
-                "Unauthorized",
+                "ClientIdInUse",
                 "Client ID is already in use by another collaborator.",
                 4409,
               );
@@ -857,6 +861,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             if (options.onBeforeLoadRoom !== undefined) {
               await options.onBeforeLoadRoom(roomId);
             }
+
+            joinBacklog = { roomId, messages: [] };
+            joinBacklogs.add(joinBacklog);
 
             const loadedResult = await Effect.runPromise(
               store.loadRoom(roomId, lastSeq).pipe(
@@ -905,7 +912,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               aborted = true;
               sendServerError(
                 socket,
-                "Unauthorized",
+                "ClientIdInUse",
                 "Client ID is already in use by another collaborator.",
                 4409,
               );
@@ -1057,7 +1064,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               aborted = true;
               sendServerError(
                 socket,
-                "Unauthorized",
+                "ClientIdInUse",
                 "Client ID is already in use by another collaborator.",
                 4409,
               );
@@ -1086,6 +1093,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             );
 
             if (commentsSyncMessage !== null) sendJson(socket, commentsSyncMessage);
+
+            // Clients ignore edits and comment events already included in `Welcome` / `CommentsSync`.
+            for (const encoded of joinBacklog.messages) socket.send(encoded);
 
             broadcast(
               roomId,
@@ -1348,7 +1358,14 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             return;
           }
 
-          const agentPeer = toPeerPresence(agentId, { ...presence, kind: "mcp" });
+          const agentPeer = toPeerPresence(
+            agentId,
+            { ...presence, kind: "mcp" },
+            client.authSource.kind === "shareLink"
+              ? { identity: client.identity, authSource: client.authSource }
+              : undefined,
+          );
+
           client.agents.set(agentId, agentPeer);
 
           broadcast(
@@ -1385,6 +1402,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
       queue = queue
         .then(() => handleMessage(text, byteLength))
+        .finally(() => {
+          if (joinBacklog !== null) joinBacklogs.delete(joinBacklog);
+          joinBacklog = null;
+        })
         .catch(() => {
           aborted = true;
           sendServerError(socket, "InternalError", "Unexpected server failure", 1011);
@@ -1526,6 +1547,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       const handledByComments = await handleCommentsHttpRequest(req, res, pathname, {
         commentStore,
         authorizeRequest,
+        authLimiter,
+        trustProxy,
         readBody,
         maxPayloadBytes,
       });

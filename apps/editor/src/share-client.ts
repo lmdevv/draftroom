@@ -86,6 +86,7 @@ const MemberSummarySchema = Schema.Struct({
 
 const ActiveShareLinkSchema = Schema.Struct({
   linkId: ShareLinkId,
+  token: Schema.optionalKey(Schema.NonEmptyString),
   createdAt: Schema.Int,
   expiresAt: Schema.NullOr(Schema.Int),
 });

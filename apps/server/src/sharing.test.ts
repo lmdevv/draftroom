@@ -1,6 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, assert, describe, it } from "vitest";
-import { Effect, Option, Predicate, Redacted, Schema } from "effect";
+import { Effect, Layer, Option, Predicate, Redacted, Schema } from "effect";
 import { WebSocket } from "ws";
 import {
   ClientId,
@@ -10,6 +10,7 @@ import {
   LayerId,
   newLayer,
   OperationSeq,
+  PrincipalId,
   RoomId,
   ServerMessage,
   ServerSeq,
@@ -19,6 +20,7 @@ import {
   type PresencePayload,
   type SyncPatch,
 } from "@draftroom/core";
+import { Service as AccessService, type Interface as AccessInterface } from "./access.ts";
 import {
   MailDeliveryError,
   type InviteMailMessage,
@@ -1266,6 +1268,96 @@ describe("sharing, roles, invitations, and security enforcement", () => {
     assert.strictEqual(adminClosed.code, 4401);
   });
 
+  it("delivers an edit committed while another collaborator is still joining", async () => {
+    const authorizeCalls = new Map<string, number>();
+    const joinReleased = Promise.withResolvers<void>();
+    const joinWaiting = Promise.withResolvers<void>();
+
+    const slowRecheckAccess: AccessInterface = {
+      authorize: (input) =>
+        Effect.gen(function* () {
+          const caller = String(input.clientId);
+          const call = (authorizeCalls.get(caller) ?? 0) + 1;
+          authorizeCalls.set(caller, call);
+
+          if (caller === "late-joiner" && call === 2) {
+            joinWaiting.resolve();
+            yield* Effect.promise(() => joinReleased.promise);
+          }
+
+          return {
+            roomId: input.roomId,
+            principalId: PrincipalId.make("principal-" + caller),
+            displayName: caller,
+            role: "editor" as const,
+            isAnonymous: false,
+            authSource: { kind: "roomToken" as const, tokenHash: caller },
+          };
+        }),
+      issueToken: () => Effect.succeed(Redacted.make("room-token")),
+      revokeToken: () => Effect.void,
+    };
+
+    const { server } = await spawn({
+      accessLayer: Layer.succeed(AccessService, slowRecheckAccess),
+    });
+
+    const doc = starterDesign();
+    const pageId = doc.pages[0].id;
+    const { roomId } = await server.createRoom({ design: doc });
+
+    const join = (clientId: string) =>
+      ClientMessage.cases.Join.make({
+        roomId,
+        clientId: ClientId.make(clientId),
+        token: "room-token",
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence(clientId, pageId),
+      });
+
+    const writer = connect(server.wsUrl);
+    await writer.open();
+    writer.send(join("writer"));
+    await writer.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Writer Welcome",
+    );
+
+    const joiner = connect(server.wsUrl);
+    await joiner.open();
+    joiner.send(join("late-joiner"));
+    await joinWaiting.promise;
+
+    writer.send(
+      ClientMessage.cases.PushPatch.make({
+        patch: {
+          opId: makeOpId("writer", 1),
+          ops: [{ op: "doc.name", value: "Edited during join" }],
+        },
+      }),
+    );
+
+    const accepted = await writer.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PatchAccepted" }> =>
+        Predicate.isTagged(msg, "PatchAccepted"),
+      "Writer PatchAccepted",
+    );
+
+    joinReleased.resolve();
+
+    const welcome = await joiner.next();
+    assert.isTrue(Predicate.isTagged(welcome, "Welcome"));
+
+    const missed = await joiner.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PatchAccepted" }> =>
+        Predicate.isTagged(msg, "PatchAccepted"),
+      "Joiner PatchAccepted",
+    );
+
+    assert.deepStrictEqual(missed.confirmed, accepted.confirmed);
+  });
+
   it("enforces verified member displayName and marks guests in presence broadcasts and Welcome.peers", async () => {
     const { server } = await spawn();
     const doc = starterDesign();
@@ -1405,6 +1497,23 @@ describe("sharing, roles, invitations, and security enforcement", () => {
 
     assert.strictEqual(guestJoinPresence.peer.isGuest, true);
 
+    // A guest's agent is a guest too.
+    guestSock.send(
+      ClientMessage.cases.AgentPresence.make({
+        agentId: ClientId.make("guest-agent"),
+        presence: makePresence("Alice Admin", pageId),
+      }),
+    );
+
+    const guestAgentPresence = await aliceSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PresenceBroadcast" }> =>
+        Predicate.isTagged(msg, "PresenceBroadcast") && msg.peer.clientId === "guest-agent",
+      "Guest agent presence",
+    );
+
+    assert.strictEqual(guestAgentPresence.peer.kind, "mcp");
+    assert.strictEqual(guestAgentPresence.peer.isGuest, true);
+
     guestSock.send(
       ClientMessage.cases.PresenceUpdate.make({
         presence: {
@@ -1540,7 +1649,7 @@ describe("sharing, roles, invitations, and security enforcement", () => {
       assert.fail("Duplicate clientId from guest must be rejected with ServerError");
     }
 
-    assert.strictEqual(hijackMsg.code, "Unauthorized");
+    assert.strictEqual(hijackMsg.code, "ClientIdInUse");
     const hijackClose = await hijackGuest.waitClose();
     assert.strictEqual(hijackClose.code, 4409);
 
@@ -1564,7 +1673,7 @@ describe("sharing, roles, invitations, and security enforcement", () => {
       assert.fail("Duplicate clientId from another member must be rejected with ServerError");
     }
 
-    assert.strictEqual(bobHijackMsg.code, "Unauthorized");
+    assert.strictEqual(bobHijackMsg.code, "ClientIdInUse");
     const bobHijackClose = await hijackBob.waitClose();
     assert.strictEqual(bobHijackClose.code, 4409);
 
@@ -1607,7 +1716,7 @@ describe("sharing, roles, invitations, and security enforcement", () => {
       assert.fail("Anonymous guest duplicate clientId must be rejected with ServerError");
     }
 
-    assert.strictEqual(guest2Msg.code, "Unauthorized");
+    assert.strictEqual(guest2Msg.code, "ClientIdInUse");
     const guest2Close = await guest2.waitClose();
     assert.strictEqual(guest2Close.code, 4409);
 
@@ -1962,7 +2071,8 @@ describe("sharing, roles, invitations, and security enforcement", () => {
 
     assert.strictEqual(welcome.role, "admin");
 
-    // 2. With trustProxy=true, leftmost X-Forwarded-For separates clients behind a proxy.
+    // 2. With trustProxy=true, the address appended by the proxy (the last one) identifies the client.
+    // Everything before it came from the client, so changing it must not reset the failure count.
     const proxied = await spawn({
       trustProxy: true,
       rateLimits: {
@@ -1978,7 +2088,7 @@ describe("sharing, roles, invitations, and security enforcement", () => {
           headers: {
             Origin: "http://127.0.0.1:4175",
             Authorization: "Bearer bad-a-" + String(i),
-            "X-Forwarded-For": "198.51.100.1, 10.0.0.1",
+            "X-Forwarded-For": "203.0.113." + String(i) + ", 198.51.100.1",
           },
         }),
       ),
@@ -1993,7 +2103,7 @@ describe("sharing, roles, invitations, and security enforcement", () => {
       headers: {
         Origin: "http://127.0.0.1:4175",
         Authorization: "Bearer bad-a-3",
-        "X-Forwarded-For": "198.51.100.1, 10.0.0.1",
+        "X-Forwarded-For": "203.0.113.77, 198.51.100.1",
       },
     });
 
@@ -2005,10 +2115,296 @@ describe("sharing, roles, invitations, and security enforcement", () => {
       headers: {
         Origin: "http://127.0.0.1:4175",
         Authorization: "Bearer bad-b-1",
-        "X-Forwarded-For": "198.51.100.2, 10.0.0.1",
+        "X-Forwarded-For": "203.0.113.77, 198.51.100.2",
       },
     });
 
     assert.strictEqual(firstBadB.status, 401);
+  });
+
+  it("lets every team member read the current public view-only share link while keeping sessions, invites, and admin credentials hash-only", async () => {
+    const { server, dbPath } = await spawn();
+    const doc = starterDesign();
+    const room = await createSharedRoom(server, doc, "anyone");
+
+    // Invite Carol as a non-Admin Viewer.
+    await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({
+        recipients: [{ email: "carol-copy@example.test", displayName: "Carol", role: "viewer" }],
+      }),
+    });
+
+    const sent = await Effect.runPromise(server.mailSender.readSent);
+    const inviteToken = extractInviteTokenFromUrl(sent[0]?.inviteUrl ?? "");
+
+    const acceptResp = await fetch(server.url + "/api/invitations/accept", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + inviteToken,
+      },
+    });
+
+    const carol = decodeAcceptInvite(await acceptResp.json());
+
+    const SharingTokenViewSchema = Schema.Struct({
+      linkAccess: Schema.Literals(["team", "anyone"]),
+      activeShareLink: Schema.NullOr(
+        Schema.Struct({
+          linkId: Schema.NonEmptyString,
+          token: Schema.optionalKey(Schema.NonEmptyString),
+        }),
+      ),
+    });
+
+    const decodeView = Schema.decodeUnknownSync(SharingTokenViewSchema);
+
+    // Team member Carol (in a completely separate session/tab) receives the current public share link token.
+    const carolSharingResp = await fetch(server.url + "/api/rooms/" + room.roomId + "/sharing", {
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + carol.sessionToken,
+      },
+    });
+
+    assert.strictEqual(carolSharingResp.status, 200);
+    const carolView = decodeView(await carolSharingResp.json());
+    assert.strictEqual(carolView.activeShareLink?.token, room.shareLink.token);
+
+    // Anonymous guest does not receive the stored token field from GET /sharing.
+    const guestSharingResp = await fetch(server.url + "/api/rooms/" + room.roomId + "/sharing", {
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + room.shareLink.token,
+      },
+    });
+
+    assert.strictEqual(guestSharingResp.status, 200);
+    const guestView = decodeView(await guestSharingResp.json());
+    assert.isUndefined(guestView.activeShareLink?.token);
+
+    // When restricted to team-only, GET /sharing omits the public share link token.
+    await fetch(server.url + "/api/rooms/" + room.roomId + "/sharing", {
+      method: "PATCH",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({ linkAccess: "team" }),
+    });
+
+    const teamOnlyView = decodeView(
+      await (
+        await fetch(server.url + "/api/rooms/" + room.roomId + "/sharing", {
+          headers: {
+            Origin: "http://127.0.0.1:4175",
+            Authorization: "Bearer " + carol.sessionToken,
+          },
+        })
+      ).json(),
+    );
+
+    assert.isUndefined(teamOnlyView.activeShareLink?.token);
+
+    // Verify SQLite never stores raw tokens for member_sessions, invitations, or server_credentials.
+    const rawDb = new DatabaseSync(dbPath, { readOnly: true });
+
+    try {
+      const sessionRows = JSON.stringify(rawDb.prepare("SELECT * FROM member_sessions").all());
+      const inviteRows = JSON.stringify(rawDb.prepare("SELECT * FROM invitations").all());
+      const credRows = JSON.stringify(rawDb.prepare("SELECT * FROM server_credentials").all());
+      assert.isFalse(sessionRows.includes(room.sessionToken));
+      assert.isFalse(sessionRows.includes(carol.sessionToken));
+      assert.isFalse(inviteRows.includes(inviteToken));
+
+      if (server.adminToken !== null) {
+        assert.isFalse(credRows.includes(Redacted.value(server.adminToken)));
+      }
+    } finally {
+      rawDb.close();
+    }
+  });
+
+  it("revokes pending invitations created by an Admin who is demoted or removed while keeping other Admins' invitations active", async () => {
+    const { server } = await spawn();
+    const doc = starterDesign();
+    const room = await createSharedRoom(server, doc, "team");
+
+    async function sendInvite(
+      actorToken: string,
+      email: string,
+      role: "admin" | "editor" | "viewer",
+    ) {
+      const beforeIds = new Set(
+        (await Effect.runPromise(server.mailSender.readSent)).map((item) => item.id),
+      );
+
+      const resp = await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+        method: "POST",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + actorToken,
+        },
+        body: JSON.stringify({ recipients: [{ email, role }] }),
+      });
+
+      assert.strictEqual(resp.status, 201);
+      const after = await Effect.runPromise(server.mailSender.readSent);
+      const mail = after.find((item) => !beforeIds.has(item.id) && item.to === email);
+      assert.isDefined(mail);
+
+      return extractInviteTokenFromUrl(mail.inviteUrl);
+    }
+
+    async function accept(token: string) {
+      const resp = await fetch(server.url + "/api/invitations/accept", {
+        method: "POST",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          Authorization: "Bearer " + token,
+        },
+      });
+
+      assert.strictEqual(resp.status, 200);
+
+      return decodeAcceptInvite(await resp.json());
+    }
+
+    // Create two extra Admins: Bob and Carol.
+    const bobAdmin = await accept(
+      await sendInvite(room.sessionToken, "bob-adm@example.test", "admin"),
+    );
+
+    const carolAdmin = await accept(
+      await sendInvite(room.sessionToken, "carol-adm@example.test", "admin"),
+    );
+
+    // Alice, Bob, and Carol each create one pending invitation.
+    const aliceInvite = await sendInvite(room.sessionToken, "by-alice@example.test", "editor");
+    const bobInvite = await sendInvite(bobAdmin.sessionToken, "by-bob@example.test", "editor");
+
+    const carolInvite = await sendInvite(
+      carolAdmin.sessionToken,
+      "by-carol@example.test",
+      "editor",
+    );
+
+    // 1. Demote Bob from Admin -> Editor -> Bob's pending invitation must be revoked (410), Alice's stays valid (200).
+    const demoteResp = await fetch(
+      server.url + "/api/rooms/" + room.roomId + "/members/" + bobAdmin.member.memberId,
+      {
+        method: "PATCH",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + room.sessionToken,
+        },
+        body: JSON.stringify({ role: "editor" }),
+      },
+    );
+
+    assert.strictEqual(demoteResp.status, 200);
+
+    const bobInspect = await fetch(server.url + "/api/invitations/inspect", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + bobInvite,
+      },
+    });
+
+    assert.strictEqual(bobInspect.status, 410);
+
+    const aliceInspect = await fetch(server.url + "/api/invitations/inspect", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + aliceInvite,
+      },
+    });
+
+    assert.strictEqual(aliceInspect.status, 200);
+
+    // 2. Remove Carol -> Carol's pending invitation must be revoked (410).
+    const removeResp = await fetch(
+      server.url + "/api/rooms/" + room.roomId + "/members/" + carolAdmin.member.memberId,
+      {
+        method: "DELETE",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          Authorization: "Bearer " + room.sessionToken,
+        },
+      },
+    );
+
+    assert.strictEqual(removeResp.status, 200);
+
+    const carolInspect = await fetch(server.url + "/api/invitations/inspect", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + carolInvite,
+      },
+    });
+
+    assert.strictEqual(carolInspect.status, 410);
+  });
+
+  it("returns 400 instead of 500 for malformed percent-encoding in room, member, and invitation paths", async () => {
+    const { server } = await spawn();
+    const doc = starterDesign();
+    const room = await createSharedRoom(server, doc, "team");
+
+    const badRoomResp = await fetch(server.url + "/api/rooms/%E0%A4%A/sharing", {
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+    });
+
+    assert.strictEqual(badRoomResp.status, 400);
+
+    const badMemberPatch = await fetch(server.url + "/api/rooms/" + room.roomId + "/members/%ZZ", {
+      method: "PATCH",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({ role: "viewer" }),
+    });
+
+    assert.strictEqual(badMemberPatch.status, 400);
+
+    const badMemberDelete = await fetch(server.url + "/api/rooms/" + room.roomId + "/members/%ZZ", {
+      method: "DELETE",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+    });
+
+    assert.strictEqual(badMemberDelete.status, 400);
+
+    const badInviteDelete = await fetch(
+      server.url + "/api/rooms/" + room.roomId + "/invitations/%ZZ",
+      {
+        method: "DELETE",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          Authorization: "Bearer " + room.sessionToken,
+        },
+      },
+    );
+
+    assert.strictEqual(badInviteDelete.status, 400);
   });
 });
