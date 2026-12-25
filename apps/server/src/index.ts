@@ -62,6 +62,32 @@ export {
   type MailSenderInterface,
 } from "./mail-sink.ts";
 
+export {
+  AgentAuthDenied,
+  AgentCredentialNotFound,
+  AgentCredentialRole,
+  effectiveAgentRole,
+  openAgentCredentialsStore,
+  roleRank,
+  type AgentAuthGrant,
+  type AgentCredentialStatus,
+  type AgentCredentialSummary,
+  type AgentCredentialsStore,
+  type McpIdempotencyRecord,
+} from "./agent-credentials.ts";
+
+export {
+  isSafeOAuthRedirectUri,
+  isValidPkceChallenge,
+  OAuthClientLimitReached,
+  OAuthCodeReplayed,
+  OAuthInvalidClient,
+  OAuthInvalidGrant,
+  openOAuthStore,
+  type OAuthClientRecord,
+  type OAuthStore,
+} from "./oauth.ts";
+
 export { makeSharingAccess, sharingAccessLayer } from "./sharing.ts";
 
 export {

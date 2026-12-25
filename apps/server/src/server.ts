@@ -20,10 +20,14 @@ import {
   type ServerErrorCode,
 } from "@draftroom/core";
 import * as Access from "./access.ts";
+import { openAgentCredentialsStore, type AgentCredentialsStore } from "./agent-credentials.ts";
 import { defaultMailSinkDir } from "./file-io.ts";
 import { openInvitationStore, type InvitationStore } from "./invitations.ts";
 import { makeFileMailSink, type MailSenderInterface } from "./mail-sink.ts";
+import { createRemoteMcpController } from "./mcp-http.ts";
 import { openMembersStore, type MembersStore } from "./members.ts";
+import { openOAuthStore, type OAuthStore } from "./oauth.ts";
+import { createOAuthHttpHandler } from "./oauth-http.ts";
 import { clientAddress, createRateLimiter } from "./rate-limit.ts";
 import { sharingAccessLayer } from "./sharing.ts";
 import { handleSharingHttpRequest, type LiveAccessEnforcer } from "./sharing-http.ts";
@@ -77,6 +81,16 @@ export interface CollabServerOptions {
   readonly heartbeatIntervalMs?: number;
   readonly peerTimeoutMs?: number;
   readonly handshakeTimeoutMs?: number;
+  /** Maximum HTTP request body bytes accepted by `/mcp` (defaults to 2 MiB). */
+  readonly maxMcpBodyBytes?: number;
+  /** Maximum concurrent remote MCP sessions across the server (defaults to 64). */
+  readonly maxMcpSessions?: number;
+  /** Maximum concurrent remote MCP sessions per agent credential (defaults to 4). */
+  readonly maxMcpSessionsPerCredential?: number;
+  /** Idle timeout in ms before a remote MCP session is evicted (defaults to 30 minutes). */
+  readonly mcpSessionIdleTimeoutMs?: number;
+  /** OAuth 2.1 authorization code lifetime in ms (defaults to 60 seconds). */
+  readonly oauthCodeTtlMs?: number;
   /** Public external HTTP(S) origin used for share and invitation links (e.g. behind HTTPS proxy). */
   readonly publicUrl?: string;
   /** Read the client IP from the last `X-Forwarded-For` entry, added by a configured reverse proxy. */
@@ -116,12 +130,16 @@ export interface CollabServer {
   readonly port: number;
   readonly url: string;
   readonly wsUrl: string;
+  readonly mcpUrl: string;
   readonly publicUrl: string;
   readonly publicWsUrl: string;
+  readonly publicMcpUrl: string;
   readonly store: RoomStore;
   readonly access: Access.Interface;
   readonly members: MembersStore;
   readonly invitations: InvitationStore;
+  readonly agentCredentials: AgentCredentialsStore;
+  readonly oauth: OAuthStore;
   readonly mailSinkDir: string;
   readonly mailSender: MailSenderInterface;
   /** Freshly generated or configured server admin token (`null` when reopening an existing DB). */
@@ -409,6 +427,13 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   const clock = options.now ?? (() => Date.now());
   const memberStore = openMembersStore(store, clock);
   const invitations = openInvitationStore(store, memberStore, clock);
+  const agentCredentials = openAgentCredentialsStore(store, clock);
+
+  const oauthStore = openOAuthStore(store, agentCredentials, {
+    now: clock,
+    ...(options.oauthCodeTtlMs !== undefined && { codeTtlMs: options.oauthCodeTtlMs }),
+  });
+
   const mailSinkDir = options.mailSinkDir ?? defaultMailSinkDir(options.dbPath);
   const mailSender = options.mailSender ?? makeFileMailSink(mailSinkDir);
 
@@ -435,6 +460,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   );
 
   const rooms = new Map<RoomId, Set<RoomClient>>();
+  const remoteAgents = new Map<RoomId, Map<ClientId, PeerPresence>>();
   const joinBacklogs = new Set<JoinBacklog>();
 
   function roomClients(roomId: RoomId): Set<RoomClient> {
@@ -476,18 +502,51 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
   function listPeers(roomId: RoomId, except?: RoomClient): PeerPresence[] {
     const members = rooms.get(roomId);
-
-    if (members === undefined) return [];
     const peers: PeerPresence[] = [];
 
-    for (const member of members) {
-      if (member === except || member.pendingJoin) continue;
-      peers.push(member.presence);
+    if (members !== undefined) {
+      for (const member of members) {
+        if (member === except || member.pendingJoin) continue;
+        peers.push(member.presence);
 
-      for (const agent of member.agents.values()) peers.push(agent);
+        for (const agent of member.agents.values()) peers.push(agent);
+      }
+    }
+
+    const remote = remoteAgents.get(roomId);
+
+    if (remote !== undefined) {
+      for (const agent of remote.values()) peers.push(agent);
     }
 
     return peers;
+  }
+
+  function setRemoteAgentPresence(
+    roomId: RoomId,
+    agentId: ClientId,
+    presence: PeerPresence | null,
+  ): void {
+    if (presence === null) {
+      const set = remoteAgents.get(roomId);
+
+      if (set === undefined || !set.delete(agentId)) return;
+
+      if (set.size === 0) remoteAgents.delete(roomId);
+      broadcast(roomId, ServerMessage.cases.PeerLeft.make({ clientId: agentId }));
+
+      return;
+    }
+
+    let set = remoteAgents.get(roomId);
+
+    if (set === undefined) {
+      set = new Map();
+      remoteAgents.set(roomId, set);
+    }
+
+    set.set(agentId, presence);
+    broadcast(roomId, ServerMessage.cases.PresenceBroadcast.make({ peer: presence }));
   }
 
   function removeClient(client: RoomClient): void {
@@ -671,6 +730,15 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           }
         }
       }
+    },
+    disconnectAgentCredential: (credentialId) => {
+      remoteMcp.disconnectCredential(credentialId);
+    },
+    disconnectMemberAgentCredentials: (memberId) => {
+      remoteMcp.disconnectMember(memberId);
+    },
+    handleMemberRoleChangedForAgents: (memberId, newRole) => {
+      remoteMcp.handleMemberRoleChanged(memberId, newRole);
     },
   };
 
@@ -1260,8 +1328,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
     res.setHeader(
       "Access-Control-Allow-Headers",
-      "Content-Type, Authorization, X-Draftroom-Share-Token",
+      "Content-Type, Authorization, X-Draftroom-Share-Token, Mcp-Session-Id, MCP-Protocol-Version, Last-Event-ID, Idempotency-Key",
     );
+    res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id");
     res.setHeader("Vary", "Origin");
 
     return true;
@@ -1269,6 +1338,49 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
   let resolvedPublic = resolvePublicUrls(options.publicUrl, host, requestedPort);
   const isLoopbackHost = loopbackHosts.has(host);
+
+  const remoteMcp = createRemoteMcpController({
+    store,
+    agentCredentials,
+    authLimiter,
+    get publicUrl() {
+      return resolvedPublic.publicUrl;
+    },
+    trustProxy,
+    now: clock,
+    ...(options.maxMcpBodyBytes !== undefined && { maxBodyBytes: options.maxMcpBodyBytes }),
+    ...(options.maxMcpSessions !== undefined && { maxSessions: options.maxMcpSessions }),
+    ...(options.maxMcpSessionsPerCredential !== undefined && {
+      maxSessionsPerCredential: options.maxMcpSessionsPerCredential,
+    }),
+    ...(options.mcpSessionIdleTimeoutMs !== undefined && {
+      sessionIdleTimeoutMs: options.mcpSessionIdleTimeoutMs,
+    }),
+    isOriginAllowed: (origin, hasBearer) =>
+      isOriginAllowed(origin, options.allowedOrigins, hasBearer),
+    parseBearer,
+    readBody,
+    broadcastRoomMessage: (roomId, message) => broadcast(roomId, message),
+    setRemoteAgentPresence,
+    ...(options.onAfterCommitBeforeBroadcast !== undefined && {
+      onAfterCommitBeforeBroadcast: options.onAfterCommitBeforeBroadcast,
+    }),
+  });
+
+  const oauthHttp = createOAuthHttpHandler({
+    store,
+    members: memberStore,
+    oauth: oauthStore,
+    authLimiter,
+    get publicUrl() {
+      return resolvedPublic.publicUrl;
+    },
+    trustProxy,
+    now: clock,
+    parseBearer,
+    readBody,
+    disconnectAgentCredentials: (ids) => remoteMcp.disconnectCredentials(ids),
+  });
 
   const authorizeRequest: ServerExtensionContext["authorizeRequest"] = (req, roomId) =>
     access.authorize({ roomId, token: parseBearer(req.headers.authorization) });
@@ -1298,11 +1410,22 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     }
 
     void (async () => {
+      if (pathname === "/mcp") {
+        await remoteMcp.handleRequest(req, res);
+
+        return;
+      }
+
+      const handledByOAuth = await oauthHttp.handleRequest(req, res, pathname);
+
+      if (handledByOAuth) return;
+
       const handledBySharing = await handleSharingHttpRequest(req, res, pathname, {
         store,
         access,
         members: memberStore,
         invitations,
+        agentCredentials,
         mailSender,
         authLimiter,
         inviteLimiter,
@@ -1380,25 +1503,32 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   const hostForUrl = formatHostForUrl(host);
   const url = "http://" + hostForUrl + ":" + String(boundPort);
   const wsUrl = "ws://" + hostForUrl + ":" + String(boundPort) + "/ws";
+  const mcpUrl = url + "/mcp";
   resolvedPublic = resolvePublicUrls(options.publicUrl, host, boundPort);
+  const publicMcpUrl = resolvedPublic.publicUrl.replace(/\/+$/, "") + "/mcp";
 
   return {
     host,
     port: boundPort,
     url,
     wsUrl,
+    mcpUrl,
     publicUrl: resolvedPublic.publicUrl,
     publicWsUrl: resolvedPublic.publicWsUrl,
+    publicMcpUrl,
     store,
     access,
     members: memberStore,
     invitations,
+    agentCredentials,
+    oauth: oauthStore,
     mailSinkDir,
     mailSender,
     adminToken,
     createRoom: createRoomProgram,
     close: async () => {
       clearInterval(heartbeatTimer);
+      await remoteMcp.close();
 
       for (const client of wss.clients) client.terminate();
 
