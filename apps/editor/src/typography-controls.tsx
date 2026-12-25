@@ -10,12 +10,15 @@ import {
   type Layer,
   type Typography,
 } from "@draftroom/core";
+import { Predicate } from "effect";
 import { editedWeight, webFontFor, webFonts } from "./web-fonts.ts";
 import { TokenControls } from "./token-controls.tsx";
 import { session } from "./session.ts";
 import { MetricInput, NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
 import { FontMenu } from "./font-menu.tsx";
 import { collectFileFamilies } from "./font-menu-model.ts";
+import { useFontCapabilities } from "./font-inspector.ts";
+import { TextDetailsPanel, UnderlineSection } from "./text-details.tsx";
 
 const weightOptions = [
   { value: "100", weight: 100, label: "100 Thin" },
@@ -144,6 +147,7 @@ function TypeFields({
   size,
   fileFamilies,
   googleFontsEnabled,
+  fallbackColor,
   tokens,
   activeTokenId,
   onSelectToken,
@@ -153,20 +157,25 @@ function TypeFields({
   size: React.ReactNode;
   fileFamilies: readonly Typography["family"][];
   googleFontsEnabled: boolean;
+  fallbackColor: string;
   tokens?: readonly TypographyToken[];
   activeTokenId?: TypographyTokenId;
   onSelectToken?: (id: TypographyTokenId) => void;
 }) {
   const { typography } = value;
   const families = useContext(DesktopFonts);
+  const capabilities = useFontCapabilities(typography.family, typography.italic === true);
   const isBold = typography.weight >= 700;
   const weight = String(typography.weight);
 
   const familyKey = webFontFor(typography.family);
   const face = familyKey === undefined ? undefined : webFonts[familyKey];
+  const weightRange = face ?? capabilities.weightRange;
 
   const presets = weightOptions.filter(
-    (option) => face === undefined || (option.weight >= face.min && option.weight <= face.max),
+    (option) =>
+      weightRange === undefined ||
+      (option.weight >= weightRange.min && option.weight <= weightRange.max),
   );
 
   const weights = presets.some((option) => option.value === weight)
@@ -209,13 +218,13 @@ function TypeFields({
         }}
       />
       {size}
-      {face === undefined ? null : (
+      {weightRange === undefined ? null : (
         <NumberField
           label="Variable weight"
           caption="Weight"
           integer
-          min={face.min}
-          max={face.max}
+          min={weightRange.min}
+          max={weightRange.max}
           value={typography.weight}
           onCommit={setWeight}
         />
@@ -280,6 +289,13 @@ function TypeFields({
           onCommit={(lines) => change({ ...typography, lines })}
         />
       ) : null}
+      <TextDetailsPanel
+        typography={typography}
+        fontSize={value.fontSize}
+        capabilities={capabilities}
+        onChange={change}
+      />
+      <UnderlineSection typography={typography} fallbackColor={fallbackColor} onChange={change} />
     </div>
   );
 }
@@ -297,6 +313,7 @@ export function TypographyControls({
   googleFontsEnabled: boolean;
 }) {
   const fileFamilies = collectFileFamilies(design);
+  const fallbackColor = Predicate.isString(layer.fill) ? layer.fill : "#22222a";
 
   return (
     <section>
@@ -325,6 +342,7 @@ export function TypographyControls({
             change={(typography) => change({ ...value, typography })}
             fileFamilies={fileFamilies}
             googleFontsEnabled={googleFontsEnabled}
+            fallbackColor={fallbackColor}
             size={
               <NumberField
                 label="Token font size"
@@ -342,6 +360,7 @@ export function TypographyControls({
           change={(typography) => update(layer.id, { typography, bold: typography.weight >= 700 })}
           fileFamilies={fileFamilies}
           googleFontsEnabled={googleFontsEnabled}
+          fallbackColor={fallbackColor}
           tokens={tokens}
           {...(layer.typographyToken !== undefined && { activeTokenId: layer.typographyToken })}
           onSelectToken={(id) => session.typographyToken({ kind: "bind", id, layerId: layer.id })}

@@ -77,7 +77,7 @@ function emit() {
 }
 
 /** Subscribe to Google Fonts loading state changes. */
-function subscribeGoogleFonts(listener: () => void): () => void {
+export function subscribeGoogleFonts(listener: () => void): () => void {
   listeners.add(listener);
 
   return () => {
@@ -86,7 +86,7 @@ function subscribeGoogleFonts(listener: () => void): () => void {
 }
 
 /** Read the latest immutable snapshot of Google Fonts load states. */
-function getGoogleFontsSnapshot(): GoogleFontsSnapshot {
+export function getGoogleFontsSnapshot(): GoogleFontsSnapshot {
   return snapshot;
 }
 
