@@ -289,12 +289,6 @@ class CollabClient {
   private connect(): void {
     if (this.closed || this.config === null) return;
 
-    if ("navigator" in globalThis && !navigator.onLine) {
-      this.setStatus("offline");
-
-      return;
-    }
-
     const config = this.config;
     this.setStatus(this.reconnectAttempt > 0 ? "offline" : "syncing");
 

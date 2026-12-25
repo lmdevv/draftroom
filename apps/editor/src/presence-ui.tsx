@@ -13,6 +13,7 @@ import {
 } from "@draftroom/core";
 import { indexScene } from "./geometry.ts";
 import { selectionBounds } from "./viewport.ts";
+import { collab } from "./collab-client.ts";
 
 /** Compute a local camera centered on the followed collaborator's viewport center and zoom. */
 export function followedCamera(
@@ -147,6 +148,8 @@ export function PresenceOverlay({
   stage,
   cursorsHidden,
 }: OverlayProps): ReactElement | null {
+  if (!collab.isCollaborative()) return null;
+
   const onPage = peers.filter((peer) => peer.pageId === activePageId);
 
   if (onPage.length === 0) return null;

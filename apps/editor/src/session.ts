@@ -3,7 +3,7 @@ import { figmaJson, figmaPayload, importFigma } from "./import-figma.ts";
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
-import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
+import { Array as Arr, Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
   type ComponentCommand,
   changeComponent,
@@ -32,6 +32,7 @@ import {
   reconcileTokens,
   changeTypographyToken,
   fromSheet,
+  isDesign,
   readDesign,
   withSheet,
   writeDesign,
@@ -83,6 +84,7 @@ type HistoryEntry =
       readonly returnPage: PageId;
       readonly beforePage: PageId;
       readonly deltas: readonly RegisterDelta[];
+      readonly preservedOrder: ReadonlyMap<PageId, readonly LayerId[]>;
     }
   | {
       readonly kind: "fileSwitch";
@@ -90,6 +92,75 @@ type HistoryEntry =
       readonly fileId: FileId;
       readonly returnPage: PageId;
     };
+
+function capturePageLayerOrder(design: DesignFile): ReadonlyMap<PageId, readonly LayerId[]> {
+  return new Map(design.pages.map((page) => [page.id, page.layers.map((layer) => layer.id)]));
+}
+
+function restorePreservedLayerOrder(
+  normalized: DesignFile,
+  previous: DesignFile,
+  preservedOrder: ReadonlyMap<PageId, readonly LayerId[]>,
+  touchedLayers: boolean,
+): DesignFile {
+  const prevByPage = new Map(previous.pages.map((page) => [page.id, page.layers]));
+
+  const pages = Arr.map(normalized.pages, (page) => {
+    // Keep exact array identity when an undo/redo did not touch any layer registers (e.g. page icons/dividers).
+    if (!touchedLayers) {
+      const prevLayers = prevByPage.get(page.id);
+
+      if (prevLayers !== undefined && prevLayers.length === page.layers.length) {
+        return { ...page, layers: prevLayers };
+      }
+    }
+
+    const desired = preservedOrder.get(page.id);
+
+    if (desired === undefined || desired.length !== page.layers.length) return page;
+    const byId = new Map(page.layers.map((layer) => [layer.id, layer]));
+    const reordered: Layer[] = [];
+
+    for (const id of desired) {
+      const item = byId.get(id);
+
+      if (item === undefined) return page;
+      reordered.push(item);
+    }
+
+    // Preserve the exact original non-DFS topological order only if sibling order per parent still matches.
+    const sibNormalized = new Map<LayerId | null, LayerId[]>();
+    const sibReordered = new Map<LayerId | null, LayerId[]>();
+
+    for (const item of page.layers) {
+      const list = sibNormalized.get(item.parent) ?? [];
+      list.push(item.id);
+      sibNormalized.set(item.parent, list);
+    }
+
+    for (const item of reordered) {
+      const list = sibReordered.get(item.parent) ?? [];
+      list.push(item.id);
+      sibReordered.set(item.parent, list);
+    }
+
+    for (const [parent, ids] of sibNormalized.entries()) {
+      const other = sibReordered.get(parent);
+
+      if (other === undefined || other.length !== ids.length) return page;
+
+      for (let i = 0; i < ids.length; i++) {
+        if (ids[i] !== other[i]) return page;
+      }
+    }
+
+    return { ...page, layers: reordered };
+  });
+
+  const candidate: DesignFile = { ...normalized, pages };
+
+  return isDesign(candidate) ? candidate : normalized;
+}
 
 function project(design: DesignFile): Sheet {
   return { version: 1, name: design.name, layers: activePage(design).layers };
@@ -250,6 +321,7 @@ function record(current: State, design: DesignFile, fileChange = false, syncFrom
     returnPage: design.activePageId,
     beforePage: current.design.activePageId,
     deltas,
+    preservedOrder: capturePageLayerOrder(current.design),
   };
 
   return persist(
@@ -448,7 +520,14 @@ function step(forward: boolean) {
       );
 
       const nextReplica = applyPatch(current.replica, patch);
-      const nextDesign = normalizeReplica(nextReplica, entry.beforePage);
+      const touchedLayers = patch.ops.some((op) => op.op.startsWith("layer."));
+
+      const nextDesign = restorePreservedLayerOrder(
+        normalizeReplica(nextReplica, entry.beforePage),
+        current.design,
+        entry.preservedOrder,
+        touchedLayers,
+      );
 
       if (collab.isCollaborative() && patch.ops.length > 0) collab.enqueueLocalPatch(patch);
 
@@ -458,6 +537,7 @@ function step(forward: boolean) {
         returnPage: entry.beforePage,
         beforePage: entry.returnPage,
         deltas: inverse,
+        preservedOrder: capturePageLayerOrder(current.design),
       };
 
       return persist(

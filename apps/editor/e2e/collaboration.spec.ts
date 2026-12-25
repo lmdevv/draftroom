@@ -156,6 +156,30 @@ test.describe("multiplayer collaboration and live presence", () => {
     const pageA = await ctxA.newPage();
     const pageB = await ctxB.newPage();
 
+    let bobOffline = false;
+    const bobSockets = new Set<{ close: () => void }>();
+
+    await pageB.routeWebSocket(/\/ws$/, (ws) => {
+      if (bobOffline) {
+        void ws.close();
+
+        return;
+      }
+
+      const upstream = ws.connectToServer();
+
+      const handle = {
+        close: () => {
+          void ws.close();
+          void upstream.close();
+        },
+      };
+
+      bobSockets.add(handle);
+      ws.onClose(() => bobSockets.delete(handle));
+      upstream.onClose(() => bobSockets.delete(handle));
+    });
+
     try {
       await Promise.all([
         pageA.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Alice", "#6346ed")),
@@ -164,7 +188,11 @@ test.describe("multiplayer collaboration and live presence", () => {
 
       await Promise.all([waitSynced(pageA), waitSynced(pageB)]);
 
-      // Bob goes offline, edits Card B width=210 while Alice edits Card A x=95 online.
+      // Bob goes offline (sever active WebSocket + block reconnects), edits Card B width=210
+      // while Alice edits Card A x=95 online.
+      bobOffline = true;
+
+      for (const handle of bobSockets) handle.close();
       await ctxB.setOffline(true);
       await expect(pageB.locator('[data-collab-status="offline"]')).toBeVisible({ timeout: 5_000 });
 
@@ -181,6 +209,7 @@ test.describe("multiplayer collaboration and live presence", () => {
       await expect(pageA.locator('[data-id="rect-a"]')).toHaveCSS("left", "95px");
 
       // Bob reconnects -> both offline and online edits merge cleanly!
+      bobOffline = false;
       await ctxB.setOffline(false);
       await waitSynced(pageB);
       await waitSynced(pageA);

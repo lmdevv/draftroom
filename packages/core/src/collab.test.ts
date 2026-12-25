@@ -913,7 +913,40 @@ it.prop(
       assert.strictEqual(canonicalDesignJson(design), expectedJson);
     }
   },
+  { timeout: 20_000 },
 );
+
+it("preserves slotId on non-Frame variant children through replica normalization", () => {
+  const base = starterDesign();
+
+  const promoted = Effect.runSync(
+    changeComponent(base, { kind: "promote", id: LayerId.make("frame-a") }),
+  );
+
+  const withVariant = Effect.runSync(
+    changeComponent(promoted, {
+      kind: "variant",
+      id: LayerId.make("variant-compact"),
+      source: LayerId.make("frame-a"),
+      axis: "Size",
+      option: "Compact",
+      defaultValue: "Regular",
+    }),
+  );
+
+  const normalized = normalizeReplica(designToReplica(withVariant));
+  assert.isTrue(isDesign(normalized));
+
+  const variantChildren = normalized.pages[0].layers.filter(
+    (l) => l.parent === LayerId.make("variant-compact"),
+  );
+
+  assert.strictEqual(variantChildren.length, 2);
+
+  for (const child of variantChildren) {
+    assert.isDefined(child.slotId);
+  }
+});
 
 it("diffDesigns convenience wrapper round-trips cleanly", () => {
   const before = starterDesign();

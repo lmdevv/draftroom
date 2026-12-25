@@ -1680,7 +1680,6 @@ function sanitizeLayerFields(
       "variantOf",
       "variantId",
       "variantProps",
-      "slotId",
       "instanceOf",
       "overrides",
     ]);
@@ -1723,7 +1722,6 @@ function sanitizeLayerFields(
       "variantOf",
       "variantId",
       "variantProps",
-      "slotId",
       "instanceOf",
       "overrides",
     ]);
