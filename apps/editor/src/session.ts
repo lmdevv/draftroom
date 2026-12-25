@@ -1345,6 +1345,12 @@ export const session = {
             ),
           VectorFailure: () => report("Could not export SVG."),
           HtmlFailure: (error) => report(error.reason),
+          ShaderAssetFailure: ({ reason }) =>
+            report(
+              reason === "AssetTimeout"
+                ? "Timed out waiting for shader image to load."
+                : "Could not export because a shader image failed to load.",
+            ),
           RasterFailure: ({ reason }) =>
             report(
               {

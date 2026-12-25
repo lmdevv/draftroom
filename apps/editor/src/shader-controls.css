@@ -9,8 +9,12 @@
   white-space: nowrap;
 }
 .shader-pause,
+.shader-full,
 .shader-colors-head,
-.shader-color-row {
+.shader-color-row,
+.shader-image-box,
+.shader-toggle,
+.shader-subhead {
   grid-column: 1 / -1;
 }
 .shader-pause {
@@ -25,6 +29,52 @@
   width: 14px;
   height: 14px;
 }
+.shader-subhead {
+  margin: 6px 0 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.shader-toggle {
+  margin: 2px 0;
+  font-size: 12px;
+  font-weight: 500;
+}
+.shader-image-box {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px;
+  border-radius: 6px;
+  background: var(--soft);
+}
+.shader-image-thumb {
+  width: 32px;
+  height: 32px;
+  object-fit: cover;
+  border-radius: 4px;
+  background: white;
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.shader-image-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+.shader-image-actions button {
+  height: 26px;
+  padding: 0 8px;
+  font-size: 11px;
+  background: white;
+  border: 1px solid var(--line);
+}
+.shader-image-note {
+  font-size: 11px;
+  color: var(--muted);
+}
 .shader-colors-head {
   margin-block: 6px 2px;
 }
@@ -32,17 +82,41 @@
   font-size: 12px;
   margin: 0 auto 0 0;
 }
+.shader-colors-count {
+  font-size: 11px;
+  color: var(--muted);
+  margin-right: 4px;
+  font-variant-numeric: tabular-nums;
+}
 .shader-color-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 24px;
+  grid-template-columns: minmax(0, 1fr) 22px 22px 22px;
   align-items: center;
-  gap: 5px;
+  gap: 3px;
 }
 .shader-color-row .field span {
   color: inherit;
   font-variant-numeric: tabular-nums;
 }
+.shader-color-row .fill-toggle {
+  padding: 0;
+  width: 22px;
+  height: 26px;
+}
 .shader-color-row .fill-toggle svg {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
+}
+.shader-param-color {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px;
+}
+.shader-alpha-toggle {
+  height: 33px;
+  padding: 0 8px;
+  font-size: 11px;
+  background: var(--soft);
 }

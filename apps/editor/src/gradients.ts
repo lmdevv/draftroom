@@ -4,9 +4,12 @@ import {
   defaultShaderFill,
   displayP3,
   isShaderFill,
+  isShaderKind,
   parseColor,
+  shaderPrimaryColors,
   toDisplayP3,
   toSrgbHex,
+  type DefaultShaderOptions,
   type ImageFill,
   type Layer,
   type ShaderFill,
@@ -78,33 +81,43 @@ export function changeFill(
   fill: Layer["fill"],
   kind: Gradient["kind"] | ShaderKind | "solid",
 ): Layer["fill"] {
-  if (kind === "mesh" || kind === "grain" || kind === "halftone") {
-    if (isShaderFill(fill)) return { ...fill, kind };
+  if (isShaderKind(kind)) {
+    if (isShaderFill(fill)) {
+      if (fill.kind === kind) return fill;
+
+      let seed: DefaultShaderOptions = {};
+
+      if (fill.colors !== undefined) seed = { ...seed, colors: fill.colors };
+
+      if (fill.image !== undefined) seed = { ...seed, image: fill.image };
+
+      return defaultShaderFill(kind, seed);
+    }
+
+    if (!Predicate.isString(fill) && fill.kind === "image")
+      return defaultShaderFill(kind, { image: fill.src });
 
     if (Predicate.isString(fill)) {
       const hex = toSrgbHex(fill);
       const light = isLightColor(fill);
 
-      if (kind === "grain") return defaultShaderFill(kind, [hex, light ? "#1f2430" : "#f4e8c1"]);
-
-      if (kind === "halftone")
-        return defaultShaderFill(kind, [hex, light ? "#2d2a4a" : "#f7f3e8", "#e85d75"]);
-
-      return defaultShaderFill(kind, [hex, "#f472b6", "#38bdf8"]);
+      return defaultShaderFill(kind, { colors: [hex, light ? "#1f2430" : "#f4e8c1"] });
     }
 
     if (isGradient(fill)) {
       const colors = fill.stops.slice(0, 4).map((stop) => toSrgbHex(stop.color));
 
-      return defaultShaderFill(kind, colors);
+      return defaultShaderFill(kind, { colors });
     }
 
     return defaultShaderFill(kind);
   }
 
   if (isShaderFill(fill)) {
-    if (kind === "solid") return fill.colors[0] ?? "#9d9bff";
-    const stops = stopsFromColors(fill.colors);
+    const colors = shaderPrimaryColors(fill);
+
+    if (kind === "solid") return colors[0] ?? "#9d9bff";
+    const stops = stopsFromColors(colors);
 
     if (kind === "linear") return { kind, angle: 90, stops };
 

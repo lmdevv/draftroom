@@ -5,9 +5,10 @@ import { Effect, Schema } from "effect";
 import { layerClipboardMarker, type Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { layerCss } from "./layer-css.ts";
-import { renderBranch } from "./export-html.ts";
+import { collectVisibleSubtree, renderBranch } from "./export-html.ts";
 import { exportJsx } from "./export-jsx.ts";
 import { encodeImage } from "./raster.ts";
+import { prepareShaderAssets } from "./shader-gl.ts";
 
 class ClipboardFailure extends Schema.TaggedError<
   ClipboardFailure,
@@ -94,7 +95,8 @@ export const readLayerSource = Effect.fn("layer.readClipboard")(function* () {
 
 /** Target format for copying a selected layer branch to the clipboard. */
 export type CopyOptions =
-  | { readonly format: "react" | "tailwind" | "clone" | "css" }
+  | { readonly format: "react" | "tailwind"; readonly liveShaders?: boolean }
+  | { readonly format: "clone" | "css" }
   | { readonly format: "png"; readonly scale: ExportSize };
 
 /** Copy one measured branch to the clipboard without modifying editor state or undo history. */
@@ -105,6 +107,7 @@ export const copyLayer = Effect.fn("layer.copy")(function* (
 ) {
   switch (options.format) {
     case "css": {
+      yield* prepareShaderAssets(collectVisibleSubtree(scene, node));
       yield* writeClipboardText(layerCss(scene, node));
 
       return "Copied CSS";
@@ -126,8 +129,17 @@ export const copyLayer = Effect.fn("layer.copy")(function* (
 
     case "tailwind":
     case "react": {
-      const { selected, props } = yield* renderBranch(scene, node, "tsx");
-      const jsx = exportJsx(selected, props, options.format === "react" ? "inline" : "tailwind");
+      const { selected, props, liveShaders } = yield* renderBranch(scene, node, "tsx", {
+        liveShaders: options.liveShaders === true,
+      });
+
+      const jsx = exportJsx(
+        selected,
+        props,
+        options.format === "react" ? "inline" : "tailwind",
+        undefined,
+        options.liveShaders === true ? liveShaders : undefined,
+      );
 
       yield* writeClipboardText(jsx);
 

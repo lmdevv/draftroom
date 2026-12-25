@@ -33,6 +33,17 @@ The React best practices, performance optimization and debugging guides under `.
 
 The editor uses [Inter](https://github.com/rsms/inter) from `@fontsource-variable/inter`. HTML downloads that embed Inter include the package’s copyright notice and SIL Open Font License 1.1 in the stylesheet.
 
+## @paper-design/shaders
+
+- **Package:** `@paper-design/shaders@0.0.84`
+- **Source:** https://github.com/paper-design/shaders
+- **License:** Apache-2.0 (`node_modules/@paper-design/shaders/LICENSE`)
+- **Copyright / NOTICE:**
+  - Paper Shaders
+  - Copyright 2026 Paper
+  - Powered by Paper Shaders: https://shaders.paper.design
+- **Usage:** Pinned dependency providing the 30 WebGL2 fragment shaders, color parsing, noise texture, sizing options, and logo preprocessing helpers; the shared WebGL2 renderer in `apps/editor/src/shader-gl.ts` implements the matching `#version 300 es` sizing vertex shader contract.
+
 ## Google Brotli (RFC 7932 static dictionary)
 
 - **Source:** https://github.com/google/brotli (IETF RFC 7932 Appendix A)

@@ -50,8 +50,10 @@ import {
   GalleryVerticalEnd,
 } from "lucide-react";
 import {
+  defaultShaderFill,
   editableRoots,
   newLayer,
+  shaderDefinition,
   swapPaints,
   toWorld,
   zoomAt,
@@ -64,7 +66,9 @@ import {
   type Patch,
   type PeerPresence,
   type Point,
+  type ShaderKind,
 } from "@draftroom/core";
+import { ShaderMenu } from "./shader-menu.tsx";
 import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
 import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
 import { ArtboardPresets } from "./artboard-presets.tsx";
@@ -191,6 +195,7 @@ function Editor() {
   const viewer = viewerMode === "view" || collabViewer;
   const [dashboard, setDashboard] = useState(false);
   const [snapshotDialog, setSnapshotDialog] = useState(false);
+  const [shaderMenuOpen, setShaderMenuOpen] = useState(false);
   const [figmaImagesDialog, setFigmaImagesDialog] = useState(false);
   const [pendingFigmaImages, setPendingFigmaImages] = useState<PendingFigmaImages | null>(null);
   const [direct, setDirect] = useState(false);
@@ -462,6 +467,7 @@ function Editor() {
 
   function clear() {
     setSample(null);
+    setShaderMenuOpen(false);
     setSelection(new Set());
     choose("Select");
   }
@@ -494,6 +500,74 @@ function Editor() {
     session.dispatch({ kind: "add", layers: [frame] });
 
     if (session.get().sheet !== sheet) jump(frame);
+  }
+
+  function placeShader(kind: ShaderKind) {
+    const stage = main.current;
+
+    if (!stage || hasActiveGesture() || sample !== null) return;
+    setShaderMenuOpen(false);
+    const def = shaderDefinition(kind);
+
+    if (
+      selection.size === 1 &&
+      first !== undefined &&
+      first.group !== true &&
+      def.image !== "none" &&
+      !Predicate.isString(first.fill) &&
+      first.fill.kind === "image"
+    ) {
+      const fill = defaultShaderFill(kind, { image: first.fill.src });
+      session.dispatch({
+        kind: "change",
+        edits: new Map([[first.id, { fill, fillEnabled: true }]]),
+      });
+      choose("Select");
+
+      return;
+    }
+
+    const parentFrame =
+      selection.size === 1 && first !== undefined && first.kind === "Frame" && first.group !== true
+        ? first
+        : undefined;
+
+    const width = 320;
+    const height = 240;
+
+    const midpoint = toWorld(camera, {
+      x: stage.clientWidth / 2,
+      y: stage.clientHeight / 2,
+    });
+
+    const origin =
+      parentFrame !== undefined
+        ? {
+            x: Math.round((parentFrame.width - width) / 2),
+            y: Math.round((parentFrame.height - height) / 2),
+          }
+        : {
+            x: Math.round(midpoint.x - width / 2),
+            y: Math.round(midpoint.y - height / 2),
+          };
+
+    const layer: Layer = {
+      ...newLayer(
+        fresh(),
+        "Rectangle",
+        { x: origin.x, y: origin.y, width, height },
+        parentFrame?.id ?? null,
+      ),
+      name: def.label,
+      fill: defaultShaderFill(kind),
+    };
+
+    session.dispatch({ kind: "add", layers: [layer] });
+
+    if (session.get().sheet !== sheet) {
+      setSelection(new Set([layer.id]));
+      choose("Select");
+    }
   }
 
   function step(forward: boolean) {
@@ -1534,8 +1608,12 @@ function Editor() {
         if (nextSelection.size === 0) return;
         setSelection(nextSelection);
       } else if (key === "backspace" || key === "delete") remove();
-      else if (next !== undefined) choose(next);
-      else return;
+      else if (key === "s" && !e.shiftKey) {
+        if (!e.repeat && !hasActiveGesture()) setShaderMenuOpen((open) => !open);
+      } else if (next !== undefined) {
+        setShaderMenuOpen(false);
+        choose(next);
+      } else return;
     }
 
     e.preventDefault();
@@ -2202,7 +2280,18 @@ function Editor() {
                 {interfaceMode === "full" ? <PanelLeftClose /> : <PanelLeftOpen />}
               </button>
             </div>
-            <Toolbar tool={temporaryNavigation === "pan" ? "Hand" : tool} choose={choose} />
+            {shaderMenuOpen ? (
+              <ShaderMenu onSelect={placeShader} onClose={() => setShaderMenuOpen(false)} />
+            ) : null}
+            <Toolbar
+              tool={temporaryNavigation === "pan" ? "Hand" : tool}
+              choose={(next) => {
+                setShaderMenuOpen(false);
+                choose(next);
+              }}
+              shadersOpen={shaderMenuOpen}
+              onToggleShaders={() => setShaderMenuOpen((open) => !open)}
+            />
           </>
         )}
       </main>

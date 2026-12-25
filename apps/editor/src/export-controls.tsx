@@ -121,10 +121,17 @@ export function ExportControls({
   onExport,
 }: ExportControlsProps & Selection) {
   const [format, setFormat] = useState<Format>("png");
+  const [liveShaders, setLiveShaders] = useState(false);
   const [pending, setPending] = useState(false);
   const fileType = format === "tailwind" ? "tsx" : format;
   const image = format === "png" || format === "jpeg" || format === "webp" || format === "avif";
-  const download: ExportOptions = image ? { format, scale } : { format };
+  const reactFormat = format === "tsx" || format === "tailwind";
+
+  const download: ExportOptions = image
+    ? { format, scale }
+    : reactFormat
+      ? { format, liveShaders }
+      : { format };
 
   async function send(request: ExportRequest) {
     if (pending) return;
@@ -143,6 +150,17 @@ export function ExportControls({
       <div className="export-controls">
         <SelectField label="Export format" value={format} options={formats} onChange={setFormat} />
         {image ? <ImageSize layer={layer} stage={stage} scale={scale} setScale={setScale} /> : null}
+        {reactFormat ? (
+          <label className="canvas-option">
+            <input
+              type="checkbox"
+              aria-label="Live React shaders"
+              checked={liveShaders}
+              onChange={(event) => setLiveShaders(event.currentTarget.checked)}
+            />
+            Live React shaders
+          </label>
+        ) : null}
         <button
           type="button"
           className="export-action"
@@ -166,7 +184,7 @@ export function ExportControls({
               aria-keyshortcuts={"Alt+" + key}
               disabled={pending}
               onClick={() => {
-                void send({ destination: "clipboard", format: target });
+                void send({ destination: "clipboard", format: target, liveShaders });
               }}
             >
               {name}
