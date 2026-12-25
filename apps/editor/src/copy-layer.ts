@@ -51,15 +51,29 @@ export function layerSource(plain: string, html = "", svg = ""): LayerSource {
   return { format: html.trim() === "" ? "unsupported" : "html", text: html };
 }
 
+type UnsanitizedClipboard = Pick<Clipboard, "readText"> & {
+  readonly read?: (formats?: {
+    readonly unsanitized?: readonly string[];
+  }) => Promise<ClipboardItems>;
+};
+
 /** Menu and placement shortcuts have no ClipboardEvent data. Read only on user activation. */
 export const readLayerSource = Effect.fn("layer.readClipboard")(function* () {
   return yield* Effect.tryPromise({
     try: async () => {
-      const clipboard: Pick<Clipboard, "readText"> & Partial<Pick<Clipboard, "read">> =
-        navigator.clipboard;
+      const clipboard: UnsanitizedClipboard = navigator.clipboard;
 
       if (clipboard.read === undefined) return layerSource(await clipboard.readText());
-      const [item] = await clipboard.read();
+
+      let items: ClipboardItems;
+
+      try {
+        items = await clipboard.read({ unsanitized: ["text/html"] });
+      } catch {
+        items = await clipboard.read();
+      }
+
+      const [item] = items;
 
       if (item === undefined) return layerSource("");
 
