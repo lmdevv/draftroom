@@ -351,3 +351,36 @@ it("uses stable IDs for selectors and properties even with CSS punctuation in na
     new Map([["--color-brand-1", "#38bdf8"]]),
   );
 });
+
+it("keeps each alias linked by property in every CSS scope", () => {
+  const id = TypographyTokenId.make("label");
+  const number = NumberVariableId.make("gap");
+
+  const css = themeCss(
+    makeDesign({
+      themeModes: [{ id: darkMode, name: "Dark" }],
+      numberVariables: [
+        { id: number, name: "Gap", value: 20 },
+        { id: NumberVariableId.make("rhythm"), name: "Rhythm", value: 20, alias: number },
+      ],
+      typographyTokens: [
+        { id, name: "Label", value: baseTypography },
+        {
+          id: TypographyTokenId.make("caption"),
+          name: "Caption",
+          value: baseTypography,
+          alias: id,
+        },
+      ],
+    }),
+  );
+
+  const blocks = parseBlocks(css);
+  expect(blocks.size).toBe(3);
+
+  for (const block of blocks.values()) {
+    expect(block.get("--number-rhythm")).toBe("var(--number-gap)");
+    expect(block.get("--type-caption-font-size")).toBe("var(--type-label-font-size)");
+    expect(block.get("--type-caption-line-clamp")).toBe("var(--type-label-line-clamp)");
+  }
+});

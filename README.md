@@ -121,6 +121,14 @@ Use **+** beside **Theme** on an empty selection to create a document mode. On a
 
 With a mode active, the pencil beside a linked color, number or type style edits its value for that mode across pages. **Reset to Base** removes that override. Names and token deletion apply across modes. Use the pencil beside **Theme** to rename or delete the active mode. Deleting a mode returns its frames to inheritance.
 
+### Exchange design tokens
+
+Use a slash in a name such as `Ocean / Deep` to group tokens. To link two tokens of the same kind, edit one with the pencil and choose the source under **Alias of**. Saving replaces the token’s values in every mode. Choose **Independent** and save to keep a copy of those values. Deleting the source also leaves a copy.
+
+With a frame selected or nothing selected, use **Export tokens JSON** beside **Theme**. **Import tokens JSON** merges definitions in one undo step. An empty library adopts the imported document mode. Existing libraries keep their current mode. An identical import makes no changes. Conflicting names or IDs, broken references and unsupported token values cancel the import.
+
+Draftroom supports a subset of the [Design Tokens Format 2025.10](https://www.designtokens.org/TR/2025.10/format/). It reads opaque sRGB colors, nonnegative pixel dimensions, typography with supported font families and numeric weights, and whole-token aliases. It rounds imported color channels to eight bits. The `org.draftroom` extension stores names, IDs, order, mode overrides and exact type settings. Keep it for round trips. Descriptions and third-party extensions do not transfer.
+
 **Download theme CSS** saves all token values. Use the stylesheet with copied layer CSS. The document default applies at `:root`. Paste the displayed `data-theme` attribute on any container to change its subtree. Use `data-theme="base"` to reset it. Renaming keeps the attribute stable.
 
 In **Layer effects**, choose a blend mode and set opacity for the entire layer. **Blur** softens the layer, including its children and shadows. **Backdrop blur** softens what shows through a translucent fill. Use pixel values for both. HTML import accepts one `blur()` each on `filter` and `backdrop-filter`. Unsupported chains trigger an omission notice. Export a common parent to include the artwork behind the layer.
@@ -218,7 +226,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build, browser tests and a strict type check of the downloaded TSX. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, token interchange, MCP component tools and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, MCP component tools and the desktop app.
 
 ## Project structure
 

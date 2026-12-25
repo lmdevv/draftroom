@@ -1491,7 +1491,7 @@
       "id": "styles.token-export",
       "area": "styles",
       "title": "Export design tokens to CSS and JSON",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Exporting a project's design tokens generates clean CSS custom properties and W3C Design Tokens JSON preserving groups, aliases, and theme modes.",
       "acceptanceCriteria": [
         "CSS token export emits valid `:root` and mode blocks with deterministic custom property names.",
@@ -1499,10 +1499,10 @@
         "Re-importing exported tokens restores equivalent token definitions without loss."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/token-file.spec.ts",
         "parityComparison": null
       },
-      "notes": "The CSS download has offline browser coverage in apps/editor/e2e/theme-modes.spec.ts. apps/editor/src/theme-css.test.ts checks stable selectors and complete property sets. Grouping, aliases, structured token JSON and re-import remain open."
+      "notes": "Tern imports an actual browser download into a fresh document, checks theme values, alias links, undo and reload, and renders the CSS offline. packages/core/src/token-file.test.ts checks typed groups, forward references, cycles and conflicts. The JSON subset covers opaque sRGB, pixel dimensions and supported typography. Draftroom extensions preserve modes and additional typography fields. Direct comparison is pending."
     },
     {
       "id": "components.create-and-instantiate",

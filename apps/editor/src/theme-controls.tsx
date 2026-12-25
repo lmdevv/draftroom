@@ -1,6 +1,6 @@
 import "./theme-controls.css";
-import { useContext, useState } from "react";
-import { Download, Pencil, Plus, Trash2 } from "lucide-react";
+import { useContext, useRef, useState } from "react";
+import { Download, FileJson, Upload, Pencil, Plus, Trash2 } from "lucide-react";
 import {
   ThemeModeId,
   type DesignFile,
@@ -35,6 +35,7 @@ function focusName(input: HTMLInputElement | null) {
 }
 
 export function ThemeControls({ design, frame }: { design: DesignFile; frame?: Layer }) {
+  const picker = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<Draft>();
   const [error, setError] = useState<string>();
   const inherited = useContext(ActiveMode);
@@ -79,16 +80,49 @@ export function ThemeControls({ design, frame }: { design: DesignFile; frame?: L
                 <Pencil />
               </button>
             ) : null}
+            <input
+              type="file"
+              hidden
+              ref={picker}
+              accept=".json,application/json"
+              aria-label="Token JSON file"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+
+                if (file) void session.importTokens(file);
+              }}
+            />
+            <button
+              type="button"
+              className="fill-toggle"
+              title="Import tokens JSON"
+              aria-label="Import tokens JSON"
+              onClick={() => picker.current?.click()}
+            >
+              <Upload />
+            </button>
             {hasTokens ? (
-              <button
-                type="button"
-                className="fill-toggle"
-                title="Download theme CSS"
-                aria-label="Download theme CSS"
-                onClick={session.downloadThemes}
-              >
-                <Download />
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="fill-toggle"
+                  title="Export tokens JSON"
+                  aria-label="Export tokens JSON"
+                  onClick={session.downloadTokens}
+                >
+                  <FileJson />
+                </button>
+                <button
+                  type="button"
+                  className="fill-toggle"
+                  title="Download theme CSS"
+                  aria-label="Download theme CSS"
+                  onClick={session.downloadThemes}
+                >
+                  <Download />
+                </button>
+              </>
             ) : null}
             <button
               type="button"

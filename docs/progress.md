@@ -444,8 +444,14 @@ The [Beacon browser tests](../apps/editor/e2e/theme-modes.spec.ts) show Day and 
 
 The theme download provides complete CSS scopes so a nested frame can clear an inherited line clamp as well as change colors and dimensions. A fresh offline Chromium page loads the downloaded file with two inspected rules, then switches modes using the exported attributes. [CSS tests](../apps/editor/src/theme-css.test.ts) check the individual custom properties. Direct comparison remains pending.
 
+## Token libraries and aliases
+
+The [Tern browser tests](../apps/editor/e2e/token-file.spec.ts) download a library with a grouped color, a linked surface, a gap and a type style. Importing that file into an empty document restores the Lagoon mode. Undo removes the import in one step, redo restores it and reload preserves the links. I inspected the alias editor at 1440 pixels and the import and download controls at 900 pixels. A separate Chromium page renders the downloaded CSS in Lagoon and Base.
+
+The [library tests](../packages/core/src/token-file.test.ts) check a subset of the [Design Tokens Format](https://www.designtokens.org/TR/2025.10/format/), including inherited types, forward references, group roots, name collisions and unsupported units. Mode overrides, original IDs, exact names and additional type settings use a Draftroom extension. Aliases follow source edits across pages. Unlinking or deleting a source keeps resolved values. Cycles, inconsistent saved values and zero widths through aliases fail validation. Comparison remains pending.
+
 ## Next
 
-Add structured token JSON export and import, including groups, aliases and mode values. Keep CSS Grid and its gap variables, multi-fill editing, image fills and border placement open. Team workspaces and collaboration remain outside version one.
+Add border placement and independent sides across canvas, history and export. Keep CSS Grid and its gap variables, multi-fill editing and image fills open. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

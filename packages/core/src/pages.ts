@@ -1,3 +1,4 @@
+import { validAliases } from "./aliases.ts";
 import { Array as Arr, Effect, Predicate, Schema, Struct } from "effect";
 import {
   ColorToken,
@@ -114,6 +115,9 @@ const design = Schema.Struct({
         !colors ||
         !types ||
         !themes ||
+        !validAliases(colorTokens) ||
+        !validAliases(numberVariables) ||
+        !validAliases(typographyTokens) ||
         (themeMode !== undefined && !themes.has(themeMode))
       )
         return false;
@@ -168,6 +172,8 @@ const design = Schema.Struct({
 );
 
 export type DesignFile = typeof design.Type;
+
+export const isDesign = Schema.is(design);
 
 export type PageCommand =
   | {

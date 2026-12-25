@@ -5,6 +5,8 @@ import { documentSchema, editableRoots, type Sheet, type Layer, type LayerId } f
 
 export { constrained } from "./resize.ts";
 
+export { importTokens, exportTokens } from "./token-file.ts";
+
 export { changeTheme, type ThemeCommand } from "./themes.ts";
 
 export { copyLayers, indexBranches } from "./copy.ts";

@@ -59,6 +59,7 @@ function values<S extends Schema.Top>(value: S) {
 /** File-scoped solid fill color token with a trimmed nonblank name and six-digit hex value. */
 export const ColorToken = Schema.Struct({
   id: ColorTokenId,
+  alias: Schema.optionalKey(ColorTokenId),
   name: tokenName,
   ...values(color),
 });
@@ -71,6 +72,7 @@ export type TypographyTokenId = typeof TypographyTokenId.Type;
 
 export const TypographyToken = Schema.Struct({
   id: TypographyTokenId,
+  alias: Schema.optionalKey(TypographyTokenId),
   name: tokenName,
   ...values(Schema.Struct({ fontSize: dimension, typography: Typography })),
 });
@@ -136,6 +138,7 @@ export type NumberVariableId = typeof NumberVariableId.Type;
 
 export const NumberVariable = Schema.Struct({
   id: NumberVariableId,
+  alias: Schema.optionalKey(NumberVariableId),
   name: tokenName,
   ...values(spacing),
 });

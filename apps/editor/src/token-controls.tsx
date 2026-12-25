@@ -22,7 +22,11 @@ type Props<Id extends string, Value> = {
   layerId: LayerId;
   binding: Id | undefined;
   kind: "color" | "typography" | "number";
-  tokens: readonly (ModeValue<Value> & { readonly id: Id; readonly name: string })[];
+  tokens: readonly (ModeValue<Value> & {
+    readonly id: Id;
+    readonly name: string;
+    readonly alias?: Id;
+  })[];
   identify: (id: string) => Id;
   dispatch: (command: TokenCommand<Id, Value>) => string | undefined;
   renderFields: (value: Value, update: (next: Value) => void) => ReactNode;
@@ -69,7 +73,7 @@ function TokenForm<Id extends string, Value>({
   children,
 }: Props<Id, Value> & { mode: ThemeMode | undefined }) {
   type Draft =
-    | Extract<TokenCommand<Id, Value>, { kind: "edit" }>
+    | (Extract<TokenCommand<Id, Value>, { kind: "edit" }> & { target: Id | "" })
     | { kind: "create"; name: string };
 
   const { item, name: nameLabel, select } = labels[kind];
@@ -122,6 +126,7 @@ function TokenForm<Id extends string, Value>({
                 setDraft({
                   kind: "edit",
                   name: bound.name,
+                  target: bound.alias ?? "",
                   id: bound.id,
                   value: tokenValue(bound, mode?.id),
                   ...(mode && { modeId: mode.id }),
@@ -146,6 +151,18 @@ function TokenForm<Id extends string, Value>({
         <form
           onSubmit={(event) => {
             event.preventDefault();
+
+            if (draft.kind === "edit" && (draft.target !== "" || bound?.alias !== undefined)) {
+              commit({
+                kind: "alias",
+                id: draft.id,
+                name: draft.name,
+                target: draft.target === "" ? null : draft.target,
+              });
+
+              return;
+            }
+
             commit(
               draft.kind === "edit"
                 ? draft
@@ -168,21 +185,47 @@ function TokenForm<Id extends string, Value>({
           </label>
           {draft.kind === "edit" ? (
             <>
-              <small>
-                {mode
-                  ? "Value for " + mode.name + " only. Names and deletion apply to all modes."
-                  : "Changes apply across all pages. Deleting keeps the current style."}
-              </small>
-              {mode && bound?.overrides?.some((entry) => entry.modeId === mode.id) === true ? (
-                <button
-                  type="button"
-                  className="reset-mode"
-                  onClick={() => commit({ kind: "reset", id: draft.id, modeId: mode.id })}
-                >
-                  Reset to Base
-                </button>
+              {tokens.length > 1 ? (
+                <div className="token-row">
+                  <SelectField<Id | "">
+                    label="Alias of"
+                    value={draft.target}
+                    options={[
+                      { value: "", label: "Independent" },
+                      ...tokens
+                        .filter((token) => token.id !== draft.id)
+                        .map((token) => ({ value: token.id, label: token.name })),
+                    ]}
+                    onChange={(target) => {
+                      setError(undefined);
+                      setDraft({ ...draft, target });
+                    }}
+                  />
+                </div>
               ) : null}
-              {renderFields(draft.value, (value) => setDraft({ ...draft, value }))}
+              {draft.target !== "" ? (
+                <small>Use the linked token’s values in every mode.</small>
+              ) : bound?.alias !== undefined ? (
+                <small>Keep the current values in every mode. Save to edit independently.</small>
+              ) : (
+                <>
+                  <small>
+                    {mode
+                      ? "Value for " + mode.name + " only. Names and deletion apply to all modes."
+                      : "Changes apply across all pages. Deleting keeps the current style."}
+                  </small>
+                  {mode && bound?.overrides?.some((entry) => entry.modeId === mode.id) === true ? (
+                    <button
+                      type="button"
+                      className="reset-mode"
+                      onClick={() => commit({ kind: "reset", id: draft.id, modeId: mode.id })}
+                    >
+                      Reset to Base
+                    </button>
+                  ) : null}
+                  {renderFields(draft.value, (value) => setDraft({ ...draft, value }))}
+                </>
+              )}
             </>
           ) : null}
           <div className="token-row">
@@ -209,6 +252,11 @@ function TokenForm<Id extends string, Value>({
         <p role="alert" ref={revealError}>
           {error}
         </p>
+      ) : null}
+      {draft === undefined && bound?.alias !== undefined ? (
+        <small className="token-source">
+          Alias of {tokens.find((token) => token.id === bound.alias)?.name}
+        </small>
       ) : null}
       {draft === undefined && mode && bound ? (
         <small className="token-source">

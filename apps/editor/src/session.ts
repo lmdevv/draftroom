@@ -19,6 +19,8 @@ import {
   readDesign,
   withSheet,
   writeDesign,
+  importTokens,
+  exportTokens,
   type DesignFile,
   type PageCommand,
   type PageId,
@@ -318,6 +320,24 @@ function readFile(file: File) {
   });
 }
 
+const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
+  const target = yield* SubscriptionRef.get(state);
+  const source = yield* readFile(file);
+
+  return yield* SubscriptionRef.updateEffect(state, (current) =>
+    Effect.gen(function* () {
+      if (target.file !== current.file || target.design !== current.design)
+        return yield* new StaleDocument();
+      const design = yield* importTokens(current.design, source);
+
+      if (design === current.design) return { ...current, message: "Tokens already imported" };
+      const next = yield* record(current, design);
+
+      return next.autosave === "failed" ? next : { ...next, message: "Imported tokens" };
+    }),
+  );
+});
+
 const paste = Effect.fn("document.paste")(function* (
   source: string | File,
   center: Point,
@@ -606,6 +626,40 @@ export const session = {
               }[reason],
             ),
           StorageFailure: (error) => report(error.reason),
+        }),
+      ),
+    ),
+  importTokens: (file: File) =>
+    Effect.runPromise(
+      loadTokens(file).pipe(
+        Effect.catchTags({
+          StaleDocument: () => report("Document changed. Import tokens again."),
+          StorageFailure: (error) => report(error.reason),
+          TokenFileError: (error) => report(error.reason),
+        }),
+      ),
+    ),
+  downloadTokens: () =>
+    Effect.runSync(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap(({ design }) =>
+          exportTokens(design).pipe(
+            Effect.flatMap((json) =>
+              download(
+                new Blob([json], { type: "application/json" }),
+                design.name + ".tokens.json",
+              ),
+            ),
+          ),
+        ),
+        Effect.matchEffect({
+          onSuccess: () => report("Downloaded tokens JSON"),
+          onFailure: (error) =>
+            report(
+              Predicate.isTagged(error, "StorageFailure")
+                ? error.reason
+                : "Could not encode tokens",
+            ),
         }),
       ),
     ),

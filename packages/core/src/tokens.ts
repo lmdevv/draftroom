@@ -1,3 +1,4 @@
+import { aliasRoots, type Token } from "./aliases.ts";
 import { Array as Arr, Effect, Predicate, Schema, Struct } from "effect";
 import {
   editableRoots,
@@ -41,11 +42,6 @@ class InvalidTypographyToken extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("InvalidTypographyToken", { reason: Schema.String }) {}
 
-type Token<Id extends string, Value> = ModeValue<Value> & {
-  readonly id: Id;
-  readonly name: string;
-};
-
 export type TokenCommand<Id extends string, Value> =
   | { readonly kind: "create"; readonly id: Id; readonly name: string; readonly layerId: LayerId }
   | { readonly kind: "bind"; readonly id: Id; readonly layerId: LayerId }
@@ -57,6 +53,7 @@ export type TokenCommand<Id extends string, Value> =
       readonly value: Value;
       readonly modeId?: ThemeModeId;
     }
+  | { readonly kind: "alias"; readonly id: Id; readonly name: string; readonly target: Id | null }
   | { readonly kind: "reset"; readonly id: Id; readonly modeId: ThemeModeId }
   | { readonly kind: "delete"; readonly id: Id };
 
@@ -286,27 +283,70 @@ function updateToken<Id extends string, Value>(
 
     if (!token) return yield* Effect.fail("Token not found.");
 
-    function replaceUses(id: Id, next?: Token<Id, Value>) {
-      return mapPages(file, (layer, mode) => {
+    function save(itemsToResolve: readonly Token<Id, Value>[]) {
+      const roots = aliasRoots(itemsToResolve);
+
+      if (!roots) return Effect.fail("Choose an existing token without creating an alias cycle.");
+
+      const resolved = itemsToResolve.map((item) => {
+        const root = roots.get(item.id);
+
+        if (!root || root === item) return item;
+
+        return {
+          ...Struct.omit(item, ["overrides"]),
+          value: root.value,
+          ...(root.overrides && { overrides: root.overrides }),
+        };
+      });
+
+      const before = new Map(items.map((item) => [item.id, item]));
+      const after = new Map(resolved.map((item) => [item.id, item]));
+
+      const pages = mapPages(file, (layer, mode) => {
         let updated = layer;
 
         for (const target of family.targets) {
-          if (target.bound(updated) !== id) continue;
-          updated =
-            next === undefined
-              ? target.detach(updated)
-              : target.apply(updated, { ...next, value: tokenValue(next, mode) });
+          const id = target.bound(updated);
+
+          if (id === undefined) continue;
+          const old = before.get(id);
+          const next = after.get(id);
+
+          if (!next) updated = target.detach(updated);
+          else if (old && !family.equal(tokenValue(old, mode), tokenValue(next, mode)))
+            updated = target.apply(updated, { ...next, value: tokenValue(next, mode) });
         }
 
         return updated;
       });
+
+      return Effect.succeed({ ...family.save(resolved), pages });
     }
 
-    if (command.kind === "delete") {
-      const pages = replaceUses(token.id);
+    if (command.kind === "delete")
+      return yield* save(
+        items
+          .filter((item) => item !== token)
+          .map((item) => (item.alias === token.id ? Struct.omit(item, ["alias"]) : item)),
+      );
 
-      return { ...family.save(items.filter((item) => item !== token)), pages };
+    if (command.kind === "alias") {
+      const nextName = command.name.trim();
+
+      if (nextName === token.name && command.target === (token.alias ?? null)) return file;
+
+      const linked = {
+        ...Struct.omit(token, ["alias"]),
+        name: nextName,
+        ...(command.target !== null && { alias: command.target }),
+      };
+
+      return yield* save(items.map((item) => (item === token ? linked : item)));
     }
+
+    if (token.alias !== undefined)
+      return yield* Effect.fail("Unlink this alias before editing its value.");
 
     const { modeId } = command;
 
@@ -343,10 +383,7 @@ function updateToken<Id extends string, Value>(
             };
     }
 
-    const same = family.equal(tokenValue(token, modeId), tokenValue(updated, modeId));
-    const pages = same ? file.pages : replaceUses(token.id, updated);
-
-    return { ...family.save(items.map((item) => (item === token ? updated : item))), pages };
+    return yield* save(items.map((item) => (item === token ? updated : item)));
   });
 }
 
@@ -448,25 +485,7 @@ export const changeNumberVariable = Effect.fn("numberVariables.change")(function
 ) {
   const items = file.numberVariables ?? [];
 
-  const zeroDimension =
-    command.kind === "bind"
-      ? (command.property === "width" || command.property === "height") &&
-        items.some((entry) => entry.id === command.id && !canSize(entry))
-      : command.kind === "edit" &&
-        command.value === 0 &&
-        file.pages.some((page) =>
-          page.layers.some(
-            ({ numberBindings }) =>
-              numberBindings?.width === command.id || numberBindings?.height === command.id,
-          ),
-        );
-
-  if (zeroDimension)
-    return yield* new InvalidNumberVariable({
-      reason: "Width and height must be greater than zero.",
-    });
-
-  return yield* updateToken<NumberVariableId, number>(file, command, {
+  const next = yield* updateToken<NumberVariableId, number>(file, command, {
     items,
     targets:
       "property" in command ? [numberTarget(command.property)] : numberProperties.map(numberTarget),
@@ -478,4 +497,24 @@ export const changeNumberVariable = Effect.fn("numberVariables.change")(function
         : Struct.omit(file, ["numberVariables"]),
     targetError: "Select a property with a fixed pixel value.",
   }).pipe(Effect.mapError((reason) => new InvalidNumberVariable({ reason })));
+
+  const zero = new Set(
+    next.numberVariables?.filter((item) => !canSize(item)).map((item) => item.id),
+  );
+
+  if (
+    zero.size &&
+    next.pages.some((page) =>
+      page.layers.some(
+        ({ numberBindings }) =>
+          (numberBindings?.width !== undefined && zero.has(numberBindings.width)) ||
+          (numberBindings?.height !== undefined && zero.has(numberBindings.height)),
+      ),
+    )
+  )
+    return yield* new InvalidNumberVariable({
+      reason: "Width and height must be greater than zero.",
+    });
+
+  return next;
 });

@@ -24,30 +24,32 @@ export function tokenTypeStyle(value: TypographyToken["value"]): CSSProperties {
   };
 }
 
-function typographyDeclarations(
-  id: TypographyToken["id"],
-  value: TypographyToken["value"],
-): string[] {
-  return Array.from(
-    declarations(tokenTypeStyle(value)),
-    ([property, cssValue]) =>
-      "  --type-" + id + "-" + property.replace(/^-webkit-/, "") + ": " + cssValue + ";",
-  );
+function property(
+  prefix: string,
+  token: { id: string; alias?: string },
+  value: string,
+  suffix = "",
+) {
+  const name = (id: string) => "--" + prefix + "-" + id + suffix;
+  const css = token.alias === undefined ? value : "var(" + name(token.alias) + ")";
+
+  return "  " + name(token.id) + ": " + css + ";";
 }
 
 function scopeDeclarations(file: DesignFile, modeId: ThemeModeId | undefined): string[] {
   const lines: string[] = [];
 
   for (const token of file.colorTokens ?? []) {
-    lines.push("  --color-" + token.id + ": " + tokenValue(token, modeId) + ";");
+    lines.push(property("color", token, tokenValue(token, modeId)));
   }
 
   for (const variable of file.numberVariables ?? []) {
-    lines.push("  --number-" + variable.id + ": " + String(tokenValue(variable, modeId)) + "px;");
+    lines.push(property("number", variable, String(tokenValue(variable, modeId)) + "px"));
   }
 
   for (const token of file.typographyTokens ?? []) {
-    lines.push(...typographyDeclarations(token.id, tokenValue(token, modeId)));
+    for (const [key, value] of declarations(tokenTypeStyle(tokenValue(token, modeId))))
+      lines.push(property("type", token, value, "-" + key.replace(/^-webkit-/, "")));
   }
 
   return lines;
