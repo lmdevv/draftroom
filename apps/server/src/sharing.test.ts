@@ -1861,4 +1861,154 @@ describe("sharing, roles, invitations, and security enforcement", () => {
     const params = new URLSearchParams(inviteUrl.slice(inviteUrl.indexOf("#") + 1));
     assert.strictEqual(params.get("server"), "wss://collab.example.test/ws");
   });
+
+  it("never blocks valid 256-bit tokens after auth failures and only trusts X-Forwarded-For when trustProxy is enabled", async () => {
+    const doc = starterDesign();
+    const pageId = doc.pages[0].id;
+
+    // 1. Default trustProxy=false: spoofed X-Forwarded-For is ignored, bad attempts hit 429,
+    //    yet valid tokens from the exact same IP still succeed on HTTP and WebSocket!
+    const { server } = await spawn({
+      rateLimits: {
+        authWindowMs: 60_000,
+        maxAuthFailures: 3,
+      },
+    });
+
+    const room = await createSharedRoom(server, doc, "anyone");
+
+    await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({
+        recipients: [{ email: "valid-invite@example.test", role: "viewer" }],
+      }),
+    });
+
+    const sent = await Effect.runPromise(server.mailSender.readSent);
+    const validInviteToken = extractInviteTokenFromUrl(sent[0]?.inviteUrl ?? "");
+
+    const firstThreeBad = await Promise.all(
+      [0, 1, 2].map((i) =>
+        fetch(server.url + "/api/invitations/inspect", {
+          method: "POST",
+          headers: {
+            Origin: "http://127.0.0.1:4175",
+            Authorization: "Bearer wrong-" + String(i),
+            "X-Forwarded-For": "203.0.113." + String(10 + i),
+          },
+        }),
+      ),
+    );
+
+    for (const bad of firstThreeBad) {
+      assert.strictEqual(bad.status, 401);
+    }
+
+    // 4th bad attempt with yet another spoofed X-Forwarded-For STILL returns 429 because trustProxy is false.
+    const blockedBad = await fetch(server.url + "/api/invitations/inspect", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer wrong-4",
+        "X-Forwarded-For": "203.0.113.99",
+      },
+    });
+
+    assert.strictEqual(blockedBad.status, 429);
+
+    // Valid tokens from the SAME IP MUST NOT be locked out!
+    const validSharing = await fetch(server.url + "/api/rooms/" + room.roomId + "/sharing", {
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+    });
+
+    assert.strictEqual(validSharing.status, 200);
+
+    const validInspect = await fetch(server.url + "/api/invitations/inspect", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + validInviteToken,
+      },
+    });
+
+    assert.strictEqual(validInspect.status, 200);
+
+    const validSock = connect(server.wsUrl);
+    await validSock.open();
+
+    validSock.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("member-under-attack"),
+        token: room.sessionToken,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Alice Admin", pageId),
+      }),
+    );
+
+    const welcome = await validSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Welcome despite IP failures",
+    );
+
+    assert.strictEqual(welcome.role, "admin");
+
+    // 2. With trustProxy=true, leftmost X-Forwarded-For separates clients behind a proxy.
+    const proxied = await spawn({
+      trustProxy: true,
+      rateLimits: {
+        authWindowMs: 60_000,
+        maxAuthFailures: 2,
+      },
+    });
+
+    const badAttemptsA = await Promise.all(
+      [0, 1].map((i) =>
+        fetch(proxied.server.url + "/api/invitations/inspect", {
+          method: "POST",
+          headers: {
+            Origin: "http://127.0.0.1:4175",
+            Authorization: "Bearer bad-a-" + String(i),
+            "X-Forwarded-For": "198.51.100.1, 10.0.0.1",
+          },
+        }),
+      ),
+    );
+
+    for (const badA of badAttemptsA) {
+      assert.strictEqual(badA.status, 401);
+    }
+
+    const blockedA = await fetch(proxied.server.url + "/api/invitations/inspect", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer bad-a-3",
+        "X-Forwarded-For": "198.51.100.1, 10.0.0.1",
+      },
+    });
+
+    assert.strictEqual(blockedA.status, 429);
+
+    // Different proxied client IP gets its own clean failure bucket (401, not 429).
+    const firstBadB = await fetch(proxied.server.url + "/api/invitations/inspect", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer bad-b-1",
+        "X-Forwarded-For": "198.51.100.2, 10.0.0.1",
+      },
+    });
+
+    assert.strictEqual(firstBadB.status, 401);
+  });
 });

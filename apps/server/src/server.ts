@@ -79,6 +79,8 @@ export interface CollabServerOptions {
   readonly handshakeTimeoutMs?: number;
   /** Public external HTTP(S) origin used for share and invitation links (e.g. behind HTTPS proxy). */
   readonly publicUrl?: string;
+  /** Trust leftmost `X-Forwarded-For` client IP when running behind an explicitly configured reverse proxy. */
+  readonly trustProxy?: boolean;
   /** Pre-configured server admin credential for `POST /api/rooms` (hashed in SQLite). */
   readonly adminToken?: Redacted.Redacted;
   /** Allow loopback-only `POST /api/rooms` without an admin token when bound to loopback. */
@@ -219,6 +221,21 @@ function mapAccessDeniedToWs(error: Access.AccessDenied): WsAccessRejection {
   }
 
   return error.code satisfies never;
+}
+
+function resolveClientIp(req: IncomingMessage, trustProxy: boolean): string {
+  if (trustProxy) {
+    const header = req.headers["x-forwarded-for"];
+    const raw = Array.isArray(header) ? header[0] : header;
+
+    if (raw !== undefined) {
+      const first = raw.split(",")[0]?.trim();
+
+      if (first !== undefined && first.length > 0) return first;
+    }
+  }
+
+  return req.socket.remoteAddress ?? "unknown";
 }
 
 function parseBearer(header: string | undefined): Redacted.Redacted | undefined {
@@ -381,6 +398,7 @@ function toPeerPresence(
  */
 export async function startCollabServer(options: CollabServerOptions): Promise<CollabServer> {
   const host = options.host ?? "127.0.0.1";
+  const trustProxy = options.trustProxy ?? false;
   const requestedPort = options.port ?? 4176;
   const maxPayloadBytes = options.maxPayloadBytes ?? 64 * 1024 * 1024;
   const maxPreJoinPayloadBytes = options.maxPreJoinPayloadBytes ?? 64 * 1024;
@@ -716,21 +734,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
         await ClientMessage.match(msg, {
           Join: async ({ roomId, clientId, token, shareToken, lastSeq, presence }) => {
             clearTimeout(handshakeTimer);
-            const rateKey = req.socket.remoteAddress ?? "unknown";
-            const preCheck = authLimiter.check(rateKey);
-
-            if (!preCheck.allowed) {
-              aborted = true;
-              sendServerError(
-                socket,
-                "RateLimited",
-                "Too many access attempts. Please wait and try again.",
-                4429,
-              );
-
-              return;
-            }
-
+            const rateKey = resolveClientIp(req, trustProxy);
             const effectiveToken = token !== undefined ? Redacted.make(token) : headerToken;
             const effectiveShare = shareToken !== undefined ? Redacted.make(shareToken) : undefined;
 
@@ -1284,6 +1288,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
         maxPayloadBytes,
         publicUrl: resolvedPublic.publicUrl,
         publicWsUrl: resolvedPublic.publicWsUrl,
+        trustProxy,
         isLoopbackHost,
         allowLoopbackCreate: options.allowLoopbackCreate ?? false,
         isOriginAllowed: (origin, hasBearer) =>

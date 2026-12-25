@@ -144,6 +144,7 @@ export interface SharingHttpContext {
   readonly maxPayloadBytes: number;
   readonly publicUrl: string;
   readonly publicWsUrl: string;
+  readonly trustProxy: boolean;
   readonly isLoopbackHost: boolean;
   readonly allowLoopbackCreate: boolean;
   readonly isOriginAllowed: (origin: string | undefined, hasBearerAuth: boolean) => boolean;
@@ -181,7 +182,18 @@ function validateInvitePublicUrl(publicWsUrl: string, editorBaseUrl: string): st
   }
 }
 
-function clientRateKey(req: IncomingMessage): string {
+function clientRateKey(req: IncomingMessage, trustProxy: boolean): string {
+  if (trustProxy) {
+    const header = req.headers["x-forwarded-for"];
+    const raw = Array.isArray(header) ? header[0] : header;
+
+    if (raw !== undefined) {
+      const first = raw.split(",")[0]?.trim();
+
+      if (first !== undefined && first.length > 0) return first;
+    }
+  }
+
   return req.socket.remoteAddress ?? "unknown";
 }
 
@@ -255,15 +267,7 @@ async function authorizeRoomHttp(
   roomId: RoomId,
   ctx: SharingHttpContext,
 ): Promise<Access.AccessGrant | null> {
-  const rateKey = clientRateKey(req);
-  const preCheck = ctx.authLimiter.check(rateKey);
-
-  if (!preCheck.allowed) {
-    sendRateLimited(res, preCheck.retryAfterMs);
-
-    return null;
-  }
-
+  const rateKey = clientRateKey(req, ctx.trustProxy);
   const token = ctx.parseBearer(req.headers.authorization);
   const shareToken = parseOptionalHeaderToken(req, "x-draftroom-share-token");
 
@@ -321,7 +325,7 @@ export async function handleSharingHttpRequest(
 ): Promise<boolean> {
   // GET /api/server-info — non-sensitive discovery for the Share dialog.
   if (req.method === "GET" && pathname === "/api/server-info") {
-    const isLoopbackClient = loopbackRemoteAddresses.has(clientRateKey(req));
+    const isLoopbackClient = loopbackRemoteAddresses.has(clientRateKey(req, ctx.trustProxy));
 
     const canCreateWithoutAdminToken =
       ctx.allowLoopbackCreate && ctx.isLoopbackHost && isLoopbackClient;
@@ -340,15 +344,7 @@ export async function handleSharingHttpRequest(
   // POST /api/rooms — protected by server admin credential or active team Admin session
   // (with optional opt-in loopback convenience for local-only servers).
   if (req.method === "POST" && pathname === "/api/rooms") {
-    const rateKey = clientRateKey(req);
-    const preCheck = ctx.authLimiter.check(rateKey);
-
-    if (!preCheck.allowed) {
-      sendRateLimited(res, preCheck.retryAfterMs);
-
-      return true;
-    }
-
+    const rateKey = clientRateKey(req, ctx.trustProxy);
     const token = ctx.parseBearer(req.headers.authorization);
 
     let existingAdminMember: { readonly teamId: TeamId; readonly principalId: PrincipalId } | null =
@@ -517,15 +513,7 @@ export async function handleSharingHttpRequest(
 
   // POST /api/invitations/inspect — read-only preview without consuming the one-time token.
   if (req.method === "POST" && pathname === "/api/invitations/inspect") {
-    const rateKey = clientRateKey(req);
-    const preCheck = ctx.authLimiter.check(rateKey);
-
-    if (!preCheck.allowed) {
-      sendRateLimited(res, preCheck.retryAfterMs);
-
-      return true;
-    }
-
+    const rateKey = clientRateKey(req, ctx.trustProxy);
     const token = ctx.parseBearer(req.headers.authorization);
 
     if (token === undefined) {
@@ -607,15 +595,7 @@ export async function handleSharingHttpRequest(
 
   // POST /api/invitations/accept — atomic one-time redemption creating a member session.
   if (req.method === "POST" && pathname === "/api/invitations/accept") {
-    const rateKey = clientRateKey(req);
-    const preCheck = ctx.authLimiter.check(rateKey);
-
-    if (!preCheck.allowed) {
-      sendRateLimited(res, preCheck.retryAfterMs);
-
-      return true;
-    }
-
+    const rateKey = clientRateKey(req, ctx.trustProxy);
     const token = ctx.parseBearer(req.headers.authorization);
 
     if (token === undefined) {
@@ -1174,7 +1154,7 @@ export async function handleSharingHttpRequest(
       return true;
     }
 
-    const inviteRateKey = clientRateKey(req) + ":" + sharing.teamId;
+    const inviteRateKey = clientRateKey(req, ctx.trustProxy) + ":" + sharing.teamId;
     const rateDecision = ctx.inviteLimiter.consume(inviteRateKey, parsed.value.recipients.length);
 
     if (!rateDecision.allowed) {
