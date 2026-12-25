@@ -2,7 +2,7 @@ import { hasStack, stackStyle } from "./stack-style.ts";
 import { borderOverlay } from "./borders.ts";
 import { Predicate, Struct } from "effect";
 import type { CSSProperties } from "react";
-import { typographyOf, typeStyleOf, type Layer } from "@draftroom/core";
+import { colorSpaceOf, typographyOf, typeStyleOf, type Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { declarations } from "./export-html.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
@@ -35,7 +35,13 @@ function layerProperties(layer: Layer, parent: Layer | undefined): CSSProperties
     const paint =
       alpha === 1
         ? variable
-        : "color-mix(in srgb, " + variable + " " + String(alpha * 100) + "%, transparent)";
+        : "color-mix(in " +
+          colorSpaceOf(layer.fill) +
+          ", " +
+          variable +
+          " " +
+          String(alpha * 100) +
+          "%, transparent)";
 
     if (hasStack(layer)) Object.assign(base, stackStyle(layer, paint));
     else if (layer.kind === "Text") base.color = paint;

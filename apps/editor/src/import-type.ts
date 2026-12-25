@@ -1,4 +1,4 @@
-import { isTypeMetric, type Layer, type Typography } from "@draftroom/core";
+import { colorSpaceOf, isTypeMetric, type Layer, type Typography } from "@draftroom/core";
 import { webFontFor } from "./web-fonts.ts";
 import { importColor, importStroke } from "./import-paint.ts";
 
@@ -17,7 +17,7 @@ interface InheritedTextPaint {
 
 /** Resolved text paint and typography inherited or declared on an HTML element. */
 export interface ImportedType {
-  /** Fallback hex color for `border-color: currentcolor` and solid paint swaps. */
+  /** Fallback color for `border-color: currentcolor` and solid paint swaps. */
   readonly fill: string;
   readonly fontSize: number;
   readonly bold: boolean;
@@ -65,7 +65,9 @@ function parseCssPaint(value: string): ConcretePaint | undefined {
 
   if (!paint) return undefined;
 
-  return paint.opacity === 0 ? { kind: "transparent" } : { kind: "solid", ...paint };
+  return paint.opacity === 0 && colorSpaceOf(paint.color) === "srgb"
+    ? { kind: "transparent" }
+    : { kind: "solid", ...paint };
 }
 
 const fontFamilies: ReadonlyMap<string, Typography["family"]> = new Map([

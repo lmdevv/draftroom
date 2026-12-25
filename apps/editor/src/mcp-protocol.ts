@@ -271,7 +271,7 @@ export const editTools = [
   ),
   tool(
     "update_styles",
-    "Apply pixel size, position, borderRadius (one to four pixel values), individual corner radii, opacity, font size and hex colors to editable nodes.",
+    "Apply pixel size, position, borderRadius (one to four pixel values), individual corner radii, opacity, font size and sRGB hex or Display P3 colors to editable nodes.",
     Schema.Struct({ updates: Schema.NonEmptyArray(styleUpdate) }),
   ),
   tool(

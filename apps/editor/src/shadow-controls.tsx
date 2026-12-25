@@ -1,3 +1,4 @@
+import { ColorPicker } from "./color-picker.tsx";
 import type { Layer } from "@draftroom/core";
 import { ArrowUp, ArrowDown, Eye, EyeOff, Minus, Plus } from "lucide-react";
 import { NumberField, update } from "./inspector-fields.tsx";
@@ -110,15 +111,11 @@ export function ShadowControls({ layer }: { layer: Layer }) {
                   onCommit={(value) => change({ [key]: value })}
                 />
               ))}
-              <label className="field">
-                <input
-                  type="color"
-                  aria-label={name + " color"}
-                  value={shadow.color}
-                  onChange={(event) => change({ color: event.currentTarget.value })}
-                />
-                {shadow.color.slice(1).toUpperCase()}
-              </label>
+              <ColorPicker
+                label={name}
+                value={shadow.color}
+                onCommit={(color) => change({ color })}
+              />
               <NumberField
                 label={name + " opacity"}
                 caption="α %"

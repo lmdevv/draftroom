@@ -1,6 +1,6 @@
-import type { Layer } from "@draftroom/core";
+import { formatCssColor, type Layer } from "@draftroom/core";
 
-/** Preserve fractional opacity separately from the editable sRGB color. */
+/** Preserve fractional opacity separately from the editable color. */
 export function paintColor({
   color,
   opacity = 1,
@@ -8,10 +8,7 @@ export function paintColor({
   readonly color: string;
   readonly opacity?: number;
 }): string {
-  if (opacity === 1) return color;
-  const rgb = [1, 3, 5].map((index) => Number.parseInt(color.slice(index, index + 2), 16));
-
-  return "rgba(" + rgb.join(", ") + ", " + String(opacity) + ")";
+  return formatCssColor(color, opacity);
 }
 
 /** CSS draws the first visible shadow in front of the rest. */

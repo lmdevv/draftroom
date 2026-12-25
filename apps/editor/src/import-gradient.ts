@@ -11,7 +11,7 @@ const directions: ReadonlyMap<string, number> = new Map([
 ]);
 
 function stop(value: string): Location | undefined {
-  const part = /^([a-z]+|rgba?\([^)]+\))(?: (\d+(?:\.\d+)?)%)?$/i.exec(value);
+  const part = /^([a-z]+|(?:rgba?|color)\([^)]+\))(?: (\d+(?:\.\d+)?)%)?$/i.exec(value);
 
   if (part === null) return undefined;
   const name = part[1];

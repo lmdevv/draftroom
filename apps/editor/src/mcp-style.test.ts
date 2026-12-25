@@ -58,6 +58,13 @@ describe("stylePatch grammar and camelCase/kebab-case mapping", () => {
     assert.equal(next.layers[0]?.radius, 12);
   });
 
+  it("preserves opaque Display P3 paints and rejects invalid channels", () => {
+    const fill = "color(display-p3 1 0.15 0)";
+    assert.equal(succeedPatch(rect, { backgroundColor: fill }).fill, fill);
+    assert.equal(succeedPatch(text, { color: fill }).fill, fill);
+    assert.equal(failStyle(text, { color: "color(display-p3 0 2 0)" }).property, "color");
+  });
+
   it("supports kebab-case property names, zero border radius, and decimal shorthands", () => {
     const patch = succeedPatch(frame, {
       "border-radius": "0px",

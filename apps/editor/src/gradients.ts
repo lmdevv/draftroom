@@ -1,5 +1,5 @@
 import { Predicate } from "effect";
-import type { Layer } from "@draftroom/core";
+import { colorSpaceOf, displayP3, parseColor, toDisplayP3, type Layer } from "@draftroom/core";
 import { paintColor } from "./paint-css.ts";
 
 /** Only stop-based paints can be edited with the gradient handles. */
@@ -35,8 +35,8 @@ export function gradientCss(gradient: Gradient, opacity = 1): string {
 }
 
 function initialStops(color: string): Gradient["stops"] {
-  const channels = [1, 3, 5].map((index) => Number.parseInt(color.slice(index, index + 2), 16));
-  const light = channels.reduce((a, b) => a + b, 0) > 3 * 127.5;
+  const channels = parseColor(color).components;
+  const light = channels.reduce((a, b) => a + b, 0) > 1.5;
 
   return [
     { position: 0, color, opacity: 1 },
@@ -62,7 +62,29 @@ export function changeFill(fill: Layer["fill"], kind: Gradient["kind"] | "solid"
     : { kind, x, y, contour: "ellipse", stops };
 }
 
-/** Split the longest span with a sampled color or interpolate using premultiplied sRGB. */
+function interpolate(left: string, right: string, weight: number) {
+  const mix = (a: number, b: number) => a + (b - a) * weight;
+
+  if (colorSpaceOf(left) === "srgb" && colorSpaceOf(right) === "srgb") {
+    // Keep the original byte arithmetic at half-step rounding boundaries.
+    const a = parseColor(left).components;
+    const b = parseColor(right).components;
+
+    const byte = (i: 0 | 1 | 2) =>
+      Math.round(mix(a[i] * 255, b[i] * 255))
+        .toString(16)
+        .padStart(2, "0");
+
+    return "#" + byte(0) + byte(1) + byte(2);
+  }
+
+  const a = parseColor(toDisplayP3(left)).components;
+  const b = parseColor(toDisplayP3(right)).components;
+
+  return displayP3([mix(a[0], b[0]), mix(a[1], b[1]), mix(a[2], b[2])]);
+}
+
+/** Split the longest span with a sampled color or interpolate using premultiplied channels in the wider space. */
 export function addStop(stops: Gradient["stops"], sample?: string): Gradient["stops"] {
   const first = stops[0];
   const second = stops[1];
@@ -85,22 +107,11 @@ export function addStop(stops: Gradient["stops"], sample?: string): Gradient["st
   const total = left.opacity + right.opacity;
   const weight = total === 0 ? 0.5 : right.opacity / total;
 
-  const color =
-    "#" +
-    [1, 3, 5]
-      .map((index) => {
-        const a = Number.parseInt(left.color.slice(index, index + 2), 16);
-        const b = Number.parseInt(right.color.slice(index, index + 2), 16);
-
-        return Math.round(a + (b - a) * weight)
-          .toString(16)
-          .padStart(2, "0");
-      })
-      .join("");
+  const color = sample ?? interpolate(left.color, right.color, weight);
 
   return stops.toSpliced(insert, 0, {
     position: (left.position + right.position) / 2,
     opacity: sample === undefined ? total / 2 : 1,
-    color: sample ?? color,
+    color,
   });
 }

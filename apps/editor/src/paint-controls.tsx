@@ -1,3 +1,4 @@
+import { ColorPicker } from "./color-picker.tsx";
 import { FillRows } from "./fill-rows.tsx";
 import { changeStack, paintLayer, paintPatch, primaryIndex } from "./fill-stack.ts";
 import { hasStack } from "./stack-style.ts";
@@ -215,15 +216,12 @@ export function PaintControls({
           ) : null}
           {single ? (
             Predicate.isString(first.fill) ? (
-              <label className={fill ? "field" : "field fill-off"}>
-                <input
-                  type="color"
-                  aria-label="Color"
-                  value={first.fill}
-                  onChange={(e) => edit({ fill: e.currentTarget.value, fillEnabled: true })}
-                />
-                {first.fill.slice(1).toUpperCase()}
-              </label>
+              <ColorPicker
+                label="Fill"
+                enabled={fill}
+                value={first.fill}
+                onCommit={(color) => edit({ fill: color, fillEnabled: true })}
+              />
             ) : first.fill.kind === "image" ? (
               <button
                 type="button"
@@ -286,15 +284,7 @@ export function PaintControls({
             identify={(id) => ColorTokenId.make(id)}
             dispatch={session.colorToken}
             renderFields={(value, change) => (
-              <label className="field">
-                <input
-                  type="color"
-                  aria-label="Token color"
-                  value={value}
-                  onChange={(e) => change(e.currentTarget.value)}
-                />
-                {value.toUpperCase()}
-              </label>
+              <ColorPicker label="Token" value={value} onCommit={change} />
             )}
           />
         ) : null}
@@ -448,15 +438,12 @@ function StrokeEditor({
             ))}
           </fieldset>
         ) : null}
-        <label className={enabled ? "field" : "field fill-off"}>
-          <input
-            type="color"
-            aria-label={text ? "Text stroke color" : path ? "Stroke color" : "Border color"}
-            value={edge.color}
-            onChange={(e) => setColor(channel, e.currentTarget.value)}
-          />
-          {edge.color.slice(1).toUpperCase()}
-        </label>
+        <ColorPicker
+          enabled={enabled}
+          label={text ? "Text stroke" : path ? "Stroke" : "Border"}
+          value={edge.color}
+          onCommit={(color) => setColor(channel, color)}
+        />
         <NumberField
           label={text ? "Text stroke width" : path ? "Stroke width" : "Border width"}
           value={edge.width}
@@ -464,7 +451,7 @@ function StrokeEditor({
         />
         <NumberField
           label={text ? "Text stroke opacity" : path ? "Stroke opacity" : "Border opacity"}
-          caption="Opacity %"
+          caption="α %"
           value={(edge.opacity ?? 1) * 100}
           max={100}
           onCommit={(value) => change({ opacity: value / 100 })}

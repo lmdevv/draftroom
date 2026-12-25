@@ -48,20 +48,9 @@
 }
 .stop-row {
   display: grid;
-  grid-template-columns: 24px repeat(2, minmax(0, 1fr)) 24px;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) 24px;
   align-items: center;
   gap: 5px;
-}
-.stop-row input[type="color"] {
-  width: 24px;
-  height: 30px;
-  background: transparent;
-  padding: 0;
-  cursor: pointer;
-}
-.stop-row input[type="color"]::-webkit-color-swatch {
-  border-radius: 5px;
-  border: 1px solid #0001;
 }
 .stop-row .field:has(input[type="number"]) {
   padding-inline: 5px;

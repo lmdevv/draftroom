@@ -1,3 +1,4 @@
+import { ColorPicker } from "./color-picker.tsx";
 import { ArrowLeftRight, Minus, Plus } from "lucide-react";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import { addStop, gradientCss, type Gradient, type ColorStop } from "./gradients.ts";
@@ -103,13 +104,7 @@ export function GradientControls({
 
         return (
           <div className="stop-row" key={i}>
-            <input
-              type="color"
-              aria-label={name + " color"}
-              title={stop.color}
-              value={stop.color}
-              onChange={(e) => edit(i, { color: e.currentTarget.value })}
-            />
+            <ColorPicker label={name} value={stop.color} onCommit={(color) => edit(i, { color })} />
             <NumberField
               label={name + " position"}
               caption="%"

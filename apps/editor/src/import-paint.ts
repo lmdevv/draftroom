@@ -1,4 +1,4 @@
-import type { Layer } from "@draftroom/core";
+import { displayP3, type Layer } from "@draftroom/core";
 
 // CSS declarations are already parsed. Normalize their colors with the browser’s CSS parser.
 let colorContext: OffscreenCanvasRenderingContext2D | null = null;
@@ -9,7 +9,7 @@ const firstProbe = "#010203";
 
 const secondProbe = "#040506";
 
-/** Preserve sRGB channel values when normalizing translucent CSS paints. */
+/** Preserve the authored color space and channel values when normalizing translucent CSS paints. */
 export function importColor(
   value: string,
 ): { readonly color: string; readonly opacity: number } | undefined {
@@ -19,6 +19,25 @@ export function importColor(
   if (lower === "" || lower === "currentcolor") return undefined;
 
   if (lower === "transparent") return { color: "#000000", opacity: 0 };
+
+  // CSSOM can serialize very small channels in scientific notation. Avoid canvas gamut mapping.
+  if (lower.startsWith("color(display-p3 ")) {
+    const match =
+      /^color\(display-p3 ([\d.e+-]+) ([\d.e+-]+) ([\d.e+-]+)(?: \/ ([\d.e+-]+))?\)$/.exec(lower);
+
+    if (!match) return undefined;
+
+    const r = Number(match[1]),
+      g = Number(match[2]),
+      b = Number(match[3]),
+      opacity = Number(match[4] ?? 1);
+
+    if (![r, g, b, opacity].every((component) => component >= 0 && component <= 1))
+      return undefined;
+
+    return { color: displayP3([r, g, b]), opacity };
+  }
+
   // CSSOM has already normalized channels. Read the alpha before canvas quantizes it.
   const rgba = /^rgba\((\d+, \d+, \d+), ([\d.]+)\)$/.exec(trimmed);
   const css = rgba ? "rgb(" + rgba[1] + ")" : trimmed;
@@ -97,7 +116,7 @@ export function importShadows(
 
   for (const part of parts) {
     const match =
-      /^(?:([a-z]+|rgba?\([^)]+\)) )?(-?[\d.]+)px (-?[\d.]+)px(?: ([\d.]+)px(?: (-?[\d.]+)px)?)?( inset)?$/i.exec(
+      /^(?:([a-z]+|(?:rgba?|color)\([^)]+\)) )?(-?[\d.]+)px (-?[\d.]+)px(?: ([\d.]+)px(?: (-?[\d.]+)px)?)?( inset)?$/i.exec(
         part,
       );
 

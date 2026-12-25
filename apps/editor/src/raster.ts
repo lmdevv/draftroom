@@ -45,7 +45,15 @@ export function surfaceSvg(options: Omit<DrawSurface, "backdrop">) {
   ].join("");
 }
 
-function drawSurface(options: DrawSurface) {
+// Inspect paints only. Layer names and text can contain literal CSS examples.
+function usesDisplayP3(root: HTMLElement) {
+  const selector =
+    '[style*="color(display-p3 "], [fill^="color(display-p3 "], [stroke^="color(display-p3 "]';
+
+  return root.matches(selector) || root.querySelector(selector) !== null;
+}
+
+function drawSurface(options: DrawSurface, format?: ImageFormat) {
   return Effect.tryPromise({
     try: async () => {
       const svg = surfaceSvg(options);
@@ -55,7 +63,8 @@ function drawSurface(options: DrawSurface) {
       const output = document.createElement("canvas");
       output.width = options.width;
       output.height = options.height;
-      const context = output.getContext("2d");
+      const wide = format === "png" && usesDisplayP3(options.selected);
+      const context = output.getContext("2d", { colorSpace: wide ? "display-p3" : "srgb" });
 
       if (context === null) throw new Error("No 2D context");
 
@@ -149,15 +158,18 @@ const raster = Effect.fn("raster.render")(function* (
 
   const { css, selected } = yield* standalone(scene, node, "image");
 
-  return yield* drawSurface({
-    css,
-    selected,
-    width,
-    height,
-    area,
-    bounds,
-    backdrop: format === "jpeg" ? "white" : undefined,
-  });
+  return yield* drawSurface(
+    {
+      css,
+      selected,
+      width,
+      height,
+      area,
+      bounds,
+      backdrop: format === "jpeg" ? "white" : undefined,
+    },
+    format,
+  );
 });
 
 /** Rasterize the visible artwork in one viewport snapshot for color sampling. */

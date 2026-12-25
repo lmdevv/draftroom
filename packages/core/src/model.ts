@@ -1,3 +1,4 @@
+import { Color } from "./color.ts";
 import { VectorPath } from "./path.ts";
 import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 import { Predicate, Schema, Struct } from "effect";
@@ -14,8 +15,6 @@ const sizing = Schema.Struct({
   min: Schema.NullOr(dimension),
   max: Schema.NullOr(dimension),
 }).check(Schema.makeFilter(({ min, max }) => min === null || max === null || min <= max));
-
-const color = Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i));
 
 /** The ID also forms the suffix of a CSS custom property. */
 const tokenId = Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/));
@@ -58,12 +57,12 @@ function values<S extends Schema.Top>(value: S) {
   };
 }
 
-/** File-scoped solid fill color token with a trimmed nonblank name and six-digit hex value. */
+/** File-scoped solid fill color token with a trimmed nonblank name and sRGB or Display P3 value. */
 export const ColorToken = Schema.Struct({
   id: ColorTokenId,
   alias: Schema.optionalKey(ColorTokenId),
   name: tokenName,
-  ...values(color),
+  ...values(Color),
 });
 
 export type ColorToken = typeof ColorToken.Type;
@@ -89,7 +88,7 @@ const percentage = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1
 
 const gradientStop = Schema.Struct({
   position: percentage,
-  color,
+  color: Color,
   opacity,
 });
 
@@ -160,7 +159,7 @@ export const ImageFill = Schema.Struct({
 /** Portable paint containing the original raster, intrinsic size and optional crop. */
 export type ImageFill = typeof ImageFill.Type;
 
-const fill = Schema.Union([color, gradient, ImageFill]);
+const fill = Schema.Union([Color, gradient, ImageFill]);
 
 /** One independently visible paint in a front-to-back fill stack. */
 export const FillPaint = Schema.Struct({ fill, fillEnabled: Schema.Boolean, fillOpacity: opacity });
@@ -217,7 +216,7 @@ const radius = Schema.Union([
 
 const guideStyle = {
   visible: Schema.Boolean,
-  color,
+  color: Color,
   opacity,
 };
 
@@ -269,7 +268,7 @@ export const blendModes = [
 
 const stroke = Schema.Struct({
   width: spacing,
-  color,
+  color: Color,
   opacity: Schema.optionalKey(opacity),
   enabled: Schema.optionalKey(Schema.Boolean),
 });
@@ -278,7 +277,7 @@ export const borderStyles = ["solid", "dashed", "dotted", "double"] as const;
 
 const edge = Schema.Struct({
   width: spacing,
-  color,
+  color: Color,
   opacity: Schema.optionalKey(opacity),
   style: Schema.optionalKey(Schema.Literals(borderStyles)),
 });
@@ -302,7 +301,7 @@ const shadow = Schema.Struct({
   y: Schema.Finite,
   blur: spacing,
   spread: Schema.Finite,
-  color,
+  color: Color,
   opacity,
 });
 

@@ -1,4 +1,4 @@
-import type { Layer } from "@draftroom/core";
+import { colorSpaceOf, type Layer } from "@draftroom/core";
 import { Predicate } from "effect";
 import { ArrowDown, ArrowUp, Eye, EyeOff, Minus } from "lucide-react";
 import { changeStack, orderedFills, paintPatch, primaryIndex } from "./fill-stack.ts";
@@ -31,7 +31,12 @@ export function FillRows({
       {rows.map((row, i) => {
         const { fill, fillEnabled, fillOpacity } = row;
         const number = String(i + 1);
-        const label = Predicate.isString(fill) ? fill.toUpperCase() : fill.kind;
+
+        const label = Predicate.isString(fill)
+          ? colorSpaceOf(fill) === "srgb"
+            ? fill.toUpperCase()
+            : "Display P3"
+          : fill.kind;
 
         return (
           <div key={i} className="fill-row" data-active={index === i} data-visible={fillEnabled}>

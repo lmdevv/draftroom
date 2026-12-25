@@ -3,6 +3,17 @@ import { updateLayers } from "./resize.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
 import { documentSchema, editableRoots, type Sheet, type Layer, type LayerId } from "./model.ts";
 
+export {
+  Color,
+  parseColor,
+  colorSpaceOf,
+  toSrgbHex,
+  toDisplayP3,
+  displayP3,
+  isOutOfSrgbGamut,
+  formatCssColor,
+} from "./color.ts";
+
 export { VectorPath, type Anchor } from "./path.ts";
 
 export { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";

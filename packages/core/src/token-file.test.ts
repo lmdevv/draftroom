@@ -242,6 +242,9 @@ it.effect(
       assert.strictEqual(title?.value.typography.family, "serif");
       assert.strictEqual(file.themeMode, lagoon);
       assert.strictEqual(file.pages, library.pages);
+      const p3 = yield* importBlue({ colorSpace: "display-p3", components: [1, 0.123456, 0] });
+      assert.strictEqual(p3.colorTokens?.at(-1)?.value, "color(display-p3 1 0.123456 0)");
+      assert.deepEqual(yield* importTokens(base, yield* exportTokens(p3)), p3);
       const color = yield* importBlue(blue);
       assert.strictEqual(color.colorTokens?.at(-1)?.value, blue.hex);
       assert.deepEqual(yield* importTokens(base, yield* exportTokens(color)), color);

@@ -1,5 +1,5 @@
 import { Effect, Predicate, Schema } from "effect";
-import { typographyOf, type Layer, type Patch } from "@draftroom/core";
+import { Color, typographyOf, type Layer, type Patch } from "@draftroom/core";
 import { expandedCorners, parseRadius } from "./corners.ts";
 import { fixedDimensions } from "./sizing.ts";
 
@@ -56,7 +56,7 @@ const pixelPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i;
 
 const decimalPattern = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
-const hexColorPattern = /^#[0-9a-f]{6}$/i;
+const isColor = Schema.is(Color);
 
 const weightPattern = /^[1-9]\d*$/;
 
@@ -91,11 +91,11 @@ function parseOpacity(value: StyleValue): number | undefined {
   return normalizeZero(parsed);
 }
 
-function parseHexColor(value: StyleValue): string | undefined {
+function parsePaint(value: StyleValue): string | undefined {
   if (Predicate.isNumber(value)) return undefined;
   const trimmed = value.trim();
 
-  if (!hexColorPattern.test(trimmed)) return undefined;
+  if (!isColor(trimmed)) return undefined;
 
   return trimmed.toLowerCase();
 }
@@ -118,7 +118,7 @@ function parseFontWeight(value: StyleValue): number | undefined {
 function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Patch | undefined {
   if (key === "color" || key === "backgroundColor") {
     if ((key === "color") !== (layer.kind === "Text") || layer.group === true) return undefined;
-    const fill = parseHexColor(value);
+    const fill = parsePaint(value);
 
     if (fill === undefined) return undefined;
 

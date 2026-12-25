@@ -8,6 +8,7 @@ import {
   GridDefinition,
   GridPlacement,
   blendModes,
+  colorSpaceOf,
   copyLayers,
   indexBranches,
   newLayer,
@@ -308,7 +309,12 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     const backgroundPaint = stack?.fill ?? image?.fill ?? importGradient(style.backgroundImage);
     const clippedPaint = backgroundPaint !== undefined && style.backgroundClip === "text";
     const background = importColor(style.backgroundColor);
-    const solid = background?.opacity === 0 ? undefined : background?.color;
+
+    const solid =
+      background?.opacity === 0 && colorSpaceOf(background.color) === "srgb"
+        ? undefined
+        : background?.color;
+
     const blur = blurRadius(style.filter);
     const backdropBlur = blurRadius(style.backdropFilter);
     const blendMode = blendModes.find((mode) => mode === style.mixBlendMode);
@@ -394,7 +400,7 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     if (
       backgroundPaint === undefined &&
       background !== undefined &&
-      background.opacity > 0 &&
+      solid !== undefined &&
       background.opacity < 1
     )
       common = { ...common, fillOpacity: background.opacity };

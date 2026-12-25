@@ -253,13 +253,9 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
 .shadow-controls .fill-head {
   gap: 4px;
 }
-.shadow-controls .field:has(input[type="color"]) {
-  gap: 4px;
-  padding-inline: 4px;
-  font-size: 11px;
-}
 
-.stroke-fields .field:last-child,
+.paint-fields > .color-picker + .field:has(input[aria-label="Fill opacity"]),
+.shadow-controls .color-picker + .field,
 .compositing .field:last-child {
   grid-column: 1 / -1;
 }
@@ -272,11 +268,8 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
   text-align: right;
 }
 
-.stroke-fields .field:has(input[aria-label="Border opacity"]),
 .border-sides {
   grid-column: 1 / -1;
-}
-.border-sides {
   border: 0;
   margin: 0;
   min-width: 0;

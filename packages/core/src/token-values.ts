@@ -1,14 +1,15 @@
 import { Effect, Schema } from "effect";
-import { ColorToken, NumberVariable, TypographyToken } from "./model.ts";
+import { displayP3, parseColor } from "./color.ts";
+import { NumberVariable, TypographyToken } from "./model.ts";
 import { Typography, typographyOf } from "./typography.ts";
 
 const channel = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
-const srgb = Schema.Struct({
-  colorSpace: Schema.Literal("srgb"),
+const tokenColor = Schema.Struct({
+  colorSpace: Schema.Literals(["srgb", "display-p3"]),
   components: Schema.Tuple([channel, channel, channel]),
   alpha: Schema.optionalKey(Schema.Literal(1)),
-  hex: Schema.optionalKey(ColorToken.fields.value),
+  hex: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i))),
 });
 
 function pixels<S extends Schema.Top>(value: S) {
@@ -25,18 +26,24 @@ const typeStyle = Schema.Struct({
   letterSpacing: pixels(Schema.Finite),
 });
 
-export function encodeColor(hex: string) {
-  const components = [1, 3, 5].map(
-    (start) => Number.parseInt(hex.slice(start, start + 2), 16) / 255,
-  );
+/** P3 coordinates have no lossless hex equivalent in the token interchange format. */
+export function encodeColor(color: string): typeof tokenColor.Type {
+  const parsed = parseColor(color);
 
-  return { colorSpace: "srgb", components, hex };
+  return parsed.colorSpace === "srgb" ? { ...parsed, hex: color } : parsed;
 }
 
 export const decodeColor = Effect.fn("tokens.color")(function* (input: Schema.Json) {
-  const { components, hex } = yield* Schema.decodeUnknownEffect(srgb, {
+  const { colorSpace, components, hex } = yield* Schema.decodeUnknownEffect(tokenColor, {
     onExcessProperty: "error",
-  })(input).pipe(Effect.mapError(() => "Use an opaque sRGB color."));
+  })(input).pipe(Effect.mapError(() => "Use an opaque sRGB or Display P3 color."));
+
+  if (colorSpace === "display-p3") {
+    if (hex !== undefined)
+      return yield* Effect.fail("Display P3 tokens must omit the sRGB hex field.");
+
+    return displayP3(components);
+  }
 
   const color =
     "#" +
