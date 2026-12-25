@@ -1,0 +1,61 @@
+.other-styles .fill-head {
+  margin-bottom: 8px;
+}
+
+.other-styles .fill-head h2 {
+  margin-right: auto;
+}
+
+.other-styles-count {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.other-styles-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 5px;
+}
+
+.other-styles-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 5px 6px;
+  border-radius: 7px;
+  background: var(--soft);
+}
+
+.other-styles-decl {
+  flex: 1;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+
+.other-styles-prop {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.other-styles-sep {
+  color: var(--muted);
+}
+
+.other-styles-remove {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  color: var(--muted);
+}
+
+.other-styles-remove:hover {
+  background: white;
+  color: var(--ink);
+}

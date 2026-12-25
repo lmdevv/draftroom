@@ -2,6 +2,7 @@ import { Effect, Option, Predicate, Schema, Struct } from "effect";
 import {
   blurFilter,
   Color,
+  OtherStyles,
   outlineOf,
   outlineStyles,
   FontAxes,
@@ -9,9 +10,11 @@ import {
   genericFontFamilies,
   googleFamilyOf,
   LocalFamily,
+  normalizeOtherStyleProperty,
   parseFilterCss,
   parseLayerTransformCss,
   parseOpaqueCssColor,
+  parseOtherStyleDeclaration,
   typographyOf,
   underlineBounds,
   underlineStyles,
@@ -148,6 +151,8 @@ const pixelPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i;
 const decimalPattern = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
 const isColor = Schema.is(Color);
+
+const isOtherStyles = Schema.is(OtherStyles);
 
 const isLocalFamily = Schema.is(LocalFamily);
 
@@ -554,6 +559,7 @@ export function stylePatch(
   const corners = new Set<Corner | "all">();
   const filterTargetsSeen = new Set<FilterTarget>();
   const outlinePropsSeen = new Set<OutlineProperty>();
+  const otherPropsSeen = new Set<string>();
   const patch: Patch = {};
 
   for (const [property, raw] of Object.entries(styles)) {
@@ -661,7 +667,45 @@ export function stylePatch(
 
     const key = styleProperties.get(property);
 
-    if (key === undefined || seen.has(key)) return Effect.fail(new InvalidStyle({ property }));
+    if (key === undefined) {
+      if (layer.group === true) return Effect.fail(new InvalidStyle({ property }));
+      const normalized = normalizeOtherStyleProperty(property);
+
+      if (normalized === undefined || otherPropsSeen.has(normalized))
+        return Effect.fail(new InvalidStyle({ property }));
+
+      if (Predicate.isString(raw) && raw.trim() === "") {
+        const current = patch.otherStyles ?? layer.otherStyles;
+
+        if (current === undefined || !(normalized in current))
+          return Effect.fail(new InvalidStyle({ property }));
+        const next: Record<string, string> = {};
+
+        for (const [k, v] of Object.entries(current)) {
+          if (k !== normalized) next[k] = v;
+        }
+
+        Object.assign(patch, { otherStyles: next });
+        otherPropsSeen.add(normalized);
+        continue;
+      }
+
+      const parsed = parseOtherStyleDeclaration(property, raw);
+
+      if (parsed === undefined) return Effect.fail(new InvalidStyle({ property }));
+
+      const next = {
+        ...(patch.otherStyles ?? layer.otherStyles),
+        [parsed.property]: parsed.value,
+      };
+
+      if (!isOtherStyles(next)) return Effect.fail(new InvalidStyle({ property }));
+      Object.assign(patch, { otherStyles: next });
+      otherPropsSeen.add(parsed.property);
+      continue;
+    }
+
+    if (seen.has(key)) return Effect.fail(new InvalidStyle({ property }));
     const change = propertyPatch({ ...layer, ...patch }, key, raw);
 
     if (change === undefined) return Effect.fail(new InvalidStyle({ property }));
@@ -673,7 +717,8 @@ export function stylePatch(
     seen.size === 0 &&
     corners.size === 0 &&
     filterTargetsSeen.size === 0 &&
-    outlinePropsSeen.size === 0
+    outlinePropsSeen.size === 0 &&
+    otherPropsSeen.size === 0
   )
     return Effect.fail(new InvalidStyle({ property: "styles" }));
 

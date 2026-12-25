@@ -115,6 +115,19 @@ export {
 } from "./outline.ts";
 
 export {
+  OtherStyles,
+  allowedOtherStyleProperties,
+  canvasExcludedOtherStyles,
+  isValidOtherStyle,
+  maxOtherStyleCount,
+  maxOtherStylesTotalChars,
+  maxOtherStyleValueLength,
+  normalizeOtherStyleProperty,
+  otherStyleReactKey,
+  parseOtherStyleDeclaration,
+} from "./other-styles.ts";
+
+export {
   paintEdits,
   type PaintChannel,
   visibleStroke,
@@ -632,6 +645,12 @@ export function apply(doc: Sheet, command: Command): Sheet {
 
           if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
             return { ...layer, ...edit, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
+
+          if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0) {
+            const { otherStyles: _cleared, ...restEdit } = edit;
+
+            return { ...Struct.omit(layer, ["otherStyles"]), ...restEdit };
+          }
 
           return { ...layer, ...edit };
         }),

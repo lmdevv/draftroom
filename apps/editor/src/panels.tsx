@@ -68,6 +68,7 @@ import { StackControls } from "./stack-controls.tsx";
 import { ActiveMode } from "./token-controls.tsx";
 import { ThemeControls, currentMode } from "./theme-controls.tsx";
 import { NumberVariables } from "./number-variables.tsx";
+import { OtherStylesControls } from "./other-styles-controls.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
 import { TransformControls } from "./transform-controls.tsx";
@@ -1483,6 +1484,7 @@ export function Inspector({
             googleFontsEnabled={googleFonts.enabled}
           />
         ) : null}
+        {layers.length === 1 ? <OtherStylesControls layer={first} /> : null}
       </ActiveMode>
       {selection.size === 1 ? (
         <ExportControls {...exportControls} stage={stage} layer={first} />

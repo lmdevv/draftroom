@@ -624,4 +624,50 @@ describe("stylePatch outline and transform updates", () => {
     assert.deepEqual(reset, { rotation: 0, flipX: false, flipY: false });
     assert.equal(failStyle(rect, { transform: "skewX(20deg)" }).property, "transform");
   });
+
+  it("stores safe unsupported CSS in otherStyles, routes supported CSS to real fields, and rejects unsafe CSS", () => {
+    const patch = succeedPatch(text, {
+      color: "#112233",
+      textShadow: "0px 2px 6px rgba(0, 0, 0, 0.35)",
+      "word-spacing": "4px",
+      fontVariantNumeric: "tabular-nums",
+      cursor: "pointer",
+    });
+
+    assert.equal(patch.fill, "#112233");
+    assert.deepEqual(patch.otherStyles, {
+      "text-shadow": "0px 2px 6px rgba(0, 0, 0, 0.35)",
+      "word-spacing": "4px",
+      "font-variant-numeric": "tabular-nums",
+      cursor: "pointer",
+    });
+
+    // Clearing one extra declaration preserves remaining entries.
+    const withExtra: Layer = { ...text, otherStyles: patch.otherStyles ?? {} };
+    const removed = succeedPatch(withExtra, { wordSpacing: "" });
+    assert.deepEqual(removed.otherStyles, {
+      "text-shadow": "0px 2px 6px rgba(0, 0, 0, 0.35)",
+      "font-variant-numeric": "tabular-nums",
+      cursor: "pointer",
+    });
+
+    // Unsafe or escaping CSS declarations fail atomically.
+    assert.equal(failStyle(rect, { position: "fixed" }).property, "position");
+    assert.equal(failStyle(rect, { pointerEvents: "none" }).property, "pointerEvents");
+    assert.equal(failStyle(rect, { "--accent": "#ff0000" }).property, "--accent");
+    assert.equal(
+      failStyle(rect, { behavior: "url(https://evil.test/x.htc)" }).property,
+      "behavior",
+    );
+    assert.equal(
+      failStyle(rect, { cursor: "url(https://evil.test/c.png), auto" }).property,
+      "cursor",
+    );
+    assert.equal(failStyle(text, { textShadow: "0 1px 2px var(--accent)" }).property, "textShadow");
+    assert.equal(failStyle(group, { cursor: "pointer" }).property, "cursor");
+    assert.equal(
+      failStyle(text, { wordSpacing: "2px", "word-spacing": "4px" }).property,
+      "word-spacing",
+    );
+  });
 });

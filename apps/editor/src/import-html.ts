@@ -4,6 +4,7 @@ import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
 import { importShaderPaint } from "./shader-render.ts";
 import { importBorder } from "./import-border.ts";
+import { importOtherStyles } from "./other-styles.ts";
 import { importOutline } from "./import-outline.ts";
 import { Array as Arr, Effect, Option, Predicate, Schema } from "effect";
 import {
@@ -463,6 +464,7 @@ function parse(
     const height = pixels(style.height) ?? (img ? htmlDimension(element, "height") : undefined);
     const imported = importBorder(edge?.style ?? style, current);
     const importedOutline = importOutline(style, current);
+    const otherStyles = importOtherStyles(style, element.getAttribute("style"));
 
     const outline: Layer["border"] =
       imported.border && edge && (placement === "center" || placement === "outside")
@@ -605,6 +607,8 @@ function parse(
 
     if (importedOutline.outline !== undefined)
       common = { ...common, outline: importedOutline.outline };
+
+    if (otherStyles !== undefined) common = { ...common, otherStyles };
 
     if (importedOutline.skipped) skipped = true;
 
