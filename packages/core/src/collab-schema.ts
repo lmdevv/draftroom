@@ -1,0 +1,715 @@
+import { Schema } from "effect";
+import {
+  ColorToken,
+  ColorTokenId,
+  Layer,
+  LayerId,
+  NumberVariable,
+  NumberVariableId,
+  ThemeMode,
+  ThemeModeId,
+  TypographyToken,
+  TypographyTokenId,
+} from "./model.ts";
+import { DividerId, PageIcon, PageId, PageName } from "./pages.ts";
+import { OrderKey } from "./order-key.ts";
+
+/** Stable identifier for a collaborating browser tab or MCP client. */
+export const ClientId = Schema.NonEmptyString.check(Schema.isMaxLength(128)).pipe(
+  Schema.brand("ClientId"),
+);
+
+export type ClientId = typeof ClientId.Type;
+
+/** Stable identifier for a collaborative document room. */
+export const RoomId = Schema.NonEmptyString.check(
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^[A-Za-z0-9_-]+$/),
+).pipe(Schema.brand("RoomId"));
+
+export type RoomId = typeof RoomId.Type;
+
+/** Client-local monotonically increasing operation sequence number. */
+export const OperationSeq = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)).pipe(
+  Schema.brand("OperationSeq"),
+);
+
+export type OperationSeq = typeof OperationSeq.Type;
+
+/** Server-assigned global sequence number defining total order in a room. */
+export const ServerSeq = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
+  Schema.brand("ServerSeq"),
+);
+
+export type ServerSeq = typeof ServerSeq.Type;
+
+/** Unique, idempotent identifier for a client patch. */
+export const OpId = Schema.Struct({
+  clientId: ClientId,
+  seq: OperationSeq,
+});
+
+export type OpId = typeof OpId.Type;
+
+/** Authorization role for a room session. */
+export const AccessRole = Schema.Literals(["viewer", "editor"]);
+
+export type AccessRole = typeof AccessRole.Type;
+
+const colorOverrides = Schema.Array(
+  Schema.Struct({ modeId: ThemeModeId, value: ColorToken.fields.value }),
+);
+
+const typographyOverrides = Schema.Array(
+  Schema.Struct({ modeId: ThemeModeId, value: TypographyToken.fields.value }),
+);
+
+const numberOverrides = Schema.Array(
+  Schema.Struct({ modeId: ThemeModeId, value: NumberVariable.fields.value }),
+);
+
+/** Optional top-level Layer fields that can be explicitly unset (omitted). */
+export const optionalLayerFields = [
+  "componentId",
+  "componentProps",
+  "componentLink",
+  "variantOf",
+  "variantId",
+  "variantProps",
+  "slotId",
+  "instanceOf",
+  "sourceNodeId",
+  "overrides",
+  "widthSizing",
+  "heightSizing",
+  "fillStack",
+  "fillEnabled",
+  "fillOpacity",
+  "fillToken",
+  "themeMode",
+  "numberBindings",
+  "border",
+  "textStroke",
+  "shadows",
+  "filters",
+  "blendMode",
+  "group",
+  "pins",
+  "layout",
+  "gridCell",
+  "layoutGuides",
+  "breakpoints",
+  "activeBreakpoint",
+  "overflow",
+  "path",
+  "runs",
+  "typography",
+  "typographyToken",
+] as const;
+
+export type OptionalLayerField = (typeof optionalLayerFields)[number];
+
+export const OptionalLayerFieldSchema = Schema.Literals(optionalLayerFields);
+
+/** Required top-level Layer fields (excluding `id` and `parent`, which have dedicated ops). */
+export const requiredLayerFields = [
+  "kind",
+  "name",
+  "x",
+  "y",
+  "width",
+  "height",
+  "rotation",
+  "fill",
+  "opacity",
+  "radius",
+  "text",
+  "fontSize",
+  "bold",
+  "hidden",
+  "locked",
+] as const;
+
+export type RequiredLayerField = (typeof requiredLayerFields)[number];
+
+const { id: _layerId, parent: _layerParent, ...layerBodyFields } = Layer.fields;
+
+/**
+ * Discriminated union of single-field writes for every top-level `Layer` field
+ * (excluding `id` and `parent`, which have dedicated structural ops).
+ */
+export const LayerFieldSet = Schema.Union([
+  Schema.Struct({ field: Schema.Literal("kind"), value: layerBodyFields.kind }),
+  Schema.Struct({ field: Schema.Literal("name"), value: layerBodyFields.name }),
+  Schema.Struct({ field: Schema.Literal("x"), value: layerBodyFields.x }),
+  Schema.Struct({ field: Schema.Literal("y"), value: layerBodyFields.y }),
+  Schema.Struct({ field: Schema.Literal("width"), value: layerBodyFields.width }),
+  Schema.Struct({ field: Schema.Literal("height"), value: layerBodyFields.height }),
+  Schema.Struct({ field: Schema.Literal("rotation"), value: layerBodyFields.rotation }),
+  Schema.Struct({ field: Schema.Literal("fill"), value: layerBodyFields.fill }),
+  Schema.Struct({ field: Schema.Literal("opacity"), value: layerBodyFields.opacity }),
+  Schema.Struct({ field: Schema.Literal("radius"), value: layerBodyFields.radius }),
+  Schema.Struct({ field: Schema.Literal("text"), value: layerBodyFields.text }),
+  Schema.Struct({ field: Schema.Literal("fontSize"), value: layerBodyFields.fontSize }),
+  Schema.Struct({ field: Schema.Literal("bold"), value: layerBodyFields.bold }),
+  Schema.Struct({ field: Schema.Literal("hidden"), value: layerBodyFields.hidden }),
+  Schema.Struct({ field: Schema.Literal("locked"), value: layerBodyFields.locked }),
+  Schema.Struct({
+    field: Schema.Literal("componentId"),
+    value: layerBodyFields.componentId.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("componentProps"),
+    value: layerBodyFields.componentProps.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("componentLink"),
+    value: layerBodyFields.componentLink.schema,
+  }),
+  Schema.Struct({ field: Schema.Literal("variantOf"), value: layerBodyFields.variantOf.schema }),
+  Schema.Struct({ field: Schema.Literal("variantId"), value: layerBodyFields.variantId.schema }),
+  Schema.Struct({
+    field: Schema.Literal("variantProps"),
+    value: layerBodyFields.variantProps.schema,
+  }),
+  Schema.Struct({ field: Schema.Literal("slotId"), value: layerBodyFields.slotId.schema }),
+  Schema.Struct({ field: Schema.Literal("instanceOf"), value: layerBodyFields.instanceOf.schema }),
+  Schema.Struct({
+    field: Schema.Literal("sourceNodeId"),
+    value: layerBodyFields.sourceNodeId.schema,
+  }),
+  Schema.Struct({ field: Schema.Literal("overrides"), value: layerBodyFields.overrides.schema }),
+  Schema.Struct({
+    field: Schema.Literal("widthSizing"),
+    value: layerBodyFields.widthSizing.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("heightSizing"),
+    value: layerBodyFields.heightSizing.schema,
+  }),
+  Schema.Struct({ field: Schema.Literal("fillStack"), value: layerBodyFields.fillStack.schema }),
+  Schema.Struct({
+    field: Schema.Literal("fillEnabled"),
+    value: layerBodyFields.fillEnabled.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("fillOpacity"),
+    value: layerBodyFields.fillOpacity.schema,
+  }),
+  Schema.Struct({ field: Schema.Literal("fillToken"), value: layerBodyFields.fillToken.schema }),
+  Schema.Struct({ field: Schema.Literal("themeMode"), value: layerBodyFields.themeMode.schema }),
+  Schema.Struct({
+    field: Schema.Literal("numberBindings"),
+    value: layerBodyFields.numberBindings.schema,
+  }),
+  Schema.Struct({ field: Schema.Literal("border"), value: layerBodyFields.border.schema }),
+  Schema.Struct({ field: Schema.Literal("textStroke"), value: layerBodyFields.textStroke.schema }),
+  Schema.Struct({ field: Schema.Literal("shadows"), value: layerBodyFields.shadows.schema }),
+  Schema.Struct({ field: Schema.Literal("filters"), value: layerBodyFields.filters.schema }),
+  Schema.Struct({ field: Schema.Literal("blendMode"), value: layerBodyFields.blendMode.schema }),
+  Schema.Struct({ field: Schema.Literal("group"), value: layerBodyFields.group.schema }),
+  Schema.Struct({ field: Schema.Literal("pins"), value: layerBodyFields.pins.schema }),
+  Schema.Struct({ field: Schema.Literal("layout"), value: layerBodyFields.layout.schema }),
+  Schema.Struct({ field: Schema.Literal("gridCell"), value: layerBodyFields.gridCell.schema }),
+  Schema.Struct({
+    field: Schema.Literal("layoutGuides"),
+    value: layerBodyFields.layoutGuides.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("breakpoints"),
+    value: layerBodyFields.breakpoints.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("activeBreakpoint"),
+    value: layerBodyFields.activeBreakpoint.schema,
+  }),
+  Schema.Struct({ field: Schema.Literal("overflow"), value: layerBodyFields.overflow.schema }),
+  Schema.Struct({ field: Schema.Literal("path"), value: layerBodyFields.path.schema }),
+  Schema.Struct({ field: Schema.Literal("runs"), value: layerBodyFields.runs.schema }),
+  Schema.Struct({ field: Schema.Literal("typography"), value: layerBodyFields.typography.schema }),
+  Schema.Struct({
+    field: Schema.Literal("typographyToken"),
+    value: layerBodyFields.typographyToken.schema,
+  }),
+]);
+
+export type LayerFieldSet = typeof LayerFieldSet.Type;
+
+/** All Layer fields except `id` and `parent`, stored on a replica layer record. */
+export const LayerFieldsRecord = Schema.Struct(layerBodyFields);
+
+export type LayerFieldsRecord = typeof LayerFieldsRecord.Type;
+
+type OptionalKeysOf<T> = {
+  [K in keyof T]-?: Omit<T, K> extends T ? K : never;
+}[keyof T];
+
+type RequiredKeysOf<T> = Exclude<keyof T, OptionalKeysOf<T>>;
+
+type ExactEqual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+type ExpectedLayerFieldSet = {
+  [K in keyof LayerFieldsRecord]-?: {
+    readonly field: K;
+    readonly value: Exclude<LayerFieldsRecord[K], undefined>;
+  };
+}[keyof LayerFieldsRecord];
+
+type RequireAllTrue<T extends Record<string, true>> = T;
+
+type LayerFieldSchemaProof = RequireAllTrue<{
+  readonly optionalFieldsMatchModel: ExactEqual<
+    OptionalLayerField,
+    OptionalKeysOf<LayerFieldsRecord>
+  >;
+  readonly requiredFieldsMatchModel: ExactEqual<
+    RequiredLayerField,
+    RequiredKeysOf<LayerFieldsRecord>
+  >;
+  readonly layerFieldSetMatchesModel: ExactEqual<LayerFieldSet, ExpectedLayerFieldSet>;
+}>;
+
+function verifiedLayerFieldList<const T extends readonly (keyof LayerFieldsRecord)[]>(
+  _proof: LayerFieldSchemaProof,
+  fields: T,
+): T {
+  return fields;
+}
+
+/**
+ * Every top-level `Layer` field (excluding `id` and `parent`), compile-time verified to stay in
+ * lockstep with `Layer`, `optionalLayerFields`, `requiredLayerFields`, and `LayerFieldSet`.
+ */
+export const allLayerFields = verifiedLayerFieldList(
+  {
+    optionalFieldsMatchModel: true,
+    requiredFieldsMatchModel: true,
+    layerFieldSetMatchesModel: true,
+  },
+  [...requiredLayerFields, ...optionalLayerFields],
+);
+
+/** One atomic LWW register write or entity lifecycle mutation in a `SyncPatch`. */
+export const PatchOp = Schema.Union([
+  // Document metadata registers
+  Schema.Struct({ op: Schema.Literal("doc.name"), value: Schema.String }),
+  Schema.Struct({ op: Schema.Literal("doc.themeMode"), value: Schema.NullOr(ThemeModeId) }),
+
+  // Page registers
+  Schema.Struct({
+    op: Schema.Literal("page.create"),
+    id: PageId,
+    name: PageName,
+    icon: Schema.optionalKey(PageIcon),
+    order: OrderKey,
+  }),
+  Schema.Struct({ op: Schema.Literal("page.alive"), id: PageId, value: Schema.Boolean }),
+  Schema.Struct({ op: Schema.Literal("page.name"), id: PageId, value: PageName }),
+  Schema.Struct({ op: Schema.Literal("page.icon"), id: PageId, value: Schema.NullOr(PageIcon) }),
+  Schema.Struct({ op: Schema.Literal("page.order"), id: PageId, value: OrderKey }),
+
+  // Divider registers
+  Schema.Struct({ op: Schema.Literal("divider.create"), id: DividerId, order: OrderKey }),
+  Schema.Struct({ op: Schema.Literal("divider.alive"), id: DividerId, value: Schema.Boolean }),
+  Schema.Struct({ op: Schema.Literal("divider.order"), id: DividerId, value: OrderKey }),
+
+  // ThemeMode registers
+  Schema.Struct({
+    op: Schema.Literal("themeMode.create"),
+    id: ThemeModeId,
+    name: ThemeMode.fields.name,
+    order: OrderKey,
+  }),
+  Schema.Struct({ op: Schema.Literal("themeMode.alive"), id: ThemeModeId, value: Schema.Boolean }),
+  Schema.Struct({
+    op: Schema.Literal("themeMode.name"),
+    id: ThemeModeId,
+    value: ThemeMode.fields.name,
+  }),
+  Schema.Struct({ op: Schema.Literal("themeMode.order"), id: ThemeModeId, value: OrderKey }),
+
+  // ColorToken registers
+  Schema.Struct({
+    op: Schema.Literal("colorToken.create"),
+    id: ColorTokenId,
+    name: ColorToken.fields.name,
+    alias: Schema.optionalKey(ColorTokenId),
+    value: ColorToken.fields.value,
+    overrides: Schema.optionalKey(colorOverrides),
+    order: OrderKey,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("colorToken.alive"),
+    id: ColorTokenId,
+    value: Schema.Boolean,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("colorToken.name"),
+    id: ColorTokenId,
+    value: ColorToken.fields.name,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("colorToken.alias"),
+    id: ColorTokenId,
+    value: Schema.NullOr(ColorTokenId),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("colorToken.value"),
+    id: ColorTokenId,
+    value: ColorToken.fields.value,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("colorToken.overrides"),
+    id: ColorTokenId,
+    value: Schema.NullOr(colorOverrides),
+  }),
+  Schema.Struct({ op: Schema.Literal("colorToken.order"), id: ColorTokenId, value: OrderKey }),
+
+  // TypographyToken registers
+  Schema.Struct({
+    op: Schema.Literal("typographyToken.create"),
+    id: TypographyTokenId,
+    name: TypographyToken.fields.name,
+    alias: Schema.optionalKey(TypographyTokenId),
+    value: TypographyToken.fields.value,
+    overrides: Schema.optionalKey(typographyOverrides),
+    order: OrderKey,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("typographyToken.alive"),
+    id: TypographyTokenId,
+    value: Schema.Boolean,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("typographyToken.name"),
+    id: TypographyTokenId,
+    value: TypographyToken.fields.name,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("typographyToken.alias"),
+    id: TypographyTokenId,
+    value: Schema.NullOr(TypographyTokenId),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("typographyToken.value"),
+    id: TypographyTokenId,
+    value: TypographyToken.fields.value,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("typographyToken.overrides"),
+    id: TypographyTokenId,
+    value: Schema.NullOr(typographyOverrides),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("typographyToken.order"),
+    id: TypographyTokenId,
+    value: OrderKey,
+  }),
+
+  // NumberVariable registers
+  Schema.Struct({
+    op: Schema.Literal("numberVariable.create"),
+    id: NumberVariableId,
+    name: NumberVariable.fields.name,
+    alias: Schema.optionalKey(NumberVariableId),
+    value: NumberVariable.fields.value,
+    overrides: Schema.optionalKey(numberOverrides),
+    order: OrderKey,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("numberVariable.alive"),
+    id: NumberVariableId,
+    value: Schema.Boolean,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("numberVariable.name"),
+    id: NumberVariableId,
+    value: NumberVariable.fields.name,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("numberVariable.alias"),
+    id: NumberVariableId,
+    value: Schema.NullOr(NumberVariableId),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("numberVariable.value"),
+    id: NumberVariableId,
+    value: NumberVariable.fields.value,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("numberVariable.overrides"),
+    id: NumberVariableId,
+    value: Schema.NullOr(numberOverrides),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("numberVariable.order"),
+    id: NumberVariableId,
+    value: OrderKey,
+  }),
+
+  // Layer registers
+  Schema.Struct({
+    op: Schema.Literal("layer.create"),
+    id: LayerId,
+    pageId: PageId,
+    parent: Schema.NullOr(LayerId),
+    order: OrderKey,
+    fields: LayerFieldsRecord,
+  }),
+  Schema.Struct({ op: Schema.Literal("layer.alive"), id: LayerId, value: Schema.Boolean }),
+  Schema.Struct({ op: Schema.Literal("layer.pageId"), id: LayerId, value: PageId }),
+  Schema.Struct({ op: Schema.Literal("layer.parent"), id: LayerId, value: Schema.NullOr(LayerId) }),
+  Schema.Struct({ op: Schema.Literal("layer.order"), id: LayerId, value: OrderKey }),
+  Schema.Struct({ op: Schema.Literal("layer.set"), id: LayerId, set: LayerFieldSet }),
+  Schema.Struct({
+    op: Schema.Literal("layer.unset"),
+    id: LayerId,
+    field: OptionalLayerFieldSchema,
+  }),
+]);
+
+export type PatchOp = typeof PatchOp.Type;
+
+/** A client-authored batch of register operations committed as one gesture. */
+export const SyncPatch = Schema.Struct({
+  opId: OpId,
+  ops: Schema.Array(PatchOp),
+});
+
+export type SyncPatch = typeof SyncPatch.Type;
+
+/** A patch accepted and assigned a global sequence number by the server. */
+export const ConfirmedPatch = Schema.Struct({
+  serverSeq: ServerSeq,
+  patch: SyncPatch,
+});
+
+export type ConfirmedPatch = typeof ConfirmedPatch.Type;
+
+export const PageRecord = Schema.Struct({
+  id: PageId,
+  alive: Schema.Boolean,
+  name: PageName,
+  icon: Schema.optionalKey(PageIcon),
+  order: OrderKey,
+});
+
+export type PageRecord = typeof PageRecord.Type;
+
+export const DividerRecord = Schema.Struct({
+  id: DividerId,
+  alive: Schema.Boolean,
+  order: OrderKey,
+});
+
+export type DividerRecord = typeof DividerRecord.Type;
+
+export const ThemeModeRecord = Schema.Struct({
+  id: ThemeModeId,
+  alive: Schema.Boolean,
+  name: ThemeMode.fields.name,
+  order: OrderKey,
+});
+
+export type ThemeModeRecord = typeof ThemeModeRecord.Type;
+
+export const ColorTokenRecord = Schema.Struct({
+  id: ColorTokenId,
+  alive: Schema.Boolean,
+  name: ColorToken.fields.name,
+  alias: Schema.optionalKey(ColorTokenId),
+  value: ColorToken.fields.value,
+  overrides: Schema.optionalKey(colorOverrides),
+  order: OrderKey,
+});
+
+export type ColorTokenRecord = typeof ColorTokenRecord.Type;
+
+export const TypographyTokenRecord = Schema.Struct({
+  id: TypographyTokenId,
+  alive: Schema.Boolean,
+  name: TypographyToken.fields.name,
+  alias: Schema.optionalKey(TypographyTokenId),
+  value: TypographyToken.fields.value,
+  overrides: Schema.optionalKey(typographyOverrides),
+  order: OrderKey,
+});
+
+export type TypographyTokenRecord = typeof TypographyTokenRecord.Type;
+
+export const NumberVariableRecord = Schema.Struct({
+  id: NumberVariableId,
+  alive: Schema.Boolean,
+  name: NumberVariable.fields.name,
+  alias: Schema.optionalKey(NumberVariableId),
+  value: NumberVariable.fields.value,
+  overrides: Schema.optionalKey(numberOverrides),
+  order: OrderKey,
+});
+
+export type NumberVariableRecord = typeof NumberVariableRecord.Type;
+
+export const LayerRecord = Schema.Struct({
+  id: LayerId,
+  alive: Schema.Boolean,
+  pageId: PageId,
+  parent: Schema.NullOr(LayerId),
+  order: OrderKey,
+  parentSeq: ServerSeq,
+  fields: LayerFieldsRecord,
+});
+
+export type LayerRecord = typeof LayerRecord.Type;
+
+/** Complete register-based state of a shared design document (excluding client-local state). */
+export const Replica = Schema.Struct({
+  version: Schema.Literal(1),
+  name: Schema.String,
+  themeMode: Schema.optionalKey(ThemeModeId),
+  pages: Schema.Record(PageId, PageRecord),
+  dividers: Schema.Record(DividerId, DividerRecord),
+  themeModes: Schema.Record(ThemeModeId, ThemeModeRecord),
+  colorTokens: Schema.Record(ColorTokenId, ColorTokenRecord),
+  typographyTokens: Schema.Record(TypographyTokenId, TypographyTokenRecord),
+  numberVariables: Schema.Record(NumberVariableId, NumberVariableRecord),
+  layers: Schema.Record(LayerId, LayerRecord),
+});
+
+export type Replica = typeof Replica.Type;
+
+/** Ephemeral world-space viewport of a collaborator for viewport follow mode. */
+export const PresenceViewport = Schema.Struct({
+  x: Schema.Finite,
+  y: Schema.Finite,
+  zoom: Schema.Finite.check(Schema.isGreaterThan(0)),
+  width: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  height: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+
+export type PresenceViewport = typeof PresenceViewport.Type;
+
+/** Ephemeral cursor chat message displayed next to a collaborator's cursor. */
+export const CursorChat = Schema.Struct({
+  text: Schema.String.check(Schema.isMaxLength(200)),
+  updatedAt: Schema.Finite,
+});
+
+export type CursorChat = typeof CursorChat.Type;
+
+/** Whether a peer is a human editor/viewer or a connected MCP agent. */
+export const PeerKind = Schema.Literals(["user", "mcp"]);
+
+export type PeerKind = typeof PeerKind.Type;
+
+/** Ephemeral presence payload sent by a client (~30 Hz coalesced). */
+export const PresencePayload = Schema.Struct({
+  name: Schema.NonEmptyString.check(Schema.isMaxLength(80)),
+  color: Schema.NonEmptyString.check(Schema.isPattern(/^#[0-9a-fA-F]{6}$/)),
+  kind: PeerKind,
+  pageId: PageId,
+  cursor: Schema.NullOr(Schema.Struct({ x: Schema.Finite, y: Schema.Finite })),
+  selection: Schema.Array(LayerId).check(Schema.isMaxLength(256)),
+  viewport: Schema.optionalKey(PresenceViewport),
+  chat: Schema.optionalKey(Schema.NullOr(CursorChat)),
+});
+
+export type PresencePayload = typeof PresencePayload.Type;
+
+/** Presence state of a connected peer broadcast by the server. */
+export const PeerPresence = Schema.Struct({
+  clientId: ClientId,
+  name: PresencePayload.fields.name,
+  color: PresencePayload.fields.color,
+  kind: PeerKind,
+  pageId: PageId,
+  cursor: PresencePayload.fields.cursor,
+  selection: PresencePayload.fields.selection,
+  viewport: Schema.optionalKey(PresenceViewport),
+  chat: Schema.optionalKey(Schema.NullOr(CursorChat)),
+});
+
+export type PeerPresence = typeof PeerPresence.Type;
+
+/** Typed reason a server rejected a client's patch. */
+export const PatchRejectReason = Schema.Literals([
+  "Unauthorized",
+  "InvalidPatch",
+  "RateLimited",
+  "PayloadTooLarge",
+]);
+
+export type PatchRejectReason = typeof PatchRejectReason.Type;
+
+/** Typed server-level protocol error codes. */
+export const ServerErrorCode = Schema.Literals([
+  "Unauthorized",
+  "RoomNotFound",
+  "InvalidMessage",
+  "RateLimited",
+  "InternalError",
+]);
+
+export type ServerErrorCode = typeof ServerErrorCode.Type;
+
+/** Messages sent from a browser or MCP client to the collaboration server. */
+export const ClientMessage = Schema.TaggedUnion({
+  Join: {
+    roomId: RoomId,
+    clientId: ClientId,
+    token: Schema.optionalKey(Schema.NonEmptyString),
+    lastSeq: ServerSeq,
+    presence: PresencePayload,
+  },
+  PushPatch: {
+    patch: SyncPatch,
+  },
+  PresenceUpdate: {
+    presence: PresencePayload,
+  },
+  AgentPresence: {
+    agentId: ClientId,
+    presence: Schema.NullOr(PresencePayload),
+  },
+  Ping: {
+    t: Schema.Finite,
+  },
+});
+
+export type ClientMessage = typeof ClientMessage.Type;
+
+/** Messages sent from the collaboration server to connected clients. */
+export const ServerMessage = Schema.TaggedUnion({
+  Welcome: {
+    roomId: RoomId,
+    role: AccessRole,
+    seq: ServerSeq,
+    snapshot: Schema.NullOr(Replica),
+    patches: Schema.Array(ConfirmedPatch),
+    peers: Schema.Array(PeerPresence),
+  },
+  PatchAccepted: {
+    confirmed: ConfirmedPatch,
+  },
+  PatchRejected: {
+    opId: OpId,
+    reason: PatchRejectReason,
+  },
+  PresenceSnapshot: {
+    peers: Schema.Array(PeerPresence),
+  },
+  PresenceBroadcast: {
+    peer: PeerPresence,
+  },
+  PeerLeft: {
+    clientId: ClientId,
+  },
+  ServerError: {
+    code: ServerErrorCode,
+    message: Schema.String,
+  },
+  Pong: {
+    t: Schema.Finite,
+  },
+});
+
+export type ServerMessage = typeof ServerMessage.Type;

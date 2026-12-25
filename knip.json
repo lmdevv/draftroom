@@ -9,6 +9,9 @@
     "packages/core": {
       "project": ["src/**/*.ts"]
     },
+    "apps/server": {
+      "project": ["src/**/*.ts"]
+    },
     "apps/desktop": {
       "project": ["src/**/*.ts"],
       "entry": [

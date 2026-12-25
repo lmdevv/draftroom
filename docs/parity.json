@@ -1593,7 +1593,7 @@
       "id": "collaboration.live-presence",
       "area": "collaboration",
       "title": "Live collaborator cursors and selection presence",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Multiple clients viewing the same document see each other's live cursor positions, names, active selections, and join/leave presence updates in real time.",
       "acceptanceCriteria": [
         "Moving a cursor or changing selection in session A updates the presence overlay in session B accurately in world coordinates.",
@@ -1602,16 +1602,16 @@
         "Use Shift + M to hide and restore other editors’ cursors without interrupting collaboration. See https://paper.design/docs/support."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/collaboration.spec.ts",
         "parityComparison": null
       },
-      "notes": "After version one."
+      "notes": "Cursors, selections, avatars and agent presence sync over the self-hosted server in apps/server. Shift+M hides other cursors. Two-browser tests cover positions at different zoom levels and cleanup on disconnect. Direct Paper comparison remains pending."
     },
     {
       "id": "collaboration.concurrent-editing",
       "area": "collaboration",
       "title": "Concurrent multiplayer edits and reconnect sync",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Simultaneous edits from two clients (including temporary offline edits followed by reconnect) converge deterministically to the same valid document tree without data loss.",
       "acceptanceCriteria": [
         "Concurrent edits to disjoint layers or distinct properties on the same layer both survive after sync.",
@@ -1619,10 +1619,10 @@
         "Local undo reverts only the local user's operations without undoing remote collaborators' edits."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/collaboration.spec.ts",
         "parityComparison": null
       },
-      "notes": "After version one."
+      "notes": "Edits merge per property in server order, survive offline work and tab closes, and undo reverts only local changes. See docs/decisions/0002-collaboration.md. Rooms open from a link fragment until the share dialog exists. Direct Paper comparison remains pending."
     },
     {
       "id": "collaboration.canvas-comments",
@@ -2587,17 +2587,17 @@
       "id": "collaboration.follow-and-chat",
       "area": "collaboration",
       "title": "Follow a collaborator and cursor chat",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Follow a teammate and send a message at the cursor.",
       "acceptanceCriteria": [
         "Following tracks the viewport of the other person until the user moves.",
         "Cursor chat appears next to the cursor and is not saved."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/collaboration.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "Clicking an avatar follows that person until the user moves. Pressing / opens cursor chat, which is never saved. Direct Paper comparison remains pending."
     }
   ]
 }
