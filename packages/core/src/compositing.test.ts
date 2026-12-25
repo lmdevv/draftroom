@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import {
+  blurFilter,
   commit,
   copyLayers,
   decodeLayers,
@@ -36,7 +37,8 @@ it.effect("round-trips compositing fields and rejects invalid values", () =>
   Effect.gen(function* () {
     const border = { color: "#112233", width: 2, opacity: 0.65 };
     const textStroke = { color: "#ff5500", width: 1.5, opacity: 0.3, enabled: true };
-    const effects = { fillOpacity: 0.4, border, blur: 6, backdropBlur: 18 } as const;
+    const filters = [blurFilter(6, "layer"), blurFilter(18, "backdrop")] as const;
+    const effects = { fillOpacity: 0.4, border, filters } as const;
     const frame = makeLayer("f", "Frame", { ...effects, blendMode: "plus-lighter" });
     const text = makeLayer("text", "Text", { parent: frame.id, textStroke, blendMode: "multiply" });
     const legacy = makeLayer("p", "Rectangle", { border: { color: "#223344", width: 1 } });
@@ -49,14 +51,16 @@ it.effect("round-trips compositing fields and rejects invalid values", () =>
     let n = 0;
     const nextId = () => LayerId.make("c" + String(++n));
     const copied = copyLayers(decoded, nextId, () => ({ parent: null, x: 0, y: 0, pins: null }));
-    assert.strictEqual(copied.layers[0]?.backdropBlur, 18);
+    assert.deepEqual(copied.layers[0]?.filters, filters);
     assert.strictEqual(copied.layers[1]?.textStroke?.opacity, 0.3);
     const saved = yield* writeSheet(sheet([legacy]));
-    assert.isFalse(/blur|backdropBlur|blendMode|fillOpacity/.test(saved));
+    assert.isFalse(/filters|blur|backdropBlur|blendMode|fillOpacity/.test(saved));
 
     for (const bad of [
       { ...legacy, blur: -1 },
       { ...legacy, backdropBlur: -0.5 },
+      { ...legacy, filters: [blurFilter(-1, "layer")] },
+      { ...legacy, filters: [blurFilter(4, "layer")], blur: 4 },
       { ...legacy, blendMode: "bogus" },
       { ...legacy, fillOpacity: -0.1 },
       { ...legacy, fillOpacity: 1.1 },
@@ -66,9 +70,9 @@ it.effect("round-trips compositing fields and rejects invalid values", () =>
       yield* expectInvalid(readSheet(JSON.stringify({ ...sheet([]), layers: [bad] })));
     }
 
-    const nan = new Map([[legacy.id, { blur: Number.NaN }]]);
+    const nan = new Map([[legacy.id, { filters: [blurFilter(Number.NaN, "layer")] }]]);
     yield* expectInvalid(commit(sheet([legacy]), { kind: "change", edits: nan }));
-    yield* expectInvalid(encodeStyles({ ...legacy, backdropBlur: -2 }));
+    yield* expectInvalid(encodeStyles({ ...legacy, filters: [blurFilter(-2, "backdrop")] }));
   }),
 );
 
@@ -115,7 +119,8 @@ it.effect("swaps paint opacities, keeps legacy omissions and preserves stroke al
 it.effect("pastes compositing and stroke opacity across kinds and clears on plain styles", () =>
   Effect.gen(function* () {
     const border = { color: "#123456", width: 3, opacity: 0.8 };
-    const style = { fillOpacity: 0.35, border, blur: 4, backdropBlur: 12 } as const;
+    const filters = [blurFilter(4, "layer"), blurFilter(12, "backdrop")] as const;
+    const style = { fillOpacity: 0.35, border, filters } as const;
     const source = makeLayer("s", "Frame", { ...style, blendMode: "overlay" });
 
     const doc = sheet([
@@ -129,12 +134,12 @@ it.effect("pastes compositing and stroke opacity across kinds and clears on plai
     const pasted = yield* pasteStyles(doc, all, encoded);
     const [text, oval, group] = pasted.layers;
     assert.deepEqual([text?.fillOpacity, text?.textStroke?.opacity], [0.35, 0.8]);
-    assert.deepEqual([oval?.blur, oval?.backdropBlur, oval?.blendMode], [4, 12, "overlay"]);
+    assert.deepEqual([oval?.filters, oval?.blendMode], [filters, "overlay"]);
     assert.strictEqual(group?.blendMode, undefined);
     assert.strictEqual(yield* pasteStyles(pasted, all, encoded), pasted);
     const cleared = yield* pasteStyles(pasted, all, yield* encodeStyles(makeLayer("p", "Frame")));
 
-    for (const key of ["fillOpacity", "blur", "backdropBlur", "blendMode"] as const)
+    for (const key of ["fillOpacity", "filters", "blendMode"] as const)
       assert.isFalse(key in (cleared.layers[0] ?? {}));
   }),
 );

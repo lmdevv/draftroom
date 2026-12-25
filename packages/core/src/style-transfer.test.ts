@@ -688,3 +688,155 @@ it.effect("returns exact input sheet on no-ops and repeated equal pastes after d
     );
   }),
 );
+
+it.effect(
+  "transfers fill, dashed border, radius, shadow, ordered filters, opacity and blend without layout or geometry across box-to-box, box-to-text and text-to-box",
+  () =>
+    Effect.gen(function* () {
+      const boxFilters = [
+        { kind: "blur", target: "layer", visible: true, value: 6, unit: "px" },
+        { kind: "contrast", target: "layer", visible: true, value: 125, unit: "%" },
+        { kind: "blur", target: "backdrop", visible: true, value: 10, unit: "px" },
+      ] as const;
+
+      const boxShadows = [
+        {
+          x: 0,
+          y: 8,
+          blur: 16,
+          spread: 2,
+          inset: false,
+          visible: true,
+          color: "#102030",
+          opacity: 0.35,
+        },
+      ] as const;
+
+      const sourceBox: Layer = {
+        ...newLayer(id("src-box"), "Frame", { x: 20, y: 30, width: 320, height: 220 }),
+        name: "Source box",
+        fill: "#f88a54",
+        border: { width: 4, style: "dashed", color: "#124541", enabled: true },
+        radius: 18,
+        shadows: boxShadows,
+        filters: boxFilters,
+        opacity: 0.8,
+        blendMode: "multiply",
+        layout: { direction: "column", gap: 12, padding: 10, align: "start", justify: "start" },
+        overflow: "hidden",
+      };
+
+      const targetBox: Layer = {
+        ...newLayer(id("dst-box"), "Frame", { x: 400, y: 90, width: 180, height: 96 }),
+        name: "Target box",
+        fill: "#ffffff",
+        radius: 4,
+        layout: {
+          direction: "row",
+          gap: 6,
+          padding: 16,
+          align: "center",
+          justify: "space-between",
+        },
+        overflow: "visible",
+      };
+
+      const targetText: Layer = {
+        ...newLayer(id("dst-text"), "Text", { x: 400, y: 240, width: 210, height: 48 }),
+        name: "Target text",
+        text: "Keep copy",
+        fill: "#22222a",
+        fontSize: 22,
+        bold: false,
+        border: { width: 1, color: "#999999", enabled: true },
+      };
+
+      const textFilters = [
+        { kind: "hue-rotate", target: "layer", visible: true, value: 45, unit: "deg" },
+        { kind: "saturate", target: "layer", visible: true, value: 140, unit: "%" },
+      ] as const;
+
+      const sourceText: Layer = {
+        ...newLayer(id("src-text"), "Text", { x: 20, y: 280, width: 260, height: 64 }),
+        name: "Source text",
+        text: "Headline",
+        fill: "#2c5e50",
+        opacity: 0.75,
+        blendMode: "screen",
+        filters: textFilters,
+        shadows: boxShadows,
+        textStroke: { width: 2, color: "#ffaa00", opacity: 0.9, enabled: true },
+        border: { width: 3, style: "dotted", color: "#0000ff", enabled: true },
+        fontSize: 40,
+        bold: true,
+        typography: customTypography,
+      };
+
+      const base = sheetOf([sourceBox, targetBox, targetText, sourceText]);
+
+      // Box -> Box
+      const fromBox = yield* pasteStyles(
+        base,
+        new Set([targetBox.id, targetText.id]),
+        yield* encodeStyles(sourceBox),
+      );
+
+      const pastedBox = byId(fromBox, targetBox.id);
+      assert.equal(pastedBox.fill, sourceBox.fill);
+      assert.equal(pastedBox.radius, 18);
+      assert.equal(pastedBox.opacity, 0.8);
+      assert.equal(pastedBox.blendMode, "multiply");
+      assert.deepEqual(pastedBox.filters, boxFilters);
+      assert.deepEqual(pastedBox.shadows, boxShadows);
+      assert.deepEqual(pastedBox.border, sourceBox.border);
+      // Untouched geometry & layout
+      assert.equal(pastedBox.x, 400);
+      assert.equal(pastedBox.y, 90);
+      assert.equal(pastedBox.width, 180);
+      assert.equal(pastedBox.height, 96);
+      assert.deepEqual(pastedBox.layout, targetBox.layout);
+      assert.equal(pastedBox.overflow, "visible");
+
+      // Box -> Text
+      const pastedText = byId(fromBox, targetText.id);
+      assert.equal(pastedText.fill, sourceBox.fill);
+      assert.equal(pastedText.opacity, 0.8);
+      assert.equal(pastedText.blendMode, "multiply");
+      assert.deepEqual(pastedText.filters, boxFilters);
+      assert.deepEqual(pastedText.shadows, boxShadows);
+      assert.deepEqual(pastedText.textStroke, { width: 4, color: "#124541", enabled: true });
+      // Untouched text identity, geometry, typography & text box border
+      assert.equal(pastedText.text, "Keep copy");
+      assert.equal(pastedText.fontSize, 22);
+      assert.equal(pastedText.bold, false);
+      assert.deepEqual(pastedText.border, targetText.border);
+      assert.equal(pastedText.width, 210);
+      assert.equal(pastedText.height, 48);
+
+      // Text -> Box
+      const fromText = yield* pasteStyles(
+        base,
+        new Set([targetBox.id]),
+        yield* encodeStyles(sourceText),
+      );
+
+      const boxFromText = byId(fromText, targetBox.id);
+      assert.equal(boxFromText.fill, sourceText.fill);
+      assert.equal(boxFromText.opacity, 0.75);
+      assert.equal(boxFromText.blendMode, "screen");
+      assert.deepEqual(boxFromText.filters, textFilters);
+      assert.deepEqual(boxFromText.shadows, boxShadows);
+      assert.deepEqual(boxFromText.border, sourceText.textStroke);
+      // Untouched radius, geometry, layout & text-only properties
+      assert.equal(boxFromText.radius, 4);
+      assert.equal(boxFromText.width, 180);
+      assert.equal(boxFromText.height, 96);
+      assert.equal(boxFromText.x, 400);
+      assert.equal(boxFromText.y, 90);
+      assert.deepEqual(boxFromText.layout, targetBox.layout);
+      assert.equal(boxFromText.overflow, "visible");
+      assert.equal(boxFromText.fontSize, targetBox.fontSize);
+      assert.equal(boxFromText.bold, targetBox.bold);
+      assert.isFalse("typography" in boxFromText);
+    }),
+);

@@ -1451,7 +1451,7 @@
         "productTest": "apps/editor/e2e/style-transfer.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/support lists Command+Option+C and V. Edition covers native clipboard transfer across files and layer kinds, locked and mixed targets, undo, redo and reload. Compare which properties Paper transfers, especially glyph outlines, text box borders, effects and layout. Effects remain open."
+      "notes": "https://paper.design/docs/support lists Command+Option+C and V. Edition covers native clipboard transfer across files and layer kinds, locked and mixed targets, undo, redo and reload. Compare which properties Paper transfers, especially glyph outlines, text box borders, effects and layout. In Paper on 2026-12-25, a copy carried fill, radius, opacity, blend mode, filters, shadow and border, and left size, position, flex, gap, padding and overflow alone. The tests now expect the same set between boxes and text."
     },
     {
       "id": "styles.color-and-type-tokens",
@@ -1806,7 +1806,7 @@
         "productTest": "apps/editor/e2e/figma-import.spec.ts",
         "parityComparison": null
       },
-      "notes": "Figma JSON exports and marked JSON/SVG clipboard payloads import as editable native layers in one undoable edit, preserving hierarchy, auto-layout, per-edge padding, typography, paints and vector paths with explicit omission diagnostics. Unit tests live in apps/editor/src/import-figma.test.ts. Proprietary binary clipboard payloads and live component links remain unsupported. Direct Paper comparison remains pending."
+      "notes": "Figma JSON exports and marked JSON/SVG clipboard payloads import as editable native layers in one undoable edit, preserving hierarchy, auto-layout, per-edge padding, typography, paints and vector paths with explicit omission diagnostics. Unit tests live in apps/editor/src/import-figma.test.ts. Binary clipboard payloads import as detached layers and support paste on top and paste to replace. Missing images can be fetched with a Figma token that is not saved. The binary tests use generated payloads, so a copy from the real Figma app is still untested. Live component links remain unsupported. Direct Paper comparison remains pending."
     },
     {
       "id": "import.web-snapshot",
@@ -2233,6 +2233,371 @@
         "parityComparison": null
       },
       "notes": "Desktop host serves the built editor fully offline, exposes the shared localhost Streamable HTTP MCP bridge for read and opt-in edits against the open desktop document, and closes sockets and listeners cleanly on exit. Direct Paper comparison remains pending."
+    },
+    {
+      "id": "rendering.shader-library",
+      "area": "rendering",
+      "title": "Full shader library",
+      "status": "open",
+      "scenario": "Open the shader menu and place each shader or image filter as a layer.",
+      "acceptanceCriteria": [
+        "The menu offers the 29 shaders that Paper lists, grouped as image filters, logo animations and effects.",
+        "Each shader exposes its own parameters and presets, and an image can be supplied where the shader takes one.",
+        "Animation, pause, undo, reload and export work for every shader."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-25. Draftroom has mesh, grain and halftone. The @paper-design/shaders package is licensed under Apache-2.0, so it can be used with attribution."
+    },
+    {
+      "id": "rendering.filters",
+      "area": "rendering",
+      "title": "Ordered layer and backdrop filters",
+      "status": "implemented",
+      "scenario": "Stack several filters on a box or text layer.",
+      "acceptanceCriteria": [
+        "Blur, brightness, contrast, grayscale, hue rotate, invert, saturation and sepia apply to the layer or its backdrop.",
+        "Rows can be reordered, hidden and removed, and the order changes the result.",
+        "Filters survive export, import, style transfer and reload."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/filters.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "Older files with layer or backdrop blur open as one filter entry each. The export tests check that filter order changes the PNG. SVG export falls back to HTML inside foreignObject when a filter is visible, so other vector editors may not show it. Blur accepts pixels only. Compare default values, row controls and the order of layer and backdrop entries with Paper."
+    },
+    {
+      "id": "rendering.outline",
+      "area": "rendering",
+      "title": "Outline separate from border",
+      "status": "open",
+      "scenario": "Give one layer both an outline and a border.",
+      "acceptanceCriteria": [
+        "The outline has its own width, style, colour, offset and visibility and does not affect layout.",
+        "Outline and border both survive export and reload."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-25. Paper lists Outline and Border as separate panels."
+    },
+    {
+      "id": "rendering.selection-colors",
+      "area": "rendering",
+      "title": "Edit every colour in a selection",
+      "status": "open",
+      "scenario": "Select several layers and change one shared colour.",
+      "acceptanceCriteria": [
+        "The panel lists each distinct colour with the number of layers that use it.",
+        "Changing a colour updates every use in one undo step."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log."
+    },
+    {
+      "id": "rendering.oklch-colors",
+      "area": "rendering",
+      "title": "OKLCH picker and wider colour input",
+      "status": "open",
+      "scenario": "Enter and edit colours in OKLCH, LCH, Lab and named CSS formats.",
+      "acceptanceCriteria": [
+        "The picker edits OKLCH channels.",
+        "Pasted LCH, Lab, OKLCH and named colours are parsed without losing gamut."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log."
+    },
+    {
+      "id": "canvas.flip-and-rotate",
+      "area": "canvas",
+      "title": "Flip and rotate from the inspector",
+      "status": "open",
+      "scenario": "Flip a selection horizontally or vertically and rotate it in steps.",
+      "acceptanceCriteria": [
+        "Flip buttons mirror content and survive export and reload.",
+        "The rotate button turns the selection by a quarter turn in one undo step."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-25. The Layout panel has one rotate button and two flip buttons."
+    },
+    {
+      "id": "canvas.gap-padding-handles",
+      "area": "canvas",
+      "title": "Drag gap and padding on the canvas",
+      "status": "open",
+      "scenario": "Change the gap and padding of a flex frame with canvas handles.",
+      "acceptanceCriteria": [
+        "Handles appear for each gap and padding edge and show the value while dragging.",
+        "A drag is one undo step and layout reflows during it."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log."
+    },
+    {
+      "id": "canvas.page-fill",
+      "area": "canvas",
+      "title": "Page background fill",
+      "status": "open",
+      "scenario": "Set the canvas colour of a page.",
+      "acceptanceCriteria": [
+        "The inspector edits the page colour and opacity when nothing is selected.",
+        "The value is saved per page."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-25. The default page colour is EEEEEE."
+    },
+    {
+      "id": "canvas.unlock-all",
+      "area": "canvas",
+      "title": "Unlock every layer",
+      "status": "open",
+      "scenario": "Press Command, Shift, Option and L.",
+      "acceptanceCriteria": ["Every locked layer on the page is unlocked in one undo step."],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/docs/support."
+    },
+    {
+      "id": "text.font-axes-and-features",
+      "area": "text",
+      "title": "Font axes and OpenType features",
+      "status": "open",
+      "scenario": "Edit variable axes and OpenType features of a text layer.",
+      "acceptanceCriteria": [
+        "Each visible axis of a variable font has a control, including automatic optical size.",
+        "OpenType features can be toggled and survive weight changes, export and reload."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log."
+    },
+    {
+      "id": "text.font-favorites",
+      "area": "text",
+      "title": "Favourite fonts and tokens in the font menu",
+      "status": "open",
+      "scenario": "Mark a font as a favourite and pick it again.",
+      "acceptanceCriteria": [
+        "Favourites persist and appear first.",
+        "Typography tokens can be applied from the same menu."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log."
+    },
+    {
+      "id": "text.decoration-panel",
+      "area": "text",
+      "title": "Underline style panel",
+      "status": "open",
+      "scenario": "Edit the style of an underline.",
+      "acceptanceCriteria": [
+        "Colour, thickness, offset and line style can be changed and exported."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-25. Text layers have an Underline panel."
+    },
+    {
+      "id": "output.video-export",
+      "area": "output",
+      "title": "Export video",
+      "status": "open",
+      "scenario": "Export a frame or animated shader as video.",
+      "acceptanceCriteria": [
+        "Duration, size and frame rate are honoured and the file plays.",
+        "Tall and odd-sized frames export correctly."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log. Paper limits it to paid plans."
+    },
+    {
+      "id": "import.heic-images",
+      "area": "import",
+      "title": "HEIC and HEIF images",
+      "status": "open",
+      "scenario": "Import a HEIC photo.",
+      "acceptanceCriteria": [
+        "The image is decoded at the correct orientation and survives reload."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log."
+    },
+    {
+      "id": "import.vectorize",
+      "area": "import",
+      "title": "Turn an image into vector paths",
+      "status": "open",
+      "scenario": "Vectorize a raster image fill.",
+      "acceptanceCriteria": [
+        "The result is an editable path layer that matches the source silhouette."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Mentioned at https://paper.design/build-log."
+    },
+    {
+      "id": "import.ai-providers",
+      "area": "import",
+      "title": "Live image and SVG models",
+      "status": "open",
+      "scenario": "Create artwork with a configured model provider.",
+      "acceptanceCriteria": [
+        "The user can choose a model and one of seven aspect ratios (1:1, 3:2, 4:3, 16:9, 2:3, 3:4, 9:16).",
+        "Selected artwork and text can be used as references.",
+        "Keys stay out of the document, the page and logs, and provider errors leave the document unchanged."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-25. Paper offers several raster models, one GIF model and one SVG model."
+    },
+    {
+      "id": "styles.theme-copy",
+      "area": "styles",
+      "title": "Copy a theme between files",
+      "status": "open",
+      "scenario": "Copy the tokens of one file and paste them into another.",
+      "acceptanceCriteria": [
+        "Every token and mode arrives, name conflicts are resolved predictably and undo removes the paste."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log."
+    },
+    {
+      "id": "documents.layer-links",
+      "area": "documents",
+      "title": "Links to pages and layers",
+      "status": "open",
+      "scenario": "Copy a link to a layer and open it.",
+      "acceptanceCriteria": [
+        "Opening the link selects the page and the layer.",
+        "A link to a deleted layer opens the file with a message."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-25. The layer menu has Copy link."
+    },
+    {
+      "id": "documents.other-styles",
+      "area": "documents",
+      "title": "Show styles without a control",
+      "status": "open",
+      "scenario": "Inspect CSS that an agent added and the inspector cannot edit.",
+      "acceptanceCriteria": [
+        "The panel lists each extra declaration and lets the user remove it.",
+        "The declarations render and export."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log."
+    },
+    {
+      "id": "mcp.stdio-relay",
+      "area": "mcp",
+      "title": "Command-line MCP relay",
+      "status": "open",
+      "scenario": "Connect an agent through a stdio command while the desktop app is closed.",
+      "acceptanceCriteria": [
+        "The command lists tools and instructions without the app running.",
+        "Once the app opens, calls reach the open file without restarting the agent.",
+        "The app can write the setup for supported agents after confirmation."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/docs/mcp."
+    },
+    {
+      "id": "mcp.remote-server",
+      "area": "mcp",
+      "title": "Remote MCP server",
+      "status": "open",
+      "scenario": "Edit a shared file from a cloud agent while no editor is open.",
+      "acceptanceCriteria": [
+        "An authorised agent can read and edit through the collaboration server.",
+        "Revoking access stops the agent."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/docs/mcp."
+    },
+    {
+      "id": "desktop.tabs",
+      "area": "desktop",
+      "title": "Tabs and several windows",
+      "status": "open",
+      "scenario": "Open several files at once in the desktop app.",
+      "acceptanceCriteria": [
+        "Tabs can be opened, closed, reopened, reordered and moved to a new window.",
+        "An agent can edit a file in a background tab."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log. The desktop shell exposes the matching menu commands."
+    },
+    {
+      "id": "collaboration.follow-and-chat",
+      "area": "collaboration",
+      "title": "Follow a collaborator and cursor chat",
+      "status": "open",
+      "scenario": "Follow a teammate and send a message at the cursor.",
+      "acceptanceCriteria": [
+        "Following tracks the viewport of the other person until the user moves.",
+        "Cursor chat appears next to the cursor and is not saved."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Documented at https://paper.design/build-log."
     }
   ]
 }

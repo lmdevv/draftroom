@@ -1,4 +1,26 @@
+import {
+  createServer,
+  request as httpRequest,
+  type IncomingMessage,
+  type Server,
+  type ServerResponse,
+} from "node:http";
+import {
+  activePage,
+  ColorTokenId,
+  LayerId,
+  newLayer,
+  NumberVariableId,
+  PageId,
+  readDesign,
+  ThemeModeId,
+  TypographyTokenId,
+  typographyOf,
+  type DesignFile,
+} from "@draftroom/core";
+import { Effect, Predicate } from "effect";
 import { expect, test, type Page } from "@playwright/test";
+import { createRemoteImageHandler, remoteImagePath } from "../server/remote-image.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -84,7 +106,7 @@ test("a raw HTML paste creates editable stacks and typography with one undo", as
   expect(file.suggestedFilename()).toBe("Field pass.html");
 });
 
-test("paste never activates original nodes, external resources or event handlers", async ({
+test("paste never activates original nodes, non-image external resources or event handlers", async ({
   page,
 }) => {
   const requests: string[] = [];
@@ -96,12 +118,13 @@ test("paste never activates original nodes, external resources or event handlers
   await button(page, "New document").click();
   await paste(
     page,
-    `<script>document.title='changed'</script><iframe src="https://fixture.invalid/one"></iframe><img src="https://fixture.invalid/two" onerror="document.title='changed'"><style>body{display:none}</style><div style="background-image:url(https://fixture.invalid/three)" layer-name="Local" onclick="document.title='changed'">Safe &amp; sound</div>`,
+    `<script>document.title='changed'</script><iframe src="https://fixture.invalid/one"></iframe><img layer-name="Missing" src="https://fixture.invalid/two" onerror="document.title='changed'"><style>body{display:none}</style><div style="background-image:url(https://fixture.invalid/three)" layer-name="Local" onclick="document.title='changed'">Safe &amp; sound</div>`,
   );
   await expect(object(page, "Local")).toHaveText("Safe & sound");
   await object(page, "Local").click();
   expect(await page.title()).not.toBe("changed");
-  expect(requests).toEqual([]);
+  expect(requests).not.toContain("https://fixture.invalid/one");
+  await expect(page.locator("output.status")).toContainText("Missing");
   await expect(page.locator("main iframe,main img,main script")).toHaveCount(0);
   await page.keyboard.press("Control+z");
   await expect(page.locator("[data-id]")).toHaveCount(0);
@@ -527,4 +550,336 @@ test("Copy clone tag escapes the selected ID and pastes a live file reference fr
   await expect(page.locator('.camera > [data-kind="Text"]')).toHaveText("Recent changes");
   await button(page, "Undo").click();
   await expect(page.locator(".camera [data-id]")).toHaveCount(0);
+});
+
+const redPng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGP4z8DwHwyZGBgYABiEA/0wB9l2AAAAAElFTkSuQmCC",
+  "base64",
+);
+
+const bluePng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR4nGNgYPj/HwyZGBgYABgIA/2a3pQ4AAAAAElFTkSuQmCC",
+  "base64",
+);
+
+function startLocalServer(
+  handler: (req: IncomingMessage, res: ServerResponse) => void,
+): Promise<{ readonly server: Server; readonly port: number }> {
+  return new Promise((resolve, reject) => {
+    const server = createServer(handler);
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+
+      if (addr === null || Predicate.isString(addr)) {
+        reject(new Error("No port"));
+
+        return;
+      }
+
+      resolve({ server, port: addr.port });
+    });
+  });
+}
+
+function stopLocalServer(server: Server): Promise<void> {
+  return new Promise((resolve) => {
+    server.close(() => resolve());
+    server.closeAllConnections();
+  });
+}
+
+test("HTML paste fetches CORS images, leaves sized placeholders for failures, and blocks loopback on default host proxy", async ({
+  page,
+}) => {
+  const seen: { readonly url: string | undefined; readonly referer: string | undefined }[] = [];
+
+  const { server, port } = await startLocalServer((req, res) => {
+    seen.push({ url: req.url, referer: req.headers.referer });
+
+    if (req.url === "/hero.png") {
+      res
+        .writeHead(200, {
+          "Content-Type": "image/png",
+          "Access-Control-Allow-Origin": "*",
+        })
+        .end(redPng);
+
+      return;
+    }
+
+    if (req.url === "/backdrop.png") {
+      res
+        .writeHead(200, {
+          "Content-Type": "image/png",
+          "Access-Control-Allow-Origin": "*",
+        })
+        .end(bluePng);
+
+      return;
+    }
+
+    if (req.url === "/no-cors.png") {
+      res.writeHead(200, { "Content-Type": "image/png" }).end(redPng);
+
+      return;
+    }
+
+    res.writeHead(404, { "Access-Control-Allow-Origin": "*" }).end();
+  });
+
+  try {
+    await page.goto("/");
+    await button(page, "New document").click();
+    const origin = "http://127.0.0.1:" + String(port);
+
+    await paste(
+      page,
+      `<section layer-name="Gallery" style="display:flex;gap:12px;width:520px;height:140px;padding:10px">` +
+        `<img layer-name="Hero" src="${origin}/hero.png" style="width:80px;height:80px;object-fit:cover">` +
+        `<div layer-name="Tile" style="width:90px;height:90px;background-image:url(${origin}/backdrop.png);background-size:contain"></div>` +
+        `<img layer-name="Broken" src="${origin}/missing.png" style="width:110px;height:70px">` +
+        `<img layer-name="Private" src="${origin}/no-cors.png" style="width:100px;height:60px">` +
+        `</section>`,
+    );
+
+    const gallery = object(page, "Gallery");
+    await expect(gallery).toBeVisible();
+    await expect(object(page, "Hero")).toHaveCSS("background-image", /data:image\/png;base64,/);
+    await expect(object(page, "Hero")).toHaveCSS("width", "80px");
+    await expect(object(page, "Tile")).toHaveCSS("background-image", /data:image\/png;base64,/);
+    await expect(object(page, "Tile")).toHaveCSS("background-size", "contain");
+
+    // Failed images leave sized placeholders and are named in status
+    await expect(object(page, "Broken")).toHaveCSS("width", "110px");
+    await expect(object(page, "Broken")).toHaveCSS("height", "70px");
+    await expect(object(page, "Broken")).toHaveCSS("border-top-style", "dashed");
+    await expect(object(page, "Private")).toHaveCSS("width", "100px");
+    await expect(object(page, "Private")).toHaveCSS("height", "60px");
+    await expect(page.locator("output.status")).toContainText("Broken");
+    await expect(page.locator("output.status")).toContainText("Private");
+
+    // Direct CORS fetch sent no Referer
+    expect(seen.find((item) => item.url === "/hero.png")?.referer).toBeUndefined();
+
+    // Single undo removes the entire pasted branch
+    await button(page, "Undo").click();
+    await expect(gallery).toHaveCount(0);
+    await button(page, "Redo").click();
+    await page.reload();
+    await expect(object(page, "Hero")).toHaveCSS("background-image", /data:image\/png;base64,/);
+  } finally {
+    await stopLocalServer(server);
+  }
+});
+
+test("HTML paste falls back to the host fetch endpoint for non-CORS images when allowed by the guard", async ({
+  page,
+  baseURL,
+}) => {
+  if (baseURL === undefined) throw new Error("Missing baseURL");
+  const upstreamUrl = new URL(baseURL);
+  const cookiesSeen: (string | undefined)[] = [];
+
+  const imageServer = await startLocalServer((req, res) => {
+    cookiesSeen.push(req.headers.cookie);
+
+    if (req.url === "/private-photo.png") {
+      res.writeHead(200, { "Content-Type": "image/png" }).end(redPng);
+
+      return;
+    }
+
+    if (req.url === "/private-bg.png") {
+      res.writeHead(200, { "Content-Type": "image/png" }).end(bluePng);
+
+      return;
+    }
+
+    res.writeHead(404).end();
+  });
+
+  const remoteHandler = createRemoteImageHandler({
+    addressGuard: (ip) => ip === "127.0.0.1",
+  });
+
+  const hostProxy = await startLocalServer((req, res) => {
+    if (req.url === remoteImagePath) {
+      remoteHandler(req, res);
+
+      return;
+    }
+
+    const forward = httpRequest(
+      {
+        hostname: upstreamUrl.hostname,
+        port: Number(upstreamUrl.port),
+        path: req.url,
+        method: req.method,
+        headers: { ...req.headers, host: upstreamUrl.host },
+      },
+      (upstreamRes) => {
+        res.writeHead(upstreamRes.statusCode ?? 502, upstreamRes.headers);
+        upstreamRes.pipe(res);
+      },
+    );
+
+    req.pipe(forward);
+  });
+
+  try {
+    const appOrigin = "http://127.0.0.1:" + String(hostProxy.port);
+    const imgOrigin = "http://127.0.0.1:" + String(imageServer.port);
+
+    await page.goto(appOrigin + "/");
+    await button(page, "New document").click();
+
+    await paste(
+      page,
+      `<div layer-name="Album" style="display:flex;gap:10px;width:300px;height:120px">` +
+        `<img layer-name="Photo" src="${imgOrigin}/private-photo.png" style="width:96px;height:96px">` +
+        `<div layer-name="Surface" style="width:96px;height:96px;background-image:url(${imgOrigin}/private-bg.png)"></div>` +
+        `</div>`,
+    );
+
+    await expect(object(page, "Photo")).toHaveCSS("background-image", /data:image\/png;base64,/);
+    await expect(object(page, "Surface")).toHaveCSS("background-image", /data:image\/png;base64,/);
+    await expect(page.locator("output.status")).toHaveText("Saved locally");
+    expect(cookiesSeen.every((cookie) => cookie === undefined)).toBe(true);
+
+    // Single undo removes everything cleanly
+    await button(page, "Undo").click();
+    await expect(object(page, "Album")).toHaveCount(0);
+  } finally {
+    await stopLocalServer(hostProxy.server);
+    await stopLocalServer(imageServer.server);
+  }
+});
+
+test("native data-draftroom-locked, x-draftroom-clone, inputs and token-bound clones work end-to-end", async ({
+  page,
+}) => {
+  const dark = ThemeModeId.make("dark");
+  const brand = ColorTokenId.make("brand");
+  const heading = TypographyTokenId.make("heading");
+  const boxWidth = NumberVariableId.make("box-width");
+  const baseType = { fontSize: 24, typography: typographyOf({ bold: true }) };
+  const darkType = { fontSize: 32, typography: typographyOf({ bold: true }) };
+
+  const scope = {
+    ...newLayer(LayerId.make("scope"), "Frame", { x: 0, y: 0, width: 320, height: 180 }),
+    name: "Dark scope",
+    themeMode: dark,
+    fill: "#111827",
+  };
+
+  const badge = {
+    ...newLayer(LayerId.make("badge"), "Frame", { x: 20, y: 20, width: 220, height: 96 }, scope.id),
+    name: "Badge",
+    fill: "#ff6633",
+    fillToken: brand,
+    numberBindings: { width: boxWidth },
+  };
+
+  const title = {
+    ...newLayer(
+      LayerId.make("badge-title"),
+      "Text",
+      { x: 12, y: 12, width: 180, height: 40 },
+      badge.id,
+    ),
+    name: "Badge title",
+    text: "Tokenized",
+    fill: "#ff6633",
+    fillToken: brand,
+    fontSize: 32,
+    bold: true,
+    typography: darkType.typography,
+    typographyToken: heading,
+  };
+
+  const design: DesignFile = {
+    version: 2,
+    name: "Native clone",
+    activePageId: PageId.make("p1"),
+    themeModes: [{ id: dark, name: "Dark" }],
+    colorTokens: [
+      {
+        id: brand,
+        name: "Brand",
+        value: "#2255aa",
+        overrides: [{ modeId: dark, value: "#ff6633" }],
+      },
+    ],
+    typographyTokens: [
+      {
+        id: heading,
+        name: "Heading",
+        value: baseType,
+        overrides: [{ modeId: dark, value: darkType }],
+      },
+    ],
+    numberVariables: [
+      {
+        id: boxWidth,
+        name: "Box width",
+        value: 180,
+        overrides: [{ modeId: dark, value: 220 }],
+      },
+    ],
+    pages: [{ id: PageId.make("p1"), name: "Canvas", layers: [scope, badge, title] }],
+  };
+
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "native-clone.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(design)),
+  });
+  await expect(object(page, "Badge")).toBeVisible();
+
+  await paste(
+    page,
+    `<section layer-name="Native" style="display:flex;gap:10px;width:540px;height:140px;padding:12px">` +
+      `<x-draftroom-clone node-id="badge" layer-name="Cloned badge"></x-draftroom-clone>` +
+      `<div layer-name="Locked box" data-draftroom-locked style="width:60px;height:60px;background:#334155"></div>` +
+      `<div layer-name="Hidden box" hidden style="width:60px;height:60px;background:#475569"></div>` +
+      `<input layer-name="Search" placeholder="Find..." style="width:140px;height:36px">` +
+      `<input layer-name="Blank input" style="width:100px;height:36px">` +
+      `</section>`,
+  );
+
+  const clonedBadge = object(page, "Cloned badge");
+  await expect(clonedBadge).toBeVisible();
+  expect(await clonedBadge.getAttribute("data-id")).not.toBe("badge");
+
+  // Reconciled into Base theme mode while keeping all token bindings
+  await expect(clonedBadge).toHaveCSS("background-color", "rgb(34, 85, 170)");
+  await expect(clonedBadge).toHaveCSS("width", "180px");
+  await expect(clonedBadge.locator('[data-name="Badge title"]')).toHaveCSS("font-size", "24px");
+
+  // Native data-draftroom-locked, hidden, and inputs (including empty input -> frame + text child)
+  await expect(object(page, "Locked box")).toHaveCSS("pointer-events", "none");
+  await expect(object(page, "Hidden box")).toHaveCount(0);
+  await expect(button(page, "Hidden box")).toBeVisible();
+  await expect(object(page, "Search")).toHaveAttribute("data-kind", "Frame");
+  await expect(object(page, "Search").locator('[data-kind="Text"]')).toHaveText("Find...");
+  await expect(object(page, "Blank input")).toHaveAttribute("data-kind", "Frame");
+  await expect(object(page, "Blank input").locator('[data-kind="Text"]')).toHaveCount(1);
+
+  // Verify fresh IDs and preserved token bindings in persisted design
+  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+
+  if (raw === null) throw new Error("Missing autosave");
+  const savedLayers = activePage(await Effect.runPromise(readDesign(raw))).layers;
+  const savedClone = savedLayers.find((layer) => layer.name === "Cloned badge");
+  const savedCloneTitle = savedLayers.find((layer) => layer.parent === savedClone?.id);
+  expect(savedClone?.fillToken).toBe(brand);
+  expect(savedClone?.numberBindings?.width).toBe(boxWidth);
+  expect(savedCloneTitle?.typographyToken).toBe(heading);
+  expect(savedCloneTitle?.id).not.toBe("badge-title");
+
+  // Single undo removes the entire pasted section
+  await button(page, "Undo").click();
+  await expect(object(page, "Native")).toHaveCount(0);
 });

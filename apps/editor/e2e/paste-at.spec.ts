@@ -433,3 +433,35 @@ test("a clipboard with only readText can still paste a native branch", async ({ 
   await expect(stamps(page)).toHaveCount(1);
   expect(await center(stamps(page))).toEqual(await center(node(page, "other")));
 });
+
+test("paste to replace loads images and leaves the target alone when one cannot load", async ({
+  page,
+}) => {
+  await open(page);
+  const before = await saved(page);
+
+  async function replaceWith(html: string) {
+    await page.evaluate(
+      (markup) =>
+        navigator.clipboard.write([
+          new ClipboardItem({ "text/html": new Blob([markup], { type: "text/html" }) }),
+        ]),
+      html,
+    );
+    await button(page, "Window").click();
+    await page.keyboard.press("Control+Shift+r");
+  }
+
+  await replaceWith('<img layer-name="Absent" src="http://127.0.0.1:9/absent.png">');
+  await expect(status(page)).toHaveText("Could not load image: Absent");
+  expect(await saved(page)).toBe(before);
+
+  await replaceWith(
+    '<img layer-name="Dot" style="width:40px;height:40px" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==">',
+  );
+  await expect(page.locator('[data-name="Dot"]')).toHaveCSS(
+    "background-image",
+    /data:image\/png;base64,/,
+  );
+  await expect(node(page, "slot")).toHaveCount(0);
+});

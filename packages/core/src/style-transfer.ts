@@ -1,4 +1,5 @@
-import { Effect, Schema, Struct } from "effect";
+import { Effect, Schema, SchemaTransformation, Struct } from "effect";
+import { migrateLegacyBlur } from "./filters.ts";
 import { documentSchema, editableRoots, Layer, type LayerId, type Sheet } from "./model.ts";
 import { prefixedClipboard } from "./transfer.ts";
 
@@ -9,8 +10,7 @@ const paintFields = [
   "fillOpacity",
   "opacity",
   "shadows",
-  "blur",
-  "backdropBlur",
+  "filters",
   "blendMode",
 ] as const;
 
@@ -38,7 +38,52 @@ const styleSchema = Schema.Union([
 
 type LayerStyle = typeof styleSchema.Type;
 
-const clipboard = prefixedClipboard("Draftroom styles v1\n", styleSchema);
+const legacyBlur = Schema.optionalKey(Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)));
+
+const legacyPaint = {
+  ...paint,
+  blur: legacyBlur,
+  backdropBlur: legacyBlur,
+};
+
+const legacyStyleSchema = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("Text"),
+    ...legacyPaint,
+    stroke: Layer.fields.textStroke,
+    ...Struct.pick(Layer.fields, textFields),
+  }),
+  Schema.Struct({
+    kind: Schema.Literals(["Frame", "Rectangle"]),
+    ...legacyPaint,
+    radius: Layer.fields.radius,
+  }),
+  Schema.Struct({ kind: Schema.Literals(["Ellipse", "Path"]), ...legacyPaint }),
+]).check(
+  Schema.makeFilter(
+    ({ filters, blur, backdropBlur }) =>
+      filters === undefined || (blur === undefined && backdropBlur === undefined),
+  ),
+);
+
+const migratedStyleSchema = legacyStyleSchema.pipe(
+  Schema.decodeTo(
+    Schema.toType(styleSchema),
+    SchemaTransformation.transform({
+      decode: (input): LayerStyle => {
+        const { blur, backdropBlur, ...rest } = input;
+
+        if (blur === undefined && backdropBlur === undefined) return rest;
+        const migrated = migrateLegacyBlur(blur, backdropBlur);
+
+        return migrated === undefined ? rest : { ...rest, filters: migrated };
+      },
+      encode: (style) => style,
+    }),
+  ),
+);
+
+const clipboard = prefixedClipboard("Draftroom styles v1\n", migratedStyleSchema);
 
 const encode = Schema.encodeEffect(clipboard);
 

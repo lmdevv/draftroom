@@ -10,11 +10,13 @@ it("keeps literal content separate from JSX entities and escapes markup once", (
     </p>
     {/* no output */}
     <x-paper-clone node-id={'a"b'} />
+    <x-draftroom-clone node-id="hero" data-draftroom-locked />
   </>)`;
 
   expect(Effect.runSync(staticJsx(source))).toBe(
     '<p layer-name="Tea &amp; cake">Tea &amp; cake at 4 &lt;five> &amp;amp; </p>' +
-      '<x-paper-clone node-id="a&quot;b"></x-paper-clone>',
+      '<x-paper-clone node-id="a&quot;b"></x-paper-clone>' +
+      '<x-draftroom-clone node-id="hero" data-draftroom-locked=""></x-draftroom-clone>',
   );
 });
 

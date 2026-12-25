@@ -352,7 +352,7 @@ export const editTools = [
   ),
   tool(
     "write_html",
-    "Insert or replace a branch from inline HTML and CSS. Set format to jsx for a static JSX element or fragment with literal React style objects, no components or executable expressions. Use <x-paper-clone node-id='ID'></x-paper-clone> for a fresh copy of a layer and its descendants from this file. Returns created IDs.",
+    "Insert or replace a branch from inline HTML and CSS. Set format to jsx for a static JSX element or fragment with literal React style objects, no components or executable expressions. Use <x-draftroom-clone node-id='ID'></x-draftroom-clone> (or <x-paper-clone node-id='ID'></x-paper-clone>) for a fresh copy of a layer and its descendants from this file. Returns created IDs.",
     Schema.Struct({
       targetNodeId: LayerId,
       format: Schema.optionalKey(Schema.Literals(["html", "jsx"])),

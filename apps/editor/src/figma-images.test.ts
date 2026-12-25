@@ -1,0 +1,212 @@
+import { fromSheet, LayerId, newLayer, writeDesign, type ImageFill } from "@draftroom/core";
+import { Effect, Redacted, Result } from "effect";
+import { describe, expect, it } from "vitest";
+import {
+  applyResolvedFigmaImages,
+  clearSessionFigmaToken,
+  fetchFigmaImages,
+  getSessionFigmaToken,
+  hasSessionFigmaToken,
+  remapMissingFigmaImages,
+  setSessionFigmaToken,
+  type FigmaFetchLike,
+} from "./figma-images.ts";
+
+const samplePngBase64 =
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+const samplePngDataUrl = "data:image/png;base64," + samplePngBase64;
+
+const fakeDecodeImage = (_file: File): Effect.Effect<ImageFill> =>
+  Effect.succeed({
+    kind: "image",
+    src: samplePngDataUrl,
+    width: 120,
+    height: 80,
+    fit: "cover",
+  });
+
+describe("figma missing-image fetcher", () => {
+  it("fetches only from api.figma.com with X-Figma-Token and never forwards the token to image hosts", async () => {
+    const requests: { readonly url: string; readonly tokenHeader: string | null }[] = [];
+    const secret = "figd_super_secret_test_token_12345";
+
+    const fakeFetch: FigmaFetchLike = async (url, init) => {
+      const headers = new Headers(init?.headers);
+      requests.push({ url, tokenHeader: headers.get("X-Figma-Token") });
+
+      if (url === "https://api.figma.com/v1/files/FileKey42/images") {
+        return new Response(
+          JSON.stringify({
+            error: false,
+            status: 200,
+            meta: {
+              images: {
+                hash1: "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/hash1.png",
+                hashHttp: "http://insecure.example.com/bad.png",
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (url === "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/hash1.png") {
+        return new Response(Buffer.from(samplePngBase64, "base64"), {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        });
+      }
+
+      return new Response("Not found", { status: 404 });
+    };
+
+    const layerA = LayerId.make("layer-a");
+    const layerB = LayerId.make("layer-b");
+
+    const outcome = await Effect.runPromise(
+      fetchFigmaImages({
+        fileKey: "FileKey42",
+        token: Redacted.make(secret),
+        items: [
+          {
+            layerId: layerA,
+            layerName: "Hero",
+            imageRef: "hash1",
+            fit: "contain",
+            opacity: 0.85,
+            visible: true,
+          },
+          {
+            layerId: layerB,
+            layerName: "Insecure",
+            imageRef: "hashHttp",
+            fit: "cover",
+            opacity: 1,
+            visible: true,
+          },
+        ],
+        fetchImpl: fakeFetch,
+        decodeImageFile: fakeDecodeImage,
+      }),
+    );
+
+    expect(requests).toEqual([
+      { url: "https://api.figma.com/v1/files/FileKey42/images", tokenHeader: secret },
+      {
+        url: "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/hash1.png",
+        tokenHeader: null,
+      },
+    ]);
+
+    expect(outcome.resolved.get(layerA)).toMatchObject({
+      fill: { kind: "image", src: samplePngDataUrl, width: 120, height: 80, fit: "contain" },
+      opacity: 0.85,
+      visible: true,
+    });
+
+    // Non-HTTPS URL returned by the API is rejected without being fetched.
+    expect(outcome.unresolved.map((item) => item.layerId)).toEqual([layerB]);
+
+    // Apply resolved image to a DesignFile and ensure the token never appears in serialized output.
+    const baseLayer = {
+      ...newLayer(layerA, "Rectangle", { x: 0, y: 0, width: 120, height: 80 }),
+      fillEnabled: false,
+    };
+
+    const design = fromSheet({ version: 1, name: "Test", layers: [baseLayer] });
+    const applied = applyResolvedFigmaImages(design, outcome.resolved);
+    expect(applied.appliedCount).toBe(1);
+    const saved = Effect.runSync(writeDesign(applied.design));
+    expect(saved).not.toContain(secret);
+    expect(applied.design.pages[0].layers[0]).toMatchObject({
+      fill: { kind: "image", fit: "contain" },
+      fillEnabled: true,
+      fillOpacity: 0.85,
+    });
+  });
+
+  it("rejects unsafe file keys and auth failures without leaking tokens", async () => {
+    const secret = "figd_never_leak_this";
+    const token = Redacted.make(secret);
+    let called = false;
+
+    const badKey = await Effect.runPromise(
+      Effect.result(
+        fetchFigmaImages({
+          fileKey: "../evil?token=1",
+          token,
+          items: [],
+          fetchImpl: async () => {
+            called = true;
+
+            return new Response("", { status: 200 });
+          },
+        }),
+      ),
+    );
+
+    expect(called).toBe(false);
+    expect(Result.isFailure(badKey)).toBe(true);
+
+    if (Result.isFailure(badKey)) {
+      expect(badKey.failure.code).toBe("InvalidFileKey");
+      expect(badKey.failure.reason).not.toContain(secret);
+    }
+
+    const unauthorized = await Effect.runPromise(
+      Effect.result(
+        fetchFigmaImages({
+          fileKey: "ValidKey99",
+          token,
+          items: [],
+          fetchImpl: async () => new Response("Forbidden", { status: 403 }),
+        }),
+      ),
+    );
+
+    expect(Result.isFailure(unauthorized)).toBe(true);
+
+    if (Result.isFailure(unauthorized)) {
+      expect(unauthorized.failure.code).toBe("Unauthorized");
+      expect(unauthorized.failure.reason).not.toContain(secret);
+    }
+  });
+
+  it("remaps layer IDs and manages the in-memory session token cleanly", () => {
+    clearSessionFigmaToken();
+    expect(hasSessionFigmaToken()).toBe(false);
+    expect(getSessionFigmaToken()).toBeNull();
+
+    const stored = setSessionFigmaToken("  figd_memory_only  ");
+    expect(hasSessionFigmaToken()).toBe(true);
+    expect(stored).not.toBeNull();
+
+    if (stored !== null) {
+      expect(Redacted.value(stored)).toBe("figd_memory_only");
+    }
+
+    clearSessionFigmaToken();
+    expect(hasSessionFigmaToken()).toBe(false);
+
+    const a = newLayer(LayerId.make("old-1"), "Frame", { x: 0, y: 0, width: 10, height: 10 });
+    const b = newLayer(LayerId.make("new-1"), "Frame", { x: 0, y: 0, width: 10, height: 10 });
+
+    const remapped = remapMissingFigmaImages(
+      [a],
+      [b],
+      [
+        {
+          layerId: a.id,
+          layerName: "Card",
+          imageRef: "abc",
+          fit: "cover",
+          opacity: 1,
+          visible: true,
+        },
+      ],
+    );
+
+    expect(remapped[0]?.layerId).toBe(b.id);
+  });
+});

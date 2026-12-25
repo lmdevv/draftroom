@@ -25,7 +25,7 @@ import { measureSheet } from "./measure-sheet.tsx";
 import { planComponentEdit } from "./mcp-components.ts";
 import { planTokens } from "./mcp-tokens.ts";
 import { reorder } from "./mcp-move.ts";
-import { importHtml } from "./import-html.ts";
+import { importMcpHtml } from "./mcp-html.ts";
 import { stylePatch } from "./mcp-style.ts";
 import type { EditCall } from "./mcp-protocol.ts";
 
@@ -157,9 +157,7 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       const replace = mode === "replace";
 
       if (!replace && target.kind !== "Frame") return yield* reject("Expected a frame");
-      const branch = yield* importHtml(html, { x: 0, y: 0 }, fresh, file);
-
-      if (branch.skipped) return yield* reject("Unsupported markup");
+      const branch = yield* importMcpHtml(html, fresh, file);
       const [first, ...children] = branch.layers;
 
       const root = first.id;
