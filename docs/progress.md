@@ -538,8 +538,14 @@ The [Specimen tests](../apps/editor/e2e/mcp-fonts.spec.ts) query Inter through a
 
 I inspected the connected panel with local lookup enabled and tested a real installed face. A client cannot trigger the browser prompt. Chromium returned an empty list on denial, so Draftroom reports local fonts unchecked and lets the user retry. Disabling lookup and reconnecting both remove access. Local weights are estimates from style names. Adding a local family to the font picker remains separate work.
 
+## Static JSX through MCP
+
+The [Parcel tests](../apps/editor/e2e/mcp-jsx.spec.ts) insert a ticket as static JSX, then replace its middle row. I inspected the dark Pier & Bay row and the red North Pier replacement. The header and footer kept their sibling IDs and the footer stayed at y = 166. The 360 × 220 screenshot matched byte for byte after exporting inline JSX, replacing the ticket with that JSX, and again after undo, redo and reload.
+
+The development server parses one element or fragment with Oxc and sends supported HTML to the existing editor transaction. The tests reject an expression after a valid child without changing selection, content or undo history. [Style tests](../apps/editor/server/jsx-style.test.ts) check literal values and rejection of dynamic or conflicting properties. JSX uses the HTML importer’s layout and styling limits. Class-based styles and component modules remain distinct work. Direct comparison is pending.
+
 ## Next
 
-Support a static JSX branch in MCP insertion and replacement. Preserve neighboring layers and layout, reject executable expressions and verify undo. Team workspaces and collaboration remain outside version one.
+Build a personal file dashboard. Keep the existing browser document recoverable, then check independent copies, reopening, folder moves, search and multi-selection. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

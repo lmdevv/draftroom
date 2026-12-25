@@ -1,6 +1,6 @@
 import type { Duplex } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Effect, Option, Redacted, Schema } from "effect";
+import { Effect, Option, Predicate, Redacted, Schema } from "effect";
 import type { Plugin } from "vite";
 import { WebSocket, WebSocketServer } from "ws";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -11,6 +11,7 @@ import {
   ToolSchema,
 } from "@modelcontextprotocol/sdk/types.js";
 import { Reply, ReadCall, ToolCall, editTools, tools } from "../src/mcp-protocol.ts";
+import { staticJsx } from "./static-jsx.ts";
 
 function describe(
   { name, description, args }: (typeof tools)[number] | (typeof editTools)[number],
@@ -106,6 +107,14 @@ function result(isError: boolean, data: Schema.JsonObject, attachment?: Reply["a
   return { ...outcome, content: [{ type: "resource" as const, resource }] };
 }
 
+const prepare = Effect.fn("mcp.prepare")(function* (call: ToolCall) {
+  if (call.name !== "write_html" || call.arguments.format !== "jsx") return call;
+  const { targetNodeId, mode } = call.arguments;
+  const html = yield* staticJsx(call.arguments.html);
+
+  return { name: call.name, arguments: { targetNodeId, mode, html } } as const;
+});
+
 // The lower-level SDK server accepts JSON schemas generated from the same Effect codecs as the editor.
 function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
   const server = new Server(
@@ -122,10 +131,14 @@ function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
         name: params.name,
         arguments: params.arguments ?? {},
       }).pipe(
+        Effect.flatMap(prepare),
         Effect.flatMap(tab.request),
         Effect.match({
           onFailure: (error) => {
             if (Schema.isSchemaError(error)) return result(true, { code: "InvalidArguments" });
+
+            if (Predicate.isTagged(error, "InvalidJSX"))
+              return result(true, { code: "InvalidJSX", reason: error.reason });
 
             if (editTools.some((tool) => tool.name === params.name))
               return result(true, {

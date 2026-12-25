@@ -1,3 +1,4 @@
+import { inline, cloneTag, isImportTag } from "./html-tags.ts";
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
@@ -28,57 +29,6 @@ class HtmlImportError extends Schema.TaggedError<
 type Layout = NonNullable<Layer["layout"]>;
 
 type Sizing = NonNullable<Layer["widthSizing"]>;
-
-const inline = new Set([
-  "A",
-  "B",
-  "BR",
-  "CODE",
-  "EM",
-  "I",
-  "LABEL",
-  "MARK",
-  "S",
-  "SMALL",
-  "SPAN",
-  "STRONG",
-  "SUB",
-  "SUP",
-  "U",
-]);
-
-const cloneTag = "X-PAPER-CLONE";
-
-const blocks = new Set([
-  cloneTag,
-  "ADDRESS",
-  "ARTICLE",
-  "ASIDE",
-  "BLOCKQUOTE",
-  "BUTTON",
-  "DIV",
-  "FIGCAPTION",
-  "FIGURE",
-  "FOOTER",
-  "FORM",
-  "H1",
-  "H2",
-  "H3",
-  "H4",
-  "H5",
-  "H6",
-  "HEADER",
-  "HR",
-  "INPUT",
-  "LI",
-  "MAIN",
-  "NAV",
-  "OL",
-  "P",
-  "PRE",
-  "SECTION",
-  "UL",
-]);
 
 function pixels(value: string) {
   if (!/^-?(?:\d+\.?\d*|\.\d+)px$/.test(value)) return undefined;
@@ -240,10 +190,7 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
         const label = document.createElement("span");
         label.textContent = child.data;
         result.push(label);
-      } else if (
-        child instanceof HTMLElement &&
-        (inline.has(child.tagName) || blocks.has(child.tagName))
-      ) {
+      } else if (child instanceof HTMLElement && isImportTag(child.tagName)) {
         if (
           child instanceof HTMLInputElement &&
           ["hidden", "password", "file"].includes(child.type)

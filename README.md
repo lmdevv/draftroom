@@ -256,7 +256,7 @@ Each batch that changes the file takes one undo step. Invalid updates reject the
 | `update_pages`            | `updates` with a `pageId` and a new `name`, `icon` or both. Use `null` to reset the icon.                                                 |
 | `arrange_pages`           | Complete `order` of page and divider IDs. Insert `{"type":"divider"}` for each new separator. Omit dividers listed in `removeDividerIds`. |
 | `create_artboard`         | `name` and `styles` with positive width and height. Supply `pageId` to target another page                                                |
-| `write_html`              | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Uses the editor’s HTML importer                                      |
+| `write_html`              | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Optional `format` of `html` (default) or `jsx`                       |
 | `rename_nodes`            | `updates` with `nodeId` and `name`                                                                                                        |
 | `set_text_content`        | `updates` with `nodeId` and `html`. Use escaped text and optional `<br>` breaks                                                           |
 | `update_styles`           | `updates` with `nodeIds` and `styles`                                                                                                     |
@@ -267,6 +267,19 @@ Each batch that changes the file takes one undo step. Invalid updates reject the
 Both token tools return the resulting `colorTokens`, `numberVariables` and `typographyTokens` lists. Names must be unique within a kind, ignoring case. New tokens start unbound. Use `color` with a six-digit hex color such as `#3e6953`, `number` with a nonnegative pixel value or `typography` with the full `{ fontSize, typography }` value shown by `get_tokens`.
 
 Update each token once per batch. A value changes Base unless you supply a `modeId`. Rename an alias without changing its target. To change its value, edit the source token. Deleting a token keeps each layer’s current appearance. An edit that would modify a hidden or locked layer on any page rejects the entire batch.
+
+For static JSX, pass `format: "jsx"` and put one element or fragment in `html`. Use inline styles and the same HTML tags the importer accepts. For example, this inserts an editable row under an existing frame.
+
+```json
+{
+  "targetNodeId": "parcel",
+  "mode": "insert-children",
+  "format": "jsx",
+  "html": "<section style={{display:'flex',gap:12,padding:16}}><p layer-name='Stop'>North Pier</p><p>{9}</p></section>"
+}
+```
+
+The local MCP server parses JSX without running it. String and number literals work in style objects, attributes and text. Components, event handlers, spreads, variables, function calls and class-based styling are unsupported. A rejected branch leaves the current document intact. To replace a branch, pass its ID and `mode: "replace"`. The new layers receive fresh IDs and take the old branch’s position among its siblings.
 
 Page tools preserve the active view and return the resulting page list. Use the IDs from `get_basic_info`. Each page and retained divider must appear exactly once. If someone changed the list, read it again before retrying. Dividers have no canvas. A padlock icon is decorative and does not restrict editing.
 

@@ -2041,17 +2041,17 @@
       "id": "mcp.insert-markup",
       "area": "mcp",
       "title": "Insert and replace markup",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An agent uses HTML or JSX to edit the document tree.",
       "acceptanceCriteria": [
         "Insert a nested stack as children and inspect the generated hierarchy.",
         "Replace a targeted branch and preserve its siblings and surrounding layout."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp-jsx.spec.ts",
         "parityComparison": null
       },
-      "notes": "The MCP browser tests cover write_html insertion and replacement for a supported subset of inline HTML. JSX input and direct comparison remain open."
+      "notes": "Parcel inserts static JSX into a frame, replaces the middle row of a flex column, checks sibling IDs and geometry, and compares pixels after get_jsx reimport and reload. The server rejects executable input before editing. apps/editor/e2e/mcp.spec.ts covers inline HTML. JSX modules, components and class-based styling are outside this static import. Direct comparison pending."
     },
     {
       "id": "mcp.component-modules",

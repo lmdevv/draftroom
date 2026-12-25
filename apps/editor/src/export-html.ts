@@ -1,3 +1,4 @@
+import { cssDeclaration } from "./react-css.ts";
 import { pathElement } from "./path-art.tsx";
 import { hasStack, stackMetadata } from "./stack-style.ts";
 import { imageMetadata } from "./image-fill.ts";
@@ -15,15 +16,11 @@ class HtmlFailure extends Schema.TaggedError<HtmlFailure, { readonly brand: uniq
   { reason: Schema.String },
 ) {}
 
-const unitless = new Set(["opacity", "zIndex", "fontWeight", "lineHeight", "WebkitLineClamp"]);
-
 /** Normalize the renderer’s React properties for CSS and Tailwind output. */
 export function* declarations(properties: CSSProperties) {
   for (const [name, value] of Object.entries<string | number | undefined>({ ...properties })) {
     if (value === undefined) continue;
-    const css = name.replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase());
-    const unit = Predicate.isNumber(value) && !unitless.has(name) ? "px" : "";
-    yield [css, String(value) + unit] as const;
+    yield cssDeclaration(name, value);
   }
 }
 

@@ -11,7 +11,7 @@
     "lint": "oxlint --disable-nested-config",
     "fmt": "oxfmt --disable-nested-config",
     "fmt:check": "oxfmt --disable-nested-config --check",
-    "test": "vitest run packages apps/editor/src",
+    "test": "vitest run packages apps/editor/src apps/editor/server",
     "test:e2e": "pnpm --filter @draftroom/editor test:e2e",
     "knip": "knip",
     "check": "pnpm parity && pnpm typecheck && pnpm lint && pnpm fmt:check && pnpm test && pnpm knip && pnpm build && pnpm test:e2e && tsc --project apps/editor/tsconfig.exports.json",
