@@ -77,6 +77,8 @@ export interface CollabServerOptions {
   readonly heartbeatIntervalMs?: number;
   readonly peerTimeoutMs?: number;
   readonly handshakeTimeoutMs?: number;
+  /** Public external HTTP(S) origin used for share and invitation links (e.g. behind HTTPS proxy). */
+  readonly publicUrl?: string;
   /** Pre-configured server admin credential for `POST /api/rooms` (hashed in SQLite). */
   readonly adminToken?: Redacted.Redacted;
   /** Allow loopback-only `POST /api/rooms` without an admin token when bound to loopback. */
@@ -112,6 +114,8 @@ export interface CollabServer {
   readonly port: number;
   readonly url: string;
   readonly wsUrl: string;
+  readonly publicUrl: string;
+  readonly publicWsUrl: string;
   readonly store: RoomStore;
   readonly access: Access.Interface;
   readonly members: MembersStore;
@@ -235,6 +239,45 @@ function isOriginAllowed(
   if (allowedOrigins !== undefined) return allowedOrigins.includes(origin);
 
   return loopbackOriginPattern.test(origin);
+}
+
+function formatHostForUrl(host: string): string {
+  return host.includes(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+}
+
+function resolvePublicUrls(
+  configuredPublicUrl: string | undefined,
+  boundHost: string,
+  boundPort: number,
+) {
+  const hostForUrl = formatHostForUrl(boundHost);
+
+  if (configuredPublicUrl === undefined || configuredPublicUrl.trim().length === 0) {
+    return {
+      publicUrl: "http://" + hostForUrl + ":" + String(boundPort),
+      publicWsUrl: "ws://" + hostForUrl + ":" + String(boundPort) + "/ws",
+    };
+  }
+
+  let parsed: URL;
+
+  try {
+    parsed = new URL(configuredPublicUrl.trim());
+  } catch {
+    throw new Error("Invalid PUBLIC_URL: must be a valid http:// or https:// URL");
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Invalid PUBLIC_URL: protocol must be http: or https:");
+  }
+
+  const basePath = parsed.pathname.replace(/\/+$/, "");
+  const wsProtocol = parsed.protocol === "https:" ? "wss:" : "ws:";
+
+  return {
+    publicUrl: parsed.origin + basePath,
+    publicWsUrl: wsProtocol + "//" + parsed.host + basePath + "/ws",
+  };
 }
 
 function sendJson(socket: WebSocket, message: ServerMessage): void {
@@ -1199,7 +1242,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     return true;
   }
 
-  let boundWsUrl = "ws://" + host + ":" + String(requestedPort) + "/ws";
+  let resolvedPublic = resolvePublicUrls(options.publicUrl, host, requestedPort);
   const isLoopbackHost = loopbackHosts.has(host);
 
   const authorizeRequest: ServerExtensionContext["authorizeRequest"] = (req, roomId) =>
@@ -1239,7 +1282,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
         authLimiter,
         inviteLimiter,
         maxPayloadBytes,
-        wsUrl: boundWsUrl,
+        publicUrl: resolvedPublic.publicUrl,
+        publicWsUrl: resolvedPublic.publicWsUrl,
         isLoopbackHost,
         allowLoopbackCreate: options.allowLoopbackCreate ?? false,
         isOriginAllowed: (origin, hasBearer) =>
@@ -1307,15 +1351,18 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
   const boundPort = addr !== null && !Predicate.isString(addr) ? addr.port : requestedPort;
 
-  const url = "http://" + host + ":" + String(boundPort);
-  const wsUrl = "ws://" + host + ":" + String(boundPort) + "/ws";
-  boundWsUrl = wsUrl;
+  const hostForUrl = formatHostForUrl(host);
+  const url = "http://" + hostForUrl + ":" + String(boundPort);
+  const wsUrl = "ws://" + hostForUrl + ":" + String(boundPort) + "/ws";
+  resolvedPublic = resolvePublicUrls(options.publicUrl, host, boundPort);
 
   return {
     host,
     port: boundPort,
     url,
     wsUrl,
+    publicUrl: resolvedPublic.publicUrl,
+    publicWsUrl: resolvedPublic.publicWsUrl,
     store,
     access,
     members: memberStore,

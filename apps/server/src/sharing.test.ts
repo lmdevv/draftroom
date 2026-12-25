@@ -1754,4 +1754,111 @@ describe("sharing, roles, invitations, and security enforcement", () => {
     assert.strictEqual(delivered.filter((m) => m.to === "bob-ok@example.test").length, 1);
     assert.strictEqual(delivered.filter((m) => m.to === "carol-retry@example.test").length, 1);
   });
+
+  it("uses PUBLIC_URL for invitation and share links and refuses wildcard or mismatched loopback invite hosts", async () => {
+    const doc = starterDesign();
+
+    // 1. Server bound to 0.0.0.0 without publicUrl refuses invitations.
+    const wildcard = await spawn({
+      host: "0.0.0.0",
+      allowedOrigins: ["http://127.0.0.1:4175", "https://app.example.test"],
+    });
+
+    const wildcardRoom = await createSharedRoom(wildcard.server, doc, "team");
+
+    const wildcardInv = await fetch(
+      wildcard.server.url + "/api/rooms/" + wildcardRoom.roomId + "/invitations",
+      {
+        method: "POST",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + wildcardRoom.sessionToken,
+        },
+        body: JSON.stringify({
+          recipients: [{ email: "wild@example.test", role: "editor" }],
+          editorBaseUrl: "http://127.0.0.1:4175/",
+        }),
+      },
+    );
+
+    assert.strictEqual(wildcardInv.status, 400);
+
+    // 2. Server bound to 127.0.0.1 without publicUrl refuses invitations from a remote editor origin.
+    const loopbackMismatch = await spawn({
+      host: "127.0.0.1",
+      allowedOrigins: ["http://127.0.0.1:4175", "https://app.example.test"],
+    });
+
+    const mismatchRoom = await createSharedRoom(loopbackMismatch.server, doc, "team");
+
+    const mismatchInv = await fetch(
+      loopbackMismatch.server.url + "/api/rooms/" + mismatchRoom.roomId + "/invitations",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://app.example.test",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + mismatchRoom.sessionToken,
+        },
+        body: JSON.stringify({
+          recipients: [{ email: "remote@example.test", role: "editor" }],
+          editorBaseUrl: "https://app.example.test/",
+        }),
+      },
+    );
+
+    assert.strictEqual(mismatchInv.status, 400);
+
+    // 3. Server bound to 0.0.0.0 WITH publicUrl uses wss:// from publicUrl in invitations & sharing state.
+    const proxied = await spawn({
+      host: "0.0.0.0",
+      publicUrl: "https://collab.example.test",
+      allowedOrigins: ["http://127.0.0.1:4175", "https://app.example.test"],
+    });
+
+    const proxiedRoom = await createSharedRoom(proxied.server, doc, "anyone");
+
+    const sharingResp = await fetch(
+      proxied.server.url + "/api/rooms/" + proxiedRoom.roomId + "/sharing",
+      {
+        headers: {
+          Origin: "https://app.example.test",
+          Authorization: "Bearer " + proxiedRoom.sessionToken,
+        },
+      },
+    );
+
+    assert.strictEqual(sharingResp.status, 200);
+
+    const sharingInfo = Schema.decodeUnknownSync(
+      Schema.Struct({ publicWsUrl: Schema.NonEmptyString }),
+    )(await sharingResp.json());
+
+    assert.strictEqual(sharingInfo.publicWsUrl, "wss://collab.example.test/ws");
+
+    const proxiedInv = await fetch(
+      proxied.server.url + "/api/rooms/" + proxiedRoom.roomId + "/invitations",
+      {
+        method: "POST",
+        headers: {
+          Origin: "https://app.example.test",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + proxiedRoom.sessionToken,
+        },
+        body: JSON.stringify({
+          recipients: [{ email: "pub@example.test", role: "editor" }],
+          editorBaseUrl: "https://app.example.test/",
+        }),
+      },
+    );
+
+    assert.strictEqual(proxiedInv.status, 201);
+    const sent = await Effect.runPromise(proxied.server.mailSender.readSent);
+    assert.strictEqual(sent.length, 1);
+    const inviteUrl = sent[0]?.inviteUrl ?? "";
+    assert.isTrue(inviteUrl.startsWith("https://app.example.test/#"));
+    const params = new URLSearchParams(inviteUrl.slice(inviteUrl.indexOf("#") + 1));
+    assert.strictEqual(params.get("server"), "wss://collab.example.test/ws");
+  });
 });

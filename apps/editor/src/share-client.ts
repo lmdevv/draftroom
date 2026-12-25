@@ -71,6 +71,8 @@ const ServerInfoResponseSchema = Schema.Struct({
   ok: Schema.Boolean,
   loopback: Schema.Boolean,
   requiresAdminTokenForCreate: Schema.Boolean,
+  publicUrl: Schema.optionalKey(Schema.NonEmptyString),
+  publicWsUrl: Schema.optionalKey(Schema.NonEmptyString),
 });
 
 const MemberSummarySchema = Schema.Struct({
@@ -120,6 +122,7 @@ const RoomSharingStateSchema = Schema.Struct({
   teamId: Schema.NullOr(TeamId),
   teamName: Schema.NullOr(Schema.String),
   linkAccess: LinkAccess,
+  publicWsUrl: Schema.optionalKey(Schema.NonEmptyString),
   activeShareLink: Schema.NullOr(ActiveShareLinkSchema),
   currentUser: Schema.Struct({
     principalId: PrincipalId,

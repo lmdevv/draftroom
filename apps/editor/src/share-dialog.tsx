@@ -669,6 +669,8 @@ function RoomShareContent({
     [parsedBulk.valid, bulkRemoved],
   );
 
+  const effectiveShareWsUrl = state?.publicWsUrl ?? wsUrl;
+
   function buildCurrentShareUrl(): string | null {
     const linkAccess = state?.linkAccess ?? "team";
 
@@ -676,7 +678,7 @@ function RoomShareContent({
       return buildShareLink({
         webBaseUrl: currentWebBaseUrl(),
         roomId,
-        wsUrl,
+        wsUrl: effectiveShareWsUrl,
       });
     }
 
@@ -685,7 +687,7 @@ function RoomShareContent({
     return buildShareLink({
       webBaseUrl: currentWebBaseUrl(),
       roomId,
-      wsUrl,
+      wsUrl: effectiveShareWsUrl,
       shareToken: cachedShareToken,
     });
   }
@@ -715,7 +717,7 @@ function RoomShareContent({
           url = buildShareLink({
             webBaseUrl: currentWebBaseUrl(),
             roomId,
-            wsUrl,
+            wsUrl: effectiveShareWsUrl,
             shareToken: rotated.data.newShareToken,
           });
           void loadSharing();

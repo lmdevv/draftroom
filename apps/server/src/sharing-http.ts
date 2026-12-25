@@ -142,7 +142,8 @@ export interface SharingHttpContext {
   readonly authLimiter: SlidingWindowLimiter;
   readonly inviteLimiter: SlidingWindowLimiter;
   readonly maxPayloadBytes: number;
-  readonly wsUrl: string;
+  readonly publicUrl: string;
+  readonly publicWsUrl: string;
   readonly isLoopbackHost: boolean;
   readonly allowLoopbackCreate: boolean;
   readonly isOriginAllowed: (origin: string | undefined, hasBearerAuth: boolean) => boolean;
@@ -154,6 +155,31 @@ export interface SharingHttpContext {
 const loopbackRemoteAddresses = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 
 const loopbackOriginPattern = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/;
+
+const wildcardHostnames = new Set(["0.0.0.0", "::", "[::]"]);
+
+const loopbackHostnames = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+
+function validateInvitePublicUrl(publicWsUrl: string, editorBaseUrl: string): string | null {
+  try {
+    const parsedWs = new URL(publicWsUrl);
+    const parsedEditor = new URL(editorBaseUrl);
+    const wsHost = parsedWs.hostname.toLowerCase();
+    const editorHost = parsedEditor.hostname.toLowerCase();
+
+    if (wildcardHostnames.has(wsHost) || wildcardHostnames.has(editorHost)) {
+      return "Configure PUBLIC_URL before sending invitations. Wildcard bind addresses cannot be opened by recipients.";
+    }
+
+    if (loopbackHostnames.has(wsHost) && !loopbackHostnames.has(editorHost)) {
+      return "Configure PUBLIC_URL before sending invitations from a non-loopback editor URL.";
+    }
+
+    return null;
+  } catch {
+    return "Invalid public server URL configuration.";
+  }
+}
 
 function clientRateKey(req: IncomingMessage): string {
   return req.socket.remoteAddress ?? "unknown";
@@ -304,6 +330,8 @@ export async function handleSharingHttpRequest(
       ok: true,
       loopback: ctx.isLoopbackHost,
       requiresAdminTokenForCreate: !canCreateWithoutAdminToken,
+      publicUrl: ctx.publicUrl,
+      publicWsUrl: ctx.publicWsUrl,
     });
 
     return true;
@@ -771,6 +799,7 @@ export async function handleSharingHttpRequest(
         teamId: null,
         teamName: null,
         linkAccess: "team",
+        publicWsUrl: ctx.publicWsUrl,
         activeShareLink: null,
         currentUser: {
           principalId: grant.principalId,
@@ -803,6 +832,7 @@ export async function handleSharingHttpRequest(
       teamId: sharing.teamId,
       teamName: sharing.teamName,
       linkAccess: sharing.linkAccess,
+      publicWsUrl: ctx.publicWsUrl,
       activeShareLink: sharing.activeShareLink === null ? null : { ...sharing.activeShareLink },
       currentUser: {
         principalId: grant.principalId,
@@ -1164,6 +1194,17 @@ export async function handleSharingHttpRequest(
       return true;
     }
 
+    const publicUrlError = validateInvitePublicUrl(ctx.publicWsUrl, editorBaseUrl);
+
+    if (publicUrlError !== null) {
+      sendJsonResponse(res, 400, {
+        error: "InvalidPublicUrl",
+        message: publicUrlError,
+      });
+
+      return true;
+    }
+
     const normalizedRecipients: {
       readonly email: EmailAddress;
       readonly displayName?: string;
@@ -1197,7 +1238,7 @@ export async function handleSharingHttpRequest(
         recipients: normalizedRecipients,
         ...(parsed.value.expiresInMs !== undefined && { expiresInMs: parsed.value.expiresInMs }),
         editorBaseUrl,
-        wsUrl: ctx.wsUrl,
+        wsUrl: ctx.publicWsUrl,
         mailSender: ctx.mailSender,
       }),
     );
