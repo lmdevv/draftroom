@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ReactElement,
   type SubmitEvent,
 } from "react";
@@ -53,10 +54,16 @@ import {
   type RoomConfig,
 } from "./collab-config.ts";
 import { collab, type CollabAccessError } from "./collab-client.ts";
-import { desktopKey } from "./desktop-access.ts";
+import { desktopKey, desktopPreload } from "./desktop-access.ts";
+import {
+  IpcCollabContinuationAction,
+  IpcPrepareCollabServerResult,
+  type IpcReloadDocumentState,
+} from "./desktop-protocol.ts";
 import { session } from "./session.ts";
 import {
   acceptInvitation,
+  clearCollabAuthForServer,
   createSharedRoom,
   fetchRoomSharing,
   fetchServerInfo,
@@ -117,11 +124,68 @@ async function copyToClipboard(text: string): Promise<boolean> {
   }
 }
 
+/** Desktop shell hooks supplied to Share and Invite dialogs when running inside Electron. */
+export type DesktopShareContext = {
+  readonly dirty: boolean;
+  readonly activeCollabOrigin: string | undefined;
+  readonly captureReloadDocument: () => typeof IpcReloadDocumentState.Type | undefined;
+  readonly onEnterRoom: (config: RoomConfig) => void;
+  readonly onLeaveRoom: () => void;
+  readonly onReleaseUnusedCollabOrigin: () => void;
+};
+
+/** Pending upload specification resumed immediately after a desktop CSP reload. */
+export type PendingDesktopUpload = typeof IpcCollabContinuationAction.cases.Upload.Type;
+
 type ShareDialogProps = {
   readonly design: DesignFile;
   readonly close: () => void;
   readonly onOpenInviteLink: (invite: InviteLinkConfig) => void;
+  readonly onLeaveRoom: () => void;
+  readonly desktop?: DesktopShareContext | undefined;
+  readonly initialUpload?: PendingDesktopUpload | null | undefined;
+  readonly onConsumeInitialUpload?: (() => void) | undefined;
 };
+
+function DesktopApprovedServersSection({
+  servers,
+  busy,
+  onRemove,
+}: {
+  readonly servers: readonly string[];
+  readonly busy: boolean;
+  readonly onRemove: (serverUrl: string) => void;
+}): ReactElement | null {
+  if (desktopPreload === undefined || servers.length === 0) return null;
+
+  return (
+    <div className="share-section" data-testid="desktop-approved-servers">
+      <div className="share-section-header">
+        <span className="share-section-title">Approved collaboration servers</span>
+      </div>
+      <div className="share-list">
+        {servers.map((origin) => (
+          <div key={origin} className="share-list-item" data-server-origin={origin}>
+            <div className="share-member-info">
+              <span className="share-member-name">{origin}</span>
+            </div>
+            <button
+              type="button"
+              className="share-btn share-btn-danger share-btn-icon"
+              aria-label={"Remove " + origin}
+              data-testid="remove-approved-server"
+              disabled={busy}
+              onClick={() => onRemove(origin)}
+            >
+              <Trash2 size={13} aria-hidden="true" />
+              Remove
+            </button>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 /**
  * Paper-style Share modal dialog.
@@ -130,18 +194,58 @@ type ShareDialogProps = {
  * - For a room: manages link access (Anyone / Team), Copy link, link reset/revocation, member
  *   roles and removal, and single + bulk email invitations with pre-send validation preview.
  */
-export function ShareDialog({ design, close, onOpenInviteLink }: ShareDialogProps): ReactElement {
+export function ShareDialog({
+  design,
+  close,
+  onOpenInviteLink,
+  onLeaveRoom,
+  desktop,
+  initialUpload,
+  onConsumeInitialUpload,
+}: ShareDialogProps): ReactElement {
   const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const collabState = collab.getSnapshot();
+  const collabState = useSyncExternalStore(collab.subscribe, collab.getSnapshot);
   const activeRoomId = collabState.roomId;
   const activeHttpUrl = collabState.httpUrl;
+  const [approvedServers, setApprovedServers] = useState<readonly string[]>([]);
+  const [removingServer, setRemovingServer] = useState(false);
 
   useLayoutEffect(() => {
     const node = dialogRef.current;
     node?.showModal();
 
     return () => node?.close();
+  }, []);
+
+  useEffect(() => {
+    if (desktopPreload === undefined) return undefined;
+    const preload = desktopPreload;
+    const controller = new AbortController();
+
+    void (async () => {
+      const servers = await preload.listCollabServers();
+
+      if (!controller.signal.aborted) setApprovedServers(servers);
+    })();
+
+    return () => {
+      controller.abort();
+    };
+  }, [activeRoomId]);
+
+  const handleClose = useCallback(() => {
+    if (activeRoomId === null) desktop?.onReleaseUnusedCollabOrigin();
+    close();
+  }, [activeRoomId, close, desktop]);
+
+  const handleRemoveServer = useCallback(async (serverUrl: string) => {
+    if (desktopPreload === undefined) return;
+    setRemovingServer(true);
+    clearCollabAuthForServer(serverUrl);
+    const remaining = await desktopPreload.removeCollabServer(serverUrl);
+    setApprovedServers(remaining);
+    setRemovingServer(false);
   }, []);
 
   return (
@@ -152,7 +256,7 @@ export function ShareDialog({ design, close, onOpenInviteLink }: ShareDialogProp
       aria-labelledby={titleId}
       onCancel={(event) => {
         event.preventDefault();
-        close();
+        handleClose();
       }}
     >
       {activeRoomId !== null && activeHttpUrl !== null ? (
@@ -163,14 +267,28 @@ export function ShareDialog({ design, close, onOpenInviteLink }: ShareDialogProp
           httpUrl={activeHttpUrl}
           wsUrl={collabState.wsUrl ?? "ws://127.0.0.1:4176/ws"}
           role={collabState.role}
-          close={close}
+          close={handleClose}
+          onLeaveRoom={onLeaveRoom}
+          approvedServers={approvedServers}
+          removingServer={removingServer}
+          onRemoveServer={(origin) => {
+            void handleRemoveServer(origin);
+          }}
         />
       ) : (
         <LocalShareContent
           titleId={titleId}
           design={design}
-          close={close}
+          close={handleClose}
           onOpenInviteLink={onOpenInviteLink}
+          desktop={desktop}
+          initialUpload={initialUpload}
+          onConsumeInitialUpload={onConsumeInitialUpload}
+          approvedServers={approvedServers}
+          removingServer={removingServer}
+          onRemoveServer={(origin) => {
+            void handleRemoveServer(origin);
+          }}
         />
       )}
     </dialog>
@@ -182,11 +300,23 @@ function LocalShareContent({
   design,
   close,
   onOpenInviteLink,
+  desktop,
+  initialUpload,
+  onConsumeInitialUpload,
+  approvedServers,
+  removingServer,
+  onRemoveServer,
 }: {
   readonly titleId: string;
   readonly design: DesignFile;
   readonly close: () => void;
   readonly onOpenInviteLink: (invite: InviteLinkConfig) => void;
+  readonly desktop?: DesktopShareContext | undefined;
+  readonly initialUpload?: PendingDesktopUpload | null | undefined;
+  readonly onConsumeInitialUpload?: (() => void) | undefined;
+  readonly approvedServers: readonly string[];
+  readonly removingServer: boolean;
+  readonly onRemoveServer: (origin: string) => void;
 }): ReactElement {
   const serverInputId = useId();
   const ownerNameId = useId();
@@ -195,15 +325,18 @@ function LocalShareContent({
   const joinLinkId = useId();
 
   const [mode, setMode] = useState<"upload" | "join">("upload");
-  const [serverInput, setServerInput] = useState(DEFAULT_COLLAB_HTTP_URL);
+
+  const [serverInput, setServerInput] = useState(initialUpload?.httpUrl ?? DEFAULT_COLLAB_HTTP_URL);
+
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null);
-  const [ownerName, setOwnerName] = useState("Owner");
-  const [ownerEmail, setOwnerEmail] = useState("owner@example.test");
-  const [adminToken, setAdminToken] = useState("");
-  const [linkAccess, setLinkAccess] = useState<LinkAccess>("team");
+  const [ownerName, setOwnerName] = useState(initialUpload?.ownerName ?? "Owner");
+  const [ownerEmail, setOwnerEmail] = useState(initialUpload?.ownerEmail ?? "owner@example.test");
+  const [adminToken, setAdminToken] = useState(initialUpload?.adminToken ?? "");
+  const [linkAccess, setLinkAccess] = useState<LinkAccess>(initialUpload?.linkAccess ?? "team");
   const [joinLink, setJoinLink] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const autoSubmittedRef = useRef(false);
 
   const serverValidation = useMemo(() => validateServerUrl(serverInput), [serverInput]);
   const normalizedServer = serverValidation.ok ? serverValidation : null;
@@ -213,8 +346,12 @@ function LocalShareContent({
     [normalizedServer],
   );
 
+  const canFetchServerInfo =
+    normalizedServer !== null &&
+    (desktopPreload === undefined || desktop?.activeCollabOrigin === normalizedServer.httpUrl);
+
   useEffect(() => {
-    if (normalizedServer === null) {
+    if (normalizedServer === null || !canFetchServerInfo) {
       setServerInfo(null);
 
       return undefined;
@@ -232,10 +369,93 @@ function LocalShareContent({
     return () => {
       controller.abort();
     };
-  }, [normalizedServer]);
+  }, [normalizedServer, canFetchServerInfo]);
 
   const needsAdminCredential =
     savedSession === null && (serverInfo === null || serverInfo.requiresAdminTokenForCreate);
+
+  const executeUpload = useCallback(
+    async (params: {
+      readonly httpUrl: string;
+      readonly wsUrl: string;
+      readonly ownerName: string;
+      readonly ownerEmail: string;
+      readonly linkAccess: LinkAccess;
+      readonly adminToken: string;
+    }) => {
+      const existingSession = getStoredMemberSession(params.httpUrl);
+
+      const authToken =
+        params.adminToken.trim().length > 0
+          ? Redacted.make(params.adminToken.trim())
+          : existingSession?.sessionToken;
+
+      setSubmitting(true);
+      setError(null);
+
+      const effectiveOwnerName =
+        params.ownerName.trim().length > 0
+          ? params.ownerName.trim()
+          : (existingSession?.displayName ?? "Owner");
+
+      const created = await createSharedRoom({
+        httpUrl: params.httpUrl,
+        design: session.get().design,
+        teamName: session.get().design.name.trim() || "Draftroom Team",
+        ownerName: effectiveOwnerName,
+        ...(existingSession === null && {
+          ownerEmail: params.ownerEmail.trim() || "owner@example.test",
+        }),
+        linkAccess: params.linkAccess,
+        ...(authToken !== undefined && { authToken }),
+      });
+
+      if (!created.ok) {
+        setSubmitting(false);
+        setError(created.error.message);
+
+        return;
+      }
+
+      const initialReplica = session.enterRoom();
+
+      const displayName =
+        created.data.member?.displayName ?? existingSession?.displayName ?? params.ownerName.trim();
+
+      const roomConfig: RoomConfig = {
+        roomId: created.data.roomId,
+        ...(created.data.sessionToken !== undefined && {
+          token: created.data.sessionToken,
+          tokenKind: "member" as const,
+        }),
+        wsUrl: params.wsUrl,
+        httpUrl: params.httpUrl,
+        name: displayName || "Owner",
+        color: peerColorFor(displayName || created.data.roomId),
+      };
+
+      desktop?.onEnterRoom(roomConfig);
+      updateBrowserRoomHashIfWeb(roomConfig.roomId, roomConfig.wsUrl);
+      await collab.openRoom(roomConfig, { initialReplica });
+      setSubmitting(false);
+    },
+    [desktop],
+  );
+
+  useEffect(() => {
+    if (initialUpload === undefined || initialUpload === null || autoSubmittedRef.current) return;
+    autoSubmittedRef.current = true;
+    onConsumeInitialUpload?.();
+
+    void executeUpload({
+      httpUrl: initialUpload.httpUrl,
+      wsUrl: initialUpload.wsUrl,
+      ownerName: initialUpload.ownerName,
+      ownerEmail: initialUpload.ownerEmail,
+      linkAccess: initialUpload.linkAccess,
+      adminToken: initialUpload.adminToken ?? "",
+    });
+  }, [initialUpload, onConsumeInitialUpload, executeUpload]);
 
   async function handleUploadSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -250,49 +470,53 @@ function LocalShareContent({
 
     const validServer = serverValidation;
 
-    const authToken =
-      adminToken.trim().length > 0 ? Redacted.make(adminToken.trim()) : savedSession?.sessionToken;
+    if (desktopPreload !== undefined) {
+      setSubmitting(true);
+      setError(null);
+      const docState = desktop?.captureReloadDocument();
 
-    setSubmitting(true);
-    setError(null);
+      const continuation = IpcCollabContinuationAction.cases.Upload.make({
+        httpUrl: validServer.httpUrl,
+        wsUrl: validServer.wsUrl,
+        ownerName,
+        ownerEmail,
+        linkAccess,
+        ...(adminToken.trim().length > 0 && { adminToken: adminToken.trim() }),
+      });
 
-    const effectiveOwnerName =
-      ownerName.trim().length > 0 ? ownerName.trim() : (savedSession?.displayName ?? "Owner");
+      const prep = await desktopPreload.prepareCollabServer({
+        serverUrl: validServer.httpUrl,
+        ...(docState !== undefined && { document: docState }),
+        continuation,
+      });
 
-    const created = await createSharedRoom({
-      httpUrl: validServer.httpUrl,
-      design,
-      teamName: design.name.trim() || "Draftroom Team",
-      ownerName: effectiveOwnerName,
-      ...(savedSession === null && { ownerEmail: ownerEmail.trim() || "owner@example.test" }),
-      linkAccess,
-      ...(authToken !== undefined && { authToken }),
-    });
+      if (IpcPrepareCollabServerResult.guards.Invalid(prep)) {
+        setSubmitting(false);
+        setError(prep.message);
 
-    if (!created.ok) {
-      setSubmitting(false);
-      setError(created.error.message);
+        return;
+      }
 
-      return;
+      if (IpcPrepareCollabServerResult.guards.Denied(prep)) {
+        setSubmitting(false);
+        setError(prep.message);
+
+        return;
+      }
+
+      if (IpcPrepareCollabServerResult.guards.Reloading(prep)) {
+        return;
+      }
     }
 
-    const initialReplica = session.enterRoom();
-
-    const displayName =
-      created.data.member?.displayName ?? savedSession?.displayName ?? ownerName.trim();
-
-    const roomConfig: RoomConfig = {
-      roomId: created.data.roomId,
-      ...(created.data.sessionToken !== undefined && { token: created.data.sessionToken }),
-      wsUrl: validServer.wsUrl,
+    await executeUpload({
       httpUrl: validServer.httpUrl,
-      name: displayName || "Owner",
-      color: peerColorFor(displayName || created.data.roomId),
-    };
-
-    updateBrowserRoomHashIfWeb(roomConfig.roomId, roomConfig.wsUrl);
-    await collab.openRoom(roomConfig, { initialReplica });
-    setSubmitting(false);
+      wsUrl: validServer.wsUrl,
+      ownerName,
+      ownerEmail,
+      linkAccess,
+      adminToken,
+    });
   }
 
   async function handleJoinSubmit(event: SubmitEvent<HTMLFormElement>) {
@@ -315,6 +539,34 @@ function LocalShareContent({
         setError(INSECURE_SERVER_MESSAGE);
 
         return;
+      }
+
+      if (desktopPreload !== undefined) {
+        setSubmitting(true);
+        setError(null);
+        const docState = desktop?.captureReloadDocument();
+
+        const prep = await desktopPreload.prepareCollabServer({
+          serverUrl: invite.httpUrl,
+          ...(docState !== undefined && { document: docState }),
+          continuation: IpcCollabContinuationAction.cases.Invite.make({ rawLink: trimmed }),
+        });
+
+        if (
+          IpcPrepareCollabServerResult.guards.Invalid(prep) ||
+          IpcPrepareCollabServerResult.guards.Denied(prep)
+        ) {
+          setSubmitting(false);
+          setError(prep.message);
+
+          return;
+        }
+
+        if (IpcPrepareCollabServerResult.guards.Reloading(prep)) {
+          return;
+        }
+
+        setSubmitting(false);
       }
 
       close();
@@ -340,8 +592,46 @@ function LocalShareContent({
       return;
     }
 
+    if (desktopPreload !== undefined) {
+      if (desktop?.dirty === true) {
+        const discard = await desktopPreload.confirm({
+          message: "Discard unsaved changes before joining this room?",
+          detail: "Your unsaved local edits will be lost if you switch this tab into a room.",
+          confirmLabel: "Discard",
+          cancelLabel: "Cancel",
+        });
+
+        if (!discard) return;
+      }
+
+      setSubmitting(true);
+      setError(null);
+      const docState = desktop?.captureReloadDocument();
+
+      const prep = await desktopPreload.prepareCollabServer({
+        serverUrl: parsedRoom.httpUrl,
+        ...(docState !== undefined && { document: docState }),
+        continuation: IpcCollabContinuationAction.cases.Join.make({ rawLink: trimmed }),
+      });
+
+      if (
+        IpcPrepareCollabServerResult.guards.Invalid(prep) ||
+        IpcPrepareCollabServerResult.guards.Denied(prep)
+      ) {
+        setSubmitting(false);
+        setError(prep.message);
+
+        return;
+      }
+
+      if (IpcPrepareCollabServerResult.guards.Reloading(prep)) {
+        return;
+      }
+    }
+
     setSubmitting(true);
     setError(null);
+    desktop?.onEnterRoom(parsedRoom);
     updateBrowserRoomHashIfWeb(parsedRoom.roomId, parsedRoom.wsUrl);
     await collab.openRoom(parsedRoom);
     setSubmitting(false);
@@ -573,11 +863,7 @@ function LocalShareContent({
             </div>
           </div>
 
-          {!serverValidation.ok && serverValidation.reason === "insecure" ? (
-            <p className="share-error" role="alert">
-              {serverValidation.message}
-            </p>
-          ) : error !== null ? (
+          {error !== null ? (
             <p className="share-error" role="alert">
               {error}
             </p>
@@ -599,6 +885,12 @@ function LocalShareContent({
           </div>
         </form>
       )}
+
+      <DesktopApprovedServersSection
+        servers={approvedServers}
+        busy={submitting || removingServer}
+        onRemove={onRemoveServer}
+      />
     </div>
   );
 }
@@ -611,6 +903,10 @@ function RoomShareContent({
   wsUrl,
   role,
   close,
+  onLeaveRoom,
+  approvedServers,
+  removingServer,
+  onRemoveServer,
 }: {
   readonly titleId: string;
   readonly designName: string;
@@ -619,6 +915,10 @@ function RoomShareContent({
   readonly wsUrl: string;
   readonly role: AccessRole;
   readonly close: () => void;
+  readonly onLeaveRoom: () => void;
+  readonly approvedServers: readonly string[];
+  readonly removingServer: boolean;
+  readonly onRemoveServer: (origin: string) => void;
 }): ReactElement {
   const quickEmailId = useId();
   const bulkTextareaId = useId();
@@ -1523,6 +1823,30 @@ function RoomShareContent({
       ) : null}
 
       {feedback !== null ? <output className="share-success">{feedback}</output> : null}
+
+      <DesktopApprovedServersSection
+        servers={approvedServers}
+        busy={busy || removingServer}
+        onRemove={onRemoveServer}
+      />
+
+      <div className="share-actions" style={{ justifyContent: "space-between" }}>
+        <button
+          type="button"
+          className="share-btn share-btn-secondary"
+          data-testid="leave-room-button"
+          disabled={busy || removingServer}
+          onClick={() => {
+            onLeaveRoom();
+            close();
+          }}
+        >
+          Leave room
+        </button>
+        <button type="button" className="share-btn share-btn-secondary" onClick={close}>
+          Done
+        </button>
+      </div>
     </div>
   );
 }
@@ -1531,9 +1855,11 @@ function RoomShareContent({
 export function AcceptInviteDialog({
   invite,
   close,
+  desktop,
 }: {
   readonly invite: InviteLinkConfig;
   readonly close: () => void;
+  readonly desktop?: DesktopShareContext | undefined;
 }): ReactElement {
   const titleId = useId();
   const nameId = useId();
@@ -1584,6 +1910,18 @@ export function AcceptInviteDialog({
     event.preventDefault();
 
     if (submitting || preview === null) return;
+
+    if (desktopPreload !== undefined && desktop?.dirty === true && !collab.isCollaborative()) {
+      const discard = await desktopPreload.confirm({
+        message: "Discard unsaved changes before joining this room?",
+        detail: "Your unsaved local edits will be lost if you switch this tab into a room.",
+        confirmLabel: "Discard",
+        cancelLabel: "Cancel",
+      });
+
+      if (!discard) return;
+    }
+
     setSubmitting(true);
     setError(null);
 
@@ -1606,17 +1944,24 @@ export function AcceptInviteDialog({
       const config: RoomConfig = {
         roomId: targetRoomId,
         token: accepted.data.sessionToken,
+        tokenKind: "member",
         wsUrl: invite.wsUrl,
         httpUrl: invite.httpUrl,
         name: accepted.data.member.displayName,
         color: peerColorFor(accepted.data.member.principalId),
       };
 
+      desktop?.onEnterRoom(config);
       updateBrowserRoomHashIfWeb(targetRoomId, invite.wsUrl);
       await collab.openRoom(config);
     }
 
     setSubmitting(false);
+    close();
+  }
+
+  function handleCancel() {
+    if (!collab.isCollaborative()) desktop?.onReleaseUnusedCollabOrigin();
     close();
   }
 
@@ -1629,7 +1974,7 @@ export function AcceptInviteDialog({
       onCancel={(event) => {
         event.preventDefault();
 
-        if (!submitting) close();
+        if (!submitting) handleCancel();
       }}
     >
       <div className="share-stack">
@@ -1645,7 +1990,7 @@ export function AcceptInviteDialog({
             className="share-close"
             aria-label="Close"
             disabled={submitting}
-            onClick={close}
+            onClick={handleCancel}
           >
             <X aria-hidden="true" />
           </button>
@@ -1659,7 +2004,11 @@ export function AcceptInviteDialog({
               {error}
             </p>
             <div className="share-actions">
-              <button type="button" className="share-btn share-btn-secondary" onClick={close}>
+              <button
+                type="button"
+                className="share-btn share-btn-secondary"
+                onClick={handleCancel}
+              >
                 Close
               </button>
             </div>
@@ -1699,7 +2048,7 @@ export function AcceptInviteDialog({
                 type="button"
                 className="share-btn share-btn-secondary"
                 disabled={submitting}
-                onClick={close}
+                onClick={handleCancel}
               >
                 Cancel
               </button>

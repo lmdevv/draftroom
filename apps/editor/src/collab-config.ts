@@ -65,6 +65,7 @@ type ServerUrlValidation =
 export interface RoomConfig {
   readonly roomId: RoomId;
   readonly token?: Redacted.Redacted;
+  readonly tokenKind?: "member" | "share";
   readonly shareToken?: Redacted.Redacted;
   readonly wsUrl: string;
   readonly httpUrl: string;

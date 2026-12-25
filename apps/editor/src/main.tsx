@@ -123,10 +123,17 @@ import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
 import { DesktopMenu } from "./desktop-menu.tsx";
 import { session, type OpacityEntry } from "./session.ts";
 import { collab } from "./collab-client.ts";
-import { parseInviteFragment, type InviteLinkConfig } from "./collab-config.ts";
+import { parseInviteFragment, parseRoomLink, type InviteLinkConfig } from "./collab-config.ts";
 import { desktopKey } from "./desktop-access.ts";
+import { IpcCollabContinuationAction } from "./desktop-protocol.ts";
 import { presence } from "./presence.ts";
-import { AcceptInviteDialog, CollabAccessBanner, ShareDialog } from "./share-dialog.tsx";
+import {
+  AcceptInviteDialog,
+  CollabAccessBanner,
+  ShareDialog,
+  type DesktopShareContext,
+  type PendingDesktopUpload,
+} from "./share-dialog.tsx";
 import {
   CursorChatInput,
   followedCamera,
@@ -206,6 +213,10 @@ function Editor() {
   const [shaderMenuOpen, setShaderMenuOpen] = useState(false);
   const [figmaImagesDialog, setFigmaImagesDialog] = useState(false);
   const [shareDialog, setShareDialog] = useState(false);
+
+  const [pendingDesktopUpload, setPendingDesktopUpload] = useState<PendingDesktopUpload | null>(
+    null,
+  );
 
   const [pendingInvite, setPendingInvite] = useState<InviteLinkConfig | null>(() =>
     desktopKey === undefined ? parseInviteFragment(window.location.hash) : null,
@@ -1100,6 +1111,11 @@ function Editor() {
     void addHtml(source.text, stage);
   });
 
+  const desktopActionsRef = useRef<Pick<
+    NonNullable<ReturnType<typeof useDesktop>>,
+    "enterRoom"
+  > | null>(null);
+
   const desktop = useDesktop(design, {
     step,
     zoom,
@@ -1142,7 +1158,61 @@ function Editor() {
 
       if (trimmed !== sheet.name) session.dispatch({ kind: "rename", name: trimmed });
     },
+    onCollabContinuation: (continuation) => {
+      if (continuation.past.length > 0 || continuation.future.length > 0) {
+        session.restoreDesktopHistory(continuation.past, continuation.future);
+      }
+
+      IpcCollabContinuationAction.match(continuation.action, {
+        Upload: (upload) => {
+          setPendingDesktopUpload(upload);
+          setShareDialog(true);
+        },
+        Join: ({ rawLink }) => {
+          const parsedRoom = parseRoomLink(rawLink);
+
+          if (parsedRoom === null) return;
+          desktopActionsRef.current?.enterRoom(parsedRoom);
+          void collab.openRoom(parsedRoom);
+        },
+        Invite: ({ rawLink }) => {
+          const hashPart = rawLink.includes("#") ? rawLink.slice(rawLink.indexOf("#")) : rawLink;
+          const invite = parseInviteFragment(hashPart);
+
+          if (invite !== null) setPendingInvite(invite);
+        },
+      });
+    },
   });
+
+  desktopActionsRef.current = desktop;
+
+  const leaveActiveRoom = useCallback(() => {
+    if (desktop !== null) {
+      desktop.leaveRoom();
+
+      return;
+    }
+
+    collab.leaveRoom();
+    session.leaveRoom();
+
+    if (desktopKey === undefined) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  }, [desktop]);
+
+  const desktopShareContext: DesktopShareContext | undefined =
+    desktop === null
+      ? undefined
+      : {
+          dirty: desktop.dirty,
+          activeCollabOrigin: desktop.activeCollabOrigin,
+          captureReloadDocument: desktop.captureReloadDocument,
+          onEnterRoom: desktop.enterRoom,
+          onLeaveRoom: desktop.leaveRoom,
+          onReleaseUnusedCollabOrigin: desktop.releaseUnusedCollabOrigin,
+        };
 
   const pageFonts = usePageGoogleFonts(sheet, {
     enabled: googleFonts.enabled,
@@ -1773,10 +1843,18 @@ function Editor() {
           design={design}
           close={() => setShareDialog(false)}
           onOpenInviteLink={(invite) => setPendingInvite(invite)}
+          onLeaveRoom={leaveActiveRoom}
+          desktop={desktopShareContext}
+          initialUpload={pendingDesktopUpload}
+          onConsumeInitialUpload={() => setPendingDesktopUpload(null)}
         />
       )}
       {pendingInvite !== null && (
-        <AcceptInviteDialog invite={pendingInvite} close={() => setPendingInvite(null)} />
+        <AcceptInviteDialog
+          invite={pendingInvite}
+          close={() => setPendingInvite(null)}
+          desktop={desktopShareContext}
+        />
       )}
       {collabState.accessError !== null && (
         <CollabAccessBanner
@@ -1787,18 +1865,7 @@ function Editor() {
 
             if (backup !== null) session.downloadDesign(backup.design, ".unsynced");
           }}
-          onLeaveRoom={() => {
-            collab.leaveRoom();
-            session.leaveRoom();
-
-            if (desktopKey === undefined) {
-              window.history.replaceState(
-                null,
-                "",
-                window.location.pathname + window.location.search,
-              );
-            }
-          }}
+          onLeaveRoom={leaveActiveRoom}
         />
       )}
       <header>
@@ -1841,8 +1908,10 @@ function Editor() {
           }
         >
           {desktop
-            ? message ||
-              (desktop.dirty ? "Unsaved changes" : desktop.path ? "Saved" : "Local document")
+            ? collabState.status !== "local"
+              ? message || (collabState.storageWarning ?? collabState.unsyncedBackup?.reason ?? "")
+              : message ||
+                (desktop.dirty ? "Unsaved changes" : desktop.path ? "Saved" : "Local document")
             : message !== ""
               ? message
               : (collabState.storageWarning ?? collabState.unsyncedBackup?.reason ?? "")}
@@ -2060,11 +2129,15 @@ function Editor() {
         {desktop?.ready === true ? (
           <button
             className="download"
-            aria-label="Save document"
-            title={desktop.path || "Save document"}
-            onClick={() => desktop.command("Save")}
+            aria-label={collabState.status !== "local" ? "Save copy" : "Save document"}
+            title={
+              collabState.status !== "local"
+                ? "Save a local .draftroom copy"
+                : desktop.path || "Save document"
+            }
+            onClick={() => desktop.command(collabState.status !== "local" ? "Save As" : "Save")}
           >
-            Save
+            {collabState.status !== "local" ? "Save copy" : "Save"}
           </button>
         ) : (
           <button

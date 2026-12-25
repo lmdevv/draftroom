@@ -17,6 +17,8 @@ const SESSIONS_STORAGE_KEY = "draftroom.collab.sessions.v1";
 
 const SHARE_LINKS_STORAGE_KEY = "draftroom.collab.shareLinks.v1";
 
+const TAB_AUTH_STORAGE_KEY = "draftroom.collab.tabAuth.v1";
+
 /** Typed HTTP error returned by the collaboration server's sharing and invitation endpoints. */
 export class ShareApiError extends Schema.TaggedError<
   ShareApiError,
@@ -49,6 +51,27 @@ const StoredShareLinkMapSchema = Schema.Record(Schema.String, Schema.NonEmptyStr
 const decodeStoredShareLinkMap = Schema.decodeUnknownOption(
   Schema.fromJsonString(StoredShareLinkMapSchema),
 );
+
+const StoredTabRoomAuthSchema = Schema.Struct({
+  httpOrigin: Schema.NonEmptyString,
+  roomId: RoomId,
+  token: Schema.optionalKey(Schema.NonEmptyString),
+  tokenKind: Schema.optionalKey(Schema.Literals(["member", "share"])),
+  shareToken: Schema.optionalKey(Schema.NonEmptyString),
+});
+
+const StoredTabRoomAuthMapSchema = Schema.Record(Schema.String, StoredTabRoomAuthSchema);
+
+const decodeStoredTabRoomAuthMap = Schema.decodeUnknownOption(
+  Schema.fromJsonString(StoredTabRoomAuthMapSchema),
+);
+
+/** Decoded per-tab desktop room auth record with secrets wrapped in `Redacted`. */
+export interface SavedTabRoomAuth {
+  readonly token?: Redacted.Redacted;
+  readonly tokenKind?: "member" | "share";
+  readonly shareToken?: Redacted.Redacted;
+}
 
 /** Decoded saved team member session with secret token wrapped in `Redacted`. */
 export interface SavedMemberSession {
@@ -303,6 +326,140 @@ function clearCachedRoomShareToken(httpUrl: string, roomId: RoomId): void {
     globalThis.sessionStorage.setItem(SHARE_LINKS_STORAGE_KEY, JSON.stringify(map));
   } catch {
     // Ignore storage errors.
+  }
+}
+
+function readRawTabRoomAuth(): Record<string, typeof StoredTabRoomAuthSchema.Type> {
+  if (!("localStorage" in globalThis)) return {};
+
+  try {
+    const raw = globalThis.localStorage.getItem(TAB_AUTH_STORAGE_KEY);
+
+    if (raw === null) return {};
+    const parsed = decodeStoredTabRoomAuthMap(raw);
+
+    return Option.isSome(parsed) ? { ...parsed.value } : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Persist a desktop tab's active room credential in Chromium `localStorage` (keyed by tab ID)
+ * so two desktop tabs can hold separate identities in the same room and restore after quit.
+ */
+export function saveTabRoomAuth(
+  tabId: string,
+  input: {
+    readonly httpUrl: string;
+    readonly roomId: RoomId;
+    readonly token?: Redacted.Redacted;
+    readonly tokenKind?: "member" | "share";
+    readonly shareToken?: Redacted.Redacted;
+  },
+): void {
+  if (!("localStorage" in globalThis)) return;
+
+  try {
+    const map = readRawTabRoomAuth();
+
+    map[tabId] = {
+      httpOrigin: serverOriginKey(input.httpUrl),
+      roomId: input.roomId,
+      ...(input.token !== undefined && { token: Redacted.value(input.token) }),
+      ...(input.tokenKind !== undefined && { tokenKind: input.tokenKind }),
+      ...(input.shareToken !== undefined && { shareToken: Redacted.value(input.shareToken) }),
+    };
+
+    globalThis.localStorage.setItem(TAB_AUTH_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+/** Retrieve the saved per-tab room credential for a restored desktop room tab, if any. */
+export function getTabRoomAuth(
+  tabId: string,
+  httpUrl: string,
+  roomId: RoomId,
+): SavedTabRoomAuth | null {
+  const entry = readRawTabRoomAuth()[tabId];
+
+  if (entry === undefined) return null;
+
+  if (entry.httpOrigin !== serverOriginKey(httpUrl) || entry.roomId !== roomId) return null;
+
+  return {
+    ...(entry.token !== undefined && { token: Redacted.make(entry.token) }),
+    ...(entry.tokenKind !== undefined && { tokenKind: entry.tokenKind }),
+    ...(entry.shareToken !== undefined && { shareToken: Redacted.make(entry.shareToken) }),
+  };
+}
+
+/** Delete a desktop tab's saved room credential when leaving a room. */
+export function clearTabRoomAuth(tabId: string): void {
+  if (!("localStorage" in globalThis)) return;
+
+  try {
+    const map = readRawTabRoomAuth();
+
+    if (!(tabId in map)) return;
+    delete map[tabId];
+    globalThis.localStorage.setItem(TAB_AUTH_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+/** Clear stored member sessions, tab room auth, and cached share tokens for a removed server. */
+export function clearCollabAuthForServer(httpUrl: string): void {
+  const origin = serverOriginKey(httpUrl);
+
+  if ("localStorage" in globalThis) {
+    try {
+      const sessions = readRawSessions();
+
+      if (origin in sessions) {
+        delete sessions[origin];
+        globalThis.localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(sessions));
+      }
+
+      const tabAuth = readRawTabRoomAuth();
+      let changed = false;
+
+      for (const [key, value] of Object.entries(tabAuth)) {
+        if (value.httpOrigin === origin) {
+          delete tabAuth[key];
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        globalThis.localStorage.setItem(TAB_AUTH_STORAGE_KEY, JSON.stringify(tabAuth));
+      }
+    } catch {
+      // Ignore storage errors.
+    }
+  }
+
+  if ("sessionStorage" in globalThis) {
+    try {
+      const shareLinks = readRawShareLinks();
+      let changed = false;
+
+      for (const key of Object.keys(shareLinks)) {
+        if (key.startsWith(origin + "::")) {
+          delete shareLinks[key];
+          changed = true;
+        }
+      }
+
+      if (changed) {
+        globalThis.sessionStorage.setItem(SHARE_LINKS_STORAGE_KEY, JSON.stringify(shareLinks));
+      }
+    } catch {
+      // Ignore storage errors.
+    }
   }
 }
 

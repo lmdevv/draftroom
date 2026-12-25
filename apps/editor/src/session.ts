@@ -6,10 +6,11 @@ import { remapMissingFigmaImages, type PendingFigmaImages } from "./figma-images
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
-import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
+import { Effect, Fiber, Option, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
   ClientId,
   OperationSeq,
+  PageId,
   type ComponentCommand,
   changeComponent,
   propagateComponents,
@@ -45,7 +46,6 @@ import {
   type BreakpointCommand,
   type DesignFile,
   type PageCommand,
-  type PageId,
   type RegisterDelta,
   type Replica,
   type Sheet,
@@ -1164,6 +1164,21 @@ function convertHistoryForRoom(current: State): ConvertedRoomHistory {
   };
 }
 
+function serializeDesktopHistory(entries: readonly HistoryEntry[]) {
+  const encoded: { readonly source: string; readonly returnPage: string }[] = [];
+
+  for (const entry of entries) {
+    if (entry.kind !== "snapshot") continue;
+    const json = Effect.runSync(Effect.option(writeDesign(entry.design)));
+
+    if (Option.isSome(json)) {
+      encoded.push({ source: json.value, returnPage: entry.returnPage });
+    }
+  }
+
+  return encoded;
+}
+
 export const session = {
   clearMessage: () => Effect.runSync(report("")),
   reportNotice: (message: string) => Effect.runSync(report(message)),
@@ -1213,6 +1228,51 @@ export const session = {
         future: [],
         message: "",
       })),
+    ),
+  /** Export single-user snapshot history so a desktop CSP reload preserves undo safety. */
+  exportDesktopHistory: () => {
+    const current = Effect.runSync(SubscriptionRef.get(state));
+
+    return {
+      past: serializeDesktopHistory(current.past),
+      future: serializeDesktopHistory(current.future),
+    };
+  },
+  /** Restore single-user snapshot history after a desktop CSP reload. */
+  restoreDesktopHistory: (
+    past: readonly { readonly source: string; readonly returnPage: string }[],
+    future: readonly { readonly source: string; readonly returnPage: string }[],
+  ) =>
+    Effect.runSync(
+      SubscriptionRef.update(state, (current) => {
+        const fileId = current.directory.current.id;
+
+        const hydrate = (
+          entries: readonly { readonly source: string; readonly returnPage: string }[],
+        ): readonly HistoryEntry[] => {
+          const decoded: HistoryEntry[] = [];
+
+          for (const item of entries) {
+            const parsed = Effect.runSync(Effect.option(readDesign(item.source)));
+
+            if (Option.isNone(parsed)) continue;
+            decoded.push({
+              kind: "snapshot",
+              design: parsed.value,
+              fileId,
+              returnPage: PageId.make(item.returnPage),
+            });
+          }
+
+          return decoded;
+        };
+
+        return {
+          ...current,
+          past: hydrate(past),
+          future: hydrate(future),
+        };
+      }),
     ),
   /** Apply a confirmed/rebased remote replica without touching undo history or local-file storage. */
   applyRemoteReplica: (replica: Replica, notice?: string) =>
