@@ -1,14 +1,19 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   desktopIpcChannels,
+  IpcRenameDocumentPayload,
   IpcSaveDialogResult,
   type DesktopCommand,
   type DesktopPreload,
   type IpcConfirmPayload,
+  type IpcShellShortcut,
+  type IpcTabStatePayload,
 } from "@draftroom/editor/desktop-protocol";
 import { Option, Predicate, Schema } from "effect";
 
 const decodeSaveResult = Schema.decodeUnknownOption(IpcSaveDialogResult);
+
+const decodeRename = Schema.decodeUnknownOption(IpcRenameDocumentPayload);
 
 const api: DesktopPreload = {
   platform: process.platform,
@@ -47,6 +52,25 @@ const api: DesktopPreload = {
     const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.confirm, options);
 
     return result === true;
+  },
+  reportTabState: (state: typeof IpcTabStatePayload.Type) => {
+    ipcRenderer.send(desktopIpcChannels.tabState, state);
+  },
+  onRenameDocument: (listener: (name: string) => void) => {
+    const handler = (_event: IpcRendererEvent, payload: Schema.Json) => {
+      const parsed = decodeRename(payload);
+
+      if (Option.isSome(parsed)) listener(parsed.value.name);
+    };
+
+    ipcRenderer.on(desktopIpcChannels.renameDocument, handler);
+
+    return () => {
+      ipcRenderer.off(desktopIpcChannels.renameDocument, handler);
+    };
+  },
+  sendShortcut: (action: typeof IpcShellShortcut.Type) => {
+    ipcRenderer.send(desktopIpcChannels.shellShortcut, { action });
   },
 };
 

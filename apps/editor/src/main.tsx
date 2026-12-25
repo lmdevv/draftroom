@@ -722,6 +722,43 @@ function Editor() {
     zoom,
     scale: camera.zoom,
     busy: () => sample !== null || hasActiveGesture(),
+    hasSelection: !viewer && !dashboard && !snapshotDialog && selection.size > 0,
+    openDashboard: () => {
+      if (!hasActiveGesture()) setDashboard((current) => !current);
+    },
+    renameSelection: () => {
+      if (
+        !viewer &&
+        !dashboard &&
+        !snapshotDialog &&
+        !hasActiveGesture() &&
+        !isEditing(document.activeElement) &&
+        selection.size === 1 &&
+        layerName.current !== null
+      ) {
+        showInterface("full");
+        layerName.current.focus();
+        layerName.current.select();
+      }
+    },
+    pasteReplace: () => {
+      if (
+        !viewer &&
+        !dashboard &&
+        !snapshotDialog &&
+        !hasActiveGesture() &&
+        !isEditing(document.activeElement) &&
+        selection.size > 0
+      ) {
+        void transfer("replace");
+      }
+    },
+    renameDocument: (nextName: string) => {
+      if (viewer) return;
+      const trimmed = nextName.trim() || "Untitled";
+
+      if (trimmed !== sheet.name) session.dispatch({ kind: "rename", name: trimmed });
+    },
   });
 
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
@@ -754,7 +791,7 @@ function Editor() {
     if (desktop?.shortcut(e) === true) return;
 
     if (viewer) {
-      if (!desktop && command && e.shiftKey && !e.altKey && e.code === "KeyD") {
+      if (command && e.shiftKey && !e.altKey && e.code === "KeyD") {
         e.preventDefault();
 
         if (!e.repeat && !hasActiveGesture()) setDashboard(true);
@@ -904,7 +941,7 @@ function Editor() {
       return;
     }
 
-    if (!desktop && command && e.shiftKey && !e.altKey && e.code === "KeyD") {
+    if (command && e.shiftKey && !e.altKey && e.code === "KeyD") {
       e.preventDefault();
 
       if (!e.repeat && !hasActiveGesture()) setDashboard(true);

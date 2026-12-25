@@ -1,9 +1,22 @@
 import { type DesignFile } from "@draftroom/core";
 import type { useDesktop } from "./desktop-bridge.ts";
-import { DesktopCommand } from "./desktop-protocol.ts";
+import type { DesktopCommand } from "./desktop-protocol.ts";
 import "./desktop.css";
 
 type Desktop = NonNullable<ReturnType<typeof useDesktop>>;
+
+const menuCommands: readonly (typeof DesktopCommand.Type)[] = [
+  "New",
+  "Open",
+  "Save",
+  "Save As",
+  "Undo",
+  "Redo",
+  "Zoom In",
+  "Zoom Out",
+  "Zoom Reset",
+  "Dashboard",
+];
 
 /** Chromium supplies the platform popup, keyboard navigation and native focus behavior. */
 export function DesktopMenu({ desktop, design }: { desktop: Desktop; design: DesignFile }) {
@@ -29,7 +42,7 @@ export function DesktopMenu({ desktop, design }: { desktop: Desktop; design: Des
         onChange={(event) => {
           const value = event.currentTarget.value;
           event.currentTarget.blur();
-          const command = DesktopCommand.literals.find((item) => item === value);
+          const command = menuCommands.find((item) => item === value);
 
           if (command) desktop.command(command);
           else if (desktop.recent.includes(value)) desktop.open(value);
@@ -38,7 +51,7 @@ export function DesktopMenu({ desktop, design }: { desktop: Desktop; design: Des
         <option value="" disabled>
           Draftroom
         </option>
-        {DesktopCommand.literals.map((command) => (
+        {menuCommands.map((command) => (
           <option key={command}>{command}</option>
         ))}
         {desktop.recent.length > 0 && (

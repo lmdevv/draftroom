@@ -1,13 +1,18 @@
 import { Effect, Exit } from "effect";
 import { describe, expect, it } from "vitest";
-import { ensureDraftroomExtension } from "./dialogs.ts";
 import {
   decodeCommandPayload,
   decodeConfirmPayload,
   decodeDialogPathPayload,
   decodeOpenExternalPayload,
+  decodeShellActionPayload,
+  decodeTabStatePayload,
+  ensureDraftroomExtension,
   navigationDecision,
 } from "./ipc.ts";
+import { buildApplicationMenuTemplate, buildTabContextMenuItems } from "./menu-template.ts";
+
+const noop = () => {};
 
 describe("desktop IPC decoding", () => {
   it("accepts valid command payloads and rejects unknown commands or excess keys", async () => {
@@ -98,6 +103,107 @@ describe("desktop IPC decoding", () => {
     expect(ensureDraftroomExtension("/tmp/Poster")).toBe("/tmp/Poster.draftroom");
     expect(ensureDraftroomExtension("/tmp/Poster.draftroom")).toBe("/tmp/Poster.draftroom");
     expect(ensureDraftroomExtension("/tmp/Poster.DRAFTROOM")).toBe("/tmp/Poster.DRAFTROOM");
+  });
+
+  it("validates tab state and shell action IPC payloads", async () => {
+    expect(
+      await Effect.runPromise(
+        decodeTabStatePayload({
+          title: "Poster",
+          path: "/tmp/poster.draftroom",
+          dirty: true,
+          hasSelection: false,
+        }),
+      ),
+    ).toEqual({
+      title: "Poster",
+      path: "/tmp/poster.draftroom",
+      dirty: true,
+      hasSelection: false,
+    });
+
+    expect(
+      await Effect.runPromise(
+        decodeShellActionPayload({ _tag: "ReorderTab", tabId: "tab-1", targetIndex: 2 }),
+      ),
+    ).toEqual({ _tag: "ReorderTab", tabId: "tab-1", targetIndex: 2 });
+
+    const invalidTabStates = await Promise.all(
+      [
+        null,
+        { title: "A", path: "", dirty: "yes", hasSelection: false },
+        { title: "A", path: "", dirty: false, hasSelection: false, extra: 1 },
+      ].map((item) => Effect.runPromiseExit(decodeTabStatePayload(item))),
+    );
+
+    for (const exit of invalidTabStates) expect(Exit.isFailure(exit)).toBe(true);
+
+    const invalidShellActions = await Promise.all(
+      [
+        null,
+        { _tag: "Unknown" },
+        { _tag: "ReorderTab", tabId: "t1", targetIndex: -1 },
+        { _tag: "RenameTab", tabId: "t1", name: "" },
+        { _tag: "NewTab", extra: true },
+      ].map((item) => Effect.runPromiseExit(decodeShellActionPayload(item))),
+    );
+
+    for (const exit of invalidShellActions) expect(Exit.isFailure(exit)).toBe(true);
+  });
+
+  it("builds File, Edit, View, Window, Help menus and all tab context menu items", () => {
+    const appMenu = buildApplicationMenuTemplate({
+      isMac: false,
+      recent: ["/tmp/a.draftroom"],
+      canReopenClosed: true,
+      onNewFile: noop,
+      onNewTab: noop,
+      onNewWindow: noop,
+      onOpen: noop,
+      onOpenRecent: noop,
+      onSave: noop,
+      onSaveAs: noop,
+      onCloseTab: noop,
+      onReopenClosedTab: noop,
+      onCloseWindow: noop,
+      onUndo: noop,
+      onRedo: noop,
+      onDashboard: noop,
+      onReload: noop,
+      onForceReload: noop,
+      onZoomIn: noop,
+      onZoomOut: noop,
+      onZoomReset: noop,
+      onNextTab: noop,
+      onPreviousTab: noop,
+      onMoveTabToNewWindow: noop,
+      onOpenDocs: noop,
+    });
+
+    expect(appMenu.map((item) => item.label)).toEqual(["File", "Edit", "View", "Window", "Help"]);
+
+    const tabMenu = buildTabContextMenuItems({
+      canCloseOthers: true,
+      canCloseRight: false,
+      canMoveToNewWindow: true,
+      onRename: noop,
+      onReload: noop,
+      onCopyLink: noop,
+      onMoveToNewWindow: noop,
+      onClose: noop,
+      onCloseOthers: noop,
+      onCloseRight: noop,
+    });
+
+    expect(tabMenu.flatMap((item) => (item.type === "normal" ? [item.label] : []))).toEqual([
+      "Rename",
+      "Reload",
+      "Copy Link",
+      "Move to New Window",
+      "Close",
+      "Close Others",
+      "Close to the Right",
+    ]);
   });
 });
 

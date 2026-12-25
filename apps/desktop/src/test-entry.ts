@@ -2,6 +2,12 @@ import { app } from "electron";
 import { Effect, Option, Predicate } from "effect";
 import { startElectronApp } from "./electron-app.ts";
 import type { DialogProvider, SaveFileSelection, UnsavedCloseChoice } from "./dialogs.ts";
+import type { TabContextMenuItem } from "./menu-template.ts";
+
+type ContextMenuSnapshotItem = {
+  readonly label: string;
+  readonly enabled: boolean;
+};
 
 type TestHarness = {
   readonly queueOpen: (path: string | null) => void;
@@ -9,6 +15,8 @@ type TestHarness = {
   readonly queueConfirm: (answer: boolean) => void;
   readonly queueUnsavedClose: (choice: UnsavedCloseChoice) => void;
   readonly externalUrls: () => readonly string[];
+  readonly lastContextMenu: () => readonly ContextMenuSnapshotItem[];
+  readonly clickContextMenu: (label: string) => boolean;
 };
 
 declare global {
@@ -25,6 +33,8 @@ const unsavedCloseQueue: UnsavedCloseChoice[] = [];
 
 const externalUrls: string[] = [];
 
+let currentContextMenu: readonly TabContextMenuItem[] = [];
+
 globalThis.draftroomTestHarness = {
   queueOpen(path) {
     openQueue.push(path);
@@ -40,6 +50,19 @@ globalThis.draftroomTestHarness = {
   },
   externalUrls() {
     return [...externalUrls];
+  },
+  lastContextMenu() {
+    return currentContextMenu.flatMap((item) =>
+      item.type === "normal" ? [{ label: item.label, enabled: item.enabled }] : [],
+    );
+  },
+  clickContextMenu(label) {
+    const match = currentContextMenu.find((item) => item.type === "normal" && item.label === label);
+
+    if (match === undefined || match.type !== "normal" || !match.enabled) return false;
+    match.onClick();
+
+    return true;
   },
 };
 
@@ -72,6 +95,9 @@ async function boot() {
         externalUrls.push(url);
 
         return Promise.resolve();
+      },
+      popupMenu: (_win, items) => {
+        currentContextMenu = items;
       },
     });
   } catch (error) {

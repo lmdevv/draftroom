@@ -15,6 +15,7 @@ import {
   type DesktopFont,
   type IpcConfirmPayload,
   type IpcSaveDialogResult,
+  type IpcShellShortcut,
 } from "./desktop-protocol.ts";
 import { session } from "./session.ts";
 
@@ -63,6 +64,11 @@ type EditorActions = {
   zoom: (factor: number) => void;
   scale: number;
   busy: () => boolean;
+  hasSelection: boolean;
+  openDashboard: () => void;
+  renameSelection: () => void;
+  pasteReplace: () => void;
+  renameDocument: (name: string) => void;
 };
 
 async function confirmDialog(options: typeof IpcConfirmPayload.Type): Promise<boolean> {
@@ -80,6 +86,80 @@ function confirmDiscard(): Promise<boolean> {
     confirmLabel: "Discard",
     cancelLabel: "Cancel",
   });
+}
+
+function desktopSocketPath(): string {
+  const tabId = new URLSearchParams(location.search).get("tab");
+
+  if (tabId !== null && tabId.length > 0) return "/desktop?tab=" + encodeURIComponent(tabId);
+
+  return "/desktop";
+}
+
+const digitShortcuts = new Map<string, typeof IpcShellShortcut.Type>([
+  ["Digit1", "tab-1"],
+  ["Digit2", "tab-2"],
+  ["Digit3", "tab-3"],
+  ["Digit4", "tab-4"],
+  ["Digit5", "tab-5"],
+  ["Digit6", "tab-6"],
+  ["Digit7", "tab-7"],
+  ["Digit8", "tab-8"],
+  ["Digit9", "tab-9"],
+  ["1", "tab-1"],
+  ["2", "tab-2"],
+  ["3", "tab-3"],
+  ["4", "tab-4"],
+  ["5", "tab-5"],
+  ["6", "tab-6"],
+  ["7", "tab-7"],
+  ["8", "tab-8"],
+  ["9", "tab-9"],
+]);
+
+function matchRendererShellShortcut(
+  e: KeyboardEvent,
+  hasSelection: boolean,
+): typeof IpcShellShortcut.Type | undefined {
+  const isMac = desktopPreload?.platform === "darwin";
+  const primary = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  const key = e.key.toLowerCase();
+
+  if (e.ctrlKey && !e.metaKey && !e.altKey && (key === "tab" || e.code === "Tab")) {
+    return e.shiftKey ? "previous-tab" : "next-tab";
+  }
+
+  if (primary && e.altKey && !e.shiftKey) {
+    if (key === "arrowright" || e.code === "ArrowRight") return "next-tab";
+
+    if (key === "arrowleft" || e.code === "ArrowLeft") return "previous-tab";
+
+    return undefined;
+  }
+
+  if (!primary || e.altKey) return undefined;
+
+  if (e.shiftKey) {
+    if (key === "t" || e.code === "KeyT") return "reopen-closed-tab";
+
+    if (key === "n" || e.code === "KeyN") return "new-window";
+
+    if (key === "w" || e.code === "KeyW") return "close-window";
+
+    if (key === "d" || e.code === "KeyD") return "dashboard";
+
+    if ((key === "r" || e.code === "KeyR") && !hasSelection) return "force-reload";
+
+    return undefined;
+  }
+
+  if (key === "t" || e.code === "KeyT") return "new-tab";
+
+  if (key === "w" || e.code === "KeyW") return "close-tab";
+
+  if ((key === "r" || e.code === "KeyR") && !hasSelection) return "reload";
+
+  return digitShortcuts.get(e.code) ?? digitShortcuts.get(key);
 }
 
 /** The disk baseline remains independent of undo history and browser autosave. */
@@ -105,6 +185,17 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     if (!actions.busy()) send(request.Command.make({ command: next }));
   }
 
+  const captureShellShortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (desktopPreload === undefined || e.defaultPrevented || e.isComposing || e.key === "Process")
+      return;
+    const shellAction = matchRendererShellShortcut(e, actions.hasSelection);
+
+    if (shellAction === undefined) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    desktopPreload.sendShortcut(shellAction);
+  });
+
   function shortcut(e: KeyboardEvent) {
     if (e.altKey || !(e.ctrlKey || e.metaKey)) return false;
     const key = e.key.toLowerCase();
@@ -114,7 +205,11 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         ? "Save As"
         : e.shiftKey && key === "z"
           ? "Redo"
-          : shortcuts.get(key);
+          : e.shiftKey && key === "d"
+            ? "Dashboard"
+            : e.shiftKey
+              ? undefined
+              : shortcuts.get(key);
 
     if (!next) return false;
     e.preventDefault();
@@ -155,6 +250,24 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   }
 
   async function perform(next: Command) {
+    if (next === "Dashboard") {
+      actions.openDashboard();
+
+      return;
+    }
+
+    if (next === "RenameSelection") {
+      actions.renameSelection();
+
+      return;
+    }
+
+    if (next === "PasteReplace") {
+      actions.pasteReplace();
+
+      return;
+    }
+
     if (actions.busy() || pending.current || dialogActive.current) return;
     setError("");
 
@@ -288,7 +401,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
             return;
           }
 
-          if (session.get().design !== expected && !(await confirmDiscard())) {
+          if (expected !== null && session.get().design !== expected && !(await confirmDiscard())) {
             send(request.Detach.make({}));
             setPath("");
             setSaved(null);
@@ -355,18 +468,29 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   const nativeCommand = useEffectEvent((detail: string) => {
     const item = Schema.decodeUnknownOption(DesktopCommand)(detail);
 
-    if (Option.isSome(item)) command(item.value);
+    if (Option.isSome(item)) void perform(item.value);
+  });
+
+  const nativeRename = useEffectEvent((nextName: string) => {
+    actions.renameDocument(nextName);
   });
 
   useEffect(() => {
     if (!desktopKey) return undefined;
-    const ws = new WebSocket("ws://" + location.host + "/desktop", Redacted.value(desktopKey));
+
+    const ws = new WebSocket(
+      "ws://" + location.host + desktopSocketPath(),
+      Redacted.value(desktopKey),
+    );
+
     socket.current = ws;
     let unregister = () => {};
 
     let last = "";
 
     function bounds() {
+      if (desktopPreload !== undefined) return;
+
       if (ws.readyState !== WebSocket.OPEN || window.outerWidth <= 0 || window.outerHeight <= 0)
         return;
 
@@ -406,9 +530,13 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     ws.addEventListener("close", disconnected);
     const timer = window.setInterval(bounds, 500);
     window.addEventListener("pagehide", bounds);
+    window.addEventListener("keydown", captureShellShortcut, true);
     const unsubscribeCommand = desktopPreload?.onCommand(nativeCommand);
+    const unsubscribeRename = desktopPreload?.onRenameDocument(nativeRename);
 
     return () => {
+      window.removeEventListener("keydown", captureShellShortcut, true);
+      unsubscribeRename?.();
       unsubscribeCommand?.();
       window.removeEventListener("pagehide", bounds);
       window.clearInterval(timer);
@@ -424,6 +552,13 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     if (ready) send(request.Dirty.make({ dirty }));
     document.title = (dirty ? "• " : "") + design.name + " — Draftroom";
 
+    desktopPreload?.reportTabState({
+      title: design.name,
+      path,
+      dirty,
+      hasSelection: actions.hasSelection,
+    });
+
     if (!dirty || desktopPreload !== undefined) return undefined;
 
     function protect(event: BeforeUnloadEvent) {
@@ -433,7 +568,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     window.addEventListener("beforeunload", protect);
 
     return () => window.removeEventListener("beforeunload", protect);
-  }, [dirty, ready, design.name]);
+  }, [dirty, ready, design.name, path, actions.hasSelection]);
 
   if (!desktopKey) return null;
 

@@ -3,6 +3,9 @@ import {
   IpcConfirmPayload,
   IpcDialogPathPayload,
   IpcOpenExternalPayload,
+  IpcShellActionPayload,
+  IpcShellShortcutPayload,
+  IpcTabStatePayload,
 } from "@draftroom/editor/desktop-protocol";
 import { Schema } from "effect";
 
@@ -25,6 +28,26 @@ export const decodeDialogPathPayload = Schema.decodeUnknownEffect(IpcDialogPathP
 export const decodeConfirmPayload = Schema.decodeUnknownEffect(IpcConfirmPayload, {
   onExcessProperty: "error",
 });
+
+/** Decode a renderer-to-main tab state sync payload with excess properties rejected. */
+export const decodeTabStatePayload = Schema.decodeUnknownEffect(IpcTabStatePayload, {
+  onExcessProperty: "error",
+});
+
+/** Decode a tab-bar chrome action IPC payload with excess properties rejected. */
+export const decodeShellActionPayload = Schema.decodeUnknownEffect(IpcShellActionPayload, {
+  onExcessProperty: "error",
+});
+
+/** Decode a renderer-to-main shell shortcut IPC payload with excess properties rejected. */
+export const decodeShellShortcutPayload = Schema.decodeUnknownEffect(IpcShellShortcutPayload, {
+  onExcessProperty: "error",
+});
+
+/** Ensure chosen save paths carry the `.draftroom` suffix. */
+export function ensureDraftroomExtension(filePath: string): string {
+  return /\.draftroom$/i.test(filePath) ? filePath : filePath + ".draftroom";
+}
 
 /** Policy result for a navigation or `window.open` target URL. */
 export type NavigationDecision = "allow" | "external" | "deny";

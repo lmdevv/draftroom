@@ -31,6 +31,9 @@ export const DesktopCommand = Schema.Literals([
   "Zoom In",
   "Zoom Out",
   "Zoom Reset",
+  "Dashboard",
+  "RenameSelection",
+  "PasteReplace",
 ]);
 
 /** IPC channels shared between the Electron preload bridge and main process. */
@@ -40,7 +43,42 @@ export const desktopIpcChannels = {
   chooseOpenFile: "desktop:choose-open-file",
   chooseSaveFile: "desktop:choose-save-file",
   confirm: "desktop:confirm",
+  tabState: "desktop:tab-state",
+  renameDocument: "desktop:rename-document",
+  shellState: "desktop:shell-state",
+  shellAction: "desktop:shell-action",
+  shellStartRename: "desktop:shell-start-rename",
+  shellShortcut: "desktop:shortcut",
 } as const;
+
+/** Validated shell shortcut action forwarded from renderer or shell keydown. */
+export const IpcShellShortcut = Schema.Literals([
+  "new-file",
+  "new-tab",
+  "close-tab",
+  "reopen-closed-tab",
+  "next-tab",
+  "previous-tab",
+  "new-window",
+  "close-window",
+  "dashboard",
+  "reload",
+  "force-reload",
+  "tab-1",
+  "tab-2",
+  "tab-3",
+  "tab-4",
+  "tab-5",
+  "tab-6",
+  "tab-7",
+  "tab-8",
+  "tab-9",
+]);
+
+/** Validated shortcut IPC payload. */
+export const IpcShellShortcutPayload = Schema.Struct({
+  action: IpcShellShortcut,
+});
 
 /** Validated renderer-to-main command dispatch payload. */
 export const IpcCommandPayload = Schema.Struct({
@@ -71,7 +109,49 @@ export const IpcSaveDialogResult = Schema.Struct({
   overwrite: Schema.Boolean,
 });
 
-/** Minimal preload bridge exposed to the sandboxed Electron renderer. */
+/** Validated editor-to-main tab metadata synchronization payload. */
+export const IpcTabStatePayload = Schema.Struct({
+  title: Schema.String,
+  path: Schema.String,
+  dirty: Schema.Boolean,
+  hasSelection: Schema.Boolean,
+});
+
+/** Validated main-to-editor document rename payload. */
+export const IpcRenameDocumentPayload = Schema.Struct({
+  name: Schema.NonEmptyString,
+});
+
+/** Tab summary rendered inside the Electron window tab strip. */
+export const ShellTabSummary = Schema.Struct({
+  id: Schema.NonEmptyString,
+  title: Schema.String,
+  path: Schema.String,
+  dirty: Schema.Boolean,
+  active: Schema.Boolean,
+});
+
+/** Complete tab strip state pushed from Electron main to a window's shell chrome. */
+export const ShellStatePayload = Schema.Struct({
+  tabs: Schema.Array(ShellTabSummary),
+  canReopenClosed: Schema.Boolean,
+});
+
+/** Validated actions sent from a window's tab strip chrome to the Electron main process. */
+export const IpcShellActionPayload = Schema.TaggedUnion({
+  NewTab: {},
+  SelectTab: { tabId: Schema.NonEmptyString },
+  CloseTab: { tabId: Schema.NonEmptyString },
+  ReorderTab: {
+    tabId: Schema.NonEmptyString,
+    targetIndex: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  },
+  RenameTab: { tabId: Schema.NonEmptyString, name: Schema.NonEmptyString },
+  ContextMenu: { tabId: Schema.NonEmptyString },
+  Ready: {},
+});
+
+/** Minimal preload bridge exposed to the sandboxed Electron editor renderer. */
 export type DesktopPreload = {
   readonly platform: string;
   readonly sendCommand: (command: typeof DesktopCommand.Type) => Promise<void>;
@@ -80,6 +160,9 @@ export type DesktopPreload = {
   readonly chooseOpenFile: (defaultPath?: string) => Promise<string | null>;
   readonly chooseSaveFile: (defaultPath?: string) => Promise<typeof IpcSaveDialogResult.Type>;
   readonly confirm: (options: typeof IpcConfirmPayload.Type) => Promise<boolean>;
+  readonly reportTabState: (state: typeof IpcTabStatePayload.Type) => void;
+  readonly onRenameDocument: (listener: (name: string) => void) => () => void;
+  readonly sendShortcut: (action: typeof IpcShellShortcut.Type) => void;
 };
 
 /** Only the launched editor may send file operations. */

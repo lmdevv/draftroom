@@ -1,5 +1,5 @@
 import { WindowBounds } from "@draftroom/editor/desktop-protocol";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Semaphore } from "effect";
 import { isAbsolute, join } from "node:path";
 import { atomicWrite, prepareDirectory, readText } from "./disk.ts";
 
@@ -45,18 +45,42 @@ export const windowState = Effect.fn("window.restore")(function* (directory: str
           ),
         );
 
-  const commit = Effect.fn("window.persist")(function* (next: typeof State.Type) {
-    yield* disk("Could not save window settings.", () => atomicWrite(path, JSON.stringify(next)));
-    state = next;
+  const lock = Semaphore.makeUnsafe(1);
+  const listeners = new Set<(recent: readonly (typeof DocumentPath.Type)[]) => void>();
+
+  const commit = Effect.fn("window.persist")(function* (
+    update: (current: typeof State.Type) => typeof State.Type,
+  ) {
+    return yield* lock.withPermit(
+      Effect.gen(function* () {
+        const next = update(state);
+        yield* disk("Could not save window settings.", () =>
+          atomicWrite(path, JSON.stringify(next)),
+        );
+        const recentChanged = next.recent !== state.recent;
+        state = next;
+
+        if (recentChanged) {
+          for (const listener of listeners) listener(state.recent);
+        }
+      }),
+    );
   });
 
   return {
     current: () => state,
-    move: (bounds: typeof WindowBounds.Type) => commit({ ...state, bounds }),
+    move: (bounds: typeof WindowBounds.Type) => commit((current) => ({ ...current, bounds })),
     remember: (file: typeof DocumentPath.Type) =>
-      commit({
-        ...state,
-        recent: [file, ...state.recent.filter((item) => item !== file)].slice(0, 12),
-      }),
+      commit((current) => ({
+        ...current,
+        recent: [file, ...current.recent.filter((item) => item !== file)].slice(0, 12),
+      })),
+    onRecentChange: (listener: (recent: readonly (typeof DocumentPath.Type)[]) => void) => {
+      listeners.add(listener);
+
+      return () => {
+        listeners.delete(listener);
+      };
+    },
   };
 });

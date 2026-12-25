@@ -1,5 +1,6 @@
 import { dialog, type BrowserWindow } from "electron";
 import { Effect, Option } from "effect";
+import { ensureDraftroomExtension } from "./ipc.ts";
 
 type OpenFileDialogOptions = {
   readonly defaultPath?: string;
@@ -49,11 +50,6 @@ export type DialogProvider = {
 };
 
 const documentFilters = [{ name: "Draftroom Documents", extensions: ["draftroom"] }];
-
-/** Ensure chosen save paths carry the `.draftroom` suffix. */
-export function ensureDraftroomExtension(filePath: string): string {
-  return /\.draftroom$/i.test(filePath) ? filePath : filePath + ".draftroom";
-}
 
 /** Native OS dialogs backed by Electron's `dialog` module. */
 export function electronDialogs(): DialogProvider {

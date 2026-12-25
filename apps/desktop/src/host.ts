@@ -1,13 +1,19 @@
 import { createServer, type ServerResponse, type Server } from "node:http";
+import type { Duplex } from "node:stream";
 import { extname, join } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
 import { Effect, Redacted, Schema, Predicate } from "effect";
 import { createMcpBridge } from "@draftroom/editor/server/mcp";
-import { DesktopEvent } from "@draftroom/editor/desktop-protocol";
+import {
+  DesktopEvent,
+  DesktopRequest,
+  type DesktopCommand,
+} from "@draftroom/editor/desktop-protocol";
 import { bytes } from "./disk.ts";
 import { disk, windowState } from "./window-state.ts";
 import { documents } from "./documents.ts";
 import { localFonts } from "./local-fonts.ts";
+import { shellHtml, shellScript } from "./shell-html.ts";
 
 class StartupError extends Schema.TaggedError<StartupError, { readonly brand: unique symbol }>()(
   "StartupError",
@@ -26,6 +32,12 @@ const types = new Map([
   [".svg", "image/svg+xml"],
   [".png", "image/png"],
 ]);
+
+type TabDocumentSession = {
+  readonly files: ReturnType<typeof documents>;
+  socket: WebSocket | undefined;
+  pendingOpen: string | undefined;
+};
 
 function respond(res: ServerResponse, path: string | undefined) {
   const type = path === undefined ? undefined : types.get(extname(path).toLowerCase());
@@ -70,6 +82,23 @@ function listen(server: Server) {
   });
 }
 
+function parseDesktopTabId(rawUrl: string | undefined, host: string): string | undefined {
+  if (rawUrl === undefined) return undefined;
+
+  try {
+    const parsed = new URL(rawUrl, "http://" + host);
+
+    if (parsed.pathname !== "/desktop") return undefined;
+    const id = parsed.searchParams.get("tab");
+
+    if (id === null || id.length === 0) return "default";
+
+    return /^[\w-]{1,64}$/.test(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function createHost(
   dist: string,
   index: string,
@@ -79,12 +108,63 @@ function createHost(
   const key = Redacted.make(crypto.randomUUID());
   const mcp = createMcpBridge();
   const ipc = new WebSocketServer({ noServer: true });
+  const sessions = new Map<string, TabDocumentSession>();
+  const sockets = new Set<Duplex>();
   let host = "";
-  let editor: WebSocket | undefined;
 
-  const files = documents(settings, (message) => {
-    if (editor?.readyState === WebSocket.OPEN) editor.send(JSON.stringify(message));
-  });
+  function getOrCreateSession(tabId: string): TabDocumentSession {
+    const existing = sessions.get(tabId);
+
+    if (existing !== undefined) return existing;
+
+    const entry: TabDocumentSession = {
+      files: documents(settings, (message) => {
+        if (entry.socket?.readyState === WebSocket.OPEN) entry.socket.send(JSON.stringify(message));
+      }),
+      socket: undefined,
+      pendingOpen: undefined,
+    };
+
+    sessions.set(tabId, entry);
+
+    return entry;
+  }
+
+  function dispatchToTab(tabId: string, command: typeof DesktopCommand.Type) {
+    const entry = sessions.get(tabId);
+    entry?.files.dispatch(command);
+  }
+
+  function openFileInTab(tabId: string, filePath: string) {
+    const entry = getOrCreateSession(tabId);
+
+    if (entry.socket?.readyState === WebSocket.OPEN) {
+      entry.files.receive(JSON.stringify(DesktopRequest.cases.Open.make({ path: filePath })));
+    } else {
+      entry.pendingOpen = filePath;
+    }
+  }
+
+  function disposeTab(tabId: string) {
+    const entry = sessions.get(tabId);
+
+    if (entry === undefined) return;
+    sessions.delete(tabId);
+    entry.socket?.terminate();
+    Effect.runFork(entry.files.close());
+  }
+
+  function isTabDirty(tabId: string): boolean {
+    return sessions.get(tabId)?.files.dirty() ?? false;
+  }
+
+  function anyDirty(): boolean {
+    for (const entry of sessions.values()) {
+      if (entry.files.dirty()) return true;
+    }
+
+    return false;
+  }
 
   const server = createServer((req, res) => {
     if (req.headers.host !== host) {
@@ -111,22 +191,42 @@ function createHost(
       return;
     }
 
-    const url = req.url ?? "";
+    const rawUrl = req.url ?? "";
+    const pathname = rawUrl.split("?")[0] ?? "";
 
-    if (url === "/") {
+    if (pathname === "/") {
       res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(index);
 
       return;
     }
 
-    if (url === "/favicon.ico") {
+    if (pathname === "/shell") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(shellHtml);
+
+      return;
+    }
+
+    if (pathname === "/shell.js") {
+      res.writeHead(200, { "Content-Type": "text/javascript; charset=utf-8" }).end(shellScript);
+
+      return;
+    }
+
+    if (pathname === "/favicon.ico") {
       res.writeHead(204).end();
 
       return;
     }
 
-    if (url.startsWith("/fonts/")) return respond(res, catalog.lookup(url.slice(7)));
-    respond(res, /^\/assets\/[\w.-]+$/.test(url) ? join(dist, url) : undefined);
+    if (pathname.startsWith("/fonts/")) return respond(res, catalog.lookup(pathname.slice(7)));
+    respond(res, /^\/assets\/[\w.-]+$/.test(pathname) ? join(dist, pathname) : undefined);
+  });
+
+  server.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.once("close", () => {
+      sockets.delete(socket);
+    });
   });
 
   server.on("upgrade", (req, socket, head) => {
@@ -142,21 +242,31 @@ function createHost(
 
     if (mcp.upgrade(req, socket, head)) return;
 
-    if (req.url !== "/desktop" || editor !== undefined) {
+    const tabId = parseDesktopTabId(req.url, host);
+
+    if (tabId === undefined) {
+      socket.destroy();
+
+      return;
+    }
+
+    const entry = getOrCreateSession(tabId);
+
+    if (entry.socket !== undefined && entry.socket.readyState === WebSocket.OPEN) {
       socket.destroy();
 
       return;
     }
 
     ipc.handleUpgrade(req, socket, head, (ws) => {
-      editor = ws;
+      entry.socket = ws;
       ws.on("error", () => ws.terminate());
       ws.once("close", () => {
-        editor = undefined;
+        if (entry.socket === ws) entry.socket = undefined;
       });
       ws.on("message", (data, binary) => {
         if (binary || !Buffer.isBuffer(data)) return ws.terminate();
-        files.receive(data.toString("utf8"));
+        entry.files.receive(data.toString("utf8"));
       });
       ws.send(
         JSON.stringify(
@@ -166,6 +276,12 @@ function createHost(
           }),
         ),
       );
+
+      if (entry.pendingOpen !== undefined) {
+        const queued = entry.pendingOpen;
+        entry.pendingOpen = undefined;
+        entry.files.receive(JSON.stringify(DesktopRequest.cases.Open.make({ path: queued })));
+      }
     });
   });
 
@@ -176,11 +292,22 @@ function createHost(
 
         return {
           url: Redacted.make("http://" + host + "/#" + Redacted.value(key)),
+          tabUrl: (tabId: string) =>
+            Redacted.make(
+              "http://" + host + "/?tab=" + encodeURIComponent(tabId) + "#" + Redacted.value(key),
+            ),
+          shellUrl: () => Redacted.make("http://" + host + "/shell#" + Redacted.value(key)),
           origin: "http://" + host,
           bounds: settings.current().bounds,
+          recent: () => settings.current().recent,
+          onRecentChange: settings.onRecentChange,
           moveBounds: settings.move,
-          dispatch: files.dispatch,
-          dirty: files.dirty,
+          dispatch: (command: typeof DesktopCommand.Type) => dispatchToTab("default", command),
+          dispatchToTab,
+          openFileInTab,
+          disposeTab,
+          isTabDirty,
+          dirty: anyDirty,
         };
       }),
     ),
@@ -190,10 +317,14 @@ function createHost(
 
         for (const client of ipc.clients) client.terminate();
         ipc.close();
-        yield* files.close();
+        yield* Effect.forEach(Array.from(sessions.values()), (entry) => entry.files.close());
+        sessions.clear();
         yield* Effect.callback<void>((resume) => {
           server.close(() => resume(Effect.void));
           server.closeAllConnections();
+
+          for (const socket of sockets) socket.destroy();
+          sockets.clear();
         });
       }),
   };
