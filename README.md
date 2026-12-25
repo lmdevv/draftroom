@@ -214,6 +214,16 @@ Pass a nonempty `nodeIds` array from one or more pages to `get_node_info`, `get_
 | `get_children`     | 50                | Up to 500 direct children. Compare the length of each returned list with its parent’s `childCount`.                                                                                          |
 | `get_tree_summary` | 20                | Up to 1,000 nodes including roots. The indented text in `summaries` previews 60 characters per text layer. Set `depth` to zero for roots only. A depth limit alone does not set `truncated`. |
 
+### Read design tokens
+
+Call `get_tokens` without arguments to read `colorTokens`, `numberVariables` and `typographyTokens` across the file, including unused tokens. Each definition includes its Base `value` and any per-mode `overrides`.
+
+`get_tokens`, `get_basic_info` and `get_node_info` return `document.themeModes` with the available IDs and names. `document.themeMode` gives the file default. The ID is `null` for Base.
+
+In `get_node_info`, each layer’s `effectiveModeId` includes overrides inherited from its parents. A frame with `themeMode: null` explicitly uses Base. A frame with no `themeMode` inherits its parent or document mode.
+
+Look up a property in `bindings` to see the token’s `kind`, `id`, `name`, immediate `alias` target ID and resolved `value`. The alias is `null` for a direct value. Use `bindings.fill` for color, `bindings.typography` for the full text style and keys such as `bindings.radius` or `bindings.gap` for numeric variables. Literal properties have no entry. The binding ID stays the same when a mode changes its value.
+
 Pass a single `nodeId` from any page to `get_screenshot` for a PNG or `get_jsx` for React markup. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. MCP is available only on the development server.
 
 ### Edit the current file

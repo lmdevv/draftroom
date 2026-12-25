@@ -1,5 +1,6 @@
 import type { Schema } from "effect";
-import type { Layer, LayerId, PageId } from "@draftroom/core";
+import { bindingReader } from "./mcp-bindings.ts";
+import type { DesignFile, Layer, LayerId, PageId } from "@draftroom/core";
 import { relativePose } from "./hierarchy.ts";
 import type { MeasuredSheet } from "./measure-sheet.tsx";
 import type { ReadCall } from "./mcp-protocol.ts";
@@ -54,12 +55,17 @@ export function inspectPage(sheet: MeasuredSheet, pageId: PageId, active: boolea
   };
 }
 
-function fullLayerEntry(page: InspectedPage, node: Layer) {
+function fullLayerEntry(
+  page: InspectedPage,
+  node: Layer,
+  bindings: ReturnType<typeof bindingReader>,
+) {
   const { x, y, width, height, rotation } = node;
 
   const entry = {
     ...node,
     ...page.summary(node),
+    ...bindings(node),
     savedGeometry: { x, y, width, height, rotation },
   };
 
@@ -94,9 +100,10 @@ function formatLine(page: InspectedPage, node: TreeNode, level: number) {
 }
 
 /** One bounded traversal per request. Only summaries charge the requested roots to the limit. */
-export function treeReader(call: TreeRead) {
+export function treeReader(call: TreeRead, file: DesignFile) {
   const summary = call.name === "get_tree_summary";
   const full = call.name === "get_node_info";
+  const bindings = full ? bindingReader(file) : undefined;
   const depth = summary ? (call.arguments.depth ?? Infinity) : full ? Infinity : 1;
   const summaries: { nodeId: LayerId; summary: string }[] = [];
   let remaining = summary ? 1000 : 500;
@@ -124,8 +131,8 @@ export function treeReader(call: TreeRead) {
       const entry =
         node.kind === "Page"
           ? { ...node, pageId: page.pageId, childCount: direct.length }
-          : full
-            ? fullLayerEntry(page, node)
+          : bindings
+            ? fullLayerEntry(page, node, bindings)
             : page.summary(node);
 
       if (level === depth) return entry;

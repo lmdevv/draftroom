@@ -99,7 +99,23 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
   const { design, stage, camera, selection } = view;
 
   if (call.name === "find_nodes") return yield* findNodes(design, call.arguments);
-  const document = { name: design.name, version: design.version };
+
+  const identity = { name: design.name, version: design.version };
+
+  const document =
+    call.name === "get_basic_info" || call.name === "get_node_info" || call.name === "get_tokens"
+      ? { ...identity, themeMode: design.themeMode ?? null, themeModes: design.themeModes ?? [] }
+      : identity;
+
+  if (call.name === "get_tokens")
+    return {
+      data: {
+        document,
+        colorTokens: design.colorTokens ?? [],
+        numberVariables: design.numberVariables ?? [],
+        typographyTokens: design.typographyTokens ?? [],
+      },
+    };
   const { pages, owners, layers, roots, sources, summaries } = indexFile(design);
   const layout = layoutsFor(design, stage);
 
@@ -178,7 +194,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
   const nodes: Schema.JsonObject[] = [];
   const notFound: LayerId[] = [];
   const used = new Set<PageId>();
-  const reader = call.name === "get_computed_styles" ? undefined : treeReader(call);
+  const reader = call.name === "get_computed_styles" ? undefined : treeReader(call, design);
 
   for (const id of call.arguments.nodeIds) {
     const source = owners.get(id) ?? roots.get(id);

@@ -69,8 +69,13 @@ function tool<const Name extends string, Args extends Schema.Constraint>(
 export const tools = [
   tool(
     "get_basic_info",
-    "List pages, root layers, artboards and fonts. Supply pageId to inspect a different page without switching. Inactive pages are measured offscreen.",
+    "List pages, root layers, artboards, fonts and document theme modes. Supply pageId to inspect a different page without switching. Inactive pages are measured offscreen.",
     Schema.Struct({ pageId: Schema.optionalKey(PageId) }),
+  ),
+  tool(
+    "get_tokens",
+    "List file color tokens, number variables and typography tokens, including unbound definitions, aliases, Base values and theme overrides. Use get_node_info for a layer’s resolved values.",
+    empty,
   ),
   tool(
     "find_nodes",
@@ -80,7 +85,7 @@ export const tools = [
   tool("get_selection", "Read selected layers and the viewport in canvas coordinates.", empty),
   tool(
     "get_node_info",
-    "Inspect up to 100 nodes across pages and 500 descendants. Check truncated and notFound for omissions.",
+    "Inspect up to 100 nodes across pages and 500 descendants. Each layer reports effectiveModeId (null for Base) and bindings by property, including token IDs, aliases and resolved values. Check truncated and notFound for omissions.",
     infoBatch,
   ),
   tool(

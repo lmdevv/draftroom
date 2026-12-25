@@ -504,8 +504,14 @@ The [Jetty tests](../apps/editor/e2e/raster-artwork.spec.ts) cover all nine comb
 
 The checks require the exact scaled dimensions, transparent PNG and WebP corners and a near-white JPEG corner. They compare six color samples, including points inside and outside the shadow, and require over 98% intersection over union of the white letter masks. In the production preview the lowest overlap was 98.5% for WebP at 1×. I inspected the 1× PNG, 2× JPEG and 3× WebP. This covers the example in Chromium. Direct comparison remains pending.
 
+## Design tokens in MCP reads
+
+Read-only clients can list file definitions and mode overrides with `get_tokens`. Both `get_basic_info` and `get_node_info` report the document mode and available modes. Full node inspection also reports the inherited mode and each bound property’s token ID, immediate alias target and resolved value. Literal properties have no binding.
+
+In the [Pine browser test](../apps/editor/e2e/mcp.spec.ts), switching a frame from Night to Base changed its radius from 22 to 6 px and its heading from 34 to 26 px. The text color changed from `#cceedd` to `#214433`. I inspected both screenshots. The IDs stayed stable, the second page kept its explicit Base setting and undo restored the original values. Reads preserved the saved file and selection. The [binding tests](../apps/editor/src/mcp-bindings.test.ts) cover nested overrides, aliases and every numeric binding. Direct comparison of the MCP contract remains pending.
+
 ## Next
 
-Expose design token bindings in read-only MCP inspection. Verify stable references, resolved values and theme changes across nested frames and pages, including literal overrides. Team workspaces and collaboration remain outside version one.
+Create and edit named color and spacing tokens through MCP. Check read-only access, atomic batches, rename, deletion, propagation and undo on two pages. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

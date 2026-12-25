@@ -1,5 +1,15 @@
 import { buffer } from "node:stream/consumers";
-import { LayerId, newLayer } from "@draftroom/core";
+import {
+  LayerId,
+  newLayer,
+  PageId,
+  ThemeModeId,
+  ColorTokenId,
+  NumberVariableId,
+  TypographyTokenId,
+  typographyOf,
+  type DesignFile,
+} from "@draftroom/core";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test, type Page } from "@playwright/test";
@@ -57,6 +67,7 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
     expect(tools.tools.map((tool) => tool.name)).toEqual(
       expect.arrayContaining([
         "get_basic_info",
+        "get_tokens",
         "get_selection",
         "get_node_info",
         "get_children",
@@ -77,6 +88,12 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
     expect(await get("get_basic_info")).toMatchObject({
       document: { name: "Forma • Poster study" },
       artboards: [{ id: "poster", name: "Poster 01" }],
+    });
+    expect(await get("get_tokens")).toMatchObject({
+      document: { themeMode: null, themeModes: [] },
+      colorTokens: [],
+      numberVariables: [],
+      typographyTokens: [],
     });
     expect(await get("get_selection")).toMatchObject({ selection: [], viewport: { zoom: 1 } });
     await button(page, "New document").click();
@@ -2255,6 +2272,10 @@ test("MCP positions new artboards beside measured inactive roots unless left is 
   }
 });
 
+const readBindingEntries = Schema.decodeUnknownSync(
+  Schema.Struct({ nodes: Schema.Array(Schema.Struct({ bindings: Schema.JsonObject })) }),
+);
+
 test("MCP paint overrides detach a color token and undo restores its reference", async ({
   page,
 }) => {
@@ -2276,10 +2297,259 @@ test("MCP paint overrides detach a color token and undo restores its reference",
     const text = page.locator('[data-id="FORMA"]');
     await expect(text).toHaveCSS("color", "rgb(183, 73, 40)");
     await expect(binding).toHaveValue("");
+    const read = () => invoke(client, "get_node_info", { nodeIds: ["FORMA"] });
+
+    const detached = readBindingEntries(await read());
+
+    expect(detached.nodes[0]?.bindings).not.toHaveProperty("fill");
     await button(page, "Undo").click();
+    expect(await read()).toMatchObject({
+      nodes: [
+        { effectiveModeId: null, bindings: { fill: { id, name: "Press ink", value: "#20211e" } } },
+      ],
+    });
     await button(page, "FORMA").click();
     await expect(text).toHaveCSS("color", "rgb(32, 33, 30)");
     await expect(binding).toHaveValue(id);
+  } finally {
+    await client.close();
+  }
+});
+
+function pine() {
+  const night = ThemeModeId.make("night");
+
+  const ink = {
+    id: ColorTokenId.make("ink"),
+    name: "Ink",
+    value: "#214433",
+    overrides: [{ modeId: night, value: "#cceedd" }],
+  };
+
+  const label = { ...ink, id: ColorTokenId.make("label"), name: "Label", alias: ink.id };
+
+  const paper = {
+    id: ColorTokenId.make("paper"),
+    name: "Paper",
+    value: "#ffffff",
+    overrides: [{ modeId: night, value: "#173e31" }],
+  };
+
+  const corner = {
+    id: NumberVariableId.make("curve"),
+    name: "Curve",
+    value: 6,
+    overrides: [{ modeId: night, value: 22 }],
+  };
+
+  const typography = typographyOf({ bold: true });
+
+  const face = {
+    id: TypographyTokenId.make("title"),
+    name: "Title",
+    value: { fontSize: 26, typography },
+    overrides: [{ modeId: night, value: { fontSize: 34, typography } }],
+  };
+
+  const board = {
+    ...newLayer(LayerId.make("pine"), "Frame", { x: 0, y: 0, width: 400, height: 210 }),
+    name: "Pine",
+    fill: "#e6f2eb",
+  };
+
+  const panel = {
+    ...newLayer(LayerId.make("panel"), "Frame", { x: 20, y: 20, width: 360, height: 90 }, board.id),
+    name: "Panel",
+    numberBindings: { radius: corner.id },
+    radius: 22,
+    fillToken: paper.id,
+    fill: "#173e31",
+  };
+
+  const heading = {
+    ...newLayer(
+      LayerId.make("heading"),
+      "Text",
+      { x: 22, y: 25, width: 312, height: 54 },
+      panel.id,
+    ),
+    name: "Heading",
+    text: "Pine forest",
+    fillToken: label.id,
+    fill: "#cceedd",
+    typographyToken: face.id,
+    typography,
+    bold: true,
+    fontSize: 34,
+  };
+
+  const literal = {
+    ...newLayer(
+      LayerId.make("literal"),
+      "Text",
+      { x: 42, y: 138, width: 300, height: 48 },
+      board.id,
+    ),
+    name: "Literal",
+    text: "Trail 08",
+    fill: "#214433",
+  };
+
+  const card = { ...board, id: LayerId.make("card"), themeMode: null, name: "Card" };
+
+  const far = {
+    ...heading,
+    id: LayerId.make("distant"),
+    parent: card.id,
+    fill: ink.value,
+    fontSize: 26,
+  };
+
+  const file: DesignFile = {
+    version: 2,
+    name: "Pine",
+    activePageId: PageId.make("north"),
+    themeMode: night,
+    themeModes: [{ id: night, name: "Night" }],
+    colorTokens: [ink, label, paper],
+    typographyTokens: [face],
+    numberVariables: [corner],
+    pages: [
+      { id: PageId.make("north"), name: "North", layers: [board, panel, heading, literal] },
+      { id: PageId.make("south"), name: "South", layers: [card, far] },
+    ],
+  };
+
+  return file;
+}
+
+const expectedTitle = (mode: string | null, color: string, size: number) => ({
+  effectiveModeId: mode,
+  bindings: {
+    fill: { id: "label", alias: "ink", name: "Label", kind: "color", value: color },
+    typography: {
+      id: "title",
+      alias: null,
+      name: "Title",
+      kind: "typography",
+      value: { fontSize: size, typography: { weight: 800 } },
+    },
+  },
+});
+
+const expectedPanel = (mode: string | null, radius: number) => ({
+  id: "panel",
+  effectiveModeId: mode,
+  bindings: {
+    radius: { kind: "number", id: "curve", name: "Curve", alias: null, value: radius },
+  },
+});
+
+test("MCP reads inherited color, typography and number bindings across pages and Base resets", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "pine.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(pine())),
+  });
+  await button(page, "Panel").click();
+  const { client } = await enable(page);
+
+  try {
+    await page.keyboard.press("Escape");
+    const saved = () => page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+    const before = await saved();
+    const view = await invoke(client, "get_selection");
+    const theme = { themeMode: "night", themeModes: [{ id: "night", name: "Night" }] };
+
+    const read = () =>
+      invoke(client, "get_node_info", { nodeIds: ["panel", "distant", "literal"] });
+
+    const inactive = {
+      id: "distant",
+      pageId: "south",
+      rendered: false,
+      ...expectedTitle(null, "#214433", 26),
+    };
+
+    const literal = { id: "literal", effectiveModeId: "night", bindings: {} };
+
+    const night = {
+      document: theme,
+      nodes: [
+        { ...expectedPanel("night", 22), children: [expectedTitle("night", "#cceedd", 34)] },
+        inactive,
+        literal,
+      ],
+    };
+
+    const tokens = await invoke(client, "get_tokens");
+    expect(tokens).toMatchObject({
+      document: theme,
+      colorTokens: [
+        { id: "ink", value: "#214433", overrides: [{ modeId: "night", value: "#cceedd" }] },
+        { id: "label", alias: "ink" },
+        { id: "paper", value: "#ffffff" },
+      ],
+      numberVariables: [{ id: "curve", value: 6 }],
+      typographyTokens: [{ id: "title", value: { fontSize: 26 } }],
+    });
+    const result = await read();
+    expect(result).toMatchObject(night);
+
+    const details = readBindingEntries(result);
+
+    expect(details.nodes[2]?.bindings).toEqual({});
+    expect(await invoke(client, "get_basic_info")).toMatchObject({
+      document: theme,
+      page: { id: "north" },
+    });
+    expect(await invoke(client, "get_selection")).toEqual(view);
+    await expect(page.locator("[data-sheet-measure]")).toHaveCount(0);
+    expect(await saved()).toBe(before);
+    const text = page.locator('[data-id="heading"] .copy');
+    await expect(text).toHaveCSS("color", "rgb(204, 238, 221)");
+    await expect(text).toHaveCSS("font-size", "34px");
+    await page.screenshot({ path: info.outputPath("pine-night.png") });
+    await page.getByLabel("Frame mode", { exact: true }).selectOption("base");
+    await expect(text).toHaveCSS("color", "rgb(33, 68, 51)");
+    await expect(text).toHaveCSS("font-size", "26px");
+    await expect(page.locator('[data-id="panel"]')).toHaveCSS("border-radius", "6px");
+    expect(await read()).toMatchObject({
+      nodes: [
+        {
+          ...expectedPanel(null, 6),
+          themeMode: null,
+          children: [expectedTitle(null, "#214433", 26)],
+        },
+        inactive,
+        literal,
+      ],
+    });
+    expect(await invoke(client, "get_tokens")).toEqual(tokens);
+    await page.screenshot({ path: info.outputPath("pine-base.png") });
+    await button(page, "Undo").click();
+    expect(await read()).toMatchObject(night);
+    expect(await saved()).toBe(before);
+    await button(page, "Panel").click();
+    await page.getByLabel("Document mode", { exact: true }).selectOption("base");
+    await expect(text).toHaveCSS("font-size", "26px");
+    expect(await invoke(client, "get_basic_info")).toMatchObject({
+      document: { themeMode: null, themeModes: theme.themeModes },
+    });
+    expect(await read()).toMatchObject({
+      document: { themeMode: null },
+      nodes: [
+        { ...expectedPanel(null, 6), children: [expectedTitle(null, "#214433", 26)] },
+        inactive,
+        { ...literal, effectiveModeId: null },
+      ],
+    });
+    await button(page, "Undo").click();
+    expect(await read()).toMatchObject(night);
+    expect(await saved()).toBe(before);
   } finally {
     await client.close();
   }
