@@ -10,6 +10,7 @@ import {
   blendModes,
   borderStyles,
   isShaderFill,
+  shaderRegistry,
   type BorderEdge,
   type ImageFill,
   type ShaderKind,
@@ -25,6 +26,7 @@ import {
   type LayerId,
 } from "@draftroom/core";
 import { FilterControls } from "./filter-controls.tsx";
+import { OutlineControls } from "./outline-controls.tsx";
 import { TokenControls } from "./token-controls.tsx";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
@@ -48,9 +50,7 @@ const fills: readonly Choice<Gradient["kind"] | ShaderKind | "solid" | "image">[
   { value: "linear", label: "Linear gradient" },
   { value: "radial", label: "Radial gradient" },
   { value: "conic", label: "Conic gradient" },
-  { value: "mesh", label: "Mesh shader" },
-  { value: "grain", label: "Grain texture" },
-  { value: "halftone", label: "Halftone texture" },
+  ...shaderRegistry.map((entry) => ({ value: entry.kind, label: entry.label })),
 ];
 
 const blends = blendModes.map((value) => ({
@@ -325,6 +325,14 @@ export function PaintControls({
       </section>
       {single ? (
         <StrokeEditor key={first.id} first={first} sample={sample} setColor={setColor} />
+      ) : null}
+      {single ? (
+        <OutlineControls
+          key={"outline-" + first.id}
+          layer={first}
+          sample={sample}
+          setColor={setColor}
+        />
       ) : null}
       {single ? (
         <section className="compositing">

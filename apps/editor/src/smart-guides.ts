@@ -1,13 +1,15 @@
 import {
+  applyMatrix,
   type LayoutGuide,
   type Box,
   type Command,
   type Layer,
   type LayerId,
+  type Matrix2D,
   type Point,
 } from "@draftroom/core";
 import type { Measurement } from "./distances.ts";
-import { paddingBox, flowAxis, type Scene } from "./geometry.ts";
+import { paddingBox, flowAxis, worldMatrix, type Scene } from "./geometry.ts";
 import type { TransformHandle } from "./handle-motion.ts";
 import { tracks, visibleGuide } from "./layout-guides.ts";
 import { spacing } from "./equal-gap.ts";
@@ -22,7 +24,7 @@ type Mark = { at: number; from: number; to: number };
 type Match = { delta: number; lines: readonly Measurement[]; gaps: readonly Measurement[] };
 
 export type GuideFrame = {
-  readonly origin: Point & { rotation: number };
+  readonly origin: Point & { rotation: number; matrix: Matrix2D };
   readonly lines: readonly Measurement[];
   readonly gaps: readonly Measurement[];
 };
@@ -223,8 +225,9 @@ export function guideSession(
   const columns = layoutMarks("x", boundary, layout);
   const rows = layoutMarks("y", boundary, layout);
 
-  const origin = worldPose(scene, parent, { x: 0, y: 0 });
-  const radians = (origin.rotation * Math.PI) / 180;
+  const originPose = worldPose(scene, parent, { x: 0, y: 0 });
+  const originMatrix = worldMatrix(scene, parent);
+  const origin = { ...originPose, matrix: originMatrix };
   const original = enclosingBox(layers);
 
   function matchers(neighbors: readonly Box[]) {
@@ -263,10 +266,7 @@ export function guideSession(
     const next =
       Math.abs(dx) + Math.abs(dy) < epsilon
         ? motion
-        : project({
-            x: dx * Math.cos(radians) - dy * Math.sin(radians),
-            y: dx * Math.sin(radians) + dy * Math.cos(radians),
-          });
+        : project(applyMatrix(originMatrix, { x: dx, y: dy }));
 
     if (next?.kind !== "change") return undefined;
 

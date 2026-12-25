@@ -1,5 +1,12 @@
 import { Effect, Predicate, Schema } from "effect";
-import { hasVisibleFilters, isShaderFill, visibleStroke, type Layer } from "@draftroom/core";
+import {
+  hasVisibleFilters,
+  isShaderFill,
+  layerSvgTransform,
+  visibleOutline,
+  visibleStroke,
+  type Layer,
+} from "@draftroom/core";
 import { borderInsets } from "./borders.ts";
 import { standalone } from "./export-html.ts";
 import { contentOffset, type Scene } from "./geometry.ts";
@@ -88,6 +95,7 @@ function nativeSvg(scene: Scene, source: Layer) {
       layer.kind === "Text" ||
       hasStack(layer) ||
       hasVisibleFilters(layer.filters) ||
+      visibleOutline(layer.outline) !== undefined ||
       layer.shadows?.some((shadow) => shadow.visible) === true ||
       (layer.blendMode && layer.blendMode !== "normal")
     )
@@ -99,12 +107,7 @@ function nativeSvg(scene: Scene, source: Layer) {
     const group = element("g", {
       "aria-label": layer.name,
       opacity: layer.opacity,
-      transform:
-        "translate(" +
-        [x, y].join(" ") +
-        ") rotate(" +
-        [layer.rotation, layer.width / 2, layer.height / 2].join(" ") +
-        ")",
+      transform: layerSvgTransform(layer, x, y),
     });
 
     if (layer.path) {
@@ -199,11 +202,16 @@ export const exportSvg = Effect.fn("svg.export")(function* (scene: Scene, layer:
     catch: () => new VectorFailure(),
   });
 
-  if (native !== undefined) return native;
-  const { css, selected } = yield* standalone(scene, layer, "image");
+  if (native !== undefined) {
+    const missingFonts: readonly string[] = [];
+
+    return { svg: native, missingFonts };
+  }
+
+  const { css, selected, missingFonts } = yield* standalone(scene, layer, "image");
   const bounds = exportBounds(layer);
 
-  return yield* Effect.try({
+  const svg = yield* Effect.try({
     try: () =>
       surfaceSvg({
         css,
@@ -215,4 +223,6 @@ export const exportSvg = Effect.fn("svg.export")(function* (scene: Scene, layer:
       }),
     catch: () => new VectorFailure(),
   });
+
+  return { svg, missingFonts };
 });

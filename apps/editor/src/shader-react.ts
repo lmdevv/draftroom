@@ -1,0 +1,112 @@
+import { Predicate } from "effect";
+import { shaderDefinition, type ShaderFill, type ShaderParamValue } from "@draftroom/core";
+
+/** React component package for live shader exports. */
+export const shaderReactPackage = "@paper-design/shaders-react";
+
+/** Live shader binding attached to an exported React element. */
+export type LiveShaderBinding = {
+  readonly fill: ShaderFill;
+  readonly opacity: number;
+};
+
+/** Named JSX prop emitted on a live @paper-design/shaders-react component. */
+export type ShaderReactProp = {
+  readonly name: string;
+  readonly value: ShaderParamValue | readonly string[];
+};
+
+/** Import descriptor matching ImportCollector's link contract. */
+export type ShaderReactLink = {
+  readonly importPath: string;
+  readonly exportName: string;
+  readonly isDefault: boolean;
+};
+
+function safeJson(
+  value: ShaderParamValue | readonly string[] | Readonly<Record<string, string | number>>,
+): string {
+  return JSON.stringify(value).replace(
+    /[<>\u2028\u2029]/g,
+    (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+}
+
+/** Build the import descriptor for a shader's @paper-design/shaders-react component. */
+export function shaderReactLink(fill: ShaderFill): ShaderReactLink {
+  const def = shaderDefinition(fill.kind);
+
+  return {
+    importPath: shaderReactPackage,
+    exportName: def.componentName,
+    isDefault: false,
+  };
+}
+
+/** Derive ordered @paper-design/shaders-react props directly from the shader registry. */
+export function shaderReactProps(fill: ShaderFill): readonly ShaderReactProp[] {
+  const def = shaderDefinition(fill.kind);
+  const props: ShaderReactProp[] = [];
+
+  if (def.colors !== undefined && fill.colors !== undefined) {
+    props.push({ name: "colors", value: [...fill.colors] });
+  }
+
+  if (def.image !== "none" && fill.image !== undefined) {
+    props.push({ name: "image", value: fill.image });
+  }
+
+  for (const param of def.params) {
+    const value = fill.params[param.key];
+
+    if (value !== undefined) props.push({ name: param.key, value });
+  }
+
+  if (def.animated) {
+    props.push({ name: "speed", value: fill.paused ? 0 : fill.speed });
+
+    if (fill.frame !== undefined) props.push({ name: "frame", value: fill.frame });
+  }
+
+  if (fill.scale !== undefined) props.push({ name: "scale", value: fill.scale });
+
+  if (fill.rotation !== undefined) props.push({ name: "rotation", value: fill.rotation });
+
+  if (fill.offsetX !== undefined) props.push({ name: "offsetX", value: fill.offsetX });
+
+  if (fill.offsetY !== undefined) props.push({ name: "offsetY", value: fill.offsetY });
+
+  if (fill.fit !== undefined) props.push({ name: "fit", value: fill.fit });
+
+  return props;
+}
+
+/** Format a self-closing live @paper-design/shaders-react JSX element preserving fill bounds and opacity. */
+export function formatShaderReactElement(localName: string, binding: LiveShaderBinding): string {
+  const parts: string[] = [];
+
+  for (const prop of shaderReactProps(binding.fill)) {
+    const encoded =
+      Predicate.isBoolean(prop.value) || Predicate.isNumber(prop.value)
+        ? String(prop.value)
+        : safeJson(prop.value);
+
+    parts.push(prop.name + "={" + encoded + "}");
+  }
+
+  const baseStyle = {
+    position: "absolute",
+    inset: 0,
+    width: "100%",
+    height: "100%",
+    borderRadius: "inherit",
+    pointerEvents: "none",
+  };
+
+  const styleProp =
+    binding.opacity < 1 ? { ...baseStyle, opacity: Number(binding.opacity.toFixed(4)) } : baseStyle;
+
+  parts.push("style={" + safeJson(styleProp) + "}");
+
+  return "<" + localName + " " + parts.join(" ") + " />";
+}

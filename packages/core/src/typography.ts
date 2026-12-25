@@ -1,4 +1,5 @@
-import { Schema } from "effect";
+import { Option, Schema } from "effect";
+import { Color } from "./color.ts";
 
 /** Both the editor and the file decoder accept the same decimal syntax. */
 export function isTypeMetric(field: "lineHeight" | "letterSpacing", value: string) {
@@ -23,10 +24,139 @@ export const LocalFamily = Schema.String.check(
   Schema.isPattern(/^local:[\p{L}\p{N}][\p{L}\p{M}\p{N} ._()+-]{0,159}$/u),
 ).pipe(Schema.brand("LocalFamily"));
 
+/** Portable Google Fonts references store only the validated family name, never a URL. */
+export const GoogleFamily = Schema.String.check(
+  Schema.isPattern(/^google:(?:[A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9 -]{0,118}[A-Za-z0-9])$/),
+).pipe(Schema.brand("GoogleFamily"));
+
+export type GoogleFamily = typeof GoogleFamily.Type;
+
+const checkGoogleFamily = Schema.is(GoogleFamily);
+
+const decodeGoogleFamily = Schema.decodeOption(GoogleFamily);
+
+/** True when a family reference is a validated `google:<Family>` reference. */
+export function isGoogleFamily(family: string): family is GoogleFamily {
+  return checkGoogleFamily(family);
+}
+
+/** Extract the bare family name from a validated `google:<Family>` reference. */
+export function googleFamilyName(family: GoogleFamily): string {
+  return family.slice(7);
+}
+
+/** Construct a validated `GoogleFamily` from a bare family name or `google:` reference. */
+export function googleFamilyOf(name: string): GoogleFamily | undefined {
+  const trimmed = name.trim();
+  const candidate = trimmed.startsWith("google:") ? trimmed : "google:" + trimmed;
+
+  return Option.getOrUndefined(decodeGoogleFamily(candidate));
+}
+
+const openTypeTagPattern = /^(?=.{4}$)[A-Za-z0-9]{1,4} *$/;
+
+/** Branded four-character OpenType variation axis tag (e.g. `wdth`, `opsz`, `GRAD`). */
+export const FontAxisTag = Schema.String.check(Schema.isPattern(openTypeTagPattern)).pipe(
+  Schema.brand("FontAxisTag"),
+);
+
+export type FontAxisTag = typeof FontAxisTag.Type;
+
+/** Branded four-character OpenType layout feature tag (e.g. `liga`, `smcp`, `tnum`, `ss01`). */
+export const FontFeatureTag = Schema.String.check(Schema.isPattern(openTypeTagPattern)).pipe(
+  Schema.brand("FontFeatureTag"),
+);
+
+export type FontFeatureTag = typeof FontFeatureTag.Type;
+
+/** Bounds for variable font axis coordinates stored on a layer or typography token. */
+export const fontAxisBounds = { min: -10000, max: 10000, maxCount: 32 } as const;
+
+/** Bounds for OpenType feature settings (`0` off, `1` on, or alternate index up to `99`). */
+export const fontFeatureBounds = { min: 0, max: 99, maxCount: 64 } as const;
+
+const FontAxisValue = Schema.Finite.check(
+  Schema.isBetween({ minimum: fontAxisBounds.min, maximum: fontAxisBounds.max }),
+);
+
+const FontFeatureValue = Schema.Int.check(
+  Schema.isBetween({ minimum: fontFeatureBounds.min, maximum: fontFeatureBounds.max }),
+);
+
+const isAxisTag = Schema.is(FontAxisTag);
+
+const isFeatureTag = Schema.is(FontFeatureTag);
+
+const FontAxisRecord = Schema.Record(FontAxisTag, FontAxisValue);
+
+const FontFeatureRecord = Schema.Record(FontFeatureTag, FontFeatureValue);
+
+/** Variable font axis overrides keyed by branded four-character OpenType axis tag. */
+export const FontAxes = Schema.Record(Schema.String, FontAxisValue)
+  .check(
+    Schema.makeFilter((record) => {
+      const keys = Object.keys(record);
+
+      return keys.length <= fontAxisBounds.maxCount && keys.every(isAxisTag);
+    }),
+  )
+  .pipe(Schema.decodeTo(FontAxisRecord));
+
+export type FontAxes = typeof FontAxes.Type;
+
+/** OpenType layout feature overrides keyed by branded four-character feature tag. */
+export const FontFeatures = Schema.Record(Schema.String, FontFeatureValue)
+  .check(
+    Schema.makeFilter((record) => {
+      const keys = Object.keys(record);
+
+      return keys.length <= fontFeatureBounds.maxCount && keys.every(isFeatureTag);
+    }),
+  )
+  .pipe(Schema.decodeTo(FontFeatureRecord));
+
+export type FontFeatures = typeof FontFeatures.Type;
+
+/** Supported CSS `text-decoration-style` variants for the Underline panel. */
+export const underlineStyles = ["solid", "double", "dotted", "dashed", "wavy"] as const;
+
+/** Bounds for underline thickness and offset in CSS pixels. */
+export const underlineBounds = {
+  thicknessMin: 0.5,
+  thicknessMax: 100,
+  offsetMin: -100,
+  offsetMax: 100,
+} as const;
+
+/** Optional underline styling properties rendered alongside `decoration: "underline"`. */
+export const TextUnderline = Schema.Struct({
+  color: Schema.optionalKey(Color),
+  thickness: Schema.optionalKey(
+    Schema.Finite.check(
+      Schema.isBetween({
+        minimum: underlineBounds.thicknessMin,
+        maximum: underlineBounds.thicknessMax,
+      }),
+    ),
+  ),
+  offset: Schema.optionalKey(
+    Schema.Finite.check(
+      Schema.isBetween({
+        minimum: underlineBounds.offsetMin,
+        maximum: underlineBounds.offsetMax,
+      }),
+    ),
+  ),
+  style: Schema.optionalKey(Schema.Literals(underlineStyles)),
+});
+
+export type TextUnderline = typeof TextUnderline.Type;
+
 export const Typography = Schema.Struct({
   family: Schema.Union([
     Schema.Literals([...webFontFamilies, ...genericFontFamilies]),
     LocalFamily,
+    GoogleFamily,
   ]),
   weight: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })),
   italic: Schema.optionalKey(Schema.Boolean),
@@ -39,6 +169,10 @@ export const Typography = Schema.Struct({
   decoration: Schema.Literals(["none", "underline", "line-through"]),
   overflow: Schema.Literals(["visible", "clip", "ellipsis", "clamp"]),
   lines: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })),
+  opticalSizing: Schema.optionalKey(Schema.Literals(["auto", "none"])),
+  axes: Schema.optionalKey(FontAxes),
+  features: Schema.optionalKey(FontFeatures),
+  underline: Schema.optionalKey(TextUnderline),
 });
 
 export type Typography = typeof Typography.Type;

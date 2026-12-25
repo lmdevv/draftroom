@@ -1,8 +1,21 @@
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { cropImage } from "./image-fill.ts";
 import { Predicate } from "effect";
-import { type Layer, type LayerId, type Patch, type Point, type Box } from "@draftroom/core";
-import { insideParent, flowAxis, type Scene } from "./geometry.ts";
+import {
+  matrixDeterminant,
+  type Layer,
+  type LayerId,
+  type Patch,
+  type Point,
+  type Box,
+} from "@draftroom/core";
+import {
+  insideParent,
+  flowAxis,
+  unflippedLocalPoint,
+  worldMatrix,
+  type Scene,
+} from "./geometry.ts";
 import { relativePose } from "./hierarchy.ts";
 import { selectionBounds } from "./viewport.ts";
 import type { pixelSnapping } from "./pixel-snapping.ts";
@@ -80,8 +93,9 @@ function resizeOne(
 ): Patch | undefined {
   const [u, v] = directions[handle];
   const factor = options.centered ? 2 : 1;
-  const origin = insideParent(scene, item.id, start);
-  const current = insideParent(scene, item.id, end);
+  const toBoundsLocal = unflippedLocalPoint(item);
+  const origin = toBoundsLocal(insideParent(scene, item.parent, start));
+  const current = toBoundsLocal(insideParent(scene, item.parent, end));
   const parent = item.parent === null ? undefined : scene.byId.get(item.parent);
   const proportional = options.shift && u * v !== 0;
   const dx = (current.x - origin.x) * u * factor;
@@ -102,6 +116,9 @@ function resizeOne(
   const h = ((patch.height ?? item.height) - item.height) / 2;
   const fill = paintLayer(item, options.fillIndex).fill;
 
+  const sx = item.flipX === true ? -1 : 1;
+  const sy = item.flipY === true ? -1 : 1;
+
   const resizedPatch =
     options.crop === true && !Predicate.isString(fill) && fill.kind === "image"
       ? paintPatch(item, options.fillIndex, {
@@ -110,7 +127,10 @@ function resizeOne(
             fill,
             item,
             { width: patch.width ?? item.width, height: patch.height ?? item.height },
-            { x: options.centered ? -w : (u - 1) * w, y: options.centered ? -h : (v - 1) * h },
+            {
+              x: options.centered ? -w : (u * sx - 1) * w,
+              y: options.centered ? -h : (v * sy - 1) * h,
+            },
           ),
         })
       : patch;
@@ -158,7 +178,8 @@ export function transformSelection(
     if (Math.abs(delta) < 1e-9) return edits;
 
     for (const item of layers) {
-      const patch = { rotation: item.rotation + delta };
+      const parentDet = matrixDeterminant(worldMatrix(scene, item.parent));
+      const patch = { rotation: item.rotation + (parentDet < 0 ? -delta : delta) };
 
       if (
         single ||

@@ -346,6 +346,64 @@ describe("per-tab Web Lock identity and IndexedDB offline storage", () => {
     client.stop();
   });
 
+  it("handles a burst of confirmed edits without redoing all work for each one", async () => {
+    const backend = createMemoryCollabStorage();
+    const config = testRoomConfig("room_burst");
+    const names: string[] = [];
+
+    const client = new CollabClient(config, {
+      storageBackend: backend,
+      lockProvider: createMemoryLockProvider(),
+    });
+
+    await client.start({
+      ...quietHandlers(),
+      onRemoteReplica: (replica) => names.push(replicaToDesign(replica).name),
+    });
+    client.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.Welcome.make({
+          roomId: config.roomId,
+          role: "editor",
+          seq: ServerSeq.make(0),
+          snapshot: designToReplica(twoFrameDesign()),
+          patches: [],
+          peers: [],
+        }),
+      ),
+    );
+
+    const patches = Array.from({ length: 200 }, (_, index): SyncPatch => ({
+      opId: client.allocateOpId(),
+      ops: [{ op: "doc.name", value: "Edit " + String(index + 1) }],
+    }));
+
+    for (const patch of patches) client.enqueueLocalPatch(patch);
+    const savesBefore = backend.tabSaveCount() + backend.roomSaveCount();
+    names.length = 0;
+
+    for (const [index, patch] of patches.entries()) {
+      client.receiveServerMessage(
+        encodeServerMessage(
+          ServerMessage.cases.PatchAccepted.make({
+            confirmed: { serverSeq: ServerSeq.make(index + 1), patch },
+          }),
+        ),
+      );
+    }
+
+    await vi.waitFor(() => expect(client.getSnapshot().pendingCount).toBe(0));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(client.getSnapshot()).toMatchObject({ pendingCount: 0, lastSeq: 200 });
+    expect(names.at(-1)).toBe("Edit 200");
+    expect(names.length).toBeLessThan(20);
+    expect(backend.tabSaveCount() + backend.roomSaveCount() - savesBefore).toBeLessThan(40);
+    client.stop();
+
+    const saved = await backend.loadRoom(config.roomId);
+    expect(saved?.lastSeq).toBe(200);
+  });
+
   it("keeps every unsynced edit in the backup when several are rejected", async () => {
     const client = new CollabClient(testRoomConfig("room_rejections"), {
       storageBackend: createMemoryCollabStorage(),

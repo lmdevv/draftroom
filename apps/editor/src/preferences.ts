@@ -122,3 +122,59 @@ export type WheelSettings = LocalPreference<WheelOptions>;
 export function useWheelSettings(): WheelSettings {
   return useLocalPreference(wheelPreference);
 }
+
+const googleFontsPreference: PreferenceOptions<boolean> = {
+  key: "draftroom.google-fonts.v1",
+  codec: Schema.fromJsonString(Schema.Boolean),
+  defaultValue: true,
+  readWarning: "Could not read Google Fonts preference. Using the default until you change it.",
+  saveWarning: "Could not save Google Fonts preference. Changes apply to this tab only.",
+};
+
+let googleFontsTabFallback: boolean | undefined;
+
+/** Read the shared Google Fonts privacy preference outside React (used by exports and MCP). */
+export function isGoogleFontsEnabled(): boolean {
+  if (googleFontsTabFallback !== undefined) return googleFontsTabFallback;
+
+  if (!("localStorage" in globalThis)) return googleFontsPreference.defaultValue;
+
+  return Effect.runSync(
+    loadPreference(
+      googleFontsPreference.key,
+      googleFontsPreference.codec,
+      googleFontsPreference.defaultValue,
+    ).pipe(Effect.orElseSucceed(() => googleFontsPreference.defaultValue)),
+  );
+}
+
+/** Browser-persisted toggle controlling whether Draftroom may contact Google Fonts. */
+export type GoogleFontsPreference = {
+  /** Whether on-demand fetches to Google Fonts are allowed. */
+  readonly enabled: boolean;
+  /** Storage warning shown after a read or save failure, or `null` when healthy. */
+  readonly warning: string | null;
+  /** Apply a new Google Fonts preference and persist it when storage is available. */
+  readonly update: (enabled: boolean) => void;
+};
+
+/** Allow the user to turn off all network requests to Google Fonts. */
+export function useGoogleFontsPreference(): GoogleFontsPreference {
+  const { value: enabled, warning, update: rawUpdate } = useLocalPreference(googleFontsPreference);
+
+  function update(next: boolean) {
+    rawUpdate(next);
+
+    const persisted = Effect.runSync(
+      loadPreference(
+        googleFontsPreference.key,
+        googleFontsPreference.codec,
+        googleFontsPreference.defaultValue,
+      ).pipe(Effect.orElseSucceed(() => undefined)),
+    );
+
+    googleFontsTabFallback = persisted === next ? undefined : next;
+  }
+
+  return { enabled, warning, update };
+}

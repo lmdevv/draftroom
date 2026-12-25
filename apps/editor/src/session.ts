@@ -139,10 +139,12 @@ const sendLayer = Effect.fn("layer.send")(function* (
 ) {
   if (request.destination === "clipboard") return yield* copyLayer(scene, layer, request);
 
-  const { name, blob } = yield* exportLayer(scene, layer, request);
+  const { name, blob, missingFonts } = yield* exportLayer(scene, layer, request);
   yield* download(blob, name);
 
-  return "Downloaded " + name;
+  return missingFonts.length > 0
+    ? "Downloaded " + name + " (missing fonts: " + missingFonts.join(", ") + ")"
+    : "Downloaded " + name;
 });
 
 const initial = desktopKey
@@ -1473,6 +1475,12 @@ export const session = {
             ),
           VectorFailure: () => report("Could not export SVG."),
           HtmlFailure: (error) => report(error.reason),
+          ShaderAssetFailure: ({ reason }) =>
+            report(
+              reason === "AssetTimeout"
+                ? "Timed out waiting for shader image to load."
+                : "Could not export because a shader image failed to load.",
+            ),
           RasterFailure: ({ reason }) =>
             report(
               {

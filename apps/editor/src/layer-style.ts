@@ -2,9 +2,16 @@ import { hasStack, stackStyle } from "./stack-style.ts";
 import { imageStyle } from "./image-fill.ts";
 import { shaderStyle } from "./shader-render.ts";
 import { borderStyle } from "./borders.ts";
+import { outlineCss } from "./outline.ts";
 import type { CSSProperties } from "react";
 import { Predicate } from "effect";
-import { formatFilterCss, isShaderFill, visibleStroke, type Layer } from "@draftroom/core";
+import {
+  formatFilterCss,
+  isShaderFill,
+  layerTransformCss,
+  visibleStroke,
+  type Layer,
+} from "@draftroom/core";
 import { paintColor, shadowCss } from "./paint-css.ts";
 import { gradientCss, isGradient } from "./gradients.ts";
 import { radiusStyle } from "./corners.ts";
@@ -32,12 +39,13 @@ export function layerStyle(
     zIndex: node.pins != null && axis(parent) !== undefined ? 1 : undefined,
     left: free ? node.x : undefined,
     top: free ? node.y : undefined,
-    transform: "rotate(" + String(node.rotation) + "deg)",
+    transform: layerTransformCss(node),
     opacity: node.opacity,
     filter: formatFilterCss(node.filters, "layer"),
     backdropFilter: backdrop,
     WebkitBackdropFilter: backdrop,
     mixBlendMode: node.blendMode,
+    ...outlineCss(node.outline),
   };
 
   if (node.path) return placement;

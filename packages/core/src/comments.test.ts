@@ -278,6 +278,92 @@ it("preserves world-local-world round-trip across nested rotated layers", () => 
   }
 });
 
+it("follows pins on flipped layers and layers nested inside flipped and rotated frames", () => {
+  const page1 = PageId.make("page-flip");
+
+  const parentFrame: Layer = {
+    ...newLayer(LayerId.make("flip-frame"), "Frame", { x: 100, y: 60, width: 320, height: 200 }),
+    rotation: 30,
+    flipX: true,
+    flipY: false,
+  };
+
+  const childCard: Layer = {
+    ...newLayer(
+      LayerId.make("flip-card"),
+      "Rectangle",
+      { x: 40, y: 20, width: 120, height: 80 },
+      parentFrame.id,
+    ),
+    rotation: -20,
+    flipX: false,
+    flipY: true,
+  };
+
+  const pages = [{ id: page1, name: "Flip Page", layers: [parentFrame, childCard] }];
+
+  const byId = new Map<LayerId, Layer>([
+    [parentFrame.id, parentFrame],
+    [childCard.id, childCard],
+  ]);
+
+  // Point at asymmetric local offset (0.25, 0.25) = (30, 20) inside childCard.
+  const localPt = { x: 30, y: 20 };
+  const expectedWorld = layerLocalToWorld(byId, childCard.id, localPt);
+  assert.isDefined(expectedWorld);
+
+  // Check against direct transform: flipping childCard vertically moves y=20 (20 above center y=40) to +20 below center!
+  const unflippedChild: Layer = { ...childCard, flipX: false, flipY: false };
+  const unflippedParent: Layer = { ...parentFrame, flipX: false, flipY: false };
+
+  const unflippedById = new Map<LayerId, Layer>([
+    [unflippedParent.id, unflippedParent],
+    [unflippedChild.id, unflippedChild],
+  ]);
+
+  const unflippedWorld = layerLocalToWorld(unflippedById, childCard.id, localPt);
+  assert.isDefined(unflippedWorld);
+
+  // Flipped world coordinate MUST differ substantially from unflipped coordinate!
+  const distFromUnflipped = Math.hypot(
+    expectedWorld.x - unflippedWorld.x,
+    expectedWorld.y - unflippedWorld.y,
+  );
+
+  assert.isAbove(distFromUnflipped, 20);
+
+  // Round-trip world -> local -> world through flipped + rotated frame and flipped + rotated child.
+  const backLocal = worldToLayerLocal(byId, childCard.id, expectedWorld);
+  assert.isDefined(backLocal);
+  assert.isBelow(Math.abs(backLocal.x - localPt.x), 1e-9);
+  assert.isBelow(Math.abs(backLocal.y - localPt.y), 1e-9);
+
+  // Anchor creation and resolution round-trip, then flipping child horizontally moves the pin!
+  const anchor = createLayerCommentAnchor(pages, page1, childCard.id, expectedWorld);
+  const resolvedInitial = resolveCommentAnchor(pages, anchor);
+  assert.strictEqual(resolvedInitial.orphaned, false);
+  assert.isBelow(Math.abs(resolvedInitial.x - expectedWorld.x), 1e-9);
+  assert.isBelow(Math.abs(resolvedInitial.y - expectedWorld.y), 1e-9);
+
+  const flippedPages = [
+    {
+      id: page1,
+      name: "Flip Page",
+      layers: [parentFrame, { ...childCard, flipX: true }],
+    },
+  ];
+
+  const resolvedAfterFlip = resolveCommentAnchor(flippedPages, anchor);
+
+  const movedDist = Math.hypot(
+    resolvedAfterFlip.x - resolvedInitial.x,
+    resolvedAfterFlip.y - resolvedInitial.y,
+  );
+
+  // Flipping a 120px-wide child horizontally moves offsetX=0.25 (30px from left) to 90px -> 60px delta!
+  assert.isBelow(Math.abs(movedDist - 60), 1e-6);
+});
+
 it.effect("enforces comment authorization, reducer lifecycle, reactions, and unread state", () =>
   Effect.gen(function* () {
     const page1 = PageId.make("page-1");

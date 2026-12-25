@@ -1,20 +1,25 @@
+import { Predicate } from "effect";
 import { paintLayer } from "./fill-stack.ts";
 import type { ReactNode } from "react";
 import { borderSpace } from "./borders.ts";
-import type { LayerId } from "@draftroom/core";
+import { layerTransformCss, type LayerId } from "@draftroom/core";
 import { radiusStyle } from "./corners.ts";
 import { axis, type Scene } from "./geometry.ts";
 import { GradientHandles } from "./gradient-handles.tsx";
 import { LayoutGuides } from "./guide-overlay.tsx";
 import { SelectionBounds } from "./render-tree.tsx";
+import { SpacingHandles } from "./spacing-handles.tsx";
+import type { SpacingHandleKind } from "./spacing-handles.ts";
 
-type Handles = "transform" | { gradientIndex: number } | "none";
+type Handles = "transform" | { readonly gradientIndex: number } | "none";
 
 function renderBranch(
   scene: Scene,
   parent: LayerId | null,
   selected: ReadonlySet<LayerId>,
   guided: ReadonlySet<LayerId>,
+  spacingTarget: LayerId | undefined,
+  spacingActive: SpacingHandleKind | undefined,
   ancestors: ReadonlySet<LayerId>,
   zoom: number,
   handles: Handles,
@@ -33,8 +38,9 @@ function renderBranch(
     const hasProjectedDescendant = ancestors.has(child.id);
 
     const hasGuides = guided.has(child.id);
+    const hasSpacing = spacingTarget === child.id;
 
-    if (!isSelected && !hasGuides && !hasProjectedDescendant) continue;
+    if (!isSelected && !hasGuides && !hasSpacing && !hasProjectedDescendant) continue;
     const node = scene.byId.get(child.id);
 
     if (node === undefined || node.hidden) continue;
@@ -49,7 +55,7 @@ function renderBranch(
           width: node.width,
           height: node.height,
           zIndex: node.pins != null && axis(container) !== undefined ? 1 : undefined,
-          transform: "rotate(" + String(node.rotation) + "deg)",
+          transform: layerTransformCss(node),
           ...borderSpace(node.border),
           borderRadius: hasProjectedDescendant ? radiusStyle(node.radius) : undefined,
         }}
@@ -64,7 +70,17 @@ function renderBranch(
               overflow: node.overflow === "visible" ? "visible" : "hidden",
             }}
           >
-            {renderBranch(scene, node.id, selected, guided, ancestors, zoom, handles)}
+            {renderBranch(
+              scene,
+              node.id,
+              selected,
+              guided,
+              spacingTarget,
+              spacingActive,
+              ancestors,
+              zoom,
+              handles,
+            )}
           </div>
         ) : null}
         {isSelected ? (
@@ -75,10 +91,13 @@ function renderBranch(
               zoom={zoom}
               handles={handles === "transform"}
             />
-            {handles !== "none" && handles !== "transform" ? (
+            {!Predicate.isString(handles) ? (
               <GradientHandles layer={paintLayer(node, handles.gradientIndex)} zoom={zoom} />
             ) : null}
           </>
+        ) : null}
+        {hasSpacing ? (
+          <SpacingHandles scene={scene} layer={node} zoom={zoom} activeKind={spacingActive} />
         ) : null}
       </div>,
     );
@@ -95,18 +114,27 @@ export function SelectionProjection({
   scene,
   selected,
   guided,
+  spacingTarget,
+  spacingActive,
   zoom,
   handles,
 }: {
   readonly scene: Scene;
   readonly selected: ReadonlySet<LayerId>;
   readonly guided: ReadonlySet<LayerId>;
+  readonly spacingTarget?: LayerId | undefined;
+  readonly spacingActive?: SpacingHandleKind | undefined;
   readonly zoom: number;
   readonly handles: Handles;
 }): ReactNode {
   const ancestors = new Set<LayerId>();
 
-  for (const id of selected.union(guided)) {
+  const targets =
+    spacingTarget === undefined
+      ? selected.union(guided)
+      : selected.union(guided).union(new Set([spacingTarget]));
+
+  for (const id of targets) {
     let parent = scene.byId.get(id)?.parent ?? null;
 
     while (parent !== null && !ancestors.has(parent)) {
@@ -115,5 +143,15 @@ export function SelectionProjection({
     }
   }
 
-  return renderBranch(scene, null, selected, guided, ancestors, zoom, handles);
+  return renderBranch(
+    scene,
+    null,
+    selected,
+    guided,
+    spacingTarget,
+    spacingActive,
+    ancestors,
+    zoom,
+    handles,
+  );
 }

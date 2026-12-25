@@ -68,3 +68,58 @@ it("a height limit constrains both dimensions of a ratio-locked corner", () => {
     { ...item, width: 100, height: 50 },
   ]);
 });
+
+it("resizes flipped layers keeping the opposite visual edge anchored", () => {
+  const flipped: Layer = {
+    ...left,
+    x: 100,
+    y: 100,
+    width: 80,
+    height: 40,
+    flipX: true,
+    flipY: true,
+  };
+
+  const [east] = resize([flipped], "e", { x: 30, y: 0 }).layers;
+  assert.isDefined(east);
+  assert.equal(east.x, 100);
+  assert.equal(east.width, 110);
+  assert.equal(east.y, 100);
+  assert.equal(east.height, 40);
+
+  const [west] = resize([flipped], "w", { x: -20, y: 0 }).layers;
+  assert.isDefined(west);
+  assert.equal(west.x, 80);
+  assert.equal(west.width, 100);
+
+  // Resizing a child inside a horizontally-flipped parent maps world drag into parent local space.
+  const parent: Layer = {
+    ...newLayer(LayerId.make("parent"), "Frame", { x: 0, y: 0, width: 200, height: 100 }),
+    flipX: true,
+  };
+
+  const child = newLayer(
+    LayerId.make("child"),
+    "Rectangle",
+    { x: 20, y: 20, width: 60, height: 40 },
+    parent.id,
+  );
+
+  const doc = { version: 1, name: "Nested", layers: [parent, child] } as const;
+
+  // In parent space child spans [20, 80]; in world space (flipped across x=100) visual left is x=120 (local e).
+  const edits = transformSelection(
+    indexScene(doc),
+    new Set([child.id]),
+    "e",
+    { x: 120, y: 40 },
+    { x: 100, y: 40 },
+    { pixels: pixelSnapping(true), shift: false, centered: false },
+  );
+
+  const next = apply(doc, { kind: "change", edits });
+  const resizedChild = next.layers[1];
+  assert.isDefined(resizedChild);
+  assert.equal(resizedChild.x, 20);
+  assert.equal(resizedChild.width, 80);
+});

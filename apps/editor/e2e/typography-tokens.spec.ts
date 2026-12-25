@@ -49,6 +49,29 @@ async function setMetric(page: Page, name: string, value: string) {
   await input.press("Enter");
 }
 
+async function pickFont(page: Page, query: string, familyValue: string) {
+  await button(page, "Font family").click();
+  await page.getByRole("combobox", { name: "Search fonts" }).fill(query);
+  await page
+    .locator('[role="menuitemradio"][data-family="' + familyValue + '"]')
+    .first()
+    .click();
+}
+
+test("the font menu applies a typography token in one undo step", async ({ page }) => {
+  const id = await start(page);
+  await button(page, "Subhead").click();
+  await expect(binding(page)).toHaveValue("");
+  await button(page, "Font family").click();
+  await page.getByRole("combobox", { name: "Search fonts" }).fill("Harbour");
+  await page.locator('[data-token="' + id + '"]').click();
+  await expect(binding(page)).toHaveValue(id);
+  await expect(label(page, "Subhead")).toHaveCSS("font-family", "serif");
+  await expect(label(page, "Subhead")).toHaveCSS("font-weight", "700");
+  await button(page, "Undo").click();
+  await expect(label(page, "Subhead")).not.toHaveCSS("font-family", "serif");
+});
+
 test("Quay edits a shared style across pages in one undo step and reopens the file", async ({
   page,
 }, info) => {
@@ -65,7 +88,7 @@ test("Quay edits a shared style across pages in one undo step and reopens the fi
   const before = await saved(page);
   await button(page, "Edit typography token").click();
   await field(page, "Typography token name").fill("Tide report");
-  await field(page, "Font family").selectOption("monospace");
+  await pickFont(page, "Monospace", "monospace");
   await field(page, "Font weight").selectOption("500");
   await setMetric(page, "Token font size", "27");
   await setMetric(page, "Line height", "36px");
@@ -156,7 +179,7 @@ test("word edits preserve both tokens, local changes detach just the overridden 
   await expect(binding(page)).toHaveValue("");
   await binding(page).selectOption(id);
   await button(page, "Edit typography token").click();
-  await field(page, "Font family").selectOption("sans-serif");
+  await pickFont(page, "Sans-serif", "sans-serif");
   await button(page, "Cancel").click();
   await expect(label(page, "Masthead")).toHaveCSS("font-family", "serif");
   await button(page, "Edit typography token").click();

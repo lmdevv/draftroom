@@ -255,8 +255,19 @@ test.describe("canvas comments and comment MCP tools", () => {
       await expect(popoverB.getByRole("button", { name: "Resolve comment" })).toBeDisabled();
       await expect(pinOnB).toHaveAttribute("data-comment-unread", "false");
 
-      // Bob opens image attachment in lightbox and closes via Escape.
-      await popoverB.getByRole("button", { name: "Open attachment mockup.png" }).click();
+      // Bob opens image attachment in lightbox and closes via Escape (loaded lazily over authorized HTTP!).
+      const attButtonB = popoverB.getByRole("button", { name: "Open attachment mockup.png" });
+      await expect(attButtonB.locator("img")).toBeVisible();
+      await expect
+        .poll(() =>
+          attButtonB
+            .locator("img")
+            .evaluate(
+              (img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0,
+            ),
+        )
+        .toBe(true);
+      await attButtonB.click();
       const lightboxB = pageB.getByTestId("comment-lightbox");
       await expect(lightboxB).toBeVisible();
       await pageB.screenshot({ path: info.outputPath("comments-lightbox.png") });
@@ -810,6 +821,111 @@ test.describe("canvas comments and comment MCP tools", () => {
       await expect(page.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
     } finally {
       await editor.client.close();
+    }
+  });
+
+  test("tracks pins on flipped layers inside flipped/rotated frames and keeps C and S shortcuts isolated in editor and viewer modes", async ({
+    browser,
+  }) => {
+    const page1 = PageId.make("page-flip");
+
+    const flippedFrame = {
+      ...newLayer(LayerId.make("flip-frame"), "Frame", { x: 80, y: 60, width: 420, height: 300 }),
+      name: "Flipped Frame",
+      rotation: 20,
+      flipX: true,
+    };
+
+    const flippedCard = {
+      ...newLayer(
+        LayerId.make("flip-card"),
+        "Rectangle",
+        { x: 60, y: 40, width: 160, height: 100 },
+        flippedFrame.id,
+      ),
+      name: "Flipped Card",
+      fill: "#6346ed",
+      flipY: true,
+    };
+
+    const room = await createMemberRoom(server, {
+      design: {
+        version: 2,
+        name: "Flips & Shortcuts",
+        activePageId: page1,
+        pages: [{ id: page1, name: "Flip Page", layers: [flippedFrame, flippedCard] }],
+      },
+    });
+
+    const ctxEditor = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const ctxViewer = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const pageEditor = await ctxEditor.newPage();
+    const pageViewer = await ctxViewer.newPage();
+
+    try {
+      await Promise.all([
+        pageEditor.goto(roomUrl(server.wsUrl, room.roomId, room.aliceToken, "Alice", "#6346ed")),
+        pageViewer.goto(roomUrl(server.wsUrl, room.roomId, room.bobViewerToken, "Bob", "#e04f5f")),
+      ]);
+
+      await Promise.all([waitSynced(pageEditor), waitSynced(pageViewer)]);
+
+      // 1. Shortcut isolation in editor mode: S opens shader menu without activating Comment; Escape + C activates Comment without opening shader menu.
+      await pageEditor.keyboard.press("s");
+      const shaderDialog = pageEditor.getByRole("dialog", { name: "Shaders" });
+      await expect(shaderDialog).toBeVisible();
+      await expect(pageEditor.locator("main")).not.toHaveAttribute("data-comment-tool", "true");
+
+      // Typing "c" inside shader search filters shaders and does NOT activate Comment tool.
+      await pageEditor.keyboard.press("c");
+      await expect(pageEditor.locator("main")).not.toHaveAttribute("data-comment-tool", "true");
+
+      await pageEditor.keyboard.press("Escape");
+      await expect(shaderDialog).toBeHidden();
+
+      await pageEditor.keyboard.press("c");
+      await expect(pageEditor.locator("main")).toHaveAttribute("data-comment-tool", "true");
+      await expect(shaderDialog).toBeHidden();
+
+      // 2. Shortcut isolation in viewer mode: S never opens shader menu; C activates Comment for team viewer.
+      await pageViewer.keyboard.press("s");
+      await expect(pageViewer.getByRole("dialog", { name: "Shaders" })).toHaveCount(0);
+      await pageViewer.keyboard.press("c");
+      await expect(pageViewer.locator("main")).toHaveAttribute("data-comment-tool", "true");
+
+      // 3. Place pin off-center on the flipped card inside the flipped & rotated frame!
+      const cardRectBefore = await box(pageEditor.locator('[data-id="flip-card"]'));
+      const clickX = cardRectBefore.x + cardRectBefore.width * 0.25;
+      const clickY = cardRectBefore.y + cardRectBefore.height * 0.35;
+      await pageEditor.mouse.click(clickX, clickY);
+
+      const composer = pageEditor.getByTestId("comment-composer");
+      await composer.getByLabel("New comment").fill("Pinned inside flipped rotated frame");
+      await composer.getByRole("button", { name: "Post", exact: true }).click();
+      await pageEditor
+        .getByTestId("comment-thread-popover")
+        .getByRole("button", { name: "Close thread" })
+        .click();
+      await pageEditor.keyboard.press("v");
+
+      const pin = pageEditor.locator("[data-comment-pin]").first();
+      const pinBefore = await box(pin);
+      expect(Math.abs(pinBefore.x + pinBefore.width / 2 - clickX)).toBeLessThan(18);
+      expect(Math.abs(pinBefore.y + pinBefore.height / 2 - clickY)).toBeLessThan(18);
+
+      // Flip the card horizontally via Shift+H -> pin mirrors across the card's horizontal axis!
+      await pageEditor.getByRole("button", { name: "Flipped Card", exact: true }).click();
+      await pageEditor.keyboard.press("Shift+H");
+
+      await expect
+        .poll(async () => {
+          const after = await box(pin);
+
+          return Math.hypot(after.x - pinBefore.x, after.y - pinBefore.y);
+        })
+        .toBeGreaterThan(30);
+    } finally {
+      await Promise.all([ctxEditor.close(), ctxViewer.close()]);
     }
   });
 });

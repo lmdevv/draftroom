@@ -199,7 +199,9 @@ export function SnapFeedback({ guides, camera }: { guides: GuideFrame; camera: C
     <svg className="measurements" role="img" aria-label="Smart guides" width="100%" height="100%">
       <g
         transform={
-          "translate(" + String(x) + " " + String(y) + ") rotate(" + String(origin.rotation) + ")"
+          "matrix(" +
+          [origin.matrix.a, origin.matrix.b, origin.matrix.c, origin.matrix.d, x, y].join(" ") +
+          ")"
         }
       >
         {lines.map(({ axis, start, end }) => {

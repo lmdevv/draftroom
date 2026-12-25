@@ -11,7 +11,8 @@ import {
   TypographyToken,
   TypographyTokenId,
 } from "./model.ts";
-import { DividerId, PageIcon, PageId, PageName } from "./pages.ts";
+import { PageFill } from "./page-fill.ts";
+import { DividerId, PageIcon, PageId, PageName, type DesignFile } from "./pages.ts";
 import { OrderKey } from "./order-key.ts";
 import {
   CommentAction,
@@ -163,6 +164,9 @@ export const optionalLayerFields = [
   "textStroke",
   "shadows",
   "filters",
+  "outline",
+  "flipX",
+  "flipY",
   "blendMode",
   "group",
   "pins",
@@ -277,6 +281,9 @@ export const LayerFieldSet = Schema.Union([
   Schema.Struct({ field: Schema.Literal("textStroke"), value: layerBodyFields.textStroke.schema }),
   Schema.Struct({ field: Schema.Literal("shadows"), value: layerBodyFields.shadows.schema }),
   Schema.Struct({ field: Schema.Literal("filters"), value: layerBodyFields.filters.schema }),
+  Schema.Struct({ field: Schema.Literal("outline"), value: layerBodyFields.outline.schema }),
+  Schema.Struct({ field: Schema.Literal("flipX"), value: layerBodyFields.flipX.schema }),
+  Schema.Struct({ field: Schema.Literal("flipY"), value: layerBodyFields.flipY.schema }),
   Schema.Struct({ field: Schema.Literal("blendMode"), value: layerBodyFields.blendMode.schema }),
   Schema.Struct({ field: Schema.Literal("group"), value: layerBodyFields.group.schema }),
   Schema.Struct({ field: Schema.Literal("pins"), value: layerBodyFields.pins.schema }),
@@ -372,11 +379,13 @@ export const PatchOp = Schema.Union([
     id: PageId,
     name: PageName,
     icon: Schema.optionalKey(PageIcon),
+    fill: Schema.optionalKey(PageFill),
     order: OrderKey,
   }),
   Schema.Struct({ op: Schema.Literal("page.alive"), id: PageId, value: Schema.Boolean }),
   Schema.Struct({ op: Schema.Literal("page.name"), id: PageId, value: PageName }),
   Schema.Struct({ op: Schema.Literal("page.icon"), id: PageId, value: Schema.NullOr(PageIcon) }),
+  Schema.Struct({ op: Schema.Literal("page.fill"), id: PageId, value: Schema.NullOr(PageFill) }),
   Schema.Struct({ op: Schema.Literal("page.order"), id: PageId, value: OrderKey }),
 
   // Divider registers
@@ -557,13 +566,28 @@ export const ConfirmedPatch = Schema.Struct({
 
 export type ConfirmedPatch = typeof ConfirmedPatch.Type;
 
-export const PageRecord = Schema.Struct({
+const pageRecordSchema = Schema.Struct({
   id: PageId,
   alive: Schema.Boolean,
   name: PageName,
   icon: Schema.optionalKey(PageIcon),
+  fill: Schema.optionalKey(PageFill),
   order: OrderKey,
 });
+
+type PageSchemaProof = RequireAllTrue<{
+  readonly pageFieldsMatchModel: ExactEqual<
+    Exclude<keyof DesignFile["pages"][number], "layers">,
+    Exclude<keyof typeof pageRecordSchema.Type, "alive" | "order">
+  >;
+}>;
+
+/** A saved page field that has no place in the synced record fails to compile here. */
+function verifiedPageRecord<T>(_proof: PageSchemaProof, record: T): T {
+  return record;
+}
+
+export const PageRecord = verifiedPageRecord({ pageFieldsMatchModel: true }, pageRecordSchema);
 
 export type PageRecord = typeof PageRecord.Type;
 

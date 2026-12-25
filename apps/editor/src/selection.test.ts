@@ -1,7 +1,7 @@
 import { assert, it } from "vitest";
 import { LayerId, newLayer } from "@draftroom/core";
 import { indexScene } from "./geometry.ts";
-import { pointerTarget } from "./selection.ts";
+import { pointerTarget, protectionEdits } from "./selection.ts";
 
 const box = { x: 0, y: 0, width: 120, height: 120 };
 
@@ -57,4 +57,26 @@ it("protects locked and hidden ancestors even when their children were selected"
       assert.isUndefined(pointerTarget(scene, icon.id, new Set(), mode));
     }
   }
+});
+
+it("unlocks every locked layer on the page in one edit map and skips when none are locked", () => {
+  const lockedPage = { ...page, locked: true };
+  const lockedBadge = { ...badge, locked: true };
+  const lockedIcon = { ...icon, locked: true };
+  const layers = [lockedPage, deck, row, lockedBadge, tag, caption, other, lockedIcon];
+
+  const edits = protectionEdits(layers, new Set(), "locked", true);
+  assert.deepEqual(
+    [...edits.entries()],
+    [
+      [lockedPage.id, { locked: false }],
+      [lockedBadge.id, { locked: false }],
+      [lockedIcon.id, { locked: false }],
+    ],
+  );
+
+  assert.equal(
+    protectionEdits([page, deck, row, badge, tag], new Set([badge.id]), "locked", true).size,
+    0,
+  );
 });

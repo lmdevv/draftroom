@@ -392,8 +392,7 @@ test.describe("Safari viewing mode", () => {
       fire("gesturechange", 1.2);
       fire("gestureend", 1.2);
     });
-    const pinchZoomed = await zoomReadout.textContent();
-    expect(pinchZoomed).not.toBe(zoomedIn);
+    await expect(zoomReadout).not.toHaveText(zoomedIn ?? "");
 
     await button(page, "Zoom to fit").click();
 

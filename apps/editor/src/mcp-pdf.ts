@@ -52,13 +52,24 @@ export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
     if (pixels > pixelBudget) return yield* new InvalidPdfExport({ reason: "PdfTooLarge" });
   }
 
-  const images = yield* Effect.forEach(boards, ({ scene, node, bounds }) =>
+  const rendered = yield* Effect.forEach(boards, ({ scene, node, bounds }) =>
     screenshot(scene, node, scale).pipe(
-      Effect.map(({ png }) => ({ width: bounds.width, height: bounds.height, png })),
+      Effect.map(({ png, missingFonts }) => ({
+        image: { width: bounds.width, height: bounds.height, png },
+        missingFonts,
+      })),
     ),
   );
 
-  const pdf = yield* encodePdf(images);
+  const missingSet = new Set<string>();
+
+  for (const item of rendered) {
+    for (const family of item.missingFonts) missingSet.add(family);
+  }
+
+  const missingFonts = Array.from(missingSet);
+
+  const pdf = yield* encodePdf(rendered.map((item) => item.image));
 
   if (pdf.length > maxEncodedLength) return yield* new InvalidPdfExport({ reason: "PdfTooLarge" });
 
@@ -71,7 +82,7 @@ export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
   }));
 
   return {
-    data: { pages, order, scale },
+    data: { pages, order, scale, ...(missingFonts.length > 0 && { missingFonts }) },
     attachment: { mimeType: "application/pdf" as const, data: pdf },
   };
 });

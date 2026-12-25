@@ -1251,7 +1251,7 @@
         "productTest": "apps/editor/e2e/shaders.spec.ts",
         "parityComparison": null
       },
-      "notes": "Mesh, grain and halftone procedural fills render deterministically inside rounded clipped layer bounds with editable colors, scale, intensity, seed, speed and pause toggle. Raster, SVG, offline HTML, CSS and React/Tailwind exports emit deterministic static PNG data-URI fallbacks plus draftroom-shader configuration metadata and round-trip on HTML import. Unit tests live in packages/core/src/shaders.test.ts and apps/editor/src/shader-render.test.ts. Direct Paper comparison remains pending."
+      "notes": "Shader fills draw with WebGL2 at the library's resolution and fall back to a static frame without it. Raster, SVG, offline HTML, CSS and React exports use static frames, and React can also use live shaders. Older mesh and grain fills open as the matching shaders. Older halftone fills open as dots that keep every color but not the smooth color fade. Unit tests live in packages/core/src/shaders.test.ts and apps/editor/src/shader-render.test.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "rendering.high-dpi-performance",
@@ -2238,7 +2238,7 @@
       "id": "rendering.shader-library",
       "area": "rendering",
       "title": "Full shader library",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Open the shader menu and place each shader or image filter as a layer.",
       "acceptanceCriteria": [
         "The menu offers the 29 shaders that Paper lists, grouped as image filters, logo animations and effects.",
@@ -2246,10 +2246,10 @@
         "Animation, pause, undo, reload and export work for every shader."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/shaders.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. Draftroom has mesh, grain and halftone. The @paper-design/shaders package is licensed under Apache-2.0, so it can be used with attribution."
+      "notes": "Press S to open the menu. It has 30 shaders from @paper-design/shaders 0.0.84 (Apache-2.0), one more than Paper listed on 2026-12-25. Each has its own controls and presets, and image shaders accept an image. A browser test checks that every shader animates, reloads and matches its PNG export. Direct Paper comparison remains pending."
     },
     {
       "id": "rendering.filters",
@@ -2272,33 +2272,33 @@
       "id": "rendering.outline",
       "area": "rendering",
       "title": "Outline separate from border",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Give one layer both an outline and a border.",
       "acceptanceCriteria": [
         "The outline has its own width, style, colour, offset and visibility and does not affect layout.",
         "Outline and border both survive export and reload."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/outline.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. Paper lists Outline and Border as separate panels."
+      "notes": "The outline has its own panel and does not affect layout. It syncs in shared rooms. Direct Paper comparison remains pending."
     },
     {
       "id": "rendering.selection-colors",
       "area": "rendering",
       "title": "Edit every colour in a selection",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Select several layers and change one shared colour.",
       "acceptanceCriteria": [
         "The panel lists each distinct colour with the number of layers that use it.",
         "Changing a colour updates every use in one undo step."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/selection-colors.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "The panel covers fills, gradients, shader settings, borders, outlines, shadows, text, runs and underlines. Editing a color bound to a token detaches the selected layers and leaves the token alone. Direct Paper comparison remains pending."
     },
     {
       "id": "rendering.oklch-colors",
@@ -2320,109 +2320,109 @@
       "id": "canvas.flip-and-rotate",
       "area": "canvas",
       "title": "Flip and rotate from the inspector",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Flip a selection horizontally or vertically and rotate it in steps.",
       "acceptanceCriteria": [
         "Flip buttons mirror content and survive export and reload.",
         "The rotate button turns the selection by a quarter turn in one undo step."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/flip-rotate.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. The Layout panel has one rotate button and two flip buttons."
+      "notes": "Flips and quarter turns work on one layer or a selection about its shared center, and sync in shared rooms. Direct Paper comparison remains pending."
     },
     {
       "id": "canvas.gap-padding-handles",
       "area": "canvas",
       "title": "Drag gap and padding on the canvas",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Change the gap and padding of a flex frame with canvas handles.",
       "acceptanceCriteria": [
         "Handles appear for each gap and padding edge and show the value while dragging.",
         "A drag is one undo step and layout reflows during it."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/gap-padding-handles.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "Handles also work on rotated and flipped frames, and Escape cancels a drag. Direct Paper comparison remains pending."
     },
     {
       "id": "canvas.page-fill",
       "area": "canvas",
       "title": "Page background fill",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Set the canvas colour of a page.",
       "acceptanceCriteria": [
         "The inspector edits the page colour and opacity when nothing is selected.",
         "The value is saved per page."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/page-fill.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. The default page colour is EEEEEE."
+      "notes": "With nothing selected, the inspector edits the page color and opacity. Pages without one keep the earlier canvas color. The color syncs in shared rooms. Direct Paper comparison remains pending."
     },
     {
       "id": "canvas.unlock-all",
       "area": "canvas",
       "title": "Unlock every layer",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Press Command, Shift, Option and L.",
       "acceptanceCriteria": ["Every locked layer on the page is unlocked in one undo step."],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/unlock-all.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/docs/support."
+      "notes": "Command or Ctrl, Shift, Alt and L unlocks every layer on the page. Direct Paper comparison remains pending."
     },
     {
       "id": "text.font-axes-and-features",
       "area": "text",
       "title": "Font axes and OpenType features",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Edit variable axes and OpenType features of a text layer.",
       "acceptanceCriteria": [
         "Each visible axis of a variable font has a control, including automatic optical size.",
         "OpenType features can be toggled and survive weight changes, export and reload."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/google-fonts.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "The Text details panel reads axes and OpenType features from the font file itself and hides axes the font marks as hidden. Automatic optical size can be turned off. Tests use a local copy of the Google Fonts responses. The real service was checked by hand on 2026-12-25. Direct Paper comparison remains pending."
     },
     {
       "id": "text.font-favorites",
       "area": "text",
       "title": "Favourite fonts and tokens in the font menu",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Mark a font as a favourite and pick it again.",
       "acceptanceCriteria": [
         "Favourites persist and appear first.",
         "Typography tokens can be applied from the same menu."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/typography-tokens.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "Favourites appear first and persist per browser; see also apps/editor/e2e/google-fonts.spec.ts. Typography tokens are listed in the same menu and apply in one undo step. Direct Paper comparison remains pending."
     },
     {
       "id": "text.decoration-panel",
       "area": "text",
       "title": "Underline style panel",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Edit the style of an underline.",
       "acceptanceCriteria": [
         "Colour, thickness, offset and line style can be changed and exported."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/google-fonts.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. Text layers have an Underline panel."
+      "notes": "The Underline section edits colour, thickness, offset and line style, and exports them. Direct Paper comparison remains pending."
     },
     {
       "id": "output.video-export",

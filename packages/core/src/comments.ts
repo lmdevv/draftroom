@@ -1,5 +1,6 @@
 import { Array as Arr, Effect, Schema } from "effect";
 import { LayerId, PageId, type Layer } from "./model.ts";
+import { applyMatrix, invertOrthogonal, layerMatrix } from "./transforms.ts";
 
 /** Maximum character length for a single plain-text comment body. */
 export const MAX_COMMENT_BODY_LENGTH = 4000;
@@ -794,49 +795,49 @@ function defaultContentOffset(layer: Layer): CommentPoint {
   return { x: -inset, y: -inset };
 }
 
-/** Transform a point from a layer's local box space into its parent's content space. */
+/** Transform a point from a layer's local box space into its parent's content space (including rotation and flips). */
 export function layerLocalToParent(
-  layer: Pick<Layer, "x" | "y" | "width" | "height" | "rotation">,
+  layer: Pick<Layer, "x" | "y" | "width" | "height" | "rotation" | "flipX" | "flipY">,
   local: CommentPoint,
 ): CommentPoint {
-  if (layer.rotation === 0) {
+  if (layer.rotation === 0 && layer.flipX !== true && layer.flipY !== true) {
     return { x: local.x + layer.x, y: local.y + layer.y };
   }
 
-  const radians = (layer.rotation * Math.PI) / 180;
-  const cos = Math.cos(radians);
-  const sin = Math.sin(radians);
   const halfWidth = layer.width / 2;
   const halfHeight = layer.height / 2;
-  const lx = local.x - halfWidth;
-  const ly = local.y - halfHeight;
+
+  const mapped = applyMatrix(layerMatrix(layer), {
+    x: local.x - halfWidth,
+    y: local.y - halfHeight,
+  });
 
   return {
-    x: lx * cos - ly * sin + layer.x + halfWidth,
-    y: lx * sin + ly * cos + layer.y + halfHeight,
+    x: mapped.x + layer.x + halfWidth,
+    y: mapped.y + layer.y + halfHeight,
   };
 }
 
-/** Transform a point from a layer's parent content space into the layer's local box space. */
+/** Transform a point from a layer's parent content space into the layer's local box space (including rotation and flips). */
 export function parentToLayerLocal(
-  layer: Pick<Layer, "x" | "y" | "width" | "height" | "rotation">,
+  layer: Pick<Layer, "x" | "y" | "width" | "height" | "rotation" | "flipX" | "flipY">,
   parentPoint: CommentPoint,
 ): CommentPoint {
-  if (layer.rotation === 0) {
+  if (layer.rotation === 0 && layer.flipX !== true && layer.flipY !== true) {
     return { x: parentPoint.x - layer.x, y: parentPoint.y - layer.y };
   }
 
-  const radians = (-layer.rotation * Math.PI) / 180;
-  const cos = Math.cos(radians);
-  const sin = Math.sin(radians);
   const halfWidth = layer.width / 2;
   const halfHeight = layer.height / 2;
-  const dx = parentPoint.x - (layer.x + halfWidth);
-  const dy = parentPoint.y - (layer.y + halfHeight);
+
+  const mapped = applyMatrix(invertOrthogonal(layerMatrix(layer)), {
+    x: parentPoint.x - (layer.x + halfWidth),
+    y: parentPoint.y - (layer.y + halfHeight),
+  });
 
   return {
-    x: dx * cos - dy * sin + halfWidth,
-    y: dx * sin + dy * cos + halfHeight,
+    x: mapped.x + halfWidth,
+    y: mapped.y + halfHeight,
   };
 }
 

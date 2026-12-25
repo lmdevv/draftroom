@@ -4,7 +4,8 @@ import { VectorPath } from "./path.ts";
 import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 import { Predicate, Schema, SchemaTransformation, Struct } from "effect";
 import { LayerFilter, migrateLegacyBlur } from "./filters.ts";
-import { ShaderFill } from "./shaders.ts";
+import { Outline } from "./outline.ts";
+import { isShaderKind, ShaderFill } from "./shaders.ts";
 import { Typography, typographyOf } from "./typography.ts";
 
 export const PageId = Schema.NonEmptyString.pipe(Schema.brand("PageId"));
@@ -194,10 +195,7 @@ export type Fill = typeof Fill.Type;
 
 /** Narrow a layer fill to a procedural shader or texture fill. */
 export function isShaderFill(fill: Fill): fill is ShaderFill {
-  return (
-    !Predicate.isString(fill) &&
-    (fill.kind === "mesh" || fill.kind === "grain" || fill.kind === "halftone")
-  );
+  return !Predicate.isString(fill) && isShaderKind(fill.kind);
 }
 
 /** One independently visible paint in a front-to-back fill stack. */
@@ -513,6 +511,7 @@ const layerFields = {
   themeMode: Schema.optionalKey(Schema.NullOr(ThemeModeId)),
   numberBindings: Schema.optionalKey(numberBindings),
   border: Schema.optionalKey(border),
+  outline: Schema.optionalKey(Outline),
   textStroke: Schema.optionalKey(stroke),
   shadows: Schema.optionalKey(Schema.Array(shadow)),
   filters: Schema.optionalKey(Schema.Array(LayerFilter)),
@@ -535,6 +534,8 @@ const layerFields = {
   width: dimension,
   height: dimension,
   rotation: Schema.Finite,
+  flipX: Schema.optionalKey(Schema.Boolean),
+  flipY: Schema.optionalKey(Schema.Boolean),
   fill: Fill,
   opacity,
   radius,

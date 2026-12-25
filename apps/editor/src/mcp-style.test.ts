@@ -1,6 +1,15 @@
 import { assert, describe, it } from "vitest";
 import { Effect, Predicate, Schema } from "effect";
-import { commit, LayerId, newLayer, type Layer, type Patch, type Sheet } from "@draftroom/core";
+import {
+  commit,
+  FontAxisTag,
+  FontFeatureTag,
+  LayerId,
+  newLayer,
+  type Layer,
+  type Patch,
+  type Sheet,
+} from "@draftroom/core";
 import { InvalidStyle, stylePatch } from "./mcp-style.ts";
 
 const rect = newLayer(LayerId.make("rect"), "Rectangle", { x: 10, y: 20, width: 120, height: 80 });
@@ -405,6 +414,90 @@ describe("corner edits", () => {
   });
 });
 
+describe("Google Fonts, variable axes, OpenType features and underline styles", () => {
+  it("merges multiple typography properties in one update_styles payload", () => {
+    const patch = succeedPatch(text, {
+      fontFamily: "Playfair Display",
+      fontWeight: 600,
+      fontStyle: "italic",
+      fontOpticalSizing: "none",
+      fontVariationSettings: '"opsz" 32, "wdth" 110',
+      fontFeatureSettings: '"smcp" 1, "tnum" on, "liga" off',
+      textDecoration: "underline",
+      textDecorationColor: "#e11d48",
+      textDecorationThickness: "2.5px",
+      textUnderlineOffset: "4px",
+      textDecorationStyle: "wavy",
+    });
+
+    assert.equal(patch.bold, false);
+    assert.equal(patch.typography?.family, "google:Playfair Display");
+    assert.equal(patch.typography?.weight, 600);
+    assert.equal(patch.typography?.italic, true);
+    assert.equal(patch.typography?.opticalSizing, "none");
+    assert.deepEqual(patch.typography?.axes, {
+      [FontAxisTag.make("opsz")]: 32,
+      [FontAxisTag.make("wdth")]: 110,
+    });
+    assert.deepEqual(patch.typography?.features, {
+      [FontFeatureTag.make("smcp")]: 1,
+      [FontFeatureTag.make("tnum")]: 1,
+      [FontFeatureTag.make("liga")]: 0,
+    });
+    assert.equal(patch.typography?.decoration, "underline");
+    assert.deepEqual(patch.typography?.underline, {
+      color: "#e11d48",
+      thickness: 2.5,
+      offset: 4,
+      style: "wavy",
+    });
+
+    const cleared = succeedPatch(
+      { ...text, ...patch },
+      {
+        "font-variation-settings": "normal",
+        "font-feature-settings": "normal",
+        "text-decoration-color": "auto",
+        "text-decoration-thickness": "auto",
+        "text-underline-offset": "auto",
+      },
+    );
+
+    assert.equal(cleared.typography?.axes, undefined);
+    assert.equal(cleared.typography?.features, undefined);
+    assert.deepEqual(cleared.typography?.underline, { style: "wavy" });
+  });
+
+  it("rejects URL font families, malformed axis/feature tags and out-of-range underline bounds", () => {
+    assert.equal(
+      failStyle(text, { fontFamily: "https://fonts.googleapis.com/css2?family=Inter" }).property,
+      "fontFamily",
+    );
+    assert.equal(
+      failStyle(text, { fontVariationSettings: '"bad" 10' }).property,
+      "fontVariationSettings",
+    );
+    assert.equal(
+      failStyle(text, { fontFeatureSettings: '"smcp" 120' }).property,
+      "fontFeatureSettings",
+    );
+    assert.equal(
+      failStyle(text, { textDecorationThickness: "0.1px" }).property,
+      "textDecorationThickness",
+    );
+    assert.equal(failStyle(text, { textUnderlineOffset: "200px" }).property, "textUnderlineOffset");
+    assert.equal(
+      failStyle(text, { textDecorationStyle: "groove" }).property,
+      "textDecorationStyle",
+    );
+    assert.equal(failStyle(rect, { fontFamily: "Inter" }).property, "fontFamily");
+    assert.equal(
+      failStyle(text, { textDecoration: "underline", "text-decoration-line": "none" }).property,
+      "text-decoration-line",
+    );
+  });
+});
+
 describe("stylePatch filter and backdropFilter updates", () => {
   it("parses ordered CSS filter chains, preserves the other target, and accepts legacy blur inputs", () => {
     const patch = succeedPatch(rect, {
@@ -462,5 +555,55 @@ describe("stylePatch filter and backdropFilter updates", () => {
         .property,
       "-webkit-backdrop-filter",
     );
+  });
+});
+
+describe("stylePatch outline and transform updates", () => {
+  it("parses outline shorthand and longhand properties separately from borders", () => {
+    const shorthand = succeedPatch(rect, {
+      outline: "3px dashed #e11d48",
+      "outline-offset": "5px",
+    });
+
+    assert.deepEqual(shorthand.outline, {
+      width: 3,
+      style: "dashed",
+      color: "#e11d48",
+      offset: 5,
+      enabled: true,
+    });
+
+    assert.isDefined(shorthand.outline);
+    const cleared = succeedPatch({ ...rect, outline: shorthand.outline }, { outline: "none" });
+    assert.equal(cleared.outline?.enabled, false);
+    assert.equal(cleared.outline?.width, 0);
+
+    const longhand = succeedPatch(rect, {
+      outlineWidth: 2,
+      outlineStyle: "dotted",
+      outlineColor: "rgba(15, 118, 110, 0.5)",
+      outlineOffset: -4,
+    });
+
+    assert.deepEqual(longhand.outline, {
+      width: 2,
+      style: "dotted",
+      color: "#0f766e",
+      opacity: 0.5,
+      offset: -4,
+      enabled: true,
+    });
+
+    assert.equal(failStyle(group, { outline: "2px solid #000000" }).property, "outline");
+    assert.equal(failStyle(rect, { outlineStyle: "wavy" }).property, "outlineStyle");
+  });
+
+  it("parses transform rotation and flips", () => {
+    const flipped = succeedPatch(rect, { transform: "rotate(90deg) scale(-1, 1)" });
+    assert.deepEqual(flipped, { rotation: 90, flipX: true, flipY: false });
+
+    const reset = succeedPatch(rect, { transform: "none" });
+    assert.deepEqual(reset, { rotation: 0, flipX: false, flipY: false });
+    assert.equal(failStyle(rect, { transform: "skewX(20deg)" }).property, "transform");
   });
 });

@@ -31,12 +31,14 @@ import {
   MousePointer2,
   PenTool,
   Pin as PinIcon,
+  Sparkles,
   Square,
   Trash2,
   Type,
   Ungroup,
 } from "lucide-react";
 import {
+  activePage,
   formatFilterCss,
   isBreakpointArtboard,
   typographyOf,
@@ -53,17 +55,20 @@ import { ResizeControls, RenderedSize } from "./resize-controls.tsx";
 import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
 import type { SampleTarget } from "./eyedropper.tsx";
-import type { DeepSelection, WheelSettings } from "./preferences.ts";
+import type { DeepSelection, GoogleFontsPreference, WheelSettings } from "./preferences.ts";
 import { GuideControls, type GuideVisibility } from "./guide-controls.tsx";
 import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
 import { PaintControls, SampleButton, type PaintMode } from "./paint-controls.tsx";
+import { PageFillControls } from "./page-fill-controls.tsx";
+import { SelectionColorsControls } from "./selection-colors.tsx";
 import { StackControls } from "./stack-controls.tsx";
 import { ActiveMode } from "./token-controls.tsx";
 import { ThemeControls, currentMode } from "./theme-controls.tsx";
 import { NumberVariables } from "./number-variables.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
+import { TransformControls } from "./transform-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
 import { MetricInput, NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
 import { session } from "./session.ts";
@@ -93,7 +98,17 @@ export const keys = new Map<string, Tool>([
   ["c", "Comment"],
 ]);
 
-export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => void }) {
+export function Toolbar({
+  tool,
+  choose,
+  shadersOpen = false,
+  onToggleShaders,
+}: {
+  tool: Tool;
+  choose: (tool: Tool) => void;
+  shadersOpen?: boolean;
+  onToggleShaders?: () => void;
+}) {
   return (
     <div className="toolbar">
       {Array.from(keys, ([key, name]) => {
@@ -104,7 +119,7 @@ export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => 
           <button
             key={name}
             aria-label={label}
-            aria-pressed={name === tool}
+            aria-pressed={name === tool && !shadersOpen}
             title={label + " (" + key.toUpperCase() + ")"}
             onClick={() => choose(name)}
           >
@@ -112,6 +127,20 @@ export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => 
           </button>
         );
       })}
+      {onToggleShaders !== undefined ? (
+        <button
+          type="button"
+          data-shader-trigger="true"
+          aria-label="Shaders"
+          aria-keyshortcuts="S"
+          aria-pressed={shadersOpen}
+          aria-expanded={shadersOpen}
+          title="Shaders (S)"
+          onClick={onToggleShaders}
+        >
+          <Sparkles size={19} />
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -791,6 +820,7 @@ type Details = {
   nudge: NudgeSettings;
   deepSelection: DeepSelection;
   wheel: WheelSettings;
+  googleFonts: GoogleFontsPreference;
   duplicate: () => void;
   remove: () => void;
   setAbsolute: (layer: Layer, mode: PositionMode) => void;
@@ -825,6 +855,7 @@ export function Inspector({
   nudge,
   deepSelection,
   wheel,
+  googleFonts,
   duplicate,
   remove,
   setAbsolute,
@@ -932,6 +963,18 @@ export function Inspector({
               </label>
               <p>Hold Shift to pan horizontally.</p>
               {wheel.warning !== null ? <p role="alert">{wheel.warning}</p> : null}
+            </section>
+            <section>
+              <label className="canvas-option">
+                <input
+                  type="checkbox"
+                  checked={googleFonts.enabled}
+                  onChange={(event) => googleFonts.update(event.currentTarget.checked)}
+                />
+                Allow Google Fonts
+              </label>
+              <p>Load Google Fonts on demand when a family is used or previewed.</p>
+              {googleFonts.warning !== null ? <p role="alert">{googleFonts.warning}</p> : null}
             </section>
             <section>
               <h2>Shortcuts</h2>
@@ -1064,6 +1107,7 @@ export function Inspector({
         {css}
         {selection.size === 0 ? (
           <>
+            <PageFillControls page={activePage(design)} />
             <ThemeControls design={design} />
             <section>
               <label className="canvas-option">
@@ -1102,6 +1146,18 @@ export function Inspector({
               <p>Hold Shift to pan horizontally.</p>
               {wheel.warning !== null ? <p role="alert">{wheel.warning}</p> : null}
             </section>
+            <section>
+              <label className="canvas-option">
+                <input
+                  type="checkbox"
+                  checked={googleFonts.enabled}
+                  onChange={(event) => googleFonts.update(event.currentTarget.checked)}
+                />
+                Allow Google Fonts
+              </label>
+              <p>Load Google Fonts on demand when a family is used or previewed.</p>
+              {googleFonts.warning !== null ? <p role="alert">{googleFonts.warning}</p> : null}
+            </section>
             <NudgeControls nudge={nudge} />
           </>
         ) : null}
@@ -1114,6 +1170,7 @@ export function Inspector({
             ["Ellipse", "O"],
             ["Pen", "P"],
             ["Text", "T"],
+            ["Shaders", "S"],
             ["Pan", "Space"],
             ["Zoom in / out", "Z / Alt Z"],
             ["Zoom to fit", "Shift 1"],
@@ -1123,6 +1180,9 @@ export function Inspector({
             ["Paste", "⌘ / Ctrl V"],
             ["Duplicate", "⌘ / Ctrl D"],
             ["Rename layer", "⌘ / Ctrl R"],
+            ["Lock / Unlock", "⌘ / Ctrl Shift L"],
+            ["Unlock all", "⌘ / Ctrl Shift Alt L"],
+            ["Hide / Show", "⌘ / Ctrl Shift H"],
             ["Collapse layers", "Alt / Option L"],
             ["Minimize interface", "Shift ."],
             ["Hide interface", "⌘ / Ctrl ."],
@@ -1300,6 +1360,7 @@ export function Inspector({
                 />
                 <SizeLimits id={id} widthSizing={widthSizing} heightSizing={heightSizing} />
                 <MetricInput label="°" field="rotation" layer={first} />
+                <TransformControls scene={scene} members={layers} />
                 {kind === "Path" ||
                 kind === "Ellipse" ||
                 kind === "Text" ||
@@ -1337,7 +1398,12 @@ export function Inspector({
             <NumberVariables layer={first} variables={numberVariables ?? []} />
             {isFrame ? <GuideControls key={id} layer={first} visibility={guides} /> : null}
           </>
-        ) : null}
+        ) : (
+          <section>
+            <h2>Layout</h2>
+            <TransformControls scene={scene} members={layers} />
+          </section>
+        )}
         <PaintControls
           colorTokens={colorTokens}
           paintMode={paintMode}
@@ -1347,8 +1413,14 @@ export function Inspector({
           selection={selection}
           swap={swap}
         />
+        <SelectionColorsControls scene={scene} roots={layers} colorTokens={colorTokens} />
         {layers.length === 1 && kind === "Text" ? (
-          <TypographyControls layer={first} tokens={typographyTokens ?? []} />
+          <TypographyControls
+            layer={first}
+            tokens={typographyTokens ?? []}
+            design={design}
+            googleFontsEnabled={googleFonts.enabled}
+          />
         ) : null}
       </ActiveMode>
       {selection.size === 1 ? (
