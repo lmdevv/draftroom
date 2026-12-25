@@ -17,6 +17,9 @@ export const RELAY_TRUST_FILE = "mcp-relay-trust.json";
 /** Maximum WebSocket and stdio frame size (64 MiB) for large screenshots, PDFs, and layer trees. */
 export const RELAY_MAX_PAYLOAD_BYTES = 64 * 1024 * 1024;
 
+/** Close code telling a relay that the user refused or disconnected it, so it must not return. */
+export const RELAY_REFUSED_CLOSE_CODE = 4003;
+
 /** Discovery record written atomically (mode 0o600) by Draftroom Desktop at startup. */
 export const RelayDiscoveryRecord = Schema.Struct({
   version: Schema.Literal(1),

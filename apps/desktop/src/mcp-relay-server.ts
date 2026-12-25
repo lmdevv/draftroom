@@ -21,8 +21,10 @@ import {
   HostToRelayMessage,
   RELAY_DISCOVERY_FILE,
   RELAY_MAX_PAYLOAD_BYTES,
+  RELAY_REFUSED_CLOSE_CODE,
   RELAY_WS_PATH,
   RelayToHostMessage,
+  type RelayDiscoveryRecord,
 } from "./mcp-relay-wire.ts";
 
 const decodeHostMessage = Schema.decodeUnknownOption(Schema.fromJsonString(HostToRelayMessage), {
@@ -85,6 +87,8 @@ export function createMcpRelayServer(options: McpRelayServerOptions) {
   let stopParentWatch: (() => void) | null = null;
   let pollTimer: ReturnType<typeof setInterval> | null = null;
   let lastSecurityMessage = "";
+  let refusedInstanceId: string | null = null;
+  let refused = false;
   let closed = false;
 
   function notifyToolsChanged() {
@@ -143,7 +147,7 @@ export function createMcpRelayServer(options: McpRelayServerOptions) {
     if (wasEditable) notifyToolsChanged();
   }
 
-  function openSocket(port: number, secret: Redacted.Redacted): Promise<boolean> {
+  function openSocket({ port, secret, instanceId }: RelayDiscoveryRecord): Promise<boolean> {
     return new Promise((done) => {
       if (closed) {
         done(false);
@@ -243,7 +247,9 @@ export function createMcpRelayServer(options: McpRelayServerOptions) {
         finish(false);
       });
 
-      ws.once("close", () => {
+      ws.once("close", (code) => {
+        // The user turned this agent away. Stay away until Draftroom itself restarts.
+        if (code === RELAY_REFUSED_CLOSE_CODE) refusedInstanceId = instanceId;
         finish(false);
         handleSocketDisconnect(ws);
       });
@@ -267,9 +273,14 @@ export function createMcpRelayServer(options: McpRelayServerOptions) {
       ),
     );
 
-    if (Option.isNone(discovery)) return false;
+    refused =
+      Option.isSome(discovery) &&
+      refusedInstanceId !== null &&
+      discovery.value.instanceId === refusedInstanceId;
 
-    return await openSocket(discovery.value.port, discovery.value.secret);
+    if (Option.isNone(discovery) || refused) return false;
+
+    return await openSocket(discovery.value);
   }
 
   function tryConnectOnce(): Promise<boolean> {
@@ -367,6 +378,13 @@ export function createMcpRelayServer(options: McpRelayServerOptions) {
     const activeSocket = socket;
 
     if (!connected || activeSocket === null || activeSocket.readyState !== WebSocket.OPEN) {
+      if (refused)
+        return toolResult(true, {
+          code: "AccessDenied",
+          message:
+            "The user refused or disconnected this agent in Draftroom. Do not try again unless they ask. Restarting this agent lets it request access again.",
+        });
+
       return toolResult(true, {
         code: "AppNotRunning",
         message:

@@ -6,6 +6,7 @@ import {
   mkdir,
   readFile,
   readdir,
+  realpath,
   rename,
   rm,
   writeFile,
@@ -88,6 +89,13 @@ export async function lstatPath(path: string): Promise<Stats | null> {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
     throw error;
   }
+}
+
+/** Follow a symbolic link to the file behind it. A missing path is returned as it is. */
+export async function linkTarget(path: string): Promise<string> {
+  const stats = await lstatPath(path);
+
+  return stats?.isSymbolicLink() === true ? await realpath(path) : path;
 }
 
 /** Set POSIX permission bits on an existing file or directory. */

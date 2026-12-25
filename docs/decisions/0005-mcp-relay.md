@@ -51,6 +51,7 @@ Installing `draftroom mcp` in an agent config grants zero file access on its own
 - **Remembered read-only trust:** When the user clicks **Approve read-only** for a named agent, Draftroom grants read-only access and records the sanitized client name in `<profile>/mcp-relay-trust.json` (mode `0o600`, Effect Schema decoded, revocable at any time). Across subsequent app restarts or port changes, that named agent reconnects in read-only mode without re-prompting. Anonymous clients (no `clientInfo.name`) are never remembered across restarts.
 - **Separate per-file edit approval:** Edit access is never granted automatically and never persisted across restarts or file switches. Clicking **Allow edits to this file** in a tab's MCP panel upgrades that specific relay session to `editing`, bound strictly to `(tabId, fileToken)`.
   - Clicking **Switch to read-only** or **Disconnect** immediately revokes edit access (or closes the session) and pushes a capability update.
+  - **Deny** and **Disconnect** last until Draftroom or the agent restarts. The relay sees the refusal, stops reconnecting to that running app and answers calls with `AccessDenied`.
   - Clicking **Forget** revokes remembered read-only trust for that agent name.
   - Inside the editor renderer, `McpConnection` still enforces the session's `mode` and `fileToken` before dispatching any edit call (defense in depth).
 
@@ -104,6 +105,7 @@ Supported agents are limited to those with verified public documentation:
 
 - JSON/JSONC and TOML updates use offset-preserving surgical edits so existing comments, indentation, key ordering, trailing commas, and line endings remain intact.
 - Before modifying an existing file, Draftroom writes a unique backup copy alongside it (`<file>.draftroom-backup-<timestamp>.bak` with `wx`) and writes the updated file atomically after re-parsing the output to confirm syntactic validity.
+- A config that is a symbolic link is edited where the link points, and the link stays. Read-only files and broken links are refused, because another tool such as Nix usually manages them.
 - Unparseable or structurally conflicting config files are never modified; the error is surfaced to the user.
 - Removing the `draftroom` entry restores the file cleanly without disturbing other entries or comments, also with preview, confirmation, and backup.
 - For any other agent, the panel provides the copyable CLI command and a generic stdio JSON snippet.

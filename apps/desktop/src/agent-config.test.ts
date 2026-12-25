@@ -1,5 +1,5 @@
 import { dirname, join } from "node:path";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import { expect, it } from "vitest";
 import {
   applyAgentChange,
@@ -7,8 +7,9 @@ import {
   previewAgentChange,
   type AgentConfigEnvironment,
 } from "./agent-config.ts";
-import { atomicWrite, prepareDirectory, readText } from "./disk.ts";
-import { removeTree, tempDir } from "./host-fixture.ts";
+import { removeTomlMcpServer } from "./config-toml.ts";
+import { atomicWrite, chmodPath, lstatPath, prepareDirectory, readText } from "./disk.ts";
+import { makeSymlink, removeTree, tempDir } from "./host-fixture.ts";
 
 async function writeFixtureFile(path: string, content: string) {
   await prepareDirectory(dirname(path));
@@ -278,4 +279,75 @@ it("configures Claude Code, Claude Desktop, VS Code Copilot, and OpenCode jsonc,
   } finally {
     await removeTree(fakeHome);
   }
+});
+
+it.skipIf(process.platform === "win32")(
+  "edits the file behind a symbolic link, keeping the link and the file's own permissions",
+  async () => {
+    const fakeHome = await tempDir("draftroom-agent-links ");
+
+    try {
+      const configEnv: AgentConfigEnvironment = {
+        homeDir: fakeHome,
+        platform: "linux",
+        env: {},
+        cliPath: join(fakeHome, "bin", "draftroom"),
+      };
+
+      // Dotfile managers keep the real file elsewhere and link to it.
+      const realPath = join(fakeHome, "dotfiles", "claude.json");
+      const linkPath = join(fakeHome, ".claude.json");
+      const original = '{\n  "mcpServers": {}\n}\n';
+      await writeFixtureFile(realPath, original);
+      await chmodPath(realPath, 0o600);
+      await makeSymlink(realPath, linkPath);
+
+      const preview = await Effect.runPromise(previewAgentChange(configEnv, "claude-code", "add"));
+
+      const applied = await Effect.runPromise(
+        applyAgentChange(configEnv, "claude-code", "add", preview.expectedHash),
+      );
+
+      expect((await lstatPath(linkPath))?.isSymbolicLink()).toBe(true);
+      expect(await readText(realPath)).toContain('"draftroom"');
+      expect(((await lstatPath(realPath))?.mode ?? 0) & 0o777).toBe(0o600);
+      expect(await readText(applied.backupPath ?? "")).toBe(original);
+      expect(((await lstatPath(applied.backupPath ?? ""))?.mode ?? 0) & 0o777).toBe(0o600);
+
+      // A read-only target, such as one managed by Nix, is left alone.
+      await chmodPath(realPath, 0o400);
+      const again = await Effect.runPromise(previewAgentChange(configEnv, "claude-code", "remove"));
+
+      const refused = await Effect.runPromiseExit(
+        applyAgentChange(configEnv, "claude-code", "remove", again.expectedHash),
+      );
+
+      expect(Exit.isFailure(refused)).toBe(true);
+      expect(await readText(realPath)).toContain('"draftroom"');
+
+      // A link whose target is missing must not be replaced by a new file either.
+      const dangling = join(fakeHome, ".cursor", "mcp.json");
+      await prepareDirectory(dirname(dangling));
+      await makeSymlink(join(fakeHome, "gone.json"), dangling);
+      const broken = await Effect.runPromiseExit(previewAgentChange(configEnv, "cursor", "add"));
+      expect(Exit.isFailure(broken)).toBe(true);
+    } finally {
+      await removeTree(fakeHome);
+    }
+  },
+);
+
+it("removes the Codex server's subtables with it, so no half-defined server is left behind", async () => {
+  const before = "[features]\nweb = true\n\n";
+  const after = '# Shared tools\n[mcp_servers.files]\ncommand = "files"\n';
+
+  const source =
+    before +
+    '[mcp_servers.draftroom]\ncommand = "/old/draftroom"\nargs = ["mcp"]\n\n' +
+    '[mcp_servers.draftroom.env]\nDRAFTROOM_PROFILE = "/work"\n\n' +
+    after;
+
+  const { content, removed } = await Effect.runPromise(removeTomlMcpServer(source, "draftroom"));
+  expect(removed).toBe(true);
+  expect(content).toBe(before + after);
 });

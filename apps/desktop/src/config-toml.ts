@@ -746,7 +746,40 @@ export const upsertTomlMcpServer = Effect.fn("config.toml.upsert")(function* (
   return { content: next, snippet, changed: true };
 });
 
-/** Remove `[mcp_servers.<serverName>]` from `config.toml`, keeping surrounding tables and comments intact. */
+/** The text to cut for one table. Comments just above the next header belong to that header. */
+function removalSpan(source: string, section: TomlSection) {
+  let end = section.sectionEnd;
+  let trailingCommentStart = section.sectionEnd;
+
+  const sectionLines = splitLinesWithOffsets(source).filter(
+    (line) => line.start >= section.headerStart && line.end <= section.sectionEnd,
+  );
+
+  for (const line of sectionLines.slice(1).toReversed()) {
+    const trimmed = line.text.trim();
+
+    if (trimmed.startsWith("#")) trailingCommentStart = line.start;
+    else if (trimmed.length > 0) break;
+  }
+
+  if (trailingCommentStart < section.sectionEnd) end = trailingCommentStart;
+  let start = section.headerStart;
+
+  if (end === source.length) {
+    // Trim one redundant blank line before a removed trailing section.
+    const before = source.slice(0, start);
+
+    if (before.endsWith("\r\n\r\n")) start -= 2;
+    else if (before.endsWith("\n\n")) start -= 1;
+  }
+
+  return { start, end };
+}
+
+/**
+ * Remove `[mcp_servers.<serverName>]` and its subtables, such as `.env`, from `config.toml`. A
+ * leftover subtable would still define the server, without a command. Other tables and comments stay.
+ */
 export const removeTomlMcpServer = Effect.fn("config.toml.remove")(function* (
   source: string,
   serverName: string,
@@ -756,51 +789,19 @@ export const removeTomlMcpServer = Effect.fn("config.toml.remove")(function* (
 
   if (conflict !== null) return yield* conflict;
 
-  const target = sections.find((section) =>
-    samePath(section.headerPath, ["mcp_servers", serverName]),
+  const targets = sections.filter((section) =>
+    samePath(section.headerPath.slice(0, 2), ["mcp_servers", serverName]),
   );
 
-  if (target === undefined) return { content: source, removed: false };
+  if (targets.length === 0) return { content: source, removed: false };
+  let next = source;
 
-  // Keep any trailing comment lines immediately preceding the next section header intact.
-  const lines = splitLinesWithOffsets(source);
-  let deleteEnd = target.sectionEnd;
-
-  const sectionLines = lines.filter(
-    (line) => line.start >= target.headerStart && line.end <= target.sectionEnd,
-  );
-
-  let trailingCommentStart = target.sectionEnd;
-
-  for (let index = sectionLines.length - 1; index > 0; index--) {
-    const line = sectionLines[index];
-
-    if (line === undefined) break;
-    const trimmed = line.text.trim();
-
-    if (trimmed.length === 0 || trimmed.startsWith("#")) {
-      if (trimmed.startsWith("#")) trailingCommentStart = line.start;
-      continue;
-    }
-
-    break;
+  // Cut from the end so earlier offsets stay valid.
+  for (const target of targets.toReversed()) {
+    const { start, end } = removalSpan(source, target);
+    next = next.slice(0, start) + next.slice(end);
   }
 
-  if (trailingCommentStart < target.sectionEnd) {
-    deleteEnd = trailingCommentStart;
-  }
-
-  let deleteStart = target.headerStart;
-
-  if (deleteStart > 0 && deleteEnd === source.length) {
-    // Trim one redundant blank line before a removed trailing section.
-    const prevSlice = source.slice(0, deleteStart);
-
-    if (prevSlice.endsWith("\r\n\r\n")) deleteStart -= 2;
-    else if (prevSlice.endsWith("\n\n")) deleteStart -= 1;
-  }
-
-  const next = source.slice(0, deleteStart) + source.slice(deleteEnd);
   yield* parseTomlDocument(next);
 
   return { content: next, removed: true };

@@ -30,6 +30,7 @@ import {
   HostToRelayMessage,
   RELAY_DISCOVERY_FILE,
   RELAY_MAX_PAYLOAD_BYTES,
+  RELAY_REFUSED_CLOSE_CODE,
   RELAY_TAB_WS_PATH,
   RELAY_TRUST_FILE,
   RELAY_WS_PATH,
@@ -567,13 +568,13 @@ export function createMcpRelayHub(profileDirectory: string, options: McpRelayHub
         const session = findSession(sessionId);
 
         if (session === undefined) return;
-        session.socket.close(4003, "Access denied");
+        session.socket.close(RELAY_REFUSED_CLOSE_CODE, "Access denied");
       },
       DisconnectSession: ({ sessionId }) => {
         const session = findSession(sessionId);
 
         if (session === undefined) return;
-        session.socket.close(1000, "Disconnected by user");
+        session.socket.close(RELAY_REFUSED_CLOSE_CODE, "Disconnected by user");
       },
       ForgetTrustedClient: ({ name }) => {
         trustedClients = trustedClients.filter((entry) => entry.name !== name);

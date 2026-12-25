@@ -9,6 +9,7 @@ import type {
 import {
   atomicWrite,
   chmodPath,
+  linkTarget,
   lstatPath,
   prepareDirectory,
   readText,
@@ -170,7 +171,12 @@ const verifiedAgentSpecs: readonly AgentSpec[] = [
     format: "jsonc",
     resolvePath: (configEnv) => Promise.resolve(resolveCopilotPath(configEnv)),
     jsonPath: ["mcpServers", "draftroom"],
-    buildJsonEntry: (cliPath) => ({ type: "stdio", command: cliPath, args: ["mcp"] }),
+    buildJsonEntry: (cliPath) => ({
+      type: "stdio",
+      command: cliPath,
+      args: ["mcp"],
+      tools: ["*"],
+    }),
     matchesJsonEntry: (entry, cliPath) => matchesStdioJsonEntry(entry, cliPath, "stdio"),
   },
   {
@@ -433,6 +439,7 @@ export const previewAgentChange = Effect.fn("agentConfig.preview")(function* (
 ) {
   const spec = findAgentSpec(agentId);
   const configPath = yield* Effect.promise(() => spec.resolvePath(configEnv));
+  yield* resolveConfigFile(configPath);
 
   const source = yield* Effect.tryPromise({
     try: () => readText(configPath),
@@ -458,6 +465,18 @@ export const previewAgentChange = Effect.fn("agentConfig.preview")(function* (
   } satisfies McpAgentPreview;
 });
 
+/** Dotfile managers link configs to files kept elsewhere. Writes must reach that file. */
+function resolveConfigFile(configPath: string): Effect.Effect<string, AgentConfigError> {
+  return Effect.tryPromise({
+    try: () => linkTarget(configPath),
+    catch: () =>
+      new AgentConfigError({
+        code: "IoError",
+        message: configPath + " is a link to a file that cannot be found.",
+      }),
+  });
+}
+
 function buildBackupPath(configPath: string): string {
   const stamp = new Date().toISOString().replaceAll(/[:.]/g, "-");
   const suffix = randomUUID().slice(0, 8);
@@ -474,6 +493,7 @@ export const applyAgentChange = Effect.fn("agentConfig.apply")(function* (
 ) {
   const spec = findAgentSpec(agentId);
   const configPath = yield* Effect.promise(() => spec.resolvePath(configEnv));
+  const targetPath = yield* resolveConfigFile(configPath);
 
   const source = yield* Effect.tryPromise({
     try: () => readText(configPath),
@@ -507,7 +527,7 @@ export const applyAgentChange = Effect.fn("agentConfig.apply")(function* (
 
   if (source !== null) {
     const stats = yield* Effect.tryPromise({
-      try: () => lstatPath(configPath),
+      try: () => lstatPath(targetPath),
       catch: () =>
         new AgentConfigError({
           code: "IoError",
@@ -516,6 +536,16 @@ export const applyAgentChange = Effect.fn("agentConfig.apply")(function* (
     });
 
     if (stats !== null) existingMode = stats.mode & 0o777;
+
+    // Replacing a file does not need write access to it, so a read-only file is refused here.
+    if (existingMode !== undefined && (existingMode & 0o200) === 0) {
+      return yield* new AgentConfigError({
+        code: "IoError",
+        message:
+          targetPath + " is read-only. Another tool may manage it. Add the entry there instead.",
+      });
+    }
+
     const candidateBackup = buildBackupPath(configPath);
 
     yield* Effect.tryPromise({
@@ -532,11 +562,11 @@ export const applyAgentChange = Effect.fn("agentConfig.apply")(function* (
 
   yield* Effect.tryPromise({
     try: async () => {
-      await prepareDirectory(dirname(configPath));
-      await atomicWrite(configPath, plan.content);
+      await prepareDirectory(dirname(targetPath));
+      await atomicWrite(targetPath, plan.content);
 
       if (existingMode !== undefined) {
-        await chmodPath(configPath, existingMode);
+        await chmodPath(targetPath, existingMode);
       }
     },
     catch: () =>

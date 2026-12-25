@@ -621,6 +621,76 @@ it("handles closed app, launcher with spaces, approval, editing, port changes, i
   }
 });
 
+it("stays away after the user denies or disconnects it, until Draftroom or the agent restarts", async () => {
+  const profileDir = await tempDir("draftroom-relay-deny");
+  const temp = await fixture();
+  const first = await startHost(profileDir, temp.dist);
+  let second: Awaited<ReturnType<typeof startHost>> | undefined;
+
+  const agentOptions = {
+    command: process.execPath,
+    args: [relayBundlePath, "mcp"],
+    name: "agent-denied",
+    env: { DRAFTROOM_PROFILE: profileDir, PATH: "/usr/bin:/bin" },
+  };
+
+  const agent = await connectStdioAgent(agentOptions);
+
+  try {
+    const tab = connectRelayTab(first.url, "tab-a", "tok-a", "Poster", () =>
+      Promise.resolve({ isError: false, data: {} }),
+    );
+
+    await tab.opened;
+
+    const session = await waitFor(() =>
+      first.host.relaySessions().find((entry) => entry.client.name === "agent-denied"),
+    );
+
+    tab.sendAction(RelayControlAction.cases.DenySession.make({ sessionId: session.sessionId }));
+    await waitFor(() => (first.host.relaySessions().length === 0 ? true : undefined));
+
+    // Longer than the reconnect poll: the request must not come back by itself or on a call.
+    await new Promise((done) => setTimeout(done, 1200));
+    expect(first.host.relaySessions()).toEqual([]);
+    const denied = await agent.client.callTool({ name: "get_basic_info", arguments: {} });
+    expect(denied.isError).toBe(true);
+    expect(denied.structuredContent).toMatchObject({ code: "AccessDenied" });
+    expect(first.host.relaySessions()).toEqual([]);
+
+    // Disconnecting an approved agent holds as well, even though its name is remembered.
+    const other = await connectStdioAgent({ ...agentOptions, name: "agent-approved" });
+
+    const approved = await waitFor(() =>
+      first.host.relaySessions().find((entry) => entry.client.name === "agent-approved"),
+    );
+
+    const { sessionId } = approved;
+    tab.sendAction(RelayControlAction.cases.ApproveReadOnly.make({ sessionId }));
+    await waitFor(() => first.host.relaySessions().find((entry) => entry.mode === "read-only"));
+    tab.sendAction(RelayControlAction.cases.DisconnectSession.make({ sessionId }));
+    await waitFor(() => (first.host.relaySessions().length === 0 ? true : undefined));
+    await new Promise((done) => setTimeout(done, 1200));
+    expect(first.host.relaySessions()).toEqual([]);
+    await other.close();
+
+    // Reopening Draftroom is a fresh start, so the agent may ask again.
+    await tab.close();
+    await first.close();
+    second = await startHost(profileDir, temp.dist);
+    const reopened = second;
+    await waitFor(() =>
+      reopened.host.relaySessions().find((entry) => entry.client.name === "agent-denied"),
+    );
+  } finally {
+    await agent.close();
+    await first.close();
+    await second?.close();
+    await removeTree(profileDir);
+    await temp.remove();
+  }
+}, 30_000);
+
 it("rejects wrong local user, insecure permissions, symlinks, and forged or cross-origin relay requests", async () => {
   const temp = await fixture();
   const hostHandle = await startHost(temp.root, temp.dist);
