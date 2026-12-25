@@ -1795,7 +1795,7 @@
       "id": "import.figma-clipboard",
       "area": "import",
       "title": "Import designs from Figma clipboard or file",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Importing frames from Figma translates hierarchy, auto-layout, fills, strokes, corner radii, and typography into native layers while reporting any unsupported features transparently.",
       "acceptanceCriteria": [
         "Imported frames preserve parent-child nesting, auto-layout direction/gap/padding, and visual styling.",
@@ -1803,10 +1803,10 @@
         "Unsupported Figma-specific constructs degrade gracefully with explicit import diagnostics."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/figma-import.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Figma JSON exports and marked JSON/SVG clipboard payloads import as editable native layers in one undoable edit, preserving hierarchy, auto-layout, per-edge padding, typography, paints and vector paths with explicit omission diagnostics. Unit tests live in apps/editor/src/import-figma.test.ts. Proprietary binary clipboard payloads and live component links remain unsupported. Direct Paper comparison remains pending."
     },
     {
       "id": "import.web-snapshot",
@@ -1912,7 +1912,7 @@
       "id": "mcp.browser-tools",
       "area": "mcp",
       "title": "WebMCP in the browser editor",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An authorized browser agent discovers tools exposed by the active document and uses them on a test fixture.",
       "acceptanceCriteria": [
         "Compare the advertised tools in an eligible browser session.",
@@ -1920,10 +1920,10 @@
         "Changing documents does not leak stale context."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/webmcp.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper lists WebMCP support separately from its desktop integration. The browser tool set needs investigation. Source https://paper.design/build-log. Confirm the interaction on an original fixture."
+      "notes": "Explicit opt-in in the MCP panel exposes read-only or file-scoped edit tools via navigator.modelContext, unregisters all tools on disconnect, unmount or file switch, and rejects stale handles. Unit tests live in apps/editor/src/webmcp.test.ts. Personal file management, local fonts and server-dependent JSX input remain excluded from browser sessions. Direct Paper comparison remains pending."
     },
     {
       "id": "mcp.image-generation",

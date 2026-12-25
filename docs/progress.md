@@ -574,8 +574,16 @@ Draftroom now accepts both hex sRGB (`#rrggbb`) and Display P3 (`color(display-p
 
 The shared [color picker](../apps/editor/src/color-picker.tsx) detects the active color space automatically, shows an out-of-gamut warning when a P3 paint exceeds sRGB and commits each edit in one undo step. The [gamut browser tests](../apps/editor/e2e/color-gamut.spec.ts) verify automatic space detection, P3 channel editing, HTML import, Layer CSS, offline HTML, SVG, Tailwind and color-managed PNG exports alongside reload and undo. [Core color tests](../packages/core/src/color.test.ts) cover linear-light conversion, gamut boundaries and malformed P3 rejection. Multi-display hardware checks and direct Paper comparison remain pending.
 
+## Browser WebMCP tools
+
+Draftroom now exposes read-only and optional file-scoped edit tools to eligible browser agents through `navigator.modelContext` behind explicit consent in the MCP panel. The [WebMCP adapter](../apps/editor/src/webmcp.ts) supports both browser registry API shapes, reuses Draftroom's read and edit handlers with activity badges and undo, and immediately unregisters tools and rejects stale handles when disabling or switching files. [Unit tests](../apps/editor/src/webmcp.test.ts) and [browser tests](../apps/editor/e2e/webmcp.spec.ts) verify discovery, execution, undo and document-switch cleanup. Browser sessions exclude personal file management, installed local fonts and server-dependent JSX parsing.
+
+## Figma JSON and clipboard import
+
+Opening a Figma JSON export or pasting marked JSON/SVG Figma clipboard payloads now creates editable native Draftroom layers in one undoable step. The [Figma importer](../apps/editor/src/import-figma.ts) preserves hierarchy, auto-layout, per-edge padding, corner radii, fills, strokes, typography and vector geometry while reporting unsupported constructs in an omission summary and rejecting malformed payloads without changing the document. Pen editing also uses measured vector positions inside auto-layout frames. [Unit tests](../apps/editor/src/import-figma.test.ts) and [browser tests](../apps/editor/e2e/figma-import.spec.ts) cover both JSON file open and clipboard paste. Proprietary binary clipboard payloads and live component links remain unsupported.
+
 ## Next
 
-Continue integrating the active Wave 1 branches (`mcp.browser-tools`, `artboards.breakpoint-variants`, `text.rich-ranges`, `components.*`, `rendering.shaders-and-textures`, `import.figma-clipboard`, `import.web-snapshot`, `rendering.vector-and-svg` and `rendering.high-dpi-performance`). Team workspaces and collaboration remain outside version one.
+Continue integrating the remaining Wave 1 branches (`artboards.breakpoint-variants`, `text.rich-ranges`, `components.*`, `rendering.shaders-and-textures`, `import.web-snapshot`, `rendering.vector-and-svg` and `rendering.high-dpi-performance`). Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.
