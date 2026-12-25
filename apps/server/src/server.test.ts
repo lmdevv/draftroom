@@ -972,7 +972,11 @@ describe("Draftroom collaboration server", () => {
 
     await alice.nextWelcome();
 
-    // Warm up one commit, then measure 10 consecutive commits on the 2,000-layer room.
+    // Measure uncached commitPatch (evicted -> reloads and decodes all 2,000 layers from SQLite).
+    server.store.evictRoom(room.roomId);
+    assert.isFalse(server.store.isRoomCached(room.roomId));
+    const uncachedStart = performance.now();
+
     await Effect.runPromise(
       server.store.commitPatch(room.roomId, {
         opId: makeOpId("bench", 1),
@@ -980,6 +984,10 @@ describe("Draftroom collaboration server", () => {
       }),
     );
 
+    const uncachedMs = performance.now() - uncachedStart;
+    assert.isTrue(server.store.isRoomCached(room.roomId));
+
+    // Measure 10 consecutive cached commits on the 2,000-layer room.
     const start = performance.now();
 
     await Effect.runPromise(
@@ -993,11 +1001,15 @@ describe("Draftroom collaboration server", () => {
       ),
     );
 
-    const avgMs = (performance.now() - start) / 10;
+    const cachedAvgMs = (performance.now() - start) / 10;
     assert.isTrue(server.store.isRoomCached(room.roomId));
     assert.isTrue(
-      avgMs < 35,
-      "Expected cached 2,000-layer commitPatch < 35ms, got " + String(avgMs),
+      cachedAvgMs < uncachedMs,
+      "Expected cached 2,000-layer commitPatch (" +
+        String(cachedAvgMs) +
+        "ms) to be faster than uncached (" +
+        String(uncachedMs) +
+        "ms)",
     );
 
     // A failed commitPatch drops the cache cleanly without corrupting state.

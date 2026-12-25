@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { blurFilter, LayerId, newLayer, type Sheet } from "@draftroom/core";
 
 const frame = {
   ...newLayer(LayerId.make("palette"), "Frame", { x: 0, y: 0, width: 480, height: 320 }),
@@ -325,7 +325,7 @@ test("the eyedropper samples through a translucent layer with a blurred backdrop
     height: 120,
     fill: "#ffffff",
     fillOpacity: 0.25,
-    backdropBlur: 12,
+    filters: [blurFilter(12, "backdrop")],
   };
 
   await open(page, { ...garden, layers: [frame, sample, glass, title] });

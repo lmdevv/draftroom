@@ -719,9 +719,7 @@ const layerFieldReaders: LayerFieldReaders = {
   textStroke: (f) =>
     f.textStroke === undefined ? undefined : { field: "textStroke", value: f.textStroke },
   shadows: (f) => (f.shadows === undefined ? undefined : { field: "shadows", value: f.shadows }),
-  blur: (f) => (f.blur === undefined ? undefined : { field: "blur", value: f.blur }),
-  backdropBlur: (f) =>
-    f.backdropBlur === undefined ? undefined : { field: "backdropBlur", value: f.backdropBlur },
+  filters: (f) => (f.filters === undefined ? undefined : { field: "filters", value: f.filters }),
   blendMode: (f) =>
     f.blendMode === undefined ? undefined : { field: "blendMode", value: f.blendMode },
   group: (f) => (f.group === undefined ? undefined : { field: "group", value: f.group }),
@@ -830,10 +828,8 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, textStroke: set.value };
     case "shadows":
       return { ...fields, shadows: set.value };
-    case "blur":
-      return { ...fields, blur: set.value };
-    case "backdropBlur":
-      return { ...fields, backdropBlur: set.value };
+    case "filters":
+      return { ...fields, filters: set.value };
     case "blendMode":
       return { ...fields, blendMode: set.value };
     case "group":

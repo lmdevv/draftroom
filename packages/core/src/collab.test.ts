@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Struct } from "effect";
 import {
   apply,
   applyPatch,
@@ -997,8 +997,29 @@ function buildValidDocument(seed: ValidDocSeed): DesignFile {
     fill: "#ffffff",
     radius: 12,
     ...(seed.includePathAndEffects && {
-      blur: 2,
-      backdropBlur: 4,
+      filters: [
+        {
+          kind: "blur" as const,
+          target: "layer" as const,
+          visible: true,
+          value: 2,
+          unit: "px" as const,
+        },
+        {
+          kind: "blur" as const,
+          target: "backdrop" as const,
+          visible: true,
+          value: 4,
+          unit: "px" as const,
+        },
+        {
+          kind: "contrast" as const,
+          target: "layer" as const,
+          visible: true,
+          value: 120,
+          unit: "%" as const,
+        },
+      ],
       blendMode: "multiply" as const,
       shadows: [
         {
@@ -1299,3 +1320,78 @@ it.prop(
     assert.deepEqual(roundTripped, doc);
   },
 );
+
+it("syncs the filters register independently of other layer registers and supports unsetting it", () => {
+  const base = starterDesign();
+  const baseReplica = designToReplica(base);
+  const rectId = LayerId.make("rect-1");
+
+  const withFilters = withSheet(
+    base,
+    apply(
+      { version: 1, name: base.name, layers: base.pages[0].layers },
+      {
+        kind: "change",
+        edits: new Map([
+          [
+            rectId,
+            {
+              filters: [
+                { kind: "blur", target: "layer", visible: true, value: 6, unit: "px" },
+                { kind: "saturate", target: "backdrop", visible: true, value: 140, unit: "%" },
+              ],
+            },
+          ],
+        ]),
+      },
+    ),
+  );
+
+  const withFill = withSheet(
+    base,
+    apply(
+      { version: 1, name: base.name, layers: base.pages[0].layers },
+      {
+        kind: "change",
+        edits: new Map([[rectId, { fill: "#2a9d8f" }]]),
+      },
+    ),
+  );
+
+  const patchFilters = decodeSyncPatch(
+    encodeSyncPatch(diffReplica(baseReplica, withFilters, makeOpId("a", 1))),
+  );
+
+  const patchFill = decodeSyncPatch(
+    encodeSyncPatch(diffReplica(baseReplica, withFill, makeOpId("b", 1))),
+  );
+
+  const mergedReplica = applyPatch(
+    applyPatch(baseReplica, patchFilters, ServerSeq.make(1)),
+    patchFill,
+    ServerSeq.make(2),
+  );
+
+  const merged = normalizeReplica(mergedReplica);
+  assert.isTrue(isDesign(merged));
+  const mergedRect = merged.pages[0].layers.find((layer) => layer.id === rectId);
+  assert.strictEqual(mergedRect?.fill, "#2a9d8f");
+  assert.strictEqual(mergedRect?.filters?.length, 2);
+  assert.strictEqual(mergedRect?.filters?.[0]?.kind, "blur");
+
+  // Removing filters emits layer.unset and clears the register cleanly.
+  const clearedDoc = withSheet(merged, {
+    version: 1,
+    name: merged.name,
+    layers: merged.pages[0].layers.map((layer) =>
+      layer.id === rectId ? Struct.omit(layer, ["filters"]) : layer,
+    ),
+  });
+
+  const clearPatch = diffReplica(mergedReplica, clearedDoc, makeOpId("a", 2));
+  assert.isTrue(clearPatch.ops.some((op) => op.op === "layer.unset" && op.field === "filters"));
+
+  const cleared = normalizeReplica(applyPatch(mergedReplica, clearPatch, ServerSeq.make(3)));
+  assert.isTrue(isDesign(cleared));
+  assert.isUndefined(cleared.pages[0].layers.find((layer) => layer.id === rectId)?.filters);
+});
