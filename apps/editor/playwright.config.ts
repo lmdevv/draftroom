@@ -6,6 +6,9 @@ const system = "/run/current-system/sw/bin/chromium";
 
 const baseURL = "http://127.0.0.1:4175";
 
+// Disable RGB subpixel LCD text masks so screenshots match grayscale coverage in exported PNGs.
+const launchArgs = ["--disable-lcd-text"];
+
 export default defineConfig({
   testDir: "e2e",
   // Sixteen concurrent browsers caused heavy swapping on a 32 GB development host.
@@ -13,7 +16,9 @@ export default defineConfig({
   use: {
     baseURL,
     viewport: { width: 1440, height: 900 },
-    launchOptions: existsSync(system) ? { executablePath: system } : {},
+    launchOptions: existsSync(system)
+      ? { args: launchArgs, executablePath: system }
+      : { args: launchArgs },
   },
   webServer: { command: "pnpm dev --host 127.0.0.1 --port 4175 --strictPort", url: baseURL },
 });
