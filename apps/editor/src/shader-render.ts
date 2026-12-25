@@ -510,9 +510,15 @@ export function shaderCssComment(fill: ShaderFill, opacity = 1): string {
   return "/* draftroom-shader: " + shaderMetadata(fill, opacity).replaceAll("*/", "*\\/") + " */";
 }
 
+/** Minimal element surface inspected when restoring a shader fill from HTML. */
+export type ShaderMetadataElement = {
+  readonly getAttribute: (name: string) => string | null;
+  readonly style: { readonly backgroundImage: string };
+};
+
 /** Restore an editable shader fill from an exported Draftroom HTML element. */
 export function importShaderPaint(
-  element: HTMLElement,
+  element: ShaderMetadataElement,
 ): { readonly fill: ShaderFill; readonly opacity: number } | undefined {
   const value = element.getAttribute("data-draftroom-shader");
 

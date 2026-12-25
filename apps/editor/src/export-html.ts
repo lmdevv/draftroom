@@ -3,6 +3,7 @@ import { pathElement } from "./path-art.tsx";
 import { hasStack, stackMetadata } from "./stack-style.ts";
 import { imageMetadata } from "./image-fill.ts";
 import { shaderMetadata } from "./shader-render.ts";
+import type { LiveShaderBinding } from "./shader-react.ts";
 import { borderOverlay } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
@@ -330,6 +331,7 @@ function render(
   definitions: readonly ComponentProp[],
   pixelRatio = 1,
   linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>,
+  liveShaders = false,
 ) {
   const responsive =
     target === "html" && !("camera" in source) ? buildResponsiveExport(scene, source) : undefined;
@@ -357,6 +359,7 @@ function render(
   const props = new Map<HTMLElement, CSSProperties>();
   const bindings = new Map<Element, { prop: ComponentProp; hidden: boolean }>();
   const linked = new Map<Element, LinkedInstance>();
+  const liveShaderBindings = new Map<Element, LiveShaderBinding>();
 
   function binding(layer: Layer, kind: "text" | "boolean") {
     return definitions.find(
@@ -418,7 +421,25 @@ function render(
     if (target === "jsx") element.id = node.id;
 
     if (node.locked) element.setAttribute("data-paper-locked", "");
-    const baseLayerStyle = layerStyle(node, parent, { pixelRatio });
+
+    const emitLiveShader =
+      liveShaders &&
+      (target === "jsx" || target === "tsx") &&
+      !node.path &&
+      !text &&
+      !hasStack(node) &&
+      node.fillEnabled !== false &&
+      node.group !== true &&
+      isShaderFill(node.fill);
+
+    if (emitLiveShader && isShaderFill(node.fill))
+      liveShaderBindings.set(element, { fill: node.fill, opacity: node.fillOpacity ?? 1 });
+
+    const baseLayerStyle = layerStyle(node, parent, {
+      pixelRatio,
+      liveShader: emitLiveShader,
+    });
+
     const bpTarget = responsive?.targets.get(node.id);
 
     if (bpTarget !== undefined) {
@@ -587,13 +608,23 @@ function render(
 
   doc.body.append(selected);
 
-  return { doc, styles, selected, props, bindings, linked, responsiveCss: responsive?.css };
+  return {
+    doc,
+    styles,
+    selected,
+    props,
+    bindings,
+    linked,
+    liveShaders: liveShaderBindings,
+    responsiveCss: responsive?.css,
+  };
 }
 
 type RenderOptions = {
   readonly definitions?: readonly ComponentProp[];
   readonly pixelRatio?: number;
   readonly linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>;
+  readonly liveShaders?: boolean;
 };
 
 /** Render one layer subtree or visible viewport into an isolated HTML document. */
@@ -612,6 +643,7 @@ export function renderBranch(
         options.definitions ?? [],
         options.pixelRatio ?? 1,
         options.linkedComponents,
+        options.liveShaders ?? false,
       ),
     catch: () => new HtmlFailure({ reason: "Could not render HTML" }),
   });
@@ -624,12 +656,8 @@ export const standalone = Effect.fn("html.standalone")(function* (
   target: "image" | "html" | "tsx",
   options: RenderOptions = {},
 ) {
-  const { doc, styles, selected, props, bindings, linked, responsiveCss } = yield* renderBranch(
-    scene,
-    source,
-    target,
-    options,
-  );
+  const { doc, styles, selected, props, bindings, linked, liveShaders, responsiveCss } =
+    yield* renderBranch(scene, source, target, options);
 
   const css = doc.createElement("style");
 
@@ -651,7 +679,7 @@ export const standalone = Effect.fn("html.standalone")(function* (
   ].join("\n");
   doc.head.append(css);
 
-  return { doc, selected, css, props, bindings, linked };
+  return { doc, selected, css, props, bindings, linked, liveShaders };
 });
 
 export const exportHtml = Effect.fn("html.export")(function* (scene: Scene, root: Layer) {

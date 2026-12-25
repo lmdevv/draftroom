@@ -80,7 +80,8 @@ export const readLayerSource = Effect.fn("layer.readClipboard")(function* () {
 
 /** Target format for copying a selected layer branch to the clipboard. */
 export type CopyOptions =
-  | { readonly format: "react" | "tailwind" | "clone" | "css" }
+  | { readonly format: "react" | "tailwind"; readonly liveShaders?: boolean }
+  | { readonly format: "clone" | "css" }
   | { readonly format: "png"; readonly scale: ExportSize };
 
 /** Copy one measured branch to the clipboard without modifying editor state or undo history. */
@@ -112,8 +113,17 @@ export const copyLayer = Effect.fn("layer.copy")(function* (
 
     case "tailwind":
     case "react": {
-      const { selected, props } = yield* renderBranch(scene, node, "tsx");
-      const jsx = exportJsx(selected, props, options.format === "react" ? "inline" : "tailwind");
+      const { selected, props, liveShaders } = yield* renderBranch(scene, node, "tsx", {
+        liveShaders: options.liveShaders === true,
+      });
+
+      const jsx = exportJsx(
+        selected,
+        props,
+        options.format === "react" ? "inline" : "tailwind",
+        undefined,
+        options.liveShaders === true ? liveShaders : undefined,
+      );
 
       yield* writeClipboardText(jsx);
 

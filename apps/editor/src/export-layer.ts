@@ -11,7 +11,7 @@ import { encodeImage, type ImageFormat } from "./raster.ts";
 
 export type ExportOptions =
   | { readonly format: ImageFormat; readonly scale: ExportSize }
-  | { readonly format: "tsx" | "tailwind" }
+  | { readonly format: "tsx" | "tailwind"; readonly liveShaders?: boolean }
   | { readonly format: "html" | "css" | "svg" };
 
 export type ExportRequest =
@@ -54,6 +54,7 @@ export const exportLayer = Effect.fn("layer.export")(function* (
         scene,
         layer,
         options.format === "tsx" ? "inline" : "tailwind",
+        { liveShaders: options.liveShaders === true },
       );
 
       return {
