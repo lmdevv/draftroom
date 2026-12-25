@@ -7,7 +7,9 @@ const hostFetchPath = "/api/fetch-image";
 
 const maxRemoteImageBytes = 10 * 1024 * 1024;
 
-const defaultImageTimeoutMs = 8_000;
+const imageTimeoutMs = 8_000;
+
+const pasteDeadlineMs = 30_000;
 
 const allowedImageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
@@ -49,6 +51,11 @@ export function normalizeImageUrl(raw: string): string | undefined {
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
 
   return parsed.href;
+}
+
+/** Name the images that could not be loaded. */
+export function failedImagesText(names: readonly string[]): string {
+  return "Could not load " + (names.length === 1 ? "image" : "images") + ": " + names.join(", ");
 }
 
 /** Derive a concise human-readable label for a failed image URL. */
@@ -154,88 +161,80 @@ function canUseHostFallback(): boolean {
   return protocol === "http:" || protocol === "https:";
 }
 
-function isTimedOut(signal: AbortSignal): boolean {
-  return signal.aborted;
-}
-
-async function fetchOneImage(url: string, timeoutMs: number): Promise<ResolvedRemoteImage> {
+async function fetchOneImage(url: string, deadline: AbortSignal): Promise<ResolvedRemoteImage> {
   if (url.toLowerCase().startsWith("data:image/")) return decodeDataUrl(url);
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const signal = AbortSignal.any([deadline, AbortSignal.timeout(imageTimeoutMs)]);
+  const timedOut = () => signal.aborted;
 
   try {
+    const response = await fetch(url, {
+      mode: "cors",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      signal,
+    });
+
+    if (response.ok) {
+      const blob = await readBoundedBlob(response);
+
+      if (blob !== undefined) return await decodeBlob(blob);
+
+      return { ok: false, reason: "Unsupported image response" };
+    }
+
+    // HTTP errors (404, 500, etc.) mean the server responded with CORS; no need to retry via host.
+    return { ok: false, reason: "Image returned HTTP " + String(response.status) };
+  } catch {
+    if (timedOut()) return { ok: false, reason: "Image request timed out" };
+  }
+
+  if (canUseHostFallback()) {
     try {
-      const response = await fetch(url, {
-        mode: "cors",
-        credentials: "omit",
+      const fallback = await fetch(hostFetchPath, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url }),
+        credentials: "same-origin",
         referrerPolicy: "no-referrer",
-        signal: controller.signal,
+        signal,
       });
 
-      if (response.ok) {
-        const blob = await readBoundedBlob(response);
+      if (!fallback.ok) return { ok: false, reason: "Host image fetch rejected" };
+      const blob = await readBoundedBlob(fallback);
 
-        if (blob !== undefined) return await decodeBlob(blob);
+      if (blob !== undefined) return await decodeBlob(blob);
 
-        return { ok: false, reason: "Unsupported image response" };
-      }
-
-      // HTTP errors (404, 500, etc.) mean the server responded with CORS; no need to retry via host.
-      return { ok: false, reason: "Image returned HTTP " + String(response.status) };
+      return { ok: false, reason: "Unsupported image response" };
     } catch {
-      if (isTimedOut(controller.signal)) return { ok: false, reason: "Image request timed out" };
+      return {
+        ok: false,
+        reason: timedOut() ? "Image request timed out" : "Image could not be reached",
+      };
     }
-
-    if (canUseHostFallback()) {
-      try {
-        const fallback = await fetch(hostFetchPath, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url }),
-          credentials: "same-origin",
-          referrerPolicy: "no-referrer",
-          signal: controller.signal,
-        });
-
-        if (!fallback.ok) return { ok: false, reason: "Host image fetch rejected" };
-        const blob = await readBoundedBlob(fallback);
-
-        if (blob !== undefined) return await decodeBlob(blob);
-
-        return { ok: false, reason: "Unsupported image response" };
-      } catch {
-        return {
-          ok: false,
-          reason: isTimedOut(controller.signal)
-            ? "Image request timed out"
-            : "Image could not be reached",
-        };
-      }
-    }
-
-    return { ok: false, reason: "Image could not be reached" };
-  } finally {
-    clearTimeout(timer);
   }
+
+  return { ok: false, reason: "Image could not be reached" };
 }
 
 /**
  * Fetch and decode all remote `<img>` and inline `background-image: url(...)` assets in pasted HTML.
  * Never fails the overall paste; each URL settles to either a validated `ImageFill` or a failure record.
+ * Images still loading at `deadlineMs` settle as failures.
  */
 export const resolveHtmlRemoteImages = Effect.fn("html.resolveRemoteImages")(function* (
   source: string,
-  timeoutMs: number = defaultImageTimeoutMs,
+  deadlineMs: number = pasteDeadlineMs,
 ): Effect.fn.Return<ReadonlyMap<string, ResolvedRemoteImage>> {
   const urls = extractHtmlImageUrls(source);
 
   if (urls.length === 0) return new Map();
+  const deadline = AbortSignal.timeout(deadlineMs);
 
   const entries = yield* Effect.forEach(
     urls,
     (url) =>
-      Effect.promise(() => fetchOneImage(url, timeoutMs)).pipe(
+      Effect.promise(() => fetchOneImage(url, deadline)).pipe(
         Effect.map((result) => [url, result] as const),
       ),
     { concurrency: 4 },

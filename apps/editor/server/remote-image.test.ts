@@ -306,6 +306,32 @@ describe("fetchRemoteImage and same-origin HTTP handler", () => {
     if (Result.isFailure(mixedDns)) expect(mixedDns.failure.code).toBe("BlockedAddress");
   });
 
+  it("closes the connection when a rejected response keeps streaming", async () => {
+    const closed = Promise.withResolvers<void>();
+
+    const { server, port } = await startServer((_req, res) => {
+      res.writeHead(200, { "Content-Type": "text/html" });
+      const timer = setInterval(() => res.write("x".repeat(1024)), 5);
+      res.on("close", () => {
+        clearInterval(timer);
+        closed.resolve();
+      });
+    });
+
+    try {
+      const result = await Effect.runPromise(
+        Effect.result(
+          fetchRemoteImage("http://127.0.0.1:" + String(port) + "/", { addressGuard: () => true }),
+        ),
+      );
+
+      expect(Result.isFailure(result) && result.failure.code).toBe("InvalidContentType");
+      await closed.promise;
+    } finally {
+      await closeServer(server);
+    }
+  });
+
   it("enforces image content-type, magic bytes, size limit, timeout and same-origin caller checks", async () => {
     const base = "http://127.0.0.1:" + String(proxyPort) + remoteImagePath;
     const origin = "http://127.0.0.1:" + String(proxyPort);

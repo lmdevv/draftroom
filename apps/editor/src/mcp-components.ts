@@ -16,7 +16,7 @@ import {
   type SlotOverrides,
 } from "@draftroom/core";
 import { nextArtboardX } from "./artboard.ts";
-import { importHtml } from "./import-html.ts";
+import { importMcpHtml } from "./mcp-html.ts";
 import { measureSheet } from "./measure-sheet.tsx";
 import { editable, indexFile, pageSheet, reject, replaceLayers, type Page } from "./mcp-pages.ts";
 import type { EditCall } from "./mcp-protocol.ts";
@@ -166,9 +166,7 @@ const planWriteJsxComponent = Effect.fn("mcp.writeJsxComponent")(function* (
   if (args.html === undefined || args.jsx !== undefined || args.format === "jsx")
     return yield* reject("JSX markup requires the local MCP server");
 
-  const imported = yield* importHtml(args.html, { x: 0, y: 0 }, fresh, file);
-
-  if (imported.skipped) return yield* reject("Unsupported markup");
+  const imported = yield* importMcpHtml(args.html, fresh, file);
 
   const [rawRoot, ...importedChildren] = imported.layers;
   const rootFrame = yield* normalizeRootFrame(rawRoot);

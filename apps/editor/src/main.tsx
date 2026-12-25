@@ -583,8 +583,13 @@ function Editor() {
     if (action === "overlay" || action === "replace") {
       const source = await session.readSource();
 
-      if (source !== undefined && current())
-        selectPasted(session.pasteAt(source, action, selection, indexScene(sheet, stage), fresh));
+      if (source === undefined || !current()) return;
+      const loaded = await session.loadSourceImages(source);
+
+      if (current())
+        selectPasted(
+          session.pasteAt(source, action, selection, indexScene(sheet, stage), fresh, loaded),
+        );
 
       return;
     }

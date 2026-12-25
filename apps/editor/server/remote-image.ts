@@ -380,7 +380,7 @@ function requestPinned(
 
       if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
         const location = res.headers.location;
-        res.resume();
+        res.destroy();
 
         if (!Predicate.isString(location) || location.trim() === "")
           finish(() => reject(new RemoteImageError({ code: "UpstreamError" })));
@@ -390,7 +390,7 @@ function requestPinned(
       }
 
       if (status < 200 || status >= 300) {
-        res.resume();
+        res.destroy();
         finish(() => reject(new RemoteImageError({ code: "UpstreamError" })));
 
         return;
@@ -400,7 +400,7 @@ function requestPinned(
       const mime = Predicate.isString(header) ? header.split(";")[0]?.trim().toLowerCase() : "";
 
       if (mime === undefined || !allowedMimeTypes.has(mime)) {
-        res.resume();
+        res.destroy();
         finish(() => reject(new RemoteImageError({ code: "InvalidContentType" })));
 
         return;

@@ -43,7 +43,11 @@ import {
 } from "@draftroom/core";
 import { themeCss } from "./theme-css.ts";
 import { importHtml } from "./import-html.ts";
-import { resolveHtmlRemoteImages } from "./import-remote-images.ts";
+import {
+  failedImagesText,
+  resolveHtmlRemoteImages,
+  type ResolvedRemoteImage,
+} from "./import-remote-images.ts";
 import {
   defaultSnapshotViewportWidth,
   importWebSnapshot,
@@ -582,13 +586,7 @@ const paste = Effect.fn("document.paste")(function* (
       const next = yield* replace(current, sheet);
       const notes: string[] = [];
 
-      if (failedImages.length > 0)
-        notes.push(
-          "Could not load " +
-            (failedImages.length === 1 ? "image" : "images") +
-            ": " +
-            failedImages.join(", "),
-        );
+      if (failedImages.length > 0) notes.push(failedImagesText(failedImages));
 
       if (skipped) notes.push("Some HTML omitted");
       const message = notes.length === 0 ? next.message : next.message + " · " + notes.join(" · ");
@@ -700,6 +698,7 @@ const targetSource = Effect.fn("document.targetSource")(function* (
   input: LayerSource,
   design: DesignFile,
   fresh: () => LayerId,
+  images: ReadonlyMap<string, ResolvedRemoteImage>,
 ) {
   if (input.format === "native") return yield* decodeLayers(input.text);
 
@@ -719,13 +718,16 @@ const targetSource = Effect.fn("document.targetSource")(function* (
 
   if (input.format === "unsupported")
     return yield* new PasteSourceError({ reason: "Copy layers, HTML or SVG before pasting." });
-  const imported = yield* importHtml(input.text, { x: 0, y: 0 }, fresh, design);
+  const imported = yield* importHtml(input.text, { x: 0, y: 0 }, fresh, design, { images });
   const [root] = imported.layers;
 
   if (imported.skipped || root.hidden || root.locked)
     return yield* new PasteSourceError({
       reason: "Cannot paste incomplete or protected markup here.",
     });
+
+  if (imported.failedImages.length > 0)
+    return yield* new PasteSourceError({ reason: failedImagesText(imported.failedImages) });
 
   return imported.layers;
 });
@@ -736,10 +738,11 @@ const pasteAt = Effect.fn("document.pasteAt")(function* (
   selection: ReadonlySet<LayerId>,
   scene: Scene,
   fresh: () => LayerId,
+  images: ReadonlyMap<string, ResolvedRemoteImage>,
 ) {
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
-      const source = yield* targetSource(input, current.design, fresh);
+      const source = yield* targetSource(input, current.design, fresh, images);
       const copies = targetedCopies(source, scene, mode, fresh);
       const result = yield* pasteAtTargets(current.sheet, selection, mode, copies);
       const next = yield* replace(current, result.sheet);
@@ -853,15 +856,22 @@ export const session = {
         Effect.catchTag("ClipboardFailure", () => report("Clipboard unavailable. Nothing pasted.")),
       ),
     ),
+  loadSourceImages: (input: LayerSource) =>
+    Effect.runPromise(
+      input.format === "html"
+        ? resolveHtmlRemoteImages(input.text)
+        : Effect.succeed(new Map<string, ResolvedRemoteImage>()),
+    ),
   pasteAt: (
     input: LayerSource,
     mode: PasteMode,
     selection: ReadonlySet<LayerId>,
     scene: Scene,
     fresh: () => LayerId,
+    images: ReadonlyMap<string, ResolvedRemoteImage>,
   ) =>
     Effect.runSync(
-      pasteAt(input, mode, selection, scene, fresh).pipe(
+      pasteAt(input, mode, selection, scene, fresh, images).pipe(
         Effect.catchTags({
           FigmaImportError: (error) => report(error.reason),
           SvgImportError: (error) => report(error.reason),

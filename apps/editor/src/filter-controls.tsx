@@ -41,14 +41,21 @@ const optionByKey = new Map<string, FilterOption>(
   ),
 );
 
-function dropIndex(from: number, to: number, ratio: number): number {
-  if (from === to) return from;
+type DropEdge = "above" | "below";
 
-  if (ratio < 0.35) return from < to ? to - 1 : to;
+/** Near the middle of a row, the dragged filter takes that row's place. */
+function dropEdgeOf(from: number, to: number, ratio: number): DropEdge {
+  if (ratio < 0.35) return "above";
 
-  if (ratio > 0.65) return from < to ? to : to + 1;
+  if (ratio > 0.65) return "below";
 
-  return to;
+  return from < to ? "below" : "above";
+}
+
+function dropIndex(from: number, to: number, edge: DropEdge): number {
+  const slot = edge === "above" ? to : to + 1;
+
+  return from < slot ? slot - 1 : slot;
 }
 
 function retargetFilter(current: LayerFilter, option: FilterOption): LayerFilter {
@@ -69,7 +76,7 @@ export function FilterControls({ layer }: { layer: Layer }) {
   const [dragging, setDragging] = useState<number | null>(null);
 
   const [dropTarget, setDropTarget] = useState<
-    { readonly index: number; readonly edge: "above" | "below" } | undefined
+    { readonly index: number; readonly edge: DropEdge } | undefined
   >(undefined);
 
   function save(next: readonly LayerFilter[]) {
@@ -122,8 +129,7 @@ export function FilterControls({ layer }: { layer: Layer }) {
                   if (dragging === null || dragging === index) return;
                   event.preventDefault();
                   event.dataTransfer.dropEffect = "move";
-                  const ratio = dragRatio(event);
-                  const edge = ratio < 0.5 ? "above" : "below";
+                  const edge = dropEdgeOf(dragging, index, dragRatio(event));
                   setDropTarget((current) =>
                     current?.index === index && current.edge === edge ? current : { index, edge },
                   );
@@ -144,7 +150,7 @@ export function FilterControls({ layer }: { layer: Layer }) {
                   endDrag();
 
                   if (from === null || from === index) return;
-                  move(from, dropIndex(from, index, ratio));
+                  move(from, dropIndex(from, index, dropEdgeOf(from, index, ratio)));
                 }}
               >
                 <button
