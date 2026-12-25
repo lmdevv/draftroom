@@ -15,6 +15,7 @@ import type { Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { decodePdfEnvelope } from "./pdf.ts";
 import { surfaceSvg } from "./raster.ts";
+import { shaderMinLivePixelRatio } from "./shader-render.ts";
 
 const emptyWarnings: readonly string[] = [];
 
@@ -358,10 +359,11 @@ export type BackdropClassification =
       readonly reason: string;
     };
 
-function hasRotation(layer: Layer): boolean {
+function hasTransform(layer: Layer): boolean {
   const normalized = ((layer.rotation % 360) + 360) % 360;
+  const rotated = normalized > 1e-4 && Math.abs(normalized - 360) > 1e-4;
 
-  return normalized > 1e-4 && Math.abs(normalized - 360) > 1e-4;
+  return rotated || layer.flipX === true || layer.flipY === true;
 }
 
 function hasNonNormalBlend(layer: Layer): boolean {
@@ -406,8 +408,8 @@ export function classifyBackdropLayer(
 
   const ancestors = ancestorsWithinRoot(scene, root, layer);
 
-  if (hasRotation(layer) || ancestors.some(hasRotation)) {
-    return { kind: "unsupported", reason: "rotation" };
+  if (hasTransform(layer) || ancestors.some(hasTransform)) {
+    return { kind: "unsupported", reason: "rotation or flip" };
   }
 
   if (hasNonNormalBlend(layer) || ancestors.some(hasNonNormalBlend)) {
@@ -780,7 +782,11 @@ export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* 
 
   const downsampled = yield* downsampleSceneRasters(scene, layer, width, quality);
   const flattened = yield* flattenBackdropFilters(downsampled.scene, downsampled.root, quality);
-  const { doc, missingFonts } = yield* standalone(flattened.scene, flattened.root, "html");
+
+  const { doc, missingFonts } = yield* standalone(flattened.scene, flattened.root, "html", {
+    pixelRatio: shaderMinLivePixelRatio,
+  });
+
   const printStyle = doc.createElement("style");
   printStyle.textContent = printPageStyles(width, height, currentDesktopFonts());
   doc.head.append(printStyle);

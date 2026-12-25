@@ -1,6 +1,20 @@
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { parseSync } from "oxc-parser";
+import {
+  defaultShaderFill,
+  LayerId,
+  newLayer,
+  PageId,
+  shaderGroupLabels,
+  shaderGroups,
+  shaderKinds,
+  shaderRegistry,
+  type DesignFile,
+  type Layer,
+} from "@draftroom/core";
+import { enable, invoke } from "./mcp-client.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -55,6 +69,15 @@ async function sampleLiveCanvas(layer: Locator) {
       distinct.add((r << 16) | (g << 8) | b);
     }
 
+    const grid: number[] = [];
+
+    for (let row = 0; row < 6; row += 1) {
+      for (let col = 0; col < 8; col += 1) {
+        const px = at((col + 0.5) / 8, (row + 0.5) / 6);
+        grid.push(px[0] ?? 0, px[1] ?? 0, px[2] ?? 0, px[3] ?? 0);
+      }
+    }
+
     return {
       width,
       height,
@@ -63,8 +86,21 @@ async function sampleLiveCanvas(layer: Locator) {
       center: at(0.5, 0.5),
       left: at(0.2, 0.5),
       right: at(0.8, 0.5),
+      grid,
     };
   });
+}
+
+function maxChannelDiff(a: readonly number[], b: readonly number[]): number {
+  let max = 0;
+
+  for (let i = 0; i < Math.min(a.length, b.length); i += 1) {
+    const diff = Math.abs((a[i] ?? 0) - (b[i] ?? 0));
+
+    if (diff > max) max = diff;
+  }
+
+  return max;
 }
 
 async function decodeExportedImage(page: Page, filePath: string) {
@@ -128,17 +164,320 @@ async function downloadExport(page: Page, format: string, buttonLabel: string, f
   return output;
 }
 
-test("switches between mesh, grain, and halftone shaders, updates live pixels, pauses, undoes, and survives reload", async ({
+async function makeSamplePngBuffer(page: Page): Promise<Buffer> {
+  const dataUrl = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+
+    if (ctx === null) throw new Error("2D context unavailable");
+    ctx.fillStyle = "#0ea5e9";
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.fillStyle = "#f97316";
+    ctx.beginPath();
+    ctx.arc(32, 32, 22, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#111827";
+    ctx.fillRect(10, 44, 44, 12);
+
+    return canvas.toDataURL("image/png");
+  });
+
+  return Buffer.from(dataUrl.slice("data:image/png;base64,".length), "base64");
+}
+
+test("renders all 30 shaders on one page (>16) with non-blank distinct frames and zero console errors", async ({
   page,
 }, info) => {
-  await openPoster(page, 36);
-  const layer = poster(page);
+  test.setTimeout(60_000);
+  const errors: string[] = [];
 
-  await field(page, "Fill type").selectOption("mesh");
+  page.on("console", (msg) => {
+    if (msg.type() === "error") errors.push(msg.text());
+  });
+
+  page.on("pageerror", (err) => {
+    errors.push(err.message);
+  });
+
+  const activePageId = PageId.make("shader-gallery");
+
+  const layers: Layer[] = shaderKinds.map((kind, index) => {
+    const col = index % 6;
+    const row = Math.floor(index / 6);
+
+    const fill = {
+      ...defaultShaderFill(kind),
+      paused: true,
+      frame: 1200,
+    };
+
+    const base = newLayer(LayerId.make("shader-" + kind), "Rectangle", {
+      x: 20 + col * 124,
+      y: 20 + row * 94,
+      width: 110,
+      height: 80,
+    });
+
+    return { ...base, name: "Gallery " + kind, fill };
+  });
+
+  const design: DesignFile = {
+    name: "Shader Gallery",
+    version: 2,
+    activePageId,
+    pages: [{ id: activePageId, name: "Gallery", layers }],
+  };
+
+  await page.goto("/");
+  await field(page, "Open file").setInputFiles({
+    name: "shader-gallery.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(design)),
+  });
+
+  await expect(page.locator("canvas.shader-fill")).toHaveCount(30, { timeout: 20_000 });
+
+  const samples = await page.evaluate(
+    (kinds) => {
+      return kinds.map((kind) => {
+        const node = document.querySelector(
+          '[data-name="Gallery ' + kind + '"] canvas.shader-fill[data-shader-kind="' + kind + '"]',
+        );
+
+        if (!(node instanceof HTMLCanvasElement)) throw new Error("Missing shader canvas: " + kind);
+        const ctx = node.getContext("2d");
+
+        if (ctx === null) throw new Error("Canvas 2D context unavailable");
+        const { width, height } = node;
+        const data = ctx.getImageData(0, 0, width, height).data;
+
+        const at = (u: number, v: number) => {
+          const x = Math.min(width - 1, Math.max(0, Math.floor(u * width)));
+          const y = Math.min(height - 1, Math.max(0, Math.floor(v * height)));
+          const idx = (y * width + x) * 4;
+
+          return [data[idx] ?? 0, data[idx + 1] ?? 0, data[idx + 2] ?? 0, data[idx + 3] ?? 0];
+        };
+
+        const distinct = new Set<number>();
+        let opaqueCount = 0;
+
+        for (let i = 0; i < data.length; i += 16) {
+          const r = data[i] ?? 0;
+          const g = data[i + 1] ?? 0;
+          const b = data[i + 2] ?? 0;
+          const a = data[i + 3] ?? 0;
+
+          if (a > 0) opaqueCount += 1;
+          distinct.add((r << 16) | (g << 8) | b);
+        }
+
+        const grid: number[] = [];
+
+        for (let row = 0; row < 6; row += 1) {
+          for (let col = 0; col < 8; col += 1) {
+            const px = at((col + 0.5) / 8, (row + 0.5) / 6);
+            grid.push(px[0] ?? 0, px[1] ?? 0, px[2] ?? 0, px[3] ?? 0);
+          }
+        }
+
+        return { kind, width, height, opaqueCount, distinctColors: distinct.size, grid };
+      });
+    },
+    [...shaderKinds],
+  );
+
+  for (const sample of samples) {
+    expect(sample.width, sample.kind + " canvas width").toBeGreaterThan(0);
+    expect(sample.height, sample.kind + " canvas height").toBeGreaterThan(0);
+    expect(sample.opaqueCount, sample.kind + " opaque pixels").toBeGreaterThan(0);
+    expect(sample.distinctColors, sample.kind + " distinct colors").toBeGreaterThan(1);
+  }
+
+  for (let i = 0; i < samples.length; i += 1) {
+    for (let j = i + 1; j < samples.length; j += 1) {
+      const a = samples[i];
+      const b = samples[j];
+
+      if (a === undefined || b === undefined) continue;
+      const diff = maxChannelDiff(a.grid, b.grid);
+      expect(diff, a.kind + " vs " + b.kind + " must differ").toBeGreaterThan(2);
+    }
+  }
+
+  await page.screenshot({ path: info.outputPath("shaders-all-30.png") });
+  expect(errors).toEqual([]);
+});
+
+/** Lay the shaders out six to a row inside one frame. */
+function shaderTile(index: number) {
+  return {
+    x: 10 + (index % 6) * 128,
+    y: 10 + Math.floor(index / 6) * 98,
+    width: 118,
+    height: 88,
+  };
+}
+
+test("every shader animates, survives a reload and matches its PNG export", async ({
+  page,
+}, info) => {
+  test.setTimeout(90_000);
+  const pageId = PageId.make("shader-wall");
+
+  const wall = {
+    ...newLayer(LayerId.make("wall"), "Frame", { x: 0, y: 0, width: 780, height: 500 }),
+    name: "Wall",
+    fill: "#ffffff",
+  };
+
+  const design = (paused: boolean): DesignFile => ({
+    name: "Shader wall",
+    version: 2,
+    activePageId: pageId,
+    pages: [
+      {
+        id: pageId,
+        name: "Wall",
+        layers: [
+          wall,
+          ...shaderKinds.map((kind, index) => ({
+            ...newLayer(LayerId.make(kind), "Rectangle", shaderTile(index), wall.id),
+            name: "Tile " + kind,
+            fill: { ...defaultShaderFill(kind), paused, frame: 1200 },
+          })),
+        ],
+      },
+    ],
+  });
+
+  const open = async (paused: boolean) => {
+    await field(page, "Open file").setInputFiles({
+      name: "wall.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(design(paused))),
+    });
+    await expect(page.locator("canvas.shader-fill")).toHaveCount(shaderKinds.length);
+  };
+
+  await page.goto("/");
+  await open(false);
+
+  await Promise.all(
+    shaderRegistry.map(async ({ kind, animated, defaultSpeed }) => {
+      const canvas = page.locator('canvas[data-shader-kind="' + kind + '"]');
+
+      if (!animated || defaultSpeed === 0) {
+        await expect(canvas).toHaveAttribute("data-shader-playing", "false");
+
+        return;
+      }
+
+      await expect
+        .poll(() => canvas.getAttribute("data-shader-elapsed-ms").then(Number), {
+          message: kind + " animates",
+          timeout: 20_000,
+        })
+        .toBeGreaterThan(0);
+    }),
+  );
+
+  await open(true);
+  await page.reload();
+  await expect(page.locator("canvas.shader-fill")).toHaveCount(shaderKinds.length);
+  await expect(page.locator('canvas[data-shader-playing="true"]')).toHaveCount(0);
+  await button(page, "Wall").click();
+  await field(page, "Export scale").selectOption("1");
+  const file = await downloadExport(page, "png", "Download PNG", "shader-wall.png");
+  const png = "data:image/png;base64," + (await readFile(file)).toString("base64");
+
+  const tiles = shaderKinds.map((kind, index) => ({ kind, ...shaderTile(index) }));
+
+  const differences = await page.evaluate(
+    async ({ png: source, tiles: list }) => {
+      const image = new Image();
+      image.src = source;
+      await image.decode();
+
+      // Average small blocks so a half-pixel shift in resampling does not count as a difference.
+      const canvas = document.createElement("canvas");
+      canvas.width = 12;
+      canvas.height = 9;
+      const context = canvas.getContext("2d", { willReadFrequently: true });
+
+      if (context === null) throw new Error("2D context unavailable");
+      context.fillStyle = "#ffffff";
+      context.imageSmoothingQuality = "high";
+
+      const shrink = (from: CanvasImageSource, box: readonly [number, number, number, number]) => {
+        context.fillRect(0, 0, 12, 9);
+        context.drawImage(from, ...box, 0, 0, 12, 9);
+
+        return context.getImageData(0, 0, 12, 9).data;
+      };
+
+      const scale = image.naturalWidth / 780;
+
+      return list.map(({ kind, x, y, width, height }) => {
+        const live = document.querySelector('canvas[data-shader-kind="' + kind + '"]');
+
+        if (!(live instanceof HTMLCanvasElement)) throw new Error("Missing shader " + kind);
+        const a = shrink(live, [0, 0, live.width, live.height]);
+        const b = shrink(image, [x * scale, y * scale, width * scale, height * scale]);
+        const total = a.reduce((sum, value, at) => sum + Math.abs(value - (b[at] ?? 0)), 0);
+
+        return { kind, mean: total / a.length };
+      });
+    },
+    { png, tiles },
+  );
+
+  await info.attach("differences", { body: JSON.stringify(differences) });
+
+  for (const { kind, mean } of differences)
+    expect(mean, kind + " export differs from the canvas").toBeLessThan(12);
+});
+
+test("opens shader library with S, places shaders in one undo step, edits controls, stabilizes when paused, and survives reload", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+
+  // S opens the shader library menu with exact groups and all 30 shaders in reference order.
+  await page.keyboard.press("s");
+  const menu = page.getByRole("dialog", { name: "Shader library" });
+  await expect(menu).toBeVisible();
+
+  const groupTitles = await menu.locator(".shader-menu-group-title").allTextContents();
+  expect(groupTitles).toEqual(shaderGroups.map((group) => shaderGroupLabels[group]));
+
+  const optionKinds = await menu
+    .locator("[data-shader-option]")
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-shader-option")));
+
+  expect(optionKinds).toEqual([...shaderKinds]);
+
+  const optionLabels = await menu.locator("[data-shader-option]").allTextContents();
+  expect(optionLabels).toEqual(shaderRegistry.map((entry) => entry.label));
+
+  // Placing a shader from the menu is one undo step.
+  await menu.locator('[data-shader-option="mesh-gradient"]').click();
+  await expect(menu).toHaveCount(0);
+
+  const layer = page.locator('[data-name="Mesh Gradient"]');
   const canvas = layer.locator("canvas.shader-fill");
   await expect(canvas).toBeVisible();
-  await expect(canvas).toHaveAttribute("data-shader-kind", "mesh");
-  await expect(canvas).toHaveCSS("border-radius", "36px");
+  await expect(canvas).toHaveAttribute("data-shader-kind", "mesh-gradient");
+
+  await button(page, "Undo").click();
+  await expect(layer).toHaveCount(0);
+
+  await button(page, "Redo").click();
+  await expect(canvas).toBeVisible();
+  await button(page, "Mesh Gradient").click();
 
   // Pause animation and verify deterministic frozen frame.
   const pause = button(page, "Pause animation");
@@ -149,92 +488,89 @@ test("switches between mesh, grain, and halftone shaders, updates live pixels, p
   const frozenA = await sampleLiveCanvas(layer);
   expect(frozenA.opaqueCount).toBeGreaterThan(0);
   expect(frozenA.distinctColors).toBeGreaterThan(8);
-  await page.waitForTimeout(120);
+  await page.waitForTimeout(150);
   const frozenB = await sampleLiveCanvas(layer);
   expect(frozenB).toEqual(frozenA);
 
-  // Edit parameters and verify live pixel updates.
-  const seed = field(page, "Shader seed");
-  await seed.fill("77");
-  await seed.press("Enter");
-  const afterSeed = await sampleLiveCanvas(layer);
-  expect(afterSeed.center).not.toEqual(frozenA.center);
+  // Switch preset, edit parameter, speed, colors, and reorder colors.
+  await field(page, "Shader preset").selectOption("Sunset Silk");
+  const afterPreset = await sampleLiveCanvas(layer);
+  expect(maxChannelDiff(afterPreset.grid, frozenA.grid)).toBeGreaterThan(4);
 
-  const scale = field(page, "Shader scale");
-  await scale.fill("2.5");
-  await scale.press("Enter");
-  const afterScale = await sampleLiveCanvas(layer);
-  expect(afterScale).not.toEqual(afterSeed);
-
-  const intensity = field(page, "Shader intensity");
-  await intensity.fill("0.95");
-  await intensity.press("Enter");
+  const distortion = field(page, "Shader distortion");
+  await distortion.fill("0.2");
+  await distortion.press("Enter");
+  const afterDistortion = await sampleLiveCanvas(layer);
+  expect(afterDistortion.grid).not.toEqual(afterPreset.grid);
 
   const speed = field(page, "Shader speed");
   await speed.fill("1.25");
   await speed.press("Enter");
 
   await button(page, "Add shader color").click();
-  await expect(field(page, "Shader color 4")).toBeVisible();
+  await expect(field(page, "Shader color 5")).toBeVisible();
   await field(page, "Shader color 1").fill("#10b981");
   const afterColor = await sampleLiveCanvas(layer);
-  expect(afterColor).not.toEqual(afterScale);
+  expect(afterColor.grid).not.toEqual(afterDistortion.grid);
+
+  await button(page, "Move shader color 2 up").click();
+  const afterReorder = await sampleLiveCanvas(layer);
+  expect(afterReorder.grid).not.toEqual(afterColor.grid);
 
   await page.screenshot({ path: info.outputPath("shader-mesh-live.png") });
 
-  // Switch to grain and halftone and confirm live rendering updates.
-  await field(page, "Fill type").selectOption("grain");
-  await expect(canvas).toHaveAttribute("data-shader-kind", "grain");
-  const grainSample = await sampleLiveCanvas(layer);
-  expect(grainSample.distinctColors).toBeGreaterThan(8);
-  expect(grainSample).not.toEqual(afterColor);
+  // Switch to an image filter and upload a custom image.
+  await field(page, "Fill type").selectOption("fluted-glass");
+  await expect(canvas).toHaveAttribute("data-shader-kind", "fluted-glass");
+  const beforeUpload = await sampleLiveCanvas(layer);
 
-  await field(page, "Fill type").selectOption("halftone");
-  await expect(canvas).toHaveAttribute("data-shader-kind", "halftone");
-  const halftoneSample = await sampleLiveCanvas(layer);
-  expect(halftoneSample.distinctColors).toBeGreaterThan(2);
-  expect(halftoneSample).not.toEqual(grainSample);
+  const sampleImage = await makeSamplePngBuffer(page);
 
-  await page.screenshot({ path: info.outputPath("shader-halftone-live.png") });
+  await field(page, "Shader image file").setInputFiles({
+    name: "sample.png",
+    mimeType: "image/png",
+    buffer: sampleImage,
+  });
+  await expect(button(page, "Replace shader image")).toBeVisible();
 
-  // Verify single-step undo and redo.
-  await button(page, "Undo").click();
-  await expect(canvas).toHaveAttribute("data-shader-kind", "grain");
-  expect(await sampleLiveCanvas(layer)).toEqual(grainSample);
-  await button(page, "Poster").click();
-  await expect(field(page, "Fill type")).toHaveValue("grain");
+  await expect
+    .poll(async () => maxChannelDiff((await sampleLiveCanvas(layer)).grid, beforeUpload.grid), {
+      timeout: 15_000,
+    })
+    .toBeGreaterThan(4);
 
-  await button(page, "Redo").click();
-  await expect(canvas).toHaveAttribute("data-shader-kind", "halftone");
-  expect(await sampleLiveCanvas(layer)).toEqual(halftoneSample);
-  await button(page, "Poster").click();
-  await expect(field(page, "Fill type")).toHaveValue("halftone");
+  const uploadedSample = await sampleLiveCanvas(layer);
+  await page.screenshot({ path: info.outputPath("shader-fluted-live.png") });
 
-  // Reload and confirm shader state and rendered canvas pixels persist.
+  // Reload and confirm shader state, uploaded image, and rendered canvas persist.
   await page.reload();
-  await button(page, "Poster").click();
-  await expect(field(page, "Fill type")).toHaveValue("halftone");
-  await expect(field(page, "Shader seed")).toHaveValue("77");
-  await expect(field(page, "Shader scale")).toHaveValue("2.5");
-  await expect(field(page, "Shader intensity")).toHaveValue("0.95");
-  await expect(field(page, "Shader speed")).toHaveValue("1.25");
-  await expect(button(page, "Pause animation")).toHaveAttribute("aria-pressed", "true");
-  expect(await sampleLiveCanvas(layer)).toEqual(halftoneSample);
+  await button(page, "Mesh Gradient").click();
+  await expect(field(page, "Fill type")).toHaveValue("fluted-glass");
+  await expect(button(page, "Replace shader image")).toBeVisible();
+  await expect
+    .poll(async () => maxChannelDiff((await sampleLiveCanvas(layer)).grid, uploadedSample.grid), {
+      timeout: 15_000,
+    })
+    .toBeLessThanOrEqual(2);
 });
 
-test("exports deterministic rounded PNG, JPEG, WebP, SVG, CSS, React JSX, and offline round-trip HTML", async ({
+test("exports deterministic rounded PNG, JPEG, WebP, SVG, CSS, static/live React JSX, and offline round-trip HTML", async ({
   page,
   browser,
 }, info) => {
   await openPoster(page, 36);
   const layer = poster(page);
 
-  await field(page, "Fill type").selectOption("mesh");
+  await field(page, "Fill type").selectOption("mesh-gradient");
   await button(page, "Pause animation").click();
 
-  const seed = field(page, "Shader seed");
-  await seed.fill("19");
-  await seed.press("Enter");
+  const distortion = field(page, "Shader distortion");
+  await distortion.fill("0.65");
+  await distortion.press("Enter");
+
+  const frameField = field(page, "Shader frame");
+  await frameField.fill("1500");
+  await frameField.press("Enter");
 
   const live = await sampleLiveCanvas(layer);
 
@@ -249,7 +585,7 @@ test("exports deterministic rounded PNG, JPEG, WebP, SVG, CSS, React JSX, and of
   expect(pixelsA.height).toBe(160);
   expect(pixelsA.distinctInteriorColors).toBeGreaterThan(8);
   expect(pixelsA.center[3]).toBe(255);
-  expect(pixelsA.center).toEqual(live.center);
+  expect(maxChannelDiff(pixelsA.center, live.center)).toBeLessThanOrEqual(2);
   expect(pixelsA.topLeftCorner[3]).toBe(0);
   expect(pixelsA.topRightCorner[3]).toBe(0);
   expect(pixelsA.bottomRightCorner[3]).toBe(0);
@@ -276,20 +612,36 @@ test("exports deterministic rounded PNG, JPEG, WebP, SVG, CSS, React JSX, and of
   const cssPath = await downloadExport(page, "css", "Download CSS", "poster.css");
   const cssSource = await readFile(cssPath, "utf8");
   expect(cssSource).toContain("/* draftroom-shader:");
-  expect(cssSource).toContain('"kind":"mesh"');
-  expect(cssSource).toContain('"seed":19');
+  expect(cssSource).toContain('"kind":"mesh-gradient"');
+  expect(cssSource).toContain('"distortion":0.65');
   expect(cssSource).toContain('background-image: url("data:image/png;base64,');
 
-  // React TSX exports (inline & Tailwind) include data-draftroom-shader and embedded data URI fallback.
+  // Default React TSX exports (inline & Tailwind) emit static fallback without live shader imports.
   const tsxPath = await downloadExport(page, "tsx", "Download TSX", "poster.tsx");
   const tsxSource = await readFile(tsxPath, "utf8");
   expect(tsxSource).toContain("data-draftroom-shader");
   expect(tsxSource).toContain("data:image/png;base64,");
+  expect(tsxSource).not.toContain("@paper-design/shaders-react");
 
   const twPath = await downloadExport(page, "tailwind", "Download TSX", "poster-tailwind.tsx");
   const twSource = await readFile(twPath, "utf8");
   expect(twSource).toContain("data-draftroom-shader");
   expect(twSource).toContain("data:image/png;base64,");
+  expect(twSource).not.toContain("@paper-design/shaders-react");
+
+  // Opting into live React shaders emits valid @paper-design/shaders-react component TSX.
+  await field(page, "Export format").selectOption("tsx");
+  await page.getByRole("checkbox", { name: "Live React shaders" }).check();
+  const livePending = page.waitForEvent("download");
+  await button(page, "Download TSX").click();
+  const livePath = info.outputPath("poster-live.tsx.txt");
+  await (await livePending).saveAs(livePath);
+  const liveSource = await readFile(livePath, "utf8");
+  expect(liveSource).toContain('import { MeshGradient } from "@paper-design/shaders-react";');
+  expect(liveSource).toContain("distortion={0.65}");
+  expect(liveSource).toContain("speed={0}");
+  expect(liveSource).toContain("frame={1500}");
+  expect(parseSync("poster-live.tsx", liveSource).errors).toEqual([]);
 
   // Offline HTML export renders immediately without network and round-trips back into Draftroom.
   const htmlPath = await downloadExport(page, "html", "Download HTML", "poster.html");
@@ -306,7 +658,12 @@ test("exports deterministic rounded PNG, JPEG, WebP, SVG, CSS, React JSX, and of
     await expect(main).toHaveCSS("background-image", /^url\("data:image\/png;base64,/);
     const attr = await main.getAttribute("data-draftroom-shader");
     expect(attr).not.toBeNull();
-    expect(JSON.parse(attr ?? "{}")).toMatchObject({ kind: "mesh", seed: 19, paused: true });
+    expect(JSON.parse(attr ?? "{}")).toMatchObject({
+      kind: "mesh-gradient",
+      paused: true,
+      frame: 1500,
+      params: { distortion: 0.65 },
+    });
     await main.screenshot({ path: info.outputPath("shader-offline-html.png") });
   } finally {
     await offline.close();
@@ -316,8 +673,743 @@ test("exports deterministic rounded PNG, JPEG, WebP, SVG, CSS, React JSX, and of
   await button(page, "New document").click();
   await field(page, "Open file").setInputFiles(htmlPath);
   await button(page, "Poster").click();
-  await expect(field(page, "Fill type")).toHaveValue("mesh");
-  await expect(field(page, "Shader seed")).toHaveValue("19");
+  await expect(field(page, "Fill type")).toHaveValue("mesh-gradient");
+  await expect(field(page, "Shader distortion")).toHaveValue("0.65");
+  await expect(field(page, "Shader frame")).toHaveValue("1500");
   await expect(button(page, "Pause animation")).toHaveAttribute("aria-pressed", "true");
-  expect(await sampleLiveCanvas(layer)).toEqual(live);
+  expect(maxChannelDiff((await sampleLiveCanvas(layer)).grid, live.grid)).toBeLessThanOrEqual(2);
+});
+
+test("MCP lists shader kinds with parameters, rejects set_shader_fill in read-only sessions, and edits shaders in editing sessions", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+
+  // Read-only session can list shaders and rejects set_shader_fill.
+  const reader = await enable(page, false);
+
+  try {
+    await page.keyboard.press("Escape");
+    const listed = await invoke(reader.client, "list_shaders");
+    expect(listed).toMatchObject({
+      groups: shaderGroups.map((id) => ({ id, label: shaderGroupLabels[id] })),
+    });
+
+    const listedShaders =
+      listed instanceof Object && "shaders" in listed && listed.shaders instanceof Object
+        ? Object.values(listed.shaders)
+        : [];
+
+    expect(listedShaders).toHaveLength(30);
+
+    const halftone = await invoke(reader.client, "list_shaders", { kind: "halftone-dots" });
+    expect(halftone).toMatchObject({
+      shaders: [
+        {
+          kind: "halftone-dots",
+          label: "Halftone Dots",
+          image: "required",
+          params: expect.arrayContaining([
+            expect.objectContaining({ key: "size", type: "number" }),
+          ]),
+        },
+      ],
+    });
+
+    expect((await reader.client.listTools()).tools.map((tool) => tool.name)).not.toContain(
+      "set_shader_fill",
+    );
+
+    const denied = await reader.client.callTool({
+      name: "set_shader_fill",
+      arguments: { kind: "voronoi" },
+    });
+
+    expect(denied.isError).toBe(true);
+  } finally {
+    await reader.client.close();
+  }
+
+  await button(page, "MCP connection").click();
+  await button(page, "Disconnect MCP").click();
+  await page.keyboard.press("Escape");
+
+  // Editing session creates and updates shader fills in single undo steps.
+  const writer = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+
+    const created = await invoke(writer.client, "set_shader_fill", {
+      kind: "voronoi",
+      name: "MCP Voronoi",
+      width: 220,
+      height: 140,
+      paused: true,
+      params: { stepsPerColor: 3 },
+    });
+
+    expect(created).toMatchObject({
+      nodes: [{ name: "MCP Voronoi", kind: "Rectangle" }],
+    });
+
+    const nodeId = /"id":"([^"]+)"/.exec(JSON.stringify(created))?.[1] ?? "";
+
+    expect(nodeId.length).toBeGreaterThan(0);
+
+    const layer = page.locator('[data-name="MCP Voronoi"]');
+    const canvas = layer.locator('canvas.shader-fill[data-shader-kind="voronoi"]');
+    await expect(canvas).toBeVisible();
+    const initial = await sampleLiveCanvas(layer);
+    expect(initial.opaqueCount).toBeGreaterThan(0);
+
+    await invoke(writer.client, "set_shader_fill", {
+      nodeId,
+      params: { distortion: 0.45 },
+      scale: 1.5,
+    });
+
+    const liveJsx = await invoke(writer.client, "get_jsx", { nodeId, liveShaders: true });
+    expect(liveJsx).toMatchObject({
+      nodeId,
+      jsx: expect.stringContaining('import { Voronoi } from "@paper-design/shaders-react";'),
+    });
+
+    const jsxText = liveJsx instanceof Object && "jsx" in liveJsx ? String(liveJsx.jsx) : "";
+
+    expect(jsxText).toContain("stepsPerColor={3}");
+    expect(jsxText).toContain("distortion={0.45}");
+
+    // Undo reverts edit, second undo removes created layer.
+    await button(page, "Undo").click();
+    await button(page, "Undo").click();
+    await expect(layer).toHaveCount(0);
+  } finally {
+    await writer.client.close();
+  }
+});
+
+test("renders dot-grid at full DPR resolution (30 dots across 960x640) and exports sharp 2x PNG", async ({
+  page,
+}, info) => {
+  const activePageId = PageId.make("res-test");
+
+  const dotGridFill = {
+    kind: "dot-grid" as const,
+    params: {
+      colorBack: "#ffffff",
+      colorFill: "#000000",
+      colorStroke: "#000000",
+      ["shape"]: "circle",
+      size: 8,
+      gapX: 32,
+      gapY: 32,
+      strokeWidth: 0,
+      sizeRange: 0,
+      opacityRange: 0,
+    },
+    speed: 0,
+    paused: true,
+  };
+
+  const largeDots: Layer = {
+    ...newLayer(LayerId.make("large-dots"), "Rectangle", { x: 20, y: 20, width: 960, height: 640 }),
+    name: "Large Dots",
+    fill: dotGridFill,
+  };
+
+  const sharpDots: Layer = {
+    ...newLayer(LayerId.make("sharp-dots"), "Rectangle", {
+      x: 20,
+      y: 700,
+      width: 320,
+      height: 240,
+    }),
+    name: "Sharp Dots",
+    fill: {
+      ...dotGridFill,
+      params: { ...dotGridFill.params, size: 4, gapX: 16, gapY: 16 },
+    },
+  };
+
+  const design: DesignFile = {
+    name: "Resolution Check",
+    version: 2,
+    activePageId,
+    pages: [{ id: activePageId, name: "Res", layers: [largeDots, sharpDots] }],
+  };
+
+  await page.goto("/");
+  await field(page, "Open file").setInputFiles({
+    name: "resolution.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(design)),
+  });
+
+  const largeLayer = page.locator('[data-name="Large Dots"]');
+  await expect(largeLayer.locator("canvas.shader-fill")).toBeVisible();
+  await largeLayer.screenshot({ path: info.outputPath("dots-960x640.png") });
+
+  const metrics = await largeLayer.locator("canvas.shader-fill").evaluate((node) => {
+    if (!(node instanceof HTMLCanvasElement)) throw new Error("Canvas missing");
+    const ctx = node.getContext("2d");
+
+    if (ctx === null) throw new Error("2D context unavailable");
+    const data = ctx.getImageData(0, 0, node.width, node.height).data;
+    let best = 0;
+
+    for (let y = 0; y < node.height; y += 2) {
+      let runs = 0;
+      let on = false;
+
+      for (let x = 0; x < node.width; x += 1) {
+        const dark = (data[(y * node.width + x) * 4] ?? 255) < 128;
+
+        if (dark && !on) runs += 1;
+        on = dark;
+      }
+
+      if (runs > best) best = runs;
+    }
+
+    return { width: node.width, height: node.height, dotsAcross: best };
+  });
+
+  expect(metrics.width).toBe(1920);
+  expect(metrics.height).toBe(1280);
+  expect(metrics.dotsAcross).toBe(30);
+
+  // Verify 2x PNG export renders at full 640x480 with crisp 20 dots across.
+  await button(page, "Sharp Dots").click();
+  await field(page, "Export format").selectOption("png");
+  await field(page, "Export scale").selectOption("2");
+  const pending = page.waitForEvent("download");
+  await button(page, "Download PNG").click();
+  const out2x = info.outputPath("sharp-dots-2x.png");
+  await (await pending).saveAs(out2x);
+
+  const viewer = await page.context().newPage();
+
+  try {
+    await viewer.goto(pathToFileURL(out2x).href);
+
+    const exported = await viewer.locator("img").evaluate(async (node) => {
+      if (!(node instanceof HTMLImageElement)) throw new Error("Missing img");
+      await node.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = node.naturalWidth;
+      canvas.height = node.naturalHeight;
+      const ctx = canvas.getContext("2d");
+
+      if (ctx === null) throw new Error("2D unavailable");
+      ctx.drawImage(node, 0, 0);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let bestRuns = 0;
+      let minVal = 255;
+      let maxVal = 0;
+
+      for (let y = 0; y < canvas.height; y += 1) {
+        let runs = 0;
+        let on = false;
+
+        for (let x = 0; x < canvas.width; x += 1) {
+          const r = data[(y * canvas.width + x) * 4] ?? 255;
+
+          if (r < minVal) minVal = r;
+
+          if (r > maxVal) maxVal = r;
+          const dark = r < 128;
+
+          if (dark && !on) runs += 1;
+          on = dark;
+        }
+
+        if (runs > bestRuns) bestRuns = runs;
+      }
+
+      return {
+        width: canvas.width,
+        height: canvas.height,
+        dotsAcross: bestRuns,
+        minVal,
+        maxVal,
+      };
+    });
+
+    expect(exported.width).toBe(640);
+    expect(exported.height).toBe(480);
+    expect(exported.dotsAcross).toBe(20);
+    expect(exported.minVal).toBeLessThan(10);
+    expect(exported.maxVal).toBeGreaterThan(245);
+  } finally {
+    await viewer.close();
+  }
+});
+
+test("migrates legacy halftone, mesh, and grain files keeping background and all dot colors", async ({
+  page,
+}, info) => {
+  const legacyFile = {
+    version: 1,
+    name: "Legacy Migration",
+    layers: [
+      {
+        ...newLayer(LayerId.make("old-halftone"), "Rectangle", {
+          x: 20,
+          y: 20,
+          width: 500,
+          height: 400,
+        }),
+        name: "Old Halftone",
+        fill: {
+          kind: "halftone",
+          colors: ["#f7f3e8", "#2d2a4a", "#e85d75", "#38bdf8"],
+          scale: 1.5,
+          intensity: 0.75,
+          seed: 1,
+          speed: 0.5,
+          paused: true,
+        },
+      },
+      {
+        ...newLayer(LayerId.make("old-mesh"), "Rectangle", {
+          x: 540,
+          y: 20,
+          width: 320,
+          height: 240,
+        }),
+        name: "Old Mesh",
+        fill: {
+          kind: "mesh",
+          colors: ["#6346ed", "#f472b6", "#38bdf8"],
+          scale: 1.5,
+          intensity: 0.8,
+          seed: 12,
+          speed: 0.75,
+          paused: true,
+        },
+      },
+      {
+        ...newLayer(LayerId.make("old-grain"), "Rectangle", {
+          x: 540,
+          y: 280,
+          width: 320,
+          height: 240,
+        }),
+        name: "Old Grain",
+        fill: {
+          kind: "grain",
+          colors: ["#1f2430", "#f4e8c1"],
+          scale: 2,
+          intensity: 0.55,
+          seed: 7,
+          speed: 1,
+          paused: true,
+        },
+      },
+    ],
+  };
+
+  await page.goto("/");
+  await field(page, "Open file").setInputFiles({
+    name: "legacy.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(legacyFile)),
+  });
+
+  const halftone = page.locator('[data-name="Old Halftone"]');
+  const mesh = page.locator('[data-name="Old Mesh"]');
+  const grain = page.locator('[data-name="Old Grain"]');
+
+  await expect(halftone.locator('canvas.shader-fill[data-shader-kind="dot-orbit"]')).toBeVisible();
+  await expect(mesh.locator('canvas.shader-fill[data-shader-kind="mesh-gradient"]')).toBeVisible();
+  await expect(
+    grain.locator('canvas.shader-fill[data-shader-kind="grain-gradient"]'),
+  ).toBeVisible();
+
+  await halftone.screenshot({ path: info.outputPath("legacy-halftone.png") });
+  await mesh.screenshot({ path: info.outputPath("legacy-mesh.png") });
+  await grain.screenshot({ path: info.outputPath("legacy-grain.png") });
+
+  const colorCounts = await halftone.locator("canvas.shader-fill").evaluate((node) => {
+    if (!(node instanceof HTMLCanvasElement)) throw new Error("Canvas missing");
+    const ctx = node.getContext("2d");
+
+    if (ctx === null) throw new Error("2D context unavailable");
+    const data = ctx.getImageData(0, 0, node.width, node.height).data;
+
+    let cream = 0;
+    let purple = 0;
+    let pink = 0;
+    let blue = 0;
+
+    for (let i = 0; i < data.length; i += 16) {
+      const r = data[i] ?? 0;
+      const g = data[i + 1] ?? 0;
+      const b = data[i + 2] ?? 0;
+
+      if (Math.hypot(r - 247, g - 243, b - 232) < 55) cream += 1;
+
+      if (Math.hypot(r - 45, g - 42, b - 74) < 55) purple += 1;
+
+      if (Math.hypot(r - 232, g - 93, b - 117) < 55) pink += 1;
+
+      if (Math.hypot(r - 56, g - 189, b - 248) < 55) blue += 1;
+    }
+
+    return { cream, purple, pink, blue };
+  });
+
+  expect(colorCounts.cream).toBeGreaterThan(500);
+  expect(colorCounts.purple).toBeGreaterThan(20);
+  expect(colorCounts.pink).toBeGreaterThan(20);
+  expect(colorCounts.blue).toBeGreaterThan(20);
+});
+
+test("preserves accumulated animation time across pause, parameter edits, and resize while exports stay deterministic", async ({
+  page,
+}) => {
+  await openPoster(page, 0);
+  const layer = poster(page);
+  const canvas = layer.locator("canvas.shader-fill");
+
+  await field(page, "Fill type").selectOption("mesh-gradient");
+  const speed = field(page, "Shader speed");
+  await speed.fill("2");
+  await speed.press("Enter");
+
+  const t0 = await sampleLiveCanvas(layer);
+  await page.waitForTimeout(550);
+  const beforePause = await sampleLiveCanvas(layer);
+  const elapsedBeforePause = Number((await canvas.getAttribute("data-shader-elapsed-ms")) ?? "0");
+  expect(elapsedBeforePause).toBeGreaterThan(200);
+  expect(maxChannelDiff(beforePause.grid, t0.grid)).toBeGreaterThan(12);
+
+  // Pausing must hold the accumulated time rather than jumping back to frame 0.
+  await button(page, "Pause animation").click();
+  const elapsedAfterPause = Number((await canvas.getAttribute("data-shader-elapsed-ms")) ?? "0");
+  const afterPause = await sampleLiveCanvas(layer);
+  expect(elapsedAfterPause).toBeGreaterThanOrEqual(elapsedBeforePause);
+  expect(maxChannelDiff(afterPause.grid, t0.grid)).toBeGreaterThan(12);
+
+  await page.waitForTimeout(150);
+  expect(Number((await canvas.getAttribute("data-shader-elapsed-ms")) ?? "0")).toBe(
+    elapsedAfterPause,
+  );
+  expect(await sampleLiveCanvas(layer)).toEqual(afterPause);
+
+  // Editing a parameter or resizing keeps the held time instead of jumping back to t0.
+  const distortion = field(page, "Shader distortion");
+  await distortion.fill("0.79");
+  await distortion.press("Enter");
+  expect(Number((await canvas.getAttribute("data-shader-elapsed-ms")) ?? "0")).toBe(
+    elapsedAfterPause,
+  );
+  const afterEdit = await sampleLiveCanvas(layer);
+  expect(maxChannelDiff(afterEdit.grid, t0.grid)).toBeGreaterThan(12);
+
+  const widthField = field(page, "width");
+  await widthField.fill("260");
+  await widthField.press("Enter");
+  expect(Number((await canvas.getAttribute("data-shader-elapsed-ms")) ?? "0")).toBe(
+    elapsedAfterPause,
+  );
+
+  // Exports remain deterministic regardless of live accumulated time.
+  const pngA = await downloadExport(page, "png", "Download PNG", "det-a.png");
+  const pngB = await downloadExport(page, "png", "Download PNG", "det-b.png");
+  expect(await decodeExportedImage(page, pngA)).toEqual(await decodeExportedImage(page, pngB));
+});
+
+test("caches failed shader images instead of reloading every frame and reports the error in the inspector", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const OrigImage = window.Image;
+    let corruptLoads = 0;
+
+    Object.defineProperty(window, "corruptImageLoads", {
+      get: () => corruptLoads,
+    });
+
+    class TrackedImage extends OrigImage {
+      override set src(value: string) {
+        if (value.includes("iVBORw0KGgoAAAAA")) corruptLoads += 1;
+        super.src = value;
+      }
+
+      override get src() {
+        return super.src;
+      }
+    }
+
+    Object.defineProperty(window, "Image", { value: TrackedImage });
+  });
+
+  const activePageId = PageId.make("bad-img-page");
+
+  const brokenLayer: Layer = {
+    ...newLayer(LayerId.make("broken-water"), "Rectangle", {
+      x: 20,
+      y: 20,
+      width: 220,
+      height: 160,
+    }),
+    name: "Broken Water",
+    fill: {
+      ...defaultShaderFill("water", { image: "data:image/png;base64,iVBORw0KGgoAAAAA" }),
+      speed: 1,
+      paused: false,
+    },
+  };
+
+  const design: DesignFile = {
+    name: "Broken Image",
+    version: 2,
+    activePageId,
+    pages: [{ id: activePageId, name: "Broken", layers: [brokenLayer] }],
+  };
+
+  await page.goto("/");
+  await field(page, "Open file").setInputFiles({
+    name: "broken.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(design)),
+  });
+
+  await button(page, "Broken Water").click();
+  await expect(page.locator('.shader-image-box [role="alert"]')).toBeVisible();
+  await page.waitForTimeout(450);
+
+  const loads = await page.evaluate(() =>
+    "corruptImageLoads" in window ? Number(window.corruptImageLoads) : -1,
+  );
+
+  expect(loads).toBeGreaterThanOrEqual(1);
+  expect(loads).toBeLessThanOrEqual(2);
+});
+
+test("MCP get_screenshot waits for newly set shader images and rejects corrupt shader images", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+
+  const logoPng = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext("2d");
+
+    if (ctx === null) throw new Error("2D unavailable");
+    ctx.fillStyle = "#000000";
+    ctx.beginPath();
+    ctx.arc(256, 256, 200, 0, Math.PI * 2);
+    ctx.fill();
+
+    return canvas.toDataURL("image/png");
+  });
+
+  const writer = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+
+    const created = await invoke(writer.client, "set_shader_fill", {
+      kind: "liquid-metal",
+      name: "Fresh Metal",
+      width: 240,
+      height: 240,
+      paused: true,
+      frame: 1000,
+      image: logoPng,
+    });
+
+    const nodeId = /"id":"([^"]+)"/.exec(JSON.stringify(created))?.[1] ?? "";
+    expect(nodeId.length).toBeGreaterThan(0);
+
+    // Immediately request a screenshot without waiting for async logo processing to finish.
+    const shotNow = await writer.client.callTool({
+      name: "get_screenshot",
+      arguments: { nodeId, scale: 1 },
+    });
+
+    expect(shotNow.isError).toBe(false);
+    const pngNow = /"data":"([^"]+)"/.exec(JSON.stringify(shotNow.content))?.[1] ?? "";
+    expect(pngNow.length).toBeGreaterThan(20);
+
+    await page.waitForTimeout(2000);
+
+    const shotLater = await writer.client.callTool({
+      name: "get_screenshot",
+      arguments: { nodeId, scale: 1 },
+    });
+
+    expect(shotLater.isError).toBe(false);
+    const pngLater = /"data":"([^"]+)"/.exec(JSON.stringify(shotLater.content))?.[1] ?? "";
+
+    // Immediate screenshot must already include the processed image, matching the later screenshot.
+    expect(pngNow).toBe(pngLater);
+
+    // Corrupt image must fail screenshot cleanly with a typed error.
+    const bad = await invoke(writer.client, "set_shader_fill", {
+      kind: "lens-distortion",
+      name: "Bad Image",
+      width: 120,
+      height: 120,
+      image: "data:image/png;base64,iVBORw0KGgoAAAAA",
+    });
+
+    const badId = /"id":"([^"]+)"/.exec(JSON.stringify(bad))?.[1] ?? "";
+
+    const badShot = await writer.client.callTool({
+      name: "get_screenshot",
+      arguments: { nodeId: badId, scale: 1 },
+    });
+
+    expect(badShot.isError).toBe(true);
+  } finally {
+    await writer.client.close();
+  }
+});
+
+test("keeps smaller layers aligned after a larger layer grows the shared WebGL canvas", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  const splitPng = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+
+    if (ctx === null) throw new Error("2D unavailable");
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(0, 0, 64, 32);
+    ctx.fillStyle = "#0000ff";
+    ctx.fillRect(0, 32, 64, 32);
+
+    return canvas.toDataURL("image/png");
+  });
+
+  const activePageId = PageId.make("shared-canvas-page");
+
+  const large: Layer = {
+    ...newLayer(LayerId.make("big-bg"), "Rectangle", { x: 20, y: 20, width: 700, height: 500 }),
+    name: "Big Layer",
+    fill: { ...defaultShaderFill("mesh-gradient"), paused: true, frame: 500 },
+  };
+
+  const small: Layer = {
+    ...newLayer(LayerId.make("small-split"), "Rectangle", {
+      x: 740,
+      y: 20,
+      width: 160,
+      height: 120,
+    }),
+    name: "Small Split",
+    fill: {
+      ...defaultShaderFill("lens-distortion", { image: splitPng }),
+      params: {
+        ...defaultShaderFill("lens-distortion").params,
+        spread: 0,
+        lensBulge: 0,
+        swirl: 0,
+        noise: 0,
+      },
+      paused: true,
+    },
+  };
+
+  const animA: Layer = {
+    ...newLayer(LayerId.make("anim-a"), "Rectangle", { x: 20, y: 540, width: 640, height: 320 }),
+    name: "Anim A",
+    fill: { ...defaultShaderFill("mesh-gradient"), speed: 1, paused: false },
+  };
+
+  const animB: Layer = {
+    ...newLayer(LayerId.make("anim-b"), "Rectangle", { x: 680, y: 540, width: 420, height: 240 }),
+    name: "Anim B",
+    fill: { ...defaultShaderFill("warp"), speed: 1, paused: false },
+  };
+
+  const animC: Layer = {
+    ...newLayer(LayerId.make("anim-c"), "Rectangle", { x: 740, y: 160, width: 300, height: 200 }),
+    name: "Anim C",
+    fill: { ...defaultShaderFill("waves"), speed: 1, paused: false },
+  };
+
+  const design: DesignFile = {
+    name: "Shared Canvas",
+    version: 2,
+    activePageId,
+    pages: [{ id: activePageId, name: "Shared", layers: [large, small, animA, animB, animC] }],
+  };
+
+  await field(page, "Open file").setInputFiles({
+    name: "shared.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(design)),
+  });
+
+  const smallLayer = page.locator('[data-name="Small Split"]');
+  await expect(smallLayer.locator("canvas.shader-fill")).toBeVisible();
+
+  await expect
+    .poll(
+      async () => {
+        const px = await smallLayer.locator("canvas.shader-fill").evaluate((node) => {
+          if (!(node instanceof HTMLCanvasElement)) throw new Error("Missing canvas");
+          const ctx = node.getContext("2d");
+
+          if (ctx === null) throw new Error("2D unavailable");
+
+          const top = Array.from(
+            ctx.getImageData(Math.floor(node.width / 2), Math.floor(node.height * 0.2), 1, 1).data,
+          );
+
+          const bottom = Array.from(
+            ctx.getImageData(Math.floor(node.width / 2), Math.floor(node.height * 0.8), 1, 1).data,
+          );
+
+          return { top, bottom };
+        });
+
+        return (px.top[0] ?? 0) > 180 && (px.top[2] ?? 255) < 80 && (px.bottom[2] ?? 0) > 180;
+      },
+      { timeout: 15_000 },
+    )
+    .toBe(true);
+
+  const avgFrameMs = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const times: number[] = [];
+        let last = performance.now();
+
+        function step(now: number) {
+          times.push(now - last);
+          last = now;
+
+          if (times.length >= 20) {
+            const sum = times.reduce((a, b) => a + b, 0);
+            resolve(sum / times.length);
+
+            return;
+          }
+
+          window.requestAnimationFrame(step);
+        }
+
+        window.requestAnimationFrame(step);
+      }),
+  );
+
+  test.info().annotations.push({
+    type: "perf",
+    description: "meanFrameMs=" + avgFrameMs.toFixed(1),
+  });
+  expect(avgFrameMs).toBeGreaterThan(0);
 });

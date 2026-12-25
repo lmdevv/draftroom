@@ -1,8 +1,13 @@
-import { visibleStroke } from "@draftroom/core";
-import { borderOutsets } from "./borders.ts";
 import {
+  applyMatrix,
+  decomposeOrthogonal,
+  invertOrthogonal,
+  layerMatrix,
   movableLayer,
+  mulMatrix,
   newLayer,
+  outlineOutset,
+  visibleStroke,
   type Layer,
   type LayerId,
   type Point,
@@ -11,27 +16,44 @@ import {
   type Patch,
   type ReparentPlacement,
 } from "@draftroom/core";
+import { borderOutsets } from "./borders.ts";
 import { fixedDimensions, freezeFill } from "./sizing.ts";
-import { ancestry, axis, contentOffset, insideParent, type Scene } from "./geometry.ts";
+import {
+  ancestry,
+  axis,
+  contentOffset,
+  insideParent,
+  worldMatrix,
+  type Scene,
+} from "./geometry.ts";
 
-type Pose = Pick<Layer, "x" | "y" | "rotation">;
+type Pose = Pick<Layer, "x" | "y" | "rotation"> & Partial<Pick<Layer, "flipX" | "flipY">>;
 
-/** Project a content point and its local axes through ancestor scroll, borders and rotation. */
+/** Project a content point and its local axes through ancestor scroll, borders, flips and rotation. */
 export function worldPose(scene: Scene, parent: LayerId | null, point: Point): Pose {
   let { x, y } = point;
-  let rotation = 0;
 
   for (const frame of ancestry(scene, parent)) {
     const offset = contentOffset(scene, frame);
-    const dx = x - frame.width / 2 - offset.x;
-    const dy = y - frame.height / 2 - offset.y;
-    const angle = (frame.rotation * Math.PI) / 180;
-    x = frame.x + frame.width / 2 + dx * Math.cos(angle) - dy * Math.sin(angle);
-    y = frame.y + frame.height / 2 + dx * Math.sin(angle) + dy * Math.cos(angle);
-    rotation += frame.rotation;
+
+    const local = applyMatrix(layerMatrix(frame), {
+      x: x - frame.width / 2 - offset.x,
+      y: y - frame.height / 2 - offset.y,
+    });
+
+    x = frame.x + frame.width / 2 + local.x;
+    y = frame.y + frame.height / 2 + local.y;
   }
 
-  return { x, y, rotation };
+  const matrix = worldMatrix(scene, parent);
+  const decomposed = decomposeOrthogonal(matrix);
+  let pose: Pose = { x, y, rotation: decomposed.rotation };
+
+  if (decomposed.flipX) pose = { ...pose, flipX: true };
+
+  if (decomposed.flipY) pose = { ...pose, flipY: true };
+
+  return pose;
 }
 
 /** Converts a layer's center through world space, keeping its orientation and pointer offset. */
@@ -41,21 +63,38 @@ export function relativePose(
   parent: LayerId | null,
   delta: Point,
 ): Pose {
-  const {
-    x,
-    y,
-    rotation: inherited,
-  } = worldPose(scene, item.parent, {
+  const { x, y } = worldPose(scene, item.parent, {
     x: item.x + item.width / 2,
     y: item.y + item.height / 2,
   });
 
-  let rotation = item.rotation + inherited;
   const local = insideParent(scene, parent, { x: x + delta.x, y: y + delta.y });
 
-  for (const frame of ancestry(scene, parent)) rotation -= frame.rotation;
+  if (parent === item.parent) {
+    let pose: Pose = {
+      x: local.x - item.width / 2,
+      y: local.y - item.height / 2,
+      rotation: item.rotation,
+    };
 
-  return { x: local.x - item.width / 2, y: local.y - item.height / 2, rotation };
+    if (item.flipX !== undefined) pose = { ...pose, flipX: item.flipX };
+
+    if (item.flipY !== undefined) pose = { ...pose, flipY: item.flipY };
+
+    return pose;
+  }
+
+  const worldLinear = mulMatrix(worldMatrix(scene, item.parent), layerMatrix(item));
+  const localLinear = mulMatrix(invertOrthogonal(worldMatrix(scene, parent)), worldLinear);
+  const decomposed = decomposeOrthogonal(localLinear);
+
+  return {
+    x: local.x - item.width / 2,
+    y: local.y - item.height / 2,
+    rotation: decomposed.rotation,
+    flipX: decomposed.flipX,
+    flipY: decomposed.flipY,
+  };
 }
 
 type Drop = {
@@ -88,17 +127,19 @@ export function relocate(
 
     if (item === undefined) return null;
     const pose = relativePose(scene, item, parent, delta);
-    const placed = { x: pose.x + dx, y: pose.y + dy, rotation: pose.rotation };
+    const placed = { ...pose, x: pose.x + dx, y: pose.y + dy };
     placements.set(other, item.parent === parent ? placed : { ...freezeFill(item), ...placed });
   }
 
   return { kind: "reparent", parent, placements };
 }
 
-/** A raster includes the full outer stroke, rotated about the original layer center. */
+/** A raster includes the full outer stroke and outline, rotated about the original layer center. */
 export function exportBounds(node: Layer) {
+  const extra = outlineOutset(node.outline);
+
   if (node.path) {
-    const pad = (visibleStroke(node.border)?.width ?? 0) / 2;
+    const pad = Math.max((visibleStroke(node.border)?.width ?? 0) / 2, extra);
     const box = enclosingBox([node]);
 
     return {
@@ -109,19 +150,26 @@ export function exportBounds(node: Layer) {
     };
   }
 
-  const { top, right, bottom, left } = borderOutsets(node.border);
+  const border = borderOutsets(node.border);
+  const top = Math.max(border.top, extra);
+  const right = Math.max(border.right, extra);
+  const bottom = Math.max(border.bottom, extra);
+  const left = Math.max(border.left, extra);
 
   if (!(top || right || bottom || left)) return enclosingBox([node]);
-  const angle = (node.rotation * Math.PI) / 180;
-  const dx = (right - left) / 2;
-  const dy = (bottom - top) / 2;
+
+  const shift = applyMatrix(layerMatrix(node), {
+    x: (right - left) / 2,
+    y: (bottom - top) / 2,
+  });
+
   const width = node.width + left + right;
   const height = node.height + top + bottom;
 
   return enclosingBox([
     {
-      x: node.x + (node.width - width) / 2 + dx * Math.cos(angle) - dy * Math.sin(angle),
-      y: node.y + (node.height - height) / 2 + dx * Math.sin(angle) + dy * Math.cos(angle),
+      x: node.x + (node.width - width) / 2 + shift.x,
+      y: node.y + (node.height - height) / 2 + shift.y,
       width,
       height,
       rotation: node.rotation,

@@ -9,6 +9,11 @@ import {
   type LinkedInstance,
   type LinkedPropValue,
 } from "./export-html.ts";
+import {
+  formatShaderReactElement,
+  shaderReactLink,
+  type LiveShaderBinding,
+} from "./shader-react.ts";
 import type { CSSProperties } from "react";
 
 const attributes = [
@@ -120,6 +125,7 @@ function serializeTree(
   bindings: ReadonlyMap<Element, { prop: ComponentProp; hidden: boolean }> | undefined,
   linked: ReadonlyMap<Element, LinkedInstance> | undefined,
   collector: ImportCollector,
+  liveShaders?: ReadonlyMap<Element, LiveShaderBinding>,
 ): string {
   function serialize(element: Element, depth: number): string {
     const pad = "  ".repeat(depth);
@@ -169,8 +175,22 @@ function serializeTree(
     const opening = pad + "<" + tag + " " + pairs.join(" ");
     const closing = "</" + tag + ">";
     const children = Array.from(element.children);
+    const liveShader = liveShaders?.get(element);
+
+    const liveShaderLine =
+      liveShader === undefined
+        ? undefined
+        : pad +
+          "  " +
+          formatShaderReactElement(
+            collector.register(shaderReactLink(liveShader.fill)),
+            liveShader,
+          );
 
     if (children.length === 0) {
+      if (liveShaderLine !== undefined)
+        return [opening + ">", liveShaderLine, pad + closing].join("\n");
+
       const content = element.textContent;
       const binding = bindings?.get(element);
 
@@ -200,6 +220,8 @@ function serializeTree(
       );
     });
 
+    if (liveShaderLine !== undefined) body.unshift(liveShaderLine);
+
     const binding = bindings?.get(element);
 
     if (binding?.prop.kind === "text")
@@ -228,9 +250,10 @@ export function exportLinkedJsx(
   styles: "inline" | "tailwind" = "inline",
   bindings?: ReadonlyMap<Element, { prop: ComponentProp; hidden: boolean }>,
   linked?: ReadonlyMap<Element, LinkedInstance>,
+  liveShaders?: ReadonlyMap<Element, LiveShaderBinding>,
 ): ExportedJsx {
   const collector = new ImportCollector();
-  const body = serializeTree(root, props, styles, bindings, linked, collector);
+  const body = serializeTree(root, props, styles, bindings, linked, collector, liveShaders);
   const imports = collector.entries();
 
   if (imports.length === 0) return { jsx: body, imports };
@@ -244,13 +267,15 @@ export function exportJsx(
   props: ReadonlyMap<HTMLElement, CSSProperties>,
   styles: "inline" | "tailwind" = "inline",
   bindings?: ReadonlyMap<Element, { prop: ComponentProp; hidden: boolean }>,
+  liveShaders?: ReadonlyMap<Element, LiveShaderBinding>,
 ): string {
-  return exportLinkedJsx(root, props, styles, bindings).jsx;
+  return exportLinkedJsx(root, props, styles, bindings, undefined, liveShaders).jsx;
 }
 
 type ExportComponentOptions = {
   readonly variants?: readonly { readonly scene: Scene; readonly frame: Layer }[];
   readonly linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>;
+  readonly liveShaders?: boolean;
 };
 
 /** A reusable module omits editor IDs and includes the font faces used by this branch. */
@@ -299,8 +324,12 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
 
     const renderOptions =
       options.linkedComponents !== undefined
-        ? { definitions, linkedComponents: options.linkedComponents }
-        : { definitions };
+        ? {
+            definitions,
+            linkedComponents: options.linkedComponents,
+            liveShaders: options.liveShaders === true,
+          }
+        : { definitions, liveShaders: options.liveShaders === true };
 
     const {
       selected,
@@ -308,6 +337,7 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
       props,
       bindings,
       linked,
+      liveShaders,
       missingFonts: variantMissing,
     } = yield* standalone(frameScene, frame, "tsx", renderOptions);
 
@@ -315,7 +345,7 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
 
     for (const family of variantMissing) missingFonts.add(family);
 
-    const body = serializeTree(selected, props, styles, bindings, linked, collector)
+    const body = serializeTree(selected, props, styles, bindings, linked, collector, liveShaders)
       .split("\n")
       .map((line) => "      " + line);
 

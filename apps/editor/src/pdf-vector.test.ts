@@ -131,7 +131,11 @@ describe("vector PDF quality and print CSS", () => {
     });
     expect(classifyBackdropLayer(scene, root, rotated)).toEqual({
       kind: "unsupported",
-      reason: "rotation",
+      reason: "rotation or flip",
+    });
+    expect(classifyBackdropLayer(scene, root, { ...glass, flipX: true })).toEqual({
+      kind: "unsupported",
+      reason: "rotation or flip",
     });
     expect(classifyBackdropLayer(scene, root, blended)).toEqual({
       kind: "unsupported",

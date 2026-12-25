@@ -7,7 +7,7 @@ import type { CopyOptions } from "./copy-layer.ts";
 import type { Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { layerCss } from "./layer-css.ts";
-import { exportHtml } from "./export-html.ts";
+import { collectVisibleSubtree, exportHtml } from "./export-html.ts";
 import { exportComponent } from "./export-jsx.ts";
 import { encodePdf, PdfFailure } from "./pdf.ts";
 import {
@@ -17,13 +17,14 @@ import {
   type PdfQualityValue,
 } from "./pdf-vector.ts";
 import { encodeImage, screenshot, type ImageFormat } from "./raster.ts";
+import { prepareShaderAssets } from "./shader-gl.ts";
 
 const emptyWarnings: readonly string[] = [];
 
 export type ExportOptions =
   | { readonly format: ImageFormat; readonly scale: ExportSize }
   | { readonly format: "pdf"; readonly quality: PdfQualityValue }
-  | { readonly format: "tsx" | "tailwind" }
+  | { readonly format: "tsx" | "tailwind"; readonly liveShaders?: boolean }
   | { readonly format: "html" | "css" | "svg" };
 
 export type ExportRequest =
@@ -50,6 +51,7 @@ export const exportLayer = Effect.fn("layer.export")(function* (
     }
 
     case "css": {
+      yield* prepareShaderAssets(collectVisibleSubtree(scene, layer));
       const css = layerCss(scene, layer);
       const missingFonts: readonly string[] = [];
 
@@ -76,6 +78,7 @@ export const exportLayer = Effect.fn("layer.export")(function* (
         scene,
         layer,
         options.format === "tsx" ? "inline" : "tailwind",
+        { liveShaders: options.liveShaders === true },
       );
 
       return {

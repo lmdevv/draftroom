@@ -184,7 +184,7 @@ it("emits descending @media breakpoint rules and pinned child overrides for brea
 });
 
 it("emits deterministic shader data URI fallback and configuration comment", () => {
-  const shader = defaultShaderFill("mesh");
+  const shader = defaultShaderFill("mesh-gradient");
 
   const rule = css({
     ...frame,
@@ -194,7 +194,7 @@ it("emits deterministic shader data URI fallback and configuration comment", () 
   });
 
   expect(rule).toContain("/* draftroom-shader: ");
-  expect(rule).toContain('"kind":"mesh"');
+  expect(rule).toContain('"kind":"mesh-gradient"');
   expect(rule).toContain('"opacity":0.75');
   expect(rule).toContain('background-image: url("data:image/png;base64,iVBORw0KGgo');
   expect(rule).toContain("border-radius: 24px;");

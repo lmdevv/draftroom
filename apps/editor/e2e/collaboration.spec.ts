@@ -527,6 +527,8 @@ test.describe("multiplayer collaboration and live presence", () => {
   test("syncs 200 offline edits made in one go on reconnect without dropping any", async ({
     browser,
   }) => {
+    // The server accepts 60 edits a second, so the edits and the sync need more than the default.
+    test.setTimeout(60_000);
     const room = await server.createRoom({ design: starterDoc() });
     const editorToken = Redacted.value(room.editorToken);
 

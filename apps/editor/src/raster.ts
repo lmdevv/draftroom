@@ -5,6 +5,7 @@ import type { Scene } from "./geometry.ts";
 import { encodeAvif } from "./avif.ts";
 import { imageDimensions, type RasterSize, type ExportSize } from "./export-size.ts";
 import { exportBounds } from "./hierarchy.ts";
+import { shaderMinLivePixelRatio } from "./shader-render.ts";
 
 class RasterFailure extends Schema.TaggedError<RasterFailure, { readonly brand: unique symbol }>()(
   "RasterFailure",
@@ -156,7 +157,8 @@ const raster = Effect.fn("raster.render")(function* (
   if (width * height > maxPixels || width > maxDimension || height > maxDimension)
     return yield* new RasterFailure({ reason: "ImageTooLarge" });
 
-  const pixelRatio = Math.max(1, width / area.width, height / area.height);
+  // Fine shader patterns need the detail the canvas uses, even when the image is then scaled down.
+  const pixelRatio = Math.max(shaderMinLivePixelRatio, width / area.width, height / area.height);
 
   const { css, selected, missingFonts } = yield* standalone(scene, node, "image", { pixelRatio });
 

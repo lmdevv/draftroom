@@ -13,6 +13,14 @@ import {
   PageIcon,
   PageName,
   PageUpdate,
+  ShaderFit,
+  ShaderGroup,
+  ShaderKind,
+  shaderFrameBounds,
+  shaderOffsetBounds,
+  shaderRotationBounds,
+  shaderScaleBounds,
+  shaderSpeedBounds,
 } from "@draftroom/core";
 import { artworkFields } from "./artwork.ts";
 import { PdfQuality } from "./desktop-protocol.ts";
@@ -102,6 +110,7 @@ const jsxComponentQuery = Schema.Struct({
   componentId: Schema.optionalKey(ComponentId),
   nodeId: Schema.optionalKey(LayerId),
   styles: Schema.optionalKey(Schema.Literals(["inline", "tailwind"])),
+  liveShaders: Schema.optionalKey(Schema.Boolean),
 }).check(
   Schema.makeFilter((query) => query.componentId !== undefined || query.nodeId !== undefined),
 );
@@ -176,16 +185,25 @@ export const tools = [
   ),
   tool(
     "get_jsx",
-    "Read React JSX with layer IDs and inline styles (default) or Tailwind CSS classes. Instances of linked components emit their linked import and component props.",
+    "Read React JSX with layer IDs and inline styles (default) or Tailwind CSS classes. Set liveShaders true to emit @paper-design/shaders-react components instead of static fallbacks. Instances of linked components emit their linked import and component props.",
     Schema.Struct({
       nodeId: LayerId,
       styles: Schema.optionalKey(Schema.Literals(["inline", "tailwind"])),
+      liveShaders: Schema.optionalKey(Schema.Boolean),
     }),
   ),
   tool(
     "get_jsx_component",
     "Read a typed React TSX component module, prop definitions, variants and link metadata for a component by componentId or nodeId (main component, variant or instance).",
     jsxComponentQuery,
+  ),
+  tool(
+    "list_shaders",
+    "List available shader kinds, menu groups, parameter descriptors (type, range, step, options, default), presets, image requirements and color limits. Optionally filter by group or kind.",
+    Schema.Struct({
+      group: Schema.optionalKey(ShaderGroup),
+      kind: Schema.optionalKey(ShaderKind),
+    }),
   ),
   tool("get_computed_styles", "Read rendered CSS values and dimensions before camera zoom.", batch),
 ] as const;
@@ -292,6 +310,79 @@ const componentLinkUpdate = Schema.Struct({
   link: Schema.NullOr(ComponentLink),
 });
 
+const shaderParamInput = Schema.Union([Schema.Finite, Schema.Boolean, Schema.String]);
+
+const setShaderFill = Schema.Struct({
+  nodeId: Schema.optionalKey(LayerId),
+  targetNodeId: Schema.optionalKey(LayerId),
+  pageId: Schema.optionalKey(PageId),
+  name: Schema.optionalKey(Schema.NonEmptyString),
+  x: Schema.optionalKey(Schema.Finite),
+  y: Schema.optionalKey(Schema.Finite),
+  width: Schema.optionalKey(positive),
+  height: Schema.optionalKey(positive),
+  kind: Schema.optionalKey(ShaderKind),
+  preset: Schema.optionalKey(Schema.NonEmptyString),
+  params: Schema.optionalKey(Schema.Record(Schema.NonEmptyString, shaderParamInput)),
+  colors: Schema.optionalKey(Schema.NonEmptyArray(Schema.NonEmptyString)),
+  image: Schema.optionalKey(Schema.NullOr(Schema.NonEmptyString)),
+  speed: Schema.optionalKey(
+    Schema.Finite.check(
+      Schema.isGreaterThanOrEqualTo(shaderSpeedBounds.minimum),
+      Schema.isLessThanOrEqualTo(shaderSpeedBounds.maximum),
+    ),
+  ),
+  paused: Schema.optionalKey(Schema.Boolean),
+  frame: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Finite.check(
+        Schema.isGreaterThanOrEqualTo(shaderFrameBounds.minimum),
+        Schema.isLessThanOrEqualTo(shaderFrameBounds.maximum),
+      ),
+    ),
+  ),
+  scale: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Finite.check(
+        Schema.isGreaterThanOrEqualTo(shaderScaleBounds.minimum),
+        Schema.isLessThanOrEqualTo(shaderScaleBounds.maximum),
+      ),
+    ),
+  ),
+  rotation: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Finite.check(
+        Schema.isGreaterThanOrEqualTo(shaderRotationBounds.minimum),
+        Schema.isLessThanOrEqualTo(shaderRotationBounds.maximum),
+      ),
+    ),
+  ),
+  offsetX: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Finite.check(
+        Schema.isGreaterThanOrEqualTo(shaderOffsetBounds.minimum),
+        Schema.isLessThanOrEqualTo(shaderOffsetBounds.maximum),
+      ),
+    ),
+  ),
+  offsetY: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Finite.check(
+        Schema.isGreaterThanOrEqualTo(shaderOffsetBounds.minimum),
+        Schema.isLessThanOrEqualTo(shaderOffsetBounds.maximum),
+      ),
+    ),
+  ),
+  fit: Schema.optionalKey(Schema.NullOr(ShaderFit)),
+}).check(
+  Schema.makeFilter(
+    (args) =>
+      (args.nodeId !== undefined || args.kind !== undefined) &&
+      !(args.nodeId !== undefined && args.targetNodeId !== undefined) &&
+      !(args.nodeId !== undefined && args.pageId !== undefined),
+  ),
+);
+
 /** These calls are only available on a separate file-scoped edit connection. */
 export const editTools = [
   tool(
@@ -332,7 +423,7 @@ export const editTools = [
   ),
   tool(
     "update_pages",
-    "Change page names or decorative icons in one undo step. Set icon to null to restore the default.",
+    "Change page names, decorative icons, or page background fills in one undo step. Set icon or fill to null to restore the default.",
     Schema.Struct({ updates: Schema.NonEmptyArray(PageUpdate) }),
   ),
   tool(
@@ -399,6 +490,11 @@ export const editTools = [
     "set_component_link",
     "Associate a main component with a code export importPath and exportName (or pass null to clear it) in one undo step.",
     componentLinkUpdate,
+  ),
+  tool(
+    "set_shader_fill",
+    "Create a shader layer (omit nodeId and supply kind, optional targetNodeId frame or pageId) or edit an existing layer’s shader fill (supply nodeId) in one undo step. Use list_shaders to discover kinds, presets, and parameter ranges.",
+    setShaderFill,
   ),
   tool("delete_nodes", "Delete editable nodes and their descendants.", batch),
 ] as const;
