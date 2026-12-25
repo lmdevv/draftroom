@@ -35,7 +35,9 @@ export function FillRows({
         const label = Predicate.isString(fill)
           ? colorSpaceOf(fill) === "srgb"
             ? fill.toUpperCase()
-            : "Display P3"
+            : colorSpaceOf(fill) === "oklch"
+              ? "OKLCH"
+              : "Display P3"
           : fill.kind;
 
         return (

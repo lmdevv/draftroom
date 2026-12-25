@@ -11,6 +11,7 @@ import {
   LocalFamily,
   parseFilterCss,
   parseLayerTransformCss,
+  parseOpaqueCssColor,
   typographyOf,
   underlineBounds,
   underlineStyles,
@@ -195,9 +196,11 @@ function parsePaint(value: StyleValue): string | undefined {
   if (Predicate.isNumber(value)) return undefined;
   const trimmed = value.trim();
 
-  if (!isColor(trimmed)) return undefined;
+  if (isColor(trimmed)) return trimmed.startsWith("#") ? trimmed.toLowerCase() : trimmed;
 
-  return trimmed.toLowerCase();
+  if (/^(?:oklch|oklab|lch|lab)\(/i.test(trimmed)) return parseOpaqueCssColor(trimmed);
+
+  return undefined;
 }
 
 function parseFontFamily(value: StyleValue): Typography["family"] | undefined {

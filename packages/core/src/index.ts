@@ -30,10 +30,16 @@ export {
   colorSpaceOf,
   toSrgbHex,
   toDisplayP3,
+  toOklch,
   displayP3,
+  oklch,
   isOutOfSrgbGamut,
+  isOutOfDisplayP3Gamut,
   formatCssColor,
+  type ColorSpace,
 } from "./color.ts";
+
+export { parseCssColor, parseOpaqueCssColor, type ParsedCssColor } from "./color-input.ts";
 
 export {
   changeComponent,

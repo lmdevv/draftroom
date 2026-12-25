@@ -1,4 +1,4 @@
-import { displayP3, type Layer } from "@draftroom/core";
+import { parseCssColor, type Layer } from "@draftroom/core";
 
 // CSS declarations are already parsed. Normalize their colors with the browser’s CSS parser.
 let colorContext: OffscreenCanvasRenderingContext2D | null = null;
@@ -9,72 +9,6 @@ const firstProbe = "#010203";
 
 const secondProbe = "#040506";
 
-function byteHex(channel: number) {
-  return Math.round(channel).toString(16).padStart(2, "0");
-}
-
-function parseHexColor(
-  lower: string,
-): { readonly color: string; readonly opacity: number } | undefined {
-  if (/^#[0-9a-f]{6}$/.test(lower)) return { color: lower, opacity: 1 };
-
-  if (/^#[0-9a-f]{3}$/.test(lower)) {
-    const r = lower.charAt(1);
-    const g = lower.charAt(2);
-    const b = lower.charAt(3);
-
-    return { color: "#" + r + r + g + g + b + b, opacity: 1 };
-  }
-
-  if (/^#[0-9a-f]{8}$/.test(lower)) {
-    const alpha = Number.parseInt(lower.slice(7, 9), 16) / 255;
-
-    return { color: lower.slice(0, 7), opacity: alpha };
-  }
-
-  if (/^#[0-9a-f]{4}$/.test(lower)) {
-    const r = lower.charAt(1);
-    const g = lower.charAt(2);
-    const b = lower.charAt(3);
-    const a = lower.charAt(4);
-
-    return {
-      color: "#" + r + r + g + g + b + b,
-      opacity: Number.parseInt(a + a, 16) / 255,
-    };
-  }
-
-  return undefined;
-}
-
-function parseRgbColor(
-  lower: string,
-): { readonly color: string; readonly opacity: number } | undefined {
-  const comma =
-    /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(\d+(?:\.\d+)?|\.\d+)(%?))?\s*\)$/.exec(
-      lower,
-    );
-
-  const spaced =
-    comma ??
-    /^rgba?\(\s*(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})(?:\s*\/\s*(\d+(?:\.\d+)?|\.\d+)(%?))?\s*\)$/.exec(
-      lower,
-    );
-
-  if (!spaced) return undefined;
-
-  const r = Number(spaced[1]);
-  const g = Number(spaced[2]);
-  const b = Number(spaced[3]);
-  const rawAlpha = spaced[4] === undefined ? 1 : Number(spaced[4]);
-  const opacity = spaced[5] === "%" ? rawAlpha / 100 : rawAlpha;
-
-  if (r > 255 || g > 255 || b > 255 || !Number.isFinite(opacity) || opacity < 0 || opacity > 1)
-    return undefined;
-
-  return { color: "#" + byteHex(r) + byteHex(g) + byteHex(b), opacity };
-}
-
 /** Preserve the authored color space and channel values when normalizing translucent CSS paints. */
 export function importColor(
   value: string,
@@ -84,31 +18,9 @@ export function importColor(
 
   if (lower === "" || lower === "currentcolor") return undefined;
 
-  if (lower === "transparent") return { color: "#000000", opacity: 0 };
+  const direct = parseCssColor(trimmed);
 
-  if (lower.startsWith("#")) return parseHexColor(lower);
-
-  const rgb = parseRgbColor(lower);
-
-  if (rgb !== undefined) return rgb;
-
-  // CSSOM can serialize very small channels in scientific notation. Avoid canvas gamut mapping.
-  if (lower.startsWith("color(display-p3 ")) {
-    const match =
-      /^color\(display-p3 ([\d.e+-]+) ([\d.e+-]+) ([\d.e+-]+)(?: \/ ([\d.e+-]+))?\)$/.exec(lower);
-
-    if (!match) return undefined;
-
-    const r = Number(match[1]),
-      g = Number(match[2]),
-      b = Number(match[3]),
-      opacity = Number(match[4] ?? 1);
-
-    if (![r, g, b, opacity].every((component) => component >= 0 && component <= 1))
-      return undefined;
-
-    return { color: displayP3([r, g, b]), opacity };
-  }
+  if (direct !== undefined) return direct;
 
   if (!("OffscreenCanvas" in globalThis)) return undefined;
 
@@ -190,7 +102,7 @@ export function importShadows(
 
   for (const part of parts) {
     const match =
-      /^(?:([a-z]+|(?:rgba?|color)\([^)]+\)) )?(-?[\d.]+)px (-?[\d.]+)px(?: ([\d.]+)px(?: (-?[\d.]+)px)?)?( inset)?$/i.exec(
+      /^(?:(#[0-9a-f]{3,8}|[a-z]+|(?:rgba?|hsla?|oklch|oklab|lch|lab|color)\([^)]+\)) )?(-?[\d.]+)px (-?[\d.]+)px(?: ([\d.]+)px(?: (-?[\d.]+)px)?)?( inset)?$/i.exec(
         part,
       );
 

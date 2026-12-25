@@ -47,9 +47,9 @@ export function surfaceSvg(options: Omit<DrawSurface, "backdrop">) {
 }
 
 // Inspect paints only. Layer names and text can contain literal CSS examples.
-function usesDisplayP3(root: HTMLElement) {
+function usesWideGamut(root: HTMLElement) {
   const selector =
-    '[style*="color(display-p3 "], [fill^="color(display-p3 "], [stroke^="color(display-p3 "]';
+    '[style*="color(display-p3 "], [fill^="color(display-p3 "], [stroke^="color(display-p3 "], [style*="oklch("], [fill^="oklch("], [stroke^="oklch("]';
 
   return root.matches(selector) || root.querySelector(selector) !== null;
 }
@@ -64,7 +64,7 @@ function drawSurface(options: DrawSurface, format?: ImageFormat) {
       const output = document.createElement("canvas");
       output.width = options.width;
       output.height = options.height;
-      const wide = format === "png" && usesDisplayP3(options.selected);
+      const wide = format === "png" && usesWideGamut(options.selected);
       const context = output.getContext("2d", { colorSpace: wide ? "display-p3" : "srgb" });
 
       if (context === null) throw new Error("No 2D context");

@@ -67,11 +67,29 @@ describe("stylePatch grammar and camelCase/kebab-case mapping", () => {
     assert.equal(next.layers[0]?.radius, 12);
   });
 
-  it("preserves opaque Display P3 paints and rejects invalid channels", () => {
+  it("preserves opaque Display P3 and OKLCH/LCH/Lab paints and rejects invalid channels", () => {
     const fill = "color(display-p3 1 0.15 0)";
     assert.equal(succeedPatch(rect, { backgroundColor: fill }).fill, fill);
     assert.equal(succeedPatch(text, { color: fill }).fill, fill);
     assert.equal(failStyle(text, { color: "color(display-p3 0 2 0)" }).property, "color");
+
+    const wideOklch = "oklch(0.7 0.25 145)";
+    assert.equal(succeedPatch(rect, { backgroundColor: wideOklch }).fill, wideOklch);
+    assert.equal(succeedPatch(text, { color: "oklch(70% 0.25 145deg)" }).fill, wideOklch);
+    const lchFill = succeedPatch(rect, { backgroundColor: "lch(68 110 140)" }).fill;
+    assert.isTrue(Predicate.isString(lchFill));
+
+    if (Predicate.isString(lchFill)) assert.match(lchFill, /^oklch\(/);
+
+    const labFill = succeedPatch(text, { color: "lab(55 95 75)" }).fill;
+    assert.isTrue(Predicate.isString(labFill));
+
+    if (Predicate.isString(labFill)) assert.match(labFill, /^oklch\(/);
+    assert.equal(
+      failStyle(rect, { backgroundColor: "oklch(1.5 0.2 145)" }).property,
+      "backgroundColor",
+    );
+    assert.equal(failStyle(text, { color: "oklch(0.7 0.2 145 / 0.5)" }).property, "color");
   });
 
   it("supports kebab-case property names, zero border radius, and decimal shorthands", () => {

@@ -1,16 +1,26 @@
 import { Effect, Schema } from "effect";
-import { displayP3, parseColor } from "./color.ts";
+import { displayP3, oklch, parseColor } from "./color.ts";
 import { NumberVariable, TypographyToken } from "./model.ts";
 import { Typography, typographyOf } from "./typography.ts";
 
 const channel = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
-const tokenColor = Schema.Struct({
+const hue = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 360 }));
+
+const rgbTokenColor = Schema.Struct({
   colorSpace: Schema.Literals(["srgb", "display-p3"]),
   components: Schema.Tuple([channel, channel, channel]),
   alpha: Schema.optionalKey(Schema.Literal(1)),
   hex: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^#[0-9a-f]{6}$/i))),
 });
+
+const oklchTokenColor = Schema.Struct({
+  colorSpace: Schema.Literal("oklch"),
+  components: Schema.Tuple([channel, channel, hue]),
+  alpha: Schema.optionalKey(Schema.Literal(1)),
+});
+
+const tokenColor = Schema.Union([rgbTokenColor, oklchTokenColor]);
 
 function pixels<S extends Schema.Top>(value: S) {
   return Schema.Struct({ value, unit: Schema.Literal("px") });
@@ -26,17 +36,25 @@ const typeStyle = Schema.Struct({
   letterSpacing: pixels(Schema.Finite),
 });
 
-/** P3 coordinates have no lossless hex equivalent in the token interchange format. */
+/** P3 and OKLCH coordinates have no lossless hex equivalent in the token interchange format. */
 export function encodeColor(color: string): typeof tokenColor.Type {
   const parsed = parseColor(color);
 
-  return parsed.colorSpace === "srgb" ? { ...parsed, hex: color } : parsed;
+  if (parsed.colorSpace === "srgb") return { ...parsed, hex: color };
+
+  return parsed.colorSpace === "oklch"
+    ? { colorSpace: "oklch", components: parsed.components }
+    : { colorSpace: "display-p3", components: parsed.components };
 }
 
 export const decodeColor = Effect.fn("tokens.color")(function* (input: Schema.Json) {
-  const { colorSpace, components, hex } = yield* Schema.decodeUnknownEffect(tokenColor, {
+  const decoded = yield* Schema.decodeUnknownEffect(tokenColor, {
     onExcessProperty: "error",
-  })(input).pipe(Effect.mapError(() => "Use an opaque sRGB or Display P3 color."));
+  })(input).pipe(Effect.mapError(() => "Use an opaque sRGB, Display P3 or OKLCH color."));
+
+  if (decoded.colorSpace === "oklch") return oklch(decoded.components);
+
+  const { colorSpace, components, hex } = decoded;
 
   if (colorSpace === "display-p3") {
     if (hex !== undefined)
