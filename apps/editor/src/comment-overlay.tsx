@@ -191,6 +191,7 @@ export function CommentOverlay({
           stageHeight={stageHeight}
           selfAuthorId={commentsState.selfAuthorId}
           role={commentsState.role}
+          isAnonymous={commentsState.isAnonymous}
           onReply={(threadId, body, attachments) =>
             commentStore.addReply(threadId, body, attachments)
           }

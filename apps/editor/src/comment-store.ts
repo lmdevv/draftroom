@@ -45,6 +45,7 @@ export interface CommentStoreSnapshot {
   readonly selfAuthorName: string;
   readonly selfAuthorColor: string;
   readonly role: AccessRole;
+  readonly isAnonymous: boolean;
   readonly isCollaborative: boolean;
   readonly readTimestamps: ReadonlyMap<CommentThreadId, number>;
   readonly notice: string | null;
@@ -124,8 +125,10 @@ function rebasePendingComments(
 
 const CreatedRoomSchema = Schema.Struct({
   roomId: RoomId,
-  editorToken: Schema.NonEmptyString,
-  viewerToken: Schema.NonEmptyString,
+  sessionToken: Schema.optionalKey(Schema.NonEmptyString),
+  shareLink: Schema.Struct({
+    token: Schema.NonEmptyString,
+  }),
 });
 
 const decodeCreatedRoom = Schema.decodeUnknownOption(CreatedRoomSchema);
@@ -133,29 +136,34 @@ const decodeCreatedRoom = Schema.decodeUnknownOption(CreatedRoomSchema);
 /** Credentials returned when promoting a local file (with its comment threads) to a shared room. */
 type PromotedRoom = {
   readonly roomId: RoomId;
-  readonly editorToken: string;
-  readonly viewerToken: string;
+  readonly sessionToken?: string;
+  readonly shareToken: string;
 };
 
 /**
  * Promote a local design file and its local comment threads into a new shared room via
- * `POST /api/rooms`, preserving all thread anchors, replies, reactions, attachments, and status.
+ * `POST /api/rooms` followed by `POST /api/rooms/:roomId/comments/seed`, preserving all
+ * thread anchors, replies, reactions, attachments, and status.
  */
 export async function promoteLocalFileToRoom(
   serverHttpUrl: string,
   design: DesignFile,
   comments: readonly CommentThread[],
+  authToken?: string,
 ): Promise<
   | { readonly ok: true; readonly room: PromotedRoom }
   | { readonly ok: false; readonly reason: string }
 > {
-  const endpoint = serverHttpUrl.replace(/\/+$/, "") + "/api/rooms";
+  const baseUrl = serverHttpUrl.replace(/\/+$/, "");
 
   try {
-    const response = await fetch(endpoint, {
+    const response = await fetch(baseUrl + "/api/rooms", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ design, comments }),
+      headers: {
+        "Content-Type": "application/json",
+        ...(authToken !== undefined && { Authorization: "Bearer " + authToken }),
+      },
+      body: JSON.stringify({ design }),
     });
 
     if (!response.ok) {
@@ -171,7 +179,39 @@ export async function promoteLocalFileToRoom(
       return { ok: false, reason: "Unexpected room creation response from server" };
     }
 
-    return { ok: true, room: parsed.value };
+    const roomToken = parsed.value.sessionToken ?? authToken;
+
+    if (comments.length > 0) {
+      const seedResponse = await fetch(
+        baseUrl + "/api/rooms/" + encodeURIComponent(parsed.value.roomId) + "/comments/seed",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(roomToken !== undefined && { Authorization: "Bearer " + roomToken }),
+          },
+          body: JSON.stringify({ threads: comments }),
+        },
+      );
+
+      if (!seedResponse.ok) {
+        return {
+          ok: false,
+          reason: "Server rejected seeding comments (" + String(seedResponse.status) + ")",
+        };
+      }
+    }
+
+    return {
+      ok: true,
+      room: {
+        roomId: parsed.value.roomId,
+        ...(parsed.value.sessionToken !== undefined && {
+          sessionToken: parsed.value.sessionToken,
+        }),
+        shareToken: parsed.value.shareLink.token,
+      },
+    };
   } catch (error) {
     return {
       ok: false,
@@ -201,6 +241,7 @@ export class CommentStore {
   private selfAuthorName: string = LOCAL_AUTHOR_NAME;
   private selfAuthorColor: string = LOCAL_AUTHOR_COLOR;
   private role: AccessRole = "editor";
+  private isAnonymous = false;
 
   private confirmed: readonly CommentThread[] = [];
   private pending: CommentMutation[] = [];
@@ -257,9 +298,10 @@ export class CommentStore {
     this.collabClient = client;
     this.roomId = snap.roomId;
     this.role = snap.role;
-    this.selfAuthorName = snap.name;
+    this.isAnonymous = snap.isAnonymous;
+    this.selfAuthorName = snap.displayName ?? snap.name;
     this.selfAuthorColor = snap.color;
-    this.selfAuthorId = CommentAuthorId.make(snap.clientId);
+    this.selfAuthorId = CommentAuthorId.make(snap.principalId ?? snap.clientId);
     this.readTimestamps = loadCommentReadState("room:" + snap.roomId);
 
     this.collabUnsub = client.subscribe(() => {
@@ -271,10 +313,26 @@ export class CommentStore {
         changed = true;
       }
 
-      if (this.selfAuthorName !== latest.name || this.selfAuthorColor !== latest.color) {
-        this.selfAuthorName = latest.name;
+      if (this.isAnonymous !== latest.isAnonymous) {
+        this.isAnonymous = latest.isAnonymous;
+        changed = true;
+      }
+
+      const nextName = latest.displayName ?? latest.name;
+
+      if (this.selfAuthorName !== nextName || this.selfAuthorColor !== latest.color) {
+        this.selfAuthorName = nextName;
         this.selfAuthorColor = latest.color;
         changed = true;
+      }
+
+      if (latest.principalId !== null) {
+        const nextId = CommentAuthorId.make(latest.principalId);
+
+        if (this.selfAuthorId !== nextId) {
+          this.selfAuthorId = nextId;
+          changed = true;
+        }
       }
 
       if (changed) this.emit();
@@ -345,6 +403,7 @@ export class CommentStore {
     if (this.activeFileId === fileId) return;
     this.activeFileId = fileId;
     this.role = "editor";
+    this.isAnonymous = false;
     this.selfAuthorId = LOCAL_AUTHOR_ID;
     this.selfAuthorName = LOCAL_AUTHOR_NAME;
     this.selfAuthorColor = LOCAL_AUTHOR_COLOR;
@@ -361,6 +420,7 @@ export class CommentStore {
     if (this.collabClient !== null) return;
     this.activeFileId = fileId;
     this.role = "editor";
+    this.isAnonymous = false;
     this.selfAuthorId = LOCAL_AUTHOR_ID;
     this.selfAuthorName = LOCAL_AUTHOR_NAME;
     this.selfAuthorColor = LOCAL_AUTHOR_COLOR;
@@ -583,7 +643,13 @@ export class CommentStore {
     | { readonly ok: true; readonly opId: OpId | null; readonly sentLive: boolean }
     | { readonly ok: false; readonly reason: string } {
     const authResult = Effect.runSync(
-      authorizeCommentAction(this.selfAuthorId, this.role, this.threads, action).pipe(
+      authorizeCommentAction(
+        this.selfAuthorId,
+        this.role,
+        this.threads,
+        action,
+        this.isAnonymous,
+      ).pipe(
         Effect.match({
           onFailure: (error) => ({ ok: false as const, reason: error.reason }),
           onSuccess: () => ({ ok: true as const }),
@@ -761,6 +827,7 @@ export class CommentStore {
       selfAuthorName: this.selfAuthorName,
       selfAuthorColor: this.selfAuthorColor,
       role: this.role,
+      isAnonymous: this.isAnonymous,
       isCollaborative: this.collabClient !== null,
       readTimestamps: this.readTimestamps,
       notice: this.notice,

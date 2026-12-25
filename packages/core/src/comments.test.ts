@@ -357,7 +357,7 @@ it.effect("enforces comment authorization, reducer lifecycle, reactions, and unr
     threads = yield* applyCommentAction(threads, bob, 3200, reactAction);
     assert.strictEqual(threads[0]?.messages[0].reactions.length, 0);
 
-    // Viewer cannot resolve; editor can resolve and reopen.
+    // Viewer cannot resolve; editor and admin can resolve and reopen.
     const resolveAction = CommentAction.cases.SetThreadStatus.make({
       threadId: t1,
       status: "resolved",
@@ -366,7 +366,37 @@ it.effect("enforces comment authorization, reducer lifecycle, reactions, and unr
     assert.isTrue(
       yield* Effect.isFailure(authorizeCommentAction(bob.id, "viewer", threads, resolveAction)),
     );
+    yield* authorizeCommentAction(bob.id, "admin", threads, resolveAction);
     yield* authorizeCommentAction(alice.id, "editor", threads, resolveAction);
+
+    // Admin can delete another author's message, but still cannot edit another author's message.
+    const deleteAliceByAdmin = CommentAction.cases.DeleteMessage.make({
+      threadId: t1,
+      messageId: m1,
+    });
+
+    assert.isTrue(
+      yield* Effect.isFailure(
+        authorizeCommentAction(bob.id, "editor", threads, deleteAliceByAdmin),
+      ),
+    );
+    yield* authorizeCommentAction(bob.id, "admin", threads, deleteAliceByAdmin);
+    assert.isTrue(
+      yield* Effect.isFailure(authorizeCommentAction(bob.id, "admin", threads, editAliceMsg)),
+    );
+
+    // Anonymous share-link visitors cannot create, reply, react, or resolve.
+    assert.isTrue(
+      yield* Effect.isFailure(
+        authorizeCommentAction(bob.id, "viewer", threads, createAction, true),
+      ),
+    );
+    assert.isTrue(
+      yield* Effect.isFailure(authorizeCommentAction(bob.id, "viewer", threads, replyAction, true)),
+    );
+    assert.isTrue(
+      yield* Effect.isFailure(authorizeCommentAction(bob.id, "viewer", threads, reactAction, true)),
+    );
     threads = yield* applyCommentAction(threads, alice, 4000, resolveAction);
     assert.strictEqual(threads[0]?.status, "resolved");
     assert.strictEqual(threads[0]?.resolvedAt, 4000);

@@ -393,7 +393,14 @@ export function openCommentStore(roomStore: RoomStore): CommentStore {
       }
 
       const current = yield* loadRoomThreads(roomId);
-      yield* authorizeCommentAction(author.id, author.role, current.threads, mutation.action);
+
+      yield* authorizeCommentAction(
+        author.id,
+        author.role,
+        current.threads,
+        mutation.action,
+        author.isAnonymous,
+      );
 
       const now = Date.now();
       const snapshot = toAuthorSnapshot(author);
@@ -453,10 +460,10 @@ export function openCommentStore(roomStore: RoomStore): CommentStore {
   });
 
   return {
-    seedThreads: (roomId, threads) => roomStore.serialize(seedThreads(roomId, threads)),
-    loadComments: (roomId, sinceSeq) => roomStore.serialize(loadComments(roomId, sinceSeq)),
-    listThreads: (roomId) => roomStore.serialize(listThreads(roomId)),
+    seedThreads: (roomId, threads) => roomStore.exclusive(seedThreads(roomId, threads)),
+    loadComments: (roomId, sinceSeq) => roomStore.exclusive(loadComments(roomId, sinceSeq)),
+    listThreads: (roomId) => roomStore.exclusive(listThreads(roomId)),
     commitComment: (roomId, author, mutation) =>
-      roomStore.serialize(commitComment(roomId, author, mutation)),
+      roomStore.exclusive(commitComment(roomId, author, mutation)),
   };
 }

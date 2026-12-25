@@ -1,10 +1,14 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { Effect, Redacted, Schema } from "effect";
 import {
+  EmailAddress,
   LayerId,
   newLayer,
   PageId,
   readDesignWithComments,
+  RoomId,
+  type AccessRole,
+  type CommentThread,
   type DesignFile,
 } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
@@ -94,6 +98,61 @@ async function waitSynced(page: Page) {
   await expect(page.locator('[data-collab-status="synced"]')).toBeVisible({ timeout: 10_000 });
 }
 
+async function createMemberRoom(
+  server: CollabServer,
+  options?: { readonly design?: DesignFile; readonly comments?: readonly CommentThread[] },
+) {
+  const roomId = RoomId.make(
+    "e2e-comments-" + String(Date.now()) + "-" + String(Math.random()).slice(2, 8),
+  );
+
+  return await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* server.store.createRoom(roomId, options?.design);
+
+      if (options?.comments !== undefined && options.comments.length > 0) {
+        yield* server.commentStore.seedThreads(roomId, options.comments);
+      }
+
+      const owner = yield* server.members.createTeamWithOwner({
+        teamName: "E2E Design Team",
+        ownerEmail: EmailAddress.make("admin@example.test"),
+        ownerName: "Admin Ada",
+      });
+
+      const shareLink = yield* server.members.attachRoomToTeam({
+        roomId,
+        teamId: owner.teamId,
+        linkAccess: "anyone",
+        createdBy: owner.member.principalId,
+      });
+
+      const addMember = (email: string, displayName: string, role: AccessRole) =>
+        server.store.exclusive(
+          server.members.upsertMemberAndIssueSessionTx({
+            teamId: owner.teamId,
+            email: EmailAddress.make(email),
+            displayName,
+            role,
+          }),
+        );
+
+      const alice = yield* addMember("alice@example.test", "Alice", "editor");
+      const bob = yield* addMember("bob@example.test", "Bob", "viewer");
+      const bobEditor = yield* addMember("bob-editor@example.test", "Bob", "editor");
+
+      return {
+        roomId,
+        adminToken: Redacted.value(owner.sessionToken),
+        aliceToken: Redacted.value(alice.sessionToken),
+        bobViewerToken: Redacted.value(bob.sessionToken),
+        bobEditorToken: Redacted.value(bobEditor.sessionToken),
+        shareToken: Redacted.value(shareLink.shareToken),
+      };
+    }),
+  );
+}
+
 test.describe("canvas comments and comment MCP tools", () => {
   let removeDb: (() => Promise<void>) | null = null;
   let server: CollabServer;
@@ -116,27 +175,33 @@ test.describe("canvas comments and comment MCP tools", () => {
     await removeDb?.();
   });
 
-  test("syncs anchored comments, replies, reactions, image lightbox, unread badges, resolve+undo, viewer permissions, constant pin size, and zero undo pollution", async ({
+  test("syncs anchored comments, replies, reactions, image lightbox, unread badges, resolve+undo, viewer/anonymous permissions, constant pin size, and zero undo pollution", async ({
     browser,
   }, info) => {
-    const room = await server.createRoom({ design: twoPageDoc() });
-    const editorToken = Redacted.value(room.editorToken);
-    const viewerToken = Redacted.value(room.viewerToken);
+    const room = await createMemberRoom(server, { design: twoPageDoc() });
 
     const ctxA = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const ctxB = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const ctxAnon = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const pageA = await ctxA.newPage();
     const pageB = await ctxB.newPage();
+    const pageAnon = await ctxAnon.newPage();
 
     try {
       await Promise.all([
-        pageA.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Alice", "#6346ed")),
-        pageB.goto(roomUrl(server.wsUrl, room.roomId, viewerToken, "Bob", "#e04f5f")),
+        pageA.goto(roomUrl(server.wsUrl, room.roomId, room.aliceToken, "Alice", "#6346ed")),
+        pageB.goto(roomUrl(server.wsUrl, room.roomId, room.bobViewerToken, "Bob", "#e04f5f")),
+        pageAnon.goto(roomUrl(server.wsUrl, room.roomId, room.shareToken, "Guest", "#0f9d7a")),
       ]);
 
-      await Promise.all([waitSynced(pageA), waitSynced(pageB)]);
+      await Promise.all([waitSynced(pageA), waitSynced(pageB), waitSynced(pageAnon)]);
       await expect(pageA.locator('[data-id="card-a"]')).toBeVisible();
       await expect(pageB.locator('[data-id="card-a"]')).toBeVisible();
+
+      // Anonymous share-link visitor does NOT see the Comment tool and pressing C does not activate it.
+      await expect(pageAnon.getByRole("button", { name: "Comment", exact: true })).toHaveCount(0);
+      await pageAnon.keyboard.press("c");
+      await expect(pageAnon.locator("main")).not.toHaveAttribute("data-comment-tool", "true");
 
       // Alice presses C, clicks Card A, writes plain text with HTML characters, and attaches a PNG.
       await pageA.keyboard.press("c");
@@ -234,20 +299,29 @@ test.describe("canvas comments and comment MCP tools", () => {
       await expect(pinOnA).toBeVisible();
       await expect(pinOnB).toBeVisible();
 
+      // Anonymous visitor can read the thread, but sees read-only notice with no reply/reaction controls.
+      const pinOnAnon = pageAnon.locator("[data-comment-pin]").first();
+      await expect(pinOnAnon).toBeVisible();
+      await pinOnAnon.click();
+      const popoverAnon = pageAnon.getByTestId("comment-thread-popover");
+      await expect(popoverAnon).toBeVisible();
+      await expect(popoverAnon).toContainText(bodyWithHtml);
+      await expect(popoverAnon.getByTestId("comment-anonymous-readonly")).toBeVisible();
+      await expect(popoverAnon.getByLabel("Reply to comment")).toHaveCount(0);
+
       // Comments never enter the design file's undo history!
       await expect(pageA.getByRole("button", { name: "Undo", exact: true })).toBeDisabled();
     } finally {
-      await Promise.all([ctxA.close(), ctxB.close()]);
+      await Promise.all([ctxA.close(), ctxB.close(), ctxAnon.close()]);
     }
   });
 
   test("tracks layer anchors across move, resize, rotation, and keeps orphaned pin at last place after deletion and reload", async ({
     page,
   }) => {
-    const room = await server.createRoom({ design: twoPageDoc() });
-    const editorToken = Redacted.value(room.editorToken);
+    const room = await createMemberRoom(server, { design: twoPageDoc() });
 
-    await page.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Alice", "#6346ed"));
+    await page.goto(roomUrl(server.wsUrl, room.roomId, room.aliceToken, "Alice", "#6346ed"));
     await waitSynced(page);
 
     // Place a comment pin on the center of Card A.
@@ -318,8 +392,7 @@ test.describe("canvas comments and comment MCP tools", () => {
   test("filters, searches, sorts, hides/shows comments in panel and unhides on creating a comment", async ({
     browser,
   }, info) => {
-    const room = await server.createRoom({ design: twoPageDoc() });
-    const editorToken = Redacted.value(room.editorToken);
+    const room = await createMemberRoom(server, { design: twoPageDoc() });
 
     const ctxA = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const ctxB = await browser.newContext({ viewport: { width: 1280, height: 800 } });
@@ -328,8 +401,8 @@ test.describe("canvas comments and comment MCP tools", () => {
 
     try {
       await Promise.all([
-        pageA.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Alice", "#6346ed")),
-        pageB.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Bob", "#e04f5f")),
+        pageA.goto(roomUrl(server.wsUrl, room.roomId, room.aliceToken, "Alice", "#6346ed")),
+        pageB.goto(roomUrl(server.wsUrl, room.roomId, room.bobEditorToken, "Bob", "#e04f5f")),
       ]);
 
       await Promise.all([waitSynced(pageA), waitSynced(pageB)]);
@@ -437,8 +510,7 @@ test.describe("canvas comments and comment MCP tools", () => {
   test("queues offline comments and merges without loss or duplication on reconnect", async ({
     browser,
   }) => {
-    const room = await server.createRoom({ design: twoPageDoc() });
-    const editorToken = Redacted.value(room.editorToken);
+    const room = await createMemberRoom(server, { design: twoPageDoc() });
 
     const ctxA = await browser.newContext();
     const ctxB = await browser.newContext();
@@ -471,8 +543,8 @@ test.describe("canvas comments and comment MCP tools", () => {
 
     try {
       await Promise.all([
-        pageA.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Alice", "#6346ed")),
-        pageB.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Bob", "#e04f5f")),
+        pageA.goto(roomUrl(server.wsUrl, room.roomId, room.aliceToken, "Alice", "#6346ed")),
+        pageB.goto(roomUrl(server.wsUrl, room.roomId, room.bobEditorToken, "Bob", "#e04f5f")),
       ]);
 
       await Promise.all([waitSynced(pageA), waitSynced(pageB)]);
@@ -567,7 +639,7 @@ test.describe("canvas comments and comment MCP tools", () => {
     await expect(page.locator("[data-comment-pin]")).toHaveCount(1);
 
     // Promote the local file + its comments to a shared room -> comments travel with it!
-    const promoted = await server.createRoom({
+    const promoted = await createMemberRoom(server, {
       design: parsed.design,
       comments: parsed.comments,
     });
@@ -576,13 +648,7 @@ test.describe("canvas comments and comment MCP tools", () => {
 
     try {
       await roomPage.goto(
-        roomUrl(
-          server.wsUrl,
-          promoted.roomId,
-          Redacted.value(promoted.editorToken),
-          "Alice",
-          "#6346ed",
-        ),
+        roomUrl(server.wsUrl, promoted.roomId, promoted.aliceToken, "Alice", "#6346ed"),
       );
       await waitSynced(roomPage);
       await expect(roomPage.locator("[data-comment-pin]")).toHaveCount(1);
@@ -598,10 +664,9 @@ test.describe("canvas comments and comment MCP tools", () => {
   test("exposes list_comment_threads, get_comment_thread, and set_comment_thread_status over MCP with read-only enforcement and untrusted-content marking", async ({
     page,
   }) => {
-    const room = await server.createRoom({ design: twoPageDoc() });
-    const editorToken = Redacted.value(room.editorToken);
+    const room = await createMemberRoom(server, { design: twoPageDoc() });
 
-    await page.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Alice", "#6346ed"));
+    await page.goto(roomUrl(server.wsUrl, room.roomId, room.aliceToken, "Alice", "#6346ed"));
     await waitSynced(page);
 
     // Create Thread 1 on Landing with a reply, and Thread 2 on Settings.

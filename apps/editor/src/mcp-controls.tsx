@@ -19,6 +19,7 @@ type McpStatus = "off" | "connecting" | "connected" | "failed";
 
 type McpControlsProps = {
   readonly local: boolean;
+  readonly readOnly?: boolean;
   readonly browserAvailable: boolean;
   readonly enableBrowser: (mode: "read-only" | "editing") => void;
   readonly fontAccess: FontAccess["status"];
@@ -127,6 +128,7 @@ const PANEL_GAP = 8;
  */
 export function McpControls({
   local,
+  readOnly = false,
   browserAvailable,
   enableBrowser,
   fontAccess,
@@ -162,9 +164,9 @@ export function McpControls({
   const browserFailed = connection === "browser-failed";
   const status = panelStatus(connection);
   const canEnable = status === "off" || status === "failed";
-  const activeEditing = mode === "editing";
-  const allowEditingChecked = canEnable && choice === "editing";
-  const allowFiles = canEnable && choice === "files";
+  const activeEditing = !readOnly && mode === "editing";
+  const allowEditingChecked = !readOnly && canEnable && choice === "editing";
+  const allowFiles = !readOnly && canEnable && choice === "files";
   const showLocal = local && !browserSelected;
   const canSwitch = browserAvailable && local && canEnable;
   const meta = describeStatus(status, mode);
@@ -515,7 +517,7 @@ export function McpControls({
           </div>
         ) : null}
 
-        {canEnable ? (
+        {canEnable && !readOnly ? (
           <div className="mcp-opt-in" data-checked={allowEditingChecked ? "true" : "false"}>
             <label className="mcp-opt-in-label" htmlFor={allowEditingId}>
               <input
@@ -534,9 +536,16 @@ export function McpControls({
               Switching files disconnects it.
             </p>
           </div>
+        ) : canEnable && readOnly ? (
+          <div className="mcp-opt-in" data-checked="false">
+            <p id={editScopeId} className="mcp-opt-in-copy">
+              View-only access: MCP clients can inspect layers, styles, and tokens, but editing is
+              disabled.
+            </p>
+          </div>
         ) : null}
 
-        {showLocal && canEnable && !desktopKey ? (
+        {showLocal && canEnable && !readOnly && !desktopKey ? (
           <div className="mcp-opt-in" data-checked={allowFiles}>
             <label className="mcp-opt-in-label">
               <input

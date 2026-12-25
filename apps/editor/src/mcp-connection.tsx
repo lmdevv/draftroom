@@ -27,6 +27,7 @@ import { finishWorking, workingAfterEdit } from "./mcp-activity.ts";
 import { requestLocalFaces, type FontAccess } from "./mcp-local-fonts.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
 import { desktopKey } from "./desktop-access.ts";
+import { collab } from "./collab-client.ts";
 import { session } from "./session.ts";
 import { browserModelContext, registerWebMcp } from "./webmcp.ts";
 import { McpControls } from "./mcp-controls.tsx";
@@ -82,6 +83,7 @@ export type McpActivity = { readonly file: symbol; readonly boards: ReadonlySet<
 
 type LiveEditor = Omit<Inspection, "stage" | "localFonts"> & {
   file: symbol;
+  readOnly?: boolean;
   workingBoards: ReadonlySet<LayerId> | undefined;
   setActivity: Dispatch<SetStateAction<McpActivity | null>>;
   busy: () => boolean;
@@ -98,11 +100,13 @@ export function McpConnection(editor: LiveEditor) {
     location.protocol === "http:" &&
     ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
+  const isReadOnly = editor.readOnly === true || collab.isReadOnly();
   const [context] = useState(browserModelContext);
   const [connection, setConnection] = useState<Connection>({ status: "off" });
   const access = "file" in connection ? connection.file : null;
   const expired = access !== null && access !== editor.file;
-  const status = expired ? "off" : connection.status;
+  const blockedByReadOnly = isReadOnly && "mode" in connection && connection.mode !== "read-only";
+  const status = expired || blockedByReadOnly ? "off" : connection.status;
   const socketActive = status === "connecting" || status === "connected";
   const browser = !expired && connection.status === "browser" ? connection : null;
   const active = socketActive || browser !== null;
@@ -121,6 +125,14 @@ export function McpConnection(editor: LiveEditor) {
     for (const notify of waiting.current) queueMicrotask(notify);
     waiting.current.clear();
   }, [editor.sheet]);
+
+  useEffect(() => {
+    if (!isReadOnly) return;
+
+    setConnection((current) =>
+      "mode" in current && current.mode !== "read-only" ? { status: "off" } : current,
+    );
+  }, [isReadOnly]);
 
   const mcpConnected = status === "connected" || status === "browser";
   const mcpAgentName = peer?.name ?? (status === "browser" ? "Browser Agent" : "MCP Agent");
@@ -160,7 +172,11 @@ export function McpConnection(editor: LiveEditor) {
       return Effect.succeed({ id, isError: true, data: { code: "EditorBusy" } });
 
     const action = Effect.gen(function* () {
-      if (isFileCall(call)) return { data: yield* session.manageLibrary(call) };
+      if (isFileCall(call)) {
+        if (isReadOnly || collab.isReadOnly()) return yield* new ReadOnly();
+
+        return { data: yield* session.manageLibrary(call) };
+      }
 
       if (!isEdit(call)) {
         const localFonts = fonts?.status === "shared" ? fonts.faces : null;
@@ -172,7 +188,9 @@ export function McpConnection(editor: LiveEditor) {
           : read;
       }
 
-      if (!editing || access === null) return yield* new ReadOnly();
+      if (!editing || access === null || isReadOnly || collab.isReadOnly()) {
+        return yield* new ReadOnly();
+      }
 
       if (call.name === "finish_working_on_nodes") {
         setActivity((current) =>
@@ -477,8 +495,15 @@ export function McpConnection(editor: LiveEditor) {
   return (
     <McpControls
       local={local}
+      readOnly={isReadOnly}
       browserAvailable={context !== undefined}
-      enableBrowser={(next) => setConnection({ status: "browser", mode: next, file: editor.file })}
+      enableBrowser={(next) =>
+        setConnection({
+          status: "browser",
+          mode: isReadOnly ? "read-only" : next,
+          file: editor.file,
+        })
+      }
       fontAccess={fonts?.status ?? "off"}
       shareFonts={shareFonts}
       peer={peer}
@@ -487,13 +512,15 @@ export function McpConnection(editor: LiveEditor) {
       copySetup={copySetup}
       endpoint={endpoint}
       mode={mode}
-      enable={(next) =>
+      enable={(next) => {
+        const effectiveMode = isReadOnly ? "read-only" : next;
+
         setConnection(
-          next === "editing"
-            ? { status: "connecting", mode: next, file: editor.file }
-            : { status: "connecting", mode: next, file: null },
-        )
-      }
+          effectiveMode === "editing"
+            ? { status: "connecting", mode: effectiveMode, file: editor.file }
+            : { status: "connecting", mode: effectiveMode, file: null },
+        );
+      }}
       disable={() => setConnection({ status: "off" })}
     />
   );

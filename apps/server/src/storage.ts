@@ -167,8 +167,8 @@ function validatePatchTargets(replica: Replica, patch: SyncPatch): string | unde
 export interface RoomStore {
   /** Direct SQLite handle exposed only as an extension seam for sibling server modules. */
   readonly database: DatabaseSync;
-  /** Serialize work against the shared SQLite connection semaphore so transactions never overlap. */
-  readonly serialize: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<A, E>;
+  /** Serialize SQLite work against the shared single connection semaphore. */
+  readonly exclusive: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<A, E>;
   readonly createRoom: (
     roomId: RoomId,
     initialDesign?: DesignFile,
@@ -613,7 +613,7 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
 
   return {
     database: db,
-    serialize: exclusive,
+    exclusive,
     createRoom: (roomId, initialDesign) => exclusive(createRoom(roomId, initialDesign)),
     loadRoom: (roomId, sinceSeq) => exclusive(loadRoom(roomId, sinceSeq)),
     currentReplica: (roomId) => exclusive(currentReplica(roomId)),

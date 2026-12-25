@@ -45,6 +45,7 @@ import {
   PanelLeftOpen,
   Plus,
   Redo2,
+  Share2,
   Undo2,
   Grid2X2,
   Magnet,
@@ -129,7 +130,10 @@ import {
   type ResolvedCommentToast,
 } from "./comment-overlay.tsx";
 import { CommentPanel, type CommentPanelFilters } from "./comment-panel.tsx";
+import { parseInviteFragment, type InviteLinkConfig } from "./collab-config.ts";
+import { desktopKey } from "./desktop-access.ts";
 import { presence } from "./presence.ts";
+import { AcceptInviteDialog, CollabAccessBanner, ShareDialog } from "./share-dialog.tsx";
 import {
   CursorChatInput,
   followedCamera,
@@ -151,6 +155,7 @@ const collabStatusLabels = {
   synced: "Synced",
   syncing: "Syncing",
   offline: "Offline",
+  "access-denied": "Access denied",
 } as const;
 
 const emptyLayerIds: ReadonlySet<LayerId> = new Set();
@@ -164,7 +169,9 @@ const offsets = new Map([
 
 function isEditing(target: EventTarget | null) {
   return (
-    (target instanceof Element && target.closest("dialog.generate") !== null) ||
+    (target instanceof Element &&
+      (target.closest("dialog.generate") !== null ||
+        target.closest("dialog.share-dialog") !== null)) ||
     target instanceof HTMLSelectElement ||
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
@@ -202,6 +209,12 @@ function Editor() {
   const [dashboard, setDashboard] = useState(false);
   const [snapshotDialog, setSnapshotDialog] = useState(false);
   const [figmaImagesDialog, setFigmaImagesDialog] = useState(false);
+  const [shareDialog, setShareDialog] = useState(false);
+
+  const [pendingInvite, setPendingInvite] = useState<InviteLinkConfig | null>(() =>
+    desktopKey === undefined ? parseInviteFragment(window.location.hash) : null,
+  );
+
   const [pendingFigmaImages, setPendingFigmaImages] = useState<PendingFigmaImages | null>(null);
   const [direct, setDirect] = useState(false);
   const [selection, setSelection] = useState(new Set<LayerId>());
@@ -267,15 +280,26 @@ function Editor() {
     return count;
   }, [commentsState.threads, commentsState.readTimestamps, commentsState.selfAuthorId]);
 
-  const selectTool = useCallback((next: Tool) => {
-    choose(next);
+  const selectTool = useCallback(
+    (next: Tool) => {
+      if (next === "Comment" && collabState.isAnonymous) return;
+      choose(next);
 
-    if (next === "Comment") {
-      setCommentsHidden(false);
-    } else {
+      if (next === "Comment") {
+        setCommentsHidden(false);
+      } else {
+        setPendingComposer(null);
+      }
+    },
+    [collabState.isAnonymous],
+  );
+
+  useEffect(() => {
+    if (collabState.isAnonymous && tool === "Comment") {
+      choose("Select");
       setPendingComposer(null);
     }
-  }, []);
+  }, [collabState.isAnonymous, tool]);
 
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>("full");
   const [navigation, navigateWithKey] = useReducer(navigationKeys, null);
@@ -369,40 +393,54 @@ function Editor() {
   }, [activeFile, design.activePageId]);
 
   useEffect(() => {
-    if (!collab.isCollaborative()) return undefined;
+    if (collabState.roomId === null) return undefined;
 
     void commentStore.startCollab(collab);
 
-    void collab.start({
-      onRemoteReplica: (replica, notice) => {
+    return () => {
+      commentStore.stopCollab();
+    };
+  }, [collabState.roomId]);
+
+  useEffect(() => {
+    const handlers = {
+      onRemoteReplica: (
+        replica: Parameters<typeof session.applyRemoteReplica>[0],
+        notice?: string,
+      ) => {
         session.applyRemoteReplica(replica, notice);
       },
-      onPeersSnapshot: (peers) => {
+      onPeersSnapshot: (peers: readonly PeerPresence[]) => {
         presence.setRemotePeers(peers);
         presence.resyncLocalAgent();
       },
-      onPeerUpdate: (peer) => {
+      onPeerUpdate: (peer: PeerPresence) => {
         presence.upsertRemotePeer(peer);
       },
-      onPeerLeft: (clientId) => {
+      onPeerLeft: (clientId: ClientId) => {
         presence.removeRemotePeer(clientId);
       },
       getInitialPresence: () => presence.buildLocalPayload(),
-      onNotice: (notice) => {
+      onNotice: (notice: string) => {
         session.reportNotice(notice);
       },
-    });
+    };
+
+    collab.attachHandlers(handlers);
+
+    if (collab.isCollaborative()) {
+      void collab.start(handlers);
+    }
 
     return () => {
-      commentStore.stopCollab();
       collab.stop();
     };
   }, []);
 
   useEffect(() => {
-    if (collab.isCollaborative()) return;
+    if (collabState.roomId !== null) return;
     commentStore.setActiveLocalFile(directory.current.id);
-  }, [directory.current.id]);
+  }, [collabState.roomId, directory.current.id]);
 
   useEffect(
     () => () => {
@@ -1376,7 +1414,7 @@ function Editor() {
         setSelection(nextSelection);
       } else if (key === "v") selectTool("Select");
       else if (key === "h") selectTool("Hand");
-      else if (key === "c" && collabViewer) selectTool("Comment");
+      else if (key === "c" && collabViewer && !collabState.isAnonymous) selectTool("Comment");
       else if (key === "backspace" || key === "delete") {
         // Prevent Safari/WebKit from navigating back in history when Backspace is pressed on canvas.
       } else return;
@@ -1796,6 +1834,39 @@ function Editor() {
           close={() => setFigmaImagesDialog(false)}
         />
       )}
+      {shareDialog && (
+        <ShareDialog
+          design={design}
+          close={() => setShareDialog(false)}
+          onOpenInviteLink={(invite) => setPendingInvite(invite)}
+        />
+      )}
+      {pendingInvite !== null && (
+        <AcceptInviteDialog invite={pendingInvite} close={() => setPendingInvite(null)} />
+      )}
+      {collabState.accessError !== null && (
+        <CollabAccessBanner
+          error={collabState.accessError}
+          hasUnsyncedBackup={collabState.unsyncedBackup !== null}
+          onDownloadBackup={() => {
+            const backup = collabState.unsyncedBackup;
+
+            if (backup !== null) session.downloadDesign(backup.design, ".unsynced");
+          }}
+          onLeaveRoom={() => {
+            collab.leaveRoom();
+            session.leaveRoom();
+
+            if (desktopKey === undefined) {
+              window.history.replaceState(
+                null,
+                "",
+                window.location.pathname + window.location.search,
+              );
+            }
+          }}
+        />
+      )}
       <header>
         {desktop ? (
           <DesktopMenu desktop={desktop} design={design} />
@@ -1876,10 +1947,14 @@ function Editor() {
           <output
             className="collab-status"
             data-collab-status={collabState.status}
-            aria-label={"Collaboration status: " + collabStatusLabels[collabState.status]}
+            data-access-error={collabState.accessError?.code}
+            aria-label={
+              "Collaboration status: " +
+              (collabState.accessError?.title ?? collabStatusLabels[collabState.status])
+            }
           >
             <span className="collab-dot" aria-hidden="true" />
-            <span>{collabStatusLabels[collabState.status]}</span>
+            <span>{collabState.accessError?.title ?? collabStatusLabels[collabState.status]}</span>
           </output>
         )}
         <PresenceAvatars
@@ -1908,29 +1983,41 @@ function Editor() {
             </span>
           ) : null}
         </button>
+        <button
+          type="button"
+          className="share-trigger"
+          data-testid="share-button"
+          aria-label="Share"
+          title="Share document"
+          onClick={() => setShareDialog(true)}
+        >
+          <Share2 size={14} aria-hidden="true" />
+          <span>Share</span>
+        </button>
+        <McpConnection
+          readOnly={viewer}
+          workingBoards={activity?.file === activeFile ? activity.boards : undefined}
+          setActivity={setActivity}
+          design={design}
+          file={activeFile}
+          busy={() =>
+            dashboard ||
+            snapshotDialog ||
+            figmaImagesDialog ||
+            shareDialog ||
+            pendingInvite !== null ||
+            sample !== null ||
+            isEditing(document.activeElement) ||
+            hasActiveGesture()
+          }
+          removeFromSelection={(removed) => setSelection((current) => current.difference(removed))}
+          sheet={sheet}
+          selection={selection}
+          camera={camera}
+          stage={main}
+        />
         {viewer ? null : (
           <>
-            <McpConnection
-              workingBoards={activity?.file === activeFile ? activity.boards : undefined}
-              setActivity={setActivity}
-              design={design}
-              file={activeFile}
-              busy={() =>
-                dashboard ||
-                snapshotDialog ||
-                figmaImagesDialog ||
-                sample !== null ||
-                isEditing(document.activeElement) ||
-                hasActiveGesture()
-              }
-              removeFromSelection={(removed) =>
-                setSelection((current) => current.difference(removed))
-              }
-              sheet={sheet}
-              selection={selection}
-              camera={camera}
-              stage={main}
-            />
             <div className="group">
               <button
                 title="Undo"
@@ -2170,7 +2257,7 @@ function Editor() {
             viewer
               ? tool === "Hand"
                 ? "Hand"
-                : collabViewer && tool === "Comment"
+                : collabViewer && !collabState.isAnonymous && tool === "Comment"
                   ? "Comment"
                   : "Select"
               : tool
@@ -2338,15 +2425,17 @@ function Editor() {
               </button>
             </div>
             {collabViewer ? (
-              <button
-                type="button"
-                aria-label="Comment"
-                aria-pressed={tool === "Comment"}
-                title="Comment (C)"
-                onClick={() => selectTool(tool === "Comment" ? "Select" : "Comment")}
-              >
-                <MessageCircle size={15} aria-hidden="true" />
-              </button>
+              collabState.isAnonymous ? null : (
+                <button
+                  type="button"
+                  aria-label="Comment"
+                  aria-pressed={tool === "Comment"}
+                  title="Comment (C)"
+                  onClick={() => selectTool(tool === "Comment" ? "Select" : "Comment")}
+                >
+                  <MessageCircle size={15} aria-hidden="true" />
+                </button>
+              )
             ) : (
               <button
                 type="button"
@@ -2437,6 +2526,7 @@ function Editor() {
           commentsHidden={commentsHidden}
           activeThreadId={activeThreadId}
           selfAuthorId={commentsState.selfAuthorId}
+          isAnonymous={commentsState.isAnonymous}
           readTimestamps={commentsState.readTimestamps}
           onChangeFilters={setCommentFilters}
           onToggleHidden={() => setCommentsHidden((hidden) => !hidden)}

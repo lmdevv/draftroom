@@ -11,12 +11,14 @@ import {
   CommentMessageId,
   CommentSeq,
   CommentThreadId,
+  EmailAddress,
   fromSheet,
   OperationSeq,
   PageId,
   RoomId,
   ServerMessage,
   ServerSeq,
+  type AccessRole,
   type CommentMutation,
   type PresencePayload,
 } from "@draftroom/core";
@@ -191,37 +193,94 @@ async function joinRoom(
   return { client, sync };
 }
 
+async function createTeamMemberRoom(server: CollabServer) {
+  const roomId = RoomId.make(
+    "team-room-" + String(Date.now()) + "-" + String(Math.random()).slice(2, 8),
+  );
+
+  const setup = await Effect.runPromise(
+    Effect.gen(function* () {
+      yield* server.store.createRoom(roomId);
+
+      const owner = yield* server.members.createTeamWithOwner({
+        teamName: "Design Team",
+        ownerEmail: EmailAddress.make("admin@example.test"),
+        ownerName: "Admin Ada",
+      });
+
+      const shareLink = yield* server.members.attachRoomToTeam({
+        roomId,
+        teamId: owner.teamId,
+        linkAccess: "anyone",
+        createdBy: owner.member.principalId,
+      });
+
+      const addMember = (email: string, displayName: string, role: AccessRole) =>
+        server.store.exclusive(
+          server.members.upsertMemberAndIssueSessionTx({
+            teamId: owner.teamId,
+            email: EmailAddress.make(email),
+            displayName,
+            role,
+          }),
+        );
+
+      const alice = yield* addMember("alice@example.test", "Alice", "editor");
+      const bob = yield* addMember("bob@example.test", "Bob", "viewer");
+
+      return {
+        roomId,
+        teamId: owner.teamId,
+        shareToken: Redacted.value(shareLink.shareToken),
+        admin: {
+          member: owner.member,
+          token: Redacted.value(owner.sessionToken),
+        },
+        alice: {
+          member: alice.member,
+          token: Redacted.value(alice.sessionToken),
+        },
+        bob: {
+          member: bob.member,
+          token: Redacted.value(bob.sessionToken),
+        },
+      };
+    }),
+  );
+
+  return setup;
+}
+
 describe("Draftroom server comments", () => {
-  it("broadcasts live comments, deduplicates retries, catches up on reconnect, and enforces roles and ownership", async () => {
+  it("broadcasts live comments, deduplicates retries, catches up on reconnect, and enforces member roles and ownership", async () => {
     const tmp = await createTempDb();
     const server = await startCollabServer({ dbPath: tmp.dbPath, port: 0 });
 
     try {
-      const room = await server.createRoom();
-      const editorToken = Redacted.value(room.editorToken);
-      const viewerToken = Redacted.value(room.viewerToken);
+      const team = await createTeamMemberRoom(server);
 
       const { client: alice, sync: aliceSync } = await joinRoom(
         server,
-        room.roomId,
+        team.roomId,
         "alice-tab",
-        editorToken,
-        "Alice",
+        team.alice.token,
+        "Alice Presence",
         "#6346ed",
       );
 
       const { client: bob, sync: bobSync } = await joinRoom(
         server,
-        room.roomId,
+        team.roomId,
         "bob-tab",
-        viewerToken,
-        "Bob",
+        team.bob.token,
+        "Bob Presence",
         "#e04f5f",
       );
 
       expect(aliceSync.commentSeq).toBe(0);
       expect(aliceSync.threads).toEqual([]);
-      expect(bobSync.selfAuthorId).toBe(CommentAuthorId.make("bob-tab"));
+      expect(aliceSync.selfAuthorId).toBe(CommentAuthorId.make(team.alice.member.principalId));
+      expect(bobSync.selfAuthorId).toBe(CommentAuthorId.make(team.bob.member.principalId));
 
       const threadId = CommentThreadId.make("thread-1");
       const msg1 = CommentMessageId.make("msg-1");
@@ -258,6 +317,9 @@ describe("Draftroom server comments", () => {
 
       if (Predicate.isTagged(aliceAccepted, "CommentAccepted")) {
         expect(aliceAccepted.event.seq).toBe(1);
+        expect(aliceAccepted.event.author.id).toBe(
+          CommentAuthorId.make(team.alice.member.principalId),
+        );
         expect(aliceAccepted.event.author.name).toBe("Alice");
       }
 
@@ -295,7 +357,7 @@ describe("Draftroom server comments", () => {
         expect(conflictReject.reason).toBe("InvalidComment");
       }
 
-      // Viewer Bob CAN reply and edit/delete his own message, CANNOT resolve or edit Alice's message.
+      // Viewer member Bob CAN reply and edit/delete his own message, CANNOT resolve or edit Alice's message.
       bob.send(
         ClientMessage.cases.PushComment.make({
           mutation: makeMutation(
@@ -380,9 +442,9 @@ describe("Draftroom server comments", () => {
       // Bob reconnects with lastCommentSeq = 2 -> gets incremental event [seq 3] only!
       const { client: bobReconnected, sync: bobCatchup } = await joinRoom(
         server,
-        room.roomId,
+        team.roomId,
         "bob-tab",
-        viewerToken,
+        team.bob.token,
         "Bob",
         "#e04f5f",
         2,
@@ -400,7 +462,409 @@ describe("Draftroom server comments", () => {
     }
   });
 
-  it("opens pre-existing room databases cleanly and migrates local comments on room creation", async () => {
+  it("enforces verified principal identity across tabs, rejects forged clientId/presence, enforces admin/anonymous/live role changes and removal, and shares legacy room token identity", async () => {
+    const tmp = await createTempDb();
+    const server = await startCollabServer({ dbPath: tmp.dbPath, port: 0 });
+
+    try {
+      const team = await createTeamMemberRoom(server);
+
+      // 1. Alice joins on Tab 1 and creates a thread (even with a spoofed presence name).
+      const { client: aliceTab1 } = await joinRoom(
+        server,
+        team.roomId,
+        "alice-tab-1",
+        team.alice.token,
+        "Spoofed Presence Alice",
+        "#6346ed",
+      );
+
+      const threadId = CommentThreadId.make("identity-thread");
+      const msg1 = CommentMessageId.make("identity-msg-1");
+      const msg2 = CommentMessageId.make("identity-msg-2");
+
+      aliceTab1.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-tab-1",
+            1,
+            CommentAction.cases.CreateThread.make({
+              threadId,
+              messageId: msg1,
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 10, y: 20 },
+              body: "Original from Alice tab 1",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      const created = await aliceTab1.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      if (!Predicate.isTagged(created, "CommentAccepted")) {
+        throw new Error("Expected CommentAccepted");
+      }
+
+      // Author id comes from verified principalId and name comes from verified member displayName.
+      expect(created.event.author.id).toBe(CommentAuthorId.make(team.alice.member.principalId));
+      expect(created.event.author.name).toBe("Alice");
+
+      // 2. Forged clientId attack: Bob joins using Alice's exact clientId and presence name.
+      const { client: bobForger, sync: bobForgerSync } = await joinRoom(
+        server,
+        team.roomId,
+        "alice-tab-1",
+        team.bob.token,
+        "Alice",
+        "#6346ed",
+      );
+
+      expect(bobForgerSync.selfAuthorId).toBe(CommentAuthorId.make(team.bob.member.principalId));
+
+      // Bob cannot edit or delete Alice's comment despite sending Alice's clientId!
+      bobForger.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-tab-1",
+            99,
+            CommentAction.cases.EditMessage.make({
+              threadId,
+              messageId: msg1,
+              body: "Forged edit",
+            }),
+          ),
+        }),
+      );
+
+      const forgeEditReject = await bobForger.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentRejected"),
+      );
+
+      expect(Predicate.isTagged(forgeEditReject, "CommentRejected") && forgeEditReject.reason).toBe(
+        "Unauthorized",
+      );
+
+      bobForger.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-tab-1",
+            100,
+            CommentAction.cases.DeleteMessage.make({
+              threadId,
+              messageId: msg1,
+            }),
+          ),
+        }),
+      );
+
+      const forgeDeleteReject = await bobForger.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentRejected"),
+      );
+
+      expect(
+        Predicate.isTagged(forgeDeleteReject, "CommentRejected") && forgeDeleteReject.reason,
+      ).toBe("Unauthorized");
+
+      // Bob updates presence to spoof "Admin Ada" and replies -> still attributed to verified Bob!
+      bobForger.send(
+        ClientMessage.cases.PresenceUpdate.make({
+          presence: presence("Admin Ada", "#111111"),
+        }),
+      );
+
+      bobForger.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "bob-forger-op",
+            1,
+            CommentAction.cases.AddReply.make({
+              threadId,
+              messageId: msg2,
+              body: "Reply from Bob",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      const bobReply = await bobForger.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      if (!Predicate.isTagged(bobReply, "CommentAccepted")) {
+        throw new Error("Expected Bob's reply to be accepted");
+      }
+
+      expect(bobReply.event.author.id).toBe(CommentAuthorId.make(team.bob.member.principalId));
+      expect(bobReply.event.author.name).toBe("Bob");
+
+      // 3. Two tabs of the same member share the same author id and can edit each other's messages.
+      const { client: aliceTab2, sync: aliceTab2Sync } = await joinRoom(
+        server,
+        team.roomId,
+        "alice-tab-2",
+        team.alice.token,
+        "Different Tab Name",
+        "#6346ed",
+      );
+
+      expect(aliceTab2Sync.selfAuthorId).toBe(CommentAuthorId.make(team.alice.member.principalId));
+
+      aliceTab2.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-tab-2",
+            1,
+            CommentAction.cases.EditMessage.make({
+              threadId,
+              messageId: msg1,
+              body: "Edited from Alice tab 2",
+            }),
+          ),
+        }),
+      );
+
+      const tab2Edit = await aliceTab2.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+      expect(Predicate.isTagged(tab2Edit, "CommentAccepted")).toBe(true);
+
+      // 4. Anonymous share-link visitor can read threads, but CANNOT create/reply/react/edit/delete/resolve.
+      const { client: anon, sync: anonSync } = await joinRoom(
+        server,
+        team.roomId,
+        "alice-tab-1",
+        team.shareToken,
+        "Alice",
+        "#123456",
+      );
+
+      expect(anonSync.threads).toHaveLength(1);
+
+      const anonMutations: readonly CommentAction[] = [
+        CommentAction.cases.CreateThread.make({
+          threadId: CommentThreadId.make("anon-thread"),
+          messageId: CommentMessageId.make("anon-msg"),
+          anchor: { kind: "page", pageId: PageId.make("canvas"), x: 1, y: 1 },
+          body: "Anon comment",
+          attachments: [],
+        }),
+        CommentAction.cases.AddReply.make({
+          threadId,
+          messageId: CommentMessageId.make("anon-reply"),
+          body: "Anon reply",
+          attachments: [],
+        }),
+        CommentAction.cases.ToggleReaction.make({
+          threadId,
+          messageId: msg1,
+          emoji: "👍",
+        }),
+        CommentAction.cases.SetThreadStatus.make({
+          threadId,
+          status: "resolved",
+        }),
+      ];
+
+      for (let i = 0; i < anonMutations.length; i += 1) {
+        const action = anonMutations[i];
+
+        if (action === undefined) continue;
+
+        anon.send(
+          ClientMessage.cases.PushComment.make({
+            mutation: makeMutation("anon-client", i + 1, action),
+          }),
+        );
+      }
+
+      const anonRejections = await Promise.all(
+        anonMutations.map(() => anon.nextMessage((m) => Predicate.isTagged(m, "CommentRejected"))),
+      );
+
+      for (const rejected of anonRejections) {
+        expect(Predicate.isTagged(rejected, "CommentRejected") && rejected.reason).toBe(
+          "Unauthorized",
+        );
+      }
+
+      // 5. Admin can resolve, reopen, and delete ANY member's message (but cannot edit others' messages).
+      const { client: admin } = await joinRoom(
+        server,
+        team.roomId,
+        "admin-tab",
+        team.admin.token,
+        "Spoofed Admin",
+        "#0f9d7a",
+      );
+
+      admin.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "admin-tab",
+            1,
+            CommentAction.cases.SetThreadStatus.make({ threadId, status: "resolved" }),
+          ),
+        }),
+      );
+
+      const adminResolve = await admin.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+      expect(Predicate.isTagged(adminResolve, "CommentAccepted")).toBe(true);
+
+      admin.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "admin-tab",
+            2,
+            CommentAction.cases.EditMessage.make({
+              threadId,
+              messageId: msg2,
+              body: "Admin editing Bob",
+            }),
+          ),
+        }),
+      );
+
+      const adminEditReject = await admin.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentRejected"),
+      );
+
+      expect(Predicate.isTagged(adminEditReject, "CommentRejected") && adminEditReject.reason).toBe(
+        "Unauthorized",
+      );
+
+      admin.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "admin-tab",
+            3,
+            CommentAction.cases.DeleteMessage.make({
+              threadId,
+              messageId: msg2,
+            }),
+          ),
+        }),
+      );
+
+      const adminDeleteOther = await admin.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentAccepted"),
+      );
+
+      expect(Predicate.isTagged(adminDeleteOther, "CommentAccepted")).toBe(true);
+
+      // 6. Live role change: demote Alice from editor -> viewer via HTTP API; Alice can no longer reopen!
+      const demoteRes = await fetch(
+        server.url +
+          "/api/rooms/" +
+          encodeURIComponent(team.roomId) +
+          "/members/" +
+          encodeURIComponent(team.alice.member.memberId),
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + team.admin.token,
+          },
+          body: JSON.stringify({ role: "viewer" }),
+        },
+      );
+
+      expect(demoteRes.status).toBe(200);
+      await aliceTab1.nextMessage((m) => Predicate.isTagged(m, "RoleChanged"));
+
+      aliceTab1.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-tab-1",
+            2,
+            CommentAction.cases.SetThreadStatus.make({ threadId, status: "open" }),
+          ),
+        }),
+      );
+
+      const demotedReopenReject = await aliceTab1.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentRejected"),
+      );
+
+      expect(
+        Predicate.isTagged(demotedReopenReject, "CommentRejected") && demotedReopenReject.reason,
+      ).toBe("Unauthorized");
+
+      // 7. Member removal while a comment is being sent: remove Bob in DB right as Bob sends a comment!
+      const bobRemovedThreadId = CommentThreadId.make("bob-after-removal");
+
+      await Effect.runPromise(
+        server.members.removeMember({
+          teamId: team.teamId,
+          memberId: team.bob.member.memberId,
+        }),
+      );
+
+      bobForger.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "bob-after-removal-op",
+            1,
+            CommentAction.cases.CreateThread.make({
+              threadId: bobRemovedThreadId,
+              messageId: CommentMessageId.make("bob-after-removal-msg"),
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 5, y: 5 },
+              body: "Should be refused after removal",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      const removedOutcome = await bobForger.nextMessage(
+        (m) => Predicate.isTagged(m, "CommentRejected") || Predicate.isTagged(m, "ServerError"),
+      );
+
+      expect(
+        Predicate.isTagged(removedOutcome, "CommentRejected") ||
+          Predicate.isTagged(removedOutcome, "ServerError"),
+      ).toBe(true);
+
+      const finalThreads = await Effect.runPromise(server.commentStore.listThreads(team.roomId));
+      expect(finalThreads.some((t) => t.id === bobRemovedThreadId)).toBe(false);
+
+      // 8. Holders of the same legacy room token share one identity (token:<hash>).
+      const legacyRoom = await server.createRoom();
+      const sharedToken = Redacted.value(legacyRoom.editorToken);
+
+      const { client: legacyTab1, sync: legacySync1 } = await joinRoom(
+        server,
+        legacyRoom.roomId,
+        "legacy-tab-1",
+        sharedToken,
+        "Tab One",
+        "#6346ed",
+      );
+
+      const { client: legacyTab2, sync: legacySync2 } = await joinRoom(
+        server,
+        legacyRoom.roomId,
+        "legacy-tab-2",
+        sharedToken,
+        "Tab Two",
+        "#0f9d7a",
+      );
+
+      expect(legacySync1.selfAuthorId).toBe(legacySync2.selfAuthorId);
+      expect(legacySync1.selfAuthorId.startsWith("token:")).toBe(true);
+
+      await Promise.all([
+        aliceTab1.close(),
+        aliceTab2.close(),
+        bobForger.close(),
+        anon.close(),
+        admin.close(),
+        legacyTab1.close(),
+        legacyTab2.close(),
+      ]);
+    } finally {
+      await server.close();
+      await tmp.remove();
+    }
+  });
+
+  it("opens pre-existing room databases cleanly and seeds local comments into a promoted room", async () => {
     const tmp = await createTempDb();
 
     // 1. Create a pre-existing room database BEFORE comments tables ever exist.
@@ -431,7 +895,7 @@ describe("Draftroom server comments", () => {
       expect(sync.selfAuthorId).toBe(CommentAuthorId.make("user-42"));
       await client.close();
 
-      // 3. Create a room seeded with local file comments via HTTP POST /api/rooms.
+      // 3. Create a room via HTTP POST /api/rooms with admin token, then seed local comments via HTTP.
       const localThreads = await Effect.runPromise(
         applyCommentAction(
           [],
@@ -448,36 +912,55 @@ describe("Draftroom server comments", () => {
       );
 
       const design = fromSheet({ version: 1, name: "Promoted", layers: [] });
+      const adminToken = server.adminToken;
+
+      if (adminToken === null) throw new Error("Expected generated server admin token");
 
       const response = await fetch(server.url + "/api/rooms", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ design, comments: localThreads }),
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + Redacted.value(adminToken),
+        },
+        body: JSON.stringify({ design, ownerName: "Owner", ownerEmail: "owner@example.test" }),
       });
 
       expect(response.status).toBe(201);
 
       const CreatedRoomResponse = Schema.Struct({
         roomId: RoomId,
-        editorToken: Schema.NonEmptyString,
-        viewerToken: Schema.NonEmptyString,
+        sessionToken: Schema.NonEmptyString,
       });
 
       const created = Schema.decodeUnknownSync(CreatedRoomResponse)(await response.json());
 
-      const { client: viewer, sync: promotedSync } = await joinRoom(
+      const seedResponse = await fetch(
+        server.url + "/api/rooms/" + encodeURIComponent(created.roomId) + "/comments/seed",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: "Bearer " + created.sessionToken,
+          },
+          body: JSON.stringify({ threads: localThreads }),
+        },
+      );
+
+      expect(seedResponse.status).toBe(200);
+
+      const { client: ownerClient, sync: promotedSync } = await joinRoom(
         server,
         created.roomId,
-        "viewer-1",
-        created.viewerToken,
-        "Reviewer",
+        "owner-1",
+        created.sessionToken,
+        "Owner",
         "#2563eb",
       );
 
       expect(promotedSync.threads).toHaveLength(1);
       expect(promotedSync.threads?.[0]?.id).toBe(CommentThreadId.make("local-t1"));
       expect(promotedSync.threads?.[0]?.messages[0]?.body).toBe("Carried from local file");
-      await viewer.close();
+      await ownerClient.close();
     } finally {
       await server.close();
       await tmp.remove();

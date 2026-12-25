@@ -34,6 +34,7 @@ type ThreadPopoverProps = {
   readonly stageHeight: number;
   readonly selfAuthorId: CommentAuthorId;
   readonly role: AccessRole;
+  readonly isAnonymous: boolean;
   readonly onReply: (
     threadId: CommentThreadId,
     body: string,
@@ -137,6 +138,7 @@ export function CommentThreadPopover({
   stageHeight,
   selfAuthorId,
   role,
+  isAnonymous,
   onReply,
   onEditMessage,
   onDeleteMessage,
@@ -153,7 +155,7 @@ export function CommentThreadPopover({
   const [pickerFor, setPickerFor] = useState<CommentMessageId | null>(null);
   const replyInputRef = useRef<HTMLTextAreaElement>(null);
   const replyFileRef = useRef<HTMLInputElement>(null);
-  const canChangeStatus = role === "editor";
+  const canChangeStatus = !isAnonymous && (role === "editor" || role === "admin");
 
   useEffect(() => {
     setReplyBody("");
@@ -289,6 +291,8 @@ export function CommentThreadPopover({
       <ul className="comment-messages" aria-label="Comment messages">
         {thread.messages.map((msg) => {
           const isOwn = msg.author.id === selfAuthorId;
+          const canEdit = !isAnonymous && isOwn;
+          const canDelete = !isAnonymous && (isOwn || role === "admin");
           const isDeleted = msg.deleted === true;
           const groups = groupReactions(msg.reactions, selfAuthorId);
 
@@ -305,33 +309,37 @@ export function CommentThreadPopover({
                   {formatTime(msg.createdAt)}
                   {msg.editedAt !== undefined && !isDeleted ? " (edited)" : ""}
                 </span>
-                {isOwn && !isDeleted ? (
+                {(canEdit || canDelete) && !isDeleted ? (
                   <div className="comment-message-actions">
-                    <button
-                      type="button"
-                      className="comment-icon-btn"
-                      aria-label={"Edit message by " + msg.author.name}
-                      title="Edit message"
-                      onClick={() => {
-                        setEditingId(msg.id);
-                        setEditDraft(msg.body);
-                      }}
-                    >
-                      <Pencil size={13} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className="comment-icon-btn"
-                      aria-label={"Delete message by " + msg.author.name}
-                      title="Delete message"
-                      onClick={() => {
-                        const result = onDeleteMessage(thread.id, msg.id);
+                    {canEdit ? (
+                      <button
+                        type="button"
+                        className="comment-icon-btn"
+                        aria-label={"Edit message by " + msg.author.name}
+                        title="Edit message"
+                        onClick={() => {
+                          setEditingId(msg.id);
+                          setEditDraft(msg.body);
+                        }}
+                      >
+                        <Pencil size={13} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                    {canDelete ? (
+                      <button
+                        type="button"
+                        className="comment-icon-btn"
+                        aria-label={"Delete message by " + msg.author.name}
+                        title="Delete message"
+                        onClick={() => {
+                          const result = onDeleteMessage(thread.id, msg.id);
 
-                        if (!result.ok) setError(result.reason);
-                      }}
-                    >
-                      <Trash2 size={13} aria-hidden="true" />
-                    </button>
+                          if (!result.ok) setError(result.reason);
+                        }}
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    ) : null}
                   </div>
                 ) : null}
               </div>
@@ -404,6 +412,7 @@ export function CommentThreadPopover({
                       type="button"
                       className="comment-reaction-chip"
                       aria-pressed={group.reactedBySelf}
+                      disabled={isAnonymous}
                       aria-label={
                         group.emoji +
                         " reaction, " +
@@ -419,34 +428,40 @@ export function CommentThreadPopover({
                       <span>{group.count}</span>
                     </button>
                   ))}
-                  <button
-                    type="button"
-                    className="comment-icon-btn"
-                    aria-label="Add reaction"
-                    aria-expanded={pickerFor === msg.id}
-                    title="Add reaction"
-                    onClick={() => setPickerFor((current) => (current === msg.id ? null : msg.id))}
-                  >
-                    <SmilePlus size={13} aria-hidden="true" />
-                  </button>
-                  {pickerFor === msg.id ? (
-                    <fieldset className="comment-reaction-picker" aria-label="Pick a reaction">
-                      {DEFAULT_COMMENT_REACTIONS.map((emoji) => (
-                        <button
-                          key={emoji}
-                          type="button"
-                          className="comment-reaction-option"
-                          aria-label={"React with " + emoji}
-                          onClick={() => {
-                            onToggleReaction(thread.id, msg.id, emoji);
-                            setPickerFor(null);
-                          }}
-                        >
-                          {emoji}
-                        </button>
-                      ))}
-                    </fieldset>
-                  ) : null}
+                  {isAnonymous ? null : (
+                    <>
+                      <button
+                        type="button"
+                        className="comment-icon-btn"
+                        aria-label="Add reaction"
+                        aria-expanded={pickerFor === msg.id}
+                        title="Add reaction"
+                        onClick={() =>
+                          setPickerFor((current) => (current === msg.id ? null : msg.id))
+                        }
+                      >
+                        <SmilePlus size={13} aria-hidden="true" />
+                      </button>
+                      {pickerFor === msg.id ? (
+                        <fieldset className="comment-reaction-picker" aria-label="Pick a reaction">
+                          {DEFAULT_COMMENT_REACTIONS.map((emoji) => (
+                            <button
+                              key={emoji}
+                              type="button"
+                              className="comment-reaction-option"
+                              aria-label={"React with " + emoji}
+                              onClick={() => {
+                                onToggleReaction(thread.id, msg.id, emoji);
+                                setPickerFor(null);
+                              }}
+                            >
+                              {emoji}
+                            </button>
+                          ))}
+                        </fieldset>
+                      ) : null}
+                    </>
+                  )}
                 </div>
               ) : null}
             </li>
@@ -454,85 +469,91 @@ export function CommentThreadPopover({
         })}
       </ul>
 
-      <div className="comment-form">
-        <textarea
-          ref={replyInputRef}
-          className="comment-textarea"
-          aria-label="Reply to comment"
-          placeholder="Reply…"
-          maxLength={MAX_COMMENT_BODY_LENGTH}
-          value={replyBody}
-          onChange={(event) => {
-            setReplyBody(event.currentTarget.value);
-
-            if (error !== null) setError(null);
-          }}
-          onKeyDown={(event) => {
-            if (event.key === "Enter" && !event.shiftKey) {
-              event.preventDefault();
-              event.stopPropagation();
-              submitReply();
-            }
-          }}
-        />
-        {replyAttachments.length > 0 ? (
-          <div className="comment-attachments" style={{ paddingLeft: 0 }}>
-            {replyAttachments.map((att) => (
-              <div key={att.id} className="comment-attachment-thumb">
-                <img src={att.dataUrl} alt={att.name} />
-                <button
-                  type="button"
-                  className="comment-attachment-remove"
-                  aria-label={"Remove " + att.name}
-                  onClick={() =>
-                    setReplyAttachments((current) => current.filter((item) => item.id !== att.id))
-                  }
-                >
-                  ×
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : null}
-        {error === null ? null : (
-          <p className="comment-form-error" role="alert">
-            {error}
-          </p>
-        )}
-        <div className="comment-form-footer">
-          <input
-            ref={replyFileRef}
-            type="file"
-            hidden
-            multiple
-            accept="image/png,image/jpeg,image/webp,image/gif"
-            aria-label="Attach reply image"
+      {isAnonymous ? (
+        <div className="comment-form" data-testid="comment-anonymous-readonly">
+          <p className="comment-time">Sign in as a team member to reply or react.</p>
+        </div>
+      ) : (
+        <div className="comment-form">
+          <textarea
+            ref={replyInputRef}
+            className="comment-textarea"
+            aria-label="Reply to comment"
+            placeholder="Reply…"
+            maxLength={MAX_COMMENT_BODY_LENGTH}
+            value={replyBody}
             onChange={(event) => {
-              const files = Array.from(event.currentTarget.files ?? []);
-              event.currentTarget.value = "";
-              void addReplyFiles(files);
+              setReplyBody(event.currentTarget.value);
+
+              if (error !== null) setError(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" && !event.shiftKey) {
+                event.preventDefault();
+                event.stopPropagation();
+                submitReply();
+              }
             }}
           />
-          <button
-            type="button"
-            className="comment-icon-btn"
-            title="Attach image"
-            aria-label="Attach reply image"
-            onClick={() => replyFileRef.current?.click()}
-          >
-            <ImagePlus size={15} aria-hidden="true" />
-          </button>
-          <span className="comment-spacer" />
-          <button
-            type="button"
-            className="comment-btn-primary"
-            disabled={!canReply}
-            onClick={submitReply}
-          >
-            Reply
-          </button>
+          {replyAttachments.length > 0 ? (
+            <div className="comment-attachments" style={{ paddingLeft: 0 }}>
+              {replyAttachments.map((att) => (
+                <div key={att.id} className="comment-attachment-thumb">
+                  <img src={att.dataUrl} alt={att.name} />
+                  <button
+                    type="button"
+                    className="comment-attachment-remove"
+                    aria-label={"Remove " + att.name}
+                    onClick={() =>
+                      setReplyAttachments((current) => current.filter((item) => item.id !== att.id))
+                    }
+                  >
+                    ×
+                  </button>
+                </div>
+              ))}
+            </div>
+          ) : null}
+          {error === null ? null : (
+            <p className="comment-form-error" role="alert">
+              {error}
+            </p>
+          )}
+          <div className="comment-form-footer">
+            <input
+              ref={replyFileRef}
+              type="file"
+              hidden
+              multiple
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              aria-label="Attach reply image"
+              onChange={(event) => {
+                const files = Array.from(event.currentTarget.files ?? []);
+                event.currentTarget.value = "";
+                void addReplyFiles(files);
+              }}
+            />
+            <button
+              type="button"
+              className="comment-icon-btn"
+              title="Attach image"
+              aria-label="Attach reply image"
+              onClick={() => replyFileRef.current?.click()}
+            >
+              <ImagePlus size={15} aria-hidden="true" />
+            </button>
+            <span className="comment-spacer" />
+            <button
+              type="button"
+              className="comment-btn-primary"
+              disabled={!canReply}
+              onClick={submitReply}
+            >
+              Reply
+            </button>
+          </div>
         </div>
-      </div>
+      )}
     </dialog>
   );
 }

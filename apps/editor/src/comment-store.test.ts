@@ -13,6 +13,8 @@ import {
   PageId,
   RoomId,
   ServerMessage,
+  ServerSeq,
+  PrincipalId,
   type CommentAnchor,
   type ConfirmedCommentEvent,
 } from "@draftroom/core";
@@ -37,6 +39,7 @@ function makeCollabClient(roomId: RoomId, name: string, color: string) {
       roomId,
       token: Redacted.make("secret-token"),
       wsUrl: "ws://127.0.0.1:1/ws",
+      httpUrl: "http://127.0.0.1:1",
       name,
       color,
     },
@@ -185,6 +188,46 @@ describe("CommentStore", () => {
     collab.stop();
   });
 
+  it("blocks anonymous share-link visitors from mutating comments while allowing reads", async () => {
+    const roomId = RoomId.make("room-anon-comments");
+    const backend = createMemoryCommentStorage();
+    const locks = createMemoryLockProvider();
+
+    const collab = makeCollabClient(roomId, "Guest", "#0f9d7a");
+    const store = new CommentStore({ storageBackend: backend, lockProvider: locks });
+    await store.startCollab(collab);
+
+    collab.receiveServerMessage(
+      encodeServer(
+        ServerMessage.cases.Welcome.make({
+          roomId,
+          role: "viewer",
+          principalId: PrincipalId.make("anon:guest-1"),
+          displayName: "Guest",
+          isAnonymous: true,
+          seq: ServerSeq.make(0),
+          snapshot: null,
+          patches: [],
+          peers: [],
+        }),
+      ),
+    );
+
+    expect(store.getSnapshot().isAnonymous).toBe(true);
+
+    const created = store.createThread({
+      anchor: pageAnchor,
+      body: "Should be blocked",
+      attachments: [],
+    });
+
+    expect(created.ok).toBe(false);
+    expect(store.getSnapshot().threads).toHaveLength(0);
+
+    store.stopCollab();
+    collab.stop();
+  });
+
   it("supports standalone local file comments with create, reply, edit, reaction, resolve, reopen, and file switching", () => {
     const store = new CommentStore();
     const fileA = FileId.make("file-a");
@@ -231,26 +274,43 @@ describe("CommentStore", () => {
     expect(store.getSnapshot().threads).toHaveLength(0);
   });
 
-  it("promotes a local design and its comment threads to a shared room via POST /api/rooms", async () => {
+  it("promotes a local design and its comment threads to a shared room via POST /api/rooms + comments/seed", async () => {
     const store = new CommentStore();
     store.loadOpenedFileComments(FileId.make("local-promote"), []);
     store.createThread({ anchor: pageAnchor, body: "Carry me to the room", attachments: [] });
 
-    let receivedBody = "";
+    let roomBody = "";
+    let seedBody = "";
 
     const server = createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on("data", (chunk: Buffer) => chunks.push(chunk));
       req.on("end", () => {
-        receivedBody = Buffer.concat(chunks).toString("utf8");
-        res.writeHead(201, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            roomId: "promoted-room",
-            editorToken: "ed-tok",
-            viewerToken: "vw-tok",
-          }),
-        );
+        const body = Buffer.concat(chunks).toString("utf8");
+
+        if (req.url === "/api/rooms") {
+          roomBody = body;
+          res.writeHead(201, { "Content-Type": "application/json" });
+          res.end(
+            JSON.stringify({
+              roomId: "promoted-room",
+              sessionToken: "owner-session-tok",
+              shareLink: { token: "share-tok" },
+            }),
+          );
+
+          return;
+        }
+
+        if (req.url === "/api/rooms/promoted-room/comments/seed") {
+          seedBody = body;
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, seeded: 1 }));
+
+          return;
+        }
+
+        res.writeHead(404).end();
       });
     });
 
@@ -265,6 +325,7 @@ describe("CommentStore", () => {
         "http://127.0.0.1:" + String(addr.port),
         fromSheet({ version: 1, name: "Local Deck", layers: [] }),
         store.getThreadsForExport(),
+        "admin-tok",
       );
 
       expect(result.ok).toBe(true);
@@ -273,17 +334,18 @@ describe("CommentStore", () => {
         expect(result.room.roomId).toBe(RoomId.make("promoted-room"));
       }
 
-      const payload = Schema.decodeSync(
-        Schema.fromJsonString(
-          Schema.Struct({
-            design: Schema.Struct({ name: Schema.String }),
-            comments: Schema.Array(Schema.Struct({ id: Schema.String })),
-          }),
-        ),
-      )(receivedBody);
+      const designPayload = Schema.decodeSync(
+        Schema.fromJsonString(Schema.Struct({ design: Schema.Struct({ name: Schema.String }) })),
+      )(roomBody);
 
-      expect(payload.design.name).toBe("Local Deck");
-      expect(payload.comments).toHaveLength(1);
+      const seedPayload = Schema.decodeSync(
+        Schema.fromJsonString(
+          Schema.Struct({ threads: Schema.Array(Schema.Struct({ id: Schema.String })) }),
+        ),
+      )(seedBody);
+
+      expect(designPayload.design.name).toBe("Local Deck");
+      expect(seedPayload.threads).toHaveLength(1);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }

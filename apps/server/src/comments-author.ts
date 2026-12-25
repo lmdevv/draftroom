@@ -1,42 +1,34 @@
-import {
-  CommentAuthorId,
-  type AccessRole,
-  type ClientId,
-  type CommentAuthorSnapshot,
-} from "@draftroom/core";
-import type { AccessGrant } from "./access.ts";
+import { CommentAuthorId, type AccessRole, type CommentAuthorSnapshot } from "@draftroom/core";
+import type { ConnectionIdentity } from "./access.ts";
 
 /**
  * Resolved comment author identity for an authenticated room connection.
  *
- * Single integration seam with sharing/identity: until accounts and invitations supply a
- * permanent principal and profile, this derives identity from `AccessGrant.principalId` (or the
- * tab's `clientId`), presence name/color, and `AccessGrant.role`.
+ * Always derived from the server-verified `ConnectionIdentity` (`principalId`, `displayName`,
+ * `role`, `isAnonymous`) — never from client-chosen `clientId` or presence name.
  */
 export interface CommentAuthor {
   readonly id: CommentAuthorId;
   readonly name: string;
   readonly color: string;
   readonly role: AccessRole;
+  readonly isAnonymous: boolean;
 }
 
 /** Inputs available on a joined WebSocket connection to build a `CommentAuthor`. */
 export interface CommentAuthorContext {
-  readonly clientId: ClientId;
-  readonly presenceName: string;
+  readonly identity: ConnectionIdentity;
   readonly presenceColor: string;
-  readonly grant: AccessGrant;
 }
 
-/** Resolve the current connection's `CommentAuthor` from its grant and presence identity. */
+/** Resolve the current connection's `CommentAuthor` from its verified `ConnectionIdentity`. */
 export function resolveCommentAuthor(ctx: CommentAuthorContext): CommentAuthor {
-  const rawId = ctx.grant.principalId ?? ctx.clientId;
-
   return {
-    id: CommentAuthorId.make(rawId),
-    name: ctx.presenceName,
+    id: CommentAuthorId.make(ctx.identity.principalId),
+    name: ctx.identity.displayName,
     color: ctx.presenceColor,
-    role: ctx.grant.role,
+    role: ctx.identity.role,
+    isAnonymous: ctx.identity.isAnonymous,
   };
 }
 

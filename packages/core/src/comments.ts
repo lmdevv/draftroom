@@ -321,33 +321,43 @@ export class CommentUnauthorizedError extends Schema.TaggedError<
 }) {}
 
 /** Role union accepted by pure comment authorization checks. */
-export type CommentAccessRole = "viewer" | "editor";
+export type CommentAccessRole = "viewer" | "editor" | "admin";
 
 /**
  * Pure server-and-client authorization policy for comment mutations.
  *
- * - Both `viewer` and `editor` may create threads, reply, react, update anchor fallbacks,
+ * - Anonymous share-link visitors (`isAnonymous === true`) are read-only and may not mutate comments.
+ * - Authenticated members (`viewer`, `editor`, `admin`) may create threads, reply, react,
  *   and edit or delete their own messages.
- * - Only `editor` may resolve or reopen threads (`SetThreadStatus`).
- * - Neither role may edit or delete another author's messages.
+ * - `editor` and `admin` may resolve or reopen threads (`SetThreadStatus`).
+ * - `admin` may also delete any message (but cannot edit another author's message).
  */
 export function authorizeCommentAction(
   authorId: CommentAuthorId,
   role: CommentAccessRole,
   threads: readonly CommentThread[],
   action: CommentAction,
+  isAnonymous = false,
 ): Effect.Effect<void, CommentUnauthorizedError | CommentNotFoundError> {
+  if (isAnonymous) {
+    return Effect.fail(
+      new CommentUnauthorizedError({
+        reason: "Sign in as a team member to comment on this document",
+      }),
+    );
+  }
+
   return CommentAction.match(action, {
     CreateThread: () => Effect.void,
     AddReply: () => Effect.void,
     ToggleReaction: () => Effect.void,
     UpdateAnchorFallback: () => Effect.void,
     SetThreadStatus: () =>
-      role === "editor"
+      role === "editor" || role === "admin"
         ? Effect.void
         : Effect.fail(
             new CommentUnauthorizedError({
-              reason: "Only editors can resolve or reopen comment threads",
+              reason: "Only editors and admins can resolve or reopen comment threads",
             }),
           ),
     EditMessage: ({ threadId, messageId }) => {
@@ -384,9 +394,11 @@ export function authorizeCommentAction(
         return Effect.fail(new CommentNotFoundError({ reason: "Comment message not found" }));
       }
 
-      if (msg.author.id !== authorId) {
+      if (msg.author.id !== authorId && role !== "admin") {
         return Effect.fail(
-          new CommentUnauthorizedError({ reason: "Authors can only delete their own messages" }),
+          new CommentUnauthorizedError({
+            reason: "Only message authors or admins can delete comments",
+          }),
         );
       }
 

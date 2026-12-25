@@ -1,0 +1,914 @@
+import { DatabaseSync } from "node:sqlite";
+import { afterEach, assert, describe, it } from "vitest";
+import { Effect, Option, Predicate, Redacted, Schema } from "effect";
+import { WebSocket } from "ws";
+import {
+  ClientId,
+  ClientMessage,
+  designToReplica,
+  fromSheet,
+  LayerId,
+  newLayer,
+  OperationSeq,
+  RoomId,
+  ServerMessage,
+  ServerSeq,
+  type DesignFile,
+  type OpId,
+  type PageId,
+  type PresencePayload,
+  type SyncPatch,
+} from "@draftroom/core";
+import { startCollabServer, type CollabServer } from "./server.ts";
+import { createTempDb } from "./temp-db.ts";
+
+const encodeClientMessage = Schema.encodeSync(Schema.fromJsonString(ClientMessage));
+
+const decodeServerMessage = Schema.decodeUnknownOption(Schema.fromJsonString(ServerMessage), {
+  onExcessProperty: "error",
+});
+
+const CreateRoomJson = Schema.Struct({
+  roomId: RoomId,
+  teamId: Schema.NonEmptyString,
+  linkAccess: Schema.Literals(["team", "anyone"]),
+  shareLink: Schema.Struct({
+    linkId: Schema.NonEmptyString,
+    token: Schema.NonEmptyString,
+  }),
+  sessionToken: Schema.NonEmptyString,
+  member: Schema.Struct({
+    memberId: Schema.NonEmptyString,
+    principalId: Schema.NonEmptyString,
+    email: Schema.NonEmptyString,
+    displayName: Schema.NonEmptyString,
+    role: Schema.Literals(["admin", "editor", "viewer"]),
+  }),
+});
+
+const AcceptInviteJson = Schema.Struct({
+  invitationId: Schema.NonEmptyString,
+  teamId: Schema.NonEmptyString,
+  teamName: Schema.NonEmptyString,
+  roomId: Schema.NullOr(RoomId),
+  sessionToken: Schema.NonEmptyString,
+  member: Schema.Struct({
+    memberId: Schema.NonEmptyString,
+    principalId: Schema.NonEmptyString,
+    email: Schema.NonEmptyString,
+    displayName: Schema.NonEmptyString,
+    role: Schema.Literals(["admin", "editor", "viewer"]),
+  }),
+});
+
+const InviteCreateJson = Schema.Struct({
+  created: Schema.Array(
+    Schema.Struct({
+      invitationId: Schema.NonEmptyString,
+      email: Schema.NonEmptyString,
+      role: Schema.Literals(["admin", "editor", "viewer"]),
+    }),
+  ),
+  skipped: Schema.Array(
+    Schema.Struct({
+      email: Schema.NonEmptyString,
+      reason: Schema.Literals(["duplicate_in_batch", "already_member", "already_invited"]),
+    }),
+  ),
+  deliveryFailures: Schema.Array(
+    Schema.Struct({
+      email: Schema.NonEmptyString,
+      reason: Schema.String,
+    }),
+  ),
+});
+
+const PatchSharingJson = Schema.Struct({
+  roomId: RoomId,
+  linkAccess: Schema.Literals(["team", "anyone"]),
+  shareLink: Schema.optionalKey(
+    Schema.Struct({
+      linkId: Schema.NonEmptyString,
+      token: Schema.NonEmptyString,
+    }),
+  ),
+});
+
+const decodeCreateRoom = Schema.decodeUnknownSync(CreateRoomJson);
+
+const decodeAcceptInvite = Schema.decodeUnknownSync(AcceptInviteJson);
+
+const decodeInviteCreate = Schema.decodeUnknownSync(InviteCreateJson);
+
+const decodePatchSharing = Schema.decodeUnknownSync(PatchSharingJson);
+
+function starterDesign(): DesignFile {
+  const frame = newLayer(LayerId.make("frame-1"), "Frame", { x: 0, y: 0, width: 400, height: 300 });
+
+  const rect = newLayer(
+    LayerId.make("rect-1"),
+    "Rectangle",
+    { x: 20, y: 30, width: 100, height: 80 },
+    frame.id,
+  );
+
+  return fromSheet({ version: 1, name: "Shared Doc", layers: [frame, rect] });
+}
+
+function makePresence(name: string, pageId: PageId): PresencePayload {
+  return {
+    name,
+    color: "#6346ed",
+    kind: "user",
+    pageId,
+    cursor: { x: 10, y: 20 },
+    selection: [],
+  };
+}
+
+function makeOpId(clientId: string, seq: number): OpId {
+  return { clientId: ClientId.make(clientId), seq: OperationSeq.make(seq) };
+}
+
+function extractInviteTokenFromUrl(inviteUrl: string): string {
+  const hashIndex = inviteUrl.indexOf("#");
+  assert.isAbove(hashIndex, 0, "Invite link must place token in URL fragment, never query string");
+  assert.isFalse(inviteUrl.includes("?token="), "Invite link must never put token in query string");
+  const params = new URLSearchParams(inviteUrl.slice(hashIndex + 1));
+  const token = params.get("invite");
+  assert.isNotNull(token);
+
+  return token;
+}
+
+class SocketHelper {
+  readonly ws: WebSocket;
+  private readonly inbox: ServerMessage[] = [];
+  private readonly waiters: ((msg: ServerMessage) => void)[] = [];
+  private closedResult: { readonly code: number; readonly reason: string } | null = null;
+  private readonly closeWaiters: ((result: {
+    readonly code: number;
+    readonly reason: string;
+  }) => void)[] = [];
+
+  constructor(url: string, headers: Readonly<Record<string, string>> = {}) {
+    this.ws = new WebSocket(url, { headers: { ...headers } });
+
+    this.ws.on("message", (raw) => {
+      if (!Buffer.isBuffer(raw)) return;
+      const parsed = decodeServerMessage(raw.toString("utf8"));
+
+      if (Option.isNone(parsed)) return;
+      const waiter = this.waiters.shift();
+
+      if (waiter !== undefined) waiter(parsed.value);
+      else this.inbox.push(parsed.value);
+    });
+
+    this.ws.on("close", (code, reasonBuf) => {
+      const result = { code, reason: reasonBuf.toString("utf8") };
+      this.closedResult = result;
+
+      for (const waiter of this.closeWaiters) waiter(result);
+      this.closeWaiters.length = 0;
+    });
+  }
+
+  open(): Promise<void> {
+    return new Promise((resolve, reject) => {
+      if (this.ws.readyState === WebSocket.OPEN) {
+        resolve();
+
+        return;
+      }
+
+      this.ws.once("open", () => resolve());
+      this.ws.once("error", (err) => reject(err));
+    });
+  }
+
+  send(msg: ClientMessage): void {
+    this.ws.send(encodeClientMessage(msg));
+  }
+
+  next(timeoutMs = 3000): Promise<ServerMessage> {
+    const queued = this.inbox.shift();
+
+    if (queued !== undefined) return Promise.resolve(queued);
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        const idx = this.waiters.indexOf(onMessage);
+
+        if (idx >= 0) this.waiters.splice(idx, 1);
+        reject(new Error("Timed out waiting for server message"));
+      }, timeoutMs);
+
+      const onMessage = (msg: ServerMessage) => {
+        clearTimeout(timer);
+        resolve(msg);
+      };
+
+      this.waiters.push(onMessage);
+    });
+  }
+
+  nextWhere<T extends ServerMessage>(
+    predicate: (msg: ServerMessage) => msg is T,
+    label: string,
+    deadline: number = Date.now() + 3000,
+  ): Promise<T> {
+    const remaining = deadline - Date.now();
+
+    if (remaining <= 0) return Promise.reject(new Error("Timed out waiting for " + label));
+
+    return this.next(remaining).then((msg) =>
+      predicate(msg) ? msg : this.nextWhere(predicate, label, deadline),
+    );
+  }
+
+  waitClose(timeoutMs = 3000): Promise<{ readonly code: number; readonly reason: string }> {
+    if (this.closedResult !== null) return Promise.resolve(this.closedResult);
+
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(
+        () => reject(new Error("Timed out waiting for WS close")),
+        timeoutMs,
+      );
+
+      this.closeWaiters.push((result) => {
+        clearTimeout(timer);
+        resolve(result);
+      });
+    });
+  }
+
+  close(): void {
+    this.ws.close();
+  }
+}
+
+async function createSharedRoom(
+  server: CollabServer,
+  design: DesignFile,
+  linkAccess: "team" | "anyone" = "anyone",
+) {
+  assert.isNotNull(server.adminToken);
+
+  const resp = await fetch(server.url + "/api/rooms", {
+    method: "POST",
+    headers: {
+      Origin: "http://127.0.0.1:4175",
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + Redacted.value(server.adminToken),
+    },
+    body: JSON.stringify({
+      design,
+      teamName: "Design Team",
+      ownerName: "Alice Admin",
+      ownerEmail: "alice@example.test",
+      linkAccess,
+    }),
+  });
+
+  assert.strictEqual(resp.status, 201);
+
+  return decodeCreateRoom(await resp.json());
+}
+
+describe("sharing, roles, invitations, and security enforcement", () => {
+  const cleanups: (() => Promise<void>)[] = [];
+  const sockets: SocketHelper[] = [];
+
+  afterEach(async () => {
+    for (const sock of sockets) sock.close();
+    sockets.length = 0;
+
+    const toRun = cleanups.splice(0, cleanups.length).toReversed();
+    await toRun.reduce<Promise<void>>((chain, fn) => chain.then(() => fn()), Promise.resolve());
+  });
+
+  async function spawn(
+    options: Partial<Parameters<typeof startCollabServer>[0]> = {},
+  ): Promise<{ readonly server: CollabServer; readonly dbPath: string }> {
+    const tmp = await createTempDb();
+    cleanups.push(tmp.remove);
+
+    const server = await startCollabServer({
+      host: "127.0.0.1",
+      port: 0,
+      dbPath: tmp.dbPath,
+      ...options,
+    });
+
+    cleanups.push(() => server.close());
+
+    return { server, dbPath: tmp.dbPath };
+  }
+
+  function connect(wsUrl: string, origin = "http://127.0.0.1:4175"): SocketHelper {
+    const sock = new SocketHelper(wsUrl, { Origin: origin });
+    sockets.push(sock);
+
+    return sock;
+  }
+
+  it("blocks viewer patches sent directly over the socket, enforces room isolation, and rejects disallowed origins", async () => {
+    const { server } = await spawn();
+    const doc = starterDesign();
+    const pageId = doc.pages[0].id;
+    const roomA = await createSharedRoom(server, doc, "anyone");
+    const roomB = await createSharedRoom(server, doc, "anyone");
+
+    // 1. Disallowed origin rejected on HTTP and WebSocket.
+    const badHttp = await fetch(server.url + "/api/rooms/" + roomA.roomId + "/sharing", {
+      headers: {
+        Origin: "https://evil.example",
+        Authorization: "Bearer " + roomA.sessionToken,
+      },
+    });
+
+    assert.strictEqual(badHttp.status, 403);
+
+    const badWs = new WebSocket(server.wsUrl, { headers: { Origin: "https://evil.example" } });
+
+    const wsRejected = await new Promise<boolean>((resolve) => {
+      badWs.once("unexpected-response", (_req, res) => {
+        resolve(res.statusCode === 403);
+      });
+      badWs.once("open", () => {
+        badWs.close();
+        resolve(false);
+      });
+      badWs.once("error", () => resolve(true));
+    });
+
+    assert.isTrue(wsRejected);
+
+    // 2. Anonymous visitor joins Room A with share link -> role is strictly "viewer" & direct PushPatch is rejected!
+    const guest = connect(server.wsUrl);
+    await guest.open();
+
+    guest.send(
+      ClientMessage.cases.Join.make({
+        roomId: roomA.roomId,
+        clientId: ClientId.make("guest-1"),
+        token: roomA.shareLink.token,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Guest", pageId),
+      }),
+    );
+
+    const welcome = await guest.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Welcome",
+    );
+
+    assert.strictEqual(welcome.role, "viewer");
+    assert.strictEqual(welcome.isAnonymous, true);
+    assert.strictEqual(welcome.principalId, "anon:guest-1");
+
+    const illegalPatch: SyncPatch = {
+      opId: makeOpId("guest-1", 1),
+      ops: [{ op: "layer.set", id: LayerId.make("rect-1"), set: { field: "x", value: 999 } }],
+    };
+
+    guest.send(ClientMessage.cases.PushPatch.make({ patch: illegalPatch }));
+
+    const rejected = await guest.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PatchRejected" }> =>
+        Predicate.isTagged(msg, "PatchRejected"),
+      "PatchRejected",
+    );
+
+    assert.strictEqual(rejected.reason, "Unauthorized");
+
+    // 3. Using Room A's share token on Room B is rejected with InvalidLink (4401).
+    const crossShare = connect(server.wsUrl);
+    await crossShare.open();
+
+    crossShare.send(
+      ClientMessage.cases.Join.make({
+        roomId: roomB.roomId,
+        clientId: ClientId.make("cross-1"),
+        token: roomA.shareLink.token,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Cross", pageId),
+      }),
+    );
+
+    const crossErr = await crossShare.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "ServerError" }> =>
+        Predicate.isTagged(msg, "ServerError"),
+      "ServerError",
+    );
+
+    assert.strictEqual(crossErr.code, "InvalidLink");
+    const crossClosed = await crossShare.waitClose();
+    assert.strictEqual(crossClosed.code, 4401);
+
+    // 4. Using Room A's admin session token on Room B (a different team) is denied (TeamOnly / 4403).
+    const crossMember = connect(server.wsUrl);
+    await crossMember.open();
+
+    crossMember.send(
+      ClientMessage.cases.Join.make({
+        roomId: roomB.roomId,
+        clientId: ClientId.make("cross-member"),
+        token: roomA.sessionToken,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Alice", pageId),
+      }),
+    );
+
+    const crossMemberErr = await crossMember.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "ServerError" }> =>
+        Predicate.isTagged(msg, "ServerError"),
+      "ServerError",
+    );
+
+    assert.strictEqual(crossMemberErr.code, "TeamOnly");
+    const crossMemberClosed = await crossMember.waitClose();
+    assert.strictEqual(crossMemberClosed.code, 4403);
+  });
+
+  it("handles bulk invite deduplication, file mail sink, one-time atomic acceptance, and rejects invitation reuse", async () => {
+    const { server } = await spawn();
+    const doc = starterDesign();
+    const room = await createSharedRoom(server, doc, "team");
+
+    // Bulk invite with duplicate in batch + existing admin member + 2 new addresses (only example.test / example.com).
+    const invResp = await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({
+        recipients: [
+          { email: "bob@example.test", displayName: "Bob Editor", role: "editor" },
+          { email: "BOB@example.test", role: "viewer" },
+          { email: "alice@example.test", role: "editor" },
+          { email: "carol@example.com", displayName: "Carol Viewer", role: "viewer" },
+        ],
+      }),
+    });
+
+    assert.strictEqual(invResp.status, 201);
+    const created = decodeInviteCreate(await invResp.json());
+    assert.strictEqual(created.created.length, 2);
+    assert.strictEqual(created.deliveryFailures.length, 0);
+    assert.deepStrictEqual(created.skipped, [
+      { email: "bob@example.test", reason: "duplicate_in_batch" },
+      { email: "alice@example.test", reason: "already_member" },
+    ]);
+
+    // Sending again to bob@example.test skips him as already_invited and sends ZERO duplicate mail.
+    const repeatResp = await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({
+        recipients: [{ email: "bob@example.test", role: "editor" }],
+      }),
+    });
+
+    assert.strictEqual(repeatResp.status, 201);
+    const repeated = decodeInviteCreate(await repeatResp.json());
+    assert.strictEqual(repeated.created.length, 0);
+    assert.deepStrictEqual(repeated.skipped, [
+      { email: "bob@example.test", reason: "already_invited" },
+    ]);
+
+    // Verify local file mail sink contains exact 2 intended recipients and no duplicates.
+    const sentMail = await Effect.runPromise(server.mailSender.readSent);
+    assert.strictEqual(sentMail.length, 2);
+    assert.deepStrictEqual(sentMail.map((item) => item.to).toSorted(), [
+      "bob@example.test",
+      "carol@example.com",
+    ]);
+
+    const bobMail = sentMail.find((item) => item.to === "bob@example.test");
+    assert.isDefined(bobMail);
+    const bobInviteToken = extractInviteTokenFromUrl(bobMail.inviteUrl);
+
+    // Inspect does NOT consume the token.
+    const inspectResp = await fetch(server.url + "/api/invitations/inspect", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + bobInviteToken,
+      },
+    });
+
+    assert.strictEqual(inspectResp.status, 200);
+
+    // Concurrent accept attempts: exactly ONE succeeds, the second gets 410 InvitationAlreadyUsed!
+    const [acceptA, acceptB] = await Promise.all([
+      fetch(server.url + "/api/invitations/accept", {
+        method: "POST",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + bobInviteToken,
+        },
+        body: JSON.stringify({ displayName: "Bob Designer" }),
+      }),
+      fetch(server.url + "/api/invitations/accept", {
+        method: "POST",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + bobInviteToken,
+        },
+        body: JSON.stringify({ displayName: "Bob Replay" }),
+      }),
+    ]);
+
+    const statuses = [acceptA.status, acceptB.status].toSorted((a, b) => a - b);
+    assert.deepStrictEqual(statuses, [200, 410]);
+
+    const winnerResp = acceptA.status === 200 ? acceptA : acceptB;
+    const accepted = decodeAcceptInvite(await winnerResp.json());
+    assert.strictEqual(accepted.member.role, "editor");
+    assert.strictEqual(accepted.member.email, "bob@example.test");
+
+    // Sequential reuse also fails with 410.
+    const reuseResp = await fetch(server.url + "/api/invitations/accept", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + bobInviteToken,
+      },
+    });
+
+    assert.strictEqual(reuseResp.status, 410);
+  });
+
+  it("enforces live role downgrade, member removal, and link revocation/expiration immediately on active sockets", async () => {
+    let fakeNow = 1_700_000_000_000;
+    const { server } = await spawn({ now: () => fakeNow });
+    const doc = starterDesign();
+    const pageId = doc.pages[0].id;
+    const room = await createSharedRoom(server, doc, "anyone");
+
+    // Invite Bob as Editor and accept.
+    await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({
+        recipients: [{ email: "bob@example.test", displayName: "Bob", role: "editor" }],
+      }),
+    });
+
+    const sent = await Effect.runPromise(server.mailSender.readSent);
+    const bobInviteToken = extractInviteTokenFromUrl(sent[0]?.inviteUrl ?? "");
+
+    const acceptResp = await fetch(server.url + "/api/invitations/accept", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + bobInviteToken,
+      },
+    });
+
+    const bob = decodeAcceptInvite(await acceptResp.json());
+
+    // Bob joins as Editor and commits patch #1.
+    const bobSock = connect(server.wsUrl);
+    await bobSock.open();
+
+    bobSock.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("bob-tab"),
+        token: bob.sessionToken,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Bob", pageId),
+      }),
+    );
+
+    const bobWelcome = await bobSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Welcome",
+    );
+
+    assert.strictEqual(bobWelcome.role, "editor");
+    assert.strictEqual(bobWelcome.principalId, bob.member.principalId);
+
+    // Anonymous guest also joins via public share link.
+    const guestSock = connect(server.wsUrl);
+    await guestSock.open();
+
+    guestSock.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("guest-live"),
+        token: room.shareLink.token,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Guest", pageId),
+      }),
+    );
+
+    await guestSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Guest Welcome",
+    );
+
+    // Bob commits a valid edit while Editor.
+    bobSock.send(
+      ClientMessage.cases.PushPatch.make({
+        patch: {
+          opId: makeOpId("bob-tab", 1),
+          ops: [{ op: "layer.set", id: LayerId.make("rect-1"), set: { field: "x", value: 55 } }],
+        },
+      }),
+    );
+
+    await bobSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PatchAccepted" }> =>
+        Predicate.isTagged(msg, "PatchAccepted"),
+      "PatchAccepted",
+    );
+
+    // 1. Admin downgrades Bob to Viewer live -> Bob receives RoleChanged immediately and patch #2 is rejected!
+    const downgradeResp = await fetch(
+      server.url + "/api/rooms/" + room.roomId + "/members/" + bob.member.memberId,
+      {
+        method: "PATCH",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + room.sessionToken,
+        },
+        body: JSON.stringify({ role: "viewer" }),
+      },
+    );
+
+    assert.strictEqual(downgradeResp.status, 200);
+
+    const roleChanged = await bobSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "RoleChanged" }> =>
+        Predicate.isTagged(msg, "RoleChanged"),
+      "RoleChanged",
+    );
+
+    assert.strictEqual(roleChanged.role, "viewer");
+
+    bobSock.send(
+      ClientMessage.cases.PushPatch.make({
+        patch: {
+          opId: makeOpId("bob-tab", 2),
+          ops: [{ op: "layer.set", id: LayerId.make("rect-1"), set: { field: "x", value: 777 } }],
+        },
+      }),
+    );
+
+    const rejectedAfterDowngrade = await bobSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PatchRejected" }> =>
+        Predicate.isTagged(msg, "PatchRejected"),
+      "PatchRejected",
+    );
+
+    assert.strictEqual(rejectedAfterDowngrade.reason, "Unauthorized");
+
+    // 2. Admin rotates share link with a 5-second expiry -> live guest socket is closed with LinkRevoked!
+    const rotateResp = await fetch(server.url + "/api/rooms/" + room.roomId + "/sharing", {
+      method: "PATCH",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({ rotateShareLink: true, shareLinkExpiresInMs: 5_000 }),
+    });
+
+    assert.strictEqual(rotateResp.status, 200);
+    const rotated = decodePatchSharing(await rotateResp.json());
+    assert.isDefined(rotated.shareLink);
+
+    const guestErr = await guestSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "ServerError" }> =>
+        Predicate.isTagged(msg, "ServerError"),
+      "Guest ServerError",
+    );
+
+    assert.strictEqual(guestErr.code, "LinkRevoked");
+    const guestClosed = await guestSock.waitClose();
+    assert.strictEqual(guestClosed.code, 4401);
+
+    // Advance clock past 5s expiry -> joining with rotated link returns LinkExpired!
+    fakeNow += 10_000;
+    const expiredSock = connect(server.wsUrl);
+    await expiredSock.open();
+
+    expiredSock.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("guest-expired"),
+        token: rotated.shareLink.token,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Expired", pageId),
+      }),
+    );
+
+    const expiredErr = await expiredSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "ServerError" }> =>
+        Predicate.isTagged(msg, "ServerError"),
+      "Expired ServerError",
+    );
+
+    assert.strictEqual(expiredErr.code, "LinkExpired");
+
+    // 3. Admin removes Bob -> Bob's live socket closes immediately with AccessRevoked (4403)!
+    const removeResp = await fetch(
+      server.url + "/api/rooms/" + room.roomId + "/members/" + bob.member.memberId,
+      {
+        method: "DELETE",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          Authorization: "Bearer " + room.sessionToken,
+        },
+      },
+    );
+
+    assert.strictEqual(removeResp.status, 200);
+
+    const bobRevoked = await bobSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "ServerError" }> =>
+        Predicate.isTagged(msg, "ServerError"),
+      "Bob AccessRevoked",
+    );
+
+    assert.strictEqual(bobRevoked.code, "AccessRevoked");
+    const bobClosed = await bobSock.waitClose();
+    assert.strictEqual(bobClosed.code, 4403);
+  });
+
+  it("rate-limits brute-force token attempts and invitation bursts", async () => {
+    const { server } = await spawn({
+      rateLimits: {
+        authWindowMs: 60_000,
+        maxAuthFailures: 3,
+        inviteWindowMs: 60_000,
+        maxInvites: 2,
+      },
+    });
+
+    const doc = starterDesign();
+    const room = await createSharedRoom(server, doc, "team");
+
+    // 1. Invitation rate limit: 2 allowed, 3rd returns 429 Too Many Requests.
+    const firstBatch = await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({
+        recipients: [
+          { email: "one@example.test", role: "viewer" },
+          { email: "two@example.test", role: "viewer" },
+        ],
+      }),
+    });
+
+    assert.strictEqual(firstBatch.status, 201);
+
+    const overLimit = await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({
+        recipients: [{ email: "three@example.test", role: "viewer" }],
+      }),
+    });
+
+    assert.strictEqual(overLimit.status, 429);
+
+    // 2. Brute-force token guessing hits 429 after maxAuthFailures (3).
+    const attempts = await Promise.all(
+      [0, 1, 2].map((i) =>
+        fetch(server.url + "/api/invitations/inspect", {
+          method: "POST",
+          headers: {
+            Origin: "http://127.0.0.1:4175",
+            Authorization: "Bearer wrong-guess-" + String(i),
+          },
+        }),
+      ),
+    );
+
+    for (const attempt of attempts) {
+      assert.strictEqual(attempt.status, 401);
+    }
+
+    const blocked = await fetch(server.url + "/api/invitations/inspect", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer wrong-guess-4",
+      },
+    });
+
+    assert.strictEqual(blocked.status, 429);
+  });
+
+  it("opens pre-existing room databases that only contain the original four tables", async () => {
+    const tmp = await createTempDb();
+    cleanups.push(tmp.remove);
+
+    // Create a legacy database with ONLY the original ADR 0002 tables and one room + token.
+    const legacyDb = new DatabaseSync(tmp.dbPath);
+
+    legacyDb.exec(`
+      CREATE TABLE rooms (
+        room_id TEXT PRIMARY KEY,
+        snapshot_seq INTEGER NOT NULL,
+        snapshot_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE patches (
+        room_id TEXT NOT NULL,
+        server_seq INTEGER NOT NULL,
+        client_id TEXT NOT NULL,
+        op_seq INTEGER NOT NULL,
+        patch_json TEXT NOT NULL,
+        created_at INTEGER NOT NULL,
+        PRIMARY KEY (room_id, server_seq)
+      );
+      CREATE TABLE op_dedup (
+        room_id TEXT NOT NULL,
+        client_id TEXT NOT NULL,
+        op_seq INTEGER NOT NULL,
+        server_seq INTEGER NOT NULL,
+        patch_digest TEXT NOT NULL,
+        PRIMARY KEY (room_id, client_id, op_seq)
+      );
+      CREATE TABLE room_tokens (
+        token_hash TEXT PRIMARY KEY,
+        room_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('viewer', 'editor')),
+        principal_id TEXT,
+        created_at INTEGER NOT NULL
+      );
+    `);
+
+    const doc = starterDesign();
+    const replica = designToReplica(doc);
+    const now = Date.now();
+    legacyDb
+      .prepare(
+        "INSERT INTO rooms (room_id, snapshot_seq, snapshot_json, created_at, updated_at) VALUES (?, 0, ?, ?, ?)",
+      )
+      .run("legacy-room", JSON.stringify(replica), now, now);
+    legacyDb.close();
+
+    // Start the upgraded server against that legacy database — must open cleanly!
+    const server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: tmp.dbPath });
+    cleanups.push(() => server.close());
+
+    const token = await Effect.runPromise(
+      server.access.issueToken({ roomId: RoomId.make("legacy-room"), role: "editor" }),
+    );
+
+    const sock = connect(server.wsUrl);
+    await sock.open();
+
+    sock.send(
+      ClientMessage.cases.Join.make({
+        roomId: RoomId.make("legacy-room"),
+        clientId: ClientId.make("legacy-client"),
+        token: Redacted.value(token),
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Legacy User", doc.pages[0].id),
+      }),
+    );
+
+    const welcome = await sock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Legacy Welcome",
+    );
+
+    assert.strictEqual(welcome.role, "editor");
+    assert.isDefined(welcome.principalId);
+    assert.isNotNull(welcome.snapshot);
+  });
+});

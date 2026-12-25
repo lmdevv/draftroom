@@ -30,6 +30,7 @@ type CommentPanelProps = {
   readonly commentsHidden: boolean;
   readonly activeThreadId: CommentThreadId | null;
   readonly selfAuthorId: CommentAuthorId;
+  readonly isAnonymous?: boolean;
   readonly readTimestamps: ReadonlyMap<CommentThreadId, number>;
   readonly onChangeFilters: (next: CommentPanelFilters) => void;
   readonly onToggleHidden: () => void;
@@ -59,6 +60,7 @@ export function CommentPanel({
   commentsHidden,
   activeThreadId,
   selfAuthorId,
+  isAnonymous = false,
   readTimestamps,
   onChangeFilters,
   onToggleHidden,
@@ -227,7 +229,9 @@ export function CommentPanel({
         <div className="comments-panel-list">
           <p className="comments-panel-empty">
             {threads.length === 0
-              ? "Press C or pick the Comment tool, then click anywhere on the canvas."
+              ? isAnonymous
+                ? "No comments on this document yet."
+                : "Press C or pick the Comment tool, then click anywhere on the canvas."
               : "No comments match the current filters."}
           </p>
         </div>
