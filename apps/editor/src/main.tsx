@@ -1183,6 +1183,10 @@ function Editor() {
     }
 
     if (command && e.shiftKey && (e.code === "KeyL" || (!e.altKey && e.code === "KeyH"))) {
+      e.preventDefault();
+
+      if (e.repeat || hasActiveGesture()) return;
+
       const edits = protectionEdits(
         sheet.layers,
         selection,
@@ -1191,7 +1195,6 @@ function Editor() {
       );
 
       if (edits.size > 0) session.dispatch({ kind: "change", edits });
-      e.preventDefault();
 
       return;
     }
