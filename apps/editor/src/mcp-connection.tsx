@@ -32,6 +32,8 @@ import { session } from "./session.ts";
 import { browserModelContext, registerWebMcp } from "./webmcp.ts";
 import { McpControls } from "./mcp-controls.tsx";
 import { inspect, type Inspection } from "./mcp-inspect.ts";
+import { setCommentThreadStatus } from "./mcp-comments.ts";
+import { commentStore } from "./comment-store.ts";
 import { presence } from "./presence.ts";
 
 const decodeGreeting = Schema.decodeUnknownOption(Schema.fromJsonString(Greeting));
@@ -203,6 +205,10 @@ export function McpConnection(editor: LiveEditor) {
         return { data: { finished: true } };
       }
 
+      if (call.name === "set_comment_thread_status") {
+        return { data: yield* setCommentThreadStatus(commentStore, call.arguments) };
+      }
+
       const batch = yield* planEdit(call, editor.design, stage);
       const propagated = "propagated" in batch && batch.propagated;
 
@@ -339,6 +345,14 @@ export function McpConnection(editor: LiveEditor) {
               StaleDocument: () => ({ code: "StaleDocument" }),
               ReadOnly: () => ({ code: "ReadOnly" }),
               LibraryFailure: ({ code }) => ({ code }),
+              CommentThreadNotFound: ({ threadId }) => ({
+                code: "CommentThreadNotFound",
+                threadId,
+              }),
+              CommentStatusDenied: ({ reason }) => ({
+                code: "CommentStatusDenied",
+                reason,
+              }),
             }),
           ),
         }),

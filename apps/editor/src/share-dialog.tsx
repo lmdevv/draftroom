@@ -9,6 +9,7 @@ import {
   useState,
   type ReactElement,
   type SubmitEvent,
+  useSyncExternalStore,
 } from "react";
 import { Redacted } from "effect";
 import {
@@ -53,6 +54,7 @@ import {
   type RoomConfig,
 } from "./collab-config.ts";
 import { collab, type CollabAccessError } from "./collab-client.ts";
+import { commentStore } from "./comment-store.ts";
 import { desktopKey } from "./desktop-access.ts";
 import { session } from "./session.ts";
 import {
@@ -71,6 +73,7 @@ import {
   type InvitationInspectPreview,
   type RoomSharingState,
   type ServerInfo,
+  uploadLocalComments,
 } from "./share-client.ts";
 
 const ROLE_LABELS: Record<AccessRole, string> = {
@@ -234,6 +237,11 @@ function LocalShareContent({
     };
   }, [normalizedServer]);
 
+  const commentCount = useSyncExternalStore(
+    commentStore.subscribe,
+    () => commentStore.getSnapshot().threads.length,
+  );
+
   const needsAdminCredential =
     savedSession === null && (serverInfo === null || serverInfo.requiresAdminTokenForCreate);
 
@@ -276,10 +284,24 @@ function LocalShareContent({
       return;
     }
 
-    const initialReplica = session.enterRoom();
-
     const displayName =
       created.data.member?.displayName ?? savedSession?.displayName ?? ownerName.trim();
+
+    const color = peerColorFor(displayName || created.data.roomId);
+    const localComments = commentStore.getThreadsForExport();
+
+    const uploadedComments =
+      localComments.length === 0
+        ? null
+        : await uploadLocalComments({
+            httpUrl: validServer.httpUrl,
+            roomId: created.data.roomId,
+            token: created.data.sessionToken,
+            threads: localComments,
+            authorColor: color,
+          });
+
+    const initialReplica = session.enterRoom();
 
     const roomConfig: RoomConfig = {
       roomId: created.data.roomId,
@@ -287,11 +309,19 @@ function LocalShareContent({
       wsUrl: validServer.wsUrl,
       httpUrl: validServer.httpUrl,
       name: displayName || "Owner",
-      color: peerColorFor(displayName || created.data.roomId),
+      color,
     };
 
     updateBrowserRoomHashIfWeb(roomConfig.roomId, roomConfig.wsUrl);
     await collab.openRoom(roomConfig, { initialReplica });
+
+    if (uploadedComments !== null && !uploadedComments.ok) {
+      commentStore.reportNotice(
+        "The file is shared, but its comments could not be copied. " +
+          uploadedComments.error.message,
+      );
+    }
+
     setSubmitting(false);
   }
 
@@ -410,6 +440,12 @@ function LocalShareContent({
               <code>{normalizedServer?.httpUrl ?? serverInput}</code> so collaborators can access
               it. This tab will move into the shared room without losing your document or undo
               history.
+              {commentCount > 0
+                ? " Its " +
+                  String(commentCount) +
+                  (commentCount === 1 ? " comment thread is" : " comment threads are") +
+                  " uploaded too."
+                : null}
             </div>
           </div>
 

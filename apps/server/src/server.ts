@@ -10,6 +10,7 @@ import {
   ServerMessage,
   type AccessRole,
   type ClientId,
+  type CommentThread,
   type ConfirmedPatch,
   type DesignFile,
   type MemberId,
@@ -20,6 +21,18 @@ import {
   type ServerErrorCode,
 } from "@draftroom/core";
 import * as Access from "./access.ts";
+import { resolveCommentAuthor } from "./comments-author.ts";
+import {
+  createCommentRateLimiter,
+  handleCommentsHttpRequest,
+  handlePushComment,
+  loadRoomCommentsMessage,
+  patchDeletesLayers,
+  reconcileDeletedLayerAnchors,
+  syncRoomComments,
+  type CommentLimitsOptions,
+} from "./comments-handler.ts";
+import { openCommentStore, type CommentStore } from "./comments-store.ts";
 import { defaultMailSinkDir } from "./file-io.ts";
 import { openInvitationStore, type InvitationStore } from "./invitations.ts";
 import { makeFileMailSink, type MailSenderInterface } from "./mail-sink.ts";
@@ -42,6 +55,7 @@ const loopbackHosts = new Set(["127.0.0.1", "localhost", "::1"]);
 /** Extension context passed to custom HTTP route hooks (e.g. canvas comments). */
 export interface ServerExtensionContext {
   readonly store: RoomStore;
+  readonly commentStore: CommentStore;
   readonly access: Access.Interface;
   /** Parse `Authorization: Bearer <token>` and resolve the room's `AccessGrant` / identity. */
   readonly authorizeRequest: (
@@ -74,6 +88,8 @@ export interface CollabServerOptions {
   readonly maxPatchesPerSecond?: number;
   readonly maxPresencePerSecond?: number;
   readonly compactionThreshold?: number;
+  readonly commentEventLogLimit?: number;
+  readonly commentLimits?: CommentLimitsOptions;
   readonly heartbeatIntervalMs?: number;
   readonly peerTimeoutMs?: number;
   readonly handshakeTimeoutMs?: number;
@@ -119,6 +135,7 @@ export interface CollabServer {
   readonly publicUrl: string;
   readonly publicWsUrl: string;
   readonly store: RoomStore;
+  readonly commentStore: CommentStore;
   readonly access: Access.Interface;
   readonly members: MembersStore;
   readonly invitations: InvitationStore;
@@ -129,6 +146,7 @@ export interface CollabServer {
   readonly createRoom: (input?: {
     readonly roomId?: RoomId;
     readonly design?: DesignFile;
+    readonly comments?: readonly CommentThread[];
   }) => Promise<CreatedRoom>;
   readonly close: () => Promise<void>;
 }
@@ -184,7 +202,12 @@ type RoomClient = {
   readonly clientId: ClientId;
   role: AccessRole;
   identity: Access.ConnectionIdentity;
+  grant: Access.AccessGrant;
   readonly authSource: Access.AuthSource;
+  readonly authCredentials: {
+    readonly token?: Redacted.Redacted;
+    readonly shareToken?: Redacted.Redacted;
+  };
   expiresAt: number | null;
   pendingJoin: boolean;
   revoked: boolean;
@@ -227,6 +250,14 @@ function mapAccessDeniedToWs(error: Access.AccessDenied): WsAccessRejection {
   }
 
   return error.code satisfies never;
+}
+
+/** Path of a request, or null when its target is malformed (`//` is not a valid URL, for example). */
+function requestPathname(req: IncomingMessage): string | null {
+  const base = "http://127.0.0.1";
+  const target = req.url ?? "/";
+
+  return URL.canParse(target, base) ? new URL(target, base).pathname : null;
 }
 
 function parseBearer(header: string | undefined): Redacted.Redacted | undefined {
@@ -406,7 +437,23 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     }),
   });
 
+  const commentStore = openCommentStore(store, {
+    ...(options.commentEventLogLimit !== undefined && {
+      maxEventLogSize: options.commentEventLogLimit,
+    }),
+    ...(options.commentLimits?.maxThreadsPerRoom !== undefined && {
+      maxThreadsPerRoom: options.commentLimits.maxThreadsPerRoom,
+    }),
+    ...(options.commentLimits?.maxMessagesPerRoom !== undefined && {
+      maxMessagesPerRoom: options.commentLimits.maxMessagesPerRoom,
+    }),
+    ...(options.commentLimits?.maxAttachmentBytesPerRoom !== undefined && {
+      maxAttachmentBytesPerRoom: options.commentLimits.maxAttachmentBytesPerRoom,
+    }),
+  });
+
   const clock = options.now ?? (() => Date.now());
+  const commentLimiter = createCommentRateLimiter(options.commentLimits, clock);
   const memberStore = openMembersStore(store, clock);
   const invitations = openInvitationStore(store, memberStore, clock);
   const mailSinkDir = options.mailSinkDir ?? defaultMailSinkDir(options.dbPath);
@@ -612,6 +659,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           if (client.authSource.kind === "member" && client.authSource.memberId === memberId) {
             client.role = role;
             client.identity = { ...client.identity, role };
+            client.grant = { ...client.grant, role };
             client.roleVersion += 1;
 
             if (!client.pendingJoin) {
@@ -713,6 +761,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       }
     });
 
+    const isClientClosed = (target: RoomClient): boolean =>
+      target.revoked || aborted || socket.readyState !== WebSocket.OPEN;
+
     const handleMessage = async (raw: string, byteLength: number): Promise<void> => {
       if (aborted || socket.readyState !== WebSocket.OPEN) return;
 
@@ -736,7 +787,15 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
       if (activeClient === null) {
         await ClientMessage.match(msg, {
-          Join: async ({ roomId, clientId, token, shareToken, lastSeq, presence }) => {
+          Join: async ({
+            roomId,
+            clientId,
+            token,
+            shareToken,
+            lastSeq,
+            lastCommentSeq,
+            presence,
+          }) => {
             clearTimeout(handshakeTimer);
             const rateKey = clientAddress(req, trustProxy);
             const effectiveToken = token !== undefined ? Redacted.make(token) : headerToken;
@@ -842,9 +901,6 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               return;
             }
 
-            if (aborted || socket.readyState !== WebSocket.OPEN) return;
-
-            const now = Date.now();
             const grant = grantResult.grant;
 
             const identity: Access.ConnectionIdentity = {
@@ -877,13 +933,39 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               authSource: grant.authSource,
             });
 
+            const author = resolveCommentAuthor({
+              grant,
+              presenceColor: peerPresence.color,
+            });
+
+            const commentsSyncMessage =
+              lastCommentSeq === undefined
+                ? null
+                : await loadRoomCommentsMessage(commentStore, roomId, author, lastCommentSeq);
+
+            if (lastCommentSeq !== undefined && commentsSyncMessage === null) {
+              aborted = true;
+              sendServerError(socket, "InternalError", "Could not load room comments", 1011);
+
+              return;
+            }
+
+            if (aborted || socket.readyState !== WebSocket.OPEN) return;
+
+            const now = Date.now();
+
             const client: RoomClient = {
               socket,
               roomId,
               clientId,
               role: grant.role,
               identity,
+              grant,
               authSource: grant.authSource,
+              authCredentials: {
+                ...(effectiveToken !== undefined && { token: effectiveToken }),
+                ...(effectiveShare !== undefined && { shareToken: effectiveShare }),
+              },
               expiresAt: grant.expiresAt ?? null,
               pendingJoin: true,
               revoked: false,
@@ -955,6 +1037,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               };
             }
 
+            client.grant = { ...refreshed, role: client.role };
+
             client.expiresAt = refreshed.expiresAt ?? null;
             client.presence = toPeerPresence(clientId, presence, {
               identity: client.identity,
@@ -1016,7 +1100,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               }),
             );
 
-            // Clients ignore edits already included in `Welcome`.
+            if (commentsSyncMessage !== null) sendJson(socket, commentsSyncMessage);
+
+            // Clients ignore edits and comment events already included in `Welcome` / `CommentsSync`.
             for (const encoded of joinBacklog.messages) socket.send(encoded);
 
             broadcast(
@@ -1028,6 +1114,14 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           PushPatch: async () => {
             aborted = true;
             sendServerError(socket, "Unauthorized", "Join a room before sending patches", 4401);
+          },
+          PushComment: async () => {
+            aborted = true;
+            sendServerError(socket, "Unauthorized", "Join a room before sending comments", 4401);
+          },
+          SyncComments: async () => {
+            aborted = true;
+            sendServerError(socket, "Unauthorized", "Join a room before syncing comments", 4401);
           },
           PresenceUpdate: async () => {
             aborted = true;
@@ -1090,6 +1184,12 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             if (aborted || socket.readyState !== WebSocket.OPEN) return;
           }
 
+          const needsAnchorReconcile = patchDeletesLayers(patch);
+
+          const preReplicaOption = needsAnchorReconcile
+            ? await Effect.runPromise(Effect.option(store.currentReplica(client.roomId)))
+            : Option.none();
+
           const committed = await Effect.runPromise(
             store.commitPatch(client.roomId, patch).pipe(
               Effect.match({
@@ -1121,7 +1221,127 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             sendJson(socket, accepted);
           } else {
             broadcast(client.roomId, accepted);
+
+            if (Option.isSome(preReplicaOption)) {
+              const postReplicaOption = await Effect.runPromise(
+                Effect.option(store.currentReplica(client.roomId)),
+              );
+
+              if (Option.isSome(postReplicaOption)) {
+                await reconcileDeletedLayerAnchors(
+                  commentStore,
+                  client.roomId,
+                  preReplicaOption.value,
+                  postReplicaOption.value,
+                  (message) => broadcast(client.roomId, message),
+                );
+              }
+            }
           }
+        },
+        PushComment: async ({ mutation }) => {
+          if (isClientClosed(client)) return;
+
+          // Re-verify live membership and role from the Access service before committing.
+          const roleVersion = client.roleVersion;
+
+          const liveAuth = await Effect.runPromise(
+            access
+              .authorize({
+                roomId: client.roomId,
+                token: client.authCredentials.token,
+                ...(client.authCredentials.shareToken !== undefined && {
+                  shareToken: client.authCredentials.shareToken,
+                }),
+                clientId: client.clientId,
+                fallbackName: client.identity.displayName,
+              })
+              .pipe(
+                Effect.match({
+                  onFailure: (error) => ({ ok: false as const, error }),
+                  onSuccess: (grant) => ({ ok: true as const, grant }),
+                }),
+              ),
+          );
+
+          if (!liveAuth.ok) {
+            if (Predicate.isTagged(liveAuth.error, "AccessDenied")) {
+              client.revoked = true;
+              aborted = true;
+              sendJson(
+                socket,
+                ServerMessage.cases.CommentRejected.make({
+                  opId: mutation.opId,
+                  reason: "Unauthorized",
+                }),
+              );
+              const mapped = mapAccessDeniedToWs(liveAuth.error);
+              sendServerError(socket, mapped.code, mapped.message, mapped.closeCode);
+
+              return;
+            }
+
+            aborted = true;
+            sendServerError(socket, "InternalError", "Could not verify room credentials", 1011);
+
+            return;
+          }
+
+          if (isClientClosed(client)) return;
+
+          // A role change that arrived during the check is newer than the checked role.
+          const liveGrant =
+            client.roleVersion === roleVersion
+              ? liveAuth.grant
+              : { ...liveAuth.grant, role: client.role };
+
+          client.role = liveGrant.role;
+          client.grant = liveGrant;
+          client.identity = {
+            principalId: liveGrant.principalId,
+            displayName: liveGrant.displayName,
+            role: liveGrant.role,
+            isAnonymous: liveGrant.isAnonymous,
+            ...(liveGrant.email !== undefined && { email: liveGrant.email }),
+          };
+
+          const author = resolveCommentAuthor({
+            grant: liveGrant,
+            presenceColor: client.presence.color,
+          });
+
+          await handlePushComment(
+            commentStore,
+            client.roomId,
+            author,
+            mutation,
+            {
+              send: (message) => sendJson(socket, message),
+              broadcast: (message) => broadcast(client.roomId, message),
+              failInternal: (reason) => {
+                aborted = true;
+                sendServerError(socket, "InternalError", reason, 1011);
+              },
+            },
+            commentLimiter,
+          );
+        },
+        SyncComments: async ({ lastCommentSeq }) => {
+          if (client.revoked || aborted || socket.readyState !== WebSocket.OPEN) return;
+
+          const author = resolveCommentAuthor({
+            grant: client.grant,
+            presenceColor: client.presence.color,
+          });
+
+          await syncRoomComments(commentStore, client.roomId, author, lastCommentSeq, {
+            send: (message) => sendJson(socket, message),
+            broadcast: (message) => broadcast(client.roomId, message),
+            failInternal: (reason) => {
+              aborted = true;
+              sendServerError(socket, "InternalError", reason, 1011);
+            },
+          });
         },
         PresenceUpdate: async ({ presence }) => {
           if (!consumeRate(client.presenceBucket, maxPresencePerSecond, Date.now())) return;
@@ -1236,12 +1456,18 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   async function createRoomProgram(input?: {
     readonly roomId?: RoomId;
     readonly design?: DesignFile;
+    readonly comments?: readonly CommentThread[];
   }): Promise<CreatedRoom> {
     const roomId = input?.roomId ?? RoomId.make(randomBytes(12).toString("base64url"));
 
     return await Effect.runPromise(
       Effect.gen(function* () {
         yield* store.createRoom(roomId, input?.design);
+
+        if (input?.comments !== undefined && input.comments.length > 0) {
+          yield* commentStore.seedThreads(roomId, input.comments);
+        }
+
         const editorToken = yield* access.issueToken({ roomId, role: "editor" });
         const viewerToken = yield* access.issueToken({ roomId, role: "viewer" });
 
@@ -1270,8 +1496,20 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   let resolvedPublic = resolvePublicUrls(options.publicUrl, host, requestedPort);
   const isLoopbackHost = loopbackHosts.has(host);
 
-  const authorizeRequest: ServerExtensionContext["authorizeRequest"] = (req, roomId) =>
-    access.authorize({ roomId, token: parseBearer(req.headers.authorization) });
+  const authorizeRequest: ServerExtensionContext["authorizeRequest"] = (req, roomId) => {
+    const rawShareHeader = req.headers["x-draftroom-share-token"];
+
+    const shareToken =
+      Predicate.isString(rawShareHeader) && rawShareHeader.trim().length > 0
+        ? Redacted.make(rawShareHeader.trim())
+        : undefined;
+
+    return access.authorize({
+      roomId,
+      token: parseBearer(req.headers.authorization),
+      ...(shareToken !== undefined && { shareToken }),
+    });
+  };
 
   const httpServer = createServer((req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -1288,7 +1526,13 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       return;
     }
 
-    const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    const pathname = requestPathname(req);
+
+    if (pathname === null) {
+      res.writeHead(400).end();
+
+      return;
+    }
 
     if (req.method === "GET" && pathname === "/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -1321,11 +1565,23 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
       if (handledBySharing) return;
 
+      const handledByComments = await handleCommentsHttpRequest(req, res, pathname, {
+        commentStore,
+        authorizeRequest,
+        authLimiter,
+        trustProxy,
+        readBody,
+        maxPayloadBytes,
+      });
+
+      if (handledByComments) return;
+
       const customHandler = options.onHttpRequest;
 
       if (customHandler !== undefined) {
         const handled = await customHandler(req, res, {
           store,
+          commentStore,
           access,
           authorizeRequest,
           getConnectionIdentity,
@@ -1342,7 +1598,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   });
 
   httpServer.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    const pathname = requestPathname(req);
 
     if (pathname !== "/ws" && pathname !== "/collab") {
       socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
@@ -1390,6 +1646,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     publicUrl: resolvedPublic.publicUrl,
     publicWsUrl: resolvedPublic.publicWsUrl,
     store,
+    commentStore,
     access,
     members: memberStore,
     invitations,
