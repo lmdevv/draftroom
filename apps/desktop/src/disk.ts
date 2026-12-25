@@ -1,5 +1,15 @@
-import { watch } from "node:fs";
-import { mkdir, readFile, rename, rm, writeFile, readdir } from "node:fs/promises";
+import { watch, type Stats } from "node:fs";
+import {
+  chmod,
+  copyFile,
+  lstat,
+  mkdir,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join, basename } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -67,5 +77,56 @@ export async function listFiles(directory: string): Promise<string[]> {
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
     throw error;
+  }
+}
+
+/** Inspect a filesystem entry without following symbolic links, returning null when absent. */
+export async function lstatPath(path: string): Promise<Stats | null> {
+  try {
+    return await lstat(path);
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+/** Set POSIX permission bits on an existing file or directory. */
+export async function chmodPath(path: string, mode: number): Promise<void> {
+  await chmod(path, mode);
+}
+
+/** Atomically copy a file into place using a same-directory temporary file and rename. */
+export async function atomicCopyFile(
+  source: string,
+  destination: string,
+  mode = 0o600,
+): Promise<void> {
+  const temp = join(dirname(destination), "." + randomUUID() + ".tmp");
+
+  try {
+    await copyFile(source, temp);
+    await chmod(temp, mode);
+    await rename(temp, destination);
+  } finally {
+    await rm(temp, { force: true });
+  }
+}
+
+/** Watch one directory for file creation or replacement events. */
+export function watchDirectory(
+  directory: string,
+  onChange: (filename: string | null) => void,
+  onError: () => void,
+): (() => void) | null {
+  try {
+    const watcher = watch(directory, (_event, filename) => {
+      onChange(filename);
+    });
+
+    watcher.on("error", onError);
+
+    return () => watcher.close();
+  } catch {
+    return null;
   }
 }

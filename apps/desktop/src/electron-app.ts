@@ -45,6 +45,7 @@ import {
   type TabContextMenuItem,
 } from "./menu-template.ts";
 import { printPdfPages } from "./pdf-print.ts";
+import { detectNodeBinary, detectPackagedAppBinary, installRelayCli } from "./relay-install.ts";
 import type { RecoveryRecord, RecoveryScan } from "./recovery.ts";
 import { TAB_BAR_HEIGHT } from "./shell-html.ts";
 import {
@@ -218,9 +219,31 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     return undefined;
   }
 
+  const relayBundleSource = app.isPackaged
+    ? join(process.resourcesPath, "mcp-relay.mjs")
+    : join(import.meta.dirname, "mcp-relay.mjs");
+
+  const nodeBinary = await detectNodeBinary();
+  const appBinary = detectPackagedAppBinary(app.isPackaged);
+
+  const installedRelayCli = await Effect.runPromise(
+    installRelayCli({
+      profileDirectory,
+      relayBundleSource,
+      nodeBinary,
+      appBinary,
+    }).pipe(
+      Effect.match({
+        onFailure: () => undefined,
+        onSuccess: (result) => result.cliPath,
+      }),
+    ),
+  );
+
   const host = await Effect.runPromise(
     Scope.provide(
       startDesktop(profileDirectory, editorDist, {
+        relayCliPath: installedRelayCli,
         onTabDirtyChange: (tabId, nextDirty) => {
           const tab = findTabById(tabId);
 
@@ -312,6 +335,10 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     }
   }
 
+  function syncRelayActiveTab() {
+    host.setActiveTab(activeTabOf(focusedDesktopWindow())?.id ?? null);
+  }
+
   function pushShellState(dw: DesktopWindow) {
     if (dw.win.isDestroyed()) return;
 
@@ -329,6 +356,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       })),
       canReopenClosed: closedTabs.length > 0,
     });
+    syncRelayActiveTab();
   }
 
   function activateTab(dw: DesktopWindow, tabId: string, focusEditor = true) {
@@ -1039,6 +1067,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
 
     win.on("focus", () => {
       lastFocusedWindow = dw;
+      syncRelayActiveTab();
     });
     win.on("move", schedulePersistBounds);
     win.on("resize", () => {
@@ -1077,6 +1106,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       windows.delete(dw);
 
       if (lastFocusedWindow === dw) lastFocusedWindow = Array.from(windows)[0];
+      syncRelayActiveTab();
     });
 
     if (init?.existingTab !== undefined) {
