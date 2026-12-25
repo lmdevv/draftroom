@@ -1,8 +1,11 @@
 import { readDesign } from "@draftroom/core";
 import { Effect, Option, Schema } from "effect";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { atomicWrite, listFiles, prepareDirectory, readText, removeFile } from "./disk.ts";
 import { disk, type DiskError } from "./window-state.ts";
+
+/** The temporary name used by `atomicWrite`. */
+const unfinishedWrite = /^\.[0-9a-f-]{36}\.tmp$/;
 
 /** Persisted per-tab recovery snapshot kept in `<profile>/recovery/`, never overwriting user files. */
 const RecoverySnapshot = Schema.Struct({
@@ -98,6 +101,12 @@ export function createRecoveryStore(profileDirectory: string, options: RecoveryS
         const unreadable: string[] = [];
 
         for (const file of files) {
+          // A killed save leaves its unfinished copy. The last complete recovery file is still there.
+          if (unfinishedWrite.test(basename(file))) {
+            yield* disk("Cannot remove unfinished recovery file.", () => removeFile(file));
+            continue;
+          }
+
           if (!file.endsWith(".json")) continue;
 
           const raw = yield* disk("Cannot read recovery file.", () => readText(file)).pipe(

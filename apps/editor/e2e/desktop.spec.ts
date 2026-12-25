@@ -971,7 +971,7 @@ test("Electron prints multi-page vector PDFs with selectable text and exact CSS 
         mode: "vector",
         warnings: [
           expect.stringContaining(
-            "Backdrop filter on “Rotated Glass” could not be flattened for PDF (rotation)",
+            "Backdrop filter on “Rotated Glass” could not be flattened for PDF (rotation or flip)",
           ),
         ],
       });
@@ -993,7 +993,7 @@ test("Electron prints multi-page vector PDFs with selectable text and exact CSS 
     await page.getByLabel("Export format").selectOption("pdf");
     await page.getByRole("button", { name: "Download PDF", exact: true }).click();
     await expect(page.locator("output.status")).toContainText(
-      "Backdrop filter on “Rotated Glass” could not be flattened for PDF (rotation)",
+      "Backdrop filter on “Rotated Glass” could not be flattened for PDF (rotation or flip)",
     );
 
     const downloadedPdf = resolve(profile, "download-Rotated Glass Board.pdf");

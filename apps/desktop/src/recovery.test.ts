@@ -1,11 +1,29 @@
 import { Effect } from "effect";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { atomicWrite, readText, removeFile } from "./disk.ts";
+import { atomicWrite, prepareDirectory, readText, removeFile } from "./disk.ts";
 import { fixture } from "./host-fixture.ts";
 import { createRecoveryStore } from "./recovery.ts";
 
 describe("createRecoveryStore", () => {
+  it("clears the unfinished file that a killed save leaves behind, and nothing else", async () => {
+    const temp = await fixture();
+    const unfinished = join(temp.root, "recovery", ".71d496ce-dae6-46b2-b7cd-e10589a97476.tmp");
+    const other = join(temp.root, "recovery", "notes.tmp");
+
+    try {
+      await prepareDirectory(join(temp.root, "recovery"));
+      await atomicWrite(unfinished, "{half");
+      await atomicWrite(other, "keep");
+      await Effect.runPromise(createRecoveryStore(temp.root).scan());
+
+      expect(await readText(unfinished)).toBeNull();
+      expect(await readText(other)).toBe("keep");
+    } finally {
+      await temp.remove();
+    }
+  });
+
   it("persists per-tab recovery snapshots outside user files, preserves unreadable files and removes only decided records", async () => {
     const temp = await fixture();
     const userFile = join(temp.root, "Poster.draftroom");
