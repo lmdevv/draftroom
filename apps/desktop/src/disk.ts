@@ -112,6 +112,15 @@ export async function atomicCopyFile(
   }
 }
 
+/** Write a new file exclusively (`wx`), failing if the target already exists. */
+export async function writeExclusiveFile(
+  path: string,
+  source: string,
+  mode = 0o600,
+): Promise<void> {
+  await writeFile(path, source, { flag: "wx", mode, flush: true });
+}
+
 /** Watch one directory for file creation or replacement events. */
 export function watchDirectory(
   directory: string,

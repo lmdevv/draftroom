@@ -1,5 +1,6 @@
 import { LocalFamily } from "@draftroom/core";
 import { Schema } from "effect";
+import type { IpcMcpSetupRequest, IpcMcpSetupResponse } from "./mcp-relay-protocol.ts";
 
 /** Position is signed so monitors to the left of the primary display work. */
 export const WindowBounds = Schema.Struct({
@@ -68,6 +69,7 @@ export const desktopIpcChannels = {
   prepareReload: "desktop:prepare-reload",
   snapshot: "desktop:snapshot",
   saveResult: "desktop:save-result",
+  mcpSetup: "desktop:mcp-setup",
 } as const;
 
 /** Settlement outcome reported by the editor after a Save or Save As attempt. */
@@ -203,6 +205,7 @@ export type DesktopPreload = {
   readonly onPrepareReload: (listener: (requestId: string) => void) => () => void;
   readonly sendSnapshot: (payload: typeof IpcSnapshotPayload.Type) => void;
   readonly reportSaveResult: (outcome: typeof IpcSaveOutcome.Type) => void;
+  readonly mcpSetup: (request: IpcMcpSetupRequest) => Promise<IpcMcpSetupResponse>;
 };
 
 /** Only the launched editor may send file operations. */

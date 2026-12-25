@@ -45,6 +45,7 @@ import {
   type TabContextMenuItem,
 } from "./menu-template.ts";
 import { printPdfPages } from "./pdf-print.ts";
+import { handleMcpSetupIpc, unauthorizedMcpSetupResponse } from "./mcp-setup-ipc.ts";
 import { detectNodeBinary, detectPackagedAppBinary, installRelayCli } from "./relay-install.ts";
 import type { RecoveryRecord, RecoveryScan } from "./recovery.ts";
 import { TAB_BAR_HEIGHT } from "./shell-html.ts";
@@ -1241,6 +1242,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     ipcMain.removeHandler(desktopIpcChannels.chooseSaveFile);
     ipcMain.removeHandler(desktopIpcChannels.confirm);
     ipcMain.removeHandler(desktopIpcChannels.printPdf);
+    ipcMain.removeHandler(desktopIpcChannels.mcpSetup);
     ipcMain.removeAllListeners(desktopIpcChannels.tabState);
     ipcMain.removeAllListeners(desktopIpcChannels.shellAction);
     ipcMain.removeAllListeners(desktopIpcChannels.shellShortcut);
@@ -1368,6 +1370,14 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
         }),
       ),
     );
+  });
+
+  ipcMain.handle(desktopIpcChannels.mcpSetup, async (event, payload: Schema.Json) => {
+    if (navigationDecision(event.sender.getURL(), host.origin) !== "allow") {
+      return unauthorizedMcpSetupResponse();
+    }
+
+    return await handleMcpSetupIpc(payload, installedRelayCli ?? "");
   });
 
   ipcMain.on(desktopIpcChannels.tabState, (event, payload: Schema.Json) => {

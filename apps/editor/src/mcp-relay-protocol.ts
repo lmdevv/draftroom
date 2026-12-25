@@ -79,3 +79,99 @@ export const RelayTabClientMessage = Schema.TaggedUnion({
 });
 
 export type RelayTabClientMessage = typeof RelayTabClientMessage.Type;
+
+/** Verified AI agents whose MCP stdio config formats are confirmed from their official docs. */
+export const McpAgentId = Schema.Literals([
+  "claude-code",
+  "claude-desktop",
+  "cursor",
+  "codex",
+  "vscode-copilot",
+  "opencode",
+]);
+
+export type McpAgentId = typeof McpAgentId.Type;
+
+/** Current configuration status of one verified agent in the user's home directory. */
+export const McpAgentInstallState = Schema.Literals([
+  "not-configured",
+  "configured",
+  "outdated",
+  "unreadable",
+]);
+
+export type McpAgentInstallState = typeof McpAgentInstallState.Type;
+
+/** Non-sensitive inspection summary of one verified agent config file. */
+export const McpAgentSummary = Schema.Struct({
+  id: McpAgentId,
+  label: Schema.NonEmptyString,
+  configPath: Schema.NonEmptyString,
+  docsUrl: Schema.NonEmptyString,
+  state: McpAgentInstallState,
+  exists: Schema.Boolean,
+  error: Schema.optionalKey(Schema.String),
+});
+
+export type McpAgentSummary = typeof McpAgentSummary.Type;
+
+/** Confirmation preview returned before any agent config file is modified. */
+export const McpAgentPreview = Schema.Struct({
+  id: McpAgentId,
+  label: Schema.NonEmptyString,
+  operation: Schema.Literals(["add", "remove"]),
+  configPath: Schema.NonEmptyString,
+  exists: Schema.Boolean,
+  willCreateBackup: Schema.Boolean,
+  changed: Schema.Boolean,
+  snippet: Schema.String,
+  expectedHash: Schema.NonEmptyString,
+});
+
+export type McpAgentPreview = typeof McpAgentPreview.Type;
+
+/** Validated renderer-to-main IPC request for inspecting or updating verified agent configs. */
+export const IpcMcpSetupRequest = Schema.TaggedUnion({
+  Inspect: {},
+  Preview: {
+    agentId: McpAgentId,
+    operation: Schema.Literals(["add", "remove"]),
+  },
+  Apply: {
+    agentId: McpAgentId,
+    operation: Schema.Literals(["add", "remove"]),
+    expectedHash: Schema.NonEmptyString,
+  },
+});
+
+export type IpcMcpSetupRequest = typeof IpcMcpSetupRequest.Type;
+
+/** Validated main-to-renderer IPC response for verified agent config operations. */
+export const IpcMcpSetupResponse = Schema.TaggedUnion({
+  Inspected: {
+    cliPath: Schema.String,
+    agents: Schema.Array(McpAgentSummary),
+  },
+  Previewed: {
+    preview: McpAgentPreview,
+  },
+  Applied: {
+    id: McpAgentId,
+    configPath: Schema.NonEmptyString,
+    backupPath: Schema.NullOr(Schema.NonEmptyString),
+    changed: Schema.Boolean,
+    agents: Schema.Array(McpAgentSummary),
+  },
+  SetupError: {
+    code: Schema.Literals([
+      "ParseError",
+      "ConcurrentModification",
+      "IoError",
+      "MissingCliPath",
+      "InvalidRequest",
+    ]),
+    message: Schema.String,
+  },
+});
+
+export type IpcMcpSetupResponse = typeof IpcMcpSetupResponse.Type;
