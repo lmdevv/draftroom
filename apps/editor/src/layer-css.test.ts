@@ -117,6 +117,7 @@ it("exports paint, borders and compositing independently of layer opacity", () =
   expect(rule).toContain("border-radius: 4px 8px 12px 16px;");
   expect(rule).toContain("filter: blur(2px);");
   expect(rule).toContain("backdrop-filter: blur(12px);");
+  expect(rule).toContain("-webkit-backdrop-filter: blur(12px);");
   expect(rule).toContain("mix-blend-mode: multiply;");
   expect(rule).toContain("border: 1.5px solid rgba(148, 163, 184, 0.5);");
 });

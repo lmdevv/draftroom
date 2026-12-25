@@ -26,6 +26,7 @@ import { session } from "./session.ts";
 import "./dashboard.css";
 
 function FileCard({
+  readOnly,
   file,
   location,
   selected,
@@ -34,6 +35,7 @@ function FileCard({
   open,
   cover,
 }: {
+  readOnly: boolean;
   file: FileEntry;
   location: string;
   selected: boolean;
@@ -89,14 +91,16 @@ function FileCard({
           <File aria-hidden="true" />
         )}
       </button>
-      <button
-        className="file-select"
-        aria-label={"Select " + design.name}
-        aria-pressed={selected}
-        onClick={select}
-      >
-        {selected && <Check />}
-      </button>
+      {readOnly ? null : (
+        <button
+          className="file-select"
+          aria-label={"Select " + design.name}
+          aria-pressed={selected}
+          onClick={select}
+        >
+          {selected && <Check />}
+        </button>
+      )}
       <div className="file-info">
         <button onClick={open} title={design.name}>
           <strong>{design.name}</strong>
@@ -106,7 +110,7 @@ function FileCard({
       <div className="file-meta">
         <Layers />
         {design.pages.length} {design.pages.length === 1 ? "page" : "pages"}
-        {boards.length > 1 && (
+        {!readOnly && boards.length > 1 && (
           <select
             aria-label={"Cover for " + design.name}
             value={board?.id}
@@ -138,11 +142,13 @@ type Panel =
 
 /** The modal keeps the current canvas mounted so closing the dashboard restores its view. */
 export function Dashboard({
+  readOnly = false,
   directory,
   design,
   close,
   warning,
 }: {
+  readOnly?: boolean;
   directory: Directory;
   design: DesignFile;
   close: () => void;
@@ -289,28 +295,32 @@ export function Dashboard({
             }}
           />
         </label>
-        <button
-          onClick={() => {
-            reset();
-            setPanel({ kind: "create", parent: folder });
-          }}
-        >
-          <FolderPlus />
-          New folder
-        </button>
-        <button
-          className="files-primary"
-          onClick={() =>
-            save(directory, {
-              id: FileId.make(crypto.randomUUID()),
-              folder,
-              design: fromSheet({ version: 1, name: "Untitled", layers: [] }),
-            })
-          }
-        >
-          <Plus />
-          New file
-        </button>
+        {readOnly ? null : (
+          <>
+            <button
+              onClick={() => {
+                reset();
+                setPanel({ kind: "create", parent: folder });
+              }}
+            >
+              <FolderPlus />
+              New folder
+            </button>
+            <button
+              className="files-primary"
+              onClick={() =>
+                save(directory, {
+                  id: FileId.make(crypto.randomUUID()),
+                  folder,
+                  design: fromSheet({ version: 1, name: "Untitled", layers: [] }),
+                })
+              }
+            >
+              <Plus />
+              New file
+            </button>
+          </>
+        )}
       </div>
       <div className="files-body">
         <nav aria-label="Folder path">
@@ -332,7 +342,7 @@ export function Dashboard({
           )}
         </nav>
         {(error ?? warning) !== null && <p role="alert">{error ?? warning}</p>}
-        {!query && (archived.length > 0 || removed.length > 0) && (
+        {!readOnly && !query && (archived.length > 0 || removed.length > 0) && (
           <details className="file-archive">
             <summary>
               <Archive />
@@ -453,6 +463,7 @@ export function Dashboard({
         <div className="files-grid">
           {visible.map((file) => (
             <FileCard
+              readOnly={readOnly}
               key={file.id}
               file={file}
               location={

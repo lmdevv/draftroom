@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import {
   isBreakpointArtboard,
+  typographyOf,
   type DesignFile,
   movableLayer,
   type Layer,
@@ -112,6 +113,7 @@ export function Toolbar({ tool, choose }: { tool: Tool; choose: (tool: Tool) => 
 }
 
 type LayerProps = {
+  readOnly?: boolean;
   folded: ReadonlySet<LayerId>;
   toggleFold: (id: LayerId) => void;
   scene: Scene;
@@ -124,6 +126,7 @@ type Drop = { id: LayerId | null; edge: "inside" | "above" | "below" };
 
 /** Drag state is local to the tree. External transfers cannot move document layers. */
 export const Layers = memo(function Layers({
+  readOnly = false,
   scene,
   selected,
   select,
@@ -254,13 +257,13 @@ export const Layers = memo(function Layers({
                 }
                 aria-pressed={selected.has(id)}
                 title={containsSelection.has(id) ? "Contains selection" : undefined}
-                draggable={!blockedBranch}
+                draggable={!readOnly && !blockedBranch}
                 data-edge={edge}
                 data-dragging={isDragging ? "true" : undefined}
                 data-drop-target={isDropTarget ? "true" : undefined}
                 onClick={(e) => select(layer, e.shiftKey)}
                 onDragStart={(e) => {
-                  if (blockedBranch) {
+                  if (readOnly || blockedBranch) {
                     e.preventDefault();
 
                     return;
@@ -271,7 +274,7 @@ export const Layers = memo(function Layers({
                   setDragging(id);
                 }}
                 onDragEnd={endDrag}
-                {...dropEvents(id)}
+                {...(readOnly ? {} : dropEvents(id))}
                 style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
               >
                 <Icon
@@ -291,20 +294,24 @@ export const Layers = memo(function Layers({
                   </span>
                 ) : null}
               </button>
-              <button
-                className={locked ? "" : "hover"}
-                aria-label={locked ? "Unlock" : "Lock"}
-                onClick={() => update(id, { locked: !locked })}
-              >
-                {locked ? <Lock /> : <LockOpen />}
-              </button>
-              <button
-                className={hidden ? "" : "hover"}
-                aria-label={hidden ? "Show" : "Hide"}
-                onClick={() => update(id, { hidden: !hidden })}
-              >
-                {hidden ? <EyeOff /> : <Eye />}
-              </button>
+              {readOnly ? null : (
+                <>
+                  <button
+                    className={locked ? "" : "hover"}
+                    aria-label={locked ? "Unlock" : "Lock"}
+                    onClick={() => update(id, { locked: !locked })}
+                  >
+                    {locked ? <Lock /> : <LockOpen />}
+                  </button>
+                  <button
+                    className={hidden ? "" : "hover"}
+                    aria-label={hidden ? "Show" : "Hide"}
+                    onClick={() => update(id, { hidden: !hidden })}
+                  >
+                    {hidden ? <EyeOff /> : <Eye />}
+                  </button>
+                </>
+              )}
             </div>
             {closed ? null : branch(id, depth + 1, blockedBranch)}
           </div>
@@ -757,6 +764,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 }
 
 type Details = {
+  readOnly?: boolean;
   focusLayer: (id: LayerId) => void;
   design: DesignFile;
   cssHostRef: Ref<HTMLDivElement>;
@@ -790,6 +798,7 @@ type Details = {
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
 export function Inspector({
+  readOnly = false,
   focusLayer,
   design,
   cssHostRef,
@@ -860,6 +869,172 @@ export function Inspector({
         {showCss ? <div ref={cssHostRef} /> : null}
       </section>
     ) : null;
+
+  if (readOnly) {
+    const inspected = target ?? first;
+    const type = inspected?.kind === "Text" ? typographyOf(inspected) : undefined;
+
+    const Icon =
+      inspected === undefined
+        ? undefined
+        : inspected.group === true
+          ? Group
+          : icons[inspected.kind];
+
+    return (
+      <aside className="right" data-viewer-inspector="true">
+        {selection.size === 0 ? (
+          <>
+            <section>
+              <div className="fill-head">
+                <h2>Viewer</h2>
+                <SampleButton name="Sample and copy color" sample={() => sample("clipboard")} />
+              </div>
+              <p>Select a layer to inspect its layout, typography, and CSS.</p>
+            </section>
+            <section>
+              <label className="canvas-option">
+                <input
+                  type="checkbox"
+                  checked={deepSelection.enabled}
+                  onChange={(event) => deepSelection.update(event.currentTarget.checked)}
+                />
+                Deep selection
+              </label>
+              <p>Select the innermost layer without holding Ctrl or Command.</p>
+              {deepSelection.warning !== null ? <p role="alert">{deepSelection.warning}</p> : null}
+            </section>
+            <section>
+              <label className="canvas-option">
+                <input
+                  type="checkbox"
+                  checked={wheel.value.zoom}
+                  onChange={(event) =>
+                    wheel.update({ ...wheel.value, zoom: event.currentTarget.checked })
+                  }
+                />
+                Scroll to zoom
+              </label>
+              <label className="canvas-option">
+                <input
+                  type="checkbox"
+                  checked={wheel.value.invert}
+                  disabled={!wheel.value.zoom}
+                  onChange={(event) =>
+                    wheel.update({ ...wheel.value, invert: event.currentTarget.checked })
+                  }
+                />
+                Invert wheel zoom
+              </label>
+              <p>Hold Shift to pan horizontally.</p>
+              {wheel.warning !== null ? <p role="alert">{wheel.warning}</p> : null}
+            </section>
+            <section>
+              <h2>Shortcuts</h2>
+              {[
+                ["Pan", "Drag / Space"],
+                ["Zoom in / out", "+ / - / Z"],
+                ["Actual size", "0"],
+                ["Zoom to fit", "Shift 1"],
+                ["Zoom to selection", "Shift 2"],
+                ["Collapse layers", "Alt / Option L"],
+                ["Minimize interface", "Shift ."],
+                ["Hide interface", "⌘ / Ctrl ."],
+              ].map(([label, key]) => (
+                <div className="shortcut" key={label}>
+                  {label}
+                  <kbd>{key}</kbd>
+                </div>
+              ))}
+            </section>
+          </>
+        ) : (
+          <>
+            <section>
+              <h2>
+                {Icon !== undefined ? <Icon size={15} /> : null}
+                {selection.size === 1 && inspected !== undefined
+                  ? inspected.name
+                  : String(selection.size) + " layers"}
+              </h2>
+              {selection.size === 1 && inspected !== undefined ? (
+                <dl className="viewer-props">
+                  <div>
+                    <dt>Type</dt>
+                    <dd>{inspected.group === true ? "Group" : inspected.kind}</dd>
+                  </div>
+                  <div>
+                    <dt>Position</dt>
+                    <dd>
+                      {Math.round(inspected.x)}, {Math.round(inspected.y)}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Size</dt>
+                    <dd>
+                      {Math.round(inspected.width)} × {Math.round(inspected.height)}
+                    </dd>
+                  </div>
+                  {inspected.rotation !== 0 ? (
+                    <div>
+                      <dt>Rotation</dt>
+                      <dd>{Number(inspected.rotation.toFixed(2))}°</dd>
+                    </div>
+                  ) : null}
+                  {inspected.opacity < 1 ? (
+                    <div>
+                      <dt>Opacity</dt>
+                      <dd>{Math.round(inspected.opacity * 100)}%</dd>
+                    </div>
+                  ) : null}
+                  {inspected.kind === "Frame" ? (
+                    <div>
+                      <dt>Overflow</dt>
+                      <dd>{inspected.overflow ?? "hidden"}</dd>
+                    </div>
+                  ) : null}
+                  {(inspected.backdropBlur ?? 0) > 0 ? (
+                    <div>
+                      <dt>Backdrop blur</dt>
+                      <dd>{inspected.backdropBlur}px</dd>
+                    </div>
+                  ) : null}
+                  {(inspected.blur ?? 0) > 0 ? (
+                    <div>
+                      <dt>Blur</dt>
+                      <dd>{inspected.blur}px</dd>
+                    </div>
+                  ) : null}
+                  {type !== undefined ? (
+                    <>
+                      <div>
+                        <dt>Font</dt>
+                        <dd>{type.family}</dd>
+                      </div>
+                      <div>
+                        <dt>Font size</dt>
+                        <dd>{inspected.fontSize}px</dd>
+                      </div>
+                      <div>
+                        <dt>Weight</dt>
+                        <dd>{type.weight}</dd>
+                      </div>
+                    </>
+                  ) : null}
+                </dl>
+              ) : (
+                <p>Select a single layer to inspect its properties and CSS.</p>
+              )}
+            </section>
+            {css}
+            {selection.size === 1 && inspected !== undefined ? (
+              <ExportControls {...exportControls} stage={stage} layer={inspected} />
+            ) : null}
+          </>
+        )}
+      </aside>
+    );
+  }
 
   if (first === undefined) {
     const concealed = [...selection].some((id) => scene.byId.get(id)?.hidden === true);

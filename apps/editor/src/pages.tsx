@@ -35,6 +35,7 @@ import { PAGE_ICON_OPTIONS, PageGlyph } from "./page-icons.tsx";
 type PagesProps = {
   readonly design: DesignFile;
   readonly change: (command: PageCommand) => void;
+  readonly readOnly?: boolean;
 };
 
 type PageEntry = DesignFile["pages"][number];
@@ -49,7 +50,7 @@ function handleButtonKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
  * Compact page list above Layers in the left sidebar for adding, switching,
  * renaming, styling, dividing, reordering, and deleting document pages.
  */
-export function Pages({ design, change }: PagesProps): ReactElement {
+export function Pages({ design, change, readOnly = false }: PagesProps): ReactElement {
   const headingId = useId();
   const menuId = useId();
   const iconHeadingId = useId();
@@ -312,16 +313,18 @@ export function Pages({ design, change }: PagesProps): ReactElement {
         <span className="pages-count" aria-hidden="true">
           {design.pages.length}
         </span>
-        <button
-          type="button"
-          className="pages-add"
-          aria-label="Add page"
-          title="Add page"
-          onKeyDown={handleButtonKeyDown}
-          onClick={handleAddPage}
-        >
-          <Plus aria-hidden="true" />
-        </button>
+        {readOnly ? null : (
+          <button
+            type="button"
+            className="pages-add"
+            aria-label="Add page"
+            title="Add page"
+            onKeyDown={handleButtonKeyDown}
+            onClick={handleAddPage}
+          >
+            <Plus aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       <ul className="pages-list">
@@ -330,24 +333,26 @@ export function Pages({ design, change }: PagesProps): ReactElement {
             return (
               <li key={entry.id} className="pages-divider-row" data-divider-id={entry.id}>
                 <hr className="pages-divider-line" aria-label="Page divider" />
-                <button
-                  type="button"
-                  className="pages-divider-remove"
-                  aria-label="Remove divider"
-                  title="Remove divider"
-                  onKeyDown={handleButtonKeyDown}
-                  onClick={(event) => {
-                    handleRemoveDivider(entry.id, event.detail === 0);
-                  }}
-                >
-                  <X aria-hidden="true" />
-                </button>
+                {readOnly ? null : (
+                  <button
+                    type="button"
+                    className="pages-divider-remove"
+                    aria-label="Remove divider"
+                    title="Remove divider"
+                    onKeyDown={handleButtonKeyDown}
+                    onClick={(event) => {
+                      handleRemoveDivider(entry.id, event.detail === 0);
+                    }}
+                  >
+                    <X aria-hidden="true" />
+                  </button>
+                )}
               </li>
             );
           }
 
           const isActive = entry.id === design.activePageId;
-          const isEditing = editingId === entry.id;
+          const isEditing = !readOnly && editingId === entry.id;
 
           return (
             <li key={entry.id} className="pages-row" data-active={isActive ? "true" : undefined}>
@@ -386,13 +391,13 @@ export function Pages({ design, change }: PagesProps): ReactElement {
                       if (!isActive) change({ kind: "select", id: entry.id });
                     }}
                     onDoubleClick={() => {
-                      startRename(entry);
+                      if (!readOnly) startRename(entry);
                     }}
                   >
                     <PageGlyph icon={entry.icon} />
                     <span className="pages-switch-name">{entry.name}</span>
                   </button>
-                  {isActive ? (
+                  {isActive && !readOnly ? (
                     <button
                       ref={triggerRef}
                       type="button"
@@ -416,119 +421,121 @@ export function Pages({ design, change }: PagesProps): ReactElement {
         })}
       </ul>
 
-      <dialog
-        ref={menuRef}
-        id={menuId}
-        className="pages-menu"
-        popover="auto"
-        aria-label="Page actions"
-        tabIndex={-1}
-        onToggle={handleMenuToggle}
-      >
-        <button
-          type="button"
-          className="pages-menu-item"
-          disabled={activePage === undefined}
-          onKeyDown={handleMenuButtonKeyDown}
-          onClick={handleRenameAction}
+      {readOnly ? null : (
+        <dialog
+          ref={menuRef}
+          id={menuId}
+          className="pages-menu"
+          popover="auto"
+          aria-label="Page actions"
+          tabIndex={-1}
+          onToggle={handleMenuToggle}
         >
-          <Pencil aria-hidden="true" />
-          Rename page
-        </button>
-        <button
-          type="button"
-          className="pages-menu-item"
-          disabled={!canMoveUp}
-          onKeyDown={handleMenuButtonKeyDown}
-          onClick={(event) => {
-            handleMoveUp(event.detail === 0);
-          }}
-        >
-          <ArrowUp aria-hidden="true" />
-          Move page up
-        </button>
-        <button
-          type="button"
-          className="pages-menu-item"
-          disabled={!canMoveDown}
-          onKeyDown={handleMenuButtonKeyDown}
-          onClick={(event) => {
-            handleMoveDown(event.detail === 0);
-          }}
-        >
-          <ArrowDown aria-hidden="true" />
-          Move page down
-        </button>
-        <hr className="pages-menu-divider" aria-hidden="true" />
-        <button
-          type="button"
-          className="pages-menu-item pages-menu-item-danger"
-          disabled={!canDelete}
-          onKeyDown={handleMenuButtonKeyDown}
-          onClick={handleDeleteAction}
-        >
-          <Trash2 aria-hidden="true" />
-          Delete page
-        </button>
-        <hr className="pages-menu-divider" aria-hidden="true" />
-        <button
-          type="button"
-          className="pages-menu-item"
-          disabled={activePage === undefined}
-          onKeyDown={handleMenuButtonKeyDown}
-          onClick={(event) => {
-            handleAddDivider(event.detail === 0);
-          }}
-        >
-          <SeparatorHorizontal aria-hidden="true" />
-          Add divider
-        </button>
-        <hr className="pages-menu-divider" aria-hidden="true" />
-        <fieldset className="pages-icon-picker" aria-labelledby={iconHeadingId}>
-          <div className="pages-icon-header">
-            <span id={iconHeadingId} className="pages-icon-heading">
-              Page icon
-            </span>
-            <button
-              type="button"
-              className="pages-icon-reset"
-              aria-label="Reset page icon"
-              title="Reset page icon"
-              disabled={activePage?.icon === undefined}
-              onKeyDown={handleMenuButtonKeyDown}
-              onClick={(event) => {
-                handleResetIcon(event.detail === 0);
-              }}
-            >
-              <RotateCcw aria-hidden="true" />
-              Reset
-            </button>
-          </div>
-          <div ref={iconGridRef} className="pages-icon-grid">
-            {PAGE_ICON_OPTIONS.map(({ id, label, Icon }) => {
-              const isSelected = activePage?.icon === id;
+          <button
+            type="button"
+            className="pages-menu-item"
+            disabled={activePage === undefined}
+            onKeyDown={handleMenuButtonKeyDown}
+            onClick={handleRenameAction}
+          >
+            <Pencil aria-hidden="true" />
+            Rename page
+          </button>
+          <button
+            type="button"
+            className="pages-menu-item"
+            disabled={!canMoveUp}
+            onKeyDown={handleMenuButtonKeyDown}
+            onClick={(event) => {
+              handleMoveUp(event.detail === 0);
+            }}
+          >
+            <ArrowUp aria-hidden="true" />
+            Move page up
+          </button>
+          <button
+            type="button"
+            className="pages-menu-item"
+            disabled={!canMoveDown}
+            onKeyDown={handleMenuButtonKeyDown}
+            onClick={(event) => {
+              handleMoveDown(event.detail === 0);
+            }}
+          >
+            <ArrowDown aria-hidden="true" />
+            Move page down
+          </button>
+          <hr className="pages-menu-divider" aria-hidden="true" />
+          <button
+            type="button"
+            className="pages-menu-item pages-menu-item-danger"
+            disabled={!canDelete}
+            onKeyDown={handleMenuButtonKeyDown}
+            onClick={handleDeleteAction}
+          >
+            <Trash2 aria-hidden="true" />
+            Delete page
+          </button>
+          <hr className="pages-menu-divider" aria-hidden="true" />
+          <button
+            type="button"
+            className="pages-menu-item"
+            disabled={activePage === undefined}
+            onKeyDown={handleMenuButtonKeyDown}
+            onClick={(event) => {
+              handleAddDivider(event.detail === 0);
+            }}
+          >
+            <SeparatorHorizontal aria-hidden="true" />
+            Add divider
+          </button>
+          <hr className="pages-menu-divider" aria-hidden="true" />
+          <fieldset className="pages-icon-picker" aria-labelledby={iconHeadingId}>
+            <div className="pages-icon-header">
+              <span id={iconHeadingId} className="pages-icon-heading">
+                Page icon
+              </span>
+              <button
+                type="button"
+                className="pages-icon-reset"
+                aria-label="Reset page icon"
+                title="Reset page icon"
+                disabled={activePage?.icon === undefined}
+                onKeyDown={handleMenuButtonKeyDown}
+                onClick={(event) => {
+                  handleResetIcon(event.detail === 0);
+                }}
+              >
+                <RotateCcw aria-hidden="true" />
+                Reset
+              </button>
+            </div>
+            <div ref={iconGridRef} className="pages-icon-grid">
+              {PAGE_ICON_OPTIONS.map(({ id, label, Icon }) => {
+                const isSelected = activePage?.icon === id;
 
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  className="pages-icon-option"
-                  aria-label={"Use " + label + " icon"}
-                  aria-pressed={isSelected}
-                  title={label}
-                  disabled={activePage === undefined}
-                  onKeyDown={handleMenuButtonKeyDown}
-                  onClick={(event) => {
-                    handleSelectIcon(id, event.detail === 0);
-                  }}
-                >
-                  <Icon aria-hidden="true" />
-                </button>
-              );
-            })}
-          </div>
-        </fieldset>
-      </dialog>
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    className="pages-icon-option"
+                    aria-label={"Use " + label + " icon"}
+                    aria-pressed={isSelected}
+                    title={label}
+                    disabled={activePage === undefined}
+                    onKeyDown={handleMenuButtonKeyDown}
+                    onClick={(event) => {
+                      handleSelectIcon(id, event.detail === 0);
+                    }}
+                  >
+                    <Icon aria-hidden="true" />
+                  </button>
+                );
+              })}
+            </div>
+          </fieldset>
+        </dialog>
+      )}
     </section>
   );
 }

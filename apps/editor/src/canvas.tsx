@@ -1,3 +1,4 @@
+import { Predicate } from "effect";
 import { usePen } from "./pen.tsx";
 import { InlineText } from "./rich-text.tsx";
 import { createPortal } from "react-dom";
@@ -68,7 +69,12 @@ export function fresh() {
 
 type Gesture =
   | { kind: "gradient"; drag: NonNullable<ReturnType<typeof gradientDrag>> }
-  | { kind: "pan"; start: Point; camera: Camera }
+  | {
+      kind: "pan";
+      start: Point;
+      camera: Camera;
+      click?: { readonly id: LayerId | undefined; readonly additive: boolean };
+    }
   | {
       kind: "marquee";
       start: Point;
@@ -107,6 +113,7 @@ type Gesture =
     ));
 
 type View = {
+  readOnly?: boolean;
   working: ReadonlySet<LayerId> | undefined;
   dropImages: (files: readonly File[], point: Point) => Promise<void>;
   cssHost: HTMLDivElement | null;
@@ -262,6 +269,30 @@ function wheelInput(event: WheelEvent, stage: HTMLElement, box: DOMRect): WheelI
   };
 }
 
+function readSafariGesture(
+  event: Event,
+  box: DOMRect,
+): { readonly at: Point; readonly scale: number } | undefined {
+  if (!("scale" in event) || !Predicate.isNumber(event.scale)) return undefined;
+
+  if (!Number.isFinite(event.scale) || event.scale <= 0) return undefined;
+
+  const clientX =
+    "clientX" in event && Predicate.isNumber(event.clientX)
+      ? event.clientX
+      : box.left + box.width / 2;
+
+  const clientY =
+    "clientY" in event && Predicate.isNumber(event.clientY)
+      ? event.clientY
+      : box.top + box.height / 2;
+
+  return {
+    at: { x: clientX - box.left, y: clientY - box.top },
+    scale: event.scale,
+  };
+}
+
 function marqueeResult(
   current: Extract<Gesture, { kind: "marquee" }>,
   end: Point,
@@ -289,6 +320,7 @@ function marqueeResult(
 }
 
 export function Canvas({
+  readOnly = false,
   working,
   dropImages,
   cssHost,
@@ -456,6 +488,7 @@ export function Canvas({
 
   function edit(id?: LayerId) {
     if (
+      readOnly ||
       (id === undefined && selection.size !== 1) ||
       tool !== "Select" ||
       temporaryNavigation !== null ||
@@ -478,6 +511,7 @@ export function Canvas({
 
   const activate = useEffectEvent((event: KeyboardEvent) => {
     if (
+      readOnly ||
       picker !== null ||
       event.key !== "Enter" ||
       (event.target instanceof Element &&
@@ -569,7 +603,7 @@ export function Canvas({
 
     if (!pressed) return;
 
-    if (gesture === null && pen.key(e)) {
+    if (!readOnly && gesture === null && pen.key(e)) {
       e.preventDefault();
 
       return;
@@ -604,6 +638,7 @@ export function Canvas({
     const queue: WheelInput[] = [];
     let frame: number | null = null;
     let cachedBox: DOMRect | null = null;
+    let pinchScale: number | null = null;
 
     const flush = () => {
       frame = null;
@@ -631,18 +666,51 @@ export function Canvas({
         return;
       event.preventDefault();
 
-      if (gesture !== null) return;
+      if (gesture !== null || (pinchScale !== null && (event.ctrlKey || event.metaKey))) return;
       cachedBox ??= element.getBoundingClientRect();
       queue.push(wheelInput(event, element, cachedBox));
       frame ??= requestAnimationFrame(flush);
     };
 
+    const gestureStart = (event: Event) => {
+      event.preventDefault();
+
+      if (gesture !== null) return;
+      const parsed = readSafariGesture(event, element.getBoundingClientRect());
+      pinchScale = parsed?.scale ?? 1;
+    };
+
+    const gestureChange = (event: Event) => {
+      event.preventDefault();
+
+      if (gesture !== null) return;
+      const parsed = readSafariGesture(event, element.getBoundingClientRect());
+
+      if (parsed === undefined) return;
+      const previous = pinchScale ?? 1;
+      pinchScale = parsed.scale;
+      const factor = parsed.scale / previous;
+
+      if (factor !== 1) setCamera((current) => zoomAt(current, parsed.at, factor));
+    };
+
+    const gestureEnd = (event: Event) => {
+      event.preventDefault();
+      pinchScale = null;
+    };
+
     element.addEventListener("wheel", wheel, { passive: false });
+    element.addEventListener("gesturestart", gestureStart, { passive: false });
+    element.addEventListener("gesturechange", gestureChange, { passive: false });
+    element.addEventListener("gestureend", gestureEnd, { passive: false });
 
     return () => {
       if (frame !== null) cancelAnimationFrame(frame);
       queue.length = 0;
       element.removeEventListener("wheel", wheel);
+      element.removeEventListener("gesturestart", gestureStart);
+      element.removeEventListener("gesturechange", gestureChange);
+      element.removeEventListener("gestureend", gestureEnd);
     };
   }, [wheelOptions, setCamera, gesture]);
 
@@ -667,6 +735,38 @@ export function Canvas({
     }
 
     e.currentTarget.setPointerCapture(e.pointerId);
+
+    if (readOnly) {
+      if (temporaryNavigation === "pan" || tool === "Hand" || e.button === 1) {
+        start({ kind: "pan", camera, start: point });
+
+        return;
+      }
+
+      const scene = indexScene(doc, e.currentTarget);
+      const direct = e.target instanceof Element ? canvasLayer(e.target) : null;
+      const id = direct?.dataset.id;
+      const deep = e.ctrlKey || e.metaKey;
+
+      const hit =
+        id === undefined
+          ? undefined
+          : pointerTarget(
+              scene,
+              LayerId.make(id),
+              selection,
+              deep || deepSelection ? "deep" : "shallow",
+            );
+
+      start({
+        kind: "pan",
+        camera,
+        start: point,
+        click: { id: hit?.id, additive: e.shiftKey },
+      });
+
+      return;
+    }
 
     if (temporaryNavigation === "pan" || tool === "Hand" || e.button === 1) {
       start({ kind: "pan", camera, start: point });
@@ -926,6 +1026,15 @@ export function Canvas({
 
     if (!e.isPrimary || gesture === null) return;
     const point = location(e);
+
+    if (
+      gesture.kind === "pan" &&
+      gesture.click !== undefined &&
+      !dragMoved.current &&
+      Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) < 3
+    )
+      return;
+
     const { currentTarget, clientX, clientY, shiftKey, altKey, ctrlKey, metaKey } = e;
 
     const pointer: DragPointer = {
@@ -966,6 +1075,19 @@ export function Canvas({
           x: gesture.camera.x + point.x - gesture.start.x,
           y: gesture.camera.y + point.y - gesture.start.y,
         });
+      } else if (gesture.click !== undefined) {
+        const { id, additive } = gesture.click;
+
+        if (id === undefined) {
+          if (!additive) setSelection(new Set());
+        } else {
+          const next = new Set(additive ? selection : []);
+
+          if (additive && next.has(id)) next.delete(id);
+          else next.add(id);
+
+          setSelection(next);
+        }
       }
     } else if (gesture.kind === "marquee")
       setSelection(marqueeResult(gesture, location(e), selection, camera));
@@ -1076,9 +1198,11 @@ export function Canvas({
   const cursor =
     pending?.kind === "copy"
       ? "copy"
-      : gesture?.kind === "pan" || panning
-        ? "grab"
-        : (temporaryNavigation ?? (tool === "Select" ? "default" : "crosshair"));
+      : gesture?.kind === "pan"
+        ? "grabbing"
+        : panning
+          ? "grab"
+          : (temporaryNavigation ?? (readOnly || tool === "Select" ? "default" : "crosshair"));
 
   const grid = 24 * camera.zoom;
 
@@ -1097,7 +1221,14 @@ export function Canvas({
             return;
           }
 
-          if (event.altKey || event.shiftKey || selection.size !== 1 || outlines.size !== 1) return;
+          if (
+            readOnly ||
+            event.altKey ||
+            event.shiftKey ||
+            selection.size !== 1 ||
+            outlines.size !== 1
+          )
+            return;
           const menu = layersAt(event.currentTarget, active, point);
 
           const selectedLayer = menu.layers.find((layer) => outlines.has(layer.id));
@@ -1107,13 +1238,15 @@ export function Canvas({
           setPicker({ kind: "copy", styles: selectedLayer.group !== true, ...point });
         }}
         onDragOver={(event) => {
+          if (readOnly) return;
+
           if (event.dataTransfer.types.includes("Files")) {
             event.preventDefault();
             event.dataTransfer.dropEffect = "copy";
           }
         }}
         onDrop={(event) => {
-          if (!event.dataTransfer.files.length) return;
+          if (readOnly || !event.dataTransfer.files.length) return;
           event.preventDefault();
           const rect = event.currentTarget.getBoundingClientRect();
           void dropImages(Array.from(event.dataTransfer.files), {
@@ -1123,6 +1256,7 @@ export function Canvas({
         }}
         ref={stage}
         className="stage"
+        data-readonly={readOnly ? "true" : undefined}
         data-gesture={gesture?.kind ?? (pen.dragging ? "pen" : undefined)}
         data-gradient-snap={drop?.gradient?.snapped === true ? true : undefined}
         data-navigation={temporaryNavigation ?? undefined}
@@ -1134,6 +1268,7 @@ export function Canvas({
         }}
         onDoubleClick={(e) => {
           if (
+            readOnly ||
             e.target instanceof HTMLInputElement ||
             e.target instanceof HTMLTextAreaElement ||
             temporaryNavigation !== null ||
@@ -1201,7 +1336,7 @@ export function Canvas({
             camera.zoom,
             editor,
             pending?.kind === "copy" ? pending.marker : pending,
-            outlines.size === 1,
+            !readOnly && outlines.size === 1,
             visibleRoots,
           )}
           {pen.overlay}
@@ -1248,6 +1383,7 @@ export function Canvas({
             : null}
           {guided.size > 0 || projected.size > 0 || outlines.size > 1 ? (
             <SelectionOverlay
+              readOnly={readOnly}
               gradientIndex={editingPaint ? fillIndex : undefined}
               doc={previewDoc}
               selected={projected}
@@ -1337,6 +1473,7 @@ function LiveCss({
 
 /** Keep selection controls outside opacity groups while tracking layout and scrolling. */
 function SelectionOverlay({
+  readOnly,
   gradientIndex,
   guided,
   doc,
@@ -1344,6 +1481,7 @@ function SelectionOverlay({
   selected,
   zoom,
 }: {
+  readOnly: boolean;
   doc: Sheet;
   selected: ReadonlySet<LayerId>;
   gradientIndex: number | undefined;
@@ -1384,11 +1522,13 @@ function SelectionOverlay({
           guided={guided}
           zoom={zoom}
           handles={
-            gradientIndex !== undefined
-              ? { gradientIndex }
-              : outlines.size === 1
-                ? "transform"
-                : "none"
+            readOnly
+              ? "none"
+              : gradientIndex !== undefined
+                ? { gradientIndex }
+                : outlines.size === 1
+                  ? "transform"
+                  : "none"
           }
         />
       )}
@@ -1397,7 +1537,7 @@ function SelectionOverlay({
           className="group-bounds"
           style={{ left: group.x, top: group.y, width: group.width, height: group.height }}
         >
-          <TransformHandles scene={scene} zoom={zoom} />
+          {readOnly ? null : <TransformHandles scene={scene} zoom={zoom} />}
         </div>
       )}
     </div>
