@@ -568,8 +568,14 @@ The Local MCP panel now provides ready-to-use setup templates for Claude Code, C
 
 The [MCP setup tests](../apps/editor/e2e/mcp-setup.spec.ts) enable a read-only session, copy Cursor's JSON config, parse its endpoint and header, connect a real MCP SDK client (`cursor-agent 1.2.0`), verify that the panel transitions from waiting to `Connected to cursor-agent 1.2.0`, verify zero credential presence in DOM markup or local storage, switch presets, disconnect and confirm HTTP 401 revocation. I inspected both the waiting and connected panels in Chromium. [Client setup tests](../apps/editor/src/mcp-clients.test.ts) verify JSON, TOML and POSIX shell quoting. Direct comparison remains pending.
 
+## sRGB and Display P3 color gamut
+
+Draftroom now accepts both hex sRGB (`#rrggbb`) and Display P3 (`color(display-p3 r g b)`) colors across fills, strokes, text strokes, gradients, shadows and color tokens while keeping opacity separate. Conversions pass through linear light only when switching spaces, and out-of-sRGB-gamut P3 coordinates are preserved without clipping until explicitly converted to sRGB.
+
+The shared [color picker](../apps/editor/src/color-picker.tsx) detects the active color space automatically, shows an out-of-gamut warning when a P3 paint exceeds sRGB and commits each edit in one undo step. The [gamut browser tests](../apps/editor/e2e/color-gamut.spec.ts) verify automatic space detection, P3 channel editing, HTML import, Layer CSS, offline HTML, SVG, Tailwind and color-managed PNG exports alongside reload and undo. [Core color tests](../packages/core/src/color.test.ts) cover linear-light conversion, gamut boundaries and malformed P3 rejection. Multi-display hardware checks and direct Paper comparison remain pending.
+
 ## Next
 
-Continue with `mcp.browser-tools` (WebMCP in the browser editor), then `artboards.breakpoint-variants`, `rendering.color-gamut` and reusable components (`components.*`). Team workspaces and collaboration remain outside version one.
+Continue integrating the active Wave 1 branches (`mcp.browser-tools`, `artboards.breakpoint-variants`, `text.rich-ranges`, `components.*`, `rendering.shaders-and-textures`, `import.figma-clipboard`, `import.web-snapshot`, `rendering.vector-and-svg` and `rendering.high-dpi-performance`). Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

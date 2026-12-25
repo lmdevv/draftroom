@@ -1173,17 +1173,17 @@
       "id": "rendering.color-gamut",
       "area": "rendering",
       "title": "Edit sRGB and Display P3 colors",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Open the color picker for an sRGB fill and a wide-gamut fill and edit each in its color space.",
       "acceptanceCriteria": [
         "Select the matching color space automatically and compare displayed values in each tab.",
         "Preserve color intent across edits, save, reload and export. Compare the result on displays with different gamut support."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/color-gamut.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper describes automatic gamut detection at https://paper.design/build-log. Draftroom currently stores hex colors."
+      "notes": "Draftroom accepts #rrggbb hex and color(display-p3 r g b) across fills, strokes, text strokes, gradient stops, shadows and color tokens while preserving alpha separately. The shared color picker detects sRGB vs Display P3 automatically, supports channel editing and out-of-gamut warnings, and preserves P3 through save, reload, HTML import, CSS, React, Tailwind, SVG and color-managed PNG export. Unit tests live in packages/core/src/color.test.ts. Multi-display and direct Paper comparison remain pending."
     },
     {
       "id": "rendering.box-shadows",
