@@ -6,20 +6,21 @@ const root = resolve(import.meta.dirname, "..");
 
 const outDir = resolve(root, "dist");
 
-const nodeExternal = [
+const relayExternal = [
   ...builtinModules,
   ...builtinModules.map((name) => "node:" + name),
-  "electron",
-  "oxc-parser",
   "bufferutil",
   "utf-8-validate",
 ];
+
+const nodeExternal = [...relayExternal, "electron", "oxc-parser"];
 
 async function bundleEntry(
   entry: string,
   fileName: string,
   format: "es" | "cjs",
   emptyOutDir: boolean,
+  external: readonly string[] = nodeExternal,
 ) {
   await build({
     configFile: false,
@@ -33,7 +34,7 @@ async function bundleEntry(
       minify: false,
       sourcemap: false,
       rollupOptions: {
-        external: nodeExternal,
+        external: [...external],
         output: {
           format,
           entryFileNames: fileName,
@@ -47,6 +48,8 @@ async function bundleEntry(
 await bundleEntry("src/electron-main.ts", "main.mjs", "es", true);
 
 await bundleEntry("src/test-entry.ts", "test-entry.mjs", "es", false);
+
+await bundleEntry("src/mcp-relay-cli.ts", "mcp-relay.mjs", "es", false, relayExternal);
 
 await bundleEntry("src/preload.ts", "preload.cjs", "cjs", false);
 

@@ -98,10 +98,17 @@ it("restores signed bounds and recent paths, updates files by rename and rejects
     expect(
       await exchange(ws, request.Open.make({ path: join(temp.root, "window.json") })),
     ).toMatchObject({ _tag: "Error" });
-    expect((await temp.entries()).toSorted()).toEqual(["dist", "sample.draftroom", "window.json"]);
+    expect((await temp.entries()).toSorted()).toEqual([
+      "dist",
+      "mcp-relay.json",
+      "sample.draftroom",
+      "window.json",
+    ]);
   } finally {
     await first.close();
   }
+
+  expect((await temp.entries()).toSorted()).toEqual(["dist", "sample.draftroom", "window.json"]);
 
   const next = await start(temp.root, temp.dist);
 

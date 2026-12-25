@@ -20,6 +20,7 @@ import { disk, windowState } from "./window-state.ts";
 import { documents } from "./documents.ts";
 import { localFonts } from "./local-fonts.ts";
 import { createRecoveryStore, type RecoveryRecord } from "./recovery.ts";
+import { createMcpRelayHub } from "./mcp-relay-hub.ts";
 import { shellHtml, shellScript } from "./shell-html.ts";
 
 class StartupError extends Schema.TaggedError<StartupError, { readonly brand: unique symbol }>()(
@@ -165,9 +166,13 @@ export type DesktopHostOptions = {
   readonly remoteImage?: RemoteImageOptions;
   readonly figmaFetch?: FigmaProxyFetch;
   readonly onTabDirtyChange?: (tabId: string, dirty: boolean) => void;
+  readonly relayCliPath?: string | undefined;
+  readonly preferredPort?: number | undefined;
+  readonly getUid?: (() => number | undefined) | undefined;
 };
 
 function createHost(
+  directory: string,
   dist: string,
   index: string,
   settings: Effect.Success<ReturnType<typeof windowState>>,
@@ -177,6 +182,12 @@ function createHost(
 ) {
   const key = Redacted.make(crypto.randomUUID());
   const mcp = createMcpBridge();
+
+  const relay = createMcpRelayHub(directory, {
+    cliPath: options?.relayCliPath,
+    getUid: options?.getUid,
+  });
+
   const remoteImageHandler = createRemoteImageHandler(options?.remoteImage);
   const figmaImagesHandler = createFigmaImagesHandler(options?.figmaFetch);
   const ipc = new WebSocketServer({ noServer: true });
@@ -310,6 +321,7 @@ function createHost(
   }
 
   function disposeTab(tabId: string) {
+    relay.disposeTab(tabId);
     const entry = sessions.get(tabId);
 
     if (entry === undefined) return;
@@ -418,6 +430,8 @@ function createHost(
   });
 
   server.on("upgrade", (req, socket, head) => {
+    if (relay.upgradeRelay(req, socket, head)) return;
+
     if (
       req.headers.host !== host ||
       req.headers.origin !== "http://" + host ||
@@ -429,6 +443,8 @@ function createHost(
     }
 
     if (mcp.upgrade(req, socket, head)) return;
+
+    if (relay.upgradeTab(req, socket, head)) return;
 
     const tabId = parseDesktopTabId(req.url, host);
 
@@ -522,9 +538,13 @@ function createHost(
 
   return {
     start: Effect.gen(function* () {
-      const preferredPort = settings.preferredPort();
+      const preferredPort = options?.preferredPort ?? settings.preferredPort();
       const bound = yield* listen(server, preferredPort);
       host = bound.address;
+
+      yield* relay
+        .start(bound.port, host)
+        .pipe(Effect.mapError((error) => new StartupError({ message: error.message })));
 
       if (bound.fallbackFrom !== undefined) {
         portWarning =
@@ -564,6 +584,9 @@ function createHost(
         disposeTab,
         isTabDirty,
         dirty: anyDirty,
+        setActiveTab: relay.setActiveTab,
+        setRelayCliPath: relay.setCliPath,
+        relaySessions: relay.sessions,
         registerPrintDocument: (html: string) => {
           const token = crypto.randomUUID();
           printDocuments.set(token, html);
@@ -579,6 +602,7 @@ function createHost(
     }),
     close: () =>
       Effect.gen(function* () {
+        yield* relay.close();
         mcp.close();
 
         for (const client of ipc.clients) client.terminate();
@@ -616,7 +640,7 @@ export const startDesktop = Effect.fn("desktop.start")(function* (
 
   const fonts = yield* localFonts();
   const recovery = createRecoveryStore(directory);
-  const host = createHost(dist, html, settings, fonts, recovery, options);
+  const host = createHost(directory, dist, html, settings, fonts, recovery, options);
   yield* Effect.addFinalizer(host.close);
 
   return yield* host.start;

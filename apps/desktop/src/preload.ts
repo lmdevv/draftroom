@@ -12,11 +12,14 @@ import {
   type IpcSnapshotPayload,
   type IpcTabStatePayload,
 } from "@draftroom/editor/desktop-protocol";
+import { IpcMcpSetupResponse, type IpcMcpSetupRequest } from "@draftroom/editor/mcp-relay-protocol";
 import { Option, Predicate, Schema } from "effect";
 
 const decodeSaveResult = Schema.decodeUnknownOption(IpcSaveDialogResult);
 
 const decodeRename = Schema.decodeUnknownOption(IpcRenameDocumentPayload);
+
+const decodeMcpSetupResponse = Schema.decodeUnknownOption(IpcMcpSetupResponse);
 
 const api: DesktopPreload = {
   platform: process.platform,
@@ -96,6 +99,17 @@ const api: DesktopPreload = {
   },
   reportSaveResult: (outcome: typeof IpcSaveOutcome.Type) => {
     ipcRenderer.send(desktopIpcChannels.saveResult, { outcome });
+  },
+  mcpSetup: async (request: IpcMcpSetupRequest) => {
+    const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.mcpSetup, request);
+    const parsed = decodeMcpSetupResponse(result);
+
+    if (Option.isSome(parsed)) return parsed.value;
+
+    return IpcMcpSetupResponse.cases.SetupError.make({
+      code: "InvalidRequest",
+      message: "Unexpected response from Draftroom desktop setup handler.",
+    });
   },
 };
 

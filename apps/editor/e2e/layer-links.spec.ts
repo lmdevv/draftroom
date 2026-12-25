@@ -202,14 +202,15 @@ test("shared room links omit room tokens and resolve beside room auth fragments"
       );
 
       // Someone without access is refused by the room itself instead of being shown its content.
-      const guest = await ctx.newPage();
+      const guestContext = await browser.newContext();
+      const guest = await guestContext.newPage();
 
       try {
         await guest.goto(copied);
         await expect(guest.getByTestId("collab-access-error")).toBeVisible();
         await expect(guest.getByRole("button", { name: "Room Badge", exact: true })).toHaveCount(0);
       } finally {
-        await guest.close();
+        await guestContext.close();
       }
     } finally {
       await ctx.close();
