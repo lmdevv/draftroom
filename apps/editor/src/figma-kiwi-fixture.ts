@@ -700,6 +700,85 @@ export function encodeCommandsBlob(ops: readonly CommandBlobOp[]): Uint8Array {
   return out;
 }
 
+type VectorNetworkFixture = {
+  readonly vertices: readonly {
+    readonly x: number;
+    readonly y: number;
+    readonly styleID?: number;
+  }[];
+  readonly segments: readonly {
+    readonly start: number;
+    readonly end: number;
+    readonly tangentStart?: { readonly x: number; readonly y: number };
+    readonly tangentEnd?: { readonly x: number; readonly y: number };
+    readonly styleID?: number;
+  }[];
+  readonly regions?: readonly {
+    readonly windingRule: "NONZERO" | "EVENODD";
+    readonly loops: readonly (readonly number[])[];
+    readonly styleID?: number;
+  }[];
+};
+
+/** Encode a vector network in Figma's binary `vectorNetworkBlob` layout. */
+export function encodeVectorNetworkBlob(network: VectorNetworkFixture): Uint8Array {
+  const regions = network.regions ?? [];
+  let size = 12 + network.vertices.length * 12 + network.segments.length * 28;
+
+  for (const region of regions) {
+    size += 8;
+
+    for (const loop of region.loops) {
+      size += 4 + loop.length * 4;
+    }
+  }
+
+  const out = new Uint8Array(size);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, network.vertices.length, true);
+  view.setUint32(4, network.segments.length, true);
+  view.setUint32(8, regions.length, true);
+  let offset = 12;
+
+  for (const vertex of network.vertices) {
+    view.setUint32(offset, vertex.styleID ?? 0, true);
+    view.setFloat32(offset + 4, vertex.x, true);
+    view.setFloat32(offset + 8, vertex.y, true);
+    offset += 12;
+  }
+
+  for (const segment of network.segments) {
+    view.setUint32(offset, segment.styleID ?? 0, true);
+    view.setUint32(offset + 4, segment.start, true);
+    view.setFloat32(offset + 8, segment.tangentStart?.x ?? 0, true);
+    view.setFloat32(offset + 12, segment.tangentStart?.y ?? 0, true);
+    view.setUint32(offset + 16, segment.end, true);
+    view.setFloat32(offset + 20, segment.tangentEnd?.x ?? 0, true);
+    view.setFloat32(offset + 24, segment.tangentEnd?.y ?? 0, true);
+    offset += 28;
+  }
+
+  for (const region of regions) {
+    const windingBit = region.windingRule === "EVENODD" ? 1 : 0;
+    const styleWord = ((region.styleID ?? 0) << 1) | windingBit;
+    view.setUint32(offset, styleWord >>> 0, true);
+    view.setUint32(offset + 4, region.loops.length, true);
+    offset += 8;
+
+    for (const loop of region.loops) {
+      view.setUint32(offset, loop.length, true);
+      offset += 4;
+
+      for (const segmentIndex of loop) {
+        view.setUint32(offset, segmentIndex, true);
+        offset += 4;
+      }
+    }
+  }
+
+  return out;
+}
+
 /** Read a local clipboard capture file for opt-in manual verification against live Figma output. */
 export function readCaptureFixture(filePath: string): string {
   return readFileSync(filePath, "utf8");

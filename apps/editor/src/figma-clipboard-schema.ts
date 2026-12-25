@@ -86,6 +86,9 @@ const FigmaKiwiGuid = Schema.Struct({
   localID: Schema.Int,
 });
 
+/** Validated Figma Kiwi GUID. */
+export type FigmaKiwiGuid = typeof FigmaKiwiGuid.Type;
+
 const FigmaKiwiParentIndex = Schema.Struct({
   guid: FigmaKiwiGuid,
   position: Schema.String,
@@ -104,6 +107,9 @@ const FigmaKiwiMatrix = Schema.Struct({
   m11: finite,
   m12: finite,
 });
+
+/** Validated Figma Kiwi affine matrix. */
+export type FigmaKiwiMatrix = typeof FigmaKiwiMatrix.Type;
 
 const FigmaKiwiColor = Schema.Struct({
   r: unit,
@@ -134,6 +140,9 @@ const FigmaKiwiPaint = Schema.Struct({
   blendMode: optional(Schema.String),
 });
 
+/** Validated Figma Kiwi paint. */
+export type FigmaKiwiPaint = typeof FigmaKiwiPaint.Type;
+
 const FigmaKiwiEffect = Schema.Struct({
   type: optional(Schema.String),
   visible: optional(Schema.Boolean),
@@ -142,6 +151,9 @@ const FigmaKiwiEffect = Schema.Struct({
   radius: optional(finite),
   spread: optional(finite),
 });
+
+/** Validated Figma Kiwi effect. */
+export type FigmaKiwiEffect = typeof FigmaKiwiEffect.Type;
 
 const FigmaKiwiFontName = Schema.Struct({
   family: Schema.String,
@@ -191,6 +203,9 @@ const textStyleFields = {
 };
 
 const FigmaKiwiStyleOverride = Schema.Struct(textStyleFields);
+
+/** Validated per-run text style override. */
+export type FigmaKiwiStyleOverride = typeof FigmaKiwiStyleOverride.Type;
 
 const FigmaKiwiTextData = Schema.Struct({
   characters: Schema.String,
@@ -282,6 +297,9 @@ const commonNodeFields = {
 
 const FigmaKiwiOverride = Schema.Struct(commonNodeFields);
 
+/** Validated instance override entry. */
+export type FigmaKiwiOverride = typeof FigmaKiwiOverride.Type;
+
 const FigmaKiwiSymbolData = Schema.Struct({
   symbolID: optional(FigmaKiwiGuid),
   symbolOverrides: optional(Schema.Array(FigmaKiwiOverride)),
@@ -294,9 +312,15 @@ const FigmaKiwiNodeChange = Schema.Struct({
   derivedSymbolData: optional(Schema.Array(FigmaKiwiOverride)),
 });
 
+/** Validated Figma Kiwi node record. */
+export type FigmaKiwiNodeChange = typeof FigmaKiwiNodeChange.Type;
+
 const FigmaKiwiBlob = Schema.Struct({
   bytes: Schema.Uint8Array,
 });
+
+/** Validated binary vector blob. */
+export type FigmaKiwiBlob = typeof FigmaKiwiBlob.Type;
 
 const FigmaKiwiMessage = Schema.Struct({
   type: optional(Schema.String),
