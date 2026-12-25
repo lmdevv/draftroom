@@ -15,6 +15,7 @@ import {
   type DesktopFont,
   type IpcConfirmPayload,
   type IpcSaveDialogResult,
+  type IpcSaveOutcome,
   type IpcShellShortcut,
 } from "./desktop-protocol.ts";
 import { session } from "./session.ts";
@@ -182,7 +183,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   const [families, setFamilies] = useState<readonly Family[]>([]);
   const dirty = saved !== design;
 
-  function settleSave(outcome: "saved" | "cancelled" | "failed") {
+  function settleSave(outcome: typeof IpcSaveOutcome.Type) {
     if (!saveInFlight.current) return;
     saveInFlight.current = false;
     desktopPreload?.reportSaveResult(outcome);
@@ -292,6 +293,66 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       return;
     }
 
+    if (next === "Save" || next === "Save As") {
+      // Reuse the in-flight save's settlement if one is already running.
+      if (saveInFlight.current) return;
+
+      if (actions.busy() || pending.current !== null || dialogActive.current) {
+        desktopPreload?.reportSaveResult("failed");
+
+        return;
+      }
+
+      setError("");
+      saveInFlight.current = true;
+
+      if (next === "Save" && path) {
+        save(path, false);
+
+        return;
+      }
+
+      if (desktopPreload === undefined) {
+        setError("Native file dialogs require the Draftroom desktop app.");
+        settleSave("failed");
+
+        return;
+      }
+
+      dialogActive.current = true;
+
+      let chosen: typeof IpcSaveDialogResult.Type = {
+        path: null,
+        overwrite: false,
+      };
+
+      try {
+        const defaultPath =
+          path ||
+          (session.get().design.name.trim() || "Untitled").replaceAll(/[/\\:*?"<>|]/g, "-") +
+            ".draftroom";
+
+        chosen = await desktopPreload.chooseSaveFile(defaultPath);
+      } catch {
+        settleSave("failed");
+
+        return;
+      } finally {
+        dialogActive.current = false;
+      }
+
+      if (chosen.path !== null) {
+        save(
+          /\.draftroom$/i.test(chosen.path) ? chosen.path : chosen.path + ".draftroom",
+          chosen.overwrite,
+        );
+      } else {
+        settleSave("cancelled");
+      }
+
+      return;
+    }
+
     if (actions.busy() || pending.current || dialogActive.current) return;
     setError("");
 
@@ -336,51 +397,6 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         if (chosen !== null) {
           pending.current = session.get().design;
           send(request.Open.make({ path: chosen }));
-        }
-
-        break;
-      }
-
-      case "Save":
-      case "Save As": {
-        saveInFlight.current = true;
-
-        if (next === "Save" && path) {
-          save(path, false);
-          break;
-        }
-
-        if (desktopPreload === undefined) {
-          setError("Native file dialogs require the Draftroom desktop app.");
-          settleSave("failed");
-          break;
-        }
-
-        dialogActive.current = true;
-
-        let chosen: typeof IpcSaveDialogResult.Type = {
-          path: null,
-          overwrite: false,
-        };
-
-        try {
-          const defaultPath =
-            path ||
-            (session.get().design.name.trim() || "Untitled").replaceAll(/[/\\:*?"<>|]/g, "-") +
-              ".draftroom";
-
-          chosen = await desktopPreload.chooseSaveFile(defaultPath);
-        } finally {
-          dialogActive.current = false;
-        }
-
-        if (chosen.path !== null) {
-          save(
-            /\.draftroom$/i.test(chosen.path) ? chosen.path : chosen.path + ".draftroom",
-            chosen.overwrite,
-          );
-        } else {
-          settleSave("cancelled");
         }
 
         break;
@@ -469,15 +485,19 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         pending.current = null;
 
         const askOverwrite = async () => {
-          const accepted = await confirmDialog({
-            message: "Replace the existing document?",
-            detail: next.path,
-            confirmLabel: "Replace",
-            cancelLabel: "Cancel",
-          });
+          try {
+            const accepted = await confirmDialog({
+              message: "Replace the existing document?",
+              detail: next.path,
+              confirmLabel: "Replace",
+              cancelLabel: "Cancel",
+            });
 
-          if (accepted) save(next.path, true);
-          else settleSave("cancelled");
+            if (accepted) save(next.path, true);
+            else settleSave("cancelled");
+          } catch {
+            settleSave("failed");
+          }
         };
 
         void askOverwrite();
@@ -491,7 +511,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         setPath(next.path);
         setRecent(next.recent);
         setConflict(false);
-        settleSave("saved");
+        settleSave(stillDirty ? "dirty" : "saved");
       },
       Changed: (next) => {
         if (next.path === path) setConflict(true);
@@ -590,6 +610,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     function disconnected() {
       setReady(false);
       setError("Desktop disconnected. Download a copy before closing.");
+      settleSave("failed");
     }
 
     ws.addEventListener("close", disconnected);

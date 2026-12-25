@@ -71,7 +71,7 @@ export const desktopIpcChannels = {
 } as const;
 
 /** Settlement outcome reported by the editor after a Save or Save As attempt. */
-export const IpcSaveOutcome = Schema.Literals(["saved", "cancelled", "failed"]);
+export const IpcSaveOutcome = Schema.Literals(["saved", "cancelled", "failed", "dirty"]);
 
 /** Validated renderer-to-main save settlement payload. */
 export const IpcSaveResultPayload = Schema.Struct({

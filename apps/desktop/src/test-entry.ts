@@ -15,13 +15,21 @@ type QueuedSaveSelection =
   | { readonly path: null; readonly delayMs?: number }
   | null;
 
+type QueuedUnsavedClose =
+  | UnsavedCloseChoice
+  | { readonly choice: UnsavedCloseChoice; readonly delayMs?: number };
+
 type TestHarness = {
   readonly queueOpen: (path: string | null) => void;
   readonly queueSave: (selection: QueuedSaveSelection) => void;
   readonly queueConfirm: (answer: boolean) => void;
-  readonly queueUnsavedClose: (choice: UnsavedCloseChoice) => void;
+  readonly queueUnsavedClose: (choice: QueuedUnsavedClose) => void;
   readonly externalUrls: () => readonly string[];
-  readonly infoDialogs: () => readonly { readonly title: string; readonly message: string }[];
+  readonly infoDialogs: () => readonly {
+    readonly title: string;
+    readonly message: string;
+    readonly detail: string;
+  }[];
   readonly lastContextMenu: () => readonly ContextMenuSnapshotItem[];
   readonly clickContextMenu: (label: string) => boolean;
 };
@@ -36,11 +44,15 @@ const saveQueue: QueuedSaveSelection[] = [];
 
 const confirmQueue: boolean[] = process.env.DRAFTROOM_TEST_CONFIRM_STARTUP === "1" ? [true] : [];
 
-const unsavedCloseQueue: UnsavedCloseChoice[] = [];
+const unsavedCloseQueue: QueuedUnsavedClose[] = [];
 
 const externalUrls: string[] = [];
 
-const infoDialogs: { readonly title: string; readonly message: string }[] = [];
+const infoDialogs: {
+  readonly title: string;
+  readonly message: string;
+  readonly detail: string;
+}[] = [];
 
 let currentContextMenu: readonly TabContextMenuItem[] = [];
 
@@ -102,10 +114,27 @@ const dialogs: DialogProvider = {
       return Option.some({ path: next.path, overwrite: next.overwrite });
     }),
   confirm: () => Effect.sync(() => confirmQueue.shift() === true),
-  confirmUnsavedClose: () => Effect.sync(() => unsavedCloseQueue.shift() ?? "cancel"),
+  confirmUnsavedClose: () =>
+    Effect.promise(async () => {
+      const next = unsavedCloseQueue.shift();
+
+      if (next === undefined) return "cancel" as const;
+
+      if (Predicate.isString(next)) return next;
+
+      if (next.delayMs !== undefined && next.delayMs > 0) {
+        await new Promise((done) => setTimeout(done, next.delayMs));
+      }
+
+      return next.choice;
+    }),
   showInfo: (_parent, options) =>
     Effect.sync(() => {
-      infoDialogs.push({ title: options.title, message: options.message });
+      infoDialogs.push({
+        title: options.title,
+        message: options.message,
+        detail: options.detail,
+      });
     }),
 };
 

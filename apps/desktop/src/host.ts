@@ -160,10 +160,11 @@ function parseDesktopTabId(rawUrl: string | undefined, host: string): string | u
   }
 }
 
-/** Optional injectable network handlers for desktop host tests. */
+/** Optional injectable network and lifecycle hooks for the desktop host. */
 export type DesktopHostOptions = {
   readonly remoteImage?: RemoteImageOptions;
   readonly figmaFetch?: FigmaProxyFetch;
+  readonly onTabDirtyChange?: (tabId: string, dirty: boolean) => void;
 };
 
 function createHost(
@@ -285,9 +286,17 @@ function createHost(
     persistRecovery(tabId, entry);
   }
 
-  function dispatchToTab(tabId: string, command: typeof DesktopCommand.Type) {
+  function dispatchToTab(tabId: string, command: typeof DesktopCommand.Type): boolean {
     const entry = sessions.get(tabId);
-    entry?.files.dispatch(command);
+
+    if (entry === undefined || entry.socket?.readyState !== WebSocket.OPEN) return false;
+    entry.files.dispatch(command);
+
+    return true;
+  }
+
+  function isTabConnected(tabId: string): boolean {
+    return sessions.get(tabId)?.socket?.readyState === WebSocket.OPEN;
   }
 
   function openFileInTab(tabId: string, filePath: string) {
@@ -459,13 +468,19 @@ function createHost(
               conflict: snap.conflict,
             };
             persistRecovery(tabId, entry);
+            options?.onTabDirtyChange?.(tabId, snap.dirty);
 
             return;
+          }
+
+          if (DesktopRequest.guards.Dirty(parsed.value)) {
+            options?.onTabDirtyChange?.(tabId, parsed.value.dirty);
           }
 
           if (DesktopRequest.guards.Detach(parsed.value)) {
             entry.snapshot = undefined;
             persistRecovery(tabId, entry);
+            options?.onTabDirtyChange?.(tabId, false);
           }
         }
 
@@ -539,11 +554,13 @@ function createHost(
         moveBounds: settings.move,
         dispatch: (command: typeof DesktopCommand.Type) => dispatchToTab("default", command),
         dispatchToTab,
+        isTabConnected,
         openFileInTab,
         updateTabSnapshot,
         seedRecoveredTab,
-        listRecoveries: recovery.list,
-        clearRecoveries: recovery.clearAll,
+        scanRecoveries: recovery.scan,
+        removeRecoveries: recovery.removeMany,
+        flushRecoveries: recovery.flush,
         disposeTab,
         isTabDirty,
         dirty: anyDirty,
@@ -569,6 +586,7 @@ function createHost(
         yield* Effect.forEach(Array.from(sessions.values()), (entry) => entry.files.close());
         sessions.clear();
         printDocuments.clear();
+        yield* recovery.flush();
         yield* Effect.callback<void>((resume) => {
           server.close(() => resume(Effect.void));
           server.closeAllConnections();

@@ -44,7 +44,7 @@ import {
   type TabContextMenuItem,
 } from "./menu-template.ts";
 import { printPdfPages } from "./pdf-print.ts";
-import type { RecoveryRecord } from "./recovery.ts";
+import type { RecoveryRecord, RecoveryScan } from "./recovery.ts";
 import { TAB_BAR_HEIGHT } from "./shell-html.ts";
 import {
   adjacentTabId,
@@ -78,6 +78,7 @@ type TabEntry = {
   title: string;
   path: string;
   dirty: boolean;
+  dirtyRevision: number;
   hasSelection: boolean;
   readonly saveWaiters: Set<(outcome: SaveOutcome) => void>;
 };
@@ -204,12 +205,35 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
   await app.whenReady();
 
   const scope = Scope.makeUnsafe();
+  const windows = new Set<DesktopWindow>();
+
+  function findTabById(tabId: string): TabEntry | undefined {
+    for (const dw of windows) {
+      const match = dw.tabs.find((item) => item.id === tabId);
+
+      if (match !== undefined) return match;
+    }
+
+    return undefined;
+  }
 
   const host = await Effect.runPromise(
-    Scope.provide(startDesktop(profileDirectory, editorDist), scope),
+    Scope.provide(
+      startDesktop(profileDirectory, editorDist, {
+        onTabDirtyChange: (tabId, nextDirty) => {
+          const tab = findTabById(tabId);
+
+          if (tab === undefined) return;
+          tab.dirty = nextDirty;
+
+          if (nextDirty) tab.dirtyRevision += 1;
+          pushShellState(tab.window);
+        },
+      }),
+      scope,
+    ),
   );
 
-  const windows = new Set<DesktopWindow>();
   const tabsByWebContentsId = new Map<number, TabEntry>();
   const windowsByWebContentsId = new Map<number, DesktopWindow>();
   const pendingReloadFlushes = new Map<string, () => void>();
@@ -454,7 +478,12 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
   async function saveTabBeforeClose(tab: TabEntry): Promise<boolean> {
     if (!tab.dirty) return true;
 
-    if (tab.view.webContents.isDestroyed()) return false;
+    if (
+      tab.view.webContents.isDestroyed() ||
+      tab.view.webContents.isCrashed() ||
+      !host.isTabConnected(tab.id)
+    )
+      return false;
 
     const settled = new Promise<SaveOutcome>((done) => {
       tab.saveWaiters.add(done);
@@ -463,7 +492,22 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     dispatchCommandToTab(tab, "Save");
     const outcome = await settled;
 
-    return outcome === "saved";
+    if (outcome === "saved") {
+      tab.dirty = false;
+      pushShellState(tab.window);
+
+      return true;
+    }
+
+    if (outcome === "dirty") {
+      tab.dirty = true;
+      tab.dirtyRevision += 1;
+      pushShellState(tab.window);
+
+      return false;
+    }
+
+    return false;
   }
 
   function destroyTab(tab: TabEntry) {
@@ -552,9 +596,15 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     return true;
   }
 
-  async function approveWindowDirtyTabs(dw: DesktopWindow): Promise<boolean> {
+  async function approveWindowDirtyTabs(
+    dw: DesktopWindow,
+    decidedRevisions?: Map<string, number>,
+  ): Promise<boolean> {
     if (dw.win.isDestroyed()) return true;
-    const dirtyTabs = dw.tabs.filter((tab) => tab.dirty);
+
+    const dirtyTabs = dw.tabs.filter(
+      (tab) => tab.dirty && decidedRevisions?.get(tab.id) !== tab.dirtyRevision,
+    );
 
     if (dirtyTabs.length === 0) return true;
     focusWindow(dw);
@@ -573,23 +623,27 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
 
     if (choice === "cancel") return false;
 
-    if (choice === "save") {
-      const saveSequentially = async (index: number): Promise<boolean> => {
-        const tab = dirtyTabs[index];
+    if (choice === "discard") {
+      for (const tab of dirtyTabs) {
+        decidedRevisions?.set(tab.id, tab.dirtyRevision);
+      }
 
-        if (tab === undefined) return true;
-        activateTab(dw, tab.id, false);
-        const didSave = await saveTabBeforeClose(tab);
-
-        if (!didSave) return false;
-
-        return await saveSequentially(index + 1);
-      };
-
-      return await saveSequentially(0);
+      return true;
     }
 
-    return true;
+    const saveSequentially = async (index: number): Promise<boolean> => {
+      const tab = dirtyTabs[index];
+
+      if (tab === undefined) return true;
+      activateTab(dw, tab.id, false);
+      const didSave = await saveTabBeforeClose(tab);
+
+      if (!didSave) return false;
+
+      return await saveSequentially(index + 1);
+    };
+
+    return await saveSequentially(0);
   }
 
   async function requestCloseWindow(dw: DesktopWindow): Promise<boolean> {
@@ -610,67 +664,84 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
   }
 
   async function runQuitSequence(): Promise<void> {
-    const openWindows = Array.from(windows);
+    try {
+      const decidedRevisions = new Map<string, number>();
 
-    const approveSequentially = async (index: number): Promise<boolean> => {
-      const dw = openWindows[index];
+      const approveUntilClean = async (): Promise<boolean> => {
+        const openWindows = Array.from(windows);
 
-      if (dw === undefined) return true;
+        const approvePass = async (index: number): Promise<boolean> => {
+          const dw = openWindows[index];
 
-      if (dw.win.isDestroyed()) return await approveSequentially(index + 1);
+          if (dw === undefined) return true;
 
-      if (dw.saveTimer !== undefined) {
-        clearTimeout(dw.saveTimer);
-        dw.saveTimer = undefined;
-      }
+          if (dw.win.isDestroyed()) return await approvePass(index + 1);
 
-      if (!dw.win.isMinimized() && !dw.win.isMaximized()) {
-        const next = parseBounds(dw.win.getBounds());
+          if (dw.saveTimer !== undefined) {
+            clearTimeout(dw.saveTimer);
+            dw.saveTimer = undefined;
+          }
 
-        if (next !== undefined) void queueBoundsSave(next);
-      }
+          if (!dw.win.isMinimized() && !dw.win.isMaximized()) {
+            const next = parseBounds(dw.win.getBounds());
 
-      dw.closingPrompt = true;
+            if (next !== undefined) void queueBoundsSave(next);
+          }
 
-      try {
-        if (!(await approveWindowDirtyTabs(dw))) return false;
-      } finally {
-        dw.closingPrompt = false;
-      }
+          dw.closingPrompt = true;
 
-      return await approveSequentially(index + 1);
-    };
+          try {
+            if (!(await approveWindowDirtyTabs(dw, decidedRevisions))) return false;
+          } finally {
+            dw.closingPrompt = false;
+          }
 
-    const approved = await approveSequentially(0);
+          return await approvePass(index + 1);
+        };
 
-    if (!approved) {
-      quitState = "idle";
+        if (!(await approvePass(0))) return false;
 
-      return;
-    }
-
-    quitState = "confirmed";
-
-    for (const dw of windows) {
-      dw.forceClose = true;
-
-      for (const tab of dw.tabs) {
-        host.disposeTab(tab.id);
-      }
-    }
-
-    if (!closed && !closingHost) {
-      closingHost = true;
-
-      try {
-        await pendingBoundsSave;
-        await Effect.runPromise(
-          host.clearRecoveries().pipe(Effect.catchTag("DiskError", () => Effect.void)),
+        // Re-check all open windows in case a user or MCP edit dirtied a tab while a prompt was open.
+        const hasUndecidedDirty = Array.from(windows).some(
+          (dw) =>
+            !dw.win.isDestroyed() &&
+            dw.tabs.some((tab) => tab.dirty && decidedRevisions.get(tab.id) !== tab.dirtyRevision),
         );
-        await shutdown();
-      } finally {
-        app.exit(0);
+
+        return hasUndecidedDirty ? await approveUntilClean() : true;
+      };
+
+      const approved = await approveUntilClean();
+
+      if (!approved) {
+        quitState = "idle";
+
+        return;
       }
+
+      quitState = "confirmed";
+
+      for (const dw of windows) {
+        dw.forceClose = true;
+
+        for (const tab of dw.tabs) {
+          host.disposeTab(tab.id);
+        }
+      }
+
+      if (!closed && !closingHost) {
+        closingHost = true;
+
+        try {
+          await pendingBoundsSave;
+          await Effect.runPromise(host.flushRecoveries());
+          await shutdown();
+        } finally {
+          app.exit(0);
+        }
+      }
+    } catch {
+      quitState = "idle";
     }
   }
 
@@ -767,6 +838,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       title: optionsForTab?.recovery?.title ?? "Untitled",
       path: optionsForTab?.recovery?.path ?? "",
       dirty: optionsForTab?.recovery?.dirty ?? false,
+      dirtyRevision: optionsForTab?.recovery?.dirty === true ? 1 : 0,
       hasSelection: false,
       saveWaiters: new Set(),
     };
@@ -1006,14 +1078,18 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       if (lastFocusedWindow === dw) lastFocusedWindow = Array.from(windows)[0];
     });
 
-    await win.loadURL(Redacted.value(host.shellUrl()));
-
     if (init?.existingTab !== undefined) {
       const moved = init.existingTab;
       moved.window = dw;
       dw.tabs.push(moved);
       dw.activeTabId = moved.id;
       win.contentView.addChildView(moved.view);
+      layoutWindow(dw);
+    }
+
+    await win.loadURL(Redacted.value(host.shellUrl()));
+
+    if (init?.existingTab !== undefined) {
       layoutWindow(dw);
       pushShellState(dw);
     } else if (init?.recoveries !== undefined && init.recoveries.length > 0) {
@@ -1273,7 +1349,13 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       decodeTabStatePayload(payload).pipe(
         Effect.tap((next) =>
           Effect.sync(() => {
-            tab.title = next.title.length > 0 ? next.title : "Untitled";
+            const nextTitle = next.title.length > 0 ? next.title : "Untitled";
+
+            if (next.dirty && (!tab.dirty || nextTitle !== tab.title || next.path !== tab.path)) {
+              tab.dirtyRevision += 1;
+            }
+
+            tab.title = nextTitle;
             tab.path = next.path;
             tab.dirty = next.dirty;
             tab.hasSelection = next.hasSelection;
@@ -1295,6 +1377,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       decodeSnapshotPayload(payload).pipe(
         Effect.tap((next) =>
           Effect.sync(() => {
+            if (next.dirty) tab.dirtyRevision += 1;
             host.updateTabSnapshot(tab.id, {
               title: tab.title,
               path: next.path,
@@ -1412,12 +1495,17 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
 
   refreshMenu();
 
-  const emptyRecoveries: readonly RecoveryRecord[] = [];
+  const emptyScan: RecoveryScan = {
+    records: [],
+    unreadable: [],
+    directory: join(profileDirectory, "recovery"),
+  };
 
-  const recoveries = await Effect.runPromise(
-    host.listRecoveries().pipe(Effect.orElseSucceed(() => emptyRecoveries)),
+  const scanned = await Effect.runPromise(
+    host.scanRecoveries().pipe(Effect.orElseSucceed(() => emptyScan)),
   );
 
+  const recoveries = scanned.records;
   let restoredRecords: readonly RecoveryRecord[] = [];
 
   if (recoveries.length > 0) {
@@ -1441,9 +1529,29 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       restoredRecords = recoveries;
     } else {
       await Effect.runPromise(
-        host.clearRecoveries().pipe(Effect.catchTag("DiskError", () => Effect.void)),
+        host
+          .removeRecoveries(recoveries.map((record) => record.tabId))
+          .pipe(Effect.catchTag("DiskError", () => Effect.void)),
       );
     }
+  }
+
+  if (scanned.unreadable.length > 0 && dialogs.showInfo !== undefined) {
+    await Effect.runPromise(
+      dialogs.showInfo(undefined, {
+        title: "Unreadable Recovery Files Preserved",
+        message:
+          scanned.unreadable.length === 1
+            ? "1 recovery file could not be read and was kept on disk."
+            : String(scanned.unreadable.length) +
+              " recovery files could not be read and were kept on disk.",
+        detail:
+          "Draftroom did not delete unreadable recovery data. Inspect or move these files in " +
+          scanned.directory +
+          ":\n" +
+          scanned.unreadable.join("\n"),
+      }),
+    );
   }
 
   const launchPaths = pendingOpenPaths.splice(0);

@@ -23,13 +23,23 @@ type QueuedSaveSelection =
   | { readonly path: null; readonly delayMs?: number }
   | null;
 
+type QueuedUnsavedClose =
+  | "save"
+  | "discard"
+  | "cancel"
+  | { readonly choice: "save" | "discard" | "cancel"; readonly delayMs?: number };
+
 type TestHarness = {
   readonly queueOpen: (path: string | null) => void;
   readonly queueSave: (selection: QueuedSaveSelection) => void;
   readonly queueConfirm: (answer: boolean) => void;
-  readonly queueUnsavedClose: (choice: "save" | "discard" | "cancel") => void;
+  readonly queueUnsavedClose: (choice: QueuedUnsavedClose) => void;
   readonly externalUrls: () => readonly string[];
-  readonly infoDialogs: () => readonly { readonly title: string; readonly message: string }[];
+  readonly infoDialogs: () => readonly {
+    readonly title: string;
+    readonly message: string;
+    readonly detail: string;
+  }[];
   readonly lastContextMenu: () => readonly ContextMenuSnapshotItem[];
   readonly clickContextMenu: (label: string) => boolean;
 };
@@ -56,10 +66,7 @@ async function queueConfirm(electronApp: ElectronApplication, answer: boolean) {
   }, answer);
 }
 
-async function queueUnsavedClose(
-  electronApp: ElectronApplication,
-  choice: "save" | "discard" | "cancel",
-) {
+async function queueUnsavedClose(electronApp: ElectronApplication, choice: QueuedUnsavedClose) {
   await electronApp.evaluate((_electron, nextChoice) => {
     globalThis.draftroomTestHarness?.queueUnsavedClose(nextChoice);
   }, choice);
@@ -1271,6 +1278,182 @@ test("Stable port persists preferences across restarts, isolates tabs, enforces 
     );
   } finally {
     await restarted.close();
+  }
+});
+
+test("Quit/close handles busy state, in-flight edits during save, MCP edits during quit prompt, and preserves unreadable recovery files", async () => {
+  const info = test.info();
+  const profile = info.outputPath("edge-quit-profile");
+  const recoveryDir = resolve(profile, "recovery");
+  await mkdir(recoveryDir, { recursive: true });
+
+  // Finding 5: seed an unreadable recovery file before startup.
+  const corruptRecovery = resolve(recoveryDir, "corrupt.json");
+  await writeFile(corruptRecovery, "{corrupt recovery data");
+
+  const fileA = info.outputPath("EdgeA.draftroom");
+  const fileB = info.outputPath("EdgeB.draftroom");
+  const inFlightFile = info.outputPath("InFlight.draftroom");
+  await writeFile(fileA, makeDoc("EdgeA", "InitialA", "Inter Variable"));
+  await writeFile(fileB, makeDoc("EdgeB", "InitialB", "Inter Variable"));
+
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const shell = await firstShellPage(electronApp);
+    const tabA = await firstEditorPage(electronApp);
+    await expect(tabA.getByLabel("Draftroom menu")).toBeEnabled();
+
+    // Finding 5: startup informed the user where unreadable recovery files were kept.
+    const infos = await electronApp.evaluate(
+      () => globalThis.draftroomTestHarness?.infoDialogs() ?? [],
+    );
+
+    expect(infos).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          title: "Unreadable Recovery Files Preserved",
+          detail: expect.stringContaining(corruptRecovery),
+        }),
+      ]),
+    );
+
+    await queueOpen(electronApp, fileA);
+    await button(tabA, "Open document").click();
+    await expect(tabA.getByLabel("Document name")).toHaveValue("EdgeA");
+
+    // Finding 1a: when actions.busy() is true (eyedropper sample mode), Quit -> Save settles
+    // cleanly without hanging and resets quitState so subsequent quits still work.
+    await tabA.getByLabel("Document name").fill("Busy Edit");
+    await tabA.getByLabel("Document name").press("Enter");
+    await expect(shell.locator('[role="tab"]').first()).toHaveAttribute("data-dirty", "true");
+
+    await tabA.keyboard.press("i");
+    await queueUnsavedClose(electronApp, "save");
+    await electronApp.evaluate(({ app }) => {
+      setTimeout(() => app.quit(), 20);
+    });
+    await tabA.waitForTimeout(400);
+    expect(shellPages(electronApp).length).toBe(1);
+    await tabA.keyboard.press("Escape");
+
+    // Save EdgeA cleanly so it starts clean for Finding 3.
+    await tabA.keyboard.press("Control+s");
+    await expect(shell.locator('[role="tab"]').first()).toHaveAttribute("data-dirty", "false");
+
+    // Finding 1b + 2: on a second tab, start a slow Save As and also test edit-during-save.
+    await shell.getByLabel("New tab").click();
+    await expect(shell.locator('[role="tab"]')).toHaveCount(2);
+    const tabMidId = await shell.locator('[role="tab"]').nth(1).getAttribute("data-tab-id");
+
+    if (tabMidId === null) throw new Error("Missing tabMid");
+    const tabMid = await editorPageForTab(electronApp, tabMidId);
+    await expect(tabMid.getByLabel("Draftroom menu")).toBeEnabled();
+
+    // Delay the Saved WS reply once so we can edit while the save is in flight (Finding 2).
+    await tabMid.routeWebSocket(/\/desktop/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((msg) => server.send(msg));
+      server.onMessage((msg) => {
+        if (!(msg instanceof Buffer) && msg.includes('"_tag":"Saved"')) {
+          setTimeout(() => ws.send(msg), 350);
+
+          return;
+        }
+
+        ws.send(msg);
+      });
+    });
+
+    // Reload tabMid so the WebSocket route attaches, then make an edit.
+    const reloaded = tabMid.waitForEvent("load");
+    await tabMid.keyboard.press("Control+r");
+    await reloaded;
+    await expect(tabMid.getByLabel("Draftroom menu")).toBeEnabled();
+
+    await tabMid.getByLabel("Document name").fill("First Version");
+    await tabMid.getByLabel("Document name").press("Enter");
+    await expect(shell.locator('[role="tab"]').nth(1)).toHaveAttribute("data-dirty", "true");
+
+    // Finding 1b: start a slow Save As, then trigger Close Tab while the save is already running.
+    // While Saved is delayed (350ms), edit to "Newer Version": Finding 2 must abort closing!
+    await queueSave(electronApp, { path: inFlightFile, overwrite: true, delayMs: 250 });
+    await queueUnsavedClose(electronApp, "save");
+    await tabMid.keyboard.press("Control+s");
+    await tabMid.waitForTimeout(80);
+    await shell.locator('[role="tab"]').nth(1).locator(".tab-close").click();
+
+    // Wait for save dialog to finish and WS Save to be in flight, then type a newer edit.
+    await tabMid.waitForTimeout(260);
+    await tabMid.getByLabel("Document name").fill("Newer Version");
+    await tabMid.getByLabel("Document name").press("Enter");
+
+    // After delayed Saved arrives, stillDirty was true -> close must be aborted so Newer Version is kept!
+    await tabMid.waitForTimeout(550);
+    await expect(shell.locator('[role="tab"]')).toHaveCount(2);
+    await expect(tabMid.getByLabel("Document name")).toHaveValue("Newer Version");
+    await expect(shell.locator('[role="tab"]').nth(1)).toHaveAttribute("data-dirty", "true");
+
+    // Discard tabMid cleanly so we can set up Finding 3 with Window 1 (EdgeA) + Window 2 (EdgeB).
+    await queueUnsavedClose(electronApp, "discard");
+    await shell.locator('[role="tab"]').nth(1).locator(".tab-close").click();
+    await expect(shell.locator('[role="tab"]')).toHaveCount(1);
+
+    // Connect MCP to Window 1's clean tabA (EdgeA).
+    await shell.locator('[role="tab"]').first().click();
+    const mcpA = await connectMcp(electronApp, tabA);
+
+    try {
+      // Open EdgeB in a second tab, dirty it, and move it to Window 2.
+      await shell.getByLabel("New tab").click();
+      await expect(shell.locator('[role="tab"]')).toHaveCount(2);
+      const tabBId = await shell.locator('[role="tab"]').nth(1).getAttribute("data-tab-id");
+
+      if (tabBId === null) throw new Error("Missing tabB");
+      const tabB = await editorPageForTab(electronApp, tabBId);
+      await expect(tabB.getByLabel("Draftroom menu")).toBeEnabled();
+      await queueOpen(electronApp, fileB);
+      await button(tabB, "Open document").click();
+      await expect(tabB.getByLabel("Document name")).toHaveValue("EdgeB");
+      await tabB.getByLabel("Document name").fill("EdgeB Modified");
+      await tabB.getByLabel("Document name").press("Enter");
+      await expect(shell.locator('[role="tab"]').nth(1)).toHaveAttribute("data-dirty", "true");
+
+      await shell.locator('[role="tab"]').nth(1).click({ button: "right" });
+      await electronApp.evaluate(() =>
+        globalThis.draftroomTestHarness?.clickContextMenu("Move to New Window"),
+      );
+      await expect.poll(() => shellPages(electronApp).length).toBe(2);
+
+      // Finding 3: Window 1 (EdgeA) is clean when quit starts. Window 2's prompt stays open 450ms.
+      // While Window 2's prompt is open, MCP edits Window 1's EdgeA -> quit must re-check and
+      // prompt Window 1 instead of exiting and dropping the MCP edit!
+      const exited = electronApp.waitForEvent("close", { timeout: 10000 });
+      await queueUnsavedClose(electronApp, { choice: "save", delayMs: 450 });
+      await queueUnsavedClose(electronApp, "save");
+
+      await electronApp.evaluate(({ app }) => {
+        setTimeout(() => app.quit(), 20);
+      });
+
+      await tabA.waitForTimeout(150);
+      await invoke(mcpA, "set_text_content", {
+        updates: [{ nodeId: "sign", html: "MCP Edit During Quit Prompt" }],
+      });
+
+      await exited;
+    } finally {
+      await mcpA.close().catch(() => undefined);
+    }
+
+    // Both EdgeB and the mid-quit MCP edit on EdgeA must be saved to disk!
+    expect(await readFile(fileB, "utf8")).toContain('"EdgeB Modified"');
+    expect(await readFile(fileA, "utf8")).toContain("MCP Edit During Quit Prompt");
+
+    // Finding 5: clean quit must NEVER delete the unreadable recovery file.
+    expect(await readFile(corruptRecovery, "utf8")).toBe("{corrupt recovery data");
+  } finally {
+    await electronApp.close().catch(() => undefined);
   }
 });
 

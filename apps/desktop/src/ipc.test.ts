@@ -197,6 +197,9 @@ describe("desktop IPC decoding", () => {
     expect(await Effect.runPromise(decodeSaveResultPayload({ outcome: "cancelled" }))).toEqual({
       outcome: "cancelled",
     });
+    expect(await Effect.runPromise(decodeSaveResultPayload({ outcome: "dirty" }))).toEqual({
+      outcome: "dirty",
+    });
 
     const badSave = await Effect.runPromiseExit(decodeSaveResultPayload({ outcome: "timeout" }));
     expect(Exit.isFailure(badSave)).toBe(true);
