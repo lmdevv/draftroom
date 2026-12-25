@@ -1,5 +1,8 @@
 import { desktopKey } from "./desktop-access.ts";
 import { figmaJson, figmaPayload, importFigma, type MissingFigmaImage } from "./import-figma.ts";
+import { decodeFigmaClipboard, isFigmaBinaryClipboard } from "./figma-clipboard.ts";
+import { importFigmaArchive } from "./figma-kiwi-translate.ts";
+import { remapMissingFigmaImages, type PendingFigmaImages } from "./figma-images.ts";
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
@@ -618,22 +621,45 @@ const figmaLayers = Effect.fn("document.figmaLayers")(function* (
   text: string,
   fresh: () => LayerId,
 ) {
+  if (isFigmaBinaryClipboard(text)) {
+    const archive = yield* decodeFigmaClipboard(text);
+    const { design, omissions, missingImages } = yield* importFigmaArchive(archive, fresh);
+
+    if (design.pages.length > 1) omissions.push("page boundaries");
+
+    return {
+      layers: design.pages.flatMap((page) => page.layers),
+      omissions,
+      missingImages,
+      fileKey: archive.meta.fileKey ?? null,
+    };
+  }
+
   const payload = yield* figmaPayload(text);
 
   if (svgMarkup(payload)) {
     const { layers } = yield* importSvg(payload, { x: 0, y: 0 }, fresh, "Figma");
 
-    return { layers, omissions: [] };
+    return { layers, omissions: [], missingImages: noMissingImages, fileKey: null };
   }
 
-  const { design, omissions } = yield* importFigma(payload, fresh);
+  const { design, omissions, missingImages } = yield* importFigma(payload, fresh);
 
   if (design.pages.length > 1) omissions.push("page boundaries");
 
-  return { layers: design.pages.flatMap((page) => page.layers), omissions };
+  return {
+    layers: design.pages.flatMap((page) => page.layers),
+    omissions,
+    missingImages,
+    fileKey: null,
+  };
 });
 
 const noMissingImages: readonly MissingFigmaImage[] = [];
+
+const noOmissions: readonly string[] = [];
+
+const noFileKey: string | null = null;
 
 const openFile = Effect.fn("document.open")(function* (file: File, fresh: () => LayerId) {
   const source = yield* readFile(file);
@@ -655,6 +681,11 @@ const openFile = Effect.fn("document.open")(function* (file: File, fresh: () => 
   return imported.missingImages;
 });
 
+type PasteOutcome = {
+  readonly roots: readonly LayerId[];
+  readonly pendingImages: PendingFigmaImages | null;
+};
+
 const pasteLayers = Effect.fn("document.pasteLayers")(function* (
   input: LayerSource,
   scene: Scene,
@@ -662,19 +693,37 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
   center: Point,
   fresh: () => LayerId,
 ) {
-  const { layers: source, omissions } =
+  const target = yield* SubscriptionRef.get(state);
+
+  const imported =
     input.format === "figma"
       ? yield* figmaLayers(input.text, fresh)
-      : { layers: yield* decodeLayers(input.text), omissions: [] };
+      : {
+          layers: yield* decodeLayers(input.text),
+          omissions: [],
+          missingImages: noMissingImages,
+          fileKey: null,
+        };
 
-  const { layers, roots } = placeBranches(source, scene, selection, center, fresh);
+  const { layers, roots } = placeBranches(imported.layers, scene, selection, center, fresh);
+  const remapped = remapMissingFigmaImages(imported.layers, layers, imported.missingImages);
+
+  const pendingImages: PendingFigmaImages | null =
+    remapped.length > 0 ? { fileKey: imported.fileKey, items: remapped } : null;
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
+      if (
+        current.file !== target.file ||
+        current.design.activePageId !== target.design.activePageId ||
+        current.sheet !== target.sheet
+      )
+        return yield* new StaleDocument();
       const sheet = yield* commit(current.sheet, { kind: "add", layers });
       const next = yield* replace(current, sheet);
+      const outcome: PasteOutcome = { roots, pendingImages };
 
-      return [roots, withOmissions(next, omissions)] as const;
+      return [outcome, withOmissions(next, imported.omissions)] as const;
     }),
   );
 });
@@ -689,20 +738,23 @@ const targetSource = Effect.fn("document.targetSource")(function* (
   design: DesignFile,
   fresh: () => LayerId,
 ) {
-  if (input.format === "native") return yield* decodeLayers(input.text);
+  if (input.format === "native")
+    return {
+      layers: yield* decodeLayers(input.text),
+      omissions: noOmissions,
+      missingImages: noMissingImages,
+      fileKey: noFileKey,
+    };
 
   if (input.format === "figma") {
-    const { layers, omissions } = yield* figmaLayers(input.text, fresh);
+    const imported = yield* figmaLayers(input.text, fresh);
 
-    if (
-      omissions.length ||
-      layers.some((layer) => layer.parent === null && (layer.hidden || layer.locked))
-    )
+    if (imported.layers.some((layer) => layer.parent === null && (layer.hidden || layer.locked)))
       return yield* new PasteSourceError({
-        reason: "Cannot paste incomplete or protected Figma layers here.",
+        reason: "Cannot paste protected Figma layers here.",
       });
 
-    return layers;
+    return imported;
   }
 
   if (input.format === "unsupported")
@@ -715,7 +767,12 @@ const targetSource = Effect.fn("document.targetSource")(function* (
       reason: "Cannot paste incomplete or protected markup here.",
     });
 
-  return imported.layers;
+  return {
+    layers: imported.layers,
+    omissions: noOmissions,
+    missingImages: noMissingImages,
+    fileKey: noFileKey,
+  };
 });
 
 const pasteAt = Effect.fn("document.pasteAt")(function* (
@@ -725,14 +782,43 @@ const pasteAt = Effect.fn("document.pasteAt")(function* (
   scene: Scene,
   fresh: () => LayerId,
 ) {
+  const target = yield* SubscriptionRef.get(state);
+  const imported = yield* targetSource(input, target.design, fresh);
+
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
-      const source = yield* targetSource(input, current.design, fresh);
-      const copies = targetedCopies(source, scene, mode, fresh);
+      if (
+        current.file !== target.file ||
+        current.design.activePageId !== target.design.activePageId ||
+        current.sheet !== target.sheet
+      )
+        return yield* new StaleDocument();
+      const baseCopies = targetedCopies(imported.layers, scene, mode, fresh);
+      const placedMissing: MissingFigmaImage[] = [];
+
+      const copies = (targetLayer: Layer) => {
+        const built = baseCopies(targetLayer);
+
+        for (const item of remapMissingFigmaImages(
+          imported.layers,
+          built.layers,
+          imported.missingImages,
+        )) {
+          placedMissing.push(item);
+        }
+
+        return built;
+      };
+
       const result = yield* pasteAtTargets(current.sheet, selection, mode, copies);
       const next = yield* replace(current, result.sheet);
 
-      return [result.roots, next] as const;
+      const pendingImages: PendingFigmaImages | null =
+        placedMissing.length > 0 ? { fileKey: imported.fileKey, items: placedMissing } : null;
+
+      const outcome: PasteOutcome = { roots: result.roots, pendingImages };
+
+      return [outcome, withOmissions(next, imported.omissions)] as const;
     }),
   );
 });
@@ -848,9 +934,11 @@ export const session = {
     scene: Scene,
     fresh: () => LayerId,
   ) =>
-    Effect.runSync(
+    Effect.runPromise(
       pasteAt(input, mode, selection, scene, fresh).pipe(
         Effect.catchTags({
+          StaleDocument: () => report("Page changed. Paste again."),
+          FigmaClipboardError: (error) => report(error.reason),
           FigmaImportError: (error) => report(error.reason),
           SvgImportError: (error) => report(error.reason),
           PasteTargetError: (error) => report(error.reason),
@@ -881,9 +969,11 @@ export const session = {
     center: Point,
     fresh: () => LayerId,
   ) =>
-    Effect.runSync(
+    Effect.runPromise(
       pasteLayers(input, scene, selection, center, fresh).pipe(
         Effect.catchTags({
+          StaleDocument: () => report("Page changed. Paste again."),
+          FigmaClipboardError: (error) => report(error.reason),
           FigmaImportError: (error) => report(error.reason),
           SvgImportError: (error) => report(error.reason),
           SchemaError: () => report("Invalid Draftroom layers. Nothing pasted."),

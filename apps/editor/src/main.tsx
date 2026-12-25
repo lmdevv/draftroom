@@ -93,6 +93,7 @@ import {
   type DuplicateOrigins,
   flowAxis,
   indexScene,
+  type Scene,
 } from "./geometry.ts";
 import { arrowEdits, clippingEdits, navigate, protectionEdits } from "./selection.ts";
 import { Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
@@ -102,7 +103,7 @@ import { arrangementShortcut } from "./arrange-controls.tsx";
 import { textShortcuts } from "./typography.ts";
 import { McpConnection, type McpActivity } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
-import { layerSource, type CopyOptions } from "./copy-layer.ts";
+import { layerSource, type CopyOptions, type LayerSource } from "./copy-layer.ts";
 import type { ExportSize } from "./export-size.ts";
 import { copyShortcut } from "./export-controls.tsx";
 import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
@@ -591,8 +592,21 @@ function Editor() {
     if (action === "overlay" || action === "replace") {
       const source = await session.readSource();
 
-      if (source !== undefined && current())
-        selectPasted(session.pasteAt(source, action, selection, indexScene(sheet, stage), fresh));
+      if (source !== undefined && current()) {
+        const outcome = await session.pasteAt(
+          source,
+          action,
+          selection,
+          indexScene(sheet, stage),
+          fresh,
+        );
+
+        if (outcome !== undefined) {
+          selectPasted(outcome.roots);
+
+          if (outcome.pendingImages !== null) setPendingFigmaImages(outcome.pendingImages);
+        }
+      }
 
       return;
     }
@@ -735,6 +749,20 @@ function Editor() {
     );
   }
 
+  async function pasteBranchesFromClipboard(
+    source: LayerSource,
+    scene: Scene,
+    selectedMembers: readonly Layer[],
+    at: { readonly x: number; readonly y: number },
+  ) {
+    const outcome = await session.pasteLayers(source, scene, selectedMembers, at, fresh);
+
+    if (outcome === undefined) return;
+    selectPasted(outcome.roots);
+
+    if (outcome.pendingImages !== null) setPendingFigmaImages(outcome.pendingImages);
+  }
+
   async function addHtml(source: string | File, stage: HTMLElement) {
     const at = toWorld(camera, { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
     const id = await session.importHtml(source, at, fresh);
@@ -793,7 +821,7 @@ function Editor() {
     if (source.format === "native" || source.format === "figma") {
       if (selection.size > 0 && members.length === 0) return;
       const at = toWorld(camera, { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
-      selectPasted(session.pasteLayers(source, indexScene(sheet, stage), members, at, fresh));
+      void pasteBranchesFromClipboard(source, indexScene(sheet, stage), members, at);
 
       return;
     }

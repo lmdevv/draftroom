@@ -1,5 +1,5 @@
-import { Duration, Effect, Option, Schema } from "effect";
-import { decodeFigmaClipboardHtml, isFigmaBinaryClipboard } from "./figma-clipboard-decode.ts";
+import { Duration, Effect, Option, Result, Schema } from "effect";
+import { Base64 } from "effect/encoding";
 import {
   defaultFigmaClipboardLimits,
   FigmaClipboardError,
@@ -99,8 +99,22 @@ function runOnWorker(
   });
 }
 
-/** Re-export synchronous binary header detection for clipboard routing. */
-export { isFigmaBinaryClipboard };
+/** Synchronously detect a binary `fig-kiwi` clipboard payload without loading the decoder chunk. */
+export function isFigmaBinaryClipboard(source: string): boolean {
+  const match = /<!--\s*\(figma\)([\s\S]*?)\(\/figma\)\s*-->/i.exec(source);
+  const figma = match?.[1]?.trim();
+
+  if (figma === undefined || figma === "" || /^[{[<]/.test(figma)) return false;
+  const compact = figma.slice(0, 64).replace(/\s/g, "");
+
+  if (compact.length < 16) return false;
+  const decoded = Base64.decode(compact.slice(0, 16));
+
+  if (Result.isFailure(decoded) || decoded.success.byteLength < 12) return false;
+  const prelude = new TextDecoder().decode(decoded.success.subarray(0, 8));
+
+  return prelude === "fig-kiwi" || prelude === "fig-jam.";
+}
 
 /** Decode a binary Figma clipboard payload off the UI thread with bounded time and memory. */
 export const decodeFigmaClipboard = Effect.fn("figma.decodeClipboard")(function* (
@@ -116,9 +130,18 @@ export const decodeFigmaClipboard = Effect.fn("figma.decodeClipboard")(function*
     });
   }
 
-  // Non-browser test environments without Web Workers decode directly with the same bounds.
+  // Non-browser test environments without Web Workers lazy-load the decoder directly with the same bounds.
   if (options.createWorker === undefined && !("Worker" in globalThis)) {
-    return yield* decodeFigmaClipboardHtml(html, limits);
+    const decoder = yield* Effect.tryPromise({
+      try: () => import("./figma-clipboard-decode.ts"),
+      catch: () =>
+        new FigmaClipboardError({
+          code: "WorkerFailed",
+          reason: "Could not load the Figma clipboard decoder.",
+        }),
+    });
+
+    return yield* decoder.decodeFigmaClipboardHtml(html, limits);
   }
 
   const timeoutMs = options.timeoutMs ?? defaultTimeoutMs;

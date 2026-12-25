@@ -67,21 +67,6 @@ function isFigmaBinaryHeader(bytes: Uint8Array): boolean {
   return prelude === FIG_KIWI_MAGIC || prelude === FIG_JAM_MAGIC;
 }
 
-/** Synchronously detect a binary `fig-kiwi` clipboard payload without decoding the full buffer. */
-export function isFigmaBinaryClipboard(source: string): boolean {
-  const { figma } = extractFigmaBlocks(source);
-
-  if (figma === undefined || figma === "" || /^[{[<]/.test(figma)) return false;
-  const compact = figma.slice(0, 64).replace(/\s/g, "");
-
-  if (compact.length < 16) return false;
-  const decoded = Base64.decode(compact.slice(0, 16));
-
-  if (Result.isFailure(decoded)) return false;
-
-  return isFigmaBinaryHeader(decoded.success);
-}
-
 function isZstd(bytes: Uint8Array): boolean {
   return (
     bytes.byteLength >= 4 &&
