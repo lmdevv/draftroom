@@ -8,8 +8,9 @@ import {
   type ReactElement,
   type ToggleEvent,
 } from "react";
-import { Copy, Pencil, Plug, TriangleAlert, Unplug } from "lucide-react";
-import type { SessionMode } from "./mcp-protocol.ts";
+import { CheckCircle2, Copy, Pencil, Plug, TriangleAlert, Unplug } from "lucide-react";
+import type { ClientInfo, SessionMode } from "./mcp-protocol.ts";
+import { formatClientSetup, mcpClientIds, mcpClients, type McpClientId } from "./mcp-clients.ts";
 import type { FontAccess } from "./mcp-local-fonts.ts";
 
 /** Connection lifecycle state for a tab-scoped local MCP session. */
@@ -18,15 +19,17 @@ type McpStatus = "off" | "connecting" | "connected" | "failed";
 type McpControlsProps = {
   readonly fontAccess: FontAccess["status"];
   readonly shareFonts: (allow: boolean) => Promise<void>;
+  readonly peer: ClientInfo | null;
   readonly status: McpStatus;
   readonly mode: SessionMode;
   readonly enable: (mode: SessionMode) => void;
   readonly disable: () => void;
   readonly copyToken: () => Promise<boolean>;
+  readonly copySetup: (client: McpClientId) => Promise<boolean>;
   readonly endpoint: string;
 };
 
-type CopyResult = "copied" | "failed" | null;
+type CopyResult = "token-copied" | "token-failed" | "setup-copied" | "setup-failed" | null;
 
 type StatusPresentation = {
   readonly badge: string;
@@ -94,9 +97,15 @@ const fontFeedback: Record<FontAccess["status"], string> = {
 };
 
 const copyFeedbackText: Record<Exclude<CopyResult, null>, string> = {
-  copied: "Token copied to clipboard.",
-  failed: "Could not copy token.",
+  "token-copied": "Token copied to clipboard.",
+  "token-failed": "Could not copy token.",
+  "setup-copied": "Client setup copied to clipboard.",
+  "setup-failed": "Could not copy client setup.",
 };
+
+function isMcpClientId(value: string): value is McpClientId {
+  return mcpClientIds.some((id) => id === value);
+}
 
 const VIEWPORT_MARGIN = 8;
 
@@ -109,16 +118,19 @@ const PANEL_GAP = 8;
 export function McpControls({
   fontAccess,
   shareFonts,
+  peer,
   status,
   mode,
   enable,
   disable,
   copyToken,
+  copySetup,
   endpoint,
 }: McpControlsProps): ReactElement {
   const panelId = useId();
   const titleId = useId();
   const scopeId = useId();
+  const clientSelectId = useId();
   const allowEditingId = useId();
   const editScopeId = useId();
   const fileScopeId = useId();
@@ -128,6 +140,7 @@ export function McpControls({
   const copyRequest = useRef(0);
   const [open, setOpen] = useState(false);
   const [choice, choose] = useState<SessionMode>("read-only");
+  const [client, setClient] = useState<McpClientId>("claude-code");
   const [copying, setCopying] = useState(false);
   const [copyResult, setCopyResult] = useState<CopyResult>(null);
 
@@ -180,7 +193,7 @@ export function McpControls({
     if (panel !== null && document.activeElement === document.body) {
       panel.focus({ preventScroll: true });
     }
-  }, [open, status, mode, choice, activeCopyResult, fontAccess]);
+  }, [open, status, mode, choice, client, peer, activeCopyResult, fontAccess]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -249,20 +262,34 @@ export function McpControls({
     disable();
   }
 
-  async function handleCopyToken() {
+  async function handleCopy(kind: "token" | "setup") {
     const request = copyRequest.current + 1;
     copyRequest.current = request;
     setCopying(true);
     setCopyResult(null);
 
-    const copied = await copyToken();
+    const copied = kind === "token" ? await copyToken() : await copySetup(client);
 
     if (copyRequest.current !== request) return;
     setCopying(false);
-    setCopyResult(copied ? "copied" : "failed");
+    setCopyResult(
+      kind === "token"
+        ? copied
+          ? "token-copied"
+          : "token-failed"
+        : copied
+          ? "setup-copied"
+          : "setup-failed",
+    );
   }
 
   const copyMessage = activeCopyResult === null ? "" : copyFeedbackText[activeCopyResult];
+
+  const copyState =
+    activeCopyResult === null ? "idle" : activeCopyResult.endsWith("-copied") ? "copied" : "failed";
+
+  const clientSpec = mcpClients[client];
+  const setupPreview = formatClientSetup(client, endpoint, null);
 
   return (
     <div className="mcp-controls">
@@ -327,6 +354,54 @@ export function McpControls({
         ) : null}
 
         <div className="mcp-details">
+          <div className="mcp-detail">
+            <label className="mcp-detail-label" htmlFor={clientSelectId}>
+              Client setup
+            </label>
+            <select
+              id={clientSelectId}
+              className="mcp-client-select"
+              aria-label="MCP client"
+              value={client}
+              onChange={(event) => {
+                if (isMcpClientId(event.currentTarget.value)) setClient(event.currentTarget.value);
+              }}
+            >
+              {mcpClientIds.map((id) => (
+                <option key={id} value={id}>
+                  {mcpClients[id].label}
+                </option>
+              ))}
+            </select>
+            <p className="mcp-detail-copy">{clientSpec.hint}</p>
+            <pre className="mcp-snippet">
+              <code>{setupPreview}</code>
+            </pre>
+            <p className="mcp-detail-copy">
+              Tokens stay hidden from the page. Use Copy setup after connecting to copy a
+              ready-to-paste config with your session token.
+            </p>
+          </div>
+
+          {status === "connected" ? (
+            <div className="mcp-detail">
+              <span className="mcp-detail-label">Client status</span>
+              <output className="mcp-peer" data-connected={peer !== null}>
+                {peer === null ? (
+                  "Waiting for client to connect…"
+                ) : (
+                  <>
+                    <CheckCircle2 aria-hidden="true" />
+                    <span>
+                      Connected to {peer.name}
+                      {peer.version === undefined ? "" : " " + peer.version}
+                    </span>
+                  </>
+                )}
+              </output>
+            </div>
+          ) : null}
+
           <div className="mcp-detail">
             <span className="mcp-detail-label">Local server URL</span>
             <code className="mcp-endpoint">{endpoint}</code>
@@ -417,45 +492,66 @@ export function McpControls({
           </div>
         ) : null}
 
-        <div className="mcp-actions">
+        <div className="mcp-actions-stack">
           {canEnable ? (
-            <button
-              type="button"
-              className={
-                choice !== "read-only"
-                  ? "mcp-button mcp-button-warning"
-                  : "mcp-button mcp-button-primary"
-              }
-              onClick={handleEnable}
-            >
-              {allowEditingChecked ? <Pencil aria-hidden="true" /> : <Plug aria-hidden="true" />}
-              {allowFiles
-                ? "Enable file management"
-                : allowEditingChecked
-                  ? "Enable editing"
-                  : "Enable MCP"}
-            </button>
+            <div className="mcp-actions">
+              <button
+                type="button"
+                className={
+                  choice !== "read-only"
+                    ? "mcp-button mcp-button-warning"
+                    : "mcp-button mcp-button-primary"
+                }
+                onClick={handleEnable}
+              >
+                {allowEditingChecked ? <Pencil aria-hidden="true" /> : <Plug aria-hidden="true" />}
+                {allowFiles
+                  ? "Enable file management"
+                  : allowEditingChecked
+                    ? "Enable editing"
+                    : "Enable MCP"}
+              </button>
+            </div>
           ) : null}
 
           {status === "connected" ? (
-            <button
-              type="button"
-              className="mcp-button mcp-button-secondary"
-              disabled={copying}
-              onClick={() => {
-                void handleCopyToken();
-              }}
-            >
-              <Copy aria-hidden="true" />
-              Copy token
-            </button>
+            <div className="mcp-actions">
+              <button
+                type="button"
+                className="mcp-button mcp-button-primary"
+                disabled={copying}
+                onClick={() => {
+                  void handleCopy("setup");
+                }}
+              >
+                <Copy aria-hidden="true" />
+                Copy setup
+              </button>
+              <button
+                type="button"
+                className="mcp-button mcp-button-secondary"
+                disabled={copying}
+                onClick={() => {
+                  void handleCopy("token");
+                }}
+              >
+                <Copy aria-hidden="true" />
+                Copy token
+              </button>
+            </div>
           ) : null}
 
           {!canEnable ? (
-            <button type="button" className="mcp-button mcp-button-danger" onClick={handleDisable}>
-              <Unplug aria-hidden="true" />
-              Disconnect MCP
-            </button>
+            <div className="mcp-actions">
+              <button
+                type="button"
+                className="mcp-button mcp-button-danger"
+                onClick={handleDisable}
+              >
+                <Unplug aria-hidden="true" />
+                Disconnect MCP
+              </button>
+            </div>
           ) : null}
         </div>
 
@@ -463,7 +559,7 @@ export function McpControls({
           className="mcp-feedback"
           aria-live="polite"
           aria-atomic="true"
-          data-state={activeCopyResult ?? "idle"}
+          data-state={copyState}
         >
           {copyMessage}
         </output>

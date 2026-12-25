@@ -364,6 +364,21 @@ export const BridgeCall = Schema.Union([ToolCall, FileCall]);
 
 export const Query = Schema.Struct({ id: Schema.String, call: BridgeCall });
 
+/** Non-sensitive identity reported by an authenticated MCP client during initialization. */
+export const ClientInfo = Schema.Struct({
+  name: Schema.NonEmptyString.check(Schema.isMaxLength(120)),
+  version: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isMaxLength(60))),
+});
+
+export type ClientInfo = typeof ClientInfo.Type;
+
+const ClientEvent = Schema.Struct({
+  kind: Schema.Literal("client"),
+  client: ClientInfo,
+});
+
+export const ServerMessage = Schema.Union([Query, ClientEvent]);
+
 export const Reply = Schema.Struct({
   id: Schema.String,
   isError: Schema.Boolean,

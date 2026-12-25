@@ -1961,17 +1961,17 @@
       "id": "mcp.client-setup",
       "area": "mcp",
       "title": "Set up an agent from the editor",
-      "status": "open",
+      "status": "implemented",
       "scenario": "The connection panel helps users configure a supported MCP client.",
       "acceptanceCriteria": [
         "Select a supported client and connect from the editor.",
         "Verify connection status and revoke access without exposing credentials."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp-setup.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+      "notes": "The Local MCP panel supports Claude Code, Cursor, Codex, VS Code and Custom HTTP presets with redacted <token> DOM previews, clipboard-only setup copy, live connected client identity reporting from MCP initialize, and immediate 401 revocation on disconnect. Unit tests in apps/editor/src/mcp-clients.test.ts check JSON, TOML and shell escaping. Direct Paper comparison remains pending."
     },
     {
       "id": "mcp.find-nodes",

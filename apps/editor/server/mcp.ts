@@ -60,6 +60,21 @@ class Offline extends Schema.TaggedError<Offline, { readonly brand: unique symbo
   {},
 ) {}
 
+function sanitizeField(value: string | undefined, max: number): string | undefined {
+  if (value === undefined) return undefined;
+
+  const cleaned = Array.from(value, (char) => {
+    const code = char.codePointAt(0) ?? 0;
+
+    return code < 32 || code === 127 ? " " : char;
+  })
+    .join("")
+    .trim()
+    .slice(0, max);
+
+  return cleaned.length > 0 ? cleaned : undefined;
+}
+
 /** Each socket belongs to one enabled tab. Keep no document snapshots on the server. */
 function connection(socket: WebSocket, mode: SessionMode) {
   const token = Redacted.make(crypto.randomUUID());
@@ -104,11 +119,20 @@ function connection(socket: WebSocket, mode: SessionMode) {
     }).pipe(Effect.timeout(call.name === "export_combined_pdf" ? "45 seconds" : "10 seconds"));
   }
 
+  function notifyClient(peer: { readonly name?: string; readonly version?: string }) {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    const name = sanitizeField(peer.name, 120) ?? "MCP client";
+    const version = sanitizeField(peer.version, 60);
+    const client = version === undefined ? { name } : { name, version };
+    socket.send(JSON.stringify({ kind: "client", client }));
+  }
+
   const { schema, manifest: available } = permissions[mode];
 
   return {
     token,
     request,
+    notifyClient,
     available,
     decode: Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" }),
   };
@@ -143,7 +167,7 @@ const prepare = Effect.fn("mcp.prepare")(function* (call: typeof BridgeCall.Type
 });
 
 // The lower-level SDK server accepts JSON schemas generated from the same Effect codecs as the editor.
-function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
+async function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
   const server = new Server(
     { name: "draftroom", version: "1.0.0" },
     { capabilities: { tools: {} } },
@@ -192,7 +216,11 @@ function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
     void server.close().catch(() => transport.close());
   });
 
-  return server.connect(transport).then(() => transport.handleRequest(req, res));
+  await server.connect(transport);
+  await transport.handleRequest(req, res);
+  const peer = server.getClientVersion();
+
+  if (peer !== undefined) tab.notifyClient(peer);
 }
 
 function local(req: IncomingMessage) {

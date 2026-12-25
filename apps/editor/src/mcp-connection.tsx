@@ -9,7 +9,17 @@ import {
 } from "react";
 import { Effect, Redacted, Schema, Option, Match } from "effect";
 import type { LayerId } from "@draftroom/core";
-import { EditCall, FileCall, mcpPaths, Greeting, Query, type Reply } from "./mcp-protocol.ts";
+import {
+  EditCall,
+  FileCall,
+  mcpPaths,
+  Greeting,
+  ServerMessage,
+  type ClientInfo,
+  type Query,
+  type Reply,
+} from "./mcp-protocol.ts";
+import { formatClientSetup, type McpClientId } from "./mcp-clients.ts";
 import { describePages } from "./mcp-search.ts";
 import { tokenLists } from "./mcp-bindings.ts";
 import { planEdit } from "./mcp-edit.ts";
@@ -22,13 +32,24 @@ import { inspect, type Inspection } from "./mcp-inspect.ts";
 
 const decodeGreeting = Schema.decodeUnknownOption(Schema.fromJsonString(Greeting));
 
-const decodeQuery = Schema.decodeUnknownOption(Schema.fromJsonString(Query), {
+const decodeServerMessage = Schema.decodeUnknownOption(Schema.fromJsonString(ServerMessage), {
   onExcessProperty: "error",
 });
 
 const isEdit = Schema.is(EditCall);
 
 const isFileCall = Schema.is(FileCall);
+
+function copyText(text: string) {
+  return Effect.runPromise(
+    Effect.isSuccess(
+      Effect.tryPromise({
+        try: () => navigator.clipboard.writeText(text),
+        catch: () => "ClipboardUnavailable" as const,
+      }),
+    ),
+  );
+}
 
 class ReadOnly extends Schema.TaggedError<ReadOnly, { readonly brand: unique symbol }>()(
   "ReadOnly",
@@ -44,7 +65,11 @@ type Connection =
   | (Permission &
       (
         | { readonly status: "connecting" }
-        | { readonly status: "connected"; readonly fonts: FontAccess }
+        | {
+            readonly status: "connected";
+            readonly fonts: FontAccess;
+            readonly peer: ClientInfo | null;
+          }
       ));
 
 export type McpActivity = { readonly file: symbol; readonly boards: ReadonlySet<LayerId> };
@@ -68,6 +93,7 @@ export function McpConnection(editor: LiveEditor) {
   const mode = active && "mode" in connection ? connection.mode : "read-only";
   const editing = mode === "editing";
   const fonts = connection.status === "connected" ? connection.fonts : null;
+  const peer = connection.status === "connected" ? connection.peer : null;
   const credential = useRef<Redacted.Redacted | null>(null);
   const rendered = useRef(editor.sheet);
   const waiting = useRef(new Set<() => void>());
@@ -264,19 +290,28 @@ export function McpConnection(editor: LiveEditor) {
         credential.current = hello.value.token;
         setConnection((current) =>
           current.status === "connecting"
-            ? { ...current, status: "connected", fonts: { status: "off" } }
+            ? { ...current, status: "connected", fonts: { status: "off" }, peer: null }
             : current,
         );
 
         return;
       }
 
-      const request = decodeQuery(event.data);
+      const incoming = decodeServerMessage(event.data);
 
-      if (Option.isNone(request)) return fail();
+      if (Option.isNone(incoming)) return fail();
+
+      if ("kind" in incoming.value) {
+        const connectedPeer = incoming.value.client;
+        setConnection((current) =>
+          current.status === "connected" ? { ...current, peer: connectedPeer } : current,
+        );
+
+        return;
+      }
 
       Effect.runFork(
-        answer(request.value).pipe(
+        answer(incoming.value).pipe(
           Effect.tap((reply) =>
             Effect.sync(() => {
               if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(reply));
@@ -318,28 +353,33 @@ export function McpConnection(editor: LiveEditor) {
     setConnection((current) => (current === pending ? { ...current, fonts: result } : current));
   }
 
+  const endpoint = location.origin + "/mcp";
+
   function copyToken() {
     const token = credential.current;
 
     if (token === null) return Promise.resolve(false);
 
-    return Effect.runPromise(
-      Effect.isSuccess(
-        Effect.tryPromise({
-          try: () => navigator.clipboard.writeText(Redacted.value(token)),
-          catch: () => "ClipboardUnavailable" as const,
-        }),
-      ),
-    );
+    return copyText(Redacted.value(token));
+  }
+
+  function copySetup(client: McpClientId) {
+    const token = credential.current;
+
+    if (token === null) return Promise.resolve(false);
+
+    return copyText(formatClientSetup(client, endpoint, token));
   }
 
   return (
     <McpControls
       fontAccess={fonts?.status ?? "off"}
       shareFonts={shareFonts}
+      peer={peer}
       status={status}
       copyToken={copyToken}
-      endpoint={location.origin + "/mcp"}
+      copySetup={copySetup}
+      endpoint={endpoint}
       mode={mode}
       enable={(next) =>
         setConnection(

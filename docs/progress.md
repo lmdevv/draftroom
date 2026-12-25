@@ -562,8 +562,14 @@ Draftroom now ships variable normal and italic faces for Inter (100–900), Sour
 
 The [Orchard browser tests](../apps/editor/e2e/typography.spec.ts) hold back the italic Source Serif 4 woff2 response to measure fallback layout, release it and verify that both the auto-sized title and its hug parent reflow cleanly. I inspected the typography controls at 1440 and 900 pixels and stacked the Font family label above its selector so longer family names stay readable in the narrow inspector. An offline HTML export of Source Serif 4 italic (635) and JetBrains Mono normal (550) loads both faces with JavaScript disabled, omits unused Inter bundles, matches the canvas interior pixels byte for byte and reimports as editable layers. [Web font tests](../apps/editor/src/web-fonts.test.ts) verify layer CSS font stacks and single-quoted Tailwind 4 utilities through the Oxide scanner, and [MCP font tests](../apps/editor/e2e/mcp-fonts.spec.ts) verify lookup of all three bundled families. Arbitrary remote font catalogs and direct comparison remain pending.
 
+## MCP client setup and connection status
+
+The Local MCP panel now provides ready-to-use setup templates for Claude Code, Cursor, Codex, VS Code and Custom HTTP. Rendered previews always display `<token>` so session credentials stay out of the DOM and browser storage. Once connected, **Copy setup** copies the selected client's complete CLI, JSON or TOML configuration with the active bearer token directly to the clipboard.
+
+The [MCP setup tests](../apps/editor/e2e/mcp-setup.spec.ts) enable a read-only session, copy Cursor's JSON config, parse its endpoint and header, connect a real MCP SDK client (`cursor-agent 1.2.0`), verify that the panel transitions from waiting to `Connected to cursor-agent 1.2.0`, verify zero credential presence in DOM markup or local storage, switch presets, disconnect and confirm HTTP 401 revocation. I inspected both the waiting and connected panels in Chromium. [Client setup tests](../apps/editor/src/mcp-clients.test.ts) verify JSON, TOML and POSIX shell quoting. Direct comparison remains pending.
+
 ## Next
 
-Continue with the next open version-one workflow, starting with reusable components and linked instances (`components.create-and-instantiate`) or mixed inline rich text ranges (`text.rich-ranges`). Team workspaces and collaboration remain outside version one.
+Continue with `mcp.browser-tools` (WebMCP in the browser editor), then `artboards.breakpoint-variants`, `rendering.color-gamut` and reusable components (`components.*`). Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.
