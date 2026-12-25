@@ -196,7 +196,13 @@ To export a web page, select one editable layer and choose Export HTML in the in
 
 **Download** saves all pages, their order and the active page in a version 2 file. Older files open as a single page named Canvas. Reopening a file resets the view.
 
-The editor keeps one current document in this browser's local storage. New and opening a Draftroom JSON file replace it. Undo can recover the previous document during this session. Download a JSON copy to keep a separate file or move it between browsers. Opening the same document in multiple tabs can overwrite changes. If autosave pauses or fails, choose **Download a copy** before leaving. You can reopen that file in a browser with available storage. Unreadable local data stays untouched.
+### Personal files
+
+Click the Draftroom logo or press **Ctrl/Command + Shift + D** to open **My files**. Search across folders, or select files using the checkboxes to duplicate or move them. Choose **Move** and then **New destination** to create a folder for the selection. On a card with several artboards, use the menu beside the page count to select its cover.
+
+New documents and imported Draftroom JSON files keep the previous design in this browser. Undo and redo can cross those changes during the same session. Opening a different file from the dashboard starts a fresh history. Copies have independent content and cover settings. Folders and covers stay in this browser when you download a design.
+
+All files share the browser’s local storage limit. Keep JSON backups, especially before clearing site data. Edit in one tab at a time. If another tab has saved changes, storage fills up or autosave pauses, choose **Download a copy** before leaving. You can reopen that file in a browser with available storage. Unreadable local data stays untouched.
 
 ## Connect a local tab with MCP
 

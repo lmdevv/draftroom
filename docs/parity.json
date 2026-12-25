@@ -704,17 +704,17 @@
       "id": "documents.dashboard",
       "area": "documents",
       "title": "Find and organize personal files in the dashboard",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Return from the editor to a personal file list and find designs across nested folders.",
       "acceptanceCriteria": [
         "Check dashboard navigation, cross-folder search, multi-selection and moving items to a new or existing folder.",
         "Duplicate a design, edit the copy, then reopen both files and check that they remain independent."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/dashboard.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/build-log describes dashboard search, folders, multi-selection and duplication. https://paper.design/docs/support lists Command+Shift+D. Compare individual file management only. Team workspaces remain deferred."
+      "notes": "Harbor starts with an existing single-document browser save. Chromium tests the shortcut and header, moving a selection to a new folder, moving a copy to a nested folder, searching across folders, editing and reopening each version and recovering interrupted switches. Folder rules are in apps/editor/src/file-folders.test.ts. Direct comparison with https://paper.design/build-log and https://paper.design/docs/support remains pending. Team workspaces remain deferred."
     },
     {
       "id": "documents.safari-viewing",
@@ -821,17 +821,17 @@
       "id": "documents.cover-and-icons",
       "area": "documents",
       "title": "Artboard thumbnails, page icons and dividers",
-      "status": "open",
+      "status": "implemented",
       "scenario": "The file browser and page list show customized artboard covers and page markers.",
       "acceptanceCriteria": [
         "Set an artboard as the file thumbnail and check the browser preview after reopening.",
         "Change a page icon and insert a divider without changing layer order."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/dashboard.spec.ts",
         "parityComparison": null
       },
-      "notes": "The page list supports keyboard and pointer controls for decorative icons, dividers and moves across dividers. See apps/editor/e2e/pages.spec.ts. File browser covers and live comparison remain open. Reference https://paper.design/build-log."
+      "notes": "Harbor uses Pier as the local cover and checks it after switching files and reloading. The JSON design stays unchanged. apps/editor/e2e/pages.spec.ts covers page icons, dividers, moves and undo. Direct comparison remains pending. Reference https://paper.design/build-log."
     },
     {
       "id": "text.inline-editing",

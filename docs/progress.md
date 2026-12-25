@@ -544,8 +544,14 @@ The [Parcel tests](../apps/editor/e2e/mcp-jsx.spec.ts) insert a ticket as static
 
 The development server parses one element or fragment with Oxc and sends supported HTML to the existing editor transaction. The tests reject an expression after a valid child without changing selection, content or undo history. [Style tests](../apps/editor/server/jsx-style.test.ts) check literal values and rejection of dynamic or conflicting properties. JSX uses the HTML importer’s layout and styling limits. Class-based styles and component modules remain distinct work. Direct comparison is pending.
 
+## Personal files and artboard covers
+
+The [Harbor browser tests](../apps/editor/e2e/dashboard.spec.ts) start with a single legacy document. I inspected the cross-folder results in Chromium. Harbor Book in Port still showed the teal Bay artboard. Harbor Print in Port / Posters showed the orange Pier after deleting Bay from the copy. Both reopened independently. Choosing Pier as the original’s cover in a separate run survived a switch and a reload without changing the design JSON. The [page tests](../apps/editor/e2e/pages.spec.ts) cover icons and dividers.
+
+The active file keeps its original autosave slot. Switching files stages both designs in the directory until the active write succeeds. Tests exercised failed writes, reload on both sides of that write, undo and redo across New, a stale tab and corrupt directory data. [Folder tests](../apps/editor/src/file-folders.test.ts) check parent links, cycles, paths and duplicate names. Files share local storage quota. Switching requires temporary space for both designs. A stale write check does not coordinate simultaneous edits.
+
 ## Next
 
-Build a personal file dashboard. Keep the existing browser document recoverable, then check independent copies, reopening, folder moves, search and multi-selection. Team workspaces and collaboration remain outside version one.
+Add opt-in MCP access to personal file management. Keep existing file-only sessions isolated. Check folder and file creation, stable IDs across moves and renames, archive behavior and denied operations. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

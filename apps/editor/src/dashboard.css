@@ -1,0 +1,260 @@
+button.brand {
+  padding-left: 0;
+  border-radius: 0;
+}
+button.brand svg {
+  width: 21px;
+  height: 21px;
+}
+.dashboard {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: none;
+  background: #fafafc;
+  color: inherit;
+}
+.files-header,
+.files-header label,
+.dashboard nav,
+.file-info,
+.file-meta,
+.file-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.files-header {
+  min-height: 64px;
+  background: white;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 24px;
+  flex-wrap: wrap;
+}
+.files-header label {
+  margin: 0 auto;
+  max-width: 460px;
+  flex: 1;
+  min-width: 185px;
+  border-radius: 8px;
+  background: var(--soft);
+  padding: 0 12px;
+  color: var(--muted);
+}
+.files-header input {
+  color: #27272f;
+  flex: 1;
+  padding: 10px 0;
+}
+.files-header label:focus-within {
+  outline: 2px solid var(--accent);
+}
+.files-header input:focus-visible {
+  outline: none;
+}
+.dashboard .files-primary {
+  background: var(--accent);
+  color: white;
+  padding: 10px 14px;
+}
+.dashboard .files-primary:hover:not(:disabled) {
+  background: #5235d7;
+}
+.files-body {
+  max-width: 1320px;
+  margin: auto;
+  padding: 32px clamp(18px, 5vw, 80px);
+}
+.dashboard nav {
+  font-size: 21px;
+  letter-spacing: -0.6px;
+  flex-wrap: wrap;
+  gap: 0;
+  margin: 0 0 22px -8px;
+  overflow-wrap: anywhere;
+}
+.dashboard nav button {
+  font-weight: 680;
+  max-width: 100%;
+  letter-spacing: inherit;
+}
+.dashboard nav svg,
+.dashboard nav span {
+  color: var(--muted);
+}
+.file-tools {
+  background: #efebff;
+  border: 1px solid #dbd4ff;
+  padding: 10px 16px;
+  margin-bottom: 20px;
+  border-radius: 12px;
+  flex-wrap: wrap;
+}
+.file-tools strong {
+  margin-right: auto;
+}
+.file-tools button:hover:not(:disabled, .files-primary) {
+  background: white;
+}
+.file-tools input,
+.file-tools select {
+  background: white;
+  border-radius: 7px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  color: inherit;
+  font: inherit;
+  max-width: 36vw;
+}
+.dashboard [role="alert"] {
+  background: #ffe8df;
+  color: #8f321f;
+  padding: 12px;
+  border-radius: 8px;
+  margin: 16px 0;
+}
+.files-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr));
+  gap: 20px;
+  margin-bottom: 28px;
+}
+.folder-item,
+.file-card {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+  box-shadow: 0 1px 3px #16163006;
+  overflow: hidden;
+}
+.folder-item {
+  justify-content: flex-start;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 16px;
+  overflow-wrap: anywhere;
+}
+.folder-item svg {
+  color: var(--accent);
+  fill: #ece9ff;
+}
+.file-card {
+  position: relative;
+}
+.file-card[data-selected="true"] {
+  outline: 2px solid var(--accent);
+  border-color: white;
+}
+.file-card .file-preview {
+  width: 100%;
+  height: 188px;
+  background: #efeff4;
+  border-radius: 0;
+  padding: 18px;
+  overflow: hidden;
+  text-align: left;
+  font-size: 12px;
+  letter-spacing: normal;
+}
+.file-card .file-preview:hover:not(:disabled) {
+  background: #e9e8ef;
+}
+.file-preview > svg[width] {
+  width: 100%;
+  height: 100%;
+  filter: drop-shadow(0 2px 4px #15132214);
+  pointer-events: none;
+}
+.file-preview > svg.lucide {
+  width: 36px;
+  height: 36px;
+  color: #abaaba;
+}
+.file-select {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  border: 1px solid #c9c9d2;
+  width: 22px;
+  height: 22px;
+  background: white;
+  border-radius: 6px;
+}
+.file-info {
+  padding: 12px 14px 0;
+}
+.file-info button {
+  padding: 0;
+  flex-shrink: 1;
+  font-size: 14px;
+}
+.file-info strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 620;
+}
+.file-info small {
+  margin-left: auto;
+  background: #f0edff;
+  color: #6346ed;
+  border-radius: 6px;
+  padding: 3px 7px;
+}
+.file-meta {
+  padding: 4px 14px 12px;
+  font-size: 11px;
+  color: var(--muted);
+  min-height: 38px;
+  gap: 6px;
+}
+.file-meta svg {
+  width: 13px;
+  height: 13px;
+}
+.file-meta select {
+  margin-left: auto;
+  font: inherit;
+  max-width: 58%;
+  border: 0;
+  background: white;
+  color: inherit;
+}
+.files-empty {
+  text-align: center;
+  font-size: 14px;
+  color: var(--muted);
+  padding: 80px 0;
+}
+@media (max-width: 540px) {
+  .files-header {
+    padding: 8px;
+    gap: 4px;
+  }
+  .files-header label {
+    order: 1;
+    flex-basis: 100%;
+  }
+  header .brand {
+    display: flex;
+  }
+}
+.dashboard nav span,
+.file-location {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.dashboard nav span svg,
+.file-location svg {
+  width: 14px;
+  height: 14px;
+}
+.file-location {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 0 14px 14px;
+  overflow-wrap: anywhere;
+}

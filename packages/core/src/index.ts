@@ -87,6 +87,7 @@ export {
   activePage,
   changePage,
   fromSheet,
+  design as designSchema,
   readDesign,
   writeDesign,
   withSheet,

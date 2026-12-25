@@ -55,6 +55,7 @@ import { ArtboardPresets } from "./artboard-presets.tsx";
 import { nextArtboardX, type ArtboardSpec } from "./artboard.ts";
 import { ArtboardNavigator } from "./artboard-navigator.tsx";
 import { isVisibleArtboard } from "./artboard-title.tsx";
+import { Dashboard } from "./dashboard.tsx";
 import { Pages } from "./pages.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
 import { Canvas, fresh } from "./canvas.tsx";
@@ -123,11 +124,13 @@ function Editor() {
     past,
     future,
     file: activeFile,
+    directory,
   } = useSyncExternalStore(session.subscribe, session.get);
 
   const nudge = useNudgeSettings();
   const deepSelection = useDeepSelection();
   const wheel = useWheelSettings();
+  const [dashboard, setDashboard] = useState(false);
   const [direct, setDirect] = useState(false);
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [activity, setActivity] = useState<McpActivity | null>(null);
@@ -582,6 +585,7 @@ function Editor() {
     const data = event.clipboardData;
 
     if (
+      dashboard ||
       sample !== null ||
       stage === null ||
       hasActiveGesture() ||
@@ -634,6 +638,7 @@ function Editor() {
     if (!e.repeat) opacityEntry.current = undefined;
 
     if (
+      dashboard ||
       sample !== null ||
       e.defaultPrevented ||
       isEditing(e.target) ||
@@ -644,6 +649,14 @@ function Editor() {
 
     const key = e.key.toLowerCase();
     const command = e.ctrlKey || e.metaKey;
+
+    if (command && e.shiftKey && !e.altKey && e.code === "KeyD") {
+      e.preventDefault();
+
+      if (!e.repeat && !hasActiveGesture()) setDashboard(true);
+
+      return;
+    }
 
     if (command && e.shiftKey && !e.altKey && e.code === "KeyK") {
       e.preventDefault();
@@ -1019,11 +1032,24 @@ function Editor() {
 
   return (
     <>
+      {dashboard && (
+        <Dashboard
+          directory={directory}
+          design={design}
+          warning={autosave === "ready" ? null : message}
+          close={() => setDashboard(false)}
+        />
+      )}
       <header>
-        <div className="brand">
+        <button
+          className="brand"
+          title="My files (⌘ / Ctrl + Shift + D)"
+          aria-label="My files"
+          onClick={() => setDashboard(true)}
+        >
           <GalleryVerticalEnd size={21} />
           Draftroom
-        </div>
+        </button>
         <input
           className="name"
           aria-label="Document name"
@@ -1049,7 +1075,12 @@ function Editor() {
             setActivity={setActivity}
             design={design}
             file={activeFile}
-            busy={() => sample !== null || isEditing(document.activeElement) || hasActiveGesture()}
+            busy={() =>
+              dashboard ||
+              sample !== null ||
+              isEditing(document.activeElement) ||
+              hasActiveGesture()
+            }
             removeFromSelection={(removed) =>
               setSelection((current) => current.difference(removed))
             }

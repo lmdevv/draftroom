@@ -79,7 +79,8 @@ function tokenIndex<T extends { id: string; name: string }>(items: readonly T[])
   return byId;
 }
 
-const design = Schema.Struct({
+/** Validated multi-page file embedded in local archives and standalone downloads. */
+export const design = Schema.Struct({
   version: Schema.Literal(2),
   name: Schema.String,
   activePageId: PageId,

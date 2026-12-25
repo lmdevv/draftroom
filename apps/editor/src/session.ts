@@ -49,35 +49,20 @@ import type { Scene } from "./geometry.ts";
 import { opacityValue } from "./numeric-shortcuts.ts";
 import { sample } from "./sample.ts";
 
-const key = "draftroom.document.v1";
-
-class StorageFailure extends Schema.TaggedError<
+import {
+  FileId,
   StorageFailure,
-  { readonly brand: unique symbol }
->()("StorageFailure", {
-  reason: Schema.String,
-}) {}
-
-const load = Effect.fn("document.load")(function* () {
-  const encoded = yield* Effect.try({
-    try: () => localStorage.getItem(key),
-    catch: () => new StorageFailure({ reason: "Storage unavailable" }),
-  });
-
-  return encoded === null ? fromSheet(sample) : yield* readDesign(encoded);
-});
-
-const save = Effect.fn("document.save")(function* (design: DesignFile) {
-  const encoded = yield* writeDesign(design);
-  yield* Effect.try({
-    try: () => localStorage.setItem(key, encoded),
-    catch: () => new StorageFailure({ reason: "Save failed" }),
-  });
-});
+  changeFile,
+  firstFile,
+  loadFiles,
+  saveFiles,
+  type Directory,
+  type FileEntry,
+} from "./local-files.ts";
 
 type Snapshot = {
   readonly design: DesignFile;
-  readonly fileChange: boolean;
+  readonly fileId: FileId;
   readonly returnPage: PageId;
 };
 
@@ -87,6 +72,7 @@ function project(design: DesignFile): Sheet {
 
 type State = {
   readonly file: symbol;
+  readonly directory: Directory;
   readonly design: DesignFile;
   readonly sheet: Sheet;
   readonly message: string;
@@ -123,16 +109,17 @@ const sendLayer = Effect.fn("layer.send")(function* (
 });
 
 const initial = Effect.runSync(
-  load().pipe(
+  loadFiles().pipe(
     Effect.match({
       onFailure: (error) => ({
         design: fromSheet(sample),
+        directory: firstFile(),
         readable: false,
         message:
           (Predicate.isTagged(error, "StorageFailure") ? error.reason : "Could not load") +
           ". Autosave paused.",
       }),
-      onSuccess: (design) => ({ design, readable: true, message: "Local file" }),
+      onSuccess: (files) => files,
     }),
   ),
 );
@@ -141,6 +128,7 @@ const state = Effect.runSync(
   SubscriptionRef.make<State>({
     file: Symbol(),
     design: initial.design,
+    directory: initial.directory,
     sheet: project(initial.design),
     message: initial.message,
     autosave: initial.readable ? "ready" : "paused",
@@ -149,14 +137,19 @@ const state = Effect.runSync(
   }),
 );
 
-const persist = Effect.fn("document.persist")(function* (next: State) {
+const persist = Effect.fn("document.persist")(function* (next: State, before?: State) {
   if (next.autosave === "paused") return { ...next, message: "Autosave paused. Download a copy." };
 
-  return yield* save(next.design).pipe(
+  const update =
+    before && before.directory !== next.directory
+      ? { directory: next.directory, previous: before.directory.current.id }
+      : undefined;
+
+  return yield* saveFiles(next.design, update).pipe(
     Effect.match({
       onSuccess: (): State => ({ ...next, autosave: "ready", message: "Saved locally" }),
       onFailure: (error): State => ({
-        ...next,
+        ...(update && before ? before : next),
         autosave: "failed",
         message:
           (Predicate.isTagged(error, "StorageFailure")
@@ -167,17 +160,33 @@ const persist = Effect.fn("document.persist")(function* (next: State) {
   );
 });
 
-function record(current: State, design: DesignFile, fileChange = false) {
-  const snapshot = { design: current.design, fileChange, returnPage: design.activePageId };
+function switchTo(current: State, target: FileEntry) {
+  return {
+    file: Symbol(),
+    directory: changeFile(current.directory, current.design, target),
+    design: target.design,
+    sheet: project(target.design),
+  };
+}
 
-  return persist({
-    ...current,
-    design,
-    sheet: project(design),
-    file: fileChange ? Symbol() : current.file,
-    past: [...current.past.slice(-99), snapshot],
-    future: [],
-  });
+function record(current: State, design: DesignFile, fileChange = false) {
+  const snapshot = {
+    design: current.design,
+    fileId: current.directory.current.id,
+    returnPage: design.activePageId,
+  };
+
+  return persist(
+    {
+      ...current,
+      ...(fileChange
+        ? switchTo(current, { id: FileId.make(crypto.randomUUID()), folder: null, design })
+        : { design, sheet: project(design) }),
+      past: [...current.past.slice(-99), snapshot],
+      future: [],
+    },
+    current,
+  );
 }
 
 function replace(current: State, sheet: Sheet) {
@@ -297,18 +306,23 @@ function step(forward: boolean) {
 
       const previous = {
         design: changePage(current.design, { kind: "select", id: snapshot.returnPage }),
-        fileChange: snapshot.fileChange,
+        fileId: current.directory.current.id,
         returnPage: snapshot.design.activePageId,
       };
 
-      return persist({
-        ...current,
-        design: snapshot.design,
-        sheet: project(snapshot.design),
-        file: snapshot.fileChange ? Symbol() : current.file,
-        past: forward ? [...current.past, previous] : from.slice(0, -1),
-        future: forward ? from.slice(0, -1) : [...current.future, previous],
-      });
+      const target = current.directory.files.find((file) => file.id === snapshot.fileId);
+
+      return persist(
+        {
+          ...current,
+          ...(target
+            ? switchTo(current, { ...target, design: snapshot.design })
+            : { design: snapshot.design, sheet: project(snapshot.design) }),
+          past: forward ? [...current.past, previous] : from.slice(0, -1),
+          future: forward ? from.slice(0, -1) : [...current.future, previous],
+        },
+        current,
+      );
     }),
   );
 }
@@ -692,6 +706,21 @@ export const session = {
           }),
         ),
       ),
+    ),
+  manageFiles: (directory: Directory, target?: FileEntry) =>
+    Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) => {
+        if (current.autosave !== "ready")
+          return Effect.succeed([current.message, current] as const);
+        const next = { ...current, directory };
+        const change = target ? { ...next, ...switchTo(next, target), past: [], future: [] } : next;
+
+        return persist(change, current).pipe(
+          Effect.map(
+            (result) => [result.autosave === "ready" ? null : result.message, result] as const,
+          ),
+        );
+      }),
     ),
   undo: () => step(false),
   redo: () => step(true),
