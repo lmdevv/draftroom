@@ -204,6 +204,17 @@ export function McpControls({
           ? "MCP · Approve"
           : "MCP";
 
+  const headerBadge =
+    status !== "off"
+      ? meta.badge
+      : relayEditingHere
+        ? "Editing"
+        : relayPending
+          ? "Pending"
+          : relayConnected
+            ? "Connected"
+            : meta.badge;
+
   function positionPanel() {
     const trigger = triggerRef.current;
     const panel = panelRef.current;
@@ -386,9 +397,9 @@ export function McpControls({
             <Plug aria-hidden="true" />
             {canSwitch ? "MCP access" : showLocal ? "Local MCP" : "WebMCP"}
           </h2>
-          <span className="mcp-status-badge" data-status={status} data-mode={mode}>
+          <span className="mcp-status-badge" data-status={triggerStatus} data-mode={triggerMode}>
             <span className="mcp-indicator" aria-hidden="true" />
-            {meta.badge}
+            {headerBadge}
           </span>
         </div>
 

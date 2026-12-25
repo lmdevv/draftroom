@@ -386,6 +386,50 @@ export function McpRelayPanel({
               Choose an agent to preview the exact config file change before writing. Existing
               settings, comments, and backups are preserved.
             </p>
+            {preview !== null ? (
+              <section className="mcp-confirm-card" aria-label="Confirm agent setup">
+                <p className="mcp-confirm-title">
+                  {preview.operation === "add"
+                    ? "Add Draftroom to " + preview.label + "?"
+                    : "Remove Draftroom from " + preview.label + "?"}
+                </p>
+                <p className="mcp-detail-copy">
+                  File: <code className="mcp-inline-code">{preview.configPath}</code>
+                </p>
+                <p className="mcp-detail-copy">
+                  {preview.willCreateBackup
+                    ? "A backup copy will be saved next to this file before writing."
+                    : preview.exists
+                      ? "Existing file will not be modified."
+                      : "This file will be created."}
+                </p>
+                <pre className="mcp-snippet">
+                  <code>{preview.snippet}</code>
+                </pre>
+                <div className="mcp-actions">
+                  <button
+                    type="button"
+                    className={
+                      preview.operation === "remove"
+                        ? "mcp-button mcp-button-danger"
+                        : "mcp-button mcp-button-primary"
+                    }
+                    disabled={busyAgent !== null}
+                    onClick={() => void confirmPreview()}
+                  >
+                    {preview.operation === "add" ? "Confirm & write" : "Confirm & remove"}
+                  </button>
+                  <button
+                    type="button"
+                    className="mcp-button mcp-button-secondary"
+                    disabled={busyAgent !== null}
+                    onClick={() => setPreview(null)}
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </section>
+            ) : null}
             <ul className="mcp-agent-list">
               {agents.map((agent) => {
                 const disabled = busyAgent !== null || agent.state === "unreadable";
@@ -449,51 +493,6 @@ export function McpRelayPanel({
                 );
               })}
             </ul>
-
-            {preview !== null ? (
-              <section className="mcp-confirm-card" aria-label="Confirm agent setup">
-                <p className="mcp-confirm-title">
-                  {preview.operation === "add"
-                    ? "Add Draftroom to " + preview.label + "?"
-                    : "Remove Draftroom from " + preview.label + "?"}
-                </p>
-                <p className="mcp-detail-copy">
-                  File: <code className="mcp-inline-code">{preview.configPath}</code>
-                </p>
-                <p className="mcp-detail-copy">
-                  {preview.willCreateBackup
-                    ? "A backup copy will be saved next to this file before writing."
-                    : preview.exists
-                      ? "Existing file will not be modified."
-                      : "This file will be created."}
-                </p>
-                <pre className="mcp-snippet">
-                  <code>{preview.snippet}</code>
-                </pre>
-                <div className="mcp-actions">
-                  <button
-                    type="button"
-                    className={
-                      preview.operation === "remove"
-                        ? "mcp-button mcp-button-danger"
-                        : "mcp-button mcp-button-primary"
-                    }
-                    disabled={busyAgent !== null}
-                    onClick={() => void confirmPreview()}
-                  >
-                    {preview.operation === "add" ? "Confirm & write" : "Confirm & remove"}
-                  </button>
-                  <button
-                    type="button"
-                    className="mcp-button mcp-button-secondary"
-                    disabled={busyAgent !== null}
-                    onClick={() => setPreview(null)}
-                  >
-                    Cancel
-                  </button>
-                </div>
-              </section>
-            ) : null}
           </div>
         ) : null}
 

@@ -146,6 +146,10 @@
     0 2px 6px #14122c10;
 }
 
+.mcp-panel:has(.mcp-relay-section) {
+  width: min(380px, calc(100vw - 16px));
+}
+
 .mcp-panel:popover-open {
   display: flex;
   flex-direction: column;
@@ -418,12 +422,13 @@
 
 .mcp-button {
   flex: 1;
-  height: 32px;
-  padding: 0 10px;
+  min-height: 32px;
+  padding: 5px 10px;
   gap: 6px;
   border-radius: 7px;
   font-size: 12px;
   font-weight: 550;
+  line-height: 1.25;
 }
 
 .mcp-panel button svg {
@@ -599,6 +604,7 @@
   color: #242429;
   font-size: 11px;
   font-weight: 550;
+  white-space: nowrap;
   cursor: pointer;
 }
 
@@ -650,6 +656,11 @@
   font-size: 12px;
   font-weight: 650;
   color: #242429;
+}
+
+.mcp-confirm-card .mcp-inline-code {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .mcp-trusted-item {
