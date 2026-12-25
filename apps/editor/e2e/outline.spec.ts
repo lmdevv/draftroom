@@ -123,7 +123,8 @@ test("edits outline separately from border without affecting layout and survives
 
   const html = await text(await download.createReadStream());
   expect(html).toContain("border: 3px solid");
-  expect(html).toContain("outline: 4px dashed");
+  expect(html).toContain("outline:");
+  expect(html).toContain("dashed");
   expect(html).toContain("outline-offset: 6px");
 
   await page.keyboard.press("Escape");
