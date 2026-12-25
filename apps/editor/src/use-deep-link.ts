@@ -17,7 +17,7 @@ import { session } from "./session.ts";
 type UseDeepLinkOptions = {
   readonly design: DesignFile;
   readonly directory: Directory;
-  readonly collabStatus: "local" | "synced" | "syncing" | "offline";
+  readonly collabStatus: "local" | "synced" | "syncing" | "offline" | "access-denied";
   readonly collabRoomId: RoomId | null;
   readonly desktopReady: boolean | null;
   readonly onExpandPage: (pageId: PageId) => void;
@@ -76,6 +76,12 @@ export function useDeepLink({
             pending.roomId +
             '". Open that room with an invite link to view the target.',
         );
+        setPending(null);
+
+        return;
+      }
+
+      if (collabStatus === "access-denied") {
         setPending(null);
 
         return;

@@ -1,5 +1,5 @@
 import { fromSheet, LayerId, newLayer, writeDesign, type ImageFill } from "@draftroom/core";
-import { Effect, Redacted, Result } from "effect";
+import { Effect, Predicate, Redacted, Result } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   applyResolvedFigmaImages,
@@ -208,5 +208,92 @@ describe("figma missing-image fetcher", () => {
     );
 
     expect(remapped[0]?.layerId).toBe(b.id);
+  });
+
+  it("routes manifest and image downloads through the desktop host proxy without forwarding token to /api/fetch-image", async () => {
+    const calls: {
+      readonly url: string;
+      readonly method: string | undefined;
+      readonly tokenHeader: string | null;
+      readonly body: string | null;
+    }[] = [];
+
+    const secret = "figd_desktop_proxy_secret_777";
+
+    const fakeFetch: FigmaFetchLike = async (url, init) => {
+      const headers = new Headers(init?.headers);
+      calls.push({
+        url,
+        method: init?.method,
+        tokenHeader: headers.get("X-Figma-Token"),
+        body: Predicate.isString(init?.body) ? init.body : null,
+      });
+
+      if (url === "/api/figma-images") {
+        return new Response(
+          JSON.stringify({
+            error: false,
+            status: 200,
+            meta: {
+              images: {
+                hash1: "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/hash1.png",
+              },
+            },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+
+      if (url === "/api/fetch-image") {
+        return new Response(Buffer.from(samplePngBase64, "base64"), {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        });
+      }
+
+      return new Response("Not found", { status: 404 });
+    };
+
+    const layerA = LayerId.make("layer-proxy");
+
+    const outcome = await Effect.runPromise(
+      fetchFigmaImages({
+        fileKey: "ProxyKey1",
+        token: Redacted.make(secret),
+        items: [
+          {
+            layerId: layerA,
+            layerName: "ProxyHero",
+            imageRef: "hash1",
+            fit: "cover",
+            opacity: 1,
+            visible: true,
+          },
+        ],
+        useHostProxy: true,
+        fetchImpl: fakeFetch,
+        decodeImageFile: fakeDecodeImage,
+      }),
+    );
+
+    expect(calls).toEqual([
+      {
+        url: "/api/figma-images",
+        method: "POST",
+        tokenHeader: secret,
+        body: JSON.stringify({ fileKey: "ProxyKey1" }),
+      },
+      {
+        url: "/api/fetch-image",
+        method: "POST",
+        tokenHeader: null,
+        body: JSON.stringify({
+          url: "https://figma-alpha-api.s3.us-west-2.amazonaws.com/images/hash1.png",
+        }),
+      },
+    ]);
+
+    expect(outcome.resolved.get(layerA)?.fill.src).toBe(samplePngDataUrl);
+    expect(outcome.unresolved).toEqual([]);
   });
 });

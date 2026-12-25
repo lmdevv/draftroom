@@ -32,6 +32,19 @@ export function followedCamera(
   };
 }
 
+/** Format a collaborator's visible label, always marking share-link guests as guests. */
+export function formatPeerLabel(peer: Pick<PeerPresence, "name" | "isGuest">): string {
+  const trimmed = peer.name.trim();
+  const base = trimmed.length > 0 ? trimmed : peer.isGuest === true ? "Guest" : "Collaborator";
+
+  if (peer.isGuest !== true) return base;
+  const lower = base.toLowerCase();
+
+  if (lower === "guest" || lower.endsWith("(guest)")) return base;
+
+  return base + " (Guest)";
+}
+
 function initialsFor(name: string): string {
   const parts = name
     .trim()
@@ -69,6 +82,8 @@ export function PresenceAvatars({
           "--peer-color": followed.color,
         } satisfies CSSProperties & { readonly "--peer-color": string });
 
+  const followedLabel = followed === undefined ? undefined : formatPeerLabel(followed);
+
   return (
     <div className="presence-avatars" data-testid="presence-avatars" aria-label="Collaborators">
       {followed === undefined ? null : (
@@ -79,12 +94,14 @@ export function PresenceAvatars({
           onClick={() => onToggleFollow(followed)}
           title="Stop following viewport"
         >
-          Following {followed.name}
+          Following {followedLabel}
         </button>
       )}
       {peers.map((peer) => {
         const following = peer.clientId === followingId;
         const canFollow = peer.kind === "user";
+        const label = formatPeerLabel(peer);
+        const isGuest = peer.isGuest === true;
 
         const avatarStyle = {
           background: peer.color,
@@ -98,21 +115,22 @@ export function PresenceAvatars({
             className="presence-avatar"
             data-peer-avatar={peer.clientId}
             data-peer-kind={peer.kind}
+            data-peer-guest={isGuest ? "true" : undefined}
             data-following={following ? "true" : undefined}
             style={avatarStyle}
             aria-label={
               peer.kind === "mcp"
-                ? peer.name + " (MCP agent)"
+                ? label + " (MCP agent)"
                 : following
-                  ? "Stop following " + peer.name
-                  : "Follow " + peer.name
+                  ? "Stop following " + label
+                  : "Follow " + label
             }
             title={
               peer.kind === "mcp"
-                ? peer.name + " (MCP agent)"
+                ? label + " (MCP agent)"
                 : following
-                  ? "Following " + peer.name + " — click to stop"
-                  : peer.name + " — click to follow viewport"
+                  ? "Following " + label + " — click to stop"
+                  : label + " — click to follow viewport"
             }
             disabled={!canFollow}
             onClick={() => {
@@ -120,6 +138,11 @@ export function PresenceAvatars({
             }}
           >
             {peer.kind === "mcp" ? <Bot aria-hidden="true" /> : initialsFor(peer.name)}
+            {isGuest ? (
+              <span className="presence-avatar-guest-dot" aria-hidden="true">
+                G
+              </span>
+            ) : null}
           </button>
         );
       })}
@@ -180,7 +203,14 @@ export function PresenceOverlay({
               data-layer-id={layerId}
               style={style}
             >
-              {idx === 0 ? <span className="peer-selection-label">{peer.name}</span> : null}
+              {idx === 0 ? (
+                <span
+                  className="peer-selection-label"
+                  data-peer-guest={peer.isGuest === true ? "true" : undefined}
+                >
+                  {formatPeerLabel(peer)}
+                </span>
+              ) : null}
             </div>,
           ];
         }),
@@ -223,7 +253,12 @@ export function PresenceOverlay({
                     strokeLinejoin="round"
                   />
                 </svg>
-                <span className="peer-cursor-tag">{peer.name}</span>
+                <span
+                  className="peer-cursor-tag"
+                  data-peer-guest={peer.isGuest === true ? "true" : undefined}
+                >
+                  {formatPeerLabel(peer)}
+                </span>
                 {chatText.length > 0 ? (
                   <div className="peer-cursor-chat" data-peer-chat={peer.clientId}>
                     {chatText}

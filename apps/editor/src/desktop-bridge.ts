@@ -7,12 +7,16 @@ import {
   type DesignFile,
   type LocalFamily,
 } from "@draftroom/core";
-import { desktopKey } from "./desktop-access.ts";
+import { desktopKey, desktopPreload, setDesktopFonts } from "./desktop-access.ts";
 import {
   DesktopEvent,
   DesktopRequest,
   DesktopCommand,
   type DesktopFont,
+  type IpcConfirmPayload,
+  type IpcSaveDialogResult,
+  type IpcSaveOutcome,
+  type IpcShellShortcut,
 } from "./desktop-protocol.ts";
 import { session } from "./session.ts";
 
@@ -40,6 +44,8 @@ const shortcuts = new Map<string, Command>([
 export const DesktopFonts = createContext<readonly Family[]>([]);
 
 function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
+  setDesktopFonts(fonts);
+
   const faces = fonts.map((font) => {
     const face = new FontFace(font.family, 'url("/fonts/' + font.id + '")', {
       style: font.italic ? "italic" : "normal",
@@ -52,6 +58,8 @@ function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
   });
 
   return () => {
+    setDesktopFonts([]);
+
     for (const face of faces) document.fonts.delete(face);
   };
 }
@@ -61,16 +69,111 @@ type EditorActions = {
   zoom: (factor: number) => void;
   scale: number;
   busy: () => boolean;
+  hasSelection: boolean;
+  openDashboard: () => void;
+  renameSelection: () => void;
+  pasteReplace: () => void;
+  renameDocument: (name: string) => void;
 };
 
-function confirmDiscard() {
-  return window.confirm("Discard unsaved changes to this document?");
+async function confirmDialog(options: typeof IpcConfirmPayload.Type): Promise<boolean> {
+  if (desktopPreload !== undefined) return await desktopPreload.confirm(options);
+
+  const text =
+    options.detail !== undefined ? options.message + "\n\n" + options.detail : options.message;
+
+  return window.confirm(text);
+}
+
+function confirmDiscard(): Promise<boolean> {
+  return confirmDialog({
+    message: "Discard unsaved changes to this document?",
+    confirmLabel: "Discard",
+    cancelLabel: "Cancel",
+  });
+}
+
+function desktopSocketPath(): string {
+  const tabId = new URLSearchParams(location.search).get("tab");
+
+  if (tabId !== null && tabId.length > 0) return "/desktop?tab=" + encodeURIComponent(tabId);
+
+  return "/desktop";
+}
+
+const digitShortcuts = new Map<string, typeof IpcShellShortcut.Type>([
+  ["Digit1", "tab-1"],
+  ["Digit2", "tab-2"],
+  ["Digit3", "tab-3"],
+  ["Digit4", "tab-4"],
+  ["Digit5", "tab-5"],
+  ["Digit6", "tab-6"],
+  ["Digit7", "tab-7"],
+  ["Digit8", "tab-8"],
+  ["Digit9", "tab-9"],
+  ["1", "tab-1"],
+  ["2", "tab-2"],
+  ["3", "tab-3"],
+  ["4", "tab-4"],
+  ["5", "tab-5"],
+  ["6", "tab-6"],
+  ["7", "tab-7"],
+  ["8", "tab-8"],
+  ["9", "tab-9"],
+]);
+
+function matchRendererShellShortcut(
+  e: KeyboardEvent,
+  hasSelection: boolean,
+): typeof IpcShellShortcut.Type | undefined {
+  const isMac = desktopPreload?.platform === "darwin";
+  const primary = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  const key = e.key.toLowerCase();
+
+  if (e.ctrlKey && !e.metaKey && !e.altKey && (key === "tab" || e.code === "Tab")) {
+    return e.shiftKey ? "previous-tab" : "next-tab";
+  }
+
+  if (primary && e.altKey && !e.shiftKey) {
+    if (key === "arrowright" || e.code === "ArrowRight") return "next-tab";
+
+    if (key === "arrowleft" || e.code === "ArrowLeft") return "previous-tab";
+
+    return undefined;
+  }
+
+  if (!primary || e.altKey) return undefined;
+
+  if (e.shiftKey) {
+    if (key === "t" || e.code === "KeyT") return "reopen-closed-tab";
+
+    if (key === "n" || e.code === "KeyN") return "new-window";
+
+    if (key === "w" || e.code === "KeyW") return "close-window";
+
+    if (key === "d" || e.code === "KeyD") return "dashboard";
+
+    if ((key === "r" || e.code === "KeyR") && !hasSelection) return "force-reload";
+
+    return undefined;
+  }
+
+  if (key === "t" || e.code === "KeyT") return "new-tab";
+
+  if (key === "w" || e.code === "KeyW") return "close-tab";
+
+  if ((key === "r" || e.code === "KeyR") && !hasSelection) return "reload";
+
+  return digitShortcuts.get(e.code) ?? digitShortcuts.get(key);
 }
 
 /** The disk baseline remains independent of undo history and browser autosave. */
 export function useDesktop(design: DesignFile, actions: EditorActions) {
   const socket = useRef<WebSocket | null>(null);
   const pending = useRef<DesignFile | null>(null);
+  const saveInFlight = useRef(false);
+  const dialogActive = useRef(false);
+  const initialDesign = useRef(design);
   const [saved, setSaved] = useState<DesignFile | null>(desktopKey ? design : null);
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
@@ -80,14 +183,38 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   const [families, setFamilies] = useState<readonly Family[]>([]);
   const dirty = saved !== design;
 
-  function send(message: typeof DesktopRequest.Type) {
-    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message));
-    else setError("Desktop disconnected. Download a copy before closing.");
+  function settleSave(outcome: typeof IpcSaveOutcome.Type) {
+    if (!saveInFlight.current) return;
+    saveInFlight.current = false;
+    desktopPreload?.reportSaveResult(outcome);
+  }
+
+  function send(message: typeof DesktopRequest.Type): boolean {
+    if (socket.current?.readyState === WebSocket.OPEN) {
+      socket.current.send(JSON.stringify(message));
+
+      return true;
+    }
+
+    setError("Desktop disconnected. Download a copy before closing.");
+
+    return false;
   }
 
   function command(next: Command) {
     if (!actions.busy()) send(request.Command.make({ command: next }));
   }
+
+  const captureShellShortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (desktopPreload === undefined || e.defaultPrevented || e.isComposing || e.key === "Process")
+      return;
+    const shellAction = matchRendererShellShortcut(e, actions.hasSelection);
+
+    if (shellAction === undefined) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    desktopPreload.sendShortcut(shellAction);
+  });
 
   function shortcut(e: KeyboardEvent) {
     if (e.altKey || !(e.ctrlKey || e.metaKey)) return false;
@@ -98,7 +225,11 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         ? "Save As"
         : e.shiftKey && key === "z"
           ? "Redo"
-          : shortcuts.get(key);
+          : e.shiftKey && key === "d"
+            ? "Dashboard"
+            : e.shiftKey
+              ? undefined
+              : shortcuts.get(key);
 
     if (!next) return false;
     e.preventDefault();
@@ -107,8 +238,19 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     return true;
   }
 
-  function open(target: string) {
-    if (!target || pending.current || (dirty && !confirmDiscard())) return;
+  async function open(target: string) {
+    if (!target || pending.current || dialogActive.current) return;
+
+    if (dirty) {
+      dialogActive.current = true;
+
+      try {
+        if (!(await confirmDiscard())) return;
+      } finally {
+        dialogActive.current = false;
+      }
+    }
+
     pending.current = session.get().design;
     send(request.Open.make({ path: target }));
   }
@@ -119,21 +261,113 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
     if (Option.isNone(encoded)) {
       setError("Could not encode this document.");
+      settleSave("failed");
 
       return;
     }
 
     pending.current = current;
-    send(request.Save.make({ path: target, source: encoded.value, overwrite }));
+
+    if (!send(request.Save.make({ path: target, source: encoded.value, overwrite }))) {
+      pending.current = null;
+      settleSave("failed");
+    }
   }
 
-  function perform(next: Command) {
-    if (actions.busy() || pending.current) return;
+  async function perform(next: Command) {
+    if (next === "Dashboard") {
+      actions.openDashboard();
+
+      return;
+    }
+
+    if (next === "RenameSelection") {
+      actions.renameSelection();
+
+      return;
+    }
+
+    if (next === "PasteReplace") {
+      actions.pasteReplace();
+
+      return;
+    }
+
+    if (next === "Save" || next === "Save As") {
+      // Reuse the in-flight save's settlement if one is already running.
+      if (saveInFlight.current) return;
+
+      if (actions.busy() || pending.current !== null || dialogActive.current) {
+        desktopPreload?.reportSaveResult("failed");
+
+        return;
+      }
+
+      setError("");
+      saveInFlight.current = true;
+
+      if (next === "Save" && path) {
+        save(path, false);
+
+        return;
+      }
+
+      if (desktopPreload === undefined) {
+        setError("Native file dialogs require the Draftroom desktop app.");
+        settleSave("failed");
+
+        return;
+      }
+
+      dialogActive.current = true;
+
+      let chosen: typeof IpcSaveDialogResult.Type = {
+        path: null,
+        overwrite: false,
+      };
+
+      try {
+        const defaultPath =
+          path ||
+          (session.get().design.name.trim() || "Untitled").replaceAll(/[/\\:*?"<>|]/g, "-") +
+            ".draftroom";
+
+        chosen = await desktopPreload.chooseSaveFile(defaultPath);
+      } catch {
+        settleSave("failed");
+
+        return;
+      } finally {
+        dialogActive.current = false;
+      }
+
+      if (chosen.path !== null) {
+        save(
+          /\.draftroom$/i.test(chosen.path) ? chosen.path : chosen.path + ".draftroom",
+          chosen.overwrite,
+        );
+      } else {
+        settleSave("cancelled");
+      }
+
+      return;
+    }
+
+    if (actions.busy() || pending.current || dialogActive.current) return;
     setError("");
 
     switch (next) {
       case "New": {
-        if (dirty && !confirmDiscard()) return;
+        if (dirty) {
+          dialogActive.current = true;
+
+          try {
+            if (!(await confirmDiscard())) return;
+          } finally {
+            dialogActive.current = false;
+          }
+        }
+
         const blank = fromSheet({ version: 1, name: "Untitled", layers: [] });
         send(request.Detach.make({}));
         setPath("");
@@ -143,18 +377,28 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         break;
       }
 
-      case "Open":
-        open(window.prompt("Open a .draftroom file by absolute path", path) ?? "");
-        break;
-      case "Save":
-      case "Save As": {
-        const target =
-          next === "Save" && path
-            ? path
-            : window.prompt("Save to an absolute .draftroom path", path);
+      case "Open": {
+        if (desktopPreload === undefined) {
+          setError("Native file dialogs require the Draftroom desktop app.");
+          break;
+        }
 
-        if (target !== null && target.length > 0)
-          save(/\.draftroom$/i.test(target) ? target : target + ".draftroom", false);
+        dialogActive.current = true;
+
+        let chosen: string | null = null;
+
+        try {
+          if (dirty && !(await confirmDiscard())) return;
+          chosen = await desktopPreload.chooseOpenFile(path || undefined);
+        } finally {
+          dialogActive.current = false;
+        }
+
+        if (chosen !== null) {
+          pending.current = session.get().design;
+          send(request.Open.make({ path: chosen }));
+        }
+
         break;
       }
 
@@ -181,45 +425,93 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       Ready: (next) => {
         setFamilies([...new Set(next.fonts.map((font) => font.family))]);
         setRecent(next.recent);
-        send(request.Detach.make({}));
         setReady(true);
       },
-      Command: ({ command: next }) => perform(next),
+      Restored: (next) => {
+        const parsed = Effect.runSync(Effect.option(readDesign(next.source)));
+
+        if (Option.isNone(parsed)) {
+          setError("Could not restore tab document.");
+
+          return;
+        }
+
+        pending.current = null;
+        setPath(next.path);
+        setSaved(next.dirty ? null : parsed.value);
+        setRecent(next.recent);
+        setConflict(next.conflict);
+        setError("");
+        session.loadDesktop(parsed.value);
+      },
+      Command: ({ command: next }) => {
+        void perform(next);
+      },
       Opened: (next) => {
         const expected = pending.current;
         pending.current = null;
         const parsed = Effect.runSync(Effect.option(readDesign(next.source)));
 
-        if (Option.isNone(parsed) || (session.get().design !== expected && !confirmDiscard())) {
-          send(request.Detach.make({}));
-          setPath("");
-          setSaved(null);
-          setError("Open canceled. Save a copy of your changes.");
+        const applyOpen = async () => {
+          if (Option.isNone(parsed)) {
+            send(request.Detach.make({}));
+            setPath("");
+            setSaved(null);
+            setError("Open canceled. Save a copy of your changes.");
 
-          return;
-        }
+            return;
+          }
 
-        setPath(next.path);
-        setSaved(parsed.value);
-        setRecent(next.recent);
-        setConflict(false);
-        setError("");
-        session.loadDesktop(parsed.value);
+          if (expected !== null && session.get().design !== expected && !(await confirmDiscard())) {
+            send(request.Detach.make({}));
+            setPath("");
+            setSaved(null);
+            setError("Open canceled. Save a copy of your changes.");
+
+            return;
+          }
+
+          setPath(next.path);
+          setSaved(parsed.value);
+          setRecent(next.recent);
+          setConflict(false);
+          setError("");
+          session.loadDesktop(parsed.value);
+        };
+
+        void applyOpen();
       },
       Exists: (next) => {
         pending.current = null;
 
-        if (window.confirm("Replace the existing document at " + next.path + "?"))
-          save(next.path, true);
+        const askOverwrite = async () => {
+          try {
+            const accepted = await confirmDialog({
+              message: "Replace the existing document?",
+              detail: next.path,
+              confirmLabel: "Replace",
+              cancelLabel: "Cancel",
+            });
+
+            if (accepted) save(next.path, true);
+            else settleSave("cancelled");
+          } catch {
+            settleSave("failed");
+          }
+        };
+
+        void askOverwrite();
       },
       Saved: (next) => {
         session.clearMessage();
-        send(request.Dirty.make({ dirty: pending.current !== session.get().design }));
+        const stillDirty = pending.current !== session.get().design;
+        send(request.Dirty.make({ dirty: stillDirty }));
         setSaved(pending.current);
         pending.current = null;
         setPath(next.path);
         setRecent(next.recent);
         setConflict(false);
+        settleSave(stillDirty ? "dirty" : "saved");
       },
       Changed: (next) => {
         if (next.path === path) setConflict(true);
@@ -227,6 +519,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       SaveConflict: () => {
         pending.current = null;
         setConflict(true);
+        settleSave("failed");
       },
       Warning: (next) => setError(next.message),
       Kept: () => {
@@ -237,26 +530,52 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       Error: (next) => {
         pending.current = null;
         setError(next.message);
+        settleSave("failed");
       },
     });
   });
 
-  const nativeCommand = useEffectEvent((event: Event) => {
-    if (!(event instanceof CustomEvent)) return;
-    const item = Schema.decodeUnknownOption(DesktopCommand)(event.detail);
+  const nativeCommand = useEffectEvent((detail: string) => {
+    const item = Schema.decodeUnknownOption(DesktopCommand)(detail);
 
-    if (Option.isSome(item)) command(item.value);
+    if (Option.isSome(item)) void perform(item.value);
+  });
+
+  const nativeRename = useEffectEvent((nextName: string) => {
+    actions.renameDocument(nextName);
+  });
+
+  const handlePrepareReload = useEffectEvent((requestId: string) => {
+    if (desktopPreload === undefined) return;
+    const current = session.get().design;
+    const encoded = Effect.runSync(Effect.option(writeDesign(current)));
+
+    if (Option.isNone(encoded)) return;
+    desktopPreload.sendSnapshot({
+      requestId,
+      path,
+      source: encoded.value,
+      dirty,
+      conflict,
+    });
   });
 
   useEffect(() => {
     if (!desktopKey) return undefined;
-    const ws = new WebSocket("ws://" + location.host + "/desktop", Redacted.value(desktopKey));
+
+    const ws = new WebSocket(
+      "ws://" + location.host + desktopSocketPath(),
+      Redacted.value(desktopKey),
+    );
+
     socket.current = ws;
     let unregister = () => {};
 
     let last = "";
 
     function bounds() {
+      if (desktopPreload !== undefined) return;
+
       if (ws.readyState !== WebSocket.OPEN || window.outerWidth <= 0 || window.outerHeight <= 0)
         return;
 
@@ -291,15 +610,22 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     function disconnected() {
       setReady(false);
       setError("Desktop disconnected. Download a copy before closing.");
+      settleSave("failed");
     }
 
     ws.addEventListener("close", disconnected);
     const timer = window.setInterval(bounds, 500);
     window.addEventListener("pagehide", bounds);
-    document.addEventListener("draftroom-command", nativeCommand);
+    window.addEventListener("keydown", captureShellShortcut, true);
+    const unsubscribeCommand = desktopPreload?.onCommand(nativeCommand);
+    const unsubscribeRename = desktopPreload?.onRenameDocument(nativeRename);
+    const unsubscribePrepareReload = desktopPreload?.onPrepareReload(handlePrepareReload);
 
     return () => {
-      document.removeEventListener("draftroom-command", nativeCommand);
+      window.removeEventListener("keydown", captureShellShortcut, true);
+      unsubscribePrepareReload?.();
+      unsubscribeRename?.();
+      unsubscribeCommand?.();
       window.removeEventListener("pagehide", bounds);
       window.clearInterval(timer);
       unregister();
@@ -314,7 +640,14 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     if (ready) send(request.Dirty.make({ dirty }));
     document.title = (dirty ? "• " : "") + design.name + " — Draftroom";
 
-    if (!dirty) return undefined;
+    desktopPreload?.reportTabState({
+      title: design.name,
+      path,
+      dirty,
+      hasSelection: actions.hasSelection,
+    });
+
+    if (!dirty || desktopPreload !== undefined) return undefined;
 
     function protect(event: BeforeUnloadEvent) {
       event.preventDefault();
@@ -323,7 +656,26 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     window.addEventListener("beforeunload", protect);
 
     return () => window.removeEventListener("beforeunload", protect);
-  }, [dirty, ready, design.name]);
+  }, [dirty, ready, design.name, path, actions.hasSelection]);
+
+  useEffect(() => {
+    if (!desktopKey || !ready) return undefined;
+
+    if (design === initialDesign.current && path.length === 0 && !dirty && !conflict) {
+      return undefined;
+    }
+
+    const pushSnapshot = () => {
+      const encoded = Effect.runSync(Effect.option(writeDesign(design)));
+
+      if (Option.isNone(encoded)) return;
+      send(request.Snapshot.make({ path, source: encoded.value, dirty, conflict }));
+    };
+
+    const timer = window.setTimeout(pushSnapshot, 120);
+
+    return () => window.clearTimeout(timer);
+  }, [design, path, dirty, conflict, ready]);
 
   if (!desktopKey) return null;
 
@@ -337,7 +689,9 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     conflict,
     command,
     shortcut,
-    open,
+    open: (target: string) => {
+      void open(target);
+    },
     keep: () => send(request.Keep.make({ path })),
     dismiss: () => setError(""),
   };

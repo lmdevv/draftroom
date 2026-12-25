@@ -44,6 +44,7 @@ import {
   PanelLeftOpen,
   Plus,
   Redo2,
+  Share2,
   Undo2,
   Grid2X2,
   Magnet,
@@ -123,7 +124,10 @@ import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
 import { DesktopMenu } from "./desktop-menu.tsx";
 import { session, type OpacityEntry } from "./session.ts";
 import { collab } from "./collab-client.ts";
+import { parseInviteFragment, type InviteLinkConfig } from "./collab-config.ts";
+import { desktopKey } from "./desktop-access.ts";
 import { presence } from "./presence.ts";
+import { AcceptInviteDialog, CollabAccessBanner, ShareDialog } from "./share-dialog.tsx";
 import {
   CursorChatInput,
   followedCamera,
@@ -146,6 +150,7 @@ const collabStatusLabels = {
   synced: "Synced",
   syncing: "Syncing",
   offline: "Offline",
+  "access-denied": "Access denied",
 } as const;
 
 const emptyLayerIds: ReadonlySet<LayerId> = new Set();
@@ -161,7 +166,9 @@ const offsets = new Map([
 
 function isEditing(target: EventTarget | null) {
   return (
-    (target instanceof Element && target.closest("dialog.generate") !== null) ||
+    (target instanceof Element &&
+      (target.closest("dialog.generate") !== null ||
+        target.closest("dialog.share-dialog") !== null)) ||
     target instanceof HTMLSelectElement ||
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
@@ -200,6 +207,12 @@ function Editor() {
   const [snapshotDialog, setSnapshotDialog] = useState(false);
   const [shaderMenuOpen, setShaderMenuOpen] = useState(false);
   const [figmaImagesDialog, setFigmaImagesDialog] = useState(false);
+  const [shareDialog, setShareDialog] = useState(false);
+
+  const [pendingInvite, setPendingInvite] = useState<InviteLinkConfig | null>(() =>
+    desktopKey === undefined ? parseInviteFragment(window.location.hash) : null,
+  );
+
   const [pendingFigmaImages, setPendingFigmaImages] = useState<PendingFigmaImages | null>(null);
   const [direct, setDirect] = useState(false);
   const [selection, setSelection] = useState(new Set<LayerId>());
@@ -322,27 +335,34 @@ function Editor() {
   }, [activeFile, design.activePageId]);
 
   useEffect(() => {
-    if (!collab.isCollaborative()) return undefined;
-
-    void collab.start({
-      onRemoteReplica: (replica, notice) => {
+    const handlers = {
+      onRemoteReplica: (
+        replica: Parameters<typeof session.applyRemoteReplica>[0],
+        notice?: string,
+      ) => {
         session.applyRemoteReplica(replica, notice);
       },
-      onPeersSnapshot: (peers) => {
+      onPeersSnapshot: (peers: readonly PeerPresence[]) => {
         presence.setRemotePeers(peers);
         presence.resyncLocalAgent();
       },
-      onPeerUpdate: (peer) => {
+      onPeerUpdate: (peer: PeerPresence) => {
         presence.upsertRemotePeer(peer);
       },
-      onPeerLeft: (clientId) => {
+      onPeerLeft: (clientId: ClientId) => {
         presence.removeRemotePeer(clientId);
       },
       getInitialPresence: () => presence.buildLocalPayload(),
-      onNotice: (notice) => {
+      onNotice: (notice: string) => {
         session.reportNotice(notice);
       },
-    });
+    };
+
+    collab.attachHandlers(handlers);
+
+    if (collab.isCollaborative()) {
+      void collab.start(handlers);
+    }
 
     return () => {
       collab.stop();
@@ -1091,6 +1111,43 @@ function Editor() {
     zoom,
     scale: camera.zoom,
     busy: () => sample !== null || hasActiveGesture(),
+    hasSelection: !viewer && !dashboard && !snapshotDialog && selection.size > 0,
+    openDashboard: () => {
+      if (!hasActiveGesture()) setDashboard((current) => !current);
+    },
+    renameSelection: () => {
+      if (
+        !viewer &&
+        !dashboard &&
+        !snapshotDialog &&
+        !hasActiveGesture() &&
+        !isEditing(document.activeElement) &&
+        selection.size === 1 &&
+        layerName.current !== null
+      ) {
+        showInterface("full");
+        layerName.current.focus();
+        layerName.current.select();
+      }
+    },
+    pasteReplace: () => {
+      if (
+        !viewer &&
+        !dashboard &&
+        !snapshotDialog &&
+        !hasActiveGesture() &&
+        !isEditing(document.activeElement) &&
+        selection.size > 0
+      ) {
+        void transfer("replace");
+      }
+    },
+    renameDocument: (nextName: string) => {
+      if (viewer) return;
+      const trimmed = nextName.trim() || "Untitled";
+
+      if (trimmed !== sheet.name) session.dispatch({ kind: "rename", name: trimmed });
+    },
   });
 
   const { copyPageLink, copyLayerLink } = useDeepLink({
@@ -1163,7 +1220,7 @@ function Editor() {
     }
 
     if (viewer) {
-      if (!desktop && command && e.shiftKey && !e.altKey && e.code === "KeyD") {
+      if (command && e.shiftKey && !e.altKey && e.code === "KeyD") {
         e.preventDefault();
 
         if (!e.repeat && !hasActiveGesture()) setDashboard(true);
@@ -1313,7 +1370,7 @@ function Editor() {
       return;
     }
 
-    if (!desktop && command && e.shiftKey && !e.altKey && e.code === "KeyD") {
+    if (command && e.shiftKey && !e.altKey && e.code === "KeyD") {
       e.preventDefault();
 
       if (!e.repeat && !hasActiveGesture()) setDashboard(true);
@@ -1728,6 +1785,39 @@ function Editor() {
           close={() => setFigmaImagesDialog(false)}
         />
       )}
+      {shareDialog && (
+        <ShareDialog
+          design={design}
+          close={() => setShareDialog(false)}
+          onOpenInviteLink={(invite) => setPendingInvite(invite)}
+        />
+      )}
+      {pendingInvite !== null && (
+        <AcceptInviteDialog invite={pendingInvite} close={() => setPendingInvite(null)} />
+      )}
+      {collabState.accessError !== null && (
+        <CollabAccessBanner
+          error={collabState.accessError}
+          hasUnsyncedBackup={collabState.unsyncedBackup !== null}
+          onDownloadBackup={() => {
+            const backup = collabState.unsyncedBackup;
+
+            if (backup !== null) session.downloadDesign(backup.design, ".unsynced");
+          }}
+          onLeaveRoom={() => {
+            collab.leaveRoom();
+            session.leaveRoom();
+
+            if (desktopKey === undefined) {
+              window.history.replaceState(
+                null,
+                "",
+                window.location.pathname + window.location.search,
+              );
+            }
+          }}
+        />
+      )}
       <header>
         {desktop ? (
           <DesktopMenu desktop={desktop} design={design} />
@@ -1803,10 +1893,14 @@ function Editor() {
           <output
             className="collab-status"
             data-collab-status={collabState.status}
-            aria-label={"Collaboration status: " + collabStatusLabels[collabState.status]}
+            data-access-error={collabState.accessError?.code}
+            aria-label={
+              "Collaboration status: " +
+              (collabState.accessError?.title ?? collabStatusLabels[collabState.status])
+            }
           >
             <span className="collab-dot" aria-hidden="true" />
-            <span>{collabStatusLabels[collabState.status]}</span>
+            <span>{collabState.accessError?.title ?? collabStatusLabels[collabState.status]}</span>
           </output>
         )}
         <PresenceAvatars
@@ -1814,29 +1908,41 @@ function Editor() {
           followingId={followingId}
           onToggleFollow={toggleFollow}
         />
+        <button
+          type="button"
+          className="share-trigger"
+          data-testid="share-button"
+          aria-label="Share"
+          title="Share document"
+          onClick={() => setShareDialog(true)}
+        >
+          <Share2 size={14} aria-hidden="true" />
+          <span>Share</span>
+        </button>
+        <McpConnection
+          readOnly={viewer}
+          workingBoards={activity?.file === activeFile ? activity.boards : undefined}
+          setActivity={setActivity}
+          design={design}
+          file={activeFile}
+          busy={() =>
+            dashboard ||
+            snapshotDialog ||
+            figmaImagesDialog ||
+            shareDialog ||
+            pendingInvite !== null ||
+            sample !== null ||
+            isEditing(document.activeElement) ||
+            hasActiveGesture()
+          }
+          removeFromSelection={(removed) => setSelection((current) => current.difference(removed))}
+          sheet={sheet}
+          selection={selection}
+          camera={camera}
+          stage={main}
+        />
         {viewer ? null : (
           <>
-            <McpConnection
-              workingBoards={activity?.file === activeFile ? activity.boards : undefined}
-              setActivity={setActivity}
-              design={design}
-              file={activeFile}
-              busy={() =>
-                dashboard ||
-                snapshotDialog ||
-                figmaImagesDialog ||
-                sample !== null ||
-                isEditing(document.activeElement) ||
-                hasActiveGesture()
-              }
-              removeFromSelection={(removed) =>
-                setSelection((current) => current.difference(removed))
-              }
-              sheet={sheet}
-              selection={selection}
-              camera={camera}
-              stage={main}
-            />
             <div className="group">
               <button
                 title="Undo"

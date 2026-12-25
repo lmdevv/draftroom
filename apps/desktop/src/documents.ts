@@ -171,6 +171,7 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
             ),
           ),
       Detach: () => Effect.sync(detach),
+      Snapshot: () => Effect.void,
       Open: ({ path }) => open(path),
       Save: save,
       Keep: Effect.fn("desktop.keep")(function* ({ path }: typeof DesktopRequest.cases.Keep.Type) {
@@ -182,10 +183,50 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
     });
   });
 
+  const restoreActive = Effect.fn("desktop.restoreActive")(function* (
+    rawPath: string,
+    diskBaseline: string | null,
+    isDirty: boolean,
+  ) {
+    if (rawPath.length === 0) {
+      detach();
+      dirty = isDirty;
+
+      return;
+    }
+
+    const path = yield* parsePath(rawPath);
+
+    const close = yield* Effect.try({
+      try: () =>
+        watchFile(
+          path,
+          () => submit(check(path)),
+          () =>
+            send(
+              event.Warning.make({ message: "File watching stopped. Reopen the file to resume." }),
+            ),
+        ),
+      catch: () => new DiskError({ message: "Cannot watch this folder. Choose another location." }),
+    });
+
+    detach();
+    active = { path, source: diskBaseline, close };
+    dirty = isDirty;
+    yield* check(path);
+  });
+
   return {
     receive: (text: string) => submit(handle(text)),
     dispatch,
     dirty: () => dirty,
+    diskBaseline: () => active?.source ?? null,
+    activePath: () => active?.path ?? "",
+    recheck: () => {
+      if (active !== undefined) submit(check(active.path));
+    },
+    restoreActive: (rawPath: string, diskBaseline: string | null, isDirty: boolean) =>
+      submit(restoreActive(rawPath, diskBaseline, isDirty)),
     close: () => {
       closed = true;
 

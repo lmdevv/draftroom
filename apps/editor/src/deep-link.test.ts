@@ -47,6 +47,7 @@ describe("parseUrlFragment and parseDesktopKey", () => {
     assert.isUndefined(parsed.desktopKey);
     assert.isNotNull(parsed.room);
     assert.equal(parsed.room.roomId, RoomId.make("studio_1"));
+    assert.isDefined(parsed.room.token);
     assert.equal(Redacted.value(parsed.room.token), "super-secret");
     assert.equal(parsed.room.wsUrl, "ws://127.0.0.1:4199/ws");
     assert.deepEqual(parsed.target, {

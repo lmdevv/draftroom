@@ -8,6 +8,8 @@ import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
 import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
+  ClientId,
+  OperationSeq,
   type ComponentCommand,
   changeComponent,
   propagateComponents,
@@ -137,12 +139,16 @@ const sendLayer = Effect.fn("layer.send")(function* (
 ) {
   if (request.destination === "clipboard") return yield* copyLayer(scene, layer, request);
 
-  const { name, blob, missingFonts } = yield* exportLayer(scene, layer, request);
-  yield* download(blob, name);
+  const exported = yield* exportLayer(scene, layer, request);
+  yield* download(exported.blob, exported.name);
+  const warnings = "warnings" in exported ? exported.warnings : undefined;
 
-  return missingFonts.length > 0
-    ? "Downloaded " + name + " (missing fonts: " + missingFonts.join(", ") + ")"
-    : "Downloaded " + name;
+  const base =
+    exported.missingFonts.length > 0
+      ? "Downloaded " + exported.name + " (missing fonts: " + exported.missingFonts.join(", ") + ")"
+      : "Downloaded " + exported.name;
+
+  return warnings !== undefined && warnings.length > 0 ? base + " · " + warnings.join(" ") : base;
 });
 
 const initial = desktopKey
@@ -263,6 +269,10 @@ function record(current: State, design: DesignFile, fileChange = false, syncFrom
       },
       current,
     );
+  }
+
+  if (collab.isReadOnly()) {
+    return Effect.succeed({ ...current, message: "View-only access: edits are disabled." });
   }
 
   const baseReplica = current.replica ?? designToReplica(current.design);
@@ -482,6 +492,10 @@ function step(forward: boolean) {
           },
           current,
         );
+      }
+
+      if (collab.isReadOnly()) {
+        return Effect.succeed({ ...current, message: "View-only access: edits are disabled." });
       }
 
       const baseReplica = current.replica ?? designToReplica(current.design);
@@ -1115,9 +1129,116 @@ const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCa
   );
 });
 
+type ConvertedRoomHistory = {
+  readonly past: readonly HistoryEntry[];
+  readonly future: readonly HistoryEntry[];
+};
+
+function convertHistoryForRoom(current: State): ConvertedRoomHistory {
+  const fileId = current.directory.current.id;
+  const syntheticClient = ClientId.make("local-pre-share");
+  let seq = 1;
+
+  const nextOpId = () => ({ clientId: syntheticClient, seq: OperationSeq.make(seq++) });
+
+  const convertedPastReversed: HistoryEntry[] = [];
+  let afterDesign = current.design;
+
+  for (let i = current.past.length - 1; i >= 0; i -= 1) {
+    const entry = current.past[i];
+
+    if (entry === undefined || entry.fileId !== fileId) break;
+
+    if (entry.kind === "patch") {
+      convertedPastReversed.push(entry);
+      continue;
+    }
+
+    const rBefore = designToReplica(entry.design);
+    const patch = diffReplica(rBefore, afterDesign, nextOpId());
+    const deltas = captureUndoEntry(rBefore, patch);
+
+    convertedPastReversed.push({
+      kind: "patch",
+      fileId,
+      returnPage: afterDesign.activePageId,
+      beforePage: entry.design.activePageId,
+      deltas,
+    });
+
+    afterDesign = entry.design;
+  }
+
+  const convertedFutureReversed: HistoryEntry[] = [];
+  let prevDesign = current.design;
+
+  for (let i = current.future.length - 1; i >= 0; i -= 1) {
+    const entry = current.future[i];
+
+    if (entry === undefined || entry.fileId !== fileId) break;
+
+    if (entry.kind === "patch") {
+      convertedFutureReversed.push(entry);
+      continue;
+    }
+
+    const rTarget = designToReplica(entry.design);
+    const reversePatch = diffReplica(rTarget, prevDesign, nextOpId());
+    const deltas = captureUndoEntry(rTarget, reversePatch);
+
+    convertedFutureReversed.push({
+      kind: "patch",
+      fileId,
+      returnPage: prevDesign.activePageId,
+      beforePage: entry.design.activePageId,
+      deltas,
+    });
+
+    prevDesign = entry.design;
+  }
+
+  return {
+    past: convertedPastReversed.toReversed(),
+    future: convertedFutureReversed.toReversed(),
+  };
+}
+
 export const session = {
   clearMessage: () => Effect.runSync(report("")),
   reportNotice: (message: string) => Effect.runSync(report(message)),
+  /**
+   * Transition the current local document into a collaborative room without losing the
+   * document state or undo safety: same-file snapshot history entries become operation-based
+   * register deltas so post-share undo never reverts another collaborator's edits.
+   */
+  enterRoom: (): Replica =>
+    Effect.runSync(
+      SubscriptionRef.modify(state, (current) => {
+        const replica = current.replica ?? designToReplica(current.design);
+        const converted = convertHistoryForRoom(current);
+
+        return [
+          replica,
+          {
+            ...current,
+            replica,
+            past: converted.past,
+            future: converted.future,
+            message: "",
+          },
+        ] as const;
+      }),
+    ),
+  /** Exit collaborative room mode cleanly while keeping the current document visible locally. */
+  leaveRoom: () =>
+    Effect.runSync(
+      SubscriptionRef.update(state, (current) => ({
+        ...current,
+        replica: null,
+        past: [],
+        future: [],
+      })),
+    ),
   /** Opening a disk document starts a new history and revokes the old editing capability. */
   loadDesktop: (design: DesignFile) =>
     Effect.runSync(
@@ -1412,6 +1533,7 @@ export const session = {
             ),
           VectorFailure: () => report("Could not export SVG."),
           HtmlFailure: (error) => report(error.reason),
+          PdfFailure: () => report("Could not export PDF."),
           ShaderAssetFailure: ({ reason }) =>
             report(
               reason === "AssetTimeout"
