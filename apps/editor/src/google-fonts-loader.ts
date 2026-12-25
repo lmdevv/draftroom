@@ -335,25 +335,16 @@ export const loadGoogleFontFace = Effect.fn("googleFonts.loadFace")(function* (
               }),
           });
 
-          cached =
-            face.unicodeRange !== undefined
-              ? {
-                  url: face.url,
-                  family: face.family,
-                  style: face.style,
-                  weight: face.weight,
-                  unicodeRange: face.unicodeRange,
-                  bytes,
-                  accessedAt: Date.now(),
-                }
-              : {
-                  url: face.url,
-                  family: face.family,
-                  style: face.style,
-                  weight: face.weight,
-                  bytes,
-                  accessedAt: Date.now(),
-                };
+          cached = {
+            url: face.url,
+            family: face.family,
+            style: face.style,
+            weight: face.weight,
+            bytes,
+            accessedAt: Date.now(),
+            ...(face.unicodeRange !== undefined && { unicodeRange: face.unicodeRange }),
+            ...(isPreview && { preview: true }),
+          };
           yield* cache.putFace(cached);
           fromNetwork = true;
         }

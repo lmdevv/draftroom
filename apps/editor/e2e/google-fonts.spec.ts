@@ -191,7 +191,13 @@ async function startFakeGoogleServer(): Promise<FakeGoogleServer> {
       const isItalic = axisSpec.includes("ital@1") || axisSpec.includes("ital,");
       const slug = encodeURIComponent(family.toLowerCase().replaceAll(" ", "-"));
       const style = isItalic ? "italic" : "normal";
-      const weight = family === "Aclonica" ? "400" : "200 900";
+      const staticWeightMatch = /wght@(?:1,)?(\d+)$/.exec(axisSpec);
+
+      const weight =
+        staticWeightMatch?.[1] ??
+        (family === "Aclonica" || family === "Ubuntu" ? "400" : "200 900");
+
+      const weightSuffix = staticWeightMatch?.[1] !== undefined ? "-w" + staticWeightMatch[1] : "";
       const preview = parsed.searchParams.has("text");
 
       const blocks = preview
@@ -210,7 +216,7 @@ async function startFakeGoogleServer(): Promise<FakeGoogleServer> {
   font-style: ${style};
   font-weight: ${weight};
   font-display: swap;
-  src: url(${baseUrl}/fonts/${slug}-${style}-cyrillic.woff2) format('woff2');
+  src: url(${baseUrl}/fonts/${slug}-${style}${weightSuffix}-cyrillic.woff2) format('woff2');
   unicode-range: U+0400-04FF;
 }`,
             `@font-face {
@@ -218,7 +224,7 @@ async function startFakeGoogleServer(): Promise<FakeGoogleServer> {
   font-style: ${style};
   font-weight: ${weight};
   font-display: swap;
-  src: url(${baseUrl}/fonts/${slug}-${style}-latin.woff2) format('woff2');
+  src: url(${baseUrl}/fonts/${slug}-${style}${weightSuffix}-latin.woff2) format('woff2');
   unicode-range: U+0000-00FF;
 }`,
           ];
@@ -709,8 +715,17 @@ test("HTML export embeds only used faces with catalog license and MCP reads/writ
           id: LayerId.make("ufl-text"),
           parent: uflFrame.id,
           name: "UFL Title",
-          text: "UFL Specimen",
-          typography: { ...typographyOf(headline), family: ubuntu },
+          text: "Zebra 987",
+          typography: { ...typographyOf(headline), family: ubuntu, weight: 400 },
+        },
+        {
+          ...headline,
+          id: LayerId.make("ufl-bold"),
+          parent: uflFrame.id,
+          name: "UFL Bold",
+          text: "Zebra Bold",
+          bold: true,
+          typography: { ...typographyOf(headline), family: ubuntu, weight: 700 },
         },
         apacheFrame,
         {
@@ -737,6 +752,7 @@ test("HTML export embeds only used faces with catalog license and MCP reads/writ
             r.url.includes("/fonts/playfair-display-normal-latin.woff2"),
           ) &&
           server.requests.some((r) => r.url.includes("/fonts/ubuntu-normal-latin.woff2")) &&
+          server.requests.some((r) => r.url.includes("/fonts/ubuntu-normal-w700-latin.woff2")) &&
           server.requests.some((r) => r.url.includes("/fonts/aclonica-normal-latin.woff2")),
       )
       .toBe(true);

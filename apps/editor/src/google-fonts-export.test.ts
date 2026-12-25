@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
 import { googleFontCache } from "./google-fonts-cache.ts";
 import { embedGoogleFaces, type GoogleExportFace } from "./google-fonts-export.ts";
+import { loadGoogleFontFace } from "./google-fonts-loader.ts";
 import { isGoogleFontsEnabled } from "./preferences.ts";
 
 function withMockStorage<T>(
@@ -72,5 +73,82 @@ describe("Google Fonts export privacy", () => {
     await withMockStorage([], async () => {
       expect(isGoogleFontsEnabled()).toBe(true);
     });
+  });
+
+  it("never embeds a menu preview face and embeds distinct 400 and 700 weights of a static family", async () => {
+    const previewBytes = Uint8Array.from([0x77, 0x4f, 0x46, 0x32, 0xaa, 0xaa]);
+    const weight400Bytes = Uint8Array.from([0x77, 0x4f, 0x46, 0x32, 0x40, 0x00]);
+    const weight700Bytes = Uint8Array.from([0x77, 0x4f, 0x46, 0x32, 0x70, 0x00]);
+    const base = "http://127.0.0.1:4321";
+
+    const fakeFetch: typeof fetch = async (input) => {
+      const url = input instanceof URL ? input.href : input instanceof Request ? input.url : input;
+
+      if (url.includes("/css2?") && url.includes("&text=")) {
+        return new Response(
+          `@font-face { font-family: 'Ubuntu'; font-style: normal; font-weight: 400; src: url(${base}/ubuntu-preview.woff2) format('woff2'); }`,
+          { status: 200, headers: { "content-type": "text/css" } },
+        );
+      }
+
+      if (url.includes("/css2?") && url.includes(":wght@700")) {
+        return new Response(
+          `@font-face { font-family: 'Ubuntu'; font-style: normal; font-weight: 700; src: url(${base}/ubuntu-700.woff2) format('woff2'); unicode-range: U+0000-00FF; }`,
+          { status: 200, headers: { "content-type": "text/css" } },
+        );
+      }
+
+      if (url.includes("/css2?")) {
+        return new Response(
+          `@font-face { font-family: 'Ubuntu'; font-style: normal; font-weight: 400; src: url(${base}/ubuntu-400.woff2) format('woff2'); unicode-range: U+0000-00FF; }`,
+          { status: 200, headers: { "content-type": "text/css" } },
+        );
+      }
+
+      if (url.endsWith("/ubuntu-preview.woff2")) return new Response(previewBytes, { status: 200 });
+
+      if (url.endsWith("/ubuntu-700.woff2")) return new Response(weight700Bytes, { status: 200 });
+
+      if (url.endsWith("/ubuntu-400.woff2")) return new Response(weight400Bytes, { status: 200 });
+
+      return new Response("Not found", { status: 404 });
+    };
+
+    globalThis.fetch = fakeFetch;
+
+    // 1. Load a menu preview for Ubuntu (&text=Ubuntu) into the shared cache.
+    await Effect.runPromise(
+      loadGoogleFontFace({
+        family: "Ubuntu",
+        italic: false,
+        weight: 400,
+        previewText: "Ubuntu",
+        text: "Ubuntu",
+        enabled: true,
+        baseUrl: base,
+        fetchFn: fakeFetch,
+      }),
+    );
+
+    expect(googleFontCache.cachedFaceBytes("Ubuntu", "normal")).toBeUndefined();
+
+    // 2. Export Ubuntu at both 400 and 700 using letters absent from "Ubuntu".
+    const faces = new Map<string, GoogleExportFace>([
+      ["ubuntu|normal|400", { family: "Ubuntu", style: "normal", weight: 400, text: "Zebra 987" }],
+      ["ubuntu|normal|700", { family: "Ubuntu", style: "normal", weight: 700, text: "Zebra 987" }],
+    ]);
+
+    const embedded = await Effect.runPromise(embedGoogleFaces(faces, { baseUrl: base }));
+    const css = embedded.map((item) => item.css).join("\n");
+
+    const previewB64 = Buffer.from(previewBytes).toString("base64");
+    const w400B64 = Buffer.from(weight400Bytes).toString("base64");
+    const w700B64 = Buffer.from(weight700Bytes).toString("base64");
+
+    expect(css).not.toContain(previewB64);
+    expect(css).toContain(w400B64);
+    expect(css).toContain(w700B64);
+    expect(css).toContain("font-weight: 400;");
+    expect(css).toContain("font-weight: 700;");
   });
 });

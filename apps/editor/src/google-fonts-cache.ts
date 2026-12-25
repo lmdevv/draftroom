@@ -16,6 +16,7 @@ const StoredFace = Schema.Struct({
   style: Schema.Literals(["normal", "italic"]),
   weight: Schema.NonEmptyString,
   unicodeRange: Schema.optionalKey(Schema.String),
+  preview: Schema.optionalKey(Schema.Boolean),
   bytes: Schema.instanceOf(Uint8Array),
   accessedAt: Schema.Finite,
 });
@@ -39,12 +40,13 @@ const decodeStoredStylesheet = Schema.decodeUnknownOption(StoredStylesheet);
 const decodeStoredFace = Schema.decodeUnknownOption(StoredFace);
 
 /** One cached `.woff2` font face entry stored for offline reuse and table inspection. */
-type CachedFontFace = {
+export type CachedFontFace = {
   readonly url: string;
   readonly family: string;
   readonly style: "normal" | "italic";
   readonly weight: string;
   readonly unicodeRange?: string;
+  readonly preview?: boolean;
   readonly bytes: Uint8Array;
   readonly accessedAt: number;
 };
@@ -64,10 +66,6 @@ export type GoogleFontCache = {
   readonly getFace: (url: string) => Effect.Effect<CachedFontFace | undefined>;
   readonly putFace: (face: CachedFontFace) => Effect.Effect<void>;
   readonly cachedFaceBytes: (family: string, style: "normal" | "italic") => Uint8Array | undefined;
-  readonly cachedFacesFor: (
-    family: string,
-    style: "normal" | "italic",
-  ) => readonly CachedFontFace[];
   readonly totalBytes: () => number;
   readonly clear: () => Effect.Effect<void>;
 };
@@ -331,21 +329,12 @@ export function createGoogleFontCache(
       const key = family.toLowerCase();
 
       for (const face of faces.values()) {
+        if (face.preview === true) continue;
+
         if (face.family.toLowerCase() === key && face.style === style) return face.bytes;
       }
 
       return undefined;
-    },
-
-    cachedFacesFor: (family, style) => {
-      const key = family.toLowerCase();
-      const matched: CachedFontFace[] = [];
-
-      for (const face of faces.values()) {
-        if (face.family.toLowerCase() === key && face.style === style) matched.push(face);
-      }
-
-      return matched;
     },
 
     totalBytes: () => bytesUsed,
