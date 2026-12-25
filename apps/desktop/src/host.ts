@@ -110,6 +110,7 @@ function createHost(
   const ipc = new WebSocketServer({ noServer: true });
   const sessions = new Map<string, TabDocumentSession>();
   const sockets = new Set<Duplex>();
+  const printDocuments = new Map<string, string>();
   let host = "";
 
   function getOrCreateSession(tabId: string): TabDocumentSession {
@@ -218,6 +219,25 @@ function createHost(
       return;
     }
 
+    if (pathname.startsWith("/print/")) {
+      const token = pathname.slice(7);
+      const html = printDocuments.get(token);
+
+      if (html === undefined) {
+        res.writeHead(404).end();
+
+        return;
+      }
+
+      res.setHeader(
+        "Content-Security-Policy",
+        "default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      );
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(html);
+
+      return;
+    }
+
     if (pathname.startsWith("/fonts/")) return respond(res, catalog.lookup(pathname.slice(7)));
     respond(res, /^\/assets\/[\w.-]+$/.test(pathname) ? join(dist, pathname) : undefined);
   });
@@ -308,6 +328,17 @@ function createHost(
           disposeTab,
           isTabDirty,
           dirty: anyDirty,
+          registerPrintDocument: (html: string) => {
+            const token = crypto.randomUUID();
+            printDocuments.set(token, html);
+
+            return {
+              url: "http://" + host + "/print/" + token,
+              dispose: () => {
+                printDocuments.delete(token);
+              },
+            };
+          },
         };
       }),
     ),
@@ -319,6 +350,7 @@ function createHost(
         ipc.close();
         yield* Effect.forEach(Array.from(sessions.values()), (entry) => entry.files.close());
         sessions.clear();
+        printDocuments.clear();
         yield* Effect.callback<void>((resume) => {
           server.close(() => resume(Effect.void));
           server.closeAllConnections();

@@ -7,7 +7,7 @@ import {
   type DesignFile,
   type LocalFamily,
 } from "@draftroom/core";
-import { desktopKey, desktopPreload } from "./desktop-access.ts";
+import { desktopKey, desktopPreload, setDesktopFonts } from "./desktop-access.ts";
 import {
   DesktopEvent,
   DesktopRequest,
@@ -43,6 +43,8 @@ const shortcuts = new Map<string, Command>([
 export const DesktopFonts = createContext<readonly Family[]>([]);
 
 function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
+  setDesktopFonts(fonts);
+
   const faces = fonts.map((font) => {
     const face = new FontFace(font.family, 'url("/fonts/' + font.id + '")', {
       style: font.italic ? "italic" : "normal",
@@ -55,6 +57,8 @@ function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
   });
 
   return () => {
+    setDesktopFonts([]);
+
     for (const face of faces) document.fonts.delete(face);
   };
 }

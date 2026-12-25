@@ -205,7 +205,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
   });
 
   if (call.name === "export_combined_pdf") {
-    const { order = "canvas", scale = 1 } = call.arguments;
+    const { order = "canvas", scale = 1, quality = "high" } = call.arguments;
     const ids = call.arguments.nodeIds ?? [...selection];
 
     if (!ids.length) return yield* new InvalidPdfExport({ reason: "NoArtboards" });
@@ -222,7 +222,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
 
     const targets = yield* Effect.forEach(ids, target);
 
-    return yield* combineArtboards(design, targets, order, scale);
+    return yield* combineArtboards(design, targets, order, scale, quality);
   }
 
   if (call.name === "get_jsx_component") {

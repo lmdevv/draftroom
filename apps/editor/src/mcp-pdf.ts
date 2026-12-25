@@ -4,7 +4,8 @@ import { isVisibleArtboard } from "./artboard-title.tsx";
 import { imageDimensions } from "./export-size.ts";
 import type { Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
-import { encodePdf } from "./pdf.ts";
+import { encodePdf, PdfFailure } from "./pdf.ts";
+import { buildPrintablePage, printVectorPdfPages, type PdfQualityValue } from "./pdf-vector.ts";
 import { screenshot } from "./raster.ts";
 
 export class InvalidPdfExport extends Schema.TaggedError<
@@ -26,6 +27,7 @@ export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
   targets: readonly Target[],
   order: "canvas" | "request",
   scale: 1 | 2 | 3,
+  quality: PdfQualityValue = "high",
 ) {
   const positions = new Map(file.pages.map(({ id }, index) => [id, index]));
 
@@ -52,13 +54,37 @@ export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
     if (pixels > pixelBudget) return yield* new InvalidPdfExport({ reason: "PdfTooLarge" });
   }
 
-  const images = yield* Effect.forEach(boards, ({ scene, node, bounds }) =>
-    screenshot(scene, node, scale).pipe(
-      Effect.map(({ png }) => ({ width: bounds.width, height: bounds.height, png })),
-    ),
-  );
+  const renderRaster = () =>
+    Effect.forEach(boards, ({ scene, node, bounds }) =>
+      screenshot(scene, node, scale).pipe(
+        Effect.map(({ png }) => ({ width: bounds.width, height: bounds.height, png })),
+      ),
+    ).pipe(
+      Effect.flatMap(encodePdf),
+      Effect.map((pdf) => ({ pdf, mode: "raster" as const })),
+    );
 
-  const pdf = yield* encodePdf(images);
+  const renderVector = () =>
+    Effect.gen(function* () {
+      const printable = yield* Effect.forEach(boards, ({ scene, node }) =>
+        buildPrintablePage(scene, node, quality),
+      );
+
+      const [first, ...rest] = printable;
+
+      if (first === undefined) return yield* new InvalidPdfExport({ reason: "NoArtboards" });
+      const pdf = yield* printVectorPdfPages([first, ...rest]);
+
+      return { pdf, mode: "vector" as const };
+    });
+
+  const { pdf, mode } = yield* renderVector().pipe(
+    Effect.catchTag("PrintHostUnavailable", renderRaster),
+    Effect.catchTags({
+      HtmlFailure: () => Effect.fail(new PdfFailure()),
+      VectorPdfFailure: () => Effect.fail(new PdfFailure()),
+    }),
+  );
 
   if (pdf.length > maxEncodedLength) return yield* new InvalidPdfExport({ reason: "PdfTooLarge" });
 
@@ -71,7 +97,7 @@ export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
   }));
 
   return {
-    data: { pages, order, scale },
+    data: { pages, order, scale, quality, mode },
     attachment: { mimeType: "application/pdf" as const, data: pdf },
   };
 });

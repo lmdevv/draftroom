@@ -6,6 +6,7 @@ import {
   type DesktopCommand,
   type DesktopPreload,
   type IpcConfirmPayload,
+  type IpcPrintPdfPayload,
   type IpcShellShortcut,
   type IpcTabStatePayload,
 } from "@draftroom/editor/desktop-protocol";
@@ -71,6 +72,11 @@ const api: DesktopPreload = {
   },
   sendShortcut: (action: typeof IpcShellShortcut.Type) => {
     ipcRenderer.send(desktopIpcChannels.shellShortcut, { action });
+  },
+  printPdf: async (payload: typeof IpcPrintPdfPayload.Type) => {
+    const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.printPdf, payload);
+
+    return Predicate.isString(result) && result.length > 0 ? result : null;
   },
 };
 

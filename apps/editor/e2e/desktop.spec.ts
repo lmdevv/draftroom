@@ -4,8 +4,11 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test, type ElectronApplication, type Page } from "@playwright/test";
 import { LayerId, newLayer, typographyOf } from "@draftroom/core";
+import { PDFDocument } from "pdf-lib";
 import { button, invoke } from "./mcp-client.ts";
 import { launchDesktop } from "./electron-launch.ts";
+import { decodeMcpPdfResponse } from "./pdf-schema.ts";
+import { collectPageImages, extractPdfText, inspectPdfInfo } from "./pdf-verify.ts";
 
 const testEntry = resolve(import.meta.dirname, "../../desktop/dist/test-entry.mjs");
 
@@ -600,6 +603,129 @@ test("Tabs, windows, menus, shortcuts, context menu, drag reorder, unsaved close
     expect(editorPages(restarted).length).toBe(1);
   } finally {
     await restarted.close();
+  }
+});
+
+test("Electron prints multi-page vector PDFs with selectable text and exact CSS page sizes", async () => {
+  const info = test.info();
+  const profile = info.outputPath("pdf-profile");
+  await mkdir(profile, { recursive: true });
+
+  const boardA = LayerId.make("board-a");
+  const boardB = LayerId.make("board-b");
+
+  const doc = JSON.stringify({
+    version: 1,
+    name: "Specimen",
+    layers: [
+      {
+        ...newLayer(boardB, "Frame", { x: 320, y: 0, width: 280, height: 168 }),
+        name: "Board B",
+        fill: "#153367",
+      },
+      {
+        ...newLayer(
+          LayerId.make("text-b"),
+          "Text",
+          { x: 16, y: 20, width: 240, height: 48 },
+          boardB,
+        ),
+        fill: "#ffffff",
+        text: "Electron Vector Page Two",
+        bold: true,
+        fontSize: 18,
+      },
+      {
+        ...newLayer(boardA, "Frame", { x: 0, y: 0, width: 240, height: 144 }),
+        name: "Board A",
+        fill: "#173e31",
+      },
+      {
+        ...newLayer(
+          LayerId.make("shape-a"),
+          "Ellipse",
+          { x: 180, y: 16, width: 40, height: 40 },
+          boardA,
+        ),
+        fill: "#ffe6a6",
+      },
+      {
+        ...newLayer(
+          LayerId.make("text-a"),
+          "Text",
+          { x: 16, y: 20, width: 150, height: 48 },
+          boardA,
+        ),
+        fill: "#ffe6a6",
+        text: "Electron Vector Page One",
+        bold: true,
+        fontSize: 16,
+      },
+    ],
+  });
+
+  const filePath = info.outputPath("Specimen.draftroom");
+  await writeFile(filePath, doc);
+
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const page = await firstEditorPage(electronApp);
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+
+    await queueOpen(electronApp, filePath);
+    await button(page, "Open document").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Specimen");
+
+    // Inspector PDF export inside Electron must NOT show the browser raster fallback notice.
+    await button(page, "Board A").click();
+    await page.getByLabel("Export format").selectOption("pdf");
+    await expect(page.getByLabel("PDF quality")).toBeVisible();
+    await expect(page.getByText(/Raster PDF \(browser fallback\)/i)).toHaveCount(0);
+
+    // MCP export_combined_pdf prints via Electron's hidden BrowserWindow printToPDF.
+    const client = await connectMcp(electronApp, page);
+
+    try {
+      const response = await client.callTool({
+        name: "export_combined_pdf",
+        arguments: { nodeIds: ["board-b", "board-a"], order: "canvas", quality: "high" },
+      });
+
+      expect(response.isError).toBe(false);
+      expect(response.structuredContent).toMatchObject({
+        pages: [{ nodeId: "board-a" }, { nodeId: "board-b" }],
+        order: "canvas",
+        quality: "high",
+        mode: "vector",
+      });
+
+      const { resource } = decodeMcpPdfResponse(response).content[0];
+      const bytes = Buffer.from(resource.blob, "base64");
+      const outPdf = info.outputPath("electron-combined.pdf");
+      await writeFile(outPdf, bytes);
+
+      const pdf = await PDFDocument.load(bytes);
+      expect(pdf.getPageCount()).toBe(2);
+      const size0 = pdf.getPages()[0]?.getSize();
+      const size1 = pdf.getPages()[1]?.getSize();
+      expect(Math.abs((size0?.width ?? 0) - 240 * 0.75)).toBeLessThan(1);
+      expect(Math.abs((size0?.height ?? 0) - 144 * 0.75)).toBeLessThan(1);
+      expect(Math.abs((size1?.width ?? 0) - 280 * 0.75)).toBeLessThan(1);
+      expect(Math.abs((size1?.height ?? 0) - 168 * 0.75)).toBeLessThan(1);
+
+      // No full-page rasterization: vector-only artboards emit zero image XObjects.
+      expect(collectPageImages(pdf)).toEqual([[], []]);
+
+      expect(inspectPdfInfo(outPdf)).toMatch(/Pages:\s+2/);
+      const pagesText = extractPdfText(outPdf).split("\f");
+      expect((pagesText[0] ?? "").replaceAll(/\s+/g, " ")).toContain("Electron Vector Page One");
+      expect((pagesText[1] ?? "").replaceAll(/\s+/g, " ")).toContain("Electron Vector Page Two");
+    } finally {
+      await client.close();
+    }
+  } finally {
+    await electronApp.close();
   }
 });
 

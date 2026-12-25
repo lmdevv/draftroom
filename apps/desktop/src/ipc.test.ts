@@ -5,6 +5,7 @@ import {
   decodeConfirmPayload,
   decodeDialogPathPayload,
   decodeOpenExternalPayload,
+  decodePrintPdfPayload,
   decodeShellActionPayload,
   decodeTabStatePayload,
   ensureDraftroomExtension,
@@ -149,6 +150,30 @@ describe("desktop IPC decoding", () => {
     );
 
     for (const exit of invalidShellActions) expect(Exit.isFailure(exit)).toBe(true);
+  });
+
+  it("validates print PDF IPC payloads and rejects empty, zero-size or excess fields", async () => {
+    const valid = await Effect.runPromise(
+      decodePrintPdfPayload({
+        pages: [{ html: "<!doctype html><html><body>Hi</body></html>", width: 240, height: 144 }],
+      }),
+    );
+
+    expect(valid.pages).toHaveLength(1);
+
+    const invalid = await Promise.all(
+      [
+        null,
+        {},
+        { pages: [] },
+        { pages: [{ html: "", width: 240, height: 144 }] },
+        { pages: [{ html: "<p>x</p>", width: 0, height: 144 }] },
+        { pages: [{ html: "<p>x</p>", width: 240, height: -10 }] },
+        { pages: [{ html: "<p>x</p>", width: 240, height: 144, extra: 1 }] },
+      ].map((item) => Effect.runPromiseExit(decodePrintPdfPayload(item))),
+    );
+
+    for (const exit of invalid) expect(Exit.isFailure(exit)).toBe(true);
   });
 
   it("builds File, Edit, View, Window, Help menus and all tab context menu items", () => {

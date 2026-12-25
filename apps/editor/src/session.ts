@@ -1035,6 +1035,7 @@ export const session = {
             ),
           VectorFailure: () => report("Could not export SVG."),
           HtmlFailure: (error) => report(error.reason),
+          PdfFailure: () => report("Could not export PDF."),
           RasterFailure: ({ reason }) =>
             report(
               {

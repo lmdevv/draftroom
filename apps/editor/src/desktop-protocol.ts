@@ -36,6 +36,21 @@ export const DesktopCommand = Schema.Literals([
   "PasteReplace",
 ]);
 
+/** Quality preset controlling embedded raster image downsampling during vector PDF export. */
+export const PdfQuality = Schema.Literals(["high", "medium", "low"]);
+
+/** Single standalone HTML artboard page sent to Chromium's print-to-PDF engine. */
+export const IpcPrintPdfPage = Schema.Struct({
+  html: Schema.NonEmptyString,
+  width: Schema.Finite.check(Schema.isGreaterThan(0)),
+  height: Schema.Finite.check(Schema.isGreaterThan(0)),
+});
+
+/** Validated renderer-to-main vector PDF print request payload. */
+export const IpcPrintPdfPayload = Schema.Struct({
+  pages: Schema.NonEmptyArray(IpcPrintPdfPage),
+});
+
 /** IPC channels shared between the Electron preload bridge and main process. */
 export const desktopIpcChannels = {
   command: "desktop:command",
@@ -49,6 +64,7 @@ export const desktopIpcChannels = {
   shellAction: "desktop:shell-action",
   shellStartRename: "desktop:shell-start-rename",
   shellShortcut: "desktop:shortcut",
+  printPdf: "desktop:print-pdf",
 } as const;
 
 /** Validated shell shortcut action forwarded from renderer or shell keydown. */
@@ -163,6 +179,7 @@ export type DesktopPreload = {
   readonly reportTabState: (state: typeof IpcTabStatePayload.Type) => void;
   readonly onRenameDocument: (listener: (name: string) => void) => () => void;
   readonly sendShortcut: (action: typeof IpcShellShortcut.Type) => void;
+  readonly printPdf: (payload: typeof IpcPrintPdfPayload.Type) => Promise<string | null>;
 };
 
 /** Only the launched editor may send file operations. */

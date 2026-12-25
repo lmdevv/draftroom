@@ -3,6 +3,7 @@ import {
   IpcConfirmPayload,
   IpcDialogPathPayload,
   IpcOpenExternalPayload,
+  IpcPrintPdfPayload,
   IpcShellActionPayload,
   IpcShellShortcutPayload,
   IpcTabStatePayload,
@@ -41,6 +42,11 @@ export const decodeShellActionPayload = Schema.decodeUnknownEffect(IpcShellActio
 
 /** Decode a renderer-to-main shell shortcut IPC payload with excess properties rejected. */
 export const decodeShellShortcutPayload = Schema.decodeUnknownEffect(IpcShellShortcutPayload, {
+  onExcessProperty: "error",
+});
+
+/** Decode a renderer-to-main vector PDF print payload with excess properties rejected. */
+export const decodePrintPdfPayload = Schema.decodeUnknownEffect(IpcPrintPdfPayload, {
   onExcessProperty: "error",
 });
 

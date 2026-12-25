@@ -1,16 +1,26 @@
 import type { ExportSize } from "./export-size.ts";
 import { exportSvg } from "./export-svg.ts";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
+import { Base64 } from "effect/encoding";
 import type { Layer } from "@draftroom/core";
 import type { CopyOptions } from "./copy-layer.ts";
 import type { Scene } from "./geometry.ts";
+import { exportBounds } from "./hierarchy.ts";
 import { layerCss } from "./layer-css.ts";
 import { exportHtml } from "./export-html.ts";
 import { exportComponent } from "./export-jsx.ts";
-import { encodeImage, type ImageFormat } from "./raster.ts";
+import { encodePdf, PdfFailure } from "./pdf.ts";
+import {
+  buildPrintablePage,
+  pdfQualityPresets,
+  printVectorPdfPages,
+  type PdfQualityValue,
+} from "./pdf-vector.ts";
+import { encodeImage, screenshot, type ImageFormat } from "./raster.ts";
 
 export type ExportOptions =
   | { readonly format: ImageFormat; readonly scale: ExportSize }
+  | { readonly format: "pdf"; readonly quality: PdfQualityValue }
   | { readonly format: "tsx" | "tailwind" }
   | { readonly format: "html" | "css" | "svg" };
 
@@ -59,6 +69,38 @@ export const exportLayer = Effect.fn("layer.export")(function* (
       return {
         name: name + "tsx",
         blob: new Blob([component], { type: "text/plain;charset=utf-8" }),
+      };
+    }
+
+    case "pdf": {
+      const bounds = exportBounds(layer);
+
+      const base64 = yield* buildPrintablePage(scene, layer, options.quality).pipe(
+        Effect.flatMap((page) => printVectorPdfPages([page])),
+        Effect.catchTags({
+          PrintHostUnavailable: () =>
+            screenshot(scene, layer, pdfQualityPresets[options.quality].fallbackScale).pipe(
+              Effect.flatMap(({ png }) =>
+                encodePdf([
+                  {
+                    width: Math.max(1, bounds.width),
+                    height: Math.max(1, bounds.height),
+                    png,
+                  },
+                ]),
+              ),
+            ),
+          VectorPdfFailure: () => Effect.fail(new PdfFailure()),
+        }),
+      );
+
+      const decoded = Base64.decode(base64);
+
+      if (Result.isFailure(decoded)) return yield* new PdfFailure();
+
+      return {
+        name: name + "pdf",
+        blob: new Blob([new Uint8Array(decoded.success)], { type: "application/pdf" }),
       };
     }
 

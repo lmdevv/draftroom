@@ -1,5 +1,5 @@
 import { Redacted, Schema } from "effect";
-import type { DesktopPreload } from "./desktop-protocol.ts";
+import type { DesktopFont, DesktopPreload } from "./desktop-protocol.ts";
 
 declare global {
   interface Window {
@@ -22,3 +22,15 @@ export const desktopKey =
 /** Typed preload bridge present only inside the Electron desktop shell. */
 export const desktopPreload: DesktopPreload | undefined =
   desktopKey !== undefined && "window" in globalThis ? window.draftroomDesktop : undefined;
+
+let activeDesktopFonts: readonly (typeof DesktopFont.Type)[] = [];
+
+/** Update the active desktop local font descriptors for vector PDF printing. */
+export function setDesktopFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
+  activeDesktopFonts = fonts;
+}
+
+/** Return the currently registered desktop local font descriptors for vector PDF printing. */
+export function currentDesktopFonts(): readonly (typeof DesktopFont.Type)[] {
+  return activeDesktopFonts;
+}

@@ -27,6 +27,7 @@ import {
   decodeConfirmPayload,
   decodeDialogPathPayload,
   decodeOpenExternalPayload,
+  decodePrintPdfPayload,
   decodeShellActionPayload,
   decodeShellShortcutPayload,
   decodeTabStatePayload,
@@ -40,6 +41,7 @@ import {
   type TabContextMenuItem,
 } from "./menu-template.ts";
 import { TAB_BAR_HEIGHT } from "./shell-html.ts";
+import { printPdfPages } from "./pdf-print.ts";
 import {
   adjacentTabId,
   matchShellShortcut,
@@ -937,6 +939,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     ipcMain.removeHandler(desktopIpcChannels.chooseOpenFile);
     ipcMain.removeHandler(desktopIpcChannels.chooseSaveFile);
     ipcMain.removeHandler(desktopIpcChannels.confirm);
+    ipcMain.removeHandler(desktopIpcChannels.printPdf);
     ipcMain.removeAllListeners(desktopIpcChannels.tabState);
     ipcMain.removeAllListeners(desktopIpcChannels.shellAction);
     ipcMain.removeAllListeners(desktopIpcChannels.shellShortcut);
@@ -1046,6 +1049,20 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       decodeConfirmPayload(payload).pipe(
         Effect.flatMap((decoded) => dialogs.confirm(parent, decoded)),
         Effect.catchTag("SchemaError", () => Effect.succeed(false)),
+      ),
+    );
+  });
+
+  ipcMain.handle(desktopIpcChannels.printPdf, async (event, payload: Schema.Json) => {
+    if (navigationDecision(event.sender.getURL(), host.origin) !== "allow") return null;
+
+    return await Effect.runPromise(
+      decodePrintPdfPayload(payload).pipe(
+        Effect.flatMap(({ pages }) => printPdfPages(pages, host.registerPrintDocument)),
+        Effect.catchTags({
+          SchemaError: () => Effect.succeed(null),
+          PdfPrintError: () => Effect.succeed(null),
+        }),
       ),
     );
   });
