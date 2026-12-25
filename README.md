@@ -366,6 +366,16 @@ The Draftroom editor refuses to send credentials or open WebSocket connections o
 
 Out of the box, the server **does not send real email**. Invitations are delivered to a local file mail sink that writes one `0600` JSON file per recipient into `MAIL_SINK_DIR` (including the one-time `#invite=...` URL). To deliver real email in production, start the server programmatically with `startCollabServer({ ..., mailSender })` and provide your own `MailSenderInterface` implementation (for example backed by SMTP or a transactional mail API).
 
+### Remote MCP server (cloud agents without an open editor)
+
+The collaboration server serves MCP over Streamable HTTP at `<PUBLIC_URL>/mcp` (locally `http://127.0.0.1:4176/mcp`). Cloud and CLI agents can inspect and edit a shared document even when no Draftroom browser tab or desktop app is open.
+
+1. **Create an agent token from the Share dialog**: Open a shared document as an **Editor** or **Admin**, open **Share**, and scroll to **Remote MCP agents**. Enter a name, pick a role (`Viewer` or `Editor`, capped at your own role), optionally pick an expiry, and choose **Create token**. Copy the token immediately—it is shown once, stored hashed in SQLite, and listed with its last-used timestamp.
+2. **Connect your MCP client**: Point your Streamable HTTP MCP client at `<PUBLIC_URL>/mcp` and send `Authorization: Bearer <token>` (credentials in URL query parameters are rejected). Open editors see remote agent edits live as one undoable server patch per tool call and show the agent in presence until its session ends.
+3. **Or sign in with OAuth 2.1 + PKCE**: Clients supporting the MCP authorization spec can point directly at `<PUBLIC_URL>/mcp`. The server advertises `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, supports public dynamic client registration (`/oauth/register`) with exact `https://` or loopback `http://` redirect matching, requires PKCE `S256`, and displays a consent page naming the client, document, and role. Approved OAuth grants appear in the Share dialog's **Remote MCP agents** list alongside manually created tokens.
+4. **Revoke access immediately**: Click **Revoke** beside any token in the Share dialog (or remove / downgrade the member who created it). Open MCP SSE streams close immediately, the agent leaves presence, and its next call is rejected.
+5. **Browser-only tools**: Pure document inspection and editing tools (pages, artboards, layers, styles, text, tokens, shaders, component overrides/links) run directly on the server with `measured: false`. Tools that require a browser renderer, layout engine, DOM parser, or per-tab UI state (`get_screenshot`, `get_computed_styles`, `get_selection`, `export_combined_pdf`, `get_jsx`, `get_jsx_component`, `write_html`, `write_jsx_component`, `generate_image`) return a clear `BrowserRequired` error instead of guessing rendered geometry. See [ADR 0004](docs/decisions/0004-remote-mcp.md) for the complete tool split.
+
 ## Verify a change
 
 ```sh
