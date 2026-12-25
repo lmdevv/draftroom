@@ -385,17 +385,21 @@ it.effect("enforces comment authorization, reducer lifecycle, reactions, and unr
       yield* Effect.isFailure(authorizeCommentAction(bob.id, "admin", threads, editAliceMsg)),
     );
 
-    // Anonymous share-link visitors cannot create, reply, react, or resolve.
+    // Share-link visitors (canComment === false) cannot create, reply, react, or resolve.
     assert.isTrue(
       yield* Effect.isFailure(
-        authorizeCommentAction(bob.id, "viewer", threads, createAction, true),
+        authorizeCommentAction(bob.id, "viewer", threads, createAction, false),
       ),
     );
     assert.isTrue(
-      yield* Effect.isFailure(authorizeCommentAction(bob.id, "viewer", threads, replyAction, true)),
+      yield* Effect.isFailure(
+        authorizeCommentAction(bob.id, "viewer", threads, replyAction, false),
+      ),
     );
     assert.isTrue(
-      yield* Effect.isFailure(authorizeCommentAction(bob.id, "viewer", threads, reactAction, true)),
+      yield* Effect.isFailure(
+        authorizeCommentAction(bob.id, "viewer", threads, reactAction, false),
+      ),
     );
     threads = yield* applyCommentAction(threads, alice, 4000, resolveAction);
     assert.strictEqual(threads[0]?.status, "resolved");

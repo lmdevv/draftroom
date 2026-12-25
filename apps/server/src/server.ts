@@ -84,6 +84,7 @@ export interface CollabServerOptions {
   readonly maxPatchesPerSecond?: number;
   readonly maxPresencePerSecond?: number;
   readonly compactionThreshold?: number;
+  readonly commentEventLogLimit?: number;
   readonly heartbeatIntervalMs?: number;
   readonly peerTimeoutMs?: number;
   readonly handshakeTimeoutMs?: number;
@@ -188,6 +189,7 @@ type RoomClient = {
   readonly clientId: ClientId;
   role: AccessRole;
   identity: Access.ConnectionIdentity;
+  grant: Access.AccessGrant;
   readonly authSource: Access.AuthSource;
   readonly authCredentials: {
     readonly token?: Redacted.Redacted;
@@ -338,7 +340,12 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     }),
   });
 
-  const commentStore = openCommentStore(store);
+  const commentStore = openCommentStore(store, {
+    ...(options.commentEventLogLimit !== undefined && {
+      maxEventLogSize: options.commentEventLogLimit,
+    }),
+  });
+
   const clock = options.now ?? (() => Date.now());
   const memberStore = openMembersStore(store, clock);
   const invitations = openInvitationStore(store, memberStore, clock);
@@ -456,6 +463,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           if (client.authSource.kind === "member" && client.authSource.memberId === memberId) {
             client.role = role;
             client.identity = { ...client.identity, role };
+            client.grant = { ...client.grant, role };
             sendJson(client.socket, ServerMessage.cases.RoleChanged.make({ role, reason }));
           }
         }
@@ -688,7 +696,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             const peerPresence = toPeerPresence(clientId, presence);
 
             const author = resolveCommentAuthor({
-              identity,
+              grant,
               presenceColor: peerPresence.color,
             });
 
@@ -714,6 +722,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               clientId,
               role: grant.role,
               identity,
+              grant,
               authSource: grant.authSource,
               authCredentials: {
                 ...(effectiveToken !== undefined && { token: effectiveToken }),
@@ -922,6 +931,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
           const liveGrant = liveAuth.grant;
           client.role = liveGrant.role;
+          client.grant = liveGrant;
           client.identity = {
             principalId: liveGrant.principalId,
             displayName: liveGrant.displayName,
@@ -931,7 +941,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           };
 
           const author = resolveCommentAuthor({
-            identity: client.identity,
+            grant: liveGrant,
             presenceColor: client.presence.color,
           });
 
@@ -948,7 +958,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           if (client.revoked || aborted || socket.readyState !== WebSocket.OPEN) return;
 
           const author = resolveCommentAuthor({
-            identity: client.identity,
+            grant: client.grant,
             presenceColor: client.presence.color,
           });
 
@@ -1093,8 +1103,20 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   let boundWsUrl = "ws://" + host + ":" + String(requestedPort) + "/ws";
   const isLoopbackHost = loopbackHosts.has(host);
 
-  const authorizeRequest: ServerExtensionContext["authorizeRequest"] = (req, roomId) =>
-    access.authorize({ roomId, token: parseBearer(req.headers.authorization) });
+  const authorizeRequest: ServerExtensionContext["authorizeRequest"] = (req, roomId) => {
+    const rawShareHeader = req.headers["x-draftroom-share-token"];
+
+    const shareToken =
+      Predicate.isString(rawShareHeader) && rawShareHeader.trim().length > 0
+        ? Redacted.make(rawShareHeader.trim())
+        : undefined;
+
+    return access.authorize({
+      roomId,
+      token: parseBearer(req.headers.authorization),
+      ...(shareToken !== undefined && { shareToken }),
+    });
+  };
 
   const httpServer = createServer((req, res) => {
     res.setHeader("Cache-Control", "no-store");

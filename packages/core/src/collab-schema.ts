@@ -806,6 +806,7 @@ export const ServerMessage = Schema.TaggedUnion({
   },
   CommentsSync: {
     selfAuthorId: CommentAuthorId,
+    canComment: Schema.optionalKey(Schema.Boolean),
     commentSeq: CommentSeq,
     threads: Schema.NullOr(Schema.Array(CommentThread)),
     events: Schema.Array(ConfirmedCommentEvent),

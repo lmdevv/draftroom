@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect, Match, Option, Predicate, Schema } from "effect";
 import {
   canEditRole,
+  CommentAttachmentId,
   CommentSeq,
   CommentThread,
   RoomId,
@@ -35,6 +36,8 @@ export interface CommentHttpContext {
 
 const decodeRoomId = Schema.decodeUnknownOption(RoomId);
 
+const decodeAttachmentId = Schema.decodeUnknownOption(CommentAttachmentId);
+
 const SeedCommentsBody = Schema.Struct({
   threads: Schema.Array(CommentThread),
 });
@@ -46,6 +49,24 @@ const decodeSeedCommentsBody = Schema.decodeUnknownOption(Schema.fromJsonString(
 function sendJson(res: ServerResponse, status: number, body: Schema.Json): void {
   res.writeHead(status, { "Content-Type": "application/json" });
   res.end(JSON.stringify(body));
+}
+
+function accessDeniedStatus(code: Access.AccessDeniedCode): number {
+  switch (code) {
+    case "MissingCredentials":
+    case "InvalidToken":
+    case "TokenRevoked":
+    case "TokenExpired":
+      return 401;
+    case "WrongRoom":
+    case "TeamOnly":
+    case "MemberRemoved":
+      return 403;
+    case "RateLimited":
+      return 429;
+  }
+
+  return code satisfies never;
 }
 
 function sendCommentReject(
@@ -76,6 +97,7 @@ export async function loadRoomCommentsMessage(
 
   return ServerMessage.cases.CommentsSync.make({
     selfAuthorId: author.id,
+    canComment: author.canComment,
     commentSeq: result.loaded.commentSeq,
     threads: result.loaded.threads === null ? null : [...result.loaded.threads],
     events: [...result.loaded.events],
@@ -159,6 +181,7 @@ export async function handlePushComment(
     transport.send(
       ServerMessage.cases.CommentsSync.make({
         selfAuthorId: author.id,
+        canComment: author.canComment,
         commentSeq: synced.loaded.commentSeq,
         threads: synced.loaded.threads === null ? [] : [...synced.loaded.threads],
         events: [],
@@ -179,8 +202,9 @@ export async function handlePushComment(
 }
 
 /**
- * Handle comment-specific HTTP endpoints under `/api/rooms/:roomId/comments/...`.
- * Returns `true` when handled, or `false` to fall through to custom `onHttpRequest` hooks.
+ * Handle comment-specific HTTP endpoints under `/api/rooms/:roomId/comments/...`:
+ * - `GET /api/rooms/:roomId/comments/attachments/:attachmentId` (lazy authorized image fetch)
+ * - `POST /api/rooms/:roomId/comments/seed` (local-file-to-room promotion)
  */
 export async function handleCommentsHttpRequest(
   req: IncomingMessage,
@@ -188,6 +212,106 @@ export async function handleCommentsHttpRequest(
   pathname: string,
   ctx: CommentHttpContext,
 ): Promise<boolean> {
+  // 1. GET /api/rooms/:roomId/comments/attachments/:attachmentId
+  const attachmentMatch = /^\/api\/rooms\/([^/]+)\/comments\/attachments\/([^/]+)$/.exec(pathname);
+
+  if (attachmentMatch !== null) {
+    if (req.method !== "GET") {
+      sendJson(res, 405, { error: "MethodNotAllowed" });
+
+      return true;
+    }
+
+    // Never accept tokens in the URL query string.
+    const parsedUrl = new URL(req.url ?? pathname, "http://127.0.0.1");
+
+    if (parsedUrl.searchParams.has("token") || parsedUrl.searchParams.has("shareToken")) {
+      sendJson(res, 400, {
+        error: "TokenInUrlNotAllowed",
+        message: "Pass room credentials in the Authorization header, never in the URL.",
+      });
+
+      return true;
+    }
+
+    const rawRoomId = decodeURIComponent(attachmentMatch[1] ?? "");
+    const rawAttachmentId = decodeURIComponent(attachmentMatch[2] ?? "");
+    const parsedRoomId = decodeRoomId(rawRoomId);
+    const parsedAttachmentId = decodeAttachmentId(rawAttachmentId);
+
+    if (Option.isNone(parsedRoomId) || Option.isNone(parsedAttachmentId)) {
+      sendJson(res, 400, { error: "InvalidAttachmentPath" });
+
+      return true;
+    }
+
+    const roomId = parsedRoomId.value;
+    const attachmentId = parsedAttachmentId.value;
+
+    const grantResult = await Effect.runPromise(
+      ctx.authorizeRequest(req, roomId).pipe(
+        Effect.match({
+          onFailure: (error) => ({ ok: false as const, error }),
+          onSuccess: (grant) => ({ ok: true as const, grant }),
+        }),
+      ),
+    );
+
+    if (!grantResult.ok) {
+      if (Predicate.isTagged(grantResult.error, "AccessDenied")) {
+        sendJson(res, accessDeniedStatus(grantResult.error.code), {
+          error: grantResult.error.code,
+          message: grantResult.error.reason,
+        });
+
+        return true;
+      }
+
+      sendJson(res, 500, { error: "InternalError" });
+
+      return true;
+    }
+
+    const fetched = await Effect.runPromise(
+      ctx.commentStore.getAttachment(roomId, attachmentId).pipe(
+        Effect.match({
+          onFailure: (error) => ({ ok: false as const, error }),
+          onSuccess: (attachment) => ({ ok: true as const, attachment }),
+        }),
+      ),
+    );
+
+    if (!fetched.ok) {
+      if (Predicate.isTagged(fetched.error, "RoomNotFound")) {
+        sendJson(res, 404, { error: "RoomNotFound" });
+
+        return true;
+      }
+
+      sendJson(res, 500, { error: "InternalError" });
+
+      return true;
+    }
+
+    if (fetched.attachment === undefined) {
+      sendJson(res, 404, { error: "AttachmentNotFound" });
+
+      return true;
+    }
+
+    res.writeHead(200, {
+      "Content-Type": fetched.attachment.mimeType,
+      "Content-Length": String(fetched.attachment.byteLength),
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": "private, no-store",
+      "Content-Disposition": "inline",
+    });
+    res.end(Buffer.from(fetched.attachment.data));
+
+    return true;
+  }
+
+  // 2. POST /api/rooms/:roomId/comments/seed
   const seedMatch = /^\/api\/rooms\/([^/]+)\/comments\/seed$/.exec(pathname);
 
   if (seedMatch === null) return false;
@@ -220,7 +344,7 @@ export async function handleCommentsHttpRequest(
 
   if (!grantResult.ok) {
     if (Predicate.isTagged(grantResult.error, "AccessDenied")) {
-      sendJson(res, 401, {
+      sendJson(res, accessDeniedStatus(grantResult.error.code), {
         error: grantResult.error.code,
         message: grantResult.error.reason,
       });
@@ -233,10 +357,10 @@ export async function handleCommentsHttpRequest(
     return true;
   }
 
-  if (grantResult.grant.isAnonymous || !canEditRole(grantResult.grant.role)) {
+  if (grantResult.grant.authSource.kind === "shareLink" || !canEditRole(grantResult.grant.role)) {
     sendJson(res, 403, {
       error: "Forbidden",
-      message: "Only editors or admins can seed comments into a room.",
+      message: "Only team editors or admins can seed comments into a room.",
     });
 
     return true;

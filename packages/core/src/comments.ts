@@ -107,17 +107,20 @@ const positiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 
 const nonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-/** Validated raster image attachment embedded in a comment message. */
+/** Validated raster image attachment embedded in a comment message or referenced lazily from a room. */
 export const CommentAttachment = Schema.Struct({
   id: CommentAttachmentId,
   name: Schema.NonEmptyString.check(Schema.isMaxLength(MAX_ATTACHMENT_NAME_LENGTH)),
   mimeType: CommentAttachmentMime,
-  dataUrl: Schema.NonEmptyString,
+  dataUrl: Schema.optionalKey(Schema.NonEmptyString),
+  byteLength: Schema.optionalKey(positiveInt),
   width: Schema.optionalKey(positiveInt),
   height: Schema.optionalKey(positiveInt),
 }).check(
-  Schema.makeFilter((attachment) =>
-    isValidCommentAttachmentDataUrl(attachment.mimeType, attachment.dataUrl),
+  Schema.makeFilter(
+    (attachment) =>
+      attachment.dataUrl === undefined ||
+      isValidCommentAttachmentDataUrl(attachment.mimeType, attachment.dataUrl),
   ),
 );
 
@@ -326,8 +329,9 @@ export type CommentAccessRole = "viewer" | "editor" | "admin";
 /**
  * Pure server-and-client authorization policy for comment mutations.
  *
- * - Anonymous share-link visitors (`isAnonymous === true`) are read-only and may not mutate comments.
- * - Authenticated members (`viewer`, `editor`, `admin`) may create threads, reply, react,
+ * - Share-link visitors (`canComment === false`, including anonymous visitors and members of
+ *   other teams visiting via a public link) are read-only and may not mutate comments.
+ * - Authenticated room members (`viewer`, `editor`, `admin`) may create threads, reply, react,
  *   and edit or delete their own messages.
  * - `editor` and `admin` may resolve or reopen threads (`SetThreadStatus`).
  * - `admin` may also delete any message (but cannot edit another author's message).
@@ -337,12 +341,12 @@ export function authorizeCommentAction(
   role: CommentAccessRole,
   threads: readonly CommentThread[],
   action: CommentAction,
-  isAnonymous = false,
+  canComment = true,
 ): Effect.Effect<void, CommentUnauthorizedError | CommentNotFoundError> {
-  if (isAnonymous) {
+  if (!canComment) {
     return Effect.fail(
       new CommentUnauthorizedError({
-        reason: "Sign in as a team member to comment on this document",
+        reason: "Only team members can comment on this document",
       }),
     );
   }

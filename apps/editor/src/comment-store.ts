@@ -26,6 +26,7 @@ import {
 } from "@draftroom/core";
 import type { CollabClient } from "./collab-client.ts";
 import { type TabLockProvider } from "./collab-storage.ts";
+import { clearCommentAttachmentCache } from "./comment-attachments.ts";
 import {
   loadCommentReadState,
   loadLocalFileComments,
@@ -46,6 +47,7 @@ export interface CommentStoreSnapshot {
   readonly selfAuthorColor: string;
   readonly role: AccessRole;
   readonly isAnonymous: boolean;
+  readonly canComment: boolean;
   readonly isCollaborative: boolean;
   readonly readTimestamps: ReadonlyMap<CommentThreadId, number>;
   readonly notice: string | null;
@@ -242,6 +244,7 @@ export class CommentStore {
   private selfAuthorColor: string = LOCAL_AUTHOR_COLOR;
   private role: AccessRole = "editor";
   private isAnonymous = false;
+  private canComment = true;
 
   private confirmed: readonly CommentThread[] = [];
   private pending: CommentMutation[] = [];
@@ -299,6 +302,7 @@ export class CommentStore {
     this.roomId = snap.roomId;
     this.role = snap.role;
     this.isAnonymous = snap.isAnonymous;
+    this.canComment = !snap.isAnonymous;
     this.selfAuthorName = snap.displayName ?? snap.name;
     this.selfAuthorColor = snap.color;
     this.selfAuthorId = CommentAuthorId.make(snap.principalId ?? snap.clientId);
@@ -315,6 +319,8 @@ export class CommentStore {
 
       if (this.isAnonymous !== latest.isAnonymous) {
         this.isAnonymous = latest.isAnonymous;
+
+        if (latest.isAnonymous) this.canComment = false;
         changed = true;
       }
 
@@ -388,6 +394,7 @@ export class CommentStore {
     this.collabUnsub = null;
     this.tabStorage?.release();
     this.tabStorage = null;
+    clearCommentAttachmentCache();
 
     for (const resolve of this.pendingWaiters.values()) {
       resolve({ ok: false, reason: "Disconnected from room" });
@@ -404,6 +411,7 @@ export class CommentStore {
     this.activeFileId = fileId;
     this.role = "editor";
     this.isAnonymous = false;
+    this.canComment = true;
     this.selfAuthorId = LOCAL_AUTHOR_ID;
     this.selfAuthorName = LOCAL_AUTHOR_NAME;
     this.selfAuthorColor = LOCAL_AUTHOR_COLOR;
@@ -421,6 +429,7 @@ export class CommentStore {
     this.activeFileId = fileId;
     this.role = "editor";
     this.isAnonymous = false;
+    this.canComment = true;
     this.selfAuthorId = LOCAL_AUTHOR_ID;
     this.selfAuthorName = LOCAL_AUTHOR_NAME;
     this.selfAuthorColor = LOCAL_AUTHOR_COLOR;
@@ -648,7 +657,7 @@ export class CommentStore {
         this.role,
         this.threads,
         action,
-        this.isAnonymous,
+        this.canComment,
       ).pipe(
         Effect.match({
           onFailure: (error) => ({ ok: false as const, reason: error.reason }),
@@ -713,12 +722,17 @@ export class CommentStore {
 
   private handleCommentsSync(payload: {
     readonly selfAuthorId: CommentAuthorId;
+    readonly canComment?: boolean;
     readonly commentSeq: CommentSeq;
     readonly threads: readonly CommentThread[] | null;
     readonly events: readonly ConfirmedCommentEvent[];
     readonly ackedOpId?: OpId;
   }): void {
     this.selfAuthorId = payload.selfAuthorId;
+
+    if (payload.canComment !== undefined) {
+      this.canComment = payload.canComment;
+    }
 
     if (payload.ackedOpId !== undefined) {
       const acked = payload.ackedOpId;
@@ -841,6 +855,7 @@ export class CommentStore {
       selfAuthorColor: this.selfAuthorColor,
       role: this.role,
       isAnonymous: this.isAnonymous,
+      canComment: this.canComment,
       isCollaborative: this.collabClient !== null,
       readTimestamps: this.readTimestamps,
       notice: this.notice,

@@ -1,34 +1,39 @@
 import { CommentAuthorId, type AccessRole, type CommentAuthorSnapshot } from "@draftroom/core";
-import type { ConnectionIdentity } from "./access.ts";
+import type { AccessGrant } from "./access.ts";
 
 /**
  * Resolved comment author identity for an authenticated room connection.
  *
- * Always derived from the server-verified `ConnectionIdentity` (`principalId`, `displayName`,
- * `role`, `isAnonymous`) — never from client-chosen `clientId` or presence name.
+ * Always derived from the connection's own verified `AccessGrant` (`principalId`, `displayName`,
+ * `role`, `authSource`) — never from client-chosen `clientId`, presence name, or
+ * `getConnectionIdentity(roomId, clientId)`.
  */
 export interface CommentAuthor {
   readonly id: CommentAuthorId;
   readonly name: string;
   readonly color: string;
   readonly role: AccessRole;
-  readonly isAnonymous: boolean;
+  /** True for team members and legacy room-token holders; false for all `shareLink` visitors. */
+  readonly canComment: boolean;
 }
 
 /** Inputs available on a joined WebSocket connection to build a `CommentAuthor`. */
 export interface CommentAuthorContext {
-  readonly identity: ConnectionIdentity;
+  readonly grant: AccessGrant;
   readonly presenceColor: string;
 }
 
-/** Resolve the current connection's `CommentAuthor` from its verified `ConnectionIdentity`. */
+/** Resolve the current connection's `CommentAuthor` from its own verified `AccessGrant`. */
 export function resolveCommentAuthor(ctx: CommentAuthorContext): CommentAuthor {
+  const canComment =
+    ctx.grant.authSource.kind === "member" || ctx.grant.authSource.kind === "roomToken";
+
   return {
-    id: CommentAuthorId.make(ctx.identity.principalId),
-    name: ctx.identity.displayName,
+    id: CommentAuthorId.make(ctx.grant.principalId),
+    name: ctx.grant.displayName,
     color: ctx.presenceColor,
-    role: ctx.identity.role,
-    isAnonymous: ctx.identity.isAnonymous,
+    role: ctx.grant.role,
+    canComment,
   };
 }
 

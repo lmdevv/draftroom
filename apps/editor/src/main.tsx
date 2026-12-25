@@ -282,7 +282,7 @@ function Editor() {
 
   const selectTool = useCallback(
     (next: Tool) => {
-      if (next === "Comment" && collabState.isAnonymous) return;
+      if (next === "Comment" && !commentsState.canComment) return;
       choose(next);
 
       if (next === "Comment") {
@@ -291,15 +291,15 @@ function Editor() {
         setPendingComposer(null);
       }
     },
-    [collabState.isAnonymous],
+    [commentsState.canComment],
   );
 
   useEffect(() => {
-    if (collabState.isAnonymous && tool === "Comment") {
+    if (!commentsState.canComment && tool === "Comment") {
       choose("Select");
       setPendingComposer(null);
     }
-  }, [collabState.isAnonymous, tool]);
+  }, [commentsState.canComment, tool]);
 
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>("full");
   const [navigation, navigateWithKey] = useReducer(navigationKeys, null);
@@ -1414,7 +1414,7 @@ function Editor() {
         setSelection(nextSelection);
       } else if (key === "v") selectTool("Select");
       else if (key === "h") selectTool("Hand");
-      else if (key === "c" && collabViewer && !collabState.isAnonymous) selectTool("Comment");
+      else if (key === "c" && collabViewer && commentsState.canComment) selectTool("Comment");
       else if (key === "backspace" || key === "delete") {
         // Prevent Safari/WebKit from navigating back in history when Backspace is pressed on canvas.
       } else return;
@@ -2257,7 +2257,7 @@ function Editor() {
             viewer
               ? tool === "Hand"
                 ? "Hand"
-                : collabViewer && !collabState.isAnonymous && tool === "Comment"
+                : collabViewer && commentsState.canComment && tool === "Comment"
                   ? "Comment"
                   : "Select"
               : tool
@@ -2425,7 +2425,7 @@ function Editor() {
               </button>
             </div>
             {collabViewer ? (
-              collabState.isAnonymous ? null : (
+              commentsState.canComment ? (
                 <button
                   type="button"
                   aria-label="Comment"
@@ -2435,7 +2435,7 @@ function Editor() {
                 >
                   <MessageCircle size={15} aria-hidden="true" />
                 </button>
-              )
+              ) : null
             ) : (
               <button
                 type="button"
@@ -2526,7 +2526,7 @@ function Editor() {
           commentsHidden={commentsHidden}
           activeThreadId={activeThreadId}
           selfAuthorId={commentsState.selfAuthorId}
-          isAnonymous={commentsState.isAnonymous}
+          canComment={commentsState.canComment}
           readTimestamps={commentsState.readTimestamps}
           onChangeFilters={setCommentFilters}
           onToggleHidden={() => setCommentsHidden((hidden) => !hidden)}

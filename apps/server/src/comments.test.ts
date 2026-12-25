@@ -684,6 +684,70 @@ describe("Draftroom server comments", () => {
         );
       }
 
+      // 4b. Member of ANOTHER team visiting via the public share link (not anonymous, but authSource.kind === "shareLink") is also read-only!
+      const externalTeam = await Effect.runPromise(
+        server.members.createTeamWithOwner({
+          teamName: "External Team",
+          ownerEmail: EmailAddress.make("outsider@other.test"),
+          ownerName: "External Eve",
+        }),
+      );
+
+      const outsiderClient = await connectClient(server.wsUrl);
+
+      outsiderClient.send(
+        ClientMessage.cases.Join.make({
+          roomId: team.roomId,
+          clientId: ClientId.make("outsider-tab"),
+          token: Redacted.value(externalTeam.sessionToken),
+          shareToken: team.shareToken,
+          lastSeq: ServerSeq.make(0),
+          lastCommentSeq: CommentSeq.make(0),
+          presence: presence("External Eve", "#999999"),
+        }),
+      );
+
+      const outsiderWelcome = await outsiderClient.nextMessage((m) =>
+        Predicate.isTagged(m, "Welcome"),
+      );
+
+      const outsiderSync = await outsiderClient.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentsSync"),
+      );
+
+      expect(
+        Predicate.isTagged(outsiderWelcome, "Welcome") && outsiderWelcome.isAnonymous === false,
+      ).toBe(true);
+
+      expect(
+        Predicate.isTagged(outsiderSync, "CommentsSync") && outsiderSync.canComment === false,
+      ).toBe(true);
+
+      outsiderClient.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "outsider-tab",
+            1,
+            CommentAction.cases.CreateThread.make({
+              threadId: CommentThreadId.make("outsider-thread"),
+              messageId: CommentMessageId.make("outsider-msg"),
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 1, y: 1 },
+              body: "Outsider comment",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      const outsiderReject = await outsiderClient.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentRejected"),
+      );
+
+      expect(Predicate.isTagged(outsiderReject, "CommentRejected") && outsiderReject.reason).toBe(
+        "Unauthorized",
+      );
+      await outsiderClient.close();
+
       // 5. Admin can resolve, reopen, and delete ANY member's message (but cannot edit others' messages).
       const { client: admin } = await joinRoom(
         server,
@@ -1191,6 +1255,281 @@ describe("Draftroom server comments", () => {
       expect(combined.indexOf(Buffer.from(base64MarkerSlice, "utf8"))).toBe(-1);
 
       await Promise.all([alice.close(), bobCatchupClient.close()]);
+    } finally {
+      await server.close();
+      await tmp.remove();
+    }
+  });
+
+  it("omits image bytes from room sync, serves attachments lazily over authorized HTTP (never URL tokens), bounds the event log, preserves dedup after pruning, and migrates legacy comment_rooms", async () => {
+    const tmp = await createTempDb();
+
+    // 1. Pre-populate a legacy comment_rooms.threads_json database BEFORE opening the normalized store.
+    const legacyStore = openRoomStore({ dbPath: tmp.dbPath });
+    const migratedRoomId = RoomId.make("migrated-legacy-comments");
+    await Effect.runPromise(legacyStore.createRoom(migratedRoomId));
+
+    const migratedToken = await Effect.runPromise(
+      legacyStore.storeToken({
+        roomId: migratedRoomId,
+        role: "editor",
+        principalId: "migrated-user",
+      }),
+    );
+
+    const legacyThreads = await Effect.runPromise(
+      applyCommentAction(
+        [],
+        { id: CommentAuthorId.make("migrated-user"), name: "Legacy User", color: "#6346ed" },
+        1700000000000,
+        CommentAction.cases.CreateThread.make({
+          threadId: CommentThreadId.make("legacy-t1"),
+          messageId: CommentMessageId.make("legacy-m1"),
+          anchor: { kind: "page", pageId: PageId.make("canvas"), x: 15, y: 25 },
+          body: "From old threads_json blob",
+          attachments: [
+            {
+              id: CommentAttachmentId.make("legacy-att-1"),
+              name: "old.png",
+              mimeType: "image/png",
+              dataUrl: VALID_PNG_DATA_URL,
+            },
+          ],
+        }),
+      ),
+    );
+
+    legacyStore.database.exec(`
+      CREATE TABLE IF NOT EXISTS comment_rooms (
+        room_id TEXT PRIMARY KEY,
+        comment_seq INTEGER NOT NULL,
+        threads_json TEXT NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+    `);
+    legacyStore.database
+      .prepare(
+        "INSERT INTO comment_rooms (room_id, comment_seq, threads_json, updated_at) VALUES (?, ?, ?, ?)",
+      )
+      .run(migratedRoomId, 1, JSON.stringify(legacyThreads), 1700000000000);
+    legacyStore.close();
+
+    // 2. Start server with small bounded event log (limit = 4) on the migrated DB.
+    const server = await startCollabServer({
+      dbPath: tmp.dbPath,
+      port: 0,
+      commentEventLogLimit: 4,
+    });
+
+    try {
+      // Verify legacy thread migrated cleanly, omits dataUrl on Join, and serves image over authorized HTTP.
+      const { client: migratedClient, sync: migratedSync } = await joinRoom(
+        server,
+        migratedRoomId,
+        "migrated-tab",
+        Redacted.value(migratedToken),
+        "Legacy User",
+        "#6346ed",
+      );
+
+      expect(migratedSync.threads).toHaveLength(1);
+      const migratedAtt = migratedSync.threads?.[0]?.messages[0]?.attachments[0];
+      expect(migratedAtt?.id).toBe(CommentAttachmentId.make("legacy-att-1"));
+      expect(migratedAtt?.dataUrl).toBeUndefined();
+
+      const migratedImgRes = await fetch(
+        server.url +
+          "/api/rooms/" +
+          encodeURIComponent(migratedRoomId) +
+          "/comments/attachments/legacy-att-1",
+        {
+          headers: { Authorization: "Bearer " + Redacted.value(migratedToken) },
+        },
+      );
+
+      expect(migratedImgRes.status).toBe(200);
+      expect(migratedImgRes.headers.get("content-type")).toBe("image/png");
+      expect(migratedImgRes.headers.get("x-content-type-options")).toBe("nosniff");
+      const migratedImgBytes = Buffer.from(await migratedImgRes.arrayBuffer());
+      expect(migratedImgBytes.subarray(0, 8)).toEqual(
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+      );
+      await migratedClient.close();
+
+      // 3. Team room: upload attachment, verify stripped from WS sync/broadcast, lazy HTTP auth rules, and bounded log.
+      const team = await createTeamMemberRoom(server);
+
+      const { client: alice } = await joinRoom(
+        server,
+        team.roomId,
+        "alice-scale",
+        team.alice.token,
+        "Alice",
+        "#6346ed",
+      );
+
+      const firstMutation = makeMutation(
+        "alice-scale",
+        1,
+        CommentAction.cases.CreateThread.make({
+          threadId: CommentThreadId.make("scale-t1"),
+          messageId: CommentMessageId.make("scale-m1"),
+          anchor: { kind: "page", pageId: PageId.make("canvas"), x: 10, y: 20 },
+          body: "Thread with lazy attachment",
+          attachments: [
+            {
+              id: CommentAttachmentId.make("scale-att-1"),
+              name: "hero.png",
+              mimeType: "image/png",
+              dataUrl: VALID_PNG_DATA_URL,
+            },
+          ],
+        }),
+      );
+
+      alice.send(ClientMessage.cases.PushComment.make({ mutation: firstMutation }));
+      const accepted1 = await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      expect(Predicate.isTagged(accepted1, "CommentAccepted")).toBe(true);
+
+      if (
+        Predicate.isTagged(accepted1, "CommentAccepted") &&
+        Predicate.isTagged(accepted1.event.action, "CreateThread")
+      ) {
+        expect(accepted1.event.action.attachments[0]?.dataUrl).toBeUndefined();
+      }
+
+      const attUrl =
+        server.url +
+        "/api/rooms/" +
+        encodeURIComponent(team.roomId) +
+        "/comments/attachments/scale-att-1";
+
+      // Unauthenticated request -> 401.
+      const unauthRes = await fetch(attUrl);
+      expect(unauthRes.status).toBe(401);
+
+      // Token in URL query string -> rejected (never accepted in URL!).
+      const queryTokenRes = await fetch(attUrl + "?token=" + encodeURIComponent(team.alice.token));
+      expect(queryTokenRes.status).toBeGreaterThanOrEqual(400);
+
+      // Wrong room token -> rejected.
+      const wrongRoomRes = await fetch(attUrl, {
+        headers: { Authorization: "Bearer " + Redacted.value(migratedToken) },
+      });
+
+      expect(wrongRoomRes.status).toBeGreaterThanOrEqual(400);
+
+      // Authorized member -> 200 with exact binary PNG bytes.
+      const authMemberRes = await fetch(attUrl, {
+        headers: { Authorization: "Bearer " + team.bob.token },
+      });
+
+      expect(authMemberRes.status).toBe(200);
+      expect(authMemberRes.headers.get("content-type")).toBe("image/png");
+      expect((await authMemberRes.arrayBuffer()).byteLength).toBeGreaterThan(0);
+
+      // Authorized anonymous share-link visitor -> 200 via Authorization header (read-only access).
+      const authShareRes = await fetch(attUrl, {
+        headers: { Authorization: "Bearer " + team.shareToken },
+      });
+
+      expect(authShareRes.status).toBe(200);
+
+      // 4. Commit 6 more events (total 7 > log limit 4) to prune events 1..3.
+      for (let i = 2; i <= 7; i += 1) {
+        alice.send(
+          ClientMessage.cases.PushComment.make({
+            mutation: makeMutation(
+              "alice-scale",
+              i,
+              CommentAction.cases.CreateThread.make({
+                threadId: CommentThreadId.make("scale-t" + String(i)),
+                messageId: CommentMessageId.make("scale-m" + String(i)),
+                anchor: { kind: "page", pageId: PageId.make("canvas"), x: i * 10, y: 20 },
+                body: "Bounded log note " + String(i),
+                attachments: [],
+              }),
+            ),
+          }),
+        );
+      }
+
+      await Promise.all(
+        [2, 3, 4, 5, 6, 7].map(() =>
+          alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted")),
+        ),
+      );
+
+      // Client far behind (lastCommentSeq = 1, pruned) -> falls back to full sync without image dataUrls!
+      const { client: farBehind, sync: farBehindSync } = await joinRoom(
+        server,
+        team.roomId,
+        "bob-far-behind",
+        team.bob.token,
+        "Bob",
+        "#e04f5f",
+        1,
+      );
+
+      expect(farBehindSync.commentSeq).toBe(7);
+      expect(farBehindSync.threads).toHaveLength(7);
+      expect(farBehindSync.events).toEqual([]);
+
+      const syncedT1 = farBehindSync.threads?.find(
+        (t) => t.id === CommentThreadId.make("scale-t1"),
+      );
+
+      expect(syncedT1?.messages[0]?.attachments[0]?.dataUrl).toBeUndefined();
+
+      // Client within bounded window (lastCommentSeq = 5) -> incremental events [6, 7] only!
+      const { client: recentClient, sync: recentSync } = await joinRoom(
+        server,
+        team.roomId,
+        "bob-recent",
+        team.bob.token,
+        "Bob",
+        "#e04f5f",
+        5,
+      );
+
+      expect(recentSync.commentSeq).toBe(7);
+      expect(recentSync.threads).toBeNull();
+      expect(recentSync.events.map((e) => e.seq)).toEqual([6, 7]);
+
+      // 5. Deduplication STILL works after event #1 was pruned from comment_events!
+      alice.send(ClientMessage.cases.PushComment.make({ mutation: firstMutation }));
+      const dedupSync = await alice.nextMessage((m) => Predicate.isTagged(m, "CommentsSync"));
+      expect(Predicate.isTagged(dedupSync, "CommentsSync")).toBe(true);
+
+      if (Predicate.isTagged(dedupSync, "CommentsSync")) {
+        expect(dedupSync.ackedOpId).toEqual(firstMutation.opId);
+        expect(dedupSync.threads).toHaveLength(7);
+      }
+
+      // 6. Deleting thread 1 removes its attachment row so lazy HTTP GET returns 404!
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-scale",
+            8,
+            CommentAction.cases.DeleteMessage.make({
+              threadId: CommentThreadId.make("scale-t1"),
+              messageId: CommentMessageId.make("scale-m1"),
+            }),
+          ),
+        }),
+      );
+
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      const deletedAttRes = await fetch(attUrl, {
+        headers: { Authorization: "Bearer " + team.alice.token },
+      });
+
+      expect(deletedAttRes.status).toBe(404);
+
+      await Promise.all([alice.close(), farBehind.close(), recentClient.close()]);
     } finally {
       await server.close();
       await tmp.remove();

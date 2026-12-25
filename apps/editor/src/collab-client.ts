@@ -90,6 +90,7 @@ export interface CollabCommentHooks {
   readonly getLastCommentSeq: () => CommentSeq;
   readonly onCommentsSync: (payload: {
     readonly selfAuthorId: CommentAuthorId;
+    readonly canComment?: boolean;
     readonly commentSeq: CommentSeq;
     readonly threads: readonly CommentThread[] | null;
     readonly events: readonly ConfirmedCommentEvent[];
@@ -1011,9 +1012,10 @@ export class CollabClient {
         this.status = this.pending.length === 0 ? "synced" : "syncing";
         this.emit();
       },
-      CommentsSync: ({ selfAuthorId, commentSeq, threads, events, ackedOpId }) => {
+      CommentsSync: ({ selfAuthorId, canComment, commentSeq, threads, events, ackedOpId }) => {
         this.commentHooks?.onCommentsSync({
           selfAuthorId,
+          ...(canComment !== undefined && { canComment }),
           commentSeq,
           threads,
           events,

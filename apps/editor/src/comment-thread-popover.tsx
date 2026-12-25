@@ -24,7 +24,33 @@ import {
   type Point,
   type ResolvedCommentAnchor,
 } from "@draftroom/core";
+import { useCommentAttachmentUrl } from "./comment-attachments.ts";
 import { readCommentImageFile } from "./comment-geometry.ts";
+
+function LazyAttachmentThumb({
+  attachment,
+  onClick,
+}: {
+  readonly attachment: CommentAttachment;
+  readonly onClick: () => void;
+}): ReactElement {
+  const src = useCommentAttachmentUrl(attachment);
+
+  return (
+    <button
+      type="button"
+      className="comment-attachment-thumb"
+      aria-label={"Open attachment " + attachment.name}
+      onClick={onClick}
+    >
+      {src === null ? (
+        <span className="comment-attachment-loading">{attachment.name}</span>
+      ) : (
+        <img src={src} alt={attachment.name} />
+      )}
+    </button>
+  );
+}
 
 type ThreadPopoverProps = {
   readonly thread: CommentThread;
@@ -34,7 +60,7 @@ type ThreadPopoverProps = {
   readonly stageHeight: number;
   readonly selfAuthorId: CommentAuthorId;
   readonly role: AccessRole;
-  readonly isAnonymous: boolean;
+  readonly canComment: boolean;
   readonly onReply: (
     threadId: CommentThreadId,
     body: string,
@@ -138,7 +164,7 @@ export function CommentThreadPopover({
   stageHeight,
   selfAuthorId,
   role,
-  isAnonymous,
+  canComment,
   onReply,
   onEditMessage,
   onDeleteMessage,
@@ -155,7 +181,7 @@ export function CommentThreadPopover({
   const [pickerFor, setPickerFor] = useState<CommentMessageId | null>(null);
   const replyInputRef = useRef<HTMLTextAreaElement>(null);
   const replyFileRef = useRef<HTMLInputElement>(null);
-  const canChangeStatus = !isAnonymous && (role === "editor" || role === "admin");
+  const canChangeStatus = canComment && (role === "editor" || role === "admin");
 
   useEffect(() => {
     setReplyBody("");
@@ -291,8 +317,8 @@ export function CommentThreadPopover({
       <ul className="comment-messages" aria-label="Comment messages">
         {thread.messages.map((msg) => {
           const isOwn = msg.author.id === selfAuthorId;
-          const canEdit = !isAnonymous && isOwn;
-          const canDelete = !isAnonymous && (isOwn || role === "admin");
+          const canEdit = canComment && isOwn;
+          const canDelete = canComment && (isOwn || role === "admin");
           const isDeleted = msg.deleted === true;
           const groups = groupReactions(msg.reactions, selfAuthorId);
 
@@ -391,15 +417,11 @@ export function CommentThreadPopover({
               {!isDeleted && msg.attachments.length > 0 ? (
                 <div className="comment-attachments">
                   {msg.attachments.map((att, attIndex) => (
-                    <button
+                    <LazyAttachmentThumb
                       key={att.id}
-                      type="button"
-                      className="comment-attachment-thumb"
-                      aria-label={"Open attachment " + att.name}
+                      attachment={att}
                       onClick={() => onOpenLightbox(msg.attachments, attIndex)}
-                    >
-                      <img src={att.dataUrl} alt={att.name} />
-                    </button>
+                    />
                   ))}
                 </div>
               ) : null}
@@ -412,7 +434,7 @@ export function CommentThreadPopover({
                       type="button"
                       className="comment-reaction-chip"
                       aria-pressed={group.reactedBySelf}
-                      disabled={isAnonymous}
+                      disabled={!canComment}
                       aria-label={
                         group.emoji +
                         " reaction, " +
@@ -428,7 +450,7 @@ export function CommentThreadPopover({
                       <span>{group.count}</span>
                     </button>
                   ))}
-                  {isAnonymous ? null : (
+                  {canComment ? (
                     <>
                       <button
                         type="button"
@@ -461,7 +483,7 @@ export function CommentThreadPopover({
                         </fieldset>
                       ) : null}
                     </>
-                  )}
+                  ) : null}
                 </div>
               ) : null}
             </li>
@@ -469,9 +491,9 @@ export function CommentThreadPopover({
         })}
       </ul>
 
-      {isAnonymous ? (
+      {!canComment ? (
         <div className="comment-form" data-testid="comment-anonymous-readonly">
-          <p className="comment-time">Sign in as a team member to reply or react.</p>
+          <p className="comment-time">Only team members can reply or react.</p>
         </div>
       ) : (
         <div className="comment-form">

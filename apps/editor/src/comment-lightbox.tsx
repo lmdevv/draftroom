@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactElement } from "react";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
 import type { CommentAttachment } from "@draftroom/core";
+import { useCommentAttachmentUrl } from "./comment-attachments.ts";
 
 type LightboxProps = {
   readonly attachments: readonly CommentAttachment[];
@@ -18,6 +19,7 @@ export function CommentLightbox({
 }: LightboxProps): ReactElement | null {
   const closeRef = useRef<HTMLButtonElement>(null);
   const current = attachments[index];
+  const resolvedUrl = useCommentAttachmentUrl(current);
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -95,7 +97,11 @@ export function CommentLightbox({
           </button>
         </div>
         <div className="comment-lightbox-stage">
-          <img src={current.dataUrl} alt={current.name} />
+          {resolvedUrl === null ? (
+            <p className="comment-time">Loading attachment…</p>
+          ) : (
+            <img src={resolvedUrl} alt={current.name} />
+          )}
         </div>
       </dialog>
     </div>
