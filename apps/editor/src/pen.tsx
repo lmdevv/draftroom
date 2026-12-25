@@ -11,15 +11,8 @@ import {
 import { insideParent, localPoint, type Scene } from "./geometry.ts";
 import { relativePose, worldPose } from "./hierarchy.ts";
 import { pixelSnapping } from "./pixel-snapping.ts";
-import {
-  localContour,
-  drawPath,
-  refitPath,
-  toggleCurve,
-  penDrag,
-  type Contour,
-} from "./pen-motion.ts";
-import { pathData } from "./path-geometry.ts";
+import { drawPath, refitPath, toggleCurve, penDrag, type Contour } from "./pen-motion.ts";
+import { pathData, sizedContours } from "./path-geometry.ts";
 import type { Tool } from "./panels.tsx";
 import { session } from "./session.ts";
 import "./pen.css";
@@ -32,7 +25,7 @@ type Mode =
       nodes: readonly Anchor[];
       source: Sheet["layers"];
     }
-  | { kind: "edit"; scene: Scene; id: LayerId; selected: number };
+  | { kind: "edit"; scene: Scene; id: LayerId; selected: number; contour: number };
 
 type Drag = {
   source: readonly Anchor[];
@@ -64,8 +57,8 @@ function editing(scene: Scene, layer: Layer): Frame {
   return { pose: { x, y, rotation: world.rotation }, toLocal: localPoint(world) };
 }
 
-function editCommand(layer: Layer, contour: Contour): Command {
-  return { kind: "change", edits: new Map([[layer.id, refitPath(layer, contour)]]) };
+function editCommand(layer: Layer, contour: Contour, index: number): Command {
+  return { kind: "change", edits: new Map([[layer.id, refitPath(layer, contour, index)]]) };
 }
 
 function targetOf(target: EventTarget | null) {
@@ -76,7 +69,11 @@ function targetOf(target: EventTarget | null) {
   if (!Number.isInteger(index) || index < 0) return undefined;
 
   if (part === "node" || part === "incoming" || part === "outgoing" || part === "segment")
-    return { index, part } as const;
+    return {
+      index,
+      part,
+      contour: Number(target.closest("[data-contour]")?.getAttribute("data-contour") ?? 0),
+    } as const;
 
   return undefined;
 }
@@ -110,12 +107,15 @@ export function usePen({ doc, tool, zoom, snap, selection, select, choose, fresh
         ? editing(mode.scene, layer)
         : undefined;
 
-  const contour =
+  const contours =
     mode?.kind === "draw"
-      ? { nodes: mode.nodes, closed: false }
+      ? [{ nodes: mode.nodes, closed: false }]
       : layer?.path
-        ? localContour(layer, layer.path)
-        : undefined;
+        ? sizedContours(layer.path, layer)
+        : [];
+
+  const current = mode?.kind === "edit" ? mode.contour : 0;
+  const contour = contours[current];
 
   const nodes = drag?.result.nodes ?? contour?.nodes ?? [];
 
@@ -152,7 +152,7 @@ export function usePen({ doc, tool, zoom, snap, selection, select, choose, fresh
 
     if (next !== contour.nodes)
       session.dispatch(
-        editCommand(layer, { closed: contour.closed && next.length > 2, nodes: next }),
+        editCommand(layer, { closed: contour.closed && next.length > 2, nodes: next }, current),
       );
     setMode({ ...mode, selected: index });
   }
@@ -191,8 +191,12 @@ export function usePen({ doc, tool, zoom, snap, selection, select, choose, fresh
     const part = mode?.kind === "edit" && hit ? hit.part : "add";
     const index = part === "add" ? nodes.length : (hit?.index ?? 0);
     const origin = pixels.point(point);
-    const motion = penDrag(contour?.nodes ?? [], index, part, origin, zoom);
-    setDrag({ source: contour?.nodes ?? [], motion, result: motion(origin, false) });
+    const at = hit?.contour ?? current;
+    const source = contours[at]?.nodes ?? [];
+
+    if (mode?.kind === "edit" && at !== current) setMode({ ...mode, contour: at, selected: index });
+    const motion = penDrag(source, index, part, origin, zoom);
+    setDrag({ source, motion, result: motion(origin, false) });
     setCursor(null);
 
     return true;
@@ -275,7 +279,7 @@ export function usePen({ doc, tool, zoom, snap, selection, select, choose, fresh
 
   const preview =
     layer && drag && drag.source !== drag.result.nodes && contour
-      ? editCommand(layer, { ...contour, nodes })
+      ? editCommand(layer, { ...contour, nodes }, current)
       : null;
 
   return {
@@ -288,21 +292,24 @@ export function usePen({ doc, tool, zoom, snap, selection, select, choose, fresh
     dragging: drag !== null,
     cancel: () => setDrag(null),
     edit: (scene: Scene, id: LayerId) => {
-      setMode({ kind: "edit", id, scene, selected: 0 });
+      setMode({ kind: "edit", id, scene, selected: 0, contour: 0 });
       setDrag(null);
     },
-    overlay:
-      frame && contour ? (
-        <PenOverlay
-          nodes={nodes}
-          closed={contour.closed}
-          zoom={zoom}
-          pose={frame.pose}
-          selected={selected}
-          draft={mode?.kind === "draw"}
-          cursor={cursor}
-        />
-      ) : null,
+    overlay: frame
+      ? contours.map((part, index) => (
+          <PenOverlay
+            key={index}
+            contourIndex={index}
+            nodes={index === current ? nodes : part.nodes}
+            closed={part.closed}
+            zoom={zoom}
+            pose={frame.pose}
+            selected={current === index ? selected : -1}
+            draft={mode?.kind === "draw"}
+            cursor={cursor}
+          />
+        ))
+      : null,
     hint:
       tool === "Path"
         ? nodes.length === 0
@@ -315,6 +322,7 @@ export function usePen({ doc, tool, zoom, snap, selection, select, choose, fresh
 }
 
 function PenOverlay({
+  contourIndex,
   nodes,
   closed,
   zoom,
@@ -322,13 +330,21 @@ function PenOverlay({
   selected,
   draft,
   cursor,
-}: Contour & { zoom: number; pose: Pose; selected: number; draft: boolean; cursor: Point | null }) {
+}: Contour & {
+  contourIndex: number;
+  zoom: number;
+  pose: Pose;
+  selected: number;
+  draft: boolean;
+  cursor: Point | null;
+}) {
   const unit = 1 / zoom;
   const last = nodes.at(-1);
 
   return (
     <svg
       className="pen-overlay"
+      data-contour={contourIndex}
       width="1"
       height="1"
       style={{ left: pose.x, top: pose.y, transform: "rotate(" + String(pose.rotation) + "deg)" }}

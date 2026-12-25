@@ -1,3 +1,4 @@
+import { importSvg } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
 import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
@@ -353,9 +354,20 @@ const placeImages = Effect.fn("document.images")(function* (
   const before = yield* SubscriptionRef.get(state);
 
   const images = yield* Effect.forEach(files, (file) =>
-    readImage(file).pipe(
-      Effect.map((fill) => ({ fill, name: file.name.replace(/\.[^.]+$/, "") || "Image" })),
-    ),
+    Effect.gen(function* () {
+      const name = file.name.replace(/\.[^.]+$/, "") || "Image";
+
+      if (target.kind === "add" && (file.type === "image/svg+xml" || /\.svg$/i.test(file.name))) {
+        const { layers } = yield* importSvg(yield* readFile(file), target.at, target.fresh, name);
+        const [root, ...children] = layers;
+
+        return { kind: "vector", width: root.width, height: root.height, root, children } as const;
+      }
+
+      const fill = yield* readImage(file);
+
+      return { kind: "raster", width: fill.width, height: fill.height, fill, name } as const;
+    }),
   );
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
@@ -371,7 +383,7 @@ const placeImages = Effect.fn("document.images")(function* (
       if (target.kind === "replace") {
         const [layer] = editableRoots(current.sheet.layers, new Set([target.id]));
 
-        if (!layer || layer.group === true || images.length !== 1)
+        if (first.kind !== "raster" || !layer || layer.group === true || images.length !== 1)
           return yield* new StaleDocument();
         const existing = paintLayer(layer, target.index).fill;
 
@@ -391,24 +403,28 @@ const placeImages = Effect.fn("document.images")(function* (
           ]),
         };
       } else {
-        let left = target.at.x - first.fill.width / 2;
+        let left = target.at.x - first.width / 2;
         const layers: Layer[] = [];
 
-        for (const { fill, name } of images) {
-          const { width, height } = fill;
+        for (const image of images) {
+          if (image.kind === "vector") layers.push({ ...image.root, x: left }, ...image.children);
+          else {
+            const { width, height, name, fill } = image;
 
-          const layer = newLayer(target.fresh(), "Rectangle", {
-            x: left,
-            y: target.at.y - height / 2,
-            width,
-            height,
-          });
+            const layer = newLayer(target.fresh(), "Rectangle", {
+              x: left,
+              y: target.at.y - height / 2,
+              width,
+              height,
+            });
 
-          layers.push({ ...layer, name, fill });
-          left += width + 24;
+            layers.push({ ...layer, name, fill });
+          }
+
+          left += image.width + 24;
         }
 
-        ids = layers.map((layer) => layer.id);
+        ids = layers.flatMap((layer) => (layer.parent === null ? [layer.id] : []));
         command = { kind: "add", layers };
       }
 
@@ -500,13 +516,13 @@ const targetSource = Effect.fn("document.targetSource")(function* (
   if (input.format === "native") return yield* decodeLayers(input.text);
 
   if (input.format === "unsupported")
-    return yield* new PasteSourceError({ reason: "Copy layers or HTML before pasting." });
+    return yield* new PasteSourceError({ reason: "Copy layers, HTML or SVG before pasting." });
   const imported = yield* importHtml(input.text, { x: 0, y: 0 }, fresh, design);
-  const root = imported.layers[0];
+  const [root] = imported.layers;
 
-  if (imported.skipped || root === undefined || root.hidden || root.locked)
+  if (imported.skipped || root.hidden || root.locked)
     return yield* new PasteSourceError({
-      reason: "Cannot paste incomplete or protected HTML here.",
+      reason: "Cannot paste incomplete or protected markup here.",
     });
 
   return imported.layers;
@@ -648,6 +664,8 @@ export const session = {
         Effect.catchTags({
           StaleDocument: () => report("Document changed. Import the image again."),
           ImageFailure: (error) => report(error.reason),
+          SvgImportError: (error) => report(error.reason),
+          StorageFailure: (error) => report(error.reason),
           SchemaError: () => report("Invalid image. No layers changed."),
         }),
       ),

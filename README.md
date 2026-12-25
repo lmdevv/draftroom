@@ -117,6 +117,10 @@ Styles carry fill, stroke, opacity, shadows, blur and blending across layer type
 
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides and flex or grid layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 
+Paste SVG markup, drop an SVG file or choose it with **Open**. The drawing appears as a group at the pointer or in the center of the canvas. Select a path in **Layers** and press Enter to edit its points, including the edges of cutouts. You can insert SVG and bitmap files together and undo the entire batch in one step.
+
+The importer accepts paths, rectangles, circles, ellipses, lines, polygons and polylines with solid colors. It converts arcs to cubic curves and approximates stroke widths under uneven scaling. Convert text to paths before importing. SVG gradients, filters, masks and external resources are unsupported. A rejected file leaves the document unchanged.
+
 Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at its natural size. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
 
 **Cover** fills the layer and trims overflow. **Contain** shows the whole image. **Fill** stretches it to the layer bounds. Hold Ctrl or Command while dragging a resize handle to crop. **Reset crop** fits the original image into the current bounds. Draftroom embeds the image in your document. If large files exceed browser storage, use **Download a copy** before leaving.
@@ -244,7 +248,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build, browser tests and a strict type check of the downloaded TSX. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include rich text, SVG import and artboard export, image tools, MCP component tools and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include rich text, SVG gradients and artboard export, image tools, MCP component tools and the desktop app.
 
 ## Project structure
 

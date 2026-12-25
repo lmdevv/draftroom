@@ -1,3 +1,4 @@
+import { svgMarkup } from "./import-svg.ts";
 import type { ExportSize } from "./export-size.ts";
 import { Effect, Schema } from "effect";
 import { layerClipboardMarker, type Layer } from "@draftroom/core";
@@ -21,7 +22,7 @@ export function writeClipboardText(text: string) {
 }
 
 export type LayerSource = {
-  readonly format: "native" | "html" | "unsupported";
+  readonly format: "native" | "svg" | "html" | "unsupported";
   readonly text: string;
 };
 
@@ -31,8 +32,12 @@ export const readClipboardText = Effect.tryPromise({
 });
 
 /** Prefer native branch snapshots or literal markup over a competing HTML rendition. */
-export function layerSource(plain: string, html = ""): LayerSource {
+export function layerSource(plain: string, html = "", svg = ""): LayerSource {
   if (plain.startsWith(layerClipboardMarker)) return { format: "native", text: plain };
+
+  if (svgMarkup(svg)) return { format: "svg", text: svg };
+
+  if (svgMarkup(plain)) return { format: "svg", text: plain };
 
   if (/^\s*<(?:!doctype\s+html|[a-z][\w-]*[\s>])/i.test(plain))
     return { format: "html", text: plain };
@@ -52,11 +57,10 @@ export const readLayerSource = Effect.fn("layer.readClipboard")(function* () {
 
       if (item === undefined) return layerSource("");
 
-      const plain = item.types.includes("text/plain")
-        ? await (await item.getType("text/plain")).text()
-        : "";
+      const read = async (type: string) =>
+        item.types.includes(type) ? await (await item.getType(type)).text() : "";
 
-      const source = layerSource(plain);
+      const source = layerSource(await read("text/plain"), "", await read("image/svg+xml"));
 
       if (source.format !== "unsupported" || !item.types.includes("text/html")) return source;
 

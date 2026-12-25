@@ -13,12 +13,24 @@ export type Anchor = typeof anchor.Type;
 
 const extent = Schema.Finite.check(Schema.isGreaterThan(0));
 
-/** The original viewport stays fixed while the layer is resized. */
+const contour = Schema.Struct({
+  closed: Schema.Boolean,
+  nodes: Schema.Array(anchor).check(Schema.isMinLength(2)),
+});
+
+function validContour(value: typeof contour.Type) {
+  return !value.closed || value.nodes.length >= 3;
+}
+
+/** Contours in a compound path share a viewport, fill rule and stroke. */
 export const VectorPath = Schema.Struct({
   width: extent,
   height: extent,
-  closed: Schema.Boolean,
-  nodes: Schema.Array(anchor).check(Schema.isMinLength(2)),
-}).check(Schema.makeFilter((path) => !path.closed || path.nodes.length >= 3));
+  ...contour.fields,
+  subpaths: Schema.optionalKey(Schema.Array(contour.check(Schema.makeFilter(validContour)))),
+  fillRule: Schema.optionalKey(Schema.Literals(["evenodd", "nonzero"])),
+  lineCap: Schema.optionalKey(Schema.Literals(["butt", "round", "square"])),
+  lineJoin: Schema.optionalKey(Schema.Literals(["round", "bevel", "miter"])),
+}).check(Schema.makeFilter(validContour));
 
 export type VectorPath = typeof VectorPath.Type;

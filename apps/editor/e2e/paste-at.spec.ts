@@ -329,11 +329,12 @@ test("replacement rejects partial input and accepts the HTML clipboard rendition
     expect(await saved(page)).toBe(before);
   }
 
-  await reject("Parcel", "Copy layers or HTML before pasting.");
+  await reject("Parcel", "Copy layers, HTML or SVG before pasting.");
+  await reject('<svg><path d="M0 0Q"/></svg>', "Invalid or unsupported SVG. No layers changed.");
   await reject("Draftroom layers v1\n[]", "Invalid Draftroom layers. Nothing pasted.");
   await reject(
     "<div>Parcel<input type='file'></div>",
-    "Cannot paste incomplete or protected HTML here.",
+    "Cannot paste incomplete or protected markup here.",
   );
 
   await page.evaluate(() =>

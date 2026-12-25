@@ -1,17 +1,26 @@
 import { visibleStroke, type Layer, type VectorPath } from "@draftroom/core";
 import type { CSSProperties } from "react";
 import { Predicate } from "effect";
-import { pathData, sizedNodes } from "./path-geometry.ts";
+import { pathData, sizedContours } from "./path-geometry.ts";
 import { hasStack, stackStyle } from "./stack-style.ts";
 import { exportBounds } from "./hierarchy.ts";
 
 function artwork(layer: Layer, path: VectorPath) {
   const line = visibleStroke(layer.border);
-  const d = pathData(sizedNodes(path, layer), path.closed);
+
+  const d = sizedContours(path, layer)
+    .map((part) => pathData(part.nodes, part.closed))
+    .join(" ");
+
   const rich = hasStack(layer) || (!Predicate.isString(layer.fill) && layer.fillEnabled !== false);
 
   const surface = rich
-    ? { ...stackStyle(layer), width: "100%", height: "100%", clipPath: 'path("' + d + '")' }
+    ? {
+        ...stackStyle(layer),
+        width: "100%",
+        height: "100%",
+        clipPath: (path.fillRule === "evenodd" ? 'path(evenodd, "' : 'path("') + d + '")',
+      }
     : undefined;
 
   const ink = {
@@ -25,8 +34,9 @@ function artwork(layer: Layer, path: VectorPath) {
     stroke: line?.color ?? "none",
     strokeWidth: line?.width ?? 0,
     strokeOpacity: line?.opacity ?? 1,
-    strokeLinecap: "round",
-    strokeLinejoin: "round",
+    fillRule: path.fillRule ?? "nonzero",
+    strokeLinecap: path.lineCap ?? "round",
+    strokeLinejoin: path.lineJoin ?? "round",
   } as const;
 
   return {

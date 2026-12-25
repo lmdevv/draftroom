@@ -1,7 +1,8 @@
+import { importSvg, svgMarkup } from "./import-svg.ts";
 import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
 import { importBorder } from "./import-border.ts";
-import { Effect, Option, Predicate, Schema } from "effect";
+import { Array as Arr, Effect, Option, Predicate, Schema } from "effect";
 import {
   GridDefinition,
   GridPlacement,
@@ -595,15 +596,21 @@ export const importHtml = Effect.fn("html.import")(function* (
   fresh: () => LayerId,
   file: DesignFile,
 ) {
+  if (svgMarkup(source))
+    return yield* importSvg(source, center, fresh).pipe(
+      Effect.mapError((error) => new HtmlImportError({ reason: error.reason })),
+    );
+
   const parsed = yield* Effect.try({
     try: () => parse(source, center, fresh, file),
     catch: () => new HtmlImportError({ reason: "Could not import HTML" }),
   });
 
   if (parsed instanceof HtmlImportError) return yield* parsed;
-  const root = parsed.layers[0];
+  const { layers, skipped } = parsed;
 
-  if (root === undefined) return yield* new HtmlImportError({ reason: "No supported HTML layers" });
+  if (!Arr.isArrayNonEmpty(layers))
+    return yield* new HtmlImportError({ reason: "No supported HTML layers" });
 
-  return { ...parsed, root: root.id };
+  return { layers, skipped, root: layers[0].id };
 });

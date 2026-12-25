@@ -14,6 +14,7 @@ const attributes = [
   "d",
   "fill",
   "fill-opacity",
+  "fill-rule",
   "stroke",
   "stroke-width",
   "stroke-opacity",

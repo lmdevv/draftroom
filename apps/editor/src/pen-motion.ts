@@ -11,7 +11,7 @@ import {
   bendSegment,
   nearestOnSegment,
   pathBounds,
-  sizedNodes,
+  sizedContours,
   splitSegment,
 } from "./path-geometry.ts";
 
@@ -33,30 +33,50 @@ function smooth(node: Anchor, direction: Point) {
   return { ...node, incoming: opposite(direction), outgoing: direction };
 }
 
-/** Store a tight viewport without disturbing control vectors on either side of an anchor. */
-function fit({ nodes, closed }: Contour) {
-  const box = pathBounds(nodes, closed);
+/** Store all contours relative to the same origin, leaving tangent offsets intact. */
+function fit(first: Contour, rest: readonly Contour[]) {
+  const box = { ...pathBounds(first.nodes, first.closed) };
 
-  const path: VectorPath = {
-    width: box.width,
-    height: box.height,
-    closed,
-    nodes: nodes.map((node) => ({ ...node, ...delta(node, box) })),
-  };
+  for (const part of rest) {
+    const bounds = pathBounds(part.nodes, part.closed);
+    const right = Math.max(box.x + box.width, bounds.x + bounds.width);
+    const bottom = Math.max(box.y + box.height, bounds.y + bounds.height);
+    box.x = Math.min(box.x, bounds.x);
+    box.y = Math.min(box.y, bounds.y);
+    box.width = right - box.x;
+    box.height = bottom - box.y;
+  }
 
-  return { ...box, path };
+  function relative({ nodes, closed }: Contour) {
+    return { closed, nodes: nodes.map((node) => ({ ...node, ...delta(node, box) })) };
+  }
+
+  const path: VectorPath = { width: box.width, height: box.height, ...relative(first) };
+
+  return { ...box, path: rest.length === 0 ? path : { ...path, subpaths: rest.map(relative) } };
 }
 
-/** An open pen stroke starts unfilled. A closed shape starts with the current shape default. */
-export function drawPath(id: LayerId, parent: LayerId | null, contour: Contour): Layer {
-  const box = fit(contour);
+/** An open pen stroke starts unfilled. Imported contours share the layer’s paint. */
+export function drawPath(
+  id: LayerId,
+  parent: LayerId | null,
+  first: Contour,
+  rest: readonly Contour[] = [],
+): Layer {
+  const box = fit(first, rest);
 
-  return { ...newLayer(id, "Path", box, parent), ...box, fillEnabled: contour.closed };
+  return { ...newLayer(id, "Path", box, parent), ...box, fillEnabled: first.closed };
 }
 
-/** Recenter around the edited bounds without moving intact points in rotated layers. */
-export function refitPath(layer: Layer, contour: Contour) {
-  const box = fit(contour);
+/** Recenter around edited bounds without moving intact points in rotated layers. */
+export function refitPath(layer: Layer, contour: Contour, index: number) {
+  const path = layer.path;
+
+  if (!path) return {};
+  const [first, ...rest] = sizedContours(path, layer);
+
+  if (index > 0) rest[index - 1] = contour;
+  const box = fit(index === 0 ? contour : first, rest);
   const angle = (layer.rotation * Math.PI) / 180;
 
   const dx = box.x + (box.width - layer.width) / 2,
@@ -64,14 +84,10 @@ export function refitPath(layer: Layer, contour: Contour) {
 
   return {
     ...box,
+    path: { ...path, ...box.path },
     x: layer.x + (layer.width - box.width) / 2 + dx * Math.cos(angle) - dy * Math.sin(angle),
     y: layer.y + (layer.height - box.height) / 2 + dx * Math.sin(angle) + dy * Math.cos(angle),
   };
-}
-
-/** Resolve a saved path once at drag start. All motion is relative to that snapshot. */
-export function localContour(layer: Layer, path: VectorPath): Contour {
-  return { nodes: sizedNodes(path, layer), closed: path.closed };
 }
 
 /** A second double-click removes the tangents to restore a corner. */

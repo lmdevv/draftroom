@@ -1234,7 +1234,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "The pen renders native paths. Embedded SVGs, line settings and the full zoom range remain open."
+      "notes": "The pen and SVG importer render native paths, including compound contours, caps and joins. Unequal stroke scaling, advanced paints and the full zoom range remain open."
     },
     {
       "id": "rendering.shaders-and-textures",
@@ -1386,7 +1386,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "apps/editor/e2e/pen.spec.ts checks individual pen paths, solid fill, stroke bounds and a clipped gradient in Chromium. General shape and artboard SVG export and reimport remain open."
+      "notes": "The pen and SVG import browser tests cover single paths, stroke bounds, a clipped gradient in Chromium and reopening a solid compound path. General shape and artboard export and native gradients remain open."
     },
     {
       "id": "output.css-copy-inspect",
@@ -1678,7 +1678,7 @@
       "id": "import.svg-paste-and-drop",
       "area": "import",
       "title": "Import SVG via paste or file drop",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Pasting raw SVG markup or dropping an `.svg` file onto the canvas creates editable native vector/group layers preserving viewBox geometry, colors, and strokes.",
       "acceptanceCriteria": [
         "Pasting or dropping a multi-path SVG inserts layers scaled accurately to the SVG viewBox at the drop/viewport center.",
@@ -1686,10 +1686,10 @@
         "Malformed SVG input fails safely with a clear user-facing error instead of crashing or mutating state."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/svg-import.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Pennant checks paste, zoomed drop, nested transforms, native Chromium geometry, inherited paint, compound contour editing, SVG reopen and atomic recovery. Solid paints only. Nonuniform transforms approximate stroke width. Direct comparison pending."
     },
     {
       "id": "import.generate-images",

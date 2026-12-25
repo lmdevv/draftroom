@@ -482,8 +482,16 @@ The [Skiff browser tests](../apps/editor/e2e/pen.spec.ts) draw a four-point hull
 
 Editing keeps a preview separate from the saved path. In a 90° frame, moving an anchor after resizing leaves the other end in place. Escape cancels the motion. Undo reverses the move and resize separately. [Geometry tests](../apps/editor/src/path-geometry.test.ts) check extrema, bending and splitting cubic curves, including the closing segment. [File tests](../packages/core/src/path.test.ts) cover the original viewport and relative control handles, reject malformed clipboard and file data and keep older layer kinds independent of the new path field. Direct comparison remains pending.
 
+## Editable SVG import
+
+Paste markup, drop an SVG or choose a file in Open. Draftroom reads the XML in a detached document and converts groups and shapes into editable layers. All contours of a compound path share a coordinate system and fill rule. The [path parser tests](../apps/editor/src/svg-contours.test.ts) cover shorthand and relative commands, quadratic curves, arcs, closing handles and malformed subpaths. The [document tests](../packages/core/src/path.test.ts) check the saved contour and stroke settings.
+
+The [Pennant browser tests](../apps/editor/e2e/svg-import.spec.ts) compare a 240 × 160 drawing with native SVG in Chromium. Five samples on each path match to a tenth of a pixel. A second drawing checks fill coverage on an 80 × 40 grid after unequal viewBox scaling, translation and rotation. At 125% zoom the dropped group measures 250 × 150 and centers on the pointer. I inspected the rotated shapes, the editable curve and the transparent cutout after moving an inner corner. The cutout survives reload and reopening the downloaded path. The tests also cover clipboard alternatives, mixed bitmap and SVG insertion, undo and recovery from rejected files.
+
+The importer uses svg-pathdata 8.0.0. Arcs use cubic approximations. Unequal scaling uses a single stroke width based on the geometric mean of the scales. SVG paint servers, text, filters, masks and embedded documents remain unsupported. These checks use original fixtures and Chromium. Direct comparison remains pending.
+
 ## Next
 
-Import an original multi-path SVG by paste and drop. Check viewBox scaling, transforms, colors, strokes, opacity and visible errors for malformed content. Reopen a downloaded path and compare its geometry. Team workspaces and collaboration remain outside version one.
+Export a group or artboard containing multiple vector layers to SVG. Check rounded corners, transforms, opacity, strokes, gradient fills and viewport bounds in Chromium, then reopen the file and compare geometry. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

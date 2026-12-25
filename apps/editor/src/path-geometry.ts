@@ -474,18 +474,25 @@ export function bendSegment(
   return next;
 }
 
-/** Expand anchor coordinates and relative handles to the currently rendered box. */
-export function sizedNodes(path: VectorPath, layer: Pick<Box, "width" | "height">) {
-  if (layer.width === path.width && layer.height === path.height) return path.nodes;
-
+/** Scale all contours together so holes keep their position when resized. */
+export function sizedContours(path: VectorPath, layer: Pick<Box, "width" | "height">) {
   const sx = layer.width / path.width,
     sy = layer.height / path.height;
 
   const scale = (point: Point) => ({ x: point.x * sx, y: point.y * sy });
 
-  return path.nodes.map((node) => ({
-    ...scale(node),
-    ...(node.incoming && { incoming: scale(node.incoming) }),
-    ...(node.outgoing && { outgoing: scale(node.outgoing) }),
-  }));
+  function scaled({ nodes, closed }: Pick<VectorPath, "nodes" | "closed">) {
+    if (sx === 1 && sy === 1) return { nodes, closed };
+
+    return {
+      closed,
+      nodes: nodes.map((node) => ({
+        ...scale(node),
+        ...(node.incoming && { incoming: scale(node.incoming) }),
+        ...(node.outgoing && { outgoing: scale(node.outgoing) }),
+      })),
+    };
+  }
+
+  return [scaled(path), ...(path.subpaths ?? []).map(scaled)] as const;
 }

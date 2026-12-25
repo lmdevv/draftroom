@@ -118,7 +118,6 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       if (branch.skipped) return yield* reject("Unsupported markup");
       const [first, ...children] = branch.layers;
 
-      if (first === undefined) return yield* reject("Empty branch");
       const root = first.id;
 
       const layers = [

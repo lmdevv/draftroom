@@ -599,9 +599,14 @@ function Editor() {
 
     if (data === null) return;
     pendingTransfer.current = null;
-    const source = layerSource(data.getData("text/plain"), data.getData("text/html"));
 
-    if (source.format !== "native" && data.files.length > 0) {
+    const source = layerSource(
+      data.getData("text/plain"),
+      data.getData("text/html"),
+      data.getData("image/svg+xml"),
+    );
+
+    if (source.format !== "native" && source.format !== "svg" && data.files.length > 0) {
       event.preventDefault();
       void addImages(Array.from(data.files));
 
@@ -1091,7 +1096,7 @@ function Editor() {
           aria-label="Open file"
           hidden
           ref={input}
-          accept={".json,.html,.htm," + imageTypes}
+          accept={".json,.html,.htm,.svg,image/svg+xml," + imageTypes}
           onChange={(e) => {
             const file = e.currentTarget.files?.[0];
             e.currentTarget.value = "";
@@ -1100,14 +1105,14 @@ function Editor() {
 
             if (/\.html?$/i.test(file.name) && main.current !== null)
               void addHtml(file, main.current);
-            else if (file.type.startsWith("image/") || /\.(?:png|webp|jpe?g)$/i.test(file.name))
+            else if (file.type.startsWith("image/") || /\.(?:png|webp|jpe?g|svg)$/i.test(file.name))
               void addImages([file]);
             else void session.open(file);
           }}
         />
         <input
           type="file"
-          accept={imageTypes}
+          accept={".svg,image/svg+xml," + imageTypes}
           multiple
           hidden
           ref={images}

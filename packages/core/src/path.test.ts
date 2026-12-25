@@ -45,6 +45,11 @@ it.effect("reject incomplete and mismatched path records at both boundaries", ()
       { ...hull, kind: "Ellipse" },
       { ...hull, path: { ...path, nodes: path.nodes.slice(0, 2) } },
       { ...hull, path: { ...path, width: 0 } },
+      { ...hull, path: { ...path, fillRule: "unknown" } },
+      { ...hull, path: { ...path, lineCap: "triangle" } },
+      { ...hull, path: { ...path, lineJoin: "invalid" } },
+      { ...hull, path: { ...path, subpaths: [{ closed: true, nodes: path.nodes.slice(0, 2) }] } },
+      { ...hull, path: { ...path, subpaths: [{ closed: false, nodes: [] }] } },
       { ...hull, path: { ...path, nodes: [...path.nodes, { x: 1, y: 1, incoming: { x: 2 } }] } },
       { ...hull, path: { ...path, closed: false, nodes: [] } },
     ]) {
@@ -58,4 +63,34 @@ it.effect("reject incomplete and mismatched path records at both boundaries", ()
       );
     }
   }),
+);
+
+it.effect(
+  "compound paths preserve holes, fill rules, caps and joins in saved and copied layers",
+  () =>
+    Effect.gen(function* () {
+      const window: Layer = {
+        ...hull,
+        path: {
+          ...path,
+          fillRule: "evenodd",
+          lineCap: "square",
+          lineJoin: "bevel",
+          subpaths: [
+            {
+              closed: true,
+              nodes: [
+                { x: 32, y: 8 },
+                { x: 58, y: 8 },
+                { x: 48, y: 22 },
+              ],
+            },
+          ],
+        },
+      };
+
+      const design = fromSheet({ ...sheet, layers: [window] });
+      assert.deepEqual(yield* readDesign(yield* writeDesign(design)), design);
+      assert.deepEqual(yield* decodeLayers(yield* encodeLayers([window])), [window]);
+    }),
 );
