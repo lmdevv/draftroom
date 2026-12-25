@@ -24,6 +24,7 @@ const attributes = [
   "layer-name",
   "data-paper-locked",
   "data-final-line",
+  "data-draftroom-shader",
 ];
 
 function literal(value: string | CSSProperties) {

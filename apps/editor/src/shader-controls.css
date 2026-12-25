@@ -1,0 +1,48 @@
+.shader-editor {
+  grid-column: 1 / -1;
+}
+.shader-editor .field input {
+  min-width: 0;
+  text-align: right;
+}
+.shader-editor .field span {
+  white-space: nowrap;
+}
+.shader-pause,
+.shader-colors-head,
+.shader-color-row {
+  grid-column: 1 / -1;
+}
+.shader-pause {
+  background: var(--soft);
+  border-radius: 6px;
+  height: 30px;
+  justify-content: flex-start;
+  padding-inline: 10px;
+  font-size: 12px;
+}
+.shader-pause svg {
+  width: 14px;
+  height: 14px;
+}
+.shader-colors-head {
+  margin-block: 6px 2px;
+}
+.shader-colors-head h3 {
+  font-size: 12px;
+  margin: 0 auto 0 0;
+}
+.shader-color-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24px;
+  align-items: center;
+  gap: 5px;
+}
+.shader-color-row .field span {
+  color: inherit;
+  font-variant-numeric: tabular-nums;
+}
+.shader-color-row .fill-toggle svg {
+  width: 14px;
+  height: 14px;
+}

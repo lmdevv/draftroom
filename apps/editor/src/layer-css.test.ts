@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { LayerId, newLayer, typographyOf, type Layer } from "@draftroom/core";
+import { defaultShaderFill, LayerId, newLayer, typographyOf, type Layer } from "@draftroom/core";
 import { indexScene } from "./geometry.ts";
 import { layerCss } from "./layer-css.ts";
 
@@ -112,4 +112,21 @@ it("exports paint, borders and compositing independently of layer opacity", () =
   expect(rule).toContain("backdrop-filter: blur(12px);");
   expect(rule).toContain("mix-blend-mode: multiply;");
   expect(rule).toContain("border: 1.5px solid rgba(148, 163, 184, 0.5);");
+});
+
+it("emits deterministic shader data URI fallback and configuration comment", () => {
+  const shader = defaultShaderFill("mesh");
+
+  const rule = css({
+    ...frame,
+    fill: shader,
+    fillOpacity: 0.75,
+    radius: 24,
+  });
+
+  expect(rule).toContain("/* draftroom-shader: ");
+  expect(rule).toContain('"kind":"mesh"');
+  expect(rule).toContain('"opacity":0.75');
+  expect(rule).toContain('background-image: url("data:image/png;base64,iVBORw0KGgo');
+  expect(rule).toContain("border-radius: 24px;");
 });

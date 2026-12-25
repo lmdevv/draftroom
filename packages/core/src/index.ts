@@ -33,10 +33,23 @@ export {
 export type { LayerOrder } from "./order.ts";
 
 export {
+  defaultShaderFill,
+  ShaderFill,
+  ShaderKind,
+  shaderIntensityBounds,
+  shaderKinds,
+  shaderScaleBounds,
+  shaderSeedBounds,
+  shaderSpeedBounds,
+} from "./shaders.ts";
+
+export {
   borderStyles,
   type BorderEdge,
   type Border,
   blendModes,
+  Fill,
+  isShaderFill,
   ImageFill,
   FillPaint,
   GridDefinition,

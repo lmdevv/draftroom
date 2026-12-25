@@ -147,7 +147,9 @@ const raster = Effect.fn("raster.render")(function* (
   if (width * height > maxPixels || width > maxDimension || height > maxDimension)
     return yield* new RasterFailure({ reason: "ImageTooLarge" });
 
-  const { css, selected } = yield* standalone(scene, node, "image");
+  const pixelRatio = Math.max(1, width / area.width, height / area.height);
+
+  const { css, selected } = yield* standalone(scene, node, "image", pixelRatio);
 
   return yield* drawSurface({
     css,

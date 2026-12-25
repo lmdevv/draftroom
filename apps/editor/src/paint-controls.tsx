@@ -8,8 +8,10 @@ import { Plus, ArrowLeftRight, Eye, EyeOff, Pipette, PanelsTopLeft } from "lucid
 import {
   blendModes,
   borderStyles,
+  isShaderFill,
   type BorderEdge,
   type ImageFill,
+  type ShaderKind,
   ColorTokenId,
   paintEdits,
   type PaintChannel,
@@ -24,6 +26,8 @@ import {
 import { TokenControls } from "./token-controls.tsx";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
+import { ShaderControls } from "./shader-controls.tsx";
+import { shaderStyle } from "./shader-render.ts";
 import { changeFill, gradientCss, isGradient, type Gradient } from "./gradients.ts";
 import {
   OpacityInput,
@@ -36,12 +40,15 @@ import {
 import { styleCommands, styleKeys, type StyleAction } from "./layer-transfer.ts";
 import { session } from "./session.ts";
 
-const fills: readonly Choice<Gradient["kind"] | "solid" | "image">[] = [
+const fills: readonly Choice<Gradient["kind"] | ShaderKind | "solid" | "image">[] = [
   { value: "solid", label: "Solid" },
   { value: "image", label: "Image" },
   { value: "linear", label: "Linear gradient" },
   { value: "radial", label: "Radial gradient" },
   { value: "conic", label: "Conic gradient" },
+  { value: "mesh", label: "Mesh shader" },
+  { value: "grain", label: "Grain texture" },
+  { value: "halftone", label: "Halftone texture" },
 ];
 
 const blends = blendModes.map((value) => ({
@@ -235,6 +242,10 @@ export function PaintControls({
                 <img src={first.fill.src} alt="" />
                 Replace
               </button>
+            ) : isShaderFill(first.fill) ? (
+              <div className={fill ? "gradient-swatch" : "gradient-swatch fill-off"}>
+                <div style={shaderStyle(first.fill, 64, 32, first.fillOpacity ?? 1)} />
+              </div>
             ) : (
               <div className={fill ? "gradient-swatch" : "gradient-swatch fill-off"}>
                 <div style={{ backgroundImage: gradientCss(first.fill, first.fillOpacity) }} />
@@ -254,6 +265,12 @@ export function PaintControls({
           )}
           {single && !Predicate.isString(first.fill) && first.fill.kind === "image" ? (
             <ImageSettings fill={first.fill} edit={edit} />
+          ) : null}
+          {single && isShaderFill(first.fill) ? (
+            <ShaderControls
+              shader={first.fill}
+              apply={(shader) => edit({ fill: shader, fillEnabled: true })}
+            />
           ) : null}
           {single && isGradient(first.fill) ? (
             <>

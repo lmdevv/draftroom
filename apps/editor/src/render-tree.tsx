@@ -1,7 +1,15 @@
 import { PathArt } from "./path-art.tsx";
+import { ShaderFillCanvas } from "./shader-fill.tsx";
+import { hasStack } from "./stack-style.ts";
 import { borderInsets, borderOverlay } from "./borders.ts";
 import type { ReactNode } from "react";
-import { typographyOf, type Command, type Layer, type LayerId } from "@draftroom/core";
+import {
+  isShaderFill,
+  typographyOf,
+  type Command,
+  type Layer,
+  type LayerId,
+} from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { TransformHandles } from "./transform-handles.tsx";
 import { frameStyle, layerStyle } from "./layer-style.ts";
@@ -42,7 +50,18 @@ export function renderTree(
     const selected = selection.has(node.id);
     const frame = node.kind === "Frame";
     const direction = axis(node);
-    const style = layerStyle(node, container);
+
+    const liveShader =
+      !node.path &&
+      !text &&
+      !hasStack(node) &&
+      node.fillEnabled !== false &&
+      node.group !== true &&
+      isShaderFill(node.fill)
+        ? node.fill
+        : undefined;
+
+    const style = layerStyle(node, container, { liveShader: liveShader !== undefined });
     const edge = borderOverlay(node);
 
     const paint =
@@ -74,6 +93,14 @@ export function renderTree(
           fontWeight: node.bold ? 800 : 400,
         }}
       >
+        {liveShader ? (
+          <ShaderFillCanvas
+            fill={liveShader}
+            width={node.width}
+            height={node.height}
+            opacity={node.fillOpacity ?? 1}
+          />
+        ) : null}
         {node.path ? <PathArt path={node.path} layer={node} /> : null}
         {editor?.id === node.id ? (
           editor.render(node)

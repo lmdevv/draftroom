@@ -1,6 +1,7 @@
 import { VectorPath } from "./path.ts";
 import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 import { Predicate, Schema, Struct } from "effect";
+import { ShaderFill } from "./shaders.ts";
 import { Typography, typographyOf } from "./typography.ts";
 
 export const LayerId = Schema.NonEmptyString.pipe(Schema.brand("LayerId"));
@@ -160,10 +161,26 @@ export const ImageFill = Schema.Struct({
 /** Portable paint containing the original raster, intrinsic size and optional crop. */
 export type ImageFill = typeof ImageFill.Type;
 
-const fill = Schema.Union([color, gradient, ImageFill]);
+/** Union of all supported single-layer paint fills. */
+export const Fill = Schema.Union([color, gradient, ImageFill, ShaderFill]);
+
+/** Single layer paint fill: solid hex color, gradient, embedded image, or procedural shader. */
+export type Fill = typeof Fill.Type;
+
+/** Narrow a layer fill to a procedural shader or texture fill. */
+export function isShaderFill(fill: Fill): fill is ShaderFill {
+  return (
+    !Predicate.isString(fill) &&
+    (fill.kind === "mesh" || fill.kind === "grain" || fill.kind === "halftone")
+  );
+}
 
 /** One independently visible paint in a front-to-back fill stack. */
-export const FillPaint = Schema.Struct({ fill, fillEnabled: Schema.Boolean, fillOpacity: opacity });
+export const FillPaint = Schema.Struct({
+  fill: Fill,
+  fillEnabled: Schema.Boolean,
+  fillOpacity: opacity,
+});
 
 /** A paint with explicit visibility and opacity, including the resolved defaults of older layers. */
 export type FillPaint = typeof FillPaint.Type;
@@ -388,7 +405,7 @@ export const Layer = Schema.Struct({
   width: dimension,
   height: dimension,
   rotation: Schema.Finite,
-  fill,
+  fill: Fill,
   opacity,
   radius,
   text: Schema.String,

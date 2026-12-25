@@ -2,9 +2,10 @@ import { cssDeclaration } from "./react-css.ts";
 import { pathElement } from "./path-art.tsx";
 import { hasStack, stackMetadata } from "./stack-style.ts";
 import { imageMetadata } from "./image-fill.ts";
+import { shaderMetadata } from "./shader-render.ts";
 import { borderOverlay } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
-import { typographyOf, type Camera, type Layer } from "@draftroom/core";
+import { isShaderFill, typographyOf, type Camera, type Layer } from "@draftroom/core";
 import type { CSSProperties } from "react";
 import type { Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
@@ -61,7 +62,7 @@ export type SampleViewport = {
   readonly background: string;
 };
 
-function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
+function render(scene: Scene, source: Layer | SampleViewport, target: Target, pixelRatio = 1) {
   const doc = document.implementation.createHTMLDocument(
     "camera" in source ? "Viewport" : source.name,
   );
@@ -98,10 +99,19 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
         element.setAttribute("data-draftroom-image", imageMetadata(node.fill, node.fillOpacity));
     }
 
+    if (
+      (target === "html" || target === "jsx" || target === "tsx") &&
+      !hasStack(node) &&
+      node.fillEnabled !== false &&
+      node.group !== true &&
+      isShaderFill(node.fill)
+    )
+      element.setAttribute("data-draftroom-shader", shaderMetadata(node.fill, node.fillOpacity));
+
     if (target === "jsx") element.id = node.id;
 
     if (node.locked) element.setAttribute("data-paper-locked", "");
-    style(element, { boxSizing: "border-box", ...layerStyle(node, parent) });
+    style(element, { boxSizing: "border-box", ...layerStyle(node, parent, { pixelRatio }) });
 
     const edge = borderOverlay(node);
 
@@ -220,9 +230,14 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
 }
 
 /** Render one layer subtree or visible viewport into an isolated HTML document. */
-export function renderBranch(scene: Scene, source: Layer | SampleViewport, target: Target) {
+export function renderBranch(
+  scene: Scene,
+  source: Layer | SampleViewport,
+  target: Target,
+  pixelRatio = 1,
+) {
   return Effect.try({
-    try: () => render(scene, source, target),
+    try: () => render(scene, source, target, pixelRatio),
     catch: () => new HtmlFailure({ reason: "Could not render HTML" }),
   });
 }
@@ -232,8 +247,9 @@ export const standalone = Effect.fn("html.standalone")(function* (
   scene: Scene,
   source: Layer | SampleViewport,
   target: "image" | "html" | "tsx",
+  pixelRatio: number = 1,
 ) {
-  const { doc, styles, selected, props } = yield* renderBranch(scene, source, target);
+  const { doc, styles, selected, props } = yield* renderBranch(scene, source, target, pixelRatio);
   const css = doc.createElement("style");
 
   const fonts = yield* Effect.forEach(
