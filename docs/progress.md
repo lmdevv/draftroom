@@ -646,8 +646,12 @@ The desktop app blocks requests to Google Fonts until its content policy allows 
 
 The shader menu (S) places any of 30 shaders and image filters as a layer, each with its own controls and presets. They draw at full resolution, keep their place when paused or edited, and wait for their images before an export. Older shader files migrate on open. MCP can list and set shaders. See the [browser tests](../apps/editor/e2e/shaders.spec.ts) and [model tests](../packages/core/src/shaders.test.ts).
 
+## Canvas and inspector controls
+
+Layers can be flipped, turned by a quarter and given an outline that does not affect layout. The inspector lists every color in a selection and changes all its uses at once. Flex frames have gap and padding handles on the canvas. Pages have their own background color, and one shortcut unlocks every layer. New page and layer fields fail to compile unless multiplayer syncs them. See the tests for [flips](../apps/editor/e2e/flip-rotate.spec.ts), [outlines](../apps/editor/e2e/outline.spec.ts), [selection colors](../apps/editor/e2e/selection-colors.spec.ts), [spacing handles](../apps/editor/e2e/gap-padding-handles.spec.ts) and [page color](../apps/editor/e2e/page-fill.spec.ts).
+
 ## Next
 
-131 scenarios have a passing product test, 21 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
+137 scenarios have a passing product test, 15 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
 
-Next, build sharing, roles, invitations and comments on the multiplayer server. The Electron shell and a set of canvas controls are in progress on separate branches. The desktop app must not lose unsaved work on quit or reload.
+Sharing, comments and the Electron shell are in progress on separate branches. After them come wide color input, theme copy, layer links, video export, HEIC images, vectorizing, the stdio and remote MCP servers and live AI models. The desktop app must not lose unsaved work on quit or reload.

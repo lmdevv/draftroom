@@ -2272,33 +2272,33 @@
       "id": "rendering.outline",
       "area": "rendering",
       "title": "Outline separate from border",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Give one layer both an outline and a border.",
       "acceptanceCriteria": [
         "The outline has its own width, style, colour, offset and visibility and does not affect layout.",
         "Outline and border both survive export and reload."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/outline.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. Paper lists Outline and Border as separate panels."
+      "notes": "The outline has its own panel and does not affect layout. It syncs in shared rooms. Direct Paper comparison remains pending."
     },
     {
       "id": "rendering.selection-colors",
       "area": "rendering",
       "title": "Edit every colour in a selection",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Select several layers and change one shared colour.",
       "acceptanceCriteria": [
         "The panel lists each distinct colour with the number of layers that use it.",
         "Changing a colour updates every use in one undo step."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/selection-colors.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "The panel covers fills, gradients, shader settings, borders, outlines, shadows, text, runs and underlines. Editing a color bound to a token detaches the selected layers and leaves the token alone. Direct Paper comparison remains pending."
     },
     {
       "id": "rendering.oklch-colors",
@@ -2320,62 +2320,62 @@
       "id": "canvas.flip-and-rotate",
       "area": "canvas",
       "title": "Flip and rotate from the inspector",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Flip a selection horizontally or vertically and rotate it in steps.",
       "acceptanceCriteria": [
         "Flip buttons mirror content and survive export and reload.",
         "The rotate button turns the selection by a quarter turn in one undo step."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/flip-rotate.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. The Layout panel has one rotate button and two flip buttons."
+      "notes": "Flips and quarter turns work on one layer or a selection about its shared center, and sync in shared rooms. Direct Paper comparison remains pending."
     },
     {
       "id": "canvas.gap-padding-handles",
       "area": "canvas",
       "title": "Drag gap and padding on the canvas",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Change the gap and padding of a flex frame with canvas handles.",
       "acceptanceCriteria": [
         "Handles appear for each gap and padding edge and show the value while dragging.",
         "A drag is one undo step and layout reflows during it."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/gap-padding-handles.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "Handles also work on rotated and flipped frames, and Escape cancels a drag. Direct Paper comparison remains pending."
     },
     {
       "id": "canvas.page-fill",
       "area": "canvas",
       "title": "Page background fill",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Set the canvas colour of a page.",
       "acceptanceCriteria": [
         "The inspector edits the page colour and opacity when nothing is selected.",
         "The value is saved per page."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/page-fill.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. The default page colour is EEEEEE."
+      "notes": "With nothing selected, the inspector edits the page color and opacity. Pages without one keep the earlier canvas color. The color syncs in shared rooms. Direct Paper comparison remains pending."
     },
     {
       "id": "canvas.unlock-all",
       "area": "canvas",
       "title": "Unlock every layer",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Press Command, Shift, Option and L.",
       "acceptanceCriteria": ["Every locked layer on the page is unlocked in one undo step."],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/unlock-all.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/docs/support."
+      "notes": "Command or Ctrl, Shift, Alt and L unlocks every layer on the page. Direct Paper comparison remains pending."
     },
     {
       "id": "text.font-axes-and-features",
