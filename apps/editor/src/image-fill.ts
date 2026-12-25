@@ -109,7 +109,7 @@ export function importImagePaint(element: HTMLElement) {
 
   if (Option.isNone(decoded)) return undefined;
 
-  const src = /data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*/.exec(
+  const src = /data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*/.exec(
     element.style.backgroundImage,
   )?.[0];
 

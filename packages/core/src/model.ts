@@ -154,7 +154,9 @@ const pixelCount = Schema.Int.check(Schema.isGreaterThan(0));
 const rasterSource = Schema.String.check(
   Schema.makeFilter((src) => {
     const prefix =
-      /^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/|webp;base64,UklGR)/.test(src);
+      /^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/|webp;base64,UklGR|gif;base64,R0lGOD[dl]h)/.test(
+        src,
+      );
 
     if (!prefix) return false;
     const payload = src.slice(src.indexOf(",") + 1);

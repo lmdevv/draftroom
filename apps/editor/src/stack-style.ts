@@ -133,7 +133,7 @@ export function importStack(element: HTMLElement) {
   if (Option.isNone(parsed)) return undefined;
 
   const urls = element.style.backgroundImage.matchAll(
-    /data:image\/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+=*/g,
+    /data:image\/(?:png|jpeg|webp|gif);base64,[A-Za-z0-9+/]+=*/g,
   );
 
   const rows: FillPaint[] = [];

@@ -149,7 +149,7 @@ test("cancel the picker, reject a corrupt batch, then place two images in one un
   const webp = await fixture(page, "webp");
   const png = await fixture(page, "png", "Wind");
   await (await pick()).setFiles([webp, { ...png, buffer: png.buffer.subarray(0, 12) }]);
-  await expect(page.getByText("Choose a readable PNG, JPEG or WebP image.")).toBeVisible();
+  await expect(page.getByText("Choose a readable PNG, JPEG, GIF or WebP image.")).toBeVisible();
   await expect(layers).toHaveCount(0);
   await (await pick()).setFiles([webp, png]);
   await expect(layers).toHaveCount(2);
