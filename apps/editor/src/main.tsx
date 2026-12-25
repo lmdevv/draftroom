@@ -1072,28 +1072,19 @@ function Editor() {
         <output className="status" data-autosave={autosave}>
           {message}
         </output>
-        {import.meta.env.DEV &&
-        location.protocol === "http:" &&
-        ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname) ? (
-          <McpConnection
-            setActivity={setActivity}
-            design={design}
-            file={activeFile}
-            busy={() =>
-              dashboard ||
-              sample !== null ||
-              isEditing(document.activeElement) ||
-              hasActiveGesture()
-            }
-            removeFromSelection={(removed) =>
-              setSelection((current) => current.difference(removed))
-            }
-            sheet={sheet}
-            selection={selection}
-            camera={camera}
-            stage={main}
-          />
-        ) : null}
+        <McpConnection
+          setActivity={setActivity}
+          design={design}
+          file={activeFile}
+          busy={() =>
+            dashboard || sample !== null || isEditing(document.activeElement) || hasActiveGesture()
+          }
+          removeFromSelection={(removed) => setSelection((current) => current.difference(removed))}
+          sheet={sheet}
+          selection={selection}
+          camera={camera}
+          stage={main}
+        />
         <div className="group">
           <button
             title="Undo"

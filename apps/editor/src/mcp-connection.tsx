@@ -27,6 +27,7 @@ import { finishWorking, workingAfterEdit } from "./mcp-activity.ts";
 import { requestLocalFaces, type FontAccess } from "./mcp-local-fonts.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
 import { session } from "./session.ts";
+import { browserModelContext, registerWebMcp } from "./webmcp.ts";
 import { McpControls } from "./mcp-controls.tsx";
 import { inspect, type Inspection } from "./mcp-inspect.ts";
 
@@ -61,7 +62,8 @@ type Permission =
   | { readonly mode: "editing"; readonly file: symbol };
 
 type Connection =
-  | { readonly status: "off" | "failed" }
+  | { readonly status: "off" | "failed" | "browser-failed" }
+  | { readonly status: "browser"; readonly mode: "read-only" | "editing"; readonly file: symbol }
   | (Permission &
       (
         | { readonly status: "connecting" }
@@ -85,11 +87,20 @@ type LiveEditor = Omit<Inspection, "stage" | "localFonts"> & {
 /** A session is bound to the current tab and is never restored from storage. */
 export function McpConnection(editor: LiveEditor) {
   const { setActivity } = editor;
+
+  const local =
+    import.meta.env.DEV &&
+    location.protocol === "http:" &&
+    ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+
+  const [context] = useState(browserModelContext);
   const [connection, setConnection] = useState<Connection>({ status: "off" });
   const access = "file" in connection ? connection.file : null;
   const expired = access !== null && access !== editor.file;
   const status = expired ? "off" : connection.status;
-  const active = status === "connecting" || status === "connected";
+  const socketActive = status === "connecting" || status === "connected";
+  const browser = !expired && connection.status === "browser" ? connection : null;
+  const active = socketActive || browser !== null;
   const mode = active && "mode" in connection ? connection.mode : "read-only";
   const editing = mode === "editing";
   const fonts = connection.status === "connected" ? connection.fonts : null;
@@ -109,7 +120,7 @@ export function McpConnection(editor: LiveEditor) {
   const answer = useEffectEvent(({ id, call }: typeof Query.Type): Effect.Effect<Reply> => {
     const stage = editor.stage.current;
 
-    if (!active || stage === null || (editing && session.get().file !== access))
+    if (!active || stage === null || (access !== null && session.get().file !== access))
       return Effect.succeed({ id, isError: true, data: { code: "EditorUnavailable" } });
 
     if (isFileCall(call) !== (mode === "files"))
@@ -135,7 +146,7 @@ export function McpConnection(editor: LiveEditor) {
           : read;
       }
 
-      if (access === null) return yield* new ReadOnly();
+      if (!editing || access === null) return yield* new ReadOnly();
 
       if (call.name === "finish_working_on_nodes") {
         setActivity((current) =>
@@ -261,8 +272,25 @@ export function McpConnection(editor: LiveEditor) {
     );
   });
 
+  useLayoutEffect(() => {
+    if (browser === null || context === undefined) return undefined;
+
+    const disconnect = registerWebMcp(context, {
+      mode: browser.mode,
+      isCurrent: () => session.get().file === browser.file,
+      answer: (call) => answer({ id: call.name, call }),
+      onFailure: () => setConnection({ status: "browser-failed" }),
+    });
+
+    return () => {
+      disconnect();
+
+      if (browser.mode === "editing") setActivity(null);
+    };
+  }, [browser, context, setActivity]);
+
   useEffect(() => {
-    if (!active) return undefined;
+    if (!socketActive || !local) return undefined;
     const lifetime = new AbortController();
 
     const socket = new WebSocket("ws://" + location.host + mcpPaths[mode]);
@@ -326,7 +354,7 @@ export function McpConnection(editor: LiveEditor) {
     socket.addEventListener("message", receive);
 
     return close;
-  }, [active, editing, mode, setActivity]);
+  }, [socketActive, local, editing, mode, setActivity]);
 
   async function shareFonts(allow: boolean) {
     if (connection.status !== "connected") return;
@@ -371,8 +399,13 @@ export function McpConnection(editor: LiveEditor) {
     return copyText(formatClientSetup(client, endpoint, token));
   }
 
+  if (!local && context === undefined) return null;
+
   return (
     <McpControls
+      local={local}
+      browserAvailable={context !== undefined}
+      enableBrowser={(next) => setConnection({ status: "browser", mode: next, file: editor.file })}
       fontAccess={fonts?.status ?? "off"}
       shareFonts={shareFonts}
       peer={peer}
