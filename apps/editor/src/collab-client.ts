@@ -638,6 +638,34 @@ export class CollabClient {
         this.status = this.pending.length === 0 ? "synced" : "syncing";
         this.emit();
       },
+      RoleChanged: ({ role, reason }) => {
+        const prevRole = this.role;
+        this.role = role;
+
+        if (role === "viewer" && this.pending.length > 0) {
+          if (this.confirmed !== null) {
+            const unsynced = normalizeReplica(rebasePending(this.confirmed, this.pending));
+            this.unsyncedBackup ??= { design: unsynced, reason };
+          }
+
+          this.pending = [];
+          this.persistTabQueue();
+
+          if (this.confirmed !== null) {
+            this.handlers?.onRemoteReplica(this.confirmed, reason);
+          } else {
+            this.handlers?.onNotice?.(reason);
+          }
+
+          this.status = "synced";
+          this.emit();
+
+          return;
+        }
+
+        if (prevRole !== role) this.handlers?.onNotice?.(reason);
+        this.emit();
+      },
       PatchAccepted: ({ confirmed }) => {
         // A missed patch would diverge silently. Rejoining replays everything after `lastSeq`.
         if (confirmed.serverSeq > this.lastSeq + 1) {
