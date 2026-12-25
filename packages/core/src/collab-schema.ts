@@ -52,10 +52,73 @@ export const OpId = Schema.Struct({
 
 export type OpId = typeof OpId.Type;
 
-/** Authorization role for a room session. */
-export const AccessRole = Schema.Literals(["viewer", "editor"]);
+/** Stable identifier for an authenticated member, token, or anonymous guest. */
+export const PrincipalId = Schema.NonEmptyString.check(
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^[A-Za-z0-9_.:-]+$/),
+).pipe(Schema.brand("PrincipalId"));
+
+export type PrincipalId = typeof PrincipalId.Type;
+
+/** Stable identifier for a self-hosted collaboration team. */
+export const TeamId = Schema.NonEmptyString.check(
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^[A-Za-z0-9_-]+$/),
+).pipe(Schema.brand("TeamId"));
+
+export type TeamId = typeof TeamId.Type;
+
+/** Stable identifier for a team member record. */
+export const MemberId = Schema.NonEmptyString.check(
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^[A-Za-z0-9_-]+$/),
+).pipe(Schema.brand("MemberId"));
+
+export type MemberId = typeof MemberId.Type;
+
+/** Stable identifier for a one-time team invitation. */
+export const InvitationId = Schema.NonEmptyString.check(
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^[A-Za-z0-9_-]+$/),
+).pipe(Schema.brand("InvitationId"));
+
+export type InvitationId = typeof InvitationId.Type;
+
+/** Stable identifier for a revocable room share link. */
+export const ShareLinkId = Schema.NonEmptyString.check(
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^[A-Za-z0-9_-]+$/),
+).pipe(Schema.brand("ShareLinkId"));
+
+export type ShareLinkId = typeof ShareLinkId.Type;
+
+/** Normalized lowercase email address for team membership and invitations. */
+export const EmailAddress = Schema.NonEmptyString.check(
+  Schema.isMaxLength(254),
+  Schema.isPattern(/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/),
+).pipe(Schema.brand("EmailAddress"));
+
+export type EmailAddress = typeof EmailAddress.Type;
+
+/** Authorization role for a room session or team member. */
+export const AccessRole = Schema.Literals(["viewer", "editor", "admin"]);
 
 export type AccessRole = typeof AccessRole.Type;
+
+/** Link access policy controlling whether anonymous link holders can view a room. */
+export const LinkAccess = Schema.Literals(["team", "anyone"]);
+
+export type LinkAccess = typeof LinkAccess.Type;
+
+/** True when `role` is permitted to mutate document state. */
+export function canEditRole(role: AccessRole): boolean {
+  return role === "editor" || role === "admin";
+}
+
+/** True when `role` is permitted to manage sharing, members, and invitations. */
+export function canManageAccessRole(role: AccessRole): boolean {
+  return role === "admin";
+}
 
 const colorOverrides = Schema.Array(
   Schema.Struct({ modeId: ThemeModeId, value: ColorToken.fields.value }),
@@ -645,6 +708,7 @@ export const PeerPresence = Schema.Struct({
   name: PresencePayload.fields.name,
   color: PresencePayload.fields.color,
   kind: PeerKind,
+  isGuest: Schema.optionalKey(Schema.Boolean),
   pageId: PageId,
   cursor: PresencePayload.fields.cursor,
   selection: PresencePayload.fields.selection,
@@ -667,7 +731,13 @@ export type PatchRejectReason = typeof PatchRejectReason.Type;
 /** Typed server-level protocol error codes. */
 export const ServerErrorCode = Schema.Literals([
   "Unauthorized",
+  "InvalidLink",
+  "LinkRevoked",
+  "LinkExpired",
+  "TeamOnly",
+  "AccessRevoked",
   "RoomNotFound",
+  "ClientIdInUse",
   "InvalidMessage",
   "RateLimited",
   "InternalError",
@@ -681,6 +751,7 @@ export const ClientMessage = Schema.TaggedUnion({
     roomId: RoomId,
     clientId: ClientId,
     token: Schema.optionalKey(Schema.NonEmptyString),
+    shareToken: Schema.optionalKey(Schema.NonEmptyString),
     lastSeq: ServerSeq,
     presence: PresencePayload,
   },
@@ -706,10 +777,17 @@ export const ServerMessage = Schema.TaggedUnion({
   Welcome: {
     roomId: RoomId,
     role: AccessRole,
+    principalId: Schema.optionalKey(PrincipalId),
+    displayName: Schema.optionalKey(Schema.NonEmptyString),
+    isAnonymous: Schema.optionalKey(Schema.Boolean),
     seq: ServerSeq,
     snapshot: Schema.NullOr(Replica),
     patches: Schema.Array(ConfirmedPatch),
     peers: Schema.Array(PeerPresence),
+  },
+  RoleChanged: {
+    role: AccessRole,
+    reason: Schema.String,
   },
   PatchAccepted: {
     confirmed: ConfirmedPatch,
