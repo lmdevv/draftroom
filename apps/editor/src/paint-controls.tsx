@@ -10,6 +10,7 @@ import {
   blendModes,
   borderStyles,
   isShaderFill,
+  shaderRegistry,
   type BorderEdge,
   type ImageFill,
   type ShaderKind,
@@ -47,9 +48,7 @@ const fills: readonly Choice<Gradient["kind"] | ShaderKind | "solid" | "image">[
   { value: "linear", label: "Linear gradient" },
   { value: "radial", label: "Radial gradient" },
   { value: "conic", label: "Conic gradient" },
-  { value: "mesh", label: "Mesh shader" },
-  { value: "grain", label: "Grain texture" },
-  { value: "halftone", label: "Halftone texture" },
+  ...shaderRegistry.map((entry) => ({ value: entry.kind, label: entry.label })),
 ];
 
 const blends = blendModes.map((value) => ({

@@ -1,8 +1,7 @@
 import { Minus, Pause, Play, Plus } from "lucide-react";
 import {
-  shaderIntensityBounds,
+  shaderDefinition,
   shaderScaleBounds,
-  shaderSeedBounds,
   shaderSpeedBounds,
   type ShaderFill,
 } from "@draftroom/core";
@@ -21,7 +20,7 @@ function nextPaletteColor(colors: readonly string[]): string {
   );
 }
 
-/** Inspector controls for procedural shader and texture parameters, one undo step per commit. */
+/** Inspector controls for shader parameters, one undo step per commit. */
 export function ShaderControls({
   shader,
   apply,
@@ -29,9 +28,13 @@ export function ShaderControls({
   shader: ShaderFill;
   apply: (next: ShaderFill) => void;
 }) {
-  const { colors } = shader;
+  const def = shaderDefinition(shader.kind);
+  const colors = shader.colors;
+  const colorLimits = def.colors;
 
   function setColor(index: number, color: string) {
+    if (colors === undefined) return;
+
     apply({
       ...shader,
       colors: colors.map((entry, i) => (i === index ? color : entry)),
@@ -40,91 +43,82 @@ export function ShaderControls({
 
   return (
     <div className="shader-editor fields">
-      <button
-        type="button"
-        className="shader-pause"
-        aria-label="Pause animation"
-        aria-pressed={shader.paused}
-        title={shader.paused ? "Resume animation" : "Pause animation"}
-        onClick={() => apply({ ...shader, paused: !shader.paused })}
-      >
-        {shader.paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
-        <span>{shader.paused ? "Animation paused" : "Pause animation"}</span>
-      </button>
+      {def.animated ? (
+        <button
+          type="button"
+          className="shader-pause"
+          aria-label="Pause animation"
+          aria-pressed={shader.paused}
+          title={shader.paused ? "Resume animation" : "Pause animation"}
+          onClick={() => apply({ ...shader, paused: !shader.paused })}
+        >
+          {shader.paused ? <Play aria-hidden="true" /> : <Pause aria-hidden="true" />}
+          <span>{shader.paused ? "Animation paused" : "Pause animation"}</span>
+        </button>
+      ) : null}
       <NumberField
         label="Shader scale"
         caption="Scale"
         min={shaderScaleBounds.minimum}
         max={shaderScaleBounds.maximum}
-        value={shader.scale}
+        value={shader.scale ?? 1}
         onCommit={(scale) => apply({ ...shader, scale })}
       />
-      <NumberField
-        label="Shader intensity"
-        caption="Intensity"
-        min={shaderIntensityBounds.minimum}
-        max={shaderIntensityBounds.maximum}
-        value={shader.intensity}
-        onCommit={(intensity) => apply({ ...shader, intensity })}
-      />
-      <NumberField
-        label="Shader seed"
-        caption="Seed"
-        min={shaderSeedBounds.minimum}
-        max={shaderSeedBounds.maximum}
-        integer
-        value={shader.seed}
-        onCommit={(seed) => apply({ ...shader, seed })}
-      />
-      <NumberField
-        label="Shader speed"
-        caption="Speed"
-        min={shaderSpeedBounds.minimum}
-        max={shaderSpeedBounds.maximum}
-        value={shader.speed}
-        onCommit={(speed) => apply({ ...shader, speed })}
-      />
-      <div className="fill-head shader-colors-head">
-        <h3>Colors</h3>
-        <button
-          type="button"
-          className="fill-toggle"
-          title="Add shader color"
-          aria-label="Add shader color"
-          disabled={colors.length >= 4}
-          onClick={() => apply({ ...shader, colors: [...colors, nextPaletteColor(colors)] })}
-        >
-          <Plus aria-hidden="true" />
-        </button>
-      </div>
-      {colors.map((hex, index) => {
-        const number = String(index + 1);
-
-        return (
-          <div className="shader-color-row" key={index}>
-            <label className="field">
-              <input
-                type="color"
-                aria-label={"Shader color " + number}
-                title={hex}
-                value={hex}
-                onChange={(event) => setColor(index, event.currentTarget.value)}
-              />
-              <span>{hex.slice(1).toUpperCase()}</span>
-            </label>
+      {def.animated ? (
+        <NumberField
+          label="Shader speed"
+          caption="Speed"
+          min={shaderSpeedBounds.minimum}
+          max={shaderSpeedBounds.maximum}
+          value={shader.speed}
+          onCommit={(speed) => apply({ ...shader, speed })}
+        />
+      ) : null}
+      {colorLimits !== undefined && colors !== undefined ? (
+        <>
+          <div className="fill-head shader-colors-head">
+            <h3>Colors</h3>
             <button
               type="button"
               className="fill-toggle"
-              title="Remove shader color"
-              aria-label={"Remove shader color " + number}
-              disabled={colors.length <= 2}
-              onClick={() => apply({ ...shader, colors: colors.toSpliced(index, 1) })}
+              title="Add shader color"
+              aria-label="Add shader color"
+              disabled={colors.length >= colorLimits.max}
+              onClick={() => apply({ ...shader, colors: [...colors, nextPaletteColor(colors)] })}
             >
-              <Minus aria-hidden="true" />
+              <Plus aria-hidden="true" />
             </button>
           </div>
-        );
-      })}
+          {colors.map((hex, index) => {
+            const number = String(index + 1);
+
+            return (
+              <div className="shader-color-row" key={index}>
+                <label className="field">
+                  <input
+                    type="color"
+                    aria-label={"Shader color " + number}
+                    title={hex}
+                    value={hex.slice(0, 7)}
+                    onChange={(event) => setColor(index, event.currentTarget.value)}
+                  />
+                  <span>{hex.slice(1).toUpperCase()}</span>
+                </label>
+                <button
+                  type="button"
+                  className="fill-toggle"
+                  title="Remove shader color"
+                  aria-label={"Remove shader color " + number}
+                  disabled={colors.length <= colorLimits.min}
+                  onClick={() => apply({ ...shader, colors: colors.toSpliced(index, 1) })}
+                >
+                  <Minus aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })}
+        </>
+      ) : null}
     </div>
   );
 }

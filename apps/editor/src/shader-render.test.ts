@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { defaultShaderFill, ShaderFill, shaderKinds } from "@draftroom/core";
+import { defaultShaderFill, patchShaderFill, shaderKinds } from "@draftroom/core";
 import {
   encodePngDataUrl,
   renderShaderPixels,
@@ -9,7 +9,7 @@ import {
   shaderSurfaceSize,
 } from "./shader-render.ts";
 
-it("produces deterministic non-blank pixels for mesh, grain, and halftone shaders", () => {
+it("produces deterministic non-blank fallback pixels for all 30 registry shaders", () => {
   for (const kind of shaderKinds) {
     const fill = defaultShaderFill(kind);
     const first = renderShaderPixels(fill, 48, 32, 0, 1);
@@ -37,15 +37,7 @@ it("produces deterministic non-blank pixels for mesh, grain, and halftone shader
 });
 
 it("freezes animation deterministically when paused and advances when running", () => {
-  const running = ShaderFill.make({
-    kind: "mesh",
-    colors: ["#6346ed", "#f472b6", "#38bdf8"],
-    scale: 1.2,
-    intensity: 0.8,
-    seed: 12,
-    speed: 1,
-    paused: false,
-  });
+  const running = defaultShaderFill("mesh-gradient");
 
   const t0 = renderShaderPixels(running, 40, 40, 0, 1);
   const t1 = renderShaderPixels(running, 40, 40, 1.5, 1);
@@ -56,23 +48,30 @@ it("freezes animation deterministically when paused and advances when running", 
   expect(renderShaderPixels(paused, 40, 40, 1.5, 1)).toEqual(t0);
 });
 
-it("responds to seed, scale, intensity, colors, and opacity changes", () => {
-  const base = defaultShaderFill("halftone");
+it("responds to parameter, scale, color, and opacity changes", () => {
+  const base = defaultShaderFill("mesh-gradient");
   const basePixels = renderShaderPixels(base, 48, 36, 0, 1);
 
-  expect(renderShaderPixels({ ...base, seed: 99 }, 48, 36, 0, 1)).not.toEqual(basePixels);
-  expect(renderShaderPixels({ ...base, scale: 3.5 }, 48, 36, 0, 1)).not.toEqual(basePixels);
-  expect(renderShaderPixels({ ...base, intensity: 0.2 }, 48, 36, 0, 1)).not.toEqual(basePixels);
-  expect(renderShaderPixels({ ...base, colors: ["#ffffff", "#000000"] }, 48, 36, 0, 1)).not.toEqual(
-    basePixels,
-  );
+  const altered = patchShaderFill(base, { params: { distortion: 0.2 }, scale: 2.5 });
+  expect(altered).toBeDefined();
+
+  if (altered !== undefined) {
+    expect(renderShaderPixels(altered, 48, 36, 0, 1)).not.toEqual(basePixels);
+  }
+
+  const recolored = patchShaderFill(base, { colors: ["#ffffff", "#000000"] });
+  expect(recolored).toBeDefined();
+
+  if (recolored !== undefined) {
+    expect(renderShaderPixels(recolored, 48, 36, 0, 1)).not.toEqual(basePixels);
+  }
 
   const halfAlpha = renderShaderPixels(base, 48, 36, 0, 0.5);
   expect(halfAlpha[3]).toBe(128);
 });
 
 it("encodes valid PNG data URIs and documented metadata comments", () => {
-  const fill = defaultShaderFill("grain");
+  const fill = defaultShaderFill("grain-gradient");
   const uri = shaderDataUrl(fill, 64, 48, 0.75);
 
   expect(uri.startsWith("data:image/png;base64,iVBORw0KGgo")).toBe(true);

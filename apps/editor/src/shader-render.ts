@@ -1,5 +1,13 @@
-import { Option, Schema } from "effect";
-import { ShaderFill } from "@draftroom/core";
+import { Option, Predicate, Schema } from "effect";
+import {
+  LegacyShaderFillStruct,
+  migrateLegacyShaderFill,
+  shaderDefinition,
+  ShaderFillStruct,
+  shaderPrimaryColors,
+  validShaderFill,
+  type ShaderFill,
+} from "@draftroom/core";
 import type { CSSProperties } from "react";
 
 type Rgb = readonly [number, number, number];
@@ -54,21 +62,23 @@ function clampUnit(value: number): number {
   return value;
 }
 
-function smoothstep(edge0: number, edge1: number, x: number): number {
-  const span = edge1 - edge0;
-
-  if (span === 0) return x < edge0 ? 0 : 1;
-  const t = clampUnit((x - edge0) / span);
-
-  return t * t * (3 - 2 * t);
-}
-
 function parseHexRgb(hex: string): Rgb {
   const r = Number.parseInt(hex.slice(1, 3), 16);
   const g = Number.parseInt(hex.slice(3, 5), 16);
   const b = Number.parseInt(hex.slice(5, 7), 16);
 
   return [Number.isFinite(r) ? r : 0, Number.isFinite(g) ? g : 0, Number.isFinite(b) ? b : 0];
+}
+
+function fnv1a(text: string): number {
+  let hash = 2166136261;
+
+  for (let i = 0; i < text.length; i += 1) {
+    hash ^= text.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+
+  return hash >>> 0;
 }
 
 function mulberry32(seed: number): () => number {
@@ -83,30 +93,18 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-function hash2d(ix: number, iy: number, seed: number): number {
-  let h = Math.imul(ix, 374761393) ^ Math.imul(iy, 668265263) ^ Math.imul(seed, 1442695041);
-  h = Math.imul(h ^ (h >>> 13), 1274126177);
-  h = h ^ (h >>> 16);
-
-  return (h >>> 0) / 4294967296;
-}
-
-function samplePalette(palette: readonly Rgb[], t: number): Rgb {
-  const first = palette[0] ?? ([0, 0, 0] as const);
-
-  if (palette.length <= 1) return first;
-  const clamped = clampUnit(t) * (palette.length - 1);
-  const low = Math.floor(clamped);
-  const high = Math.min(palette.length - 1, low + 1);
-  const frac = clamped - low;
-  const a = palette[low] ?? first;
-  const b = palette[high] ?? first;
-
-  return [a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac, a[2] + (b[2] - a[2]) * frac];
-}
+/** Bounded surface dimensions computed for deterministic shader rendering. */
+export type ShaderSurfaceDimensions = {
+  readonly width: number;
+  readonly height: number;
+};
 
 /** Compute bounded deterministic backing dimensions while preserving layer aspect ratio. */
-export function shaderSurfaceSize(width: number, height: number, pixelRatio = 1) {
+export function shaderSurfaceSize(
+  width: number,
+  height: number,
+  pixelRatio = 1,
+): ShaderSurfaceDimensions {
   const ratio = Number.isFinite(pixelRatio) && pixelRatio > 0 ? pixelRatio : 1;
   const safeW = Number.isFinite(width) && width > 0 ? width * ratio : 128;
   const safeH = Number.isFinite(height) && height > 0 ? height * ratio : 128;
@@ -120,25 +118,49 @@ export function shaderSurfaceSize(width: number, height: number, pixelRatio = 1)
   };
 }
 
-function renderMesh(
-  pixels: Uint8ClampedArray,
+function fallbackSeed(fill: ShaderFill): number {
+  const signature = JSON.stringify({
+    kind: fill.kind,
+    params: fill.params,
+    colors: fill.colors,
+    image: fill.image?.slice(0, 64),
+    frame: fill.frame ?? 0,
+    scale: fill.scale ?? 1,
+    rotation: fill.rotation ?? 0,
+    offsetX: fill.offsetX ?? 0,
+    offsetY: fill.offsetY ?? 0,
+  });
+
+  return fnv1a(signature);
+}
+
+/**
+ * Pure deterministic RGBA pixel buffer generator for static fallbacks when WebGL2 is unavailable.
+ * Produces identical output across repeated calls for the same fill parameters and time.
+ */
+export function renderShaderPixels(
+  fill: ShaderFill,
   width: number,
   height: number,
-  palette: readonly Rgb[],
-  fill: ShaderFill,
-  time: number,
-  alpha: number,
-) {
-  const rand = mulberry32(fill.seed + 101);
+  time = 0,
+  opacity = 1,
+): Uint8ClampedArray {
+  const safeW = Math.max(1, Math.round(width));
+  const safeH = Math.max(1, Math.round(height));
+  const pixels = new Uint8ClampedArray(safeW * safeH * 4);
+  const alpha = clampByte(clampUnit(opacity) * 255);
+  const colors = shaderPrimaryColors(fill);
+  const palette = colors.map(parseHexRgb);
+  const def = shaderDefinition(fill.kind);
+  const effectiveTime = fill.paused || fill.speed === 0 || !def.animated ? 0 : time;
+  const seed = fallbackSeed(fill);
+  const rand = mulberry32(seed + 101);
   const count = Math.max(4, palette.length * 2);
-  const phase = time * 1.4;
-  const seedPhase = (fill.seed % 360) * (Math.PI / 180);
+  const phase = effectiveTime * 1.4 + ((fill.frame ?? 0) / 1000) * 0.5;
+  const seedPhase = (seed % 360) * (Math.PI / 180);
+  const scale = fill.scale ?? 1;
 
-  const nodes: {
-    readonly x: number;
-    readonly y: number;
-    readonly rgb: Rgb;
-  }[] = [];
+  const nodes: { readonly x: number; readonly y: number; readonly rgb: Rgb }[] = [];
 
   for (let i = 0; i < count; i += 1) {
     const col = i % 2;
@@ -149,7 +171,7 @@ function renderMesh(
     const freqX = 0.7 + rand() * 0.9;
     const freqY = 0.7 + rand() * 0.9;
     const offset = rand() * Math.PI * 2;
-    const radius = 0.2 * (0.3 + 0.7 * fill.intensity);
+    const radius = 0.18;
     const rgb = palette[i % palette.length] ?? ([99, 70, 237] as const);
 
     nodes.push({
@@ -159,22 +181,21 @@ function renderMesh(
     });
   }
 
-  const sigma = 0.46 / Math.sqrt(fill.scale);
+  const sigma = 0.46 / Math.sqrt(Math.max(0.1, scale));
   const invTwoSigmaSq = 1 / (2 * sigma * sigma);
-  const warpAmp = 0.11 * fill.intensity;
-  const warpFreq = Math.PI * 2 * Math.min(4, fill.scale);
-  const invW = width > 1 ? 1 / (width - 1) : 0;
-  const invH = height > 1 ? 1 / (height - 1) : 0;
+  const warpFreq = Math.PI * 2 * Math.min(4, Math.max(0.5, scale));
+  const invW = safeW > 1 ? 1 / (safeW - 1) : 0;
+  const invH = safeH > 1 ? 1 / (safeH - 1) : 0;
 
   let offset = 0;
 
-  for (let y = 0; y < height; y += 1) {
+  for (let y = 0; y < safeH; y += 1) {
     const v = y * invH;
 
-    for (let x = 0; x < width; x += 1) {
+    for (let x = 0; x < safeW; x += 1) {
       const u = x * invW;
-      const wu = u + warpAmp * Math.sin(v * warpFreq + phase + seedPhase);
-      const wv = v + warpAmp * Math.cos(u * warpFreq - phase + seedPhase * 0.7);
+      const wu = u + 0.09 * Math.sin(v * warpFreq + phase + seedPhase);
+      const wv = v + 0.09 * Math.cos(u * warpFreq - phase + seedPhase * 0.7);
 
       let sumW = 0;
       let r = 0;
@@ -199,151 +220,11 @@ function renderMesh(
       offset += 4;
     }
   }
-}
-
-function renderGrain(
-  pixels: Uint8ClampedArray,
-  width: number,
-  height: number,
-  palette: readonly Rgb[],
-  fill: ShaderFill,
-  time: number,
-  alpha: number,
-) {
-  const base = palette[0] ?? ([38, 38, 54] as const);
-  const accent = palette[1] ?? ([244, 232, 193] as const);
-  const frameStep = Math.floor(time * 12);
-  const seedBase = fill.seed + frameStep * 7919;
-  const gridDensity = 160 / fill.scale;
-  const invW = width > 1 ? 1 / (width - 1) : 0;
-  const invH = height > 1 ? 1 / (height - 1) : 0;
-  const strength = fill.intensity;
-
-  let offset = 0;
-
-  for (let y = 0; y < height; y += 1) {
-    const v = y * invH;
-    const gy = Math.floor(v * gridDensity);
-
-    for (let x = 0; x < width; x += 1) {
-      const u = x * invW;
-      const gx = Math.floor(u * gridDensity);
-
-      const gradientT = clampUnit(u * 0.55 + v * 0.45);
-      const surface = palette.length > 2 ? samplePalette(palette, gradientT) : base;
-
-      const coarse = hash2d(gx, gy, seedBase) * 2 - 1;
-      const fine = hash2d(gx * 2 + 17, gy * 2 + 31, seedBase + 131) * 2 - 1;
-      const grain = coarse * 0.72 + fine * 0.28;
-      const tintMix = clampUnit(0.5 + grain * 0.5) * strength * 0.48;
-      const lumaShift = grain * strength * 78;
-
-      const r = surface[0] + (accent[0] - surface[0]) * tintMix + lumaShift;
-      const g = surface[1] + (accent[1] - surface[1]) * tintMix + lumaShift;
-      const b = surface[2] + (accent[2] - surface[2]) * tintMix + lumaShift;
-
-      pixels[offset] = clampByte(r);
-      pixels[offset + 1] = clampByte(g);
-      pixels[offset + 2] = clampByte(b);
-      pixels[offset + 3] = alpha;
-      offset += 4;
-    }
-  }
-}
-
-function renderHalftone(
-  pixels: Uint8ClampedArray,
-  width: number,
-  height: number,
-  palette: readonly Rgb[],
-  fill: ShaderFill,
-  time: number,
-  alpha: number,
-) {
-  const background = palette[0] ?? ([247, 243, 232] as const);
-
-  const dotPalette =
-    palette.length > 2 ? palette.slice(1) : [palette[1] ?? ([45, 42, 74] as const)];
-
-  const aspect = width / Math.max(1, height);
-  const angle = ((22.5 + (fill.seed % 67)) * Math.PI) / 180;
-  const cosA = Math.cos(angle);
-  const sinA = Math.sin(angle);
-  const cells = 7 * fill.scale;
-  const drift = time * 0.35;
-  const seedPhase = (fill.seed % 360) * (Math.PI / 180);
-  const aa = Math.max(0.025, (cells / Math.max(1, Math.min(width, height))) * 0.9);
-  const invW = width > 1 ? 1 / (width - 1) : 0;
-  const invH = height > 1 ? 1 / (height - 1) : 0;
-
-  let offset = 0;
-
-  for (let y = 0; y < height; y += 1) {
-    const v = y * invH;
-
-    for (let x = 0; x < width; x += 1) {
-      const u = x * invW;
-      const ax = (u - 0.5) * aspect;
-      const ay = v - 0.5;
-      const rx = (ax * cosA - ay * sinA) * cells + drift;
-      const ry = (ax * sinA + ay * cosA) * cells - drift * 0.6;
-
-      const cellX = Math.floor(rx);
-      const cellY = Math.floor(ry);
-      const fx = rx - cellX - 0.5;
-      const fy = ry - cellY - 0.5;
-      const dist = Math.hypot(fx, fy);
-
-      const wave =
-        0.5 + 0.5 * Math.sin((cellX + 0.5) * 0.55 + (cellY + 0.5) * 0.42 + seedPhase + time * 1.4);
-
-      const radius = (0.14 + 0.34 * wave) * (0.2 + 0.8 * fill.intensity);
-      const mask = 1 - smoothstep(radius - aa, radius + aa, dist);
-      const dotColor = samplePalette(dotPalette, clampUnit(u * 0.65 + v * 0.35));
-
-      pixels[offset] = clampByte(background[0] + (dotColor[0] - background[0]) * mask);
-      pixels[offset + 1] = clampByte(background[1] + (dotColor[1] - background[1]) * mask);
-      pixels[offset + 2] = clampByte(background[2] + (dotColor[2] - background[2]) * mask);
-      pixels[offset + 3] = alpha;
-      offset += 4;
-    }
-  }
-}
-
-/**
- * Pure deterministic RGBA pixel buffer generator for procedural shader and texture fills.
- * Produces identical output across live rendering and static exports for the same seed and time.
- */
-export function renderShaderPixels(
-  fill: ShaderFill,
-  width: number,
-  height: number,
-  time = 0,
-  opacity = 1,
-): Uint8ClampedArray {
-  const safeW = Math.max(1, Math.round(width));
-  const safeH = Math.max(1, Math.round(height));
-  const pixels = new Uint8ClampedArray(safeW * safeH * 4);
-  const alpha = clampByte(clampUnit(opacity) * 255);
-  const palette = fill.colors.map(parseHexRgb);
-  const effectiveTime = fill.paused || fill.speed === 0 ? 0 : time;
-
-  switch (fill.kind) {
-    case "mesh":
-      renderMesh(pixels, safeW, safeH, palette, fill, effectiveTime, alpha);
-      break;
-    case "grain":
-      renderGrain(pixels, safeW, safeH, palette, fill, effectiveTime, alpha);
-      break;
-    case "halftone":
-      renderHalftone(pixels, safeW, safeH, palette, fill, effectiveTime, alpha);
-      break;
-  }
 
   return pixels;
 }
 
-/** Draw a deterministic procedural shader frame directly into a 2D HTML canvas. */
+/** Draw a deterministic shader fallback frame directly into a 2D HTML canvas. */
 export function renderShaderCanvas(
   canvas: HTMLCanvasElement,
   fill: ShaderFill,
@@ -521,16 +402,7 @@ export function shaderDataUrl(
   const target = shaderSurfaceSize(width, height, pixelRatio);
   const alpha = clampUnit(opacity);
 
-  const key = [
-    fill.kind,
-    fill.colors.join(","),
-    fill.scale,
-    fill.intensity,
-    fill.seed,
-    target.width,
-    target.height,
-    alpha,
-  ].join("|");
+  const key = JSON.stringify([fill, target.width, target.height, alpha]);
 
   const cached = dataUrlCache.get(key);
 
@@ -592,23 +464,32 @@ export function shaderStyle(
   };
 }
 
-const shaderMetadataSchema = Schema.fromJsonString(
-  Schema.Struct({
-    ...ShaderFill.fields,
-    opacity: Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 })),
+const metadataOpacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+
+const modernMetadataSchema = Schema.Struct({
+  ...ShaderFillStruct.fields,
+  opacity: metadataOpacity,
+}).check(
+  Schema.makeFilter((value) => {
+    const { opacity: _opacity, ...shader } = value;
+
+    return validShaderFill(shader);
   }),
+);
+
+const legacyMetadataSchema = Schema.Struct({
+  ...LegacyShaderFillStruct.fields,
+  opacity: metadataOpacity,
+});
+
+const shaderMetadataSchema = Schema.fromJsonString(
+  Schema.Union([modernMetadataSchema, legacyMetadataSchema]),
 );
 
 /** Serialize validated shader configuration metadata for HTML/JSX attributes and CSS comments. */
 export function shaderMetadata(fill: ShaderFill, opacity = 1): string {
   return JSON.stringify({
-    kind: fill.kind,
-    colors: fill.colors,
-    scale: fill.scale,
-    intensity: fill.intensity,
-    seed: fill.seed,
-    speed: fill.speed,
-    paused: fill.paused,
+    ...fill,
     opacity: clampUnit(opacity),
   });
 }
@@ -618,7 +499,7 @@ export function shaderCssComment(fill: ShaderFill, opacity = 1): string {
   return "/* draftroom-shader: " + shaderMetadata(fill, opacity).replaceAll("*/", "*\\/") + " */";
 }
 
-/** Restore an editable procedural shader fill from an exported Draftroom HTML element. */
+/** Restore an editable shader fill from an exported Draftroom HTML element. */
 export function importShaderPaint(
   element: HTMLElement,
 ): { readonly fill: ShaderFill; readonly opacity: number } | undefined {
@@ -632,7 +513,11 @@ export function importShaderPaint(
 
   if (!element.style.backgroundImage.includes("data:image/png;base64,")) return undefined;
 
-  const { opacity, ...shader } = decoded.value;
+  const { opacity, ...raw } = decoded.value;
 
-  return { fill: shader, opacity };
+  if (Predicate.hasProperty(raw, "params")) {
+    return { fill: raw, opacity };
+  }
+
+  return { fill: migrateLegacyShaderFill(raw), opacity };
 }

@@ -3,7 +3,7 @@ import { Color } from "./color.ts";
 import { VectorPath } from "./path.ts";
 import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 import { Predicate, Schema, Struct } from "effect";
-import { ShaderFill } from "./shaders.ts";
+import { isShaderKind, ShaderFill } from "./shaders.ts";
 import { Typography, typographyOf } from "./typography.ts";
 
 export const LayerId = Schema.NonEmptyString.pipe(Schema.brand("LayerId"));
@@ -189,10 +189,7 @@ export type Fill = typeof Fill.Type;
 
 /** Narrow a layer fill to a procedural shader or texture fill. */
 export function isShaderFill(fill: Fill): fill is ShaderFill {
-  return (
-    !Predicate.isString(fill) &&
-    (fill.kind === "mesh" || fill.kind === "grain" || fill.kind === "halftone")
-  );
+  return !Predicate.isString(fill) && isShaderKind(fill.kind);
 }
 
 /** One independently visible paint in a front-to-back fill stack. */
