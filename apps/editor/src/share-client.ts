@@ -1,6 +1,7 @@
 import { Effect, Option, Redacted, Schema } from "effect";
 import {
   AccessRole,
+  AgentCredentialId,
   EmailAddress,
   InvitationId,
   LinkAccess,
@@ -184,11 +185,43 @@ const AcceptInvitationResponseSchema = Schema.Struct({
   member: MemberSummarySchema,
 });
 
+const AgentCredentialRoleSchema = Schema.Literals(["viewer", "editor"]);
+
+const AgentCredentialSummarySchema = Schema.Struct({
+  credentialId: AgentCredentialId,
+  roomId: RoomId,
+  name: Schema.String,
+  role: AgentCredentialRoleSchema,
+  grantedRole: AgentCredentialRoleSchema,
+  createdByMemberId: MemberId,
+  createdByName: Schema.String,
+  createdAt: Schema.Int,
+  expiresAt: Schema.NullOr(Schema.Int),
+  lastUsedAt: Schema.NullOr(Schema.Int),
+  revokedAt: Schema.NullOr(Schema.Int),
+  status: Schema.Literals(["active", "revoked", "expired"]),
+  canRevoke: Schema.Boolean,
+});
+
+const ListAgentCredentialsResponseSchema = Schema.Struct({
+  roomId: RoomId,
+  mcpUrl: Schema.NonEmptyString,
+  credentials: Schema.Array(AgentCredentialSummarySchema),
+});
+
+const CreateAgentCredentialResponseSchema = Schema.Struct({
+  mcpUrl: Schema.NonEmptyString,
+  token: Schema.NonEmptyString,
+  credential: AgentCredentialSummarySchema,
+});
+
 export type ServerInfo = typeof ServerInfoResponseSchema.Type;
 
 export type RoomSharingState = typeof RoomSharingStateSchema.Type;
 
 export type InvitationInspectPreview = typeof InspectInvitationResponseSchema.Type;
+
+export type AgentCredentialItem = typeof AgentCredentialSummarySchema.Type;
 
 function serverOriginKey(httpUrl: string): string {
   try {
@@ -707,4 +740,89 @@ export async function acceptInvitation(input: {
       member: result.data.member,
     },
   };
+}
+
+/** Fetch document-scoped remote MCP agent credentials (Editors and Admins). */
+export function fetchAgentCredentials(input: {
+  readonly httpUrl: string;
+  readonly roomId: RoomId;
+  readonly token: Redacted.Redacted;
+}) {
+  return requestJson(
+    serverOriginKey(input.httpUrl) +
+      "/api/rooms/" +
+      encodeURIComponent(input.roomId) +
+      "/agent-credentials",
+    {
+      method: "GET",
+      headers: {
+        Authorization: "Bearer " + Redacted.value(input.token),
+      },
+    },
+    ListAgentCredentialsResponseSchema,
+  );
+}
+
+/** Create one document-scoped remote MCP agent credential (token returned once, wrapped in Redacted). */
+export async function createAgentCredential(input: {
+  readonly httpUrl: string;
+  readonly roomId: RoomId;
+  readonly token: Redacted.Redacted;
+  readonly name: string;
+  readonly role: "viewer" | "editor";
+  readonly expiresInMs?: number | null;
+}) {
+  const result = await requestJson(
+    serverOriginKey(input.httpUrl) +
+      "/api/rooms/" +
+      encodeURIComponent(input.roomId) +
+      "/agent-credentials",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + Redacted.value(input.token),
+      },
+      body: JSON.stringify({
+        name: input.name,
+        role: input.role,
+        ...(input.expiresInMs !== undefined && { expiresInMs: input.expiresInMs }),
+      }),
+    },
+    CreateAgentCredentialResponseSchema,
+  );
+
+  if (!result.ok) return result;
+
+  return {
+    ok: true as const,
+    data: {
+      mcpUrl: result.data.mcpUrl,
+      token: Redacted.make(result.data.token),
+      credential: result.data.credential,
+    },
+  };
+}
+
+/** Revoke a remote MCP agent credential immediately. */
+export function revokeAgentCredential(input: {
+  readonly httpUrl: string;
+  readonly roomId: RoomId;
+  readonly token: Redacted.Redacted;
+  readonly credentialId: AgentCredentialId;
+}) {
+  return requestJson(
+    serverOriginKey(input.httpUrl) +
+      "/api/rooms/" +
+      encodeURIComponent(input.roomId) +
+      "/agent-credentials/" +
+      encodeURIComponent(input.credentialId),
+    {
+      method: "DELETE",
+      headers: {
+        Authorization: "Bearer " + Redacted.value(input.token),
+      },
+    },
+    Schema.Struct({ ok: Schema.Boolean, credentialId: AgentCredentialId }),
+  );
 }

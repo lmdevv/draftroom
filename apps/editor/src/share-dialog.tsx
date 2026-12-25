@@ -13,10 +13,12 @@ import {
 import { Redacted } from "effect";
 import {
   AlertTriangle,
+  Bot,
   Check,
   Copy,
   Download,
   Globe,
+  KeyRound,
   Link2,
   Lock,
   Mail,
@@ -28,10 +30,12 @@ import {
   X,
 } from "lucide-react";
 import {
+  canEditRole,
   canManageAccessRole,
   isMultipleInviteInput,
   parseBulkInviteText,
   type AccessRole,
+  type AgentCredentialId,
   type DesignFile,
   type EmailAddress,
   type InvitationId,
@@ -57,21 +61,42 @@ import { desktopKey } from "./desktop-access.ts";
 import { session } from "./session.ts";
 import {
   acceptInvitation,
+  createAgentCredential,
   createSharedRoom,
+  fetchAgentCredentials,
   fetchRoomSharing,
   fetchServerInfo,
   getCachedRoomShareToken,
   getStoredMemberSession,
   inspectInvitation,
   removeTeamMember,
+  revokeAgentCredential,
   revokeRoomInvitation,
   sendRoomInvitations,
   updateRoomSharing,
   updateTeamMemberRole,
+  type AgentCredentialItem,
   type InvitationInspectPreview,
   type RoomSharingState,
   type ServerInfo,
 } from "./share-client.ts";
+
+const AGENT_EXPIRY_OPTIONS = [
+  { value: "never", label: "No expiry", ms: null },
+  { value: "1h", label: "1 hour", ms: 60 * 60 * 1000 },
+  { value: "24h", label: "24 hours", ms: 24 * 60 * 60 * 1000 },
+  { value: "7d", label: "7 days", ms: 7 * 24 * 60 * 60 * 1000 },
+  { value: "30d", label: "30 days", ms: 30 * 24 * 60 * 60 * 1000 },
+] as const;
+
+function formatTimestamp(ms: number): string {
+  return new Date(ms).toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
 
 const ROLE_LABELS: Record<AccessRole, string> = {
   admin: "Admin",
@@ -647,7 +672,25 @@ function RoomShareContent({
 
   const [bulkRemoved, setBulkRemoved] = useState<ReadonlySet<string>>(() => new Set());
 
-  const isAdmin = canManageAccessRole(state?.currentUser.role ?? role);
+  // Remote MCP agent credentials
+  const [agentMcpUrl, setAgentMcpUrl] = useState<string>(httpUrl.replace(/\/+$/, "") + "/mcp");
+  const [agentCreds, setAgentCreds] = useState<readonly AgentCredentialItem[]>([]);
+  const [agentName, setAgentName] = useState("");
+  const [agentRole, setAgentRole] = useState<"viewer" | "editor">("editor");
+  const [agentExpiry, setAgentExpiry] = useState<string>("never");
+
+  const [revealedAgentToken, setRevealedAgentToken] = useState<{
+    readonly name: string;
+    readonly role: "viewer" | "editor";
+    readonly mcpUrl: string;
+    readonly token: Redacted.Redacted;
+  } | null>(null);
+
+  const [copiedAgentToken, setCopiedAgentToken] = useState(false);
+
+  const effectiveRoleCheck = state?.currentUser.role ?? role;
+  const isAdmin = canManageAccessRole(effectiveRoleCheck);
+  const canManageAgents = canEditRole(effectiveRoleCheck);
 
   const loadSharing = useCallback(async () => {
     const auth = collab.resolveAuthTokens();
@@ -668,6 +711,23 @@ function RoomShareContent({
     }
 
     setState(result.data);
+
+    if (
+      auth.token !== undefined &&
+      result.data.teamId !== null &&
+      canEditRole(result.data.currentUser.role)
+    ) {
+      const creds = await fetchAgentCredentials({
+        httpUrl,
+        roomId,
+        token: auth.token,
+      });
+
+      if (creds.ok) {
+        setAgentMcpUrl(creds.data.mcpUrl);
+        setAgentCreds(creds.data.credentials);
+      }
+    }
   }, [httpUrl, roomId]);
 
   useEffect(() => {
@@ -1042,6 +1102,90 @@ function RoomShareContent({
     }
 
     setFeedback("Invitation revoked.");
+    await loadSharing();
+  }
+
+  async function handleCreateAgentCredential(event: SubmitEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const auth = collab.resolveAuthTokens();
+    const trimmed = agentName.trim();
+
+    if (!canManageAgents || auth.token === undefined || busy || trimmed.length === 0) return;
+
+    const expiryEntry = AGENT_EXPIRY_OPTIONS.find((opt) => opt.value === agentExpiry);
+    const expiresInMs = expiryEntry?.ms ?? null;
+
+    setBusy(true);
+    setError(null);
+    setFeedback(null);
+
+    const result = await createAgentCredential({
+      httpUrl,
+      roomId,
+      token: auth.token,
+      name: trimmed,
+      role: agentRole,
+      ...(expiresInMs !== null && { expiresInMs }),
+    });
+
+    setBusy(false);
+
+    if (!result.ok) {
+      setError(result.error.message);
+
+      return;
+    }
+
+    setAgentName("");
+    setRevealedAgentToken({
+      name: result.data.credential.name,
+      role: result.data.credential.role,
+      mcpUrl: result.data.mcpUrl,
+      token: result.data.token,
+    });
+    setCopiedAgentToken(false);
+    setFeedback("Created remote MCP token for " + result.data.credential.name + ".");
+    await loadSharing();
+  }
+
+  async function handleCopyAgentToken() {
+    if (revealedAgentToken === null) return;
+    const ok = await copyToClipboard(Redacted.value(revealedAgentToken.token));
+    setCopiedAgentToken(ok);
+    setFeedback(
+      ok
+        ? "Agent token copied to clipboard."
+        : "Copy failed; select the token manually before closing.",
+    );
+
+    if (ok) setTimeout(() => setCopiedAgentToken(false), 2000);
+  }
+
+  async function handleRevokeAgentCredential(credentialId: AgentCredentialId, name: string) {
+    const auth = collab.resolveAuthTokens();
+
+    if (!canManageAgents || auth.token === undefined || busy) return;
+    setBusy(true);
+    setError(null);
+    setFeedback(null);
+
+    const result = await revokeAgentCredential({
+      httpUrl,
+      roomId,
+      token: auth.token,
+      credentialId,
+    });
+
+    setBusy(false);
+
+    if (!result.ok) {
+      setError(result.error.message);
+
+      return;
+    }
+
+    setRevealedAgentToken((current) => (current?.name === name ? null : current));
+    setFeedback("Revoked remote MCP token for " + name + ".");
     await loadSharing();
   }
 
@@ -1513,6 +1657,166 @@ function RoomShareContent({
               </div>
             ))}
           </div>
+        </div>
+      ) : null}
+
+      {canManageAgents && state !== null && state.teamId !== null ? (
+        <div className="share-section" data-testid="agent-credentials-section">
+          <div className="share-section-header">
+            <span className="share-section-title">
+              <Bot size={13} aria-hidden="true" style={{ verticalAlign: "-2px", marginRight: 5 }} />
+              Remote MCP agents
+            </span>
+            <code className="share-agent-url" data-testid="agent-mcp-url">
+              {agentMcpUrl}
+            </code>
+          </div>
+
+          <p className="share-hint">
+            Issue a document-scoped token so a cloud MCP agent can read or edit this file while no
+            editor is open. Send it in the <code>Authorization: Bearer</code> header.
+          </p>
+
+          <form
+            className="share-agent-form"
+            noValidate
+            onSubmit={(event) => {
+              void handleCreateAgentCredential(event);
+            }}
+          >
+            <input
+              className="share-input"
+              type="text"
+              aria-label="Agent name"
+              placeholder="Agent name"
+              value={agentName}
+              onChange={(event) => setAgentName(event.currentTarget.value)}
+            />
+            <select
+              className="share-select"
+              aria-label="Agent role"
+              value={agentRole}
+              onChange={(event) => {
+                const val = event.currentTarget.value;
+
+                if (val === "viewer" || val === "editor") setAgentRole(val);
+              }}
+            >
+              <option value="editor">Editor</option>
+              <option value="viewer">Viewer</option>
+            </select>
+            <select
+              className="share-select"
+              aria-label="Agent expiry"
+              value={agentExpiry}
+              onChange={(event) => setAgentExpiry(event.currentTarget.value)}
+            >
+              {AGENT_EXPIRY_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+            <button
+              type="submit"
+              className="share-btn share-btn-primary"
+              data-testid="create-agent-credential"
+              disabled={busy || agentName.trim().length === 0}
+            >
+              <KeyRound size={13} aria-hidden="true" />
+              Create token
+            </button>
+          </form>
+
+          {revealedAgentToken !== null ? (
+            <output className="share-agent-reveal" data-testid="agent-token-reveal">
+              <div className="share-agent-reveal-header">
+                <strong>
+                  Token for {revealedAgentToken.name} ({ROLE_LABELS[revealedAgentToken.role]})
+                </strong>
+                <span>Shown once — copy it now.</span>
+              </div>
+              <div className="share-row">
+                <code className="share-agent-token-code" data-testid="agent-token-value">
+                  {Redacted.value(revealedAgentToken.token)}
+                </code>
+                <button
+                  type="button"
+                  className="share-btn share-btn-primary share-btn-icon"
+                  data-testid="copy-agent-token"
+                  onClick={() => {
+                    void handleCopyAgentToken();
+                  }}
+                >
+                  {copiedAgentToken ? (
+                    <Check size={13} aria-hidden="true" />
+                  ) : (
+                    <Copy size={13} aria-hidden="true" />
+                  )}
+                  {copiedAgentToken ? "Copied" : "Copy token"}
+                </button>
+                <button
+                  type="button"
+                  className="share-btn share-btn-secondary share-btn-icon"
+                  onClick={() => setRevealedAgentToken(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </output>
+          ) : null}
+
+          {agentCreds.length > 0 ? (
+            <div className="share-list" data-testid="agent-credentials-list">
+              {agentCreds.map((cred) => (
+                <div
+                  key={cred.credentialId}
+                  className="share-list-item"
+                  data-agent-credential-id={cred.credentialId}
+                  data-agent-status={cred.status}
+                >
+                  <div className="share-member-info">
+                    <span className="share-member-name">
+                      {cred.name}{" "}
+                      <span className="share-role-badge" data-role={cred.role}>
+                        {ROLE_LABELS[cred.role]}
+                      </span>
+                      {cred.status !== "active" ? (
+                        <span className="share-status-badge" data-status={cred.status}>
+                          {cred.status === "revoked" ? "Revoked" : "Expired"}
+                        </span>
+                      ) : null}
+                    </span>
+                    <span className="share-member-email">
+                      By {cred.createdByName} ·{" "}
+                      {cred.lastUsedAt !== null
+                        ? "Last used " + formatTimestamp(cred.lastUsedAt)
+                        : "Never used"}
+                      {cred.expiresAt !== null
+                        ? " · Expires " + formatTimestamp(cred.expiresAt)
+                        : ""}
+                    </span>
+                  </div>
+                  {cred.status === "active" && cred.canRevoke ? (
+                    <button
+                      type="button"
+                      className="share-btn share-btn-danger share-btn-icon"
+                      data-testid="revoke-agent-credential"
+                      aria-label={"Revoke " + cred.name}
+                      disabled={busy}
+                      onClick={() => {
+                        void handleRevokeAgentCredential(cred.credentialId, cred.name);
+                      }}
+                    >
+                      Revoke
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="share-hint">No agent tokens created for this document yet.</p>
+          )}
         </div>
       ) : null}
 
