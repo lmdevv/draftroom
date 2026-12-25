@@ -115,6 +115,10 @@ export function parseRoomFragment(hash: string, fallbackWsUrl?: string): RoomCon
 
   if (trimmed.length === 0 || !trimmed.includes("=")) return null;
   const params = new URLSearchParams(trimmed);
+
+  // Invitation links (`#invite=...&room=...`) must be accepted before opening the room.
+  if (params.has("invite")) return null;
+
   const rawRoom = params.get("room");
 
   if (rawRoom === null || rawRoom.trim().length === 0) return null;

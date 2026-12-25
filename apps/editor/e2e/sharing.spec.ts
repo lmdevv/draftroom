@@ -144,7 +144,7 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
 
       if (adminToken === null) throw new Error("Expected initial server adminToken");
       await dialog.getByLabel("Server admin credential").fill(Redacted.value(adminToken));
-      await dialog.getByLabel("Anyone with the link can access").click();
+      await dialog.getByRole("radio", { name: /Anyone with the link can access/ }).click();
 
       await captureShot(pageAdmin, info, "share-local-upload.png");
 
@@ -227,7 +227,7 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
       await pageAdmin.getByTestId("share-button").click();
       await pageAdmin
         .getByTestId("share-dialog")
-        .getByLabel("Only team members can access")
+        .getByRole("radio", { name: /Only team members can access/ })
         .click();
 
       const accessError = pageGuest.getByTestId("collab-access-error");
@@ -345,10 +345,11 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
       const carolMail = sentNew.find((m) => m.to === "carol.bulk@example.com");
       expect(carolMail?.role).toBe("viewer");
 
-      // Browser B opens Bob's one-time invite link -> sees AcceptInviteDialog -> accepts!
+      // Browser B opens Bob's one-time invite link -> sees AcceptInviteDialog cleanly with no spurious error banner!
       await pageBob.goto(bobMail.inviteUrl);
       const acceptDialog = pageBob.getByTestId("accept-invite-dialog");
       await expect(acceptDialog).toBeVisible({ timeout: 10_000 });
+      await expect(pageBob.getByTestId("collab-access-error")).toHaveCount(0);
       await expect(acceptDialog).toContainText("bob.bulk@example.test");
       await expect(acceptDialog).toContainText("Editor");
 

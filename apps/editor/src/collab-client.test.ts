@@ -748,9 +748,9 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
       "pub-share-token",
     );
 
-    const invite = parseInviteFragment(
-      "#invite=one-time-tok&server=ws://127.0.0.1:4176/ws&room=room_clean",
-    );
+    const inviteHash = "#invite=one-time-tok&server=ws://127.0.0.1:4176/ws&room=room_clean";
+    expect(parseRoomFragment(inviteHash)).toBeNull();
+    const invite = parseInviteFragment(inviteHash);
 
     expect(invite?.roomId).toBe("room_clean");
     expect(invite !== null ? Redacted.value(invite.inviteToken) : null).toBe("one-time-tok");
