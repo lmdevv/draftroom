@@ -376,7 +376,7 @@ export class CommentStore {
   /** Mark a thread as read up to `timestamp` (defaults to the thread's latest activity). */
   markThreadRead(threadId: CommentThreadId, timestamp?: number): void {
     const thread = this.threads.find((item) => item.id === threadId);
-    const target = Math.max(timestamp ?? thread?.updatedAt ?? Date.now(), Date.now());
+    const target = timestamp ?? thread?.updatedAt ?? Date.now();
     const previous = this.readTimestamps.get(threadId) ?? 0;
 
     if (target <= previous) return;

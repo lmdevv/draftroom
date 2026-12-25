@@ -131,6 +131,24 @@ export function CommentOverlay({
             entry.thread.id === activeThreadId && entry.resolved.pageId === design.activePageId,
         );
 
+  const activeThread = activeItem?.thread;
+  const activeId = activeThread?.id ?? null;
+  const activeStatus = activeThread?.status ?? null;
+  const activeUpdatedAt = activeThread?.updatedAt ?? 0;
+
+  // Close the popover when a thread is resolved remotely while resolved threads are hidden.
+  useEffect(() => {
+    if (activeId === null) return;
+
+    if (activeStatus === "resolved" && !showResolved) {
+      onCloseThread();
+
+      return;
+    }
+
+    commentStore.markThreadRead(activeId, activeUpdatedAt);
+  }, [activeId, activeStatus, activeUpdatedAt, showResolved, onCloseThread]);
+
   const stageWidth = stage?.clientWidth ?? 960;
   const stageHeight = stage?.clientHeight ?? 640;
 

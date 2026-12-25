@@ -213,6 +213,19 @@ describe("CommentStore", () => {
     expect(reopened.ok).toBe(true);
     expect(store.getSnapshot().threads[0]?.status).toBe("open");
 
+    // markThreadRead with the same timestamp must be idempotent (never re-emit).
+    let notifications = 0;
+
+    const unsub = store.subscribe(() => {
+      notifications += 1;
+    });
+
+    const latestTs = store.getSnapshot().threads[0]?.updatedAt ?? 0;
+    store.markThreadRead(created.threadId, latestTs + 100);
+    store.markThreadRead(created.threadId, latestTs + 100);
+    unsub();
+    expect(notifications).toBe(1);
+
     // Switching to another local file isolates threads cleanly.
     store.loadOpenedFileComments(fileB, []);
     expect(store.getSnapshot().threads).toHaveLength(0);

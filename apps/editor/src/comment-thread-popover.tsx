@@ -86,7 +86,7 @@ function clampPopoverPosition(
 ): CSSProperties {
   const width = 316;
   const height = 380;
-  const left = Math.max(12, Math.min(screen.x + 28, Math.max(12, stageWidth - width - 12)));
+  const left = Math.max(12, Math.min(screen.x + 42, Math.max(12, stageWidth - width - 12)));
   const top = Math.max(12, Math.min(screen.y - 36, Math.max(12, stageHeight - height - 12)));
 
   return { left, top };

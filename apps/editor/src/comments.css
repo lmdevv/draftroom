@@ -458,6 +458,7 @@ main[data-comment-tool="true"] .stage {
   margin: 0;
   padding: 0;
   border: 0;
+  min-width: 280px;
   max-width: min(92vw, 960px);
   max-height: 90vh;
   background: #18181f;
@@ -496,6 +497,7 @@ main[data-comment-tool="true"] .stage {
 }
 
 .comment-lightbox-stage {
+  min-height: 160px;
   padding: 16px;
   display: flex;
   align-items: center;
