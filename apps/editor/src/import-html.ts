@@ -1,4 +1,4 @@
-import { inline, cloneTag, isImportTag } from "./html-tags.ts";
+import { inline, isCloneTag, isImportTag } from "./html-tags.ts";
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
@@ -312,9 +312,11 @@ function parse(
     ].find((candidate) => candidate !== null && candidate.trim() !== "");
 
     const hidden = element.hasAttribute("hidden") || style.display === "none";
-    const locked = element.hasAttribute("data-paper-locked");
 
-    if (tagName === cloneTag) {
+    const locked =
+      element.hasAttribute("data-paper-locked") || element.hasAttribute("data-draftroom-locked");
+
+    if (isCloneTag(tagName)) {
       const id = element.getAttribute("node-id");
 
       if (id === null || id.trim() === "")
@@ -477,10 +479,11 @@ function parse(
       children.every(
         (child) =>
           inline.has(child.tagName) &&
-          child.querySelector("x-paper-clone") === null &&
+          child.querySelector("x-paper-clone, x-draftroom-clone") === null &&
           !child.hasAttribute("hidden") &&
           child.style.display !== "none" &&
-          !child.hasAttribute("data-paper-locked"),
+          !child.hasAttribute("data-paper-locked") &&
+          !child.hasAttribute("data-draftroom-locked"),
       );
 
     const hint = element.getAttribute("data-draftroom-kind");
@@ -685,6 +688,30 @@ function parse(
       else label.append(...element.childNodes);
 
       if (label.textContent !== "") return visit(label, node, textType);
+
+      if (input) {
+        const textId = fresh();
+
+        const emptyLabel = newLayer(
+          textId,
+          "Text",
+          {
+            x: 0,
+            y: 0,
+            width: Math.max(1, node.width),
+            height: Math.ceil(textType.fontSize * 1.2),
+          },
+          node.id,
+        );
+
+        layers.push({
+          ...emptyLabel,
+          ...textProperties(textType),
+          text: "",
+          widthSizing: { mode: "hug", min: null, max: null },
+          heightSizing: { mode: "hug", min: null, max: null },
+        });
+      }
     } else {
       // A frame's clipping does not truncate each descendant's text.
       const childType: ImportedType = {

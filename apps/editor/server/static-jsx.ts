@@ -16,6 +16,7 @@ const attributes = new Set([
   "layer-name",
   "node-id",
   "data-paper-locked",
+  "data-draftroom-locked",
   "data-final-line",
   "type",
   "value",
@@ -40,7 +41,10 @@ function attribute(name: string, value: JSXAttribute["value"]) {
 
   if (!attributes.has(name)) return undefined;
 
-  if (value === null) return name === "hidden" || name === "data-paper-locked" ? "" : undefined;
+  if (value === null)
+    return name === "hidden" || name === "data-paper-locked" || name === "data-draftroom-locked"
+      ? ""
+      : undefined;
 
   // JSX text and quoted attribute tokens still contain their HTML entities in Oxc.
   if (value.type === "Literal") return value.value.replaceAll('"', "&quot;");

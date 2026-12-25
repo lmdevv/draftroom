@@ -249,7 +249,8 @@ type SnapshotImportResult = {
 
 const snapshotCsp = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:;";
 
-const draftroomMarkers = /data-draftroom-|layer-name\s*=|data-final-line|x-paper-clone/i;
+const draftroomMarkers =
+  /data-draftroom-|layer-name\s*=|data-final-line|x-paper-clone|x-draftroom-clone/i;
 
 const forbiddenFrameTags = new Set([
   "IFRAME",

@@ -1,9 +1,28 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
 import { copyLayers, indexBranches } from "./copy.ts";
-import { apply, newLayer } from "./index.ts";
-import { documentSchema, LayerId, validTree, type Layer, type Sheet } from "./model.ts";
-import { changePage, fromSheet, PageId, withSheet, type DesignFile } from "./pages.ts";
+import { apply, newLayer, reconcileTokens } from "./index.ts";
+import {
+  ColorTokenId,
+  documentSchema,
+  LayerId,
+  NumberVariableId,
+  ThemeModeId,
+  TypographyTokenId,
+  validTree,
+  type Layer,
+  type Sheet,
+} from "./model.ts";
+import {
+  changePage,
+  fromSheet,
+  PageId,
+  readDesign,
+  withSheet,
+  writeDesign,
+  type DesignFile,
+} from "./pages.ts";
+import { typographyOf } from "./typography.ts";
 
 const box = { x: 10, y: 20, width: 120, height: 80 };
 
@@ -413,3 +432,116 @@ it("traverses and clones deep branches iteratively without recursion limits", ()
   assert.equal(cloned.layers.at(-1)?.parent, id(`deep-${String(depth)}`));
   assert.isTrue(validTree(sheet(cloned.layers)));
 });
+
+it.effect(
+  "cloning token-bound branches keeps fresh IDs and reconciles bindings across theme modes",
+  () =>
+    Effect.gen(function* () {
+      const dark = ThemeModeId.make("dark");
+      const brand = ColorTokenId.make("brand");
+      const heading = TypographyTokenId.make("heading");
+      const cardWidth = NumberVariableId.make("card-width");
+
+      const baseHeading = {
+        fontSize: 28,
+        typography: typographyOf({ bold: true }),
+      };
+
+      const darkHeading = {
+        fontSize: 36,
+        typography: typographyOf({ bold: true }),
+      };
+
+      const darkScope = frame("dark-scope", null, {
+        name: "Dark scope",
+        themeMode: dark,
+      });
+
+      const card = frame("card", darkScope.id, {
+        name: "Card",
+        width: 240,
+        fill: "#aabbcc",
+        fillToken: brand,
+        numberBindings: { width: cardWidth },
+      });
+
+      const label = text("label", card.id, {
+        name: "Label",
+        text: "Hello",
+        fontSize: 36,
+        bold: true,
+        typography: darkHeading.typography,
+        typographyToken: heading,
+        fill: "#aabbcc",
+        fillToken: brand,
+      });
+
+      const file: DesignFile = {
+        version: 2,
+        name: "Tokens",
+        activePageId: PageId.make("p1"),
+        themeModes: [{ id: dark, name: "Dark" }],
+        colorTokens: [
+          {
+            id: brand,
+            name: "Brand",
+            value: "#112233",
+            overrides: [{ modeId: dark, value: "#aabbcc" }],
+          },
+        ],
+        typographyTokens: [
+          {
+            id: heading,
+            name: "Heading",
+            value: baseHeading,
+            overrides: [{ modeId: dark, value: darkHeading }],
+          },
+        ],
+        numberVariables: [
+          {
+            id: cardWidth,
+            name: "Card width",
+            value: 200,
+            overrides: [{ modeId: dark, value: 240 }],
+          },
+        ],
+        pages: [{ id: PageId.make("p1"), name: "Canvas", layers: [darkScope, card, label] }],
+      };
+
+      const sourceBranch = indexBranches(file)(card.id);
+      assert.isDefined(sourceBranch);
+
+      const cloned = copyLayers(sourceBranch, counter("tok"), () => ({
+        parent: null,
+        x: 320,
+        y: 40,
+        pins: null,
+      }));
+
+      const nextSheet = apply(
+        { version: 1, name: file.name, layers: file.pages[0].layers },
+        { kind: "add", layers: cloned.layers },
+      );
+
+      const reconciled = reconcileTokens(withSheet(file, nextSheet), file);
+      const roundTripped = yield* readDesign(yield* writeDesign(reconciled));
+      const clonedCard = roundTripped.pages[0].layers.find((layer) => layer.id === id("tok-1"));
+      const clonedLabel = roundTripped.pages[0].layers.find((layer) => layer.id === id("tok-2"));
+
+      assert.isDefined(clonedCard);
+      assert.isDefined(clonedLabel);
+      assert.notEqual(clonedCard.id, card.id);
+      assert.notEqual(clonedLabel.id, label.id);
+      assert.equal(clonedLabel.parent, clonedCard.id);
+
+      // Cloned into Base scope: bindings stay intact and values reconcile to Base mode
+      assert.equal(clonedCard.fillToken, brand);
+      assert.equal(clonedCard.fill, "#112233");
+      assert.equal(clonedCard.numberBindings?.width, cardWidth);
+      assert.equal(clonedCard.width, 200);
+      assert.equal(clonedLabel.fillToken, brand);
+      assert.equal(clonedLabel.fill, "#112233");
+      assert.equal(clonedLabel.typographyToken, heading);
+      assert.equal(clonedLabel.fontSize, 28);
+    }),
+);

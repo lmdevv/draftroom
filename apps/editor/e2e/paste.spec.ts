@@ -5,7 +5,20 @@ import {
   type Server,
   type ServerResponse,
 } from "node:http";
-import { Predicate } from "effect";
+import {
+  activePage,
+  ColorTokenId,
+  LayerId,
+  newLayer,
+  NumberVariableId,
+  PageId,
+  readDesign,
+  ThemeModeId,
+  TypographyTokenId,
+  typographyOf,
+  type DesignFile,
+} from "@draftroom/core";
+import { Effect, Predicate } from "effect";
 import { expect, test, type Page } from "@playwright/test";
 import { createRemoteImageHandler, remoteImagePath } from "../server/remote-image.ts";
 
@@ -741,4 +754,132 @@ test("HTML paste falls back to the host fetch endpoint for non-CORS images when 
     await stopLocalServer(hostProxy.server);
     await stopLocalServer(imageServer.server);
   }
+});
+
+test("native data-draftroom-locked, x-draftroom-clone, inputs and token-bound clones work end-to-end", async ({
+  page,
+}) => {
+  const dark = ThemeModeId.make("dark");
+  const brand = ColorTokenId.make("brand");
+  const heading = TypographyTokenId.make("heading");
+  const boxWidth = NumberVariableId.make("box-width");
+  const baseType = { fontSize: 24, typography: typographyOf({ bold: true }) };
+  const darkType = { fontSize: 32, typography: typographyOf({ bold: true }) };
+
+  const scope = {
+    ...newLayer(LayerId.make("scope"), "Frame", { x: 0, y: 0, width: 320, height: 180 }),
+    name: "Dark scope",
+    themeMode: dark,
+    fill: "#111827",
+  };
+
+  const badge = {
+    ...newLayer(LayerId.make("badge"), "Frame", { x: 20, y: 20, width: 220, height: 96 }, scope.id),
+    name: "Badge",
+    fill: "#ff6633",
+    fillToken: brand,
+    numberBindings: { width: boxWidth },
+  };
+
+  const title = {
+    ...newLayer(
+      LayerId.make("badge-title"),
+      "Text",
+      { x: 12, y: 12, width: 180, height: 40 },
+      badge.id,
+    ),
+    name: "Badge title",
+    text: "Tokenized",
+    fill: "#ff6633",
+    fillToken: brand,
+    fontSize: 32,
+    bold: true,
+    typography: darkType.typography,
+    typographyToken: heading,
+  };
+
+  const design: DesignFile = {
+    version: 2,
+    name: "Native clone",
+    activePageId: PageId.make("p1"),
+    themeModes: [{ id: dark, name: "Dark" }],
+    colorTokens: [
+      {
+        id: brand,
+        name: "Brand",
+        value: "#2255aa",
+        overrides: [{ modeId: dark, value: "#ff6633" }],
+      },
+    ],
+    typographyTokens: [
+      {
+        id: heading,
+        name: "Heading",
+        value: baseType,
+        overrides: [{ modeId: dark, value: darkType }],
+      },
+    ],
+    numberVariables: [
+      {
+        id: boxWidth,
+        name: "Box width",
+        value: 180,
+        overrides: [{ modeId: dark, value: 220 }],
+      },
+    ],
+    pages: [{ id: PageId.make("p1"), name: "Canvas", layers: [scope, badge, title] }],
+  };
+
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "native-clone.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(design)),
+  });
+  await expect(object(page, "Badge")).toBeVisible();
+
+  await paste(
+    page,
+    `<section layer-name="Native" style="display:flex;gap:10px;width:540px;height:140px;padding:12px">` +
+      `<x-draftroom-clone node-id="badge" layer-name="Cloned badge"></x-draftroom-clone>` +
+      `<div layer-name="Locked box" data-draftroom-locked style="width:60px;height:60px;background:#334155"></div>` +
+      `<div layer-name="Hidden box" hidden style="width:60px;height:60px;background:#475569"></div>` +
+      `<input layer-name="Search" placeholder="Find..." style="width:140px;height:36px">` +
+      `<input layer-name="Blank input" style="width:100px;height:36px">` +
+      `</section>`,
+  );
+
+  const clonedBadge = object(page, "Cloned badge");
+  await expect(clonedBadge).toBeVisible();
+  expect(await clonedBadge.getAttribute("data-id")).not.toBe("badge");
+
+  // Reconciled into Base theme mode while keeping all token bindings
+  await expect(clonedBadge).toHaveCSS("background-color", "rgb(34, 85, 170)");
+  await expect(clonedBadge).toHaveCSS("width", "180px");
+  await expect(clonedBadge.locator('[data-name="Badge title"]')).toHaveCSS("font-size", "24px");
+
+  // Native data-draftroom-locked, hidden, and inputs (including empty input -> frame + text child)
+  await expect(object(page, "Locked box")).toHaveCSS("pointer-events", "none");
+  await expect(object(page, "Hidden box")).toHaveCount(0);
+  await expect(button(page, "Hidden box")).toBeVisible();
+  await expect(object(page, "Search")).toHaveAttribute("data-kind", "Frame");
+  await expect(object(page, "Search").locator('[data-kind="Text"]')).toHaveText("Find...");
+  await expect(object(page, "Blank input")).toHaveAttribute("data-kind", "Frame");
+  await expect(object(page, "Blank input").locator('[data-kind="Text"]')).toHaveCount(1);
+
+  // Verify fresh IDs and preserved token bindings in persisted design
+  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+
+  if (raw === null) throw new Error("Missing autosave");
+  const savedLayers = activePage(await Effect.runPromise(readDesign(raw))).layers;
+  const savedClone = savedLayers.find((layer) => layer.name === "Cloned badge");
+  const savedCloneTitle = savedLayers.find((layer) => layer.parent === savedClone?.id);
+  expect(savedClone?.fillToken).toBe(brand);
+  expect(savedClone?.numberBindings?.width).toBe(boxWidth);
+  expect(savedCloneTitle?.typographyToken).toBe(heading);
+  expect(savedCloneTitle?.id).not.toBe("badge-title");
+
+  // Single undo removes the entire pasted section
+  await button(page, "Undo").click();
+  await expect(object(page, "Native")).toHaveCount(0);
 });
