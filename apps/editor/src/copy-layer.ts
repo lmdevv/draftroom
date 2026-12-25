@@ -135,14 +135,16 @@ export const copyLayer = Effect.fn("layer.copy")(function* (
     }
 
     case "png": {
-      const blob = yield* encodeImage(scene, node, "png", options.scale);
+      const { blob, missingFonts } = yield* encodeImage(scene, node, "png", options.scale);
 
       yield* Effect.tryPromise({
         try: () => navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]),
         catch: () => new ClipboardFailure(),
       });
 
-      return "Copied PNG";
+      return missingFonts.length > 0
+        ? "Copied PNG (missing fonts: " + missingFonts.join(", ") + ")"
+        : "Copied PNG";
     }
   }
 

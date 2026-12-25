@@ -32,3 +32,16 @@ The React best practices, performance optimization and debugging guides under `.
 ## Inter Variable
 
 The editor uses [Inter](https://github.com/rsms/inter) from `@fontsource-variable/inter`. HTML downloads that embed Inter include the package’s copyright notice and SIL Open Font License 1.1 in the stylesheet.
+
+## Google Brotli (RFC 7932 static dictionary)
+
+- **Source:** https://github.com/google/brotli (IETF RFC 7932 Appendix A)
+- **License:** MIT
+- **Copyright:** Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors
+- **Scope:** `apps/editor/src/brotli-dict.ts` embeds the 122,784-byte RFC 7932 Appendix A static dictionary (deflate-raw compressed) and Section 8 static transform table for client-side WOFF2 decompression when `DecompressionStream("brotli")` is unavailable. `apps/editor/src/brotli-decode.ts` was written from scratch directly from RFC 7932 and was not adapted from existing code.
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

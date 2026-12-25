@@ -101,29 +101,33 @@ test("offline desktop edits, saves, watches, loads local type and serves the liv
     await expect(name).toHaveValue("Mill");
     await expect(page.getByText(/Missing font/)).toBeVisible();
     await button(page, "Sign").click();
-    const type = page.getByLabel("Font family", { exact: true });
+    const type = page.getByRole("button", { name: "Font family", exact: true });
     const text = page.locator('[data-id="sign"]');
     const width = await text.evaluate((node) => node.getBoundingClientRect().width);
-
-    const local = await type.locator('option[value^="local:"]').evaluateAll((options) => {
-      const names = options.flatMap((option) =>
-        option instanceof HTMLOptionElement && option.label.endsWith("· Local")
-          ? [option.value]
-          : [],
-      );
-
-      return (
-        names.find((item) => /Liberation Mono|DejaVu Sans Mono|Courier New/.test(item)) ?? names[0]
-      );
-    });
-
-    if (local === undefined) throw new Error("No installed test font");
 
     const font = page.waitForResponse(
       (response) => response.url().startsWith(url.origin + "/fonts/") && response.ok(),
     );
 
-    await type.selectOption(local);
+    await type.click();
+    const search = page.getByRole("combobox", { name: "Search fonts" });
+    await search.fill("Mono");
+
+    let localOption = page
+      .locator('[role="menuitemradio"][data-family^="local:"]')
+      .filter({ hasText: /Liberation Mono|DejaVu Sans Mono|Courier New/ })
+      .first();
+
+    if ((await localOption.count()) === 0) {
+      await search.fill("");
+      localOption = page.locator('[role="menuitemradio"][data-family^="local:"]').first();
+    }
+
+    const local = await localOption.getAttribute("data-family");
+
+    if (local === null) throw new Error("No installed test font");
+
+    await localOption.click();
     await font;
     await page.evaluate(async () => document.fonts.ready.then(() => true));
     await expect(page.getByText(/Missing font/)).toHaveCount(0);
