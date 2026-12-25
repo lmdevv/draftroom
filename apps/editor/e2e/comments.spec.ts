@@ -655,27 +655,46 @@ test.describe("canvas comments and comment MCP tools", () => {
     await page.getByLabel("Open file").setInputFiles(savedPath);
     await expect(page.locator("[data-comment-pin]")).toHaveCount(1);
 
-    // Promote the local file + its comments to a shared room -> comments travel with it!
-    const promoted = await createMemberRoom(server, {
-      design: parsed.design,
-      comments: parsed.comments,
+    // Attach an image too, then share the file from the Share dialog. Its comments go with it.
+    await page.locator("[data-comment-pin]").first().click();
+    const popover = page.getByTestId("comment-thread-popover");
+    await popover.locator('input[type="file"]').setInputFiles({
+      name: "proof.png",
+      mimeType: "image/png",
+      buffer: VALID_PNG_BYTES,
     });
+    await popover.getByRole("button", { name: "Reply", exact: true }).click();
+    await expect(popover.getByRole("button", { name: "Open attachment proof.png" })).toBeVisible();
+    await popover.getByRole("button", { name: "Close thread" }).click();
 
-    const roomPage = await page.context().newPage();
+    if (server.adminToken === null) throw new Error("Expected the server admin credential");
+    await page.getByTestId("share-button").click();
+    const dialog = page.getByTestId("share-dialog");
+    await expect(dialog.getByTestId("share-upload-notice")).toContainText("1 comment thread");
+    await dialog.getByLabel("Collaboration server").fill(server.url);
+    await dialog.getByLabel("Your name").fill("Olive Owner");
+    await dialog.getByLabel("Your email").fill("olive@example.test");
+    await dialog.getByLabel("Server admin credential").fill(Redacted.value(server.adminToken));
+    await dialog.getByTestId("confirm-upload-share").click();
+    await expect(dialog.getByTestId("copy-share-link")).toBeVisible({ timeout: 10_000 });
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await waitSynced(page);
 
-    try {
-      await roomPage.goto(
-        roomUrl(server.wsUrl, promoted.roomId, promoted.aliceToken, "Alice", "#6346ed"),
-      );
-      await waitSynced(roomPage);
-      await expect(roomPage.locator("[data-comment-pin]")).toHaveCount(1);
-      await roomPage.locator("[data-comment-pin]").first().click();
-      await expect(roomPage.getByTestId("comment-thread-popover")).toContainText(
-        "Standalone local note",
-      );
-    } finally {
-      await roomPage.close();
-    }
+    await expect(page.locator("[data-comment-pin]")).toHaveCount(1);
+    await page.locator("[data-comment-pin]").first().click();
+    await expect(popover).toContainText("Standalone local note");
+    await expect(popover).toContainText("Olive Owner");
+    await expect(popover.getByRole("button", { name: "Open attachment proof.png" })).toBeVisible();
+
+    // The room sends image details only. A downloaded copy must still contain the image itself.
+    const roomDownloadPromise = page.waitForEvent("download");
+    await page.getByRole("button", { name: "Download document", exact: true }).click();
+    const roomCopy = await readE2eText(await (await roomDownloadPromise).path());
+    const reopened = await Effect.runPromise(readDesignWithComments(roomCopy));
+
+    expect(reopened.comments[0]?.messages[1]?.attachments[0]?.dataUrl).toBe(
+      "data:image/png;base64," + VALID_PNG_BYTES.toString("base64"),
+    );
   });
 
   test("exposes list_comment_threads, get_comment_thread, and set_comment_thread_status over MCP with read-only enforcement and untrusted-content marking", async ({

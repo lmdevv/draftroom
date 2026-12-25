@@ -334,6 +334,8 @@ export {
   CommentAttachmentId,
   CommentAttachmentMime,
   CommentAuthorId,
+  LOCAL_COMMENT_AUTHOR_ID,
+  mapThreadMessages,
   CommentAuthorSnapshot,
   CommentInvalidError,
   CommentLimitExceededError,

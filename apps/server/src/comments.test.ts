@@ -999,6 +999,22 @@ describe("Draftroom server comments", () => {
         ),
       );
 
+      // A hand-made upload that claims to come from another member.
+      const forgedThreads = await Effect.runPromise(
+        applyCommentAction(
+          [],
+          { id: CommentAuthorId.make("member:someone-else"), name: "Bob", color: "#e04f5f" },
+          1700000000000,
+          CommentAction.cases.CreateThread.make({
+            threadId: CommentThreadId.make("forged-t1"),
+            messageId: CommentMessageId.make("forged-m1"),
+            anchor: { kind: "page", pageId: PageId.make("canvas"), x: 1, y: 2 },
+            body: "I approve this",
+            attachments: [],
+          }),
+        ),
+      );
+
       const design = fromSheet({ version: 1, name: "Promoted", layers: [] });
       const adminToken = server.adminToken;
 
@@ -1030,7 +1046,7 @@ describe("Draftroom server comments", () => {
             "Content-Type": "application/json",
             Authorization: "Bearer " + created.sessionToken,
           },
-          body: JSON.stringify({ threads: localThreads }),
+          body: JSON.stringify({ threads: [...localThreads, ...forgedThreads] }),
         },
       );
 
@@ -1045,9 +1061,20 @@ describe("Draftroom server comments", () => {
         "#2563eb",
       );
 
-      expect(promotedSync.threads).toHaveLength(1);
-      expect(promotedSync.threads?.[0]?.id).toBe(CommentThreadId.make("local-t1"));
-      expect(promotedSync.threads?.[0]?.messages[0]?.body).toBe("Carried from local file");
+      expect(promotedSync.threads).toHaveLength(2);
+      const carried = promotedSync.threads?.find((thread) => thread.id === "local-t1");
+      expect(carried?.messages[0]?.body).toBe("Carried from local file");
+
+      // The person who shares the file owns their local comments under their verified name.
+      expect(carried?.messages[0]?.author).toMatchObject({
+        id: promotedSync.selfAuthorId,
+        name: "Owner",
+      });
+
+      // Anyone else's comments keep their name but are marked, and belong to no member.
+      const forged = promotedSync.threads?.find((thread) => thread.id === "forged-t1");
+      expect(forged?.messages[0]?.author.name).toBe("Bob (imported)");
+      expect(forged?.messages[0]?.author.id).toMatch(/^imported:/);
       await ownerClient.close();
     } finally {
       await server.close();

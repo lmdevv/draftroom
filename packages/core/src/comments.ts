@@ -66,6 +66,9 @@ export const CommentAuthorId = Schema.NonEmptyString.check(Schema.isMaxLength(12
 
 export type CommentAuthorId = typeof CommentAuthorId.Type;
 
+/** Author of comments written in a local file, before the file has members. */
+export const LOCAL_COMMENT_AUTHOR_ID = CommentAuthorId.make("local-author");
+
 /** Monotonic server-assigned sequence number for comment events in a room. */
 export const CommentSeq = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).pipe(
   Schema.brand("CommentSeq"),
@@ -260,6 +263,16 @@ export const CommentThread = Schema.Struct({
 );
 
 export type CommentThread = typeof CommentThread.Type;
+
+/** Copy a thread with every message changed by `change`. */
+export function mapThreadMessages(
+  thread: CommentThread,
+  change: (message: CommentMessage) => CommentMessage,
+): CommentThread {
+  const [first, ...rest] = thread.messages;
+
+  return { ...thread, messages: [change(first), ...rest.map(change)] };
+}
 
 /** Typed reason a server rejected a comment mutation. */
 export const CommentRejectReason = Schema.Literals([

@@ -1,4 +1,13 @@
-import { CommentAuthorId, type AccessRole, type CommentAuthorSnapshot } from "@draftroom/core";
+import { createHash } from "node:crypto";
+import {
+  CommentAuthorId,
+  LOCAL_COMMENT_AUTHOR_ID,
+  mapThreadMessages,
+  type AccessRole,
+  type CommentAuthorSnapshot,
+  type CommentMessage,
+  type CommentThread,
+} from "@draftroom/core";
 import type { AccessGrant } from "./access.ts";
 
 /**
@@ -44,4 +53,55 @@ export function toAuthorSnapshot(author: CommentAuthor): CommentAuthorSnapshot {
     name: author.name,
     color: author.color,
   };
+}
+
+const importedSuffix = " (imported)";
+
+/**
+ * Attribute comments uploaded with a local file. The uploader owns the ones they wrote. The server
+ * can't check who wrote the others, so they are marked as imported and belong to no member.
+ */
+export function attributeImportedThreads(
+  threads: readonly CommentThread[],
+  uploader: CommentAuthor,
+): readonly CommentThread[] {
+  const self = toAuthorSnapshot(uploader);
+
+  const attribute = (author: CommentAuthorSnapshot): CommentAuthorSnapshot => {
+    if (author.id === LOCAL_COMMENT_AUTHOR_ID || author.id === self.id) return self;
+
+    const name = author.name.endsWith(importedSuffix)
+      ? author.name.slice(0, -importedSuffix.length)
+      : author.name;
+
+    return {
+      id: CommentAuthorId.make(
+        "imported:" + createHash("sha256").update(author.id, "utf8").digest("hex").slice(0, 32),
+      ),
+      name: name.slice(0, 80 - importedSuffix.length) + importedSuffix,
+      color: author.color,
+    };
+  };
+
+  const attributeMessage = (message: CommentMessage): CommentMessage => ({
+    ...message,
+    author: attribute(message.author),
+    reactions: message.reactions.map((reaction) => {
+      const author = attribute({
+        id: reaction.authorId,
+        name: reaction.authorName,
+        color: self.color,
+      });
+
+      return { emoji: reaction.emoji, authorId: author.id, authorName: author.name };
+    }),
+  });
+
+  return threads.map((thread) => {
+    const attributed = mapThreadMessages(thread, attributeMessage);
+
+    return thread.resolvedBy === undefined
+      ? attributed
+      : { ...attributed, resolvedBy: attribute(thread.resolvedBy) };
+  });
 }

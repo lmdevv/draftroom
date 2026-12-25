@@ -1,6 +1,5 @@
-import { createServer } from "node:http";
 import { describe, expect, it } from "vitest";
-import { Predicate, Redacted, Schema } from "effect";
+import { Redacted, Schema } from "effect";
 import {
   ClientId,
   CommentAction,
@@ -9,7 +8,6 @@ import {
   CommentMessageId,
   CommentSeq,
   CommentThreadId,
-  fromSheet,
   OperationSeq,
   PageId,
   RoomId,
@@ -22,7 +20,7 @@ import {
 import { CollabClient } from "./collab-client.ts";
 import { createMemoryCollabStorage, createMemoryLockProvider } from "./collab-storage.ts";
 import { createMemoryCommentStorage } from "./comment-storage.ts";
-import { CommentStore, promoteLocalFileToRoom } from "./comment-store.ts";
+import { CommentStore } from "./comment-store.ts";
 import { FileId } from "./file-directory.ts";
 
 const encodeServer = Schema.encodeSync(Schema.fromJsonString(ServerMessage));
@@ -343,80 +341,59 @@ describe("CommentStore", () => {
     expect(store.getSnapshot().notice).toContain("limit");
   });
 
-  it("promotes a local design and its comment threads to a shared room via POST /api/rooms + comments/seed", async () => {
-    const store = new CommentStore();
-    store.loadOpenedFileComments(FileId.make("local-promote"), []);
-    store.createThread({ anchor: pageAnchor, body: "Carry me to the room", attachments: [] });
-
-    let roomBody = "";
-    let seedBody = "";
-
-    const server = createServer((req, res) => {
-      const chunks: Buffer[] = [];
-      req.on("data", (chunk: Buffer) => chunks.push(chunk));
-      req.on("end", () => {
-        const body = Buffer.concat(chunks).toString("utf8");
-
-        if (req.url === "/api/rooms") {
-          roomBody = body;
-          res.writeHead(201, { "Content-Type": "application/json" });
-          res.end(
-            JSON.stringify({
-              roomId: "promoted-room",
-              sessionToken: "owner-session-tok",
-              shareLink: { token: "share-tok" },
-            }),
-          );
-
-          return;
-        }
-
-        if (req.url === "/api/rooms/promoted-room/comments/seed") {
-          seedBody = body;
-          res.writeHead(200, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ ok: true, seeded: 1 }));
-
-          return;
-        }
-
-        res.writeHead(404).end();
-      });
+  it("does not show one room's comments in another room", async () => {
+    const store = new CommentStore({
+      storageBackend: createMemoryCommentStorage(),
+      lockProvider: createMemoryLockProvider(),
     });
 
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const first = makeCollabClient(RoomId.make("room-first"), "Alice", "#6346ed");
+    await store.startCollab(first);
+    store.createThread({ anchor: pageAnchor, body: "Only for the first room", attachments: [] });
+    expect(store.getSnapshot().threads).toHaveLength(1);
+    store.stopCollab();
 
-    try {
-      const addr = server.address();
+    const second = makeCollabClient(RoomId.make("room-second"), "Alice", "#6346ed");
+    await store.startCollab(second);
+    expect(store.getSnapshot().threads).toEqual([]);
+    expect(store.getSnapshot().pendingCount).toBe(0);
+    store.stopCollab();
+  });
 
-      if (addr === null || Predicate.isString(addr)) throw new Error("Expected TCP address");
+  it("keeps the room's comments with the local copy after leaving", async () => {
+    const store = new CommentStore({
+      storageBackend: createMemoryCommentStorage(),
+      lockProvider: createMemoryLockProvider(),
+    });
 
-      const result = await promoteLocalFileToRoom(
-        "http://127.0.0.1:" + String(addr.port),
-        fromSheet({ version: 1, name: "Local Deck", layers: [] }),
-        store.getThreadsForExport(),
-        "admin-tok",
-      );
+    const fileId = FileId.make("left-room-file");
+    store.setActiveLocalFile(fileId);
+    await store.startCollab(makeCollabClient(RoomId.make("room-left"), "Alice", "#6346ed"));
+    store.createThread({ anchor: pageAnchor, body: "Written in the room", attachments: [] });
+    store.stopCollab();
+    store.setActiveLocalFile(fileId);
 
-      expect(result.ok).toBe(true);
+    const snapshot = store.getSnapshot();
+    expect(snapshot.threads[0]?.messages[0]?.body).toBe("Written in the room");
+    expect(snapshot.isCollaborative).toBe(false);
+    expect(snapshot.role).toBe("editor");
+    expect(snapshot.canComment).toBe(true);
+    expect(snapshot.unsaved).toBe(true);
+  });
 
-      if (result.ok) {
-        expect(result.room.roomId).toBe(RoomId.make("promoted-room"));
-      }
+  it("knows when a local file has comments that are not in its saved copy", () => {
+    const store = new CommentStore();
+    store.loadOpenedFileComments(FileId.make("unsaved-comments"), []);
+    expect(store.getSnapshot().unsaved).toBe(false);
 
-      const designPayload = Schema.decodeSync(
-        Schema.fromJsonString(Schema.Struct({ design: Schema.Struct({ name: Schema.String }) })),
-      )(roomBody);
+    store.createThread({ anchor: pageAnchor, body: "First", attachments: [] });
+    expect(store.getSnapshot().unsaved).toBe(true);
 
-      const seedPayload = Schema.decodeSync(
-        Schema.fromJsonString(
-          Schema.Struct({ threads: Schema.Array(Schema.Struct({ id: Schema.String })) }),
-        ),
-      )(seedBody);
-
-      expect(designPayload.design.name).toBe("Local Deck");
-      expect(seedPayload.threads).toHaveLength(1);
-    } finally {
-      await new Promise<void>((resolve) => server.close(() => resolve()));
-    }
+    const written = store.getThreadsForExport();
+    store.createThread({ anchor: pageAnchor, body: "Added while saving", attachments: [] });
+    store.markSaved(written);
+    expect(store.getSnapshot().unsaved).toBe(true);
+    store.markSaved(store.getThreadsForExport());
+    expect(store.getSnapshot().unsaved).toBe(false);
   });
 });

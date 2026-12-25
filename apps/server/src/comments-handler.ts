@@ -3,6 +3,7 @@ import { Effect, Match, Option, Predicate, Schema } from "effect";
 import {
   canEditRole,
   CommentAttachmentId,
+  CommentAuthorSnapshot,
   CommentSeq,
   CommentThread,
   normalizeReplica,
@@ -17,7 +18,11 @@ import {
   type SyncPatch,
 } from "@draftroom/core";
 import type * as Access from "./access.ts";
-import type { CommentAuthor } from "./comments-author.ts";
+import {
+  attributeImportedThreads,
+  resolveCommentAuthor,
+  type CommentAuthor,
+} from "./comments-author.ts";
 import type { CommentStore } from "./comments-store.ts";
 import { clientAddress, createRateLimiter, type SlidingWindowLimiter } from "./rate-limit.ts";
 import type { StorageError } from "./storage.ts";
@@ -67,8 +72,11 @@ const decodeRoomId = Schema.decodeUnknownOption(RoomId);
 
 const decodeAttachmentId = Schema.decodeUnknownOption(CommentAttachmentId);
 
+const defaultAuthorColor = "#6346ed";
+
 const SeedCommentsBody = Schema.Struct({
   threads: Schema.Array(CommentThread),
+  authorColor: Schema.optionalKey(CommentAuthorSnapshot.fields.color),
 });
 
 const decodeSeedCommentsBody = Schema.decodeUnknownOption(Schema.fromJsonString(SeedCommentsBody), {
@@ -560,13 +568,20 @@ export async function handleCommentsHttpRequest(
     return true;
   }
 
+  const uploader = resolveCommentAuthor({
+    grant: grantResult.grant,
+    presenceColor: parsedBody.value.authorColor ?? defaultAuthorColor,
+  });
+
   const seeded = await Effect.runPromise(
-    ctx.commentStore.seedThreads(roomId, parsedBody.value.threads).pipe(
-      Effect.match({
-        onFailure: (error) => ({ ok: false as const, error }),
-        onSuccess: () => ({ ok: true as const }),
-      }),
-    ),
+    ctx.commentStore
+      .seedThreads(roomId, attributeImportedThreads(parsedBody.value.threads, uploader))
+      .pipe(
+        Effect.match({
+          onFailure: (error) => ({ ok: false as const, error }),
+          onSuccess: () => ({ ok: true as const }),
+        }),
+      ),
   );
 
   if (!seeded.ok) {

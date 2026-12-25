@@ -1,4 +1,4 @@
-import { Effect, Option, Predicate, Schema } from "effect";
+import { Effect, Predicate } from "effect";
 import {
   applyCommentAction,
   authorizeCommentAction,
@@ -12,25 +12,30 @@ import {
   DEFAULT_MAX_LOCAL_COMMENT_ATTACHMENT_BYTES,
   DEFAULT_MAX_LOCAL_COMMENT_MESSAGES,
   DEFAULT_MAX_LOCAL_COMMENT_THREADS,
+  LOCAL_COMMENT_AUTHOR_ID,
+  mapThreadMessages,
   OperationSeq,
-  RoomId,
   type AccessRole,
   type CommentAnchor,
   type CommentAttachment,
   type CommentAuthorSnapshot,
+  type CommentMessage,
   type CommentMutation,
   type CommentReactionEmoji,
   type CommentRejectReason,
   type CommentStatus,
   type CommentThread,
   type ConfirmedCommentEvent,
-  type DesignFile,
   type OpId,
   type PageId,
+  type RoomId,
 } from "@draftroom/core";
 import type { CollabClient } from "./collab-client.ts";
 import { type TabLockProvider } from "./collab-storage.ts";
-import { clearCommentAttachmentCache } from "./comment-attachments.ts";
+import {
+  clearCommentAttachmentCache,
+  loadCommentAttachmentDataUrl,
+} from "./comment-attachments.ts";
 import {
   loadCommentReadState,
   loadLocalFileComments,
@@ -55,6 +60,8 @@ export interface CommentStoreSnapshot {
   readonly isCollaborative: boolean;
   readonly readTimestamps: ReadonlyMap<CommentThreadId, number>;
   readonly notice: string | null;
+  /** True when a local file has comment changes that its saved copy lacks. */
+  readonly unsaved: boolean;
 }
 
 /** Result of creating a new comment thread. */
@@ -85,8 +92,6 @@ export interface CommentStoreOptions {
   readonly lockProvider?: TabLockProvider;
   readonly localLimits?: LocalCommentLimits;
 }
-
-const LOCAL_AUTHOR_ID = CommentAuthorId.make("local-author");
 
 const LOCAL_AUTHOR_NAME = "You";
 
@@ -150,103 +155,6 @@ function rebasePendingComments(
   return current;
 }
 
-const CreatedRoomSchema = Schema.Struct({
-  roomId: RoomId,
-  sessionToken: Schema.optionalKey(Schema.NonEmptyString),
-  shareLink: Schema.Struct({
-    token: Schema.NonEmptyString,
-  }),
-});
-
-const decodeCreatedRoom = Schema.decodeUnknownOption(CreatedRoomSchema);
-
-/** Credentials returned when promoting a local file (with its comment threads) to a shared room. */
-type PromotedRoom = {
-  readonly roomId: RoomId;
-  readonly sessionToken?: string;
-  readonly shareToken: string;
-};
-
-/**
- * Promote a local design file and its local comment threads into a new shared room via
- * `POST /api/rooms` followed by `POST /api/rooms/:roomId/comments/seed`, preserving all
- * thread anchors, replies, reactions, attachments, and status.
- */
-export async function promoteLocalFileToRoom(
-  serverHttpUrl: string,
-  design: DesignFile,
-  comments: readonly CommentThread[],
-  authToken?: string,
-): Promise<
-  | { readonly ok: true; readonly room: PromotedRoom }
-  | { readonly ok: false; readonly reason: string }
-> {
-  const baseUrl = serverHttpUrl.replace(/\/+$/, "");
-
-  try {
-    const response = await fetch(baseUrl + "/api/rooms", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(authToken !== undefined && { Authorization: "Bearer " + authToken }),
-      },
-      body: JSON.stringify({ design }),
-    });
-
-    if (!response.ok) {
-      return {
-        ok: false,
-        reason: "Server rejected room creation (" + String(response.status) + ")",
-      };
-    }
-
-    const parsed = decodeCreatedRoom(await response.json());
-
-    if (Option.isNone(parsed)) {
-      return { ok: false, reason: "Unexpected room creation response from server" };
-    }
-
-    const roomToken = parsed.value.sessionToken ?? authToken;
-
-    if (comments.length > 0) {
-      const seedResponse = await fetch(
-        baseUrl + "/api/rooms/" + encodeURIComponent(parsed.value.roomId) + "/comments/seed",
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            ...(roomToken !== undefined && { Authorization: "Bearer " + roomToken }),
-          },
-          body: JSON.stringify({ threads: comments }),
-        },
-      );
-
-      if (!seedResponse.ok) {
-        return {
-          ok: false,
-          reason: "Server rejected seeding comments (" + String(seedResponse.status) + ")",
-        };
-      }
-    }
-
-    return {
-      ok: true,
-      room: {
-        roomId: parsed.value.roomId,
-        ...(parsed.value.sessionToken !== undefined && {
-          sessionToken: parsed.value.sessionToken,
-        }),
-        shareToken: parsed.value.shareLink.token,
-      },
-    };
-  } catch (error) {
-    return {
-      ok: false,
-      reason: error instanceof Error ? error.message : "Could not reach collaboration server",
-    };
-  }
-}
-
 /**
  * Reactive comment store supporting both collaborative rooms (with IndexedDB offline queueing,
  * idempotent `OpId`s, optimistic rebasing, and reconnect catch-up) and standalone local files
@@ -264,7 +172,7 @@ export class CommentStore {
   private clientId: ClientId = ClientId.make(crypto.randomUUID());
   private nextOpSeq = 1;
   private lastCommentSeq: CommentSeq = CommentSeq.make(0);
-  private selfAuthorId: CommentAuthorId = LOCAL_AUTHOR_ID;
+  private selfAuthorId: CommentAuthorId = LOCAL_COMMENT_AUTHOR_ID;
   private selfAuthorName: string = LOCAL_AUTHOR_NAME;
   private selfAuthorColor: string = LOCAL_AUTHOR_COLOR;
   private role: AccessRole = "editor";
@@ -274,6 +182,8 @@ export class CommentStore {
   private confirmed: readonly CommentThread[] = [];
   private pending: CommentMutation[] = [];
   private threads: readonly CommentThread[] = [];
+  /** Threads as they were when the local file was last loaded or saved. */
+  private savedThreads: readonly CommentThread[] = [];
   private readTimestamps: ReadonlyMap<CommentThreadId, number> = new Map();
   private notice: string | null = null;
 
@@ -307,6 +217,67 @@ export class CommentStore {
     return this.threads;
   }
 
+  /**
+   * Threads for a downloaded copy, with room images loaded from the server. A room sends only image
+   * details, so `missingImages` counts the ones that could not be loaded.
+   */
+  async loadThreadsForExport(): Promise<{
+    readonly threads: readonly CommentThread[];
+    readonly missingImages: number;
+  }> {
+    const threads = this.threads;
+    const remote = new Map<CommentAttachment["id"], CommentAttachment>();
+
+    for (const thread of threads) {
+      for (const message of thread.messages) {
+        for (const attachment of message.attachments) {
+          if (attachment.dataUrl === undefined) remote.set(attachment.id, attachment);
+        }
+      }
+    }
+
+    if (remote.size === 0) return { threads, missingImages: 0 };
+
+    const loaded = await Effect.runPromise(
+      Effect.forEach(
+        Array.from(remote.values()),
+        (attachment) =>
+          Effect.promise(() => loadCommentAttachmentDataUrl(attachment)).pipe(
+            Effect.map((dataUrl) => [attachment.id, dataUrl] as const),
+          ),
+        { concurrency: 4 },
+      ),
+    );
+
+    const images = new Map(loaded);
+
+    const withImages = (message: CommentMessage): CommentMessage => ({
+      ...message,
+      attachments: message.attachments.map((attachment) => {
+        const dataUrl = attachment.dataUrl ?? images.get(attachment.id) ?? null;
+
+        return dataUrl === null ? attachment : { ...attachment, dataUrl };
+      }),
+    });
+
+    return {
+      threads: threads.map((thread) => mapThreadMessages(thread, withImages)),
+      missingImages: loaded.filter(([, dataUrl]) => dataUrl === null).length,
+    };
+  }
+
+  /** Record that `threads` are now in the saved file. Later changes stay unsaved. */
+  markSaved(threads: readonly CommentThread[]): void {
+    this.savedThreads = threads;
+    this.emit();
+  }
+
+  /** Show a dismissible comment warning. */
+  reportNotice(message: string): void {
+    this.notice = message;
+    this.emit();
+  }
+
   /** Clear the latest user-facing comment warning/error notice. */
   clearNotice(): void {
     if (this.notice === null) return;
@@ -325,6 +296,11 @@ export class CommentStore {
     const generation = ++this.startGeneration;
     this.collabClient = client;
     this.roomId = snap.roomId;
+    this.lastCommentSeq = CommentSeq.make(0);
+    this.confirmed = [];
+    this.pending = [];
+    this.threads = [];
+    this.savedThreads = [];
     this.role = snap.role;
     this.isAnonymous = snap.isAnonymous;
     this.canComment = !snap.isAnonymous;
@@ -433,17 +409,24 @@ export class CommentStore {
   setActiveLocalFile(fileId: FileId): void {
     if (this.collabClient !== null) return;
 
-    if (this.activeFileId === fileId) return;
+    // Leaving a room keeps its document in this file, so its comments stay with it.
+    const leftRoom = this.roomId !== null;
+
+    if (this.activeFileId === fileId && !leftRoom) return;
+    this.roomId = null;
     this.activeFileId = fileId;
     this.role = "editor";
     this.isAnonymous = false;
     this.canComment = true;
-    this.selfAuthorId = LOCAL_AUTHOR_ID;
+    this.selfAuthorId = LOCAL_COMMENT_AUTHOR_ID;
     this.selfAuthorName = LOCAL_AUTHOR_NAME;
     this.selfAuthorColor = LOCAL_AUTHOR_COLOR;
-    this.confirmed = loadLocalFileComments(fileId);
+    this.confirmed = leftRoom ? this.threads : loadLocalFileComments(fileId);
     this.pending = [];
     this.threads = this.confirmed;
+    this.savedThreads = leftRoom ? [] : this.confirmed;
+
+    if (leftRoom) saveLocalFileComments(fileId, this.confirmed);
     this.readTimestamps = loadCommentReadState("file:" + fileId);
     this.notice = null;
     this.emit();
@@ -456,12 +439,13 @@ export class CommentStore {
     this.role = "editor";
     this.isAnonymous = false;
     this.canComment = true;
-    this.selfAuthorId = LOCAL_AUTHOR_ID;
+    this.selfAuthorId = LOCAL_COMMENT_AUTHOR_ID;
     this.selfAuthorName = LOCAL_AUTHOR_NAME;
     this.selfAuthorColor = LOCAL_AUTHOR_COLOR;
     this.confirmed = threads;
     this.pending = [];
     this.threads = threads;
+    this.savedThreads = threads;
     this.readTimestamps = loadCommentReadState("file:" + fileId);
     this.notice = null;
     saveLocalFileComments(fileId, threads);
@@ -952,6 +936,7 @@ export class CommentStore {
       isCollaborative: this.collabClient !== null,
       readTimestamps: this.readTimestamps,
       notice: this.notice,
+      unsaved: this.collabClient === null && this.threads !== this.savedThreads,
     };
   }
 

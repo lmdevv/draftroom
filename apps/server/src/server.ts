@@ -252,6 +252,14 @@ function mapAccessDeniedToWs(error: Access.AccessDenied): WsAccessRejection {
   return error.code satisfies never;
 }
 
+/** Path of a request, or null when its target is malformed (`//` is not a valid URL, for example). */
+function requestPathname(req: IncomingMessage): string | null {
+  const base = "http://127.0.0.1";
+  const target = req.url ?? "/";
+
+  return URL.canParse(target, base) ? new URL(target, base).pathname : null;
+}
+
 function parseBearer(header: string | undefined): Redacted.Redacted | undefined {
   if (header === undefined) return undefined;
   const match = /^Bearer\s+(\S+)$/i.exec(header.trim());
@@ -1235,6 +1243,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           if (isClientClosed(client)) return;
 
           // Re-verify live membership and role from the Access service before committing.
+          const roleVersion = client.roleVersion;
+
           const liveAuth = await Effect.runPromise(
             access
               .authorize({
@@ -1279,7 +1289,12 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
           if (isClientClosed(client)) return;
 
-          const liveGrant = liveAuth.grant;
+          // A role change that arrived during the check is newer than the checked role.
+          const liveGrant =
+            client.roleVersion === roleVersion
+              ? liveAuth.grant
+              : { ...liveAuth.grant, role: client.role };
+
           client.role = liveGrant.role;
           client.grant = liveGrant;
           client.identity = {
@@ -1511,7 +1526,13 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       return;
     }
 
-    const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    const pathname = requestPathname(req);
+
+    if (pathname === null) {
+      res.writeHead(400).end();
+
+      return;
+    }
 
     if (req.method === "GET" && pathname === "/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -1577,7 +1598,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   });
 
   httpServer.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    const pathname = requestPathname(req);
 
     if (pathname !== "/ws" && pathname !== "/collab") {
       socket.write("HTTP/1.1 404 Not Found\r\n\r\n");

@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
-import { Redacted } from "effect";
-import type { CommentAttachment, RoomId } from "@draftroom/core";
+import { Predicate, Redacted } from "effect";
+import {
+  isValidCommentAttachmentDataUrl,
+  type CommentAttachment,
+  type RoomId,
+} from "@draftroom/core";
 import { collab } from "./collab-client.ts";
 
 const objectUrlCache = new Map<string, string>();
@@ -74,6 +78,40 @@ async function fetchAuthorizedAttachmentUrl(
   inflightFetches.set(key, task);
 
   return task;
+}
+
+function blobToDataUrl(blob: Blob): Promise<string | null> {
+  return new Promise((resolve) => {
+    const reader = new FileReader();
+    reader.addEventListener("load", () => {
+      resolve(Predicate.isString(reader.result) ? reader.result : null);
+    });
+    reader.addEventListener("error", () => resolve(null));
+    reader.readAsDataURL(blob);
+  });
+}
+
+/** Load a room image as a data URL so a downloaded file still contains it. Null when unavailable. */
+export async function loadCommentAttachmentDataUrl(
+  attachment: CommentAttachment,
+): Promise<string | null> {
+  const { roomId, httpUrl } = collab.getSnapshot();
+
+  if (roomId === null || httpUrl === null) return null;
+  const url = await fetchAuthorizedAttachmentUrl(httpUrl, roomId, attachment.id);
+
+  if (url === null) return null;
+
+  try {
+    const response = await fetch(url);
+    const dataUrl = await blobToDataUrl(await response.blob());
+
+    return dataUrl !== null && isValidCommentAttachmentDataUrl(attachment.mimeType, dataUrl)
+      ? dataUrl
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /**

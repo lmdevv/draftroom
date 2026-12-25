@@ -8,7 +8,7 @@ Draftroom's multiplayer foundation (`0002-collaboration.md`) syncs the design tr
 
 Constraints and goals:
 
-1. **Separation from document state**: Comment threads must never enter the design file's undo/redo history, dirty state, or document `Replica` patches.
+1. **Separation from document state**: Comment threads must never enter the design file's undo/redo history or document `Replica` patches. In the desktop app a new comment does mark the file as unsaved, because comments are saved in the file.
 2. **Exact anchoring**: A pin attaches either to a layer (normalized local offset with fallback world coordinates) or to a page world coordinate. Layer-anchored pins follow moves, resizes, rotations, flips (`flipX`/`flipY`, including inside flipped and rotated ancestor frames), and page transfers. When a layer is deleted in a shared room, the server computes and saves its last world position from the pre-delete document so clients cannot spoof or race over fallback coordinates.
 3. **Verified identity & server-enforced roles**: Author `id` is always the verified `principalId` and author `name` comes from the verified `AccessGrant.displayName` — never from client-chosen `clientId`, presence names, or `getConnectionIdentity(roomId, clientId)`. Commenting is gated on `authSource.kind === "member"` (plus legacy `"roomToken"`), so all `shareLink` visitors (both anonymous guests and signed-in members of other teams) are read-only.
 4. **True deletion & edit purging**: Deleting a message or replacing its text via edit purges all prior copies from SQLite (with `PRAGMA secure_delete = ON`), WAL after checkpoint, and `comment_events` so catch-up sync never leaks deleted or replaced content.
@@ -93,11 +93,13 @@ Key behaviors:
 
 ### 5. Local files, offline queue, and room promotion
 
-- **Separate from `DesignFile` in memory**: `DesignFile` does not store `comments`, guaranteeing comments never enter `session.ts` undo/redo history, `desktop-bridge.ts` dirty state, or document `Replica` patches.
+- **Separate from `DesignFile` in memory**: `DesignFile` does not store `comments`, so comments never enter `session.ts` undo/redo history or document `Replica` patches. `CommentStore` tracks `unsaved` separately and `desktop-bridge.ts` adds it to the file's unsaved state.
 - **Local browser storage**: Standalone files persist comments in `localStorage` (`draftroom.local-comments.v1`) keyed by `FileId`, independent of `draftroom.document.v1`.
 - **Saved `.draftroom.json` / `.draftroom` files**: `writeDesignWithComments(design, threads)` embeds an optional top-level `comments` array only when threads exist; when empty, output is byte-identical to `writeDesign`. `readDesignWithComments(source)` validates both v1/v2 designs and optional `comments` with Effect Schema (never silently discarding corrupt comment payloads). `readDesign` also validates and strips optional `comments` so older call sites keep opening files saved with comments.
 - **Offline queueing in rooms**: `apps/editor/src/comment-storage.ts` persists room comment snapshots and per-tab pending `CommentMutation` queues in IndexedDB (`draftroom.comments.v1`) with Web Lock adoption, mirroring `collab-storage.ts`. Pending mutations rebase optimistically over confirmed threads and replay idempotently on reconnect.
-- **Promoting a local file to a room**: `CollabServer.createRoom({ design, comments })` and `POST /api/rooms/:roomId/comments/seed` (editor/admin member only) seed local threads into an empty room so local threads travel with the promoted document.
+- **Promoting a local file to a room**: `CollabServer.createRoom({ design, comments })` and `POST /api/rooms/:roomId/comments/seed` (editor/admin member only) seed local threads into an empty room so local threads travel with the promoted document. The Share dialog does this before it opens the room and says how many threads are uploaded. The server gives the uploader's own comments their verified identity. It can't check who wrote the others, so it adds “(imported)” to their names and gives them an ID that no member has.
+- **Downloading from a room**: rooms send image details only, so the download loads each comment image first and says how many could not be loaded.
+- **Changing rooms**: opening a room clears the previous room's threads. Leaving a room keeps its threads with the local copy of the document.
 
 ### 6. Canvas UI, shortcuts, accessibility, and unread state
 

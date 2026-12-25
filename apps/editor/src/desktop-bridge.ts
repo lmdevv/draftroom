@@ -1,4 +1,11 @@
-import { createContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  createContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Effect, Option, Redacted, Schema } from "effect";
 import {
   fromSheet,
@@ -182,7 +189,9 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   const [ready, setReady] = useState(false);
   const [recent, setRecent] = useState<readonly string[]>([]);
   const [families, setFamilies] = useState<readonly Family[]>([]);
-  const dirty = saved !== design;
+  const pendingComments = useRef(commentStore.getThreadsForExport());
+  const comments = useSyncExternalStore(commentStore.subscribe, commentStore.getSnapshot);
+  const dirty = saved !== design || comments.unsaved;
 
   function settleSave(outcome: typeof IpcSaveOutcome.Type) {
     if (!saveInFlight.current) return;
@@ -271,6 +280,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     }
 
     pending.current = current;
+    pendingComments.current = commentStore.getThreadsForExport();
 
     if (!send(request.Save.make({ path: target, source: encoded.value, overwrite }))) {
       pending.current = null;
@@ -517,7 +527,11 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       },
       Saved: (next) => {
         session.clearMessage();
-        const stillDirty = pending.current !== session.get().design;
+        commentStore.markSaved(pendingComments.current);
+
+        const stillDirty =
+          pending.current !== session.get().design || commentStore.getSnapshot().unsaved;
+
         send(request.Dirty.make({ dirty: stillDirty }));
         setSaved(pending.current);
         pending.current = null;
@@ -693,7 +707,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     const timer = window.setTimeout(pushSnapshot, 120);
 
     return () => window.clearTimeout(timer);
-  }, [design, path, dirty, conflict, ready]);
+  }, [design, comments.threads, path, dirty, conflict, ready]);
 
   if (!desktopKey) return null;
 

@@ -1559,16 +1559,29 @@ export const session = {
         }),
       ),
     ),
-  download: () =>
-    Effect.runSync(
-      SubscriptionRef.get(state).pipe(
-        Effect.flatMap(({ design }) =>
-          writeDesignWithComments(design, commentStore.getThreadsForExport()).pipe(
+  download: () => {
+    const { design } = Effect.runSync(SubscriptionRef.get(state));
+
+    // Comments in a room refer to images on the server. Load them before writing the copy.
+    void Effect.runPromise(
+      Effect.promise(() => commentStore.loadThreadsForExport()).pipe(
+        Effect.flatMap(({ threads, missingImages }) =>
+          writeDesignWithComments(design, threads).pipe(
             Effect.flatMap((json) =>
               download(
                 new Blob([json], { type: "application/json" }),
                 design.name + ".draftroom.json",
               ),
+            ),
+            Effect.tap(() =>
+              missingImages === 0
+                ? Effect.void
+                : report(
+                    "Downloaded, but " +
+                      String(missingImages) +
+                      (missingImages === 1 ? " comment image" : " comment images") +
+                      " could not be loaded from the server",
+                  ),
             ),
           ),
         ),
@@ -1577,5 +1590,6 @@ export const session = {
           SchemaError: () => report("Could not encode document"),
         }),
       ),
-    ),
+    );
+  },
 };
