@@ -1,5 +1,5 @@
 import { GridAutoTracks, GridPlacement, GridTracks, type Layer } from "@draftroom/core";
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 import { useState } from "react";
 import { NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
 import "./grid-controls.css";
@@ -150,7 +150,9 @@ export function GridControls({
       <NumberField
         label="Padding"
         value={layout.padding}
-        onCommit={(padding) => update(layer.id, { layout: { ...layout, padding } })}
+        onCommit={(padding) =>
+          update(layer.id, { layout: { ...Struct.omit(layout, ["paddingSides"]), padding } })
+        }
       />
     </>
   );

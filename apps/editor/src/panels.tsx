@@ -1,3 +1,4 @@
+import { Struct } from "effect";
 import { GridControls, GridCellControls } from "./grid-controls.tsx";
 import "./frame-controls.css";
 import "./layer-tree.css";
@@ -492,7 +493,9 @@ function FrameControls({ layer }: { layer: Layer }) {
             <NumberField
               label="Padding"
               value={stack.padding}
-              onCommit={(padding) => update(layer.id, { layout: { ...stack, padding } })}
+              onCommit={(padding) =>
+                update(layer.id, { layout: { ...Struct.omit(stack, ["paddingSides"]), padding } })
+              }
             />
             {wrap?.enabled === true ? (
               <SelectField

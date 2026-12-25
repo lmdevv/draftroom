@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useState, type RefObject } from "react";
 import {
   editableRoots,
   type Anchor,
@@ -8,7 +8,7 @@ import {
   type Point,
   type Sheet,
 } from "@draftroom/core";
-import { insideParent, localPoint, type Scene } from "./geometry.ts";
+import { indexScene, insideParent, localPoint, type Scene } from "./geometry.ts";
 import { relativePose, worldPose } from "./hierarchy.ts";
 import { pixelSnapping } from "./pixel-snapping.ts";
 import { drawPath, refitPath, toggleCurve, penDrag, type Contour } from "./pen-motion.ts";
@@ -25,7 +25,14 @@ type Mode =
       nodes: readonly Anchor[];
       source: Sheet["layers"];
     }
-  | { kind: "edit"; scene: Scene; id: LayerId; selected: number; contour: number };
+  | {
+      kind: "edit";
+      source: Sheet["layers"];
+      scene: Scene;
+      id: LayerId;
+      selected: number;
+      contour: number;
+    };
 
 type Drag = {
   source: readonly Anchor[];
@@ -80,6 +87,7 @@ function targetOf(target: EventTarget | null) {
 
 type Options = {
   doc: Sheet;
+  stage: RefObject<HTMLElement | null>;
   tool: Tool;
   zoom: number;
   snap: boolean;
@@ -90,15 +98,34 @@ type Options = {
 };
 
 /** Drawing stays local until completion. Editing previews one change against the pressed path. */
-export function usePen({ doc, tool, zoom, snap, selection, select, choose, fresh }: Options) {
+export function usePen({
+  doc,
+  stage,
+  tool,
+  zoom,
+  snap,
+  selection,
+  select,
+  choose,
+  fresh,
+}: Options) {
   const [mode, setMode] = useState<Mode | null>(null);
   const [drag, setDrag] = useState<Drag | null>(null);
   const [cursor, setCursor] = useState<Point | null>(null);
 
-  const layer =
+  // Flex and grid paths retain free-position coordinates in the file. Re-measure after
+  // a committed edit reflows the frame, keeping the pressed scene stable during a drag.
+  useLayoutEffect(() => {
+    if (mode?.kind !== "edit" || mode.source === doc.layers) return;
+    setMode({ ...mode, source: doc.layers, scene: indexScene(doc, stage.current ?? undefined) });
+  }, [mode, doc, stage]);
+
+  const saved =
     mode?.kind === "edit" && selection.size === 1 && selection.has(mode.id)
       ? editableRoots(doc.layers, selection)[0]
       : undefined;
+
+  const layer = saved && mode ? mode.scene.byId.get(saved.id) : undefined;
 
   const frame =
     mode?.kind === "draw"
@@ -292,7 +319,7 @@ export function usePen({ doc, tool, zoom, snap, selection, select, choose, fresh
     dragging: drag !== null,
     cancel: () => setDrag(null),
     edit: (scene: Scene, id: LayerId) => {
-      setMode({ kind: "edit", id, scene, selected: 0, contour: 0 });
+      setMode({ kind: "edit", source: doc.layers, id, scene, selected: 0, contour: 0 });
       setDrag(null);
     },
     overlay: frame

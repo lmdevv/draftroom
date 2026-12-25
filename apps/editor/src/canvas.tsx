@@ -348,6 +348,7 @@ export function Canvas({
 
   const pen = usePen({
     doc,
+    stage,
     tool,
     zoom: camera.zoom,
     snap: snapPixels,
