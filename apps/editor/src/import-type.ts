@@ -1,4 +1,15 @@
-import { colorSpaceOf, isTypeMetric, type Layer, type Typography } from "@draftroom/core";
+import { Option, Schema } from "effect";
+import {
+  colorSpaceOf,
+  FontAxes,
+  FontFeatures,
+  isTypeMetric,
+  TextUnderline,
+  underlineBounds,
+  underlineStyles,
+  type Layer,
+  type Typography,
+} from "@draftroom/core";
 import { webFontFor } from "./web-fonts.ts";
 import { importColor, importStroke } from "./import-paint.ts";
 
@@ -266,6 +277,160 @@ function parseTruncation(
   return { overflow: visible ? "visible" : inherited.overflow, lines: inherited.lines };
 }
 
+const decodeAxes = Schema.decodeUnknownOption(FontAxes);
+
+const decodeFeatures = Schema.decodeUnknownOption(FontFeatures);
+
+const decodeUnderline = Schema.decodeUnknownOption(TextUnderline);
+
+const underlineStyleSet = new Set<string>(underlineStyles);
+
+function parseOpticalSizing(
+  raw: string,
+  inherited: Typography["opticalSizing"],
+): Typography["opticalSizing"] {
+  const value = raw.trim().toLowerCase();
+
+  if (value === "auto" || value === "none") return value;
+
+  return inherited;
+}
+
+function parseVariationSettings(raw: string, inherited: Typography["axes"]): Typography["axes"] {
+  const value = raw.trim();
+
+  if (value === "") return inherited;
+
+  if (value.toLowerCase() === "normal") return undefined;
+
+  const entries: Record<string, number> = {};
+
+  for (const part of value.split(",")) {
+    const match = /^\s*["']([^"']{4})["']\s+([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*$/.exec(part);
+
+    if (match?.[1] === undefined || match[2] === undefined) return inherited;
+    const num = Number.parseFloat(match[2]);
+
+    if (!Number.isFinite(num)) return inherited;
+    entries[match[1]] = num;
+  }
+
+  if (Object.keys(entries).length === 0) return inherited;
+
+  return Option.getOrElse(decodeAxes(entries), () => inherited);
+}
+
+function parseFeatureSettings(
+  raw: string,
+  inherited: Typography["features"],
+): Typography["features"] {
+  const value = raw.trim();
+
+  if (value === "") return inherited;
+
+  if (value.toLowerCase() === "normal") return undefined;
+
+  const entries: Record<string, number> = {};
+
+  for (const part of value.split(",")) {
+    const match = /^\s*["']([^"']{4})["'](?:\s+(on|off|\d+))?\s*$/i.exec(part);
+
+    if (match?.[1] === undefined) return inherited;
+    const rawVal = match[2]?.toLowerCase();
+
+    const num =
+      rawVal === undefined || rawVal === "on"
+        ? 1
+        : rawVal === "off"
+          ? 0
+          : Number.parseInt(rawVal, 10);
+
+    if (!Number.isInteger(num)) return inherited;
+    entries[match[1]] = num;
+  }
+
+  if (Object.keys(entries).length === 0) return inherited;
+
+  return Option.getOrElse(decodeFeatures(entries), () => inherited);
+}
+
+function parseUnderline(
+  style: CSSStyleDeclaration,
+  fontSize: number,
+  inherited: Typography["underline"],
+): Typography["underline"] {
+  const rawColor = style.textDecorationColor.trim();
+  const rawThickness = style.textDecorationThickness.trim().toLowerCase();
+  const rawOffset = style.textUnderlineOffset.trim().toLowerCase();
+  const rawStyle = style.textDecorationStyle.trim().toLowerCase();
+
+  if (rawColor === "" && rawThickness === "" && rawOffset === "" && rawStyle === "") {
+    return inherited;
+  }
+
+  let color = inherited?.color;
+  let thickness = inherited?.thickness;
+  let offset = inherited?.offset;
+  let lineStyle = inherited?.style;
+
+  if (rawColor !== "") {
+    const lower = rawColor.toLowerCase();
+
+    if (lower === "currentcolor" || lower === "initial" || lower === "auto") {
+      color = undefined;
+    } else {
+      const paint = parseCssPaint(rawColor);
+
+      if (paint?.kind === "solid") color = paint.color;
+    }
+  }
+
+  if (rawThickness !== "") {
+    if (rawThickness === "auto" || rawThickness === "from-font") {
+      thickness = undefined;
+    } else {
+      const px = lengthInPixels(rawThickness, fontSize);
+
+      if (
+        px !== undefined &&
+        px >= underlineBounds.thicknessMin &&
+        px <= underlineBounds.thicknessMax
+      ) {
+        thickness = cleanNumber(px);
+      }
+    }
+  }
+
+  if (rawOffset !== "") {
+    if (rawOffset === "auto") {
+      offset = undefined;
+    } else {
+      const px = lengthInPixels(rawOffset, fontSize);
+
+      if (px !== undefined && px >= underlineBounds.offsetMin && px <= underlineBounds.offsetMax) {
+        offset = cleanNumber(px);
+      }
+    }
+  }
+
+  if (rawStyle !== "" && underlineStyleSet.has(rawStyle)) {
+    const matched = underlineStyles.find((item) => item === rawStyle);
+
+    if (matched !== undefined) lineStyle = matched;
+  }
+
+  const next = {
+    ...(color !== undefined && { color }),
+    ...(thickness !== undefined && { thickness }),
+    ...(offset !== undefined && { offset }),
+    ...(lineStyle !== undefined && { style: lineStyle }),
+  };
+
+  if (Object.keys(next).length === 0) return undefined;
+
+  return Option.getOrElse(decodeUnderline(next), () => inherited);
+}
+
 function parseColor(raw: string, inherited: ConcretePaint): ConcretePaint {
   const value = raw.trim().toLowerCase();
 
@@ -347,6 +512,23 @@ export function importedType(style: CSSStyleDeclaration, inherited?: ImportedTyp
   const decoration = parseDecoration(style, base.typography.decoration);
   const { overflow, lines } = parseTruncation(style, base.typography);
 
+  const opticalSizing = parseOpticalSizing(
+    style.getPropertyValue("font-optical-sizing"),
+    base.typography.opticalSizing,
+  );
+
+  const axes = parseVariationSettings(
+    style.getPropertyValue("font-variation-settings"),
+    base.typography.axes,
+  );
+
+  const features = parseFeatureSettings(
+    style.getPropertyValue("font-feature-settings"),
+    base.typography.features,
+  );
+
+  const underline = parseUnderline(style, fontSize, base.typography.underline);
+
   return {
     fill,
     fontSize,
@@ -362,6 +544,10 @@ export function importedType(style: CSSStyleDeclaration, inherited?: ImportedTyp
       decoration,
       overflow,
       lines,
+      ...(opticalSizing !== undefined && { opticalSizing }),
+      ...(axes !== undefined && { axes }),
+      ...(features !== undefined && { features }),
+      ...(underline !== undefined && { underline }),
     },
     paint: {
       color,

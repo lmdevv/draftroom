@@ -32,7 +32,7 @@ export function describePages(file: DesignFile) {
 
   return pageList(file).map((entry) => {
     if (entry.type === "divider") return entry;
-    const { id, name, layers, icon } = entry;
+    const { id, name, layers, icon, fill } = entry;
     let rootNodeId = LayerId.make("page:" + id);
 
     while (ids.has(rootNodeId)) rootNodeId = LayerId.make(":" + rootNodeId);
@@ -42,6 +42,7 @@ export function describePages(file: DesignFile) {
       name,
       type: entry.type,
       icon: icon ?? null,
+      fill: fill ?? null,
       isActive: id === file.activePageId,
       layerCount: layers.length,
       rootNodeId,

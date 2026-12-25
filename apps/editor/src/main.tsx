@@ -51,8 +51,11 @@ import {
   GalleryVerticalEnd,
 } from "lucide-react";
 import {
+  activePage,
+  defaultShaderFill,
   editableRoots,
   newLayer,
+  shaderDefinition,
   swapPaints,
   toWorld,
   zoomAt,
@@ -65,7 +68,9 @@ import {
   type Patch,
   type PeerPresence,
   type Point,
+  type ShaderKind,
 } from "@draftroom/core";
+import { ShaderMenu } from "./shader-menu.tsx";
 import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
 import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
 import { ArtboardPresets } from "./artboard-presets.tsx";
@@ -82,7 +87,8 @@ import {
   styleShortcut,
   type TransferAction,
 } from "./layer-transfer.ts";
-import { useDeepSelection, useWheelSettings } from "./preferences.ts";
+import { useDeepSelection, useGoogleFontsPreference, useWheelSettings } from "./preferences.ts";
+import { usePageGoogleFonts } from "./google-fonts-loader.ts";
 import { useNudgeSettings } from "./nudge.ts";
 import { resizeShortcut } from "./resize-controls.tsx";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
@@ -147,6 +153,8 @@ const collabStatusLabels = {
 
 const emptyLayerIds: ReadonlySet<LayerId> = new Set();
 
+const noDesktopFamilies: readonly string[] = [];
+
 const offsets = new Map([
   ["ArrowUp", { x: 0, y: -1 }],
   ["ArrowDown", { x: 0, y: 1 }],
@@ -184,6 +192,7 @@ function Editor() {
   const nudge = useNudgeSettings();
   const deepSelection = useDeepSelection();
   const wheel = useWheelSettings();
+  const googleFonts = useGoogleFontsPreference();
   const safariBrowser = useMemo(() => isSafariBrowser(navigator.userAgent), []);
 
   const [viewerMode, setViewerMode] = useState<ViewerMode>(() =>
@@ -194,6 +203,7 @@ function Editor() {
   const viewer = viewerMode === "view" || collabViewer;
   const [dashboard, setDashboard] = useState(false);
   const [snapshotDialog, setSnapshotDialog] = useState(false);
+  const [shaderMenuOpen, setShaderMenuOpen] = useState(false);
   const [figmaImagesDialog, setFigmaImagesDialog] = useState(false);
   const [shareDialog, setShareDialog] = useState(false);
 
@@ -478,6 +488,7 @@ function Editor() {
 
   function clear() {
     setSample(null);
+    setShaderMenuOpen(false);
     setSelection(new Set());
     choose("Select");
   }
@@ -510,6 +521,74 @@ function Editor() {
     session.dispatch({ kind: "add", layers: [frame] });
 
     if (session.get().sheet !== sheet) jump(frame);
+  }
+
+  function placeShader(kind: ShaderKind) {
+    const stage = main.current;
+
+    if (!stage || hasActiveGesture() || sample !== null) return;
+    setShaderMenuOpen(false);
+    const def = shaderDefinition(kind);
+
+    if (
+      selection.size === 1 &&
+      first !== undefined &&
+      first.group !== true &&
+      def.image !== "none" &&
+      !Predicate.isString(first.fill) &&
+      first.fill.kind === "image"
+    ) {
+      const fill = defaultShaderFill(kind, { image: first.fill.src });
+      session.dispatch({
+        kind: "change",
+        edits: new Map([[first.id, { fill, fillEnabled: true }]]),
+      });
+      choose("Select");
+
+      return;
+    }
+
+    const parentFrame =
+      selection.size === 1 && first !== undefined && first.kind === "Frame" && first.group !== true
+        ? first
+        : undefined;
+
+    const width = 320;
+    const height = 240;
+
+    const midpoint = toWorld(camera, {
+      x: stage.clientWidth / 2,
+      y: stage.clientHeight / 2,
+    });
+
+    const origin =
+      parentFrame !== undefined
+        ? {
+            x: Math.round((parentFrame.width - width) / 2),
+            y: Math.round((parentFrame.height - height) / 2),
+          }
+        : {
+            x: Math.round(midpoint.x - width / 2),
+            y: Math.round(midpoint.y - height / 2),
+          };
+
+    const layer: Layer = {
+      ...newLayer(
+        fresh(),
+        "Rectangle",
+        { x: origin.x, y: origin.y, width, height },
+        parentFrame?.id ?? null,
+      ),
+      name: def.label,
+      fill: defaultShaderFill(kind),
+    };
+
+    session.dispatch({ kind: "add", layers: [layer] });
+
+    if (session.get().sheet !== sheet) {
+      setSelection(new Set([layer.id]));
+      choose("Select");
+    }
   }
 
   function step(forward: boolean) {
@@ -1028,6 +1107,11 @@ function Editor() {
     busy: () => sample !== null || hasActiveGesture(),
   });
 
+  const pageFonts = usePageGoogleFonts(sheet, {
+    enabled: googleFonts.enabled,
+    desktopFamilies: desktop?.families ?? noDesktopFamilies,
+  });
+
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     const previous = opacityEntry.current;
 
@@ -1398,6 +1482,10 @@ function Editor() {
     }
 
     if (command && e.shiftKey && (e.code === "KeyL" || (!e.altKey && e.code === "KeyH"))) {
+      e.preventDefault();
+
+      if (e.repeat || hasActiveGesture()) return;
+
       const edits = protectionEdits(
         sheet.layers,
         selection,
@@ -1406,7 +1494,6 @@ function Editor() {
       );
 
       if (edits.size > 0) session.dispatch({ kind: "change", edits });
-      e.preventDefault();
 
       return;
     }
@@ -1545,8 +1632,12 @@ function Editor() {
         if (nextSelection.size === 0) return;
         setSelection(nextSelection);
       } else if (key === "backspace" || key === "delete") remove();
-      else if (next !== undefined) choose(next);
-      else return;
+      else if (key === "s" && !e.shiftKey) {
+        if (!e.repeat && !hasActiveGesture()) setShaderMenuOpen((open) => !open);
+      } else if (next !== undefined) {
+        setShaderMenuOpen(false);
+        choose(next);
+      } else return;
     }
 
     e.preventDefault();
@@ -1955,6 +2046,17 @@ function Editor() {
           </button>
         )}
       </header>
+      {pageFonts.missing.length > 0 ? (
+        <div className="font-notices">
+          <output>
+            Missing font · {pageFonts.missing.join(", ")}.
+            {pageFonts.disabled ? " Google Fonts disabled in preferences." : " Using fallback."}
+          </output>
+          <button type="button" onClick={pageFonts.retry}>
+            Retry
+          </button>
+        </div>
+      ) : null}
       <aside className="left">
         <Pages
           design={design}
@@ -2016,6 +2118,7 @@ function Editor() {
       >
         <Canvas
           readOnly={viewer}
+          pageFill={activePage(design).fill}
           working={activity?.file === activeFile ? activity.boards : undefined}
           dropImages={addImages}
           cssHost={cssHost}
@@ -2251,7 +2354,18 @@ function Editor() {
                 {interfaceMode === "full" ? <PanelLeftClose /> : <PanelLeftOpen />}
               </button>
             </div>
-            <Toolbar tool={temporaryNavigation === "pan" ? "Hand" : tool} choose={choose} />
+            {shaderMenuOpen ? (
+              <ShaderMenu onSelect={placeShader} onClose={() => setShaderMenuOpen(false)} />
+            ) : null}
+            <Toolbar
+              tool={temporaryNavigation === "pan" ? "Hand" : tool}
+              choose={(next) => {
+                setShaderMenuOpen(false);
+                choose(next);
+              }}
+              shadersOpen={shaderMenuOpen}
+              onToggleShaders={() => setShaderMenuOpen((open) => !open)}
+            />
           </>
         )}
       </main>
@@ -2301,6 +2415,7 @@ function Editor() {
             nudge={nudge}
             deepSelection={deepSelection}
             wheel={wheel}
+            googleFonts={googleFonts}
             order={order}
             arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
             wrap={canWrap ? wrap : undefined}

@@ -26,6 +26,7 @@ import { planComponentEdit } from "./mcp-components.ts";
 import { planTokens } from "./mcp-tokens.ts";
 import { reorder } from "./mcp-move.ts";
 import { importMcpHtml } from "./mcp-html.ts";
+import { planShaderFill } from "./mcp-shaders.ts";
 import { stylePatch } from "./mcp-style.ts";
 import type { EditCall } from "./mcp-protocol.ts";
 
@@ -213,6 +214,8 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       }
 
       return changes(edits);
+    case "set_shader_fill":
+      return yield* planShaderFill(call.arguments, sheet, fresh);
     case "delete_nodes": {
       for (const id of call.arguments.nodeIds) yield* lookup(id);
       const removed = yield* removal(sheet, call.arguments.nodeIds);
@@ -287,6 +290,17 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
     const page = id === undefined ? sources.get(file.activePageId) : owners.get(id);
 
     if (!page) return yield* reject("Missing target");
+    involved.add(page);
+  } else if (call.name === "set_shader_fill") {
+    const targetId = call.arguments.nodeId ?? call.arguments.targetNodeId;
+
+    const page =
+      targetId !== undefined
+        ? owners.get(targetId)
+        : sources.get(call.arguments.pageId ?? file.activePageId);
+
+    if (page === undefined)
+      return yield* reject(targetId !== undefined ? "Missing layer" : "Missing page");
     involved.add(page);
   } else if (call.name === "create_artboard") {
     const page = sources.get(call.arguments.pageId ?? file.activePageId);

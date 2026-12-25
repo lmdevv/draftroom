@@ -1,0 +1,160 @@
+import { expect, test, type Page } from "@playwright/test";
+import { Effect } from "effect";
+import {
+  ColorTokenId,
+  LayerId,
+  PageId,
+  newLayer,
+  readDesign,
+  type DesignFile,
+  type Layer,
+} from "@draftroom/core";
+
+const shared = "#6346ed";
+
+const accentId = ColorTokenId.make("accent");
+
+const card: Layer = {
+  ...newLayer(LayerId.make("card"), "Frame", { x: 40, y: 50, width: 340, height: 220 }),
+  name: "Card",
+  fill: "#ffffff",
+  border: { width: 2, style: "solid", color: shared },
+};
+
+const swatch: Layer = {
+  ...newLayer(
+    LayerId.make("swatch"),
+    "Rectangle",
+    { x: 20, y: 20, width: 90, height: 70 },
+    card.id,
+  ),
+  name: "Swatch",
+  fill: shared,
+  fillToken: accentId,
+};
+
+const gradBox: Layer = {
+  ...newLayer(LayerId.make("grad"), "Rectangle", { x: 130, y: 20, width: 90, height: 70 }, card.id),
+  name: "Grad",
+  fill: {
+    kind: "linear",
+    angle: 90,
+    stops: [
+      { position: 0, color: shared, opacity: 1 },
+      { position: 100, color: "#f59e0b", opacity: 1 },
+    ],
+  },
+  outline: { width: 3, style: "dashed", color: shared, offset: 4, enabled: true },
+  shadows: [
+    { inset: false, visible: true, x: 0, y: 4, blur: 10, spread: 0, color: shared, opacity: 0.4 },
+  ],
+};
+
+const headline: Layer = {
+  ...newLayer(LayerId.make("headline"), "Text", { x: 20, y: 120, width: 260, height: 40 }, card.id),
+  name: "Headline",
+  text: "Shared Accent",
+  fontSize: 24,
+  fill: "#111827",
+  runs: [{ start: 7, end: 13, color: shared }],
+};
+
+const outsideTokenized: Layer = {
+  ...newLayer(LayerId.make("outside"), "Rectangle", { x: 430, y: 60, width: 90, height: 70 }),
+  name: "Outside",
+  fill: shared,
+  fillToken: accentId,
+};
+
+const fixture: DesignFile = {
+  version: 2,
+  name: "Selection Colors Fixture",
+  activePageId: PageId.make("page-1"),
+  colorTokens: [{ id: accentId, name: "Accent", value: shared }],
+  pages: [
+    {
+      id: PageId.make("page-1"),
+      name: "Canvas",
+      layers: [card, swatch, gradBox, headline, outsideTokenized],
+    },
+  ],
+};
+
+async function openDesign(page: Page) {
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "selection-colors.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(fixture)),
+  });
+  await expect(page.getByRole("button", { name: "Card", exact: true })).toBeVisible();
+}
+
+async function savedDesign(page: Page) {
+  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+
+  if (raw === null) throw new Error("Missing saved document");
+
+  return Effect.runPromise(readDesign(raw));
+}
+
+test("lists distinct colors with layer counts and updates every use in one undo step while keeping unselected tokens intact", async ({
+  page,
+}, info) => {
+  await openDesign(page);
+
+  // Selecting Card (frame with children) shows Selection colors with distinct layer counts.
+  await page.getByRole("button", { name: "Card", exact: true }).click();
+  const sharedRow = page.locator('[data-selection-color="#6346ed"]');
+  await expect(sharedRow).toBeVisible();
+  await expect(sharedRow.locator(".selection-color-count")).toHaveText("4");
+  await expect(sharedRow.locator(".selection-color-token")).toHaveText("Accent");
+
+  await sharedRow.evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await page.screenshot({ path: info.outputPath("selection-colors-before.png") });
+
+  // Edit the shared color -> updates border, token-bound fill, gradient stop, outline, shadow, and rich text run in ONE undo step.
+  const input = page.getByLabel("Selection color #6346ED", { exact: true });
+  await input.fill("#059669");
+  await input.press("Enter");
+
+  const updatedRow = page.locator('[data-selection-color="#059669"]');
+  await expect(updatedRow).toBeVisible();
+  await expect(updatedRow.locator(".selection-color-count")).toHaveText("4");
+
+  await expect(page.locator('[data-id="card"]')).toHaveCSS("border-color", "rgb(5, 150, 105)");
+  await expect(page.locator('[data-id="swatch"]')).toHaveCSS(
+    "background-color",
+    "rgb(5, 150, 105)",
+  );
+  await expect(page.locator('[data-id="grad"]')).toHaveCSS("outline-color", "rgb(5, 150, 105)");
+  await expect(page.locator('[data-id="outside"]')).toHaveCSS(
+    "background-color",
+    "rgb(99, 70, 237)",
+  );
+
+  const afterEdit = await savedDesign(page);
+  const layers = afterEdit.pages[0].layers;
+  expect(layers.find((l) => l.id === swatch.id)?.fillToken).toBeUndefined();
+  expect(layers.find((l) => l.id === outsideTokenized.id)?.fillToken).toBe(accentId);
+  expect(layers.find((l) => l.id === headline.id)?.runs?.[0]?.color).toBe("#059669");
+  expect(layers.find((l) => l.id === gradBox.id)?.shadows?.[0]?.color).toBe("#059669");
+
+  await page.screenshot({ path: info.outputPath("selection-colors-after.png") });
+
+  // One undo step restores all 4 layers AND the Accent token binding.
+  await page.keyboard.press("Control+z");
+  const afterUndo = await savedDesign(page);
+  const restored = afterUndo.pages[0].layers;
+  expect(restored.find((l) => l.id === card.id)?.border?.color).toBe(shared);
+  expect(restored.find((l) => l.id === swatch.id)?.fill).toBe(shared);
+  expect(restored.find((l) => l.id === swatch.id)?.fillToken).toBe(accentId);
+  expect(restored.find((l) => l.id === headline.id)?.runs?.[0]?.color).toBe(shared);
+
+  // Multi-selection also displays Selection colors with exact layer count.
+  await page.getByRole("button", { name: "Swatch", exact: true }).click();
+  await page.getByRole("button", { name: "Grad", exact: true }).click({ modifiers: ["Shift"] });
+  await expect(page.locator('[data-selection-color="#6346ed"] .selection-color-count')).toHaveText(
+    "2",
+  );
+});

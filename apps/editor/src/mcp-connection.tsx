@@ -329,6 +329,7 @@ export function McpConnection(editor: LiveEditor) {
               PdfFailure: () => ({ code: "PdfFailed" }),
               InvalidPdfExport: ({ reason }) => ({ code: reason }),
               RasterFailure: ({ reason }) => ({ code: reason }),
+              ShaderAssetFailure: ({ reason }) => ({ code: reason }),
               HtmlFailure: () => ({ code: "RenderFailed" }),
               HtmlImportError: ({ reason }) => ({ code: "InvalidHTML", reason }),
               InvalidPageEdit: ({ reason }) => ({ code: "InvalidPageEdit", reason }),

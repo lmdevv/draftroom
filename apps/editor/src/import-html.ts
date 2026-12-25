@@ -4,6 +4,7 @@ import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
 import { importShaderPaint } from "./shader-render.ts";
 import { importBorder } from "./import-border.ts";
+import { importOutline } from "./import-outline.ts";
 import { Array as Arr, Effect, Option, Predicate, Schema } from "effect";
 import {
   sliceTextRuns,
@@ -19,6 +20,7 @@ import {
   indexBranches,
   newLayer,
   parseFilterCss,
+  parseLayerTransformCss,
   type DesignFile,
   type Layer,
   type LayerId,
@@ -460,6 +462,7 @@ function parse(
     const width = pixels(style.width) ?? (img ? htmlDimension(element, "width") : undefined);
     const height = pixels(style.height) ?? (img ? htmlDimension(element, "height") : undefined);
     const imported = importBorder(edge?.style ?? style, current);
+    const importedOutline = importOutline(style, current);
 
     const outline: Layer["border"] =
       imported.border && edge && (placement === "center" || placement === "outside")
@@ -535,7 +538,7 @@ function parse(
 
     const { x, y } = origin(style, center, parent, w, h);
     const base = newLayer(fresh(), kind, { x, y, width: w, height: h }, parent?.id ?? null);
-    const rotation = style.transform.match(/^rotate\((-?[\d.]+)deg\)$/)?.[1];
+    const parsedTransform = parseLayerTransformCss(style.transform);
 
     const radius =
       kind === "Ellipse" && style.borderRadius === "50%"
@@ -558,10 +561,14 @@ function parse(
       locked,
       opacity: style.opacity === "" ? 1 : Number(style.opacity),
       radius: supportedRadius ? radius : 0,
-      rotation: rotation === undefined ? 0 : Number(rotation),
+      rotation: parsedTransform?.rotation ?? 0,
       widthSizing: sizing(style, "width", parent?.layout, intrinsic),
       heightSizing: sizing(style, "height", parent?.layout, intrinsic),
     };
+
+    if (parsedTransform?.flipX === true) common = { ...common, flipX: true };
+
+    if (parsedTransform?.flipY === true) common = { ...common, flipY: true };
 
     if (
       backgroundPaint === undefined &&
@@ -596,6 +603,11 @@ function parse(
 
     if (outline !== undefined) common = { ...common, border: outline };
 
+    if (importedOutline.outline !== undefined)
+      common = { ...common, outline: importedOutline.outline };
+
+    if (importedOutline.skipped) skipped = true;
+
     if (positioned) common = { ...common, pins: { horizontal: "start", vertical: "start" } };
 
     if (
@@ -615,7 +627,7 @@ function parse(
         (solid !== undefined || clippedPaint !== plain)) ||
       imported.skipped ||
       (style.padding !== "" && pixels(style.padding) === undefined) ||
-      (style.transform !== "" && style.transform !== "none" && rotation === undefined) ||
+      (style.transform !== "" && style.transform !== "none" && parsedTransform === undefined) ||
       style.flexWrap === "wrap-reverse" ||
       (gridDisplay(layoutStyle) &&
         (layout.direction !== "grid" ||

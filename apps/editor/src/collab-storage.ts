@@ -444,6 +444,32 @@ const defaultBackend = indexedDbBackend();
 
 const defaultLocks = webLockProvider();
 
+/** Write one record at a time. Records replaced while waiting are skipped, never written late. */
+function latestWriter<Record>(write: (record: Record) => Promise<StorageResult>) {
+  let running: Promise<StorageResult> = Promise.resolve({ ok: true });
+  let waiting: { record: Record; readonly result: Promise<StorageResult> } | null = null;
+
+  return (record: Record): Promise<StorageResult> => {
+    if (waiting !== null) {
+      waiting.record = record;
+
+      return waiting.result;
+    }
+
+    const result = running.then(() => {
+      const latest = waiting?.record ?? record;
+      waiting = null;
+
+      return write(latest);
+    });
+
+    waiting = { record, result };
+    running = result;
+
+    return result;
+  };
+}
+
 /**
  * Acquire a per-tab exclusive Web Lock identity for `roomId`, adopting any orphaned tab's
  * unacknowledged offline queue (from a previously closed tab) while guaranteeing that two live
@@ -543,35 +569,24 @@ export async function openTabStorage(
     if (!created.ok) initialSaveError = created.reason;
   }
 
-  let roomWriteChain: Promise<StorageResult> = Promise.resolve({ ok: true });
-  let tabWriteChain: Promise<StorageResult> = Promise.resolve({ ok: true });
   let released = false;
 
-  const saveRoomSnapshot = (
-    lastSeq: ServerSeq,
-    confirmed: Replica | null,
-  ): Promise<StorageResult> => {
-    roomWriteChain = roomWriteChain.then(() =>
-      backend.saveRoom({ version: 2, roomId, lastSeq, confirmed }),
-    );
+  const saveRoomRecord = latestWriter(backend.saveRoom);
 
-    return roomWriteChain;
-  };
+  const saveTabRecord = latestWriter(backend.saveTab);
 
-  const saveTabQueue = (seq: number, pending: readonly SyncPatch[]): Promise<StorageResult> => {
-    tabWriteChain = tabWriteChain.then(() =>
-      backend.saveTab({
-        version: 2,
-        key: tabStorageKey(roomId, clientId),
-        roomId,
-        clientId,
-        nextOpSeq: seq,
-        pending,
-      }),
-    );
+  const saveRoomSnapshot = (lastSeq: ServerSeq, confirmed: Replica | null) =>
+    saveRoomRecord({ version: 2, roomId, lastSeq, confirmed });
 
-    return tabWriteChain;
-  };
+  const saveTabQueue = (seq: number, pending: readonly SyncPatch[]) =>
+    saveTabRecord({
+      version: 2,
+      key: tabStorageKey(roomId, clientId),
+      roomId,
+      clientId,
+      nextOpSeq: seq,
+      pending,
+    });
 
   return {
     clientId,
