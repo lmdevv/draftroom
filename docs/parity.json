@@ -1308,7 +1308,7 @@
       "id": "output.raster-export",
       "area": "output",
       "title": "PNG, JPEG, and WebP raster export",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Exporting a layer or artboard to PNG, JPEG, or WebP at 1x, 2x, or 3x scale produces exact scaled pixel dimensions with accurate transparency, fonts, and effects.",
       "acceptanceCriteria": [
         "Exported image pixel dimensions equal round(width * scale) by round(height * scale).",
@@ -1316,10 +1316,10 @@
         "Shadows, gradients, images, and web fonts appear in the exported raster matching the live canvas."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/raster-artwork.spec.ts",
         "parityComparison": null
       },
-      "notes": "apps/editor/e2e/export.spec.ts decodes PNG, JPEG and WebP downloads, checks signatures, size, background and recovery. The full scenario remains open until effects and images can be created and checked in these formats."
+      "notes": "Jetty compares bitmap, gradient, shadow and Inter lettering against Chromium at matching pixel densities for all nine format and scale pairs. The export suite also checks file signatures and error recovery. Direct comparison pending."
     },
     {
       "id": "output.export-presets",

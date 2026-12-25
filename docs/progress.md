@@ -498,8 +498,14 @@ The [Reef browser tests](../apps/editor/e2e/svg-export.spec.ts) export a 280 × 
 
 Reopening preserves the sampled appearance but may split fill and stroke into separate paths. Arbitrary clips, transformed gradient coordinates and uneven scaling remain limited. A selection with text, images, stacked paints, conic gradients or unsupported effects uses a self-contained HTML branch in `foreignObject`. The conic fixture checks every pixel against the canvas in Chromium. This output needs browser support and cannot be imported as editable vectors. Direct comparison remains pending.
 
+## Raster artwork at three scales
+
+The [Jetty tests](../apps/editor/e2e/raster-artwork.spec.ts) cover all nine combinations of PNG, JPEG and WebP at 1×, 2× and 3×. A 320 × 160 artboard contains an original bitmap, a shadow, a linear gradient and bold Inter lettering. Each test takes a live screenshot at the requested device pixel ratio, decodes the downloaded file and compares pixels at the same physical resolution. The existing exporter passed without changes.
+
+The checks require the exact scaled dimensions, transparent PNG and WebP corners and a near-white JPEG corner. They compare six color samples, including points inside and outside the shadow, and require over 98% intersection over union of the white letter masks. In the production preview the lowest overlap was 98.5% for WebP at 1×. I inspected the 1× PNG, 2× JPEG and 3× WebP. This covers the example in Chromium. Direct comparison remains pending.
+
 ## Next
 
-Export an original artboard mixing a bitmap, gradient, shadow and embedded font to PNG, JPEG and WebP at 1×, 2× and 3×. Check decoded dimensions, transparency, text and paint against the canvas. Team workspaces and collaboration remain outside version one.
+Expose design token bindings in read-only MCP inspection. Verify stable references, resolved values and theme changes across nested frames and pages, including literal overrides. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.
