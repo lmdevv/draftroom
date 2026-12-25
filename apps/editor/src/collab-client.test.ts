@@ -28,6 +28,7 @@ import {
   type RoomConfig,
 } from "./collab-config.ts";
 import { collab, CollabClient } from "./collab-client.ts";
+import { formatPeerLabel } from "./presence-ui.tsx";
 import {
   createMemoryCollabStorage,
   createMemoryLockProvider,
@@ -754,5 +755,13 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
 
     expect(invite?.roomId).toBe("room_clean");
     expect(invite !== null ? Redacted.value(invite.inviteToken) : null).toBe("one-time-tok");
+  });
+
+  it("marks guests as guests in presence labels regardless of chosen name", () => {
+    expect(formatPeerLabel({ name: "Alice Admin", isGuest: true })).toBe("Alice Admin (Guest)");
+    expect(formatPeerLabel({ name: "Guest", isGuest: true })).toBe("Guest");
+    expect(formatPeerLabel({ name: "Visitor (Guest)", isGuest: true })).toBe("Visitor (Guest)");
+    expect(formatPeerLabel({ name: "Alice Admin" })).toBe("Alice Admin");
+    expect(formatPeerLabel({ name: "Bob Editor", isGuest: false })).toBe("Bob Editor");
   });
 });

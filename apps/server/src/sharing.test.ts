@@ -1260,4 +1260,163 @@ describe("sharing, roles, invitations, and security enforcement", () => {
     const adminClosed = await adminSock.waitClose();
     assert.strictEqual(adminClosed.code, 4401);
   });
+
+  it("enforces verified member displayName and marks guests in presence broadcasts and Welcome.peers", async () => {
+    const { server } = await spawn();
+    const doc = starterDesign();
+    const pageId = doc.pages[0].id;
+    const room = await createSharedRoom(server, doc, "anyone");
+
+    // Invite Bob as Editor with verified displayName "Bob Editor".
+    await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({
+        recipients: [
+          { email: "bob-spoof@example.test", displayName: "Bob Editor", role: "editor" },
+        ],
+      }),
+    });
+
+    const sent = await Effect.runPromise(server.mailSender.readSent);
+    const bobInviteToken = extractInviteTokenFromUrl(sent[0]?.inviteUrl ?? "");
+
+    const acceptResp = await fetch(server.url + "/api/invitations/accept", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + bobInviteToken,
+      },
+      body: JSON.stringify({ displayName: "Bob Editor" }),
+    });
+
+    const bob = decodeAcceptInvite(await acceptResp.json());
+
+    // Alice joins first to observe broadcasts.
+    const aliceSock = connect(server.wsUrl);
+    await aliceSock.open();
+
+    aliceSock.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("alice-observer"),
+        token: room.sessionToken,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Not Alice", pageId),
+      }),
+    );
+
+    await aliceSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Alice Welcome",
+    );
+
+    // Bob joins attempting to spoof "Alice Admin".
+    const bobSock = connect(server.wsUrl);
+    await bobSock.open();
+
+    bobSock.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("bob-spoof"),
+        token: bob.sessionToken,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Alice Admin", pageId),
+      }),
+    );
+
+    await bobSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Bob Welcome",
+    );
+
+    const bobJoinPresence = await aliceSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PresenceBroadcast" }> =>
+        Predicate.isTagged(msg, "PresenceBroadcast") && msg.peer.clientId === "bob-spoof",
+      "Bob join presence",
+    );
+
+    assert.strictEqual(bobJoinPresence.peer.name, "Bob Editor");
+    assert.notStrictEqual(bobJoinPresence.peer.isGuest, true);
+
+    // Bob sends PresenceUpdate trying to spoof "Fake Boss" with cursor chat.
+    bobSock.send(
+      ClientMessage.cases.PresenceUpdate.make({
+        presence: {
+          ...makePresence("Fake Boss", pageId),
+          chat: { text: "Hello", updatedAt: Date.now() },
+        },
+      }),
+    );
+
+    const bobUpdatePresence = await aliceSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PresenceBroadcast" }> =>
+        Predicate.isTagged(msg, "PresenceBroadcast") &&
+        msg.peer.clientId === "bob-spoof" &&
+        msg.peer.chat?.text === "Hello",
+      "Bob update presence",
+    );
+
+    assert.strictEqual(bobUpdatePresence.peer.name, "Bob Editor");
+    assert.notStrictEqual(bobUpdatePresence.peer.isGuest, true);
+
+    // Anonymous guest joins claiming to be "Alice Admin" and sends cursor chat.
+    const guestSock = connect(server.wsUrl);
+    await guestSock.open();
+
+    guestSock.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("guest-spoof"),
+        token: room.shareLink.token,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Alice Admin", pageId),
+      }),
+    );
+
+    const guestWelcome = await guestSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Guest Welcome",
+    );
+
+    // Welcome.peers must show Alice's verified name ("Alice Admin"), not her spoofed "Not Alice".
+    const aliceInPeers = guestWelcome.peers.find((p) => p.clientId === "alice-observer");
+    assert.isDefined(aliceInPeers);
+    assert.strictEqual(aliceInPeers.name, "Alice Admin");
+
+    const guestJoinPresence = await aliceSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PresenceBroadcast" }> =>
+        Predicate.isTagged(msg, "PresenceBroadcast") && msg.peer.clientId === "guest-spoof",
+      "Guest join presence",
+    );
+
+    assert.strictEqual(guestJoinPresence.peer.isGuest, true);
+
+    guestSock.send(
+      ClientMessage.cases.PresenceUpdate.make({
+        presence: {
+          ...makePresence("Alice Admin", pageId),
+          chat: { text: "Approve this", updatedAt: Date.now() },
+        },
+      }),
+    );
+
+    const guestUpdatePresence = await aliceSock.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "PresenceBroadcast" }> =>
+        Predicate.isTagged(msg, "PresenceBroadcast") &&
+        msg.peer.clientId === "guest-spoof" &&
+        msg.peer.chat?.text === "Approve this",
+      "Guest update presence",
+    );
+
+    assert.strictEqual(guestUpdatePresence.peer.isGuest, true);
+  });
 });

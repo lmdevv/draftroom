@@ -290,12 +290,39 @@ function readBody(req: IncomingMessage, maxBytes: number): Promise<string | null
   });
 }
 
-function toPeerPresence(clientId: ClientId, payload: PresencePayload): PeerPresence {
+function toPeerPresence(
+  clientId: ClientId,
+  payload: PresencePayload,
+  verified?: {
+    readonly identity: Access.ConnectionIdentity;
+    readonly authSource: Access.AuthSource;
+  },
+): PeerPresence {
+  let name = payload.name;
+  let isGuest = false;
+
+  if (verified !== undefined) {
+    if (verified.authSource.kind === "member") {
+      name = verified.identity.displayName;
+      isGuest = false;
+    } else if (verified.authSource.kind === "shareLink") {
+      isGuest = true;
+
+      if (!verified.identity.isAnonymous) {
+        name = verified.identity.displayName;
+      } else {
+        const trimmed = payload.name.trim().slice(0, 80);
+        name = trimmed.length > 0 ? trimmed : "Guest";
+      }
+    }
+  }
+
   return {
     clientId,
-    name: payload.name,
+    name,
     color: payload.color,
     kind: payload.kind,
+    ...(isGuest && { isGuest: true }),
     pageId: payload.pageId,
     cursor: payload.cursor,
     selection: payload.selection,
@@ -698,7 +725,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               ...(grant.email !== undefined && { email: grant.email }),
             };
 
-            const peerPresence = toPeerPresence(clientId, presence);
+            const peerPresence = toPeerPresence(clientId, presence, {
+              identity,
+              authSource: grant.authSource,
+            });
 
             const client: RoomClient = {
               socket,
@@ -779,6 +809,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             }
 
             client.expiresAt = refreshed.expiresAt ?? null;
+            client.presence = toPeerPresence(clientId, presence, {
+              identity: client.identity,
+              authSource: client.authSource,
+            });
 
             if (isClientExpired(client)) {
               removeClient(client);
@@ -913,7 +947,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
         },
         PresenceUpdate: async ({ presence }) => {
           if (!consumeRate(client.presenceBucket, maxPresencePerSecond, Date.now())) return;
-          client.presence = toPeerPresence(client.clientId, presence);
+          client.presence = toPeerPresence(client.clientId, presence, {
+            identity: client.identity,
+            authSource: client.authSource,
+          });
 
           broadcast(
             client.roomId,

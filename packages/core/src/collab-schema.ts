@@ -684,6 +684,7 @@ export const PeerPresence = Schema.Struct({
   name: PresencePayload.fields.name,
   color: PresencePayload.fields.color,
   kind: PeerKind,
+  isGuest: Schema.optionalKey(Schema.Boolean),
   pageId: PageId,
   cursor: PresencePayload.fields.cursor,
   selection: PresencePayload.fields.selection,
