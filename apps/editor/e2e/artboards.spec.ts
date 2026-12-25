@@ -126,10 +126,10 @@ test("title editing selects the name and keeps Escape, clipboard and empty edits
   const heading = title(page, "North");
   await heading.dblclick();
   await expect(field).toBeFocused();
-  await page.keyboard.press("Control+c");
+  await page.keyboard.press("ControlOrMeta+c");
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("North");
   await page.evaluate(() => navigator.clipboard.writeText("Temporary"));
-  await field.press("Control+v");
+  await field.press("ControlOrMeta+v");
   await expect(field).toHaveValue("Temporary");
   await field.press("Escape");
   await expect(field).toHaveCount(0);

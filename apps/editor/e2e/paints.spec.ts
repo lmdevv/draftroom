@@ -126,7 +126,7 @@ test("mixed selections skip locked layers and undo together while focused fields
   await button(page, "Ocean").click();
   const input = page.getByLabel("Layer name");
   await input.focus();
-  await input.press("Control+a");
+  await input.press("ControlOrMeta+a");
   await input.press("Shift+X");
   await expect(input).toHaveValue("X");
   await input.press("Escape");

@@ -259,7 +259,7 @@ test("canvas keys respect text fields, nudge in world units and keep undo bounda
   await mint.click();
   const name = page.getByLabel("Layer name");
   await name.fill("Dusk");
-  await name.press("Control+a");
+  await name.press("ControlOrMeta+a");
   await name.press("Delete");
   await name.pressSequentially("vfort");
   await name.press("Enter");

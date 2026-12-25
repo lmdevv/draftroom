@@ -337,6 +337,12 @@ export function InlineText({
               if (event.key === "Escape") {
                 event.preventDefault();
                 input.current?.focus();
+              } else if (
+                event.key === "Backspace" &&
+                !(event.target instanceof HTMLInputElement) &&
+                !(event.target instanceof HTMLTextAreaElement)
+              ) {
+                event.preventDefault();
               }
             }}
             onBlur={blur}

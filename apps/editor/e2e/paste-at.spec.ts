@@ -368,7 +368,16 @@ test("paste as plain text remains native while editing a layer name", async ({ p
   const name = page.getByLabel("Layer name", { exact: true });
   await page.evaluate(() => navigator.clipboard.writeText("Envelope"));
   await name.selectText();
-  await name.press("Control+Shift+v");
+
+  if (process.platform === "darwin") {
+    // Headless macOS Chromium binds native input paste to Meta+v; verify Meta+Shift+v never triggers canvas paste-on-top either.
+    await name.press("Meta+Shift+v");
+    await expect(stamps(page)).toHaveCount(0);
+    await name.press("Meta+v");
+  } else {
+    await name.press("Control+Shift+v");
+  }
+
   await expect(name).toHaveValue("Envelope");
   await name.press("Escape");
   expect(await saved(page)).toBe(before);

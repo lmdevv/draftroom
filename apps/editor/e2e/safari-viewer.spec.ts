@@ -492,12 +492,17 @@ test.describe("Safari viewing mode", () => {
   });
 });
 
-test("non-Safari browser honors ?mode=view with generic View-only mode banner", async ({
-  page,
-}) => {
-  await page.goto("/?mode=view");
-  const viewerBar = page.locator('.viewer-bar[data-viewer-mode="true"]');
-  await expect(viewerBar).toBeVisible();
-  await expect(viewerBar.getByRole("status")).toHaveText("View-only mode");
-  await expect(button(page, "Rectangle")).toHaveCount(0);
+test.describe("non-Safari browser", () => {
+  test.use({
+    userAgent:
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/135.0.0.0 Safari/537.36",
+  });
+
+  test("honors ?mode=view with generic View-only mode banner", async ({ page }) => {
+    await page.goto("/?mode=view");
+    const viewerBar = page.locator('.viewer-bar[data-viewer-mode="true"]');
+    await expect(viewerBar).toBeVisible();
+    await expect(viewerBar.getByRole("status")).toHaveText("View-only mode");
+    await expect(button(page, "Rectangle")).toHaveCount(0);
+  });
 });

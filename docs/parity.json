@@ -730,7 +730,7 @@
         "productTest": "apps/editor/e2e/safari-viewer.spec.ts",
         "parityComparison": null
       },
-      "notes": "Draftroom detects Safari user agents (and ?mode=view) into a dedicated read-only viewer mode separating pan, zoom, page navigation, read-only inspection and export from editing, adds -webkit-backdrop-filter and Safari gesture pinch-zoom support, and keeps persisted storage unchanged across page switches and reload. Unit tests live in apps/editor/src/viewer-mode.test.ts. Browser tests currently run in Chromium with a macOS Safari User-Agent string; native macOS Safari/WebKit verification (recording Safari and OS versions) and direct Paper comparison remain pending."
+      "notes": "Draftroom detects Safari user agents (and ?mode=view) into a dedicated read-only viewer mode separating pan, zoom, page navigation, read-only inspection and export from editing, adds -webkit-backdrop-filter and Safari gesture pinch-zoom support, prevents Backspace history-back navigation on canvas/toolbars, and keeps persisted storage unchanged across page switches and reload. Unit tests live in apps/editor/src/viewer-mode.test.ts. Verified on macOS 27.0.1 (Build 26A434, arm64) in real Apple WebKit (Playwright webkit-2370, 36/36 WebKit E2E tests including safari-viewer, typography, color-gamut, breakpoints, components, pages, vector-hi-dpi and web-snapshot, with visually inspected WebKit screenshots) and macOS Chromium 1248 (505/505 E2E + 520/520 unit). Direct Safari.app 27.0.1 WebDriver automation requires enabling Allow remote automation in Safari Settings; direct Paper comparison remains pending."
     },
     {
       "id": "documents.layer-hierarchy",

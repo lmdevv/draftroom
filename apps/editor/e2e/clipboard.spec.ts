@@ -85,11 +85,11 @@ test("copy snapshots nested artwork, pastes inside a frame and remaps every ID o
   const before = await saved(page);
   await button(page, "Pass").click();
   await button(page, "Trip").click({ modifiers: ["Shift"] });
-  await page.keyboard.press("Control+c");
+  await page.keyboard.press("ControlOrMeta+c");
   await expect(status(page)).toHaveText("Copied layers");
   expect(await saved(page)).toBe(before);
   await button(page, "Sea").click();
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   const clone = object(page, "Sea").locator('[data-name="Pass"]');
   await expect(clone).toBeVisible();
   await expect(clone.locator('[data-name="Trip"]')).toHaveText("BAY TRIP");
@@ -133,14 +133,14 @@ test("cut and paste work after deleting the source and opening a blank document"
 }, info) => {
   await open(page);
   await button(page, "Pass").click();
-  await page.keyboard.press("Control+x");
+  await page.keyboard.press("ControlOrMeta+x");
   await expect(button(page, "Pass")).toHaveCount(0);
   expect((await layers(page)).map((item) => item.id)).toEqual([source.id, target.id]);
   await button(page, "Undo").click();
   await expect(button(page, "Trip")).toBeVisible();
   await button(page, "Redo").click();
   await button(page, "New document").click();
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   await expect(object(page, "Pass")).toBeVisible();
   const [root, ...kids] = await layers(page);
   expect(root).toMatchObject({ parent: null, name: "Pass" });
@@ -188,7 +188,7 @@ test("context menu copy and cut create independent, editable snapshots and prese
   await editing.fill("ISLAND");
   await editing.press("Escape");
   await button(page, "Sea").click();
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   const text = object(page, "Sea").locator('[data-name="Trip"]');
   await expect(text).toHaveText("BAY TRIP");
   await expect(object(page, "Pass").locator('[data-name="Trip"]')).toHaveText("ISLAND");
@@ -198,18 +198,18 @@ test("context menu copy and cut create independent, editable snapshots and prese
   await button(page, "Trip").click();
   const name = page.getByLabel("Layer name", { exact: true });
   await name.selectText();
-  await name.press("Control+c");
+  await name.press("ControlOrMeta+c");
   await expect.poll(() => read(page)).toBe("Trip");
-  await name.press("Control+x");
+  await name.press("ControlOrMeta+x");
   await expect(name).toHaveValue("");
-  await name.press("Control+v");
+  await name.press("ControlOrMeta+v");
   await expect(name).toHaveValue("Trip");
   await name.press("Escape");
   await object(page, "Trip").dblclick();
-  await editing.press("Control+a");
-  await editing.press("Control+x");
+  await editing.press("ControlOrMeta+a");
+  await editing.press("ControlOrMeta+x");
   await expect.poll(() => read(page)).toBe("ISLAND");
-  await editing.press("Control+v");
+  await editing.press("ControlOrMeta+v");
   await editing.press("Escape");
   await expect(object(page, "Trip")).toHaveText("ISLAND");
 });
@@ -230,7 +230,7 @@ test("a late clipboard acknowledgement cannot cut a stale selection", async ({ p
       },
     });
   });
-  await page.keyboard.press("Control+x");
+  await page.keyboard.press("ControlOrMeta+x");
   await expect.poll(() => read(page)).toContain("BAY TRIP");
   await button(page, "Sea").click();
   await page.evaluate(() => window.dispatchEvent(new Event("release-write")));
@@ -257,7 +257,7 @@ test("a malformed native branch fails atomically and protected targets refuse pa
   await expect(status(page)).toHaveText("Copied layers");
   const text = await read(page);
   await button(page, "Pier").click();
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   await expect(button(page, "Pier")).toHaveAttribute("aria-pressed", "true");
   expect(await saved(page)).toBe(before);
   await button(page, "Sea").click();
@@ -276,7 +276,7 @@ test("a malformed native branch fails atomically and protected targets refuse pa
 
   await rejectPaste(text.slice(0, -1));
   await rejectPaste(text.replace("layers v1", "layers v2"));
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   await expect(object(page, "Pass")).toHaveCount(2);
   await button(page, "Undo").click();
   expect(await saved(page)).toBe(before);
@@ -315,10 +315,10 @@ test("pasting mixed siblings into a flex frame preserves stacking order, relativ
   await button(page, "Moon").click();
   await button(page, "Melon").click({ modifiers: ["Shift"] });
   await button(page, "Sun").click({ modifiers: ["Shift"] });
-  await page.keyboard.press("Control+c");
+  await page.keyboard.press("ControlOrMeta+c");
   await expect(status(page)).toHaveText("Copied layers");
   await button(page, "Sea").click();
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   const row = object(page, "Sea");
   await expect(row.locator(".bounds")).toHaveCount(2);
   const [sun, moon] = (await layers(page)).slice(6);
@@ -341,7 +341,7 @@ test("pasting mixed siblings into a flex frame preserves stacking order, relativ
   await page.screenshot({ path: info.outputPath("clip-row.png") });
   await page.keyboard.press("Control+z");
   await expect(row.locator("[data-id]")).toHaveCount(1);
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   await expect(page.locator("[data-id]")).toHaveCount(8);
 });
 
@@ -377,10 +377,10 @@ test("roots from different rotated parents keep their rendered spacing and orien
   const b = await object(page, "Right").boundingBox();
 
   if (a === null || b === null) throw new Error("Missing source bounds");
-  await page.keyboard.press("Control+c");
+  await page.keyboard.press("ControlOrMeta+c");
   await expect(status(page)).toHaveText("Copied layers");
   await button(page, "New document").click();
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   await expect(page.locator(".bounds")).toHaveCount(2);
   const [one, two] = await layers(page);
   expect(one).toMatchObject({ name: "Left", rotation: 30, parent: null });

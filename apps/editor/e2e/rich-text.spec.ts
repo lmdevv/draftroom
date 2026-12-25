@@ -178,9 +178,9 @@ test("copies and pastes a clipped range with its formatting and preserves the PN
   await button(page, "Strikethrough").click();
   await page.getByLabel("Range color").fill("#cb2832");
   await select(field, 5, 8);
-  await field.press("Control+c");
+  await field.press("ControlOrMeta+c");
   await select(field, 12, 16);
-  await field.press("Control+v");
+  await field.press("ControlOrMeta+v");
   await expect(field).toHaveValue("See tide at ide");
   await field.press("Control+Enter");
   const copy = canvas(page);
@@ -278,7 +278,7 @@ test("keeps toolbar state, focus and keyboard isolation in sync across control t
   await field.press("Control+b");
   const weightInput = toolbar.getByLabel("Range weight");
   await weightInput.click();
-  await weightInput.press("Control+a");
+  await weightInput.press("ControlOrMeta+a");
   await weightInput.pressSequentially("635");
   await expect(weightInput).toBeFocused();
   await expect(weightInput).toHaveValue("635");

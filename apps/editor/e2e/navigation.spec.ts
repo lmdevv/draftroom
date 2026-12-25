@@ -70,15 +70,23 @@ test("temporary zoom handles layout-specific keys, Ctrl+Space, blur and text edi
   await page.mouse.move(x, y);
   await page.keyboard.down("Control");
   await page.keyboard.down("Space");
-  await expect(stage).toHaveCSS("cursor", "zoom-in");
-  await page.mouse.dblclick(x, y);
-  await expect(button(page, "Actual size")).toHaveText("156%");
-  await expect(page.locator(".camera textarea")).toHaveCount(0);
-  await expect(page.locator(".bounds")).toHaveCount(0);
-  await page.keyboard.up("Control");
-  await expect(stage).toHaveCSS("cursor", "grab");
-  await page.keyboard.up("Space");
-  await expect(stage).toHaveCSS("cursor", "default");
+
+  if (process.platform === "darwin") {
+    // Ctrl+Space is reserved for macOS Input Source switching, so Draftroom leaves it uncaptured.
+    await expect(stage).toHaveCSS("cursor", "default");
+    await page.keyboard.up("Space");
+    await page.keyboard.up("Control");
+  } else {
+    await expect(stage).toHaveCSS("cursor", "zoom-in");
+    await page.mouse.dblclick(x, y);
+    await expect(button(page, "Actual size")).toHaveText("156%");
+    await expect(page.locator(".camera textarea")).toHaveCount(0);
+    await expect(page.locator(".bounds")).toHaveCount(0);
+    await page.keyboard.up("Control");
+    await expect(stage).toHaveCSS("cursor", "grab");
+    await page.keyboard.up("Space");
+    await expect(stage).toHaveCSS("cursor", "default");
+  }
 
   const key = (type: string, value: string, code: string, altKey = false) =>
     page.evaluate(
@@ -107,7 +115,7 @@ test("temporary zoom handles layout-specific keys, Ctrl+Space, blur and text edi
   await button(page, "FORMA").click();
   const editor = page.getByLabel("Text content");
   await editor.focus();
-  await editor.press("End");
+  await editor.press(process.platform === "darwin" ? "Meta+ArrowRight" : "End");
   await editor.press("z");
   await expect(editor).toHaveValue("FORMAz");
   await expect(stage).toHaveCSS("cursor", "default");

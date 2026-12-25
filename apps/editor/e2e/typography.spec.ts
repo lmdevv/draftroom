@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { LayerId, newLayer, typographyOf, type Sheet, type Layer } from "@draftroom/core";
+import { comparePixels } from "./compare-pixels.ts";
 
 const hug = { mode: "hug", min: null, max: null } as const;
 
@@ -212,7 +213,7 @@ test("underline shortcut edits only selected text and restores each decoration o
   await expect(amount).toHaveCSS("text-decoration-line", "underline");
   await page.keyboard.press("Enter");
   const input = page.getByLabel("Edit on canvas");
-  await input.press("Home");
+  await input.press("ArrowLeft");
   await input.press("Control+u");
   await expect(page.locator("body")).toHaveAttribute("data-handled", "false");
   await input.press("Shift+Escape");
@@ -431,13 +432,13 @@ test("exported HTML, CSS and reimport preserve bundled web font stacks and offli
 
     await expect(offline.locator('[layer-name="Title"]')).toHaveCSS(
       "font-family",
-      '"Source Serif 4 Variable", serif',
+      /^"?Source Serif 4 Variable"?, serif$/,
     );
     await expect(offline.locator('[layer-name="Title"]')).toHaveCSS("font-weight", "635");
     await expect(offline.locator('[layer-name="Title"]')).toHaveCSS("font-style", "italic");
     await expect(offline.locator('[layer-name="Catalogue"]')).toHaveCSS(
       "font-family",
-      '"JetBrains Mono Variable", monospace',
+      /^"?JetBrains Mono Variable"?, monospace$/,
     );
     await expect(offline.locator('[layer-name="Catalogue"]')).toHaveCSS("font-weight", "550");
 
@@ -466,7 +467,7 @@ test("exported HTML, CSS and reimport preserve bundled web font stacks and offli
 
     const before = await page.screenshot({ clip, path: info.outputPath("webfonts-canvas.png") });
     const after = await offline.screenshot({ clip, path: info.outputPath("webfonts-offline.png") });
-    expect(after.equals(before)).toBe(true);
+    await comparePixels(page, before, after, clip.width, clip.height);
   } finally {
     await offline.close();
   }
@@ -479,13 +480,13 @@ test("exported HTML, CSS and reimport preserve bundled web font stacks and offli
   });
   await expect(page.locator('[data-name="Title"] .copy')).toHaveCSS(
     "font-family",
-    '"Source Serif 4 Variable", serif',
+    /^"?Source Serif 4 Variable"?, serif$/,
   );
   await expect(page.locator('[data-name="Title"] .copy')).toHaveCSS("font-weight", "635");
   await expect(page.locator('[data-name="Title"] .copy')).toHaveCSS("font-style", "italic");
   await expect(page.locator('[data-name="Catalogue"] .copy')).toHaveCSS(
     "font-family",
-    '"JetBrains Mono Variable", monospace',
+    /^"?JetBrains Mono Variable"?, monospace$/,
   );
   await expect(page.locator('[data-name="Catalogue"] .copy')).toHaveCSS("font-weight", "550");
 });

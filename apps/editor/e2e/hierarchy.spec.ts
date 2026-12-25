@@ -224,9 +224,9 @@ test("Command or Ctrl with Backspace ungroups without deleting layers or interce
   await rotation.press("Enter");
   const label = page.getByLabel("Layer name", { exact: true });
   await label.fill("Two words");
-  await label.press("Control+Backspace");
+  await label.press(process.platform === "darwin" ? "Meta+Backspace" : "Control+Backspace");
   await expect(group).toHaveCount(1);
-  await expect(label).toHaveValue("Two ");
+  await expect(label).toHaveValue(process.platform === "darwin" ? "" : "Two ");
   await label.press("Escape");
   const before = await bounds(badge);
   await page.keyboard.press("Meta+Backspace");

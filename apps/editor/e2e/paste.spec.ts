@@ -35,7 +35,7 @@ test("a raw HTML paste creates editable stacks and typography with one undo", as
   await button(page, "New document").click();
   await page.keyboard.press("=");
   await page.evaluate(async (source) => navigator.clipboard.writeText(source), pass);
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   const card = object(page, "Field pass");
   await expect(card).toBeVisible();
   await expect(page.locator("output.status")).toHaveText("Saved locally");
@@ -118,9 +118,9 @@ test("paste in a name field stays literal and leaves the layer tree alone", asyn
   await page.goto("/");
   const name = page.getByLabel("Document name");
   await name.focus();
-  await name.press("Control+a");
+  await name.press("ControlOrMeta+a");
   await page.evaluate(async () => navigator.clipboard.writeText("<p>Demo</p>"));
-  await name.press("Control+v");
+  await name.press("ControlOrMeta+v");
   await expect(name).toHaveValue("<p>Demo</p>");
   await expect(page.locator(".camera > [data-id]")).toHaveCount(1);
 });
@@ -165,6 +165,7 @@ test("a bordered stack keeps children in place when flex is removed", async ({ p
   await paste(page, pass);
   const marker = object(page, "Marker");
   await expect(marker).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
   const before = await marker.boundingBox();
   await page.keyboard.press("Alt+Shift+a");
   await expect(page.getByLabel("Direction")).toHaveValue("free");
@@ -522,7 +523,7 @@ test("Copy clone tag escapes the selected ID and pastes a live file reference fr
   await page.getByLabel("Edit on canvas").fill("Recent changes");
   await page.keyboard.press("Escape");
   await button(page, "Add page").click();
-  await page.keyboard.press("Control+v");
+  await page.keyboard.press("ControlOrMeta+v");
   await expect(page.locator('.camera > [data-kind="Text"]')).toHaveText("Recent changes");
   await button(page, "Undo").click();
   await expect(page.locator(".camera [data-id]")).toHaveCount(0);

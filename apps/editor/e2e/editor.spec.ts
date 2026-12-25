@@ -188,9 +188,9 @@ test("inline text entry stays aligned and commits once on exit", async ({
   await expect(input).toBeFocused();
   expect(await box(input)).toEqual(before);
   await page.keyboard.type("DRAFT");
-  await input.press("Control+a");
+  await input.press("ControlOrMeta+a");
   await page.evaluate(async () => navigator.clipboard.writeText("GRID"));
-  await input.press("Control+v");
+  await input.press("ControlOrMeta+v");
   await expect(input).toHaveValue("GRID");
   await page.screenshot({ path: info.outputPath("inline.png") });
   await input.press("Escape");

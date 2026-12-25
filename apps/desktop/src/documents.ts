@@ -13,7 +13,7 @@ type Settings = Effect.Success<ReturnType<typeof windowState>>;
 
 type Path = typeof DocumentPath.Type;
 
-type Active = { path: Path; source: string | null; close: () => void };
+type Active = { path: Path; source: string | null; notified?: string | null; close: () => void };
 
 const event = DesktopEvent.cases;
 
@@ -68,8 +68,13 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
   }
 
   const check = Effect.fn("desktop.checkDisk")(function* (path: Path) {
-    if (active?.path === path && (yield* read(path)) !== active.source)
+    if (active?.path !== path) return;
+    const diskSource = yield* read(path);
+
+    if (diskSource !== active.source && diskSource !== active.notified) {
+      active = { ...active, notified: diskSource };
       send(event.Changed.make({ path }));
+    }
   });
 
   const activate = Effect.fn("desktop.activate")(function* (path: Path, source: string) {

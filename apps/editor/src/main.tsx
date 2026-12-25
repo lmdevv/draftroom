@@ -895,7 +895,9 @@ function Editor() {
         setSelection(nextSelection);
       } else if (key === "v") choose("Select");
       else if (key === "h") choose("Hand");
-      else return;
+      else if (key === "backspace" || key === "delete") {
+        // Prevent Safari/WebKit from navigating back in history when Backspace is pressed on canvas.
+      } else return;
 
       e.preventDefault();
 
