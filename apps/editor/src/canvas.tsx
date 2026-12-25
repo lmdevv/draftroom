@@ -1114,7 +1114,8 @@ export function Canvas({
       gesture?.kind === "marquee" ||
       gesture?.kind === "draw" ||
       rootLayerList === undefined ||
-      rootLayerList.length <= 1
+      rootLayerList.length <= 1 ||
+      active.byId.size < 80
     )
       return undefined;
 
