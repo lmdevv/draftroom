@@ -1,13 +1,6 @@
-import {
-  LayerId,
-  designSchema,
-  fromSheet,
-  readDesign,
-  writeDesign,
-  type DesignFile,
-} from "@draftroom/core";
-import { Effect, Schema, Struct } from "effect";
-import { FolderId, Folders } from "./file-folders.ts";
+import { designSchema, fromSheet, readDesign, writeDesign, type DesignFile } from "@draftroom/core";
+import { Effect, Schema } from "effect";
+import { changeFile, directory, firstFile, type Directory, FileId } from "./file-directory.ts";
 import { sample } from "./sample.ts";
 
 const documentKey = "draftroom.document.v1";
@@ -22,44 +15,6 @@ export class StorageFailure extends Schema.TaggedError<
   reason: Schema.String,
 }) {}
 
-/** Stable within a browser library, independent of document contents. */
-export const FileId = Schema.NonEmptyString.pipe(Schema.brand("FileId"));
-
-/** Identifies one local copy across editor sessions. */
-export type FileId = typeof FileId.Type;
-
-const location = {
-  id: FileId,
-  folder: Schema.NullOr(FolderId),
-  cover: Schema.optionalKey(LayerId),
-};
-
-const entry = Schema.Struct({ ...location, design: designSchema });
-
-/** A stored design and its dashboard metadata. */
-export type FileEntry = typeof entry.Type;
-
-const directory = Schema.Struct({
-  current: Schema.Struct(location),
-  files: Schema.Array(entry),
-  folders: Folders,
-}).check(
-  Schema.makeFilter(({ current, files, folders }) => {
-    const ids = new Set<FileId>();
-    const parents = new Set(folders.map((folder) => folder.id));
-
-    for (const file of [current, ...files]) {
-      if (ids.has(file.id) || (file.folder !== null && !parents.has(file.folder))) return false;
-      ids.add(file.id);
-    }
-
-    return true;
-  }),
-);
-
-/** The working document stays in its own autosave slot. */
-export type Directory = typeof directory.Type;
-
 const archive = Schema.fromJsonString(
   Schema.Struct({
     directory,
@@ -70,20 +25,6 @@ const archive = Schema.fromJsonString(
 const encode = Schema.encodeEffect(archive);
 
 const decode = Schema.decodeUnknownEffect(archive, { onExcessProperty: "error" });
-
-/** Give an existing single-document session a stable identity without writing to storage. */
-export function firstFile(): Directory {
-  return { current: { id: FileId.make("first"), folder: null }, files: [], folders: [] };
-}
-
-/** Archive the outgoing design and promote the chosen file to the working slot. */
-export function changeFile(before: Directory, design: DesignFile, target: FileEntry): Directory {
-  return {
-    current: Struct.omit(target, ["design"]),
-    files: [{ ...before.current, design }, ...before.files.filter((file) => file.id !== target.id)],
-    folders: before.folders,
-  };
-}
 
 function storage<A>(action: () => A, reason: string) {
   return Effect.try({ try: action, catch: () => new StorageFailure({ reason }) });

@@ -47,18 +47,12 @@ import {
 import { exportLayer, type ExportRequest } from "./export-layer.ts";
 import type { Scene } from "./geometry.ts";
 import { opacityValue } from "./numeric-shortcuts.ts";
+import { LibraryFailure, planLibrary } from "./mcp-files.ts";
+import type { FileCall } from "./mcp-protocol.ts";
+import { archivedFolders } from "./file-folders.ts";
 import { sample } from "./sample.ts";
-
-import {
-  FileId,
-  StorageFailure,
-  changeFile,
-  firstFile,
-  loadFiles,
-  saveFiles,
-  type Directory,
-  type FileEntry,
-} from "./local-files.ts";
+import { FileId, changeFile, firstFile, type Directory, type FileEntry } from "./file-directory.ts";
+import { StorageFailure, loadFiles, saveFiles } from "./local-files.ts";
 
 type Snapshot = {
   readonly design: DesignFile;
@@ -595,7 +589,56 @@ const applyStyles = Effect.fn("document.applyStyles")(function* (
   );
 });
 
+// A historical file switch must never reopen an archived file or roll back an external rename.
+function libraryHistory(current: State, directory: Directory) {
+  const hidden = archivedFolders(directory.folders);
+  const names = new Map(current.directory.files.map((file) => [file.id, file.design.name]));
+  const stale = new Set<FileId>();
+
+  for (const file of directory.files) {
+    if (
+      file.archived === true ||
+      (file.folder !== null && hidden.has(file.folder)) ||
+      names.get(file.id) !== file.design.name
+    )
+      stale.add(file.id);
+  }
+
+  function trim(history: readonly Snapshot[]) {
+    const last = history.findLastIndex((item) => stale.has(item.fileId));
+
+    return last < 0 ? history : history.slice(last + 1);
+  }
+
+  return { past: trim(current.past), future: trim(current.future) };
+}
+
+const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCall) {
+  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+    Effect.gen(function* () {
+      if (current.autosave !== "ready")
+        return yield* new LibraryFailure({ code: "LibraryUnavailable" });
+      const plan = yield* planLibrary(call, current.directory, current.design);
+
+      if (call.name === "list_files") return [plan.data, current] as const;
+
+      const next =
+        plan.directory === current.directory
+          ? yield* record(current, plan.design)
+          : yield* persist(
+              { ...current, directory: plan.directory, ...libraryHistory(current, plan.directory) },
+              current,
+            );
+
+      if (next.autosave !== "ready") return yield* new LibraryFailure({ code: "SaveFailed" });
+
+      return [plan.data, next] as const;
+    }),
+  );
+});
+
 export const session = {
+  manageLibrary,
   readSource: () =>
     Effect.runPromise(
       readLayerSource().pipe(

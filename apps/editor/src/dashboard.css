@@ -258,3 +258,33 @@ button.brand svg {
   padding: 0 14px 14px;
   overflow-wrap: anywhere;
 }
+.file-archive {
+  margin-bottom: 20px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+  padding: 0 14px;
+}
+.file-archive summary {
+  cursor: pointer;
+  line-height: 40px;
+  color: var(--muted);
+  font-weight: 550;
+}
+.file-archive svg {
+  width: 15px;
+  height: 15px;
+  vertical-align: middle;
+  margin-right: 8px;
+}
+.file-archive div {
+  display: flex;
+  align-items: center;
+  overflow-wrap: anywhere;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+.file-archive button {
+  margin-left: auto;
+  color: var(--accent);
+}

@@ -1945,17 +1945,17 @@
       "id": "mcp.file-management",
       "area": "mcp",
       "title": "Manage files and folders with MCP",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An authorized client can locate, create, rename, move and archive files and folders.",
       "acceptanceCriteria": [
         "Move and rename a fixture folder and verify its contents and identifiers.",
         "Check that archive and access restrictions apply to both files and folders."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp-files.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+      "notes": "Wharf checks mutually exclusive canvas and file sessions, stable file and folder IDs across moves, renames and reversible archives, and dashboard recovery after reload. File access covers personal metadata in the current browser. Direct comparison remains pending. Reference https://paper.design/build-log."
     },
     {
       "id": "mcp.client-setup",

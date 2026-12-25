@@ -1,4 +1,4 @@
-import { Schema } from "effect";
+import { Schema, Struct } from "effect";
 
 /** Branded identifier for a dashboard file folder. */
 export const FolderId = Schema.NonEmptyString.pipe(Schema.brand("FolderId"));
@@ -6,14 +6,15 @@ export const FolderId = Schema.NonEmptyString.pipe(Schema.brand("FolderId"));
 /** Branded identifier for a dashboard file folder. */
 export type FolderId = typeof FolderId.Type;
 
-/** Dashboard folder with a trimmed nonblank name and optional parent folder. */
+/** Dashboard folder with a trimmed nonblank name, optional parent folder and optional archive flag. */
 export const Folder = Schema.Struct({
   id: FolderId,
   name: Schema.NonEmptyString.check(Schema.isTrimmed()),
   parent: Schema.NullOr(FolderId),
+  archived: Schema.optionalKey(Schema.Literal(true)),
 });
 
-/** Dashboard folder with a trimmed nonblank name and optional parent folder. */
+/** Dashboard folder with a trimmed nonblank name, optional parent folder and optional archive flag. */
 export type Folder = typeof Folder.Type;
 
 function validFolders(folders: readonly Folder[]): boolean {
@@ -97,6 +98,113 @@ export function addFolder(
   folder: Folder,
 ): readonly Folder[] | undefined {
   const next = [...folders, folder];
+
+  return isFolders(next) ? next : undefined;
+}
+
+function collectArchived(folders: readonly Folder[]): ReadonlySet<FolderId> {
+  const children = new Map<FolderId, FolderId[]>();
+  const stack: FolderId[] = [];
+  const archived = new Set<FolderId>();
+
+  for (const folder of folders) {
+    if (folder.parent !== null) {
+      let list = children.get(folder.parent);
+
+      if (list === undefined) {
+        list = [];
+        children.set(folder.parent, list);
+      }
+
+      list.push(folder.id);
+    }
+
+    if (folder.archived === true) {
+      archived.add(folder.id);
+      stack.push(folder.id);
+    }
+  }
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (current === undefined) continue;
+    const next = children.get(current);
+
+    if (next === undefined) continue;
+
+    for (const childId of next) {
+      if (archived.has(childId)) continue;
+      archived.add(childId);
+      stack.push(childId);
+    }
+  }
+
+  return archived;
+}
+
+/** Collect IDs of directly archived folders and every descendant, returning an empty set for invalid collections. */
+export function archivedFolders(folders: readonly Folder[]): ReadonlySet<FolderId> {
+  if (!isFolders(folders)) return new Set();
+
+  return collectArchived(folders);
+}
+
+type FolderChange =
+  | { readonly kind: "move"; readonly parent: FolderId | null }
+  | { readonly kind: "rename"; readonly name: string }
+  | { readonly kind: "archive" }
+  | { readonly kind: "restore" };
+
+/** Apply a move, rename, archive or restore to one folder, or return `undefined` when invalid. */
+export function changeFolder(
+  folders: readonly Folder[],
+  id: FolderId,
+  change: FolderChange,
+): readonly Folder[] | undefined {
+  if (!isFolders(folders)) return undefined;
+  const index = folders.findIndex((folder) => folder.id === id);
+
+  if (index === -1) return undefined;
+  const target = folders[index];
+
+  if (target === undefined) return undefined;
+  const archived = collectArchived(folders);
+  let updated: Folder;
+
+  switch (change.kind) {
+    case "move": {
+      if (archived.has(target.id) || (change.parent !== null && archived.has(change.parent))) {
+        return undefined;
+      }
+
+      updated = { ...target, parent: change.parent };
+      break;
+    }
+
+    case "rename": {
+      if (archived.has(target.id)) return undefined;
+      updated = { ...target, name: change.name };
+      break;
+    }
+
+    case "archive": {
+      if (archived.has(target.id)) return undefined;
+      updated = { ...target, archived: true };
+      break;
+    }
+
+    case "restore": {
+      if (target.archived !== true || (target.parent !== null && archived.has(target.parent))) {
+        return undefined;
+      }
+
+      updated = Struct.omit(target, ["archived"]);
+      break;
+    }
+  }
+
+  const next = folders.with(index, updated);
 
   return isFolders(next) ? next : undefined;
 }

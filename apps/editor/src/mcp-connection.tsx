@@ -9,7 +9,7 @@ import {
 } from "react";
 import { Effect, Redacted, Schema, Option, Match } from "effect";
 import type { LayerId } from "@draftroom/core";
-import { EditCall, Greeting, Query, type Reply } from "./mcp-protocol.ts";
+import { EditCall, FileCall, mcpPaths, Greeting, Query, type Reply } from "./mcp-protocol.ts";
 import { describePages } from "./mcp-search.ts";
 import { tokenLists } from "./mcp-bindings.ts";
 import { planEdit } from "./mcp-edit.ts";
@@ -28,15 +28,24 @@ const decodeQuery = Schema.decodeUnknownOption(Schema.fromJsonString(Query), {
 
 const isEdit = Schema.is(EditCall);
 
+const isFileCall = Schema.is(FileCall);
+
 class ReadOnly extends Schema.TaggedError<ReadOnly, { readonly brand: unique symbol }>()(
   "ReadOnly",
   {},
 ) {}
 
+type Permission =
+  | { readonly mode: "read-only" | "files"; readonly file: null }
+  | { readonly mode: "editing"; readonly file: symbol };
+
 type Connection =
-  | { readonly status: "off" | "failed"; readonly file: null }
-  | { readonly status: "connecting"; readonly file: symbol | null }
-  | { readonly status: "connected"; readonly file: symbol | null; readonly fonts: FontAccess };
+  | { readonly status: "off" | "failed" }
+  | (Permission &
+      (
+        | { readonly status: "connecting" }
+        | { readonly status: "connected"; readonly fonts: FontAccess }
+      ));
 
 export type McpActivity = { readonly file: symbol; readonly boards: ReadonlySet<LayerId> };
 
@@ -51,12 +60,13 @@ type LiveEditor = Omit<Inspection, "stage" | "localFonts"> & {
 /** A session is bound to the current tab and is never restored from storage. */
 export function McpConnection(editor: LiveEditor) {
   const { setActivity } = editor;
-  const [connection, setConnection] = useState<Connection>({ status: "off", file: null });
-  const access = connection.file;
+  const [connection, setConnection] = useState<Connection>({ status: "off" });
+  const access = "file" in connection ? connection.file : null;
   const expired = access !== null && access !== editor.file;
   const status = expired ? "off" : connection.status;
   const active = status === "connecting" || status === "connected";
-  const editing = active && access !== null;
+  const mode = active && "mode" in connection ? connection.mode : "read-only";
+  const editing = mode === "editing";
   const fonts = connection.status === "connected" ? connection.fonts : null;
   const credential = useRef<Redacted.Redacted | null>(null);
   const rendered = useRef(editor.sheet);
@@ -76,10 +86,19 @@ export function McpConnection(editor: LiveEditor) {
     if (!active || stage === null || (editing && session.get().file !== access))
       return Effect.succeed({ id, isError: true, data: { code: "EditorUnavailable" } });
 
-    if (isEdit(call) && call.name !== "finish_working_on_nodes" && editor.busy())
+    if (isFileCall(call) !== (mode === "files"))
+      return Effect.succeed({ id, isError: true, data: { code: "AccessDenied" } });
+
+    if (
+      ((isEdit(call) && call.name !== "finish_working_on_nodes") ||
+        (isFileCall(call) && call.name !== "list_files")) &&
+      editor.busy()
+    )
       return Effect.succeed({ id, isError: true, data: { code: "EditorBusy" } });
 
     const action = Effect.gen(function* () {
+      if (isFileCall(call)) return { data: yield* session.manageLibrary(call) };
+
       if (!isEdit(call)) {
         const localFonts = fonts?.status === "shared" ? fonts.faces : null;
         const read = inspect(call, { ...editor, stage, localFonts });
@@ -207,6 +226,7 @@ export function McpConnection(editor: LiveEditor) {
               SchemaError: () => ({ code: "InvalidEdit" }),
               StaleDocument: () => ({ code: "StaleDocument" }),
               ReadOnly: () => ({ code: "ReadOnly" }),
+              LibraryFailure: ({ code }) => ({ code }),
             }),
           ),
         }),
@@ -219,9 +239,7 @@ export function McpConnection(editor: LiveEditor) {
     if (!active) return undefined;
     const lifetime = new AbortController();
 
-    const socket = new WebSocket(
-      "ws://" + location.host + (editing ? "/mcp/editor/edit" : "/mcp/editor"),
-    );
+    const socket = new WebSocket("ws://" + location.host + mcpPaths[mode]);
 
     function close() {
       lifetime.abort();
@@ -235,7 +253,7 @@ export function McpConnection(editor: LiveEditor) {
 
     function fail() {
       close();
-      setConnection({ status: "failed", file: null });
+      setConnection({ status: "failed" });
     }
 
     function receive(event: MessageEvent<string>) {
@@ -273,7 +291,7 @@ export function McpConnection(editor: LiveEditor) {
     socket.addEventListener("message", receive);
 
     return close;
-  }, [active, editing, setActivity]);
+  }, [active, editing, mode, setActivity]);
 
   async function shareFonts(allow: boolean) {
     if (connection.status !== "connected") return;
@@ -322,9 +340,15 @@ export function McpConnection(editor: LiveEditor) {
       status={status}
       copyToken={copyToken}
       endpoint={location.origin + "/mcp"}
-      editing={editing}
-      enable={(write) => setConnection({ status: "connecting", file: write ? editor.file : null })}
-      disable={() => setConnection({ status: "off", file: null })}
+      mode={mode}
+      enable={(next) =>
+        setConnection(
+          next === "editing"
+            ? { status: "connecting", mode: next, file: editor.file }
+            : { status: "connecting", mode: next, file: null },
+        )
+      }
+      disable={() => setConnection({ status: "off" })}
     />
   );
 }

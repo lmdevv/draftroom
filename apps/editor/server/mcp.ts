@@ -1,6 +1,6 @@
 import type { Duplex } from "node:stream";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { Effect, Option, Predicate, Redacted, Schema } from "effect";
+import { Effect, Option, Predicate, Redacted, Schema, Struct } from "effect";
 import type { Plugin } from "vite";
 import { WebSocket, WebSocketServer } from "ws";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
@@ -10,11 +10,26 @@ import {
   ListToolsRequestSchema,
   ToolSchema,
 } from "@modelcontextprotocol/sdk/types.js";
-import { Reply, ReadCall, ToolCall, editTools, tools } from "../src/mcp-protocol.ts";
+import {
+  Reply,
+  ReadCall,
+  ToolCall,
+  editTools,
+  tools,
+  FileCall,
+  fileTools,
+  mcpPaths,
+  type BridgeCall,
+  type SessionMode,
+} from "../src/mcp-protocol.ts";
 import { staticJsx } from "./static-jsx.ts";
 
 function describe(
-  { name, description, args }: (typeof tools)[number] | (typeof editTools)[number],
+  {
+    name,
+    description,
+    args,
+  }: (typeof tools)[number] | (typeof editTools)[number] | (typeof fileTools)[number],
   readOnlyHint: boolean,
 ) {
   return ToolSchema.parse({
@@ -31,9 +46,14 @@ const writable = [...manifest, ...editTools.map((entry) => describe(entry, false
 
 const decodeReply = Schema.decodeUnknownOption(Schema.fromJsonString(Reply));
 
-const decodeRead = Schema.decodeUnknownEffect(ReadCall, { onExcessProperty: "error" });
-
-const decodeCall = Schema.decodeUnknownEffect(ToolCall, { onExcessProperty: "error" });
+const permissions = {
+  "read-only": { manifest, schema: ReadCall },
+  editing: { manifest: writable, schema: ToolCall },
+  files: {
+    manifest: fileTools.map((entry) => describe(entry, entry.name === "list_files")),
+    schema: FileCall,
+  },
+} satisfies Record<SessionMode, { manifest: readonly unknown[]; schema: Schema.Constraint }>;
 
 class Offline extends Schema.TaggedError<Offline, { readonly brand: unique symbol }>()(
   "Offline",
@@ -41,7 +61,7 @@ class Offline extends Schema.TaggedError<Offline, { readonly brand: unique symbo
 ) {}
 
 /** Each socket belongs to one enabled tab. Keep no document snapshots on the server. */
-function connection(socket: WebSocket, editing: boolean) {
+function connection(socket: WebSocket, mode: SessionMode) {
   const token = Redacted.make(crypto.randomUUID());
   const pending = new Map<string, (reply: Reply | undefined) => void>();
   socket.on("error", () => socket.terminate());
@@ -58,7 +78,7 @@ function connection(socket: WebSocket, editing: boolean) {
   });
   socket.send(JSON.stringify({ token: Redacted.value(token) }));
 
-  function request(call: ToolCall) {
+  function request(call: typeof BridgeCall.Type) {
     return Effect.callback<Reply, Offline>((resume) => {
       if (socket.readyState !== WebSocket.OPEN) {
         resume(Effect.fail(new Offline()));
@@ -84,7 +104,14 @@ function connection(socket: WebSocket, editing: boolean) {
     }).pipe(Effect.timeout(call.name === "export_combined_pdf" ? "45 seconds" : "10 seconds"));
   }
 
-  return { token, request, editing };
+  const { schema, manifest: available } = permissions[mode];
+
+  return {
+    token,
+    request,
+    available,
+    decode: Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" }),
+  };
 }
 
 type Tab = ReturnType<typeof connection>;
@@ -107,7 +134,7 @@ function result(isError: boolean, data: Schema.JsonObject, attachment?: Reply["a
   return { ...outcome, content: [{ type: "resource" as const, resource }] };
 }
 
-const prepare = Effect.fn("mcp.prepare")(function* (call: ToolCall) {
+const prepare = Effect.fn("mcp.prepare")(function* (call: typeof BridgeCall.Type) {
   if (call.name !== "write_html" || call.arguments.format !== "jsx") return call;
   const { targetNodeId, mode } = call.arguments;
   const html = yield* staticJsx(call.arguments.html);
@@ -123,34 +150,40 @@ function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
   );
 
   server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: tab.editing ? writable : manifest,
+    tools: tab.available,
   }));
   server.setRequestHandler(CallToolRequestSchema, ({ params }, { signal }) =>
     Effect.runPromise(
-      (tab.editing ? decodeCall : decodeRead)({
-        name: params.name,
-        arguments: params.arguments ?? {},
-      }).pipe(
-        Effect.flatMap(prepare),
-        Effect.flatMap(tab.request),
-        Effect.match({
-          onFailure: (error) => {
-            if (Schema.isSchemaError(error)) return result(true, { code: "InvalidArguments" });
+      tab
+        .decode({
+          name: params.name,
+          arguments: params.arguments ?? {},
+        })
+        .pipe(
+          Effect.flatMap(prepare),
+          Effect.flatMap(tab.request),
+          Effect.match({
+            onFailure: (error) => {
+              if (Schema.isSchemaError(error)) return result(true, { code: "InvalidArguments" });
 
-            if (Predicate.isTagged(error, "InvalidJSX"))
-              return result(true, { code: "InvalidJSX", reason: error.reason });
+              if (Predicate.isTagged(error, "InvalidJSX"))
+                return result(true, { code: "InvalidJSX", reason: error.reason });
 
-            if (editTools.some((tool) => tool.name === params.name))
-              return result(true, {
-                code: "OutcomeUnknown",
-                message: "Check the document before repeating this edit.",
-              });
+              if (
+                tab.available.some(
+                  (tool) => tool.name === params.name && tool.annotations?.readOnlyHint === false,
+                )
+              )
+                return result(true, {
+                  code: "OutcomeUnknown",
+                  message: "Check the document before repeating this edit.",
+                });
 
-            return result(true, { code: "EditorUnavailable" });
-          },
-          onSuccess: (reply) => result(reply.isError, reply.data, reply.attachment),
-        }),
-      ),
+              return result(true, { code: "EditorUnavailable" });
+            },
+            onSuccess: (reply) => result(reply.isError, reply.data, reply.attachment),
+          }),
+        ),
       { signal },
     ),
   );
@@ -187,9 +220,9 @@ export function localMcp(): Plugin {
       const tabs = new Set<Tab>();
 
       http.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-        const editing = req.url === "/mcp/editor/edit";
+        const mode = Struct.keys(mcpPaths).find((key) => mcpPaths[key] === req.url);
 
-        if (!editing && req.url !== "/mcp/editor") return;
+        if (mode === undefined) return;
 
         if (!local(req) || req.headers.origin === undefined) {
           socket.destroy();
@@ -198,7 +231,7 @@ export function localMcp(): Plugin {
         }
 
         sockets.handleUpgrade(req, socket, head, (ws) => {
-          const tab = connection(ws, editing);
+          const tab = connection(ws, mode);
           tabs.add(tab);
           ws.once("close", () => tabs.delete(tab));
         });

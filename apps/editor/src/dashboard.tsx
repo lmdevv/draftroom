@@ -1,5 +1,6 @@
 import { fromSheet, LayerId, type DesignFile } from "@draftroom/core";
 import {
+  Archive,
   ArrowLeft,
   Check,
   ChevronRight,
@@ -13,12 +14,14 @@ import {
   Search,
   X,
 } from "lucide-react";
+import { Effect } from "effect";
 import { useLayoutEffect, useRef, useState } from "react";
 import { isVisibleArtboard } from "./artboard-title.tsx";
-import { FolderId, addFolder, folderPath } from "./file-folders.ts";
+import { FolderId, archivedFolders, addFolder, folderPath } from "./file-folders.ts";
 import { indexScene } from "./geometry.ts";
-import { FileId, type Directory, type FileEntry } from "./local-files.ts";
+import { FileId, type Directory, type FileEntry } from "./file-directory.ts";
 import { renderTree } from "./render-tree.tsx";
+import type { FileCall } from "./mcp-protocol.ts";
 import { session } from "./session.ts";
 import "./dashboard.css";
 
@@ -154,13 +157,22 @@ export function Dashboard({
   const { folders, current, files } = directory;
   const path = folderPath(folders, folder);
   const query = search.trim().toLowerCase();
-  const all = [{ ...current, design }, ...files];
+  const hidden = archivedFolders(folders);
+  const available = (id: FolderId | null) => id === null || !hidden.has(id);
+  const destinations = folders.filter((item) => !hidden.has(item.id));
+  const archived = folders.filter((item) => item.archived === true && available(item.parent));
+  const removed = files.filter((file) => file.archived === true && available(file.folder));
+
+  const all = [
+    { ...current, design },
+    ...files.filter((file) => file.archived !== true && available(file.folder)),
+  ];
 
   const visible = all.filter((file) =>
     query ? file.design.name.toLowerCase().includes(query) : file.folder === folder,
   );
 
-  const children = folders.filter((item) =>
+  const children = destinations.filter((item) =>
     query ? item.name.toLowerCase().includes(query) : item.parent === folder,
   );
 
@@ -198,6 +210,20 @@ export function Dashboard({
     if (target) close();
 
     return true;
+  }
+
+  function restore(call: Extract<FileCall, { name: "restore_file" | "restore_folder" }>) {
+    const problem = Effect.runSync(
+      session.manageLibrary(call).pipe(
+        Effect.match({
+          onSuccess: () => null,
+          onFailure: () => "Could not restore this item. Check available storage and reload.",
+        }),
+      ),
+    );
+
+    reset();
+    setError(problem);
   }
 
   function duplicate() {
@@ -306,6 +332,40 @@ export function Dashboard({
           )}
         </nav>
         {(error ?? warning) !== null && <p role="alert">{error ?? warning}</p>}
+        {!query && (archived.length > 0 || removed.length > 0) && (
+          <details className="file-archive">
+            <summary>
+              <Archive />
+              Archived items ({archived.length + removed.length})
+            </summary>
+            {archived.map((item) => (
+              <div key={item.id}>
+                <Folder />
+                {item.name}
+                <button
+                  aria-label={"Restore folder " + item.name}
+                  onClick={() =>
+                    restore({ name: "restore_folder", arguments: { folderId: item.id } })
+                  }
+                >
+                  Restore
+                </button>
+              </div>
+            ))}
+            {removed.map((file) => (
+              <div key={file.id}>
+                <File />
+                {file.design.name}
+                <button
+                  aria-label={"Restore file " + file.design.name}
+                  onClick={() => restore({ name: "restore_file", arguments: { fileId: file.id } })}
+                >
+                  Restore
+                </button>
+              </div>
+            ))}
+          </details>
+        )}
         {panel.kind !== "browse" ? (
           <form
             className="file-tools"
@@ -331,7 +391,7 @@ export function Dashboard({
                 }
               >
                 <option value="">My files</option>
-                {folders.map((item) => (
+                {destinations.map((item) => (
                   <option key={item.id} value={item.id}>
                     {folderPath(folders, item.id)
                       .map((part) => part.name)

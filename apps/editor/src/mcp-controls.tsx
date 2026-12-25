@@ -9,6 +9,7 @@ import {
   type ToggleEvent,
 } from "react";
 import { Copy, Pencil, Plug, TriangleAlert, Unplug } from "lucide-react";
+import type { SessionMode } from "./mcp-protocol.ts";
 import type { FontAccess } from "./mcp-local-fonts.ts";
 
 /** Connection lifecycle state for a tab-scoped local MCP session. */
@@ -18,16 +19,14 @@ type McpControlsProps = {
   readonly fontAccess: FontAccess["status"];
   readonly shareFonts: (allow: boolean) => Promise<void>;
   readonly status: McpStatus;
-  readonly editing: boolean;
-  readonly enable: (editing: boolean) => void;
+  readonly mode: SessionMode;
+  readonly enable: (mode: SessionMode) => void;
   readonly disable: () => void;
   readonly copyToken: () => Promise<boolean>;
   readonly endpoint: string;
 };
 
 type CopyResult = "copied" | "failed" | null;
-
-type SessionMode = "read-only" | "editing";
 
 type StatusPresentation = {
   readonly badge: string;
@@ -71,8 +70,15 @@ const editingStatusCopy: Record<"connecting" | "connected", StatusPresentation> 
   },
 };
 
-function describeStatus(status: McpStatus, editing: boolean): StatusPresentation {
-  if (editing && (status === "connecting" || status === "connected")) {
+function describeStatus(status: McpStatus, mode: SessionMode): StatusPresentation {
+  if (mode === "files")
+    return {
+      badge: status === "connecting" ? "Connecting" : "Files",
+      title: "MCP connection: Personal files",
+      summary: "Disconnect or reload this tab to revoke file management.",
+    };
+
+  if (mode === "editing" && (status === "connecting" || status === "connected")) {
     return editingStatusCopy[status];
   }
 
@@ -104,7 +110,7 @@ export function McpControls({
   fontAccess,
   shareFonts,
   status,
-  editing,
+  mode,
   enable,
   disable,
   copyToken,
@@ -115,21 +121,21 @@ export function McpControls({
   const scopeId = useId();
   const allowEditingId = useId();
   const editScopeId = useId();
+  const fileScopeId = useId();
   const fontScopeId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDialogElement>(null);
   const copyRequest = useRef(0);
   const [open, setOpen] = useState(false);
-  const [allowEditing, setAllowEditing] = useState(false);
+  const [choice, choose] = useState<SessionMode>("read-only");
   const [copying, setCopying] = useState(false);
   const [copyResult, setCopyResult] = useState<CopyResult>(null);
 
   const canEnable = status === "off" || status === "failed";
-  const isActive = status === "connecting" || status === "connected";
-  const activeEditing = isActive && editing;
-  const mode: SessionMode = activeEditing ? "editing" : "read-only";
-  const allowEditingChecked = canEnable && allowEditing;
-  const meta = describeStatus(status, activeEditing);
+  const activeEditing = mode === "editing";
+  const allowEditingChecked = canEnable && choice === "editing";
+  const allowFiles = canEnable && choice === "files";
+  const meta = describeStatus(status, mode);
   const activeCopyResult: CopyResult = status === "connected" ? copyResult : null;
 
   function positionPanel() {
@@ -174,7 +180,7 @@ export function McpControls({
     if (panel !== null && document.activeElement === document.body) {
       panel.focus({ preventScroll: true });
     }
-  }, [open, status, activeEditing, allowEditingChecked, activeCopyResult, fontAccess]);
+  }, [open, status, mode, choice, activeCopyResult, fontAccess]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -227,20 +233,19 @@ export function McpControls({
       }
     } else {
       resetCopyState();
-      setAllowEditing(false);
+      choose("read-only");
     }
   }
 
   function handleEnable() {
-    const nextEditing = allowEditingChecked;
     resetCopyState();
-    setAllowEditing(false);
-    enable(nextEditing);
+    choose("read-only");
+    enable(choice);
   }
 
   function handleDisable() {
     resetCopyState();
-    setAllowEditing(false);
+    choose("read-only");
     disable();
   }
 
@@ -277,7 +282,7 @@ export function McpControls({
       >
         <span className="mcp-indicator" aria-hidden="true" />
         <span className="mcp-trigger-label" aria-hidden="true">
-          {activeEditing ? "MCP · Edit" : "MCP"}
+          {activeEditing ? "MCP · Edit" : mode === "files" ? "MCP · Files" : "MCP"}
         </span>
       </button>
 
@@ -327,7 +332,15 @@ export function McpControls({
             <code className="mcp-endpoint">{endpoint}</code>
           </div>
 
-          {activeEditing ? null : (
+          {mode === "files" || allowFiles ? (
+            <div className="mcp-detail">
+              <span className="mcp-detail-label">Personal file management</span>
+              <p id={scopeId} className="mcp-detail-copy">
+                Anyone with this token can see file and folder names, create, rename, move, archive
+                and restore them in this browser. Layers and design content stay private.
+              </p>
+            </div>
+          ) : activeEditing ? null : (
             <div className="mcp-detail">
               <span className="mcp-detail-label">
                 {allowEditingChecked ? "Current file" : "Read-only access"}
@@ -357,7 +370,7 @@ export function McpControls({
                 checked={allowEditingChecked}
                 aria-describedby={editScopeId}
                 onChange={(event) => {
-                  setAllowEditing(event.currentTarget.checked);
+                  choose(event.currentTarget.checked ? "editing" : "read-only");
                 }}
               />
               <span>Allow edits to this file</span>
@@ -369,7 +382,24 @@ export function McpControls({
           </div>
         ) : null}
 
-        {status === "connected" && "queryLocalFonts" in window ? (
+        {canEnable ? (
+          <div className="mcp-opt-in" data-checked={allowFiles}>
+            <label className="mcp-opt-in-label">
+              <input
+                type="checkbox"
+                checked={allowFiles}
+                aria-describedby={fileScopeId}
+                onChange={(event) => choose(event.currentTarget.checked ? "files" : "read-only")}
+              />
+              Manage personal files
+            </label>
+            <p id={fileScopeId} className="mcp-opt-in-copy">
+              Allow organization and archiving across all local folders. This token only works with
+              file and folder metadata.
+            </p>
+          </div>
+        ) : null}
+        {status === "connected" && mode !== "files" && "queryLocalFonts" in window ? (
           <div className="mcp-opt-in" data-checked={fontAccess === "shared"}>
             <label className="mcp-opt-in-label">
               <input
@@ -392,14 +422,18 @@ export function McpControls({
             <button
               type="button"
               className={
-                allowEditingChecked
+                choice !== "read-only"
                   ? "mcp-button mcp-button-warning"
                   : "mcp-button mcp-button-primary"
               }
               onClick={handleEnable}
             >
               {allowEditingChecked ? <Pencil aria-hidden="true" /> : <Plug aria-hidden="true" />}
-              {allowEditingChecked ? "Enable editing" : "Enable MCP"}
+              {allowFiles
+                ? "Enable file management"
+                : allowEditingChecked
+                  ? "Enable editing"
+                  : "Enable MCP"}
             </button>
           ) : null}
 
@@ -417,7 +451,7 @@ export function McpControls({
             </button>
           ) : null}
 
-          {isActive ? (
+          {!canEnable ? (
             <button type="button" className="mcp-button mcp-button-danger" onClick={handleDisable}>
               <Unplug aria-hidden="true" />
               Disconnect MCP

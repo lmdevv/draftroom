@@ -550,8 +550,14 @@ The [Harbor browser tests](../apps/editor/e2e/dashboard.spec.ts) start with a si
 
 The active file keeps its original autosave slot. Switching files stages both designs in the directory until the active write succeeds. Tests exercised failed writes, reload on both sides of that write, undo and redo across New, a stale tab and corrupt directory data. [Folder tests](../apps/editor/src/file-folders.test.ts) check parent links, cycles, paths and duplicate names. Files share local storage quota. Switching requires temporary space for both designs. A stale write check does not coordinate simultaneous edits.
 
+## Personal file management through MCP
+
+The [Wharf tests](../apps/editor/e2e/mcp-files.spec.ts) connect the MCP SDK to an original design in Chromium. I inspected the opt-in and connected panels. The files token exposed only the library tools. Both canvas modes rejected library calls, and file mode rejected layer access. I checked that the archived Harbor folder appeared once and that restoring Dispatch after a reload showed both Chart and Freight. Renaming and moving Dispatch kept its contents and IDs. Restoring Harbor left an individually archived design hidden until restored separately.
+
+The [folder tests](../apps/editor/src/file-folders.test.ts) cover old records without an archive flag, deep nesting, cycles, duplicate names and invalid moves. Archive and restore keep the file data in local storage. The current file and its ancestors stay available. The tests also check that a failed save publishes no metadata changes and that undo cannot reopen an archived design. A file token applies to the library in this browser until disconnected. It has no access to layers.
+
 ## Next
 
-Add opt-in MCP access to personal file management. Keep existing file-only sessions isolated. Check folder and file creation, stable IDs across moves and renames, archive behavior and denied operations. Team workspaces and collaboration remain outside version one.
+Extend web font selection beyond Inter and generic families. Check delayed loading, variable weights, italics, reflow in auto-sized text and parent stacks, and offline export. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

@@ -11,6 +11,18 @@ import {
   PageName,
   PageUpdate,
 } from "@draftroom/core";
+import { FileId } from "./file-directory.ts";
+import { FolderId } from "./file-folders.ts";
+
+/** A token grants exactly one of these capabilities until the socket closes. */
+export const mcpPaths = {
+  "read-only": "/mcp/editor",
+  editing: "/mcp/editor/edit",
+  files: "/mcp/editor/files",
+} as const;
+
+/** The client and the server share the same connection modes. */
+export type SessionMode = keyof typeof mcpPaths;
 
 const empty = Schema.Record(Schema.String, Schema.Never);
 
@@ -282,7 +294,75 @@ export const ToolCall = Schema.Union([ReadCall, EditCall]);
 
 export type ToolCall = typeof ToolCall.Type;
 
-export const Query = Schema.Struct({ id: Schema.String, call: ToolCall });
+const libraryName = Schema.NonEmptyString.check(Schema.isTrimmed());
+
+const parent = Schema.NullOr(FolderId);
+
+const fileTarget = Schema.Struct({ fileId: FileId });
+
+const folderTarget = Schema.Struct({ folderId: FolderId });
+
+/** File sessions expose metadata and reversible organization tools only. */
+export const fileTools = [
+  tool(
+    "list_files",
+    "List personal files and folders with stable IDs. Set includeArchived for archived items and descendants. No design content is returned.",
+    Schema.Struct({ includeArchived: Schema.optionalKey(Schema.Boolean) }),
+  ),
+  tool(
+    "create_file",
+    "Create a blank design without opening it. Omit folderId for the root.",
+    Schema.Struct({ name: libraryName, folderId: Schema.optionalKey(parent) }),
+  ),
+  tool(
+    "create_folder",
+    "Create a personal folder. Omit parentId for the root.",
+    Schema.Struct({ name: libraryName, parentId: Schema.optionalKey(parent) }),
+  ),
+  tool(
+    "rename_file",
+    "Rename a personal design.",
+    Schema.Struct({ fileId: FileId, name: libraryName }),
+  ),
+  tool(
+    "rename_folder",
+    "Rename a folder without changing its contents.",
+    Schema.Struct({ folderId: FolderId, name: libraryName }),
+  ),
+  tool(
+    "move_file",
+    "Move a file. Use null for the root.",
+    Schema.Struct({ fileId: FileId, folderId: parent }),
+  ),
+  tool(
+    "move_folder",
+    "Move a folder and its contents. Use null for the root.",
+    Schema.Struct({ folderId: FolderId, parentId: parent }),
+  ),
+  tool("archive_file", "Archive an inactive file. Restore it with restore_file.", fileTarget),
+  tool(
+    "archive_folder",
+    "Archive a folder and hide its contents. The current design must be outside it.",
+    folderTarget,
+  ),
+  tool("restore_file", "Restore a file after restoring its parent folders.", fileTarget),
+  tool(
+    "restore_folder",
+    "Restore a folder after restoring its parents. Independently archived items stay archived.",
+    folderTarget,
+  ),
+] as const;
+
+/** Only connections explicitly granted personal file management can use these calls. */
+export const FileCall = Schema.Union(fileTools.map((entry) => entry.call));
+
+/** Decoded metadata and file management request. */
+export type FileCall = typeof FileCall.Type;
+
+/** Both bridge endpoints enforce the connection's capability before dispatch. */
+export const BridgeCall = Schema.Union([ToolCall, FileCall]);
+
+export const Query = Schema.Struct({ id: Schema.String, call: BridgeCall });
 
 export const Reply = Schema.Struct({
   id: Schema.String,

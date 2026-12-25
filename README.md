@@ -208,6 +208,23 @@ All files share the browser’s local storage limit. Keep JSON backups, especial
 
 Run `pnpm dev` on localhost. Click **MCP** in the top bar, then **Enable MCP** and **Copy token**. Configure your local MCP client for Streamable HTTP at the URL shown in the panel. Send `Authorization: Bearer <token>` with each request. Keep the token private. Anyone with it on this machine can read every layer in files you open in that tab, including hidden layers. **Disconnect MCP**, reloading or closing the tab revokes access.
 
+### Manage personal files through MCP
+
+For file organization, disconnect any existing client. Check **Manage personal files**, choose **Enable file management**, then copy the new token. The orange **MCP · Files** badge stays visible while the connection is active. This token lets the client see names and IDs and organize all files and folders in this browser, including archived items. It has no layer, export, page, or font tools. Canvas tokens cannot list or organize the library. File access continues across file switches until you disconnect, reload or close the tab.
+
+Call `list_files` to get `currentFileId`, `files` and `folders`. Each change returns a stable `fileId` or `folderId`. Use the returned IDs in subsequent calls.
+
+| Action             | Files                                                | Folders                                                  |
+| ------------------ | ---------------------------------------------------- | -------------------------------------------------------- |
+| Create             | `create_file` with `name` and optional `folderId`    | `create_folder` with `name` and optional `parentId`      |
+| Rename             | `rename_file` with `fileId` and `name`               | `rename_folder` with `folderId` and `name`               |
+| Move               | `move_file` with `fileId` and destination `folderId` | `move_folder` with `folderId` and destination `parentId` |
+| Archive or restore | `archive_file` or `restore_file` with `fileId`       | `archive_folder` or `restore_folder` with `folderId`     |
+
+Use `null` for the root destination. New designs are blank and stay closed. Close the dashboard before sending changes. The current file and its parent folders cannot be archived. Archiving a folder hides its contents. Pass `{"includeArchived":true}` to list them. Check `archivedDirectly` to distinguish individual archives from inherited ones. Restore parents first, then individually archived children. You can also use **Archived items** in **My files**.
+
+### Inspect the open design
+
 Use `get_basic_info` to list pages. Pass a `pageId` to read another page’s artboards and fonts without switching. Draftroom measures inactive pages offscreen. A layer can have `measured: true` even when `rendered: false` indicates it is absent from the active canvas. Use `get_selection` for the current view.
 
 Use `find_nodes` with a `name`, `textValue` or an array of `filters` containing `styleName`, `styleValue` or both. All conditions must match. Searches ignore case and match the whole value unless you use `*` as a wildcard. For example, `{"name":"Fare*","filters":[{"styleName":"color","styleValue":"#ff6600"}]}` finds matching layers by name and saved color across all pages. Supply `pageId` for one page or `nodeId` for a layer and its descendants. A node takes precedence over a page.
