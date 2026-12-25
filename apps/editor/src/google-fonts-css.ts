@@ -45,8 +45,14 @@ function parseLoopbackOrigin(raw: string | null | undefined): string | undefined
   }
 }
 
-/** Resolve the Google Fonts CSS base URL, permitting loopback overrides only for tests. */
+function isDevOrTestBuild(): boolean {
+  return import.meta.env.DEV || import.meta.env.MODE === "test";
+}
+
+/** Resolve the Google Fonts CSS base URL, permitting loopback overrides only in dev and test builds. */
 export function resolveGoogleFontsBaseUrl(override?: string): string {
+  if (!isDevOrTestBuild()) return defaultGoogleFontsBaseUrl;
+
   const direct = parseLoopbackOrigin(override);
 
   if (direct !== undefined) return direct;
@@ -72,6 +78,7 @@ export function resolveGoogleFontsBaseUrl(override?: string): string {
 
 /** Allowed asset origin for `.woff2` files referenced by a stylesheet from `baseUrl`. */
 export function allowedFontAssetOrigin(baseUrl: string): string {
+  if (!isDevOrTestBuild()) return defaultFontAssetOrigin;
   const loopback = parseLoopbackOrigin(baseUrl);
 
   return loopback ?? defaultFontAssetOrigin;

@@ -105,6 +105,46 @@ describe("Google Fonts CSS2 URL builder", () => {
     expect(allowedFontAssetOrigin(defaultGoogleFontsBaseUrl)).toBe("https://fonts.gstatic.com");
     expect(allowedFontAssetOrigin("http://127.0.0.1:8080")).toBe("http://127.0.0.1:8080");
   });
+
+  it("ignores ?googleFontsBase= and sessionStorage overrides in production builds", () => {
+    const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
+    const prevDev = import.meta.env.DEV;
+    const prevMode = import.meta.env.MODE;
+
+    const fakeWindow = {
+      location: { search: "?googleFontsBase=http%3A%2F%2F127.0.0.1%3A8080" },
+      sessionStorage: {
+        getItem: (key: string) =>
+          key === "draftroom.google-fonts-base" ? "http://127.0.0.1:9000" : null,
+      },
+    };
+
+    Object.defineProperty(globalThis, "window", { configurable: true, value: fakeWindow });
+
+    try {
+      // Allowed in dev/test builds.
+      expect(resolveGoogleFontsBaseUrl()).toBe("http://127.0.0.1:8080");
+
+      // Disabled in production builds: neither query param nor sessionStorage can redirect.
+      import.meta.env.DEV = false;
+      import.meta.env.MODE = "production";
+      expect(resolveGoogleFontsBaseUrl()).toBe(defaultGoogleFontsBaseUrl);
+
+      fakeWindow.location.search = "";
+      expect(resolveGoogleFontsBaseUrl()).toBe(defaultGoogleFontsBaseUrl);
+      expect(resolveGoogleFontsBaseUrl("http://127.0.0.1:8080")).toBe(defaultGoogleFontsBaseUrl);
+      expect(allowedFontAssetOrigin("http://127.0.0.1:8080")).toBe("https://fonts.gstatic.com");
+    } finally {
+      import.meta.env.DEV = prevDev;
+      import.meta.env.MODE = prevMode;
+
+      if (windowDescriptor !== undefined) {
+        Object.defineProperty(globalThis, "window", windowDescriptor);
+      } else {
+        Reflect.deleteProperty(globalThis, "window");
+      }
+    }
+  });
 });
 
 describe("Google Fonts CSS parser and unicode-range subset matching", () => {
