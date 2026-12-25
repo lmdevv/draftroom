@@ -1,6 +1,7 @@
 import { Predicate, Struct } from "effect";
 import type { Patch } from "./index.ts";
 import type { Layer, LayerId } from "./model.ts";
+import { outlineOf, visibleOutline } from "./outline.ts";
 
 const defaultStroke: NonNullable<Layer["border"]> = { color: "#202124", width: 0 };
 
@@ -83,7 +84,7 @@ export function swapPaints(layers: readonly Layer[]): ReadonlyMap<LayerId, Patch
   return edits;
 }
 
-export type PaintChannel = "fill" | "stroke" | "right" | "bottom" | "left";
+export type PaintChannel = "fill" | "stroke" | "outline" | "right" | "bottom" | "left";
 
 /** Set one solid color across editable roots without changing unrelated paint settings. */
 export function paintEdits(
@@ -103,6 +104,17 @@ export function paintEdits(
         layer.fill.toLowerCase() !== color.toLowerCase()
       )
         edits.set(layer.id, { fill: color, fillEnabled: true });
+    } else if (channel === "outline") {
+      const outline = outlineOf(layer.outline);
+
+      if (
+        visibleOutline(outline)?.color.toLowerCase() !== color.toLowerCase() ||
+        outline.width === 0
+      ) {
+        edits.set(layer.id, {
+          outline: { ...outline, width: outline.width || 1, color, enabled: true },
+        });
+      }
     } else if (channel !== "stroke") {
       const border = layer.border;
 

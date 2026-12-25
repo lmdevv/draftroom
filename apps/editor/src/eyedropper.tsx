@@ -80,6 +80,7 @@ function Loupe({ image, point, rect }: { image: ImageData; point: Point; rect: D
 const prompts = {
   fill: "Sample fill",
   stroke: "Sample stroke",
+  outline: "Sample outline",
   right: "Sample right border",
   bottom: "Sample bottom border",
   left: "Sample left border",

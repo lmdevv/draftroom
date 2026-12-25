@@ -3,6 +3,7 @@ import {
   hasVisibleFilters,
   isShaderFill,
   layerSvgTransform,
+  visibleOutline,
   visibleStroke,
   type Layer,
 } from "@draftroom/core";
@@ -94,6 +95,7 @@ function nativeSvg(scene: Scene, source: Layer) {
       layer.kind === "Text" ||
       hasStack(layer) ||
       hasVisibleFilters(layer.filters) ||
+      visibleOutline(layer.outline) !== undefined ||
       layer.shadows?.some((shadow) => shadow.visible) === true ||
       (layer.blendMode && layer.blendMode !== "normal")
     )

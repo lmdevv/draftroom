@@ -2,6 +2,7 @@ import { hasStack, stackStyle } from "./stack-style.ts";
 import { imageStyle } from "./image-fill.ts";
 import { shaderStyle } from "./shader-render.ts";
 import { borderStyle } from "./borders.ts";
+import { outlineCss } from "./outline.ts";
 import type { CSSProperties } from "react";
 import { Predicate } from "effect";
 import {
@@ -44,6 +45,7 @@ export function layerStyle(
     backdropFilter: backdrop,
     WebkitBackdropFilter: backdrop,
     mixBlendMode: node.blendMode,
+    ...outlineCss(node.outline),
   };
 
   if (node.path) return placement;

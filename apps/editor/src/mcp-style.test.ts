@@ -464,3 +464,53 @@ describe("stylePatch filter and backdropFilter updates", () => {
     );
   });
 });
+
+describe("stylePatch outline and transform updates", () => {
+  it("parses outline shorthand and longhand properties separately from borders", () => {
+    const shorthand = succeedPatch(rect, {
+      outline: "3px dashed #e11d48",
+      "outline-offset": "5px",
+    });
+
+    assert.deepEqual(shorthand.outline, {
+      width: 3,
+      style: "dashed",
+      color: "#e11d48",
+      offset: 5,
+      enabled: true,
+    });
+
+    assert.isDefined(shorthand.outline);
+    const cleared = succeedPatch({ ...rect, outline: shorthand.outline }, { outline: "none" });
+    assert.equal(cleared.outline?.enabled, false);
+    assert.equal(cleared.outline?.width, 0);
+
+    const longhand = succeedPatch(rect, {
+      outlineWidth: 2,
+      outlineStyle: "dotted",
+      outlineColor: "rgba(15, 118, 110, 0.5)",
+      outlineOffset: -4,
+    });
+
+    assert.deepEqual(longhand.outline, {
+      width: 2,
+      style: "dotted",
+      color: "#0f766e",
+      opacity: 0.5,
+      offset: -4,
+      enabled: true,
+    });
+
+    assert.equal(failStyle(group, { outline: "2px solid #000000" }).property, "outline");
+    assert.equal(failStyle(rect, { outlineStyle: "wavy" }).property, "outlineStyle");
+  });
+
+  it("parses transform rotation and flips", () => {
+    const flipped = succeedPatch(rect, { transform: "rotate(90deg) scale(-1, 1)" });
+    assert.deepEqual(flipped, { rotation: 90, flipX: true, flipY: false });
+
+    const reset = succeedPatch(rect, { transform: "none" });
+    assert.deepEqual(reset, { rotation: 0, flipX: false, flipY: false });
+    assert.equal(failStyle(rect, { transform: "skewX(20deg)" }).property, "transform");
+  });
+});

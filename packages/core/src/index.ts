@@ -83,6 +83,16 @@ export { encodeStyles, pasteStyles } from "./style-transfer.ts";
 export { pasteAtTargets, type PasteMode } from "./paste-at.ts";
 
 export {
+  Outline,
+  OutlineStyle,
+  outlineStyles,
+  defaultOutline,
+  visibleOutline,
+  outlineOf,
+  outlineOutset,
+} from "./outline.ts";
+
+export {
   paintEdits,
   type PaintChannel,
   visibleStroke,

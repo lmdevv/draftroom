@@ -4,6 +4,7 @@ import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
 import { importShaderPaint } from "./shader-render.ts";
 import { importBorder } from "./import-border.ts";
+import { importOutline } from "./import-outline.ts";
 import { Array as Arr, Effect, Option, Predicate, Schema } from "effect";
 import {
   sliceTextRuns,
@@ -461,6 +462,7 @@ function parse(
     const width = pixels(style.width) ?? (img ? htmlDimension(element, "width") : undefined);
     const height = pixels(style.height) ?? (img ? htmlDimension(element, "height") : undefined);
     const imported = importBorder(edge?.style ?? style, current);
+    const importedOutline = importOutline(style, current);
 
     const outline: Layer["border"] =
       imported.border && edge && (placement === "center" || placement === "outside")
@@ -600,6 +602,11 @@ function parse(
     if (shadows !== undefined && shadows.length > 0) common = { ...common, shadows };
 
     if (outline !== undefined) common = { ...common, border: outline };
+
+    if (importedOutline.outline !== undefined)
+      common = { ...common, outline: importedOutline.outline };
+
+    if (importedOutline.skipped) skipped = true;
 
     if (positioned) common = { ...common, pins: { horizontal: "start", vertical: "start" } };
 

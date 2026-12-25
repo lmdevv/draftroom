@@ -6,6 +6,7 @@ import {
   movableLayer,
   mulMatrix,
   newLayer,
+  outlineOutset,
   visibleStroke,
   type Layer,
   type LayerId,
@@ -133,10 +134,12 @@ export function relocate(
   return { kind: "reparent", parent, placements };
 }
 
-/** A raster includes the full outer stroke, rotated about the original layer center. */
+/** A raster includes the full outer stroke and outline, rotated about the original layer center. */
 export function exportBounds(node: Layer) {
+  const extra = outlineOutset(node.outline);
+
   if (node.path) {
-    const pad = (visibleStroke(node.border)?.width ?? 0) / 2;
+    const pad = Math.max((visibleStroke(node.border)?.width ?? 0) / 2, extra);
     const box = enclosingBox([node]);
 
     return {
@@ -147,7 +150,11 @@ export function exportBounds(node: Layer) {
     };
   }
 
-  const { top, right, bottom, left } = borderOutsets(node.border);
+  const border = borderOutsets(node.border);
+  const top = Math.max(border.top, extra);
+  const right = Math.max(border.right, extra);
+  const bottom = Math.max(border.bottom, extra);
+  const left = Math.max(border.left, extra);
 
   if (!(top || right || bottom || left)) return enclosingBox([node]);
 

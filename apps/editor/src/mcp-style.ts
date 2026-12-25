@@ -2,15 +2,20 @@ import { Effect, Predicate, Schema } from "effect";
 import {
   blurFilter,
   Color,
+  outlineOf,
+  outlineStyles,
   parseFilterCss,
   parseLayerTransformCss,
   typographyOf,
   type FilterTarget,
   type Layer,
   type LayerFilter,
+  type Outline,
   type Patch,
 } from "@draftroom/core";
 import { expandedCorners, parseRadius } from "./corners.ts";
+import { importColor } from "./import-paint.ts";
+import { parseOutlineShorthand } from "./outline.ts";
 import { fixedDimensions } from "./sizing.ts";
 
 /** Failure returned when an MCP style payload is empty, unsupported, or violates layer constraints. */
@@ -62,6 +67,25 @@ const radiusProperties: ReadonlyMap<string, Corner | "all"> = new Map([
   ["border-bottom-right-radius", "bottomRight"],
   ["borderBottomLeftRadius", "bottomLeft"],
   ["border-bottom-left-radius", "bottomLeft"],
+]);
+
+type OutlineProperty =
+  | "outline"
+  | "outlineWidth"
+  | "outlineStyle"
+  | "outlineColor"
+  | "outlineOffset";
+
+const outlineProperties: ReadonlyMap<string, OutlineProperty> = new Map([
+  ["outline", "outline"],
+  ["outlineWidth", "outlineWidth"],
+  ["outline-width", "outlineWidth"],
+  ["outlineStyle", "outlineStyle"],
+  ["outline-style", "outlineStyle"],
+  ["outlineColor", "outlineColor"],
+  ["outline-color", "outlineColor"],
+  ["outlineOffset", "outlineOffset"],
+  ["outline-offset", "outlineOffset"],
 ]);
 
 type FilterInput = { readonly target: FilterTarget; readonly legacyBlur: boolean };
@@ -220,9 +244,65 @@ export function stylePatch(
   const seen = new Set<StyleProperty>();
   const corners = new Set<Corner | "all">();
   const filterTargetsSeen = new Set<FilterTarget>();
+  const outlinePropsSeen = new Set<OutlineProperty>();
   const patch: Patch = {};
 
   for (const [property, raw] of Object.entries(styles)) {
+    const outlineProp = outlineProperties.get(property);
+
+    if (outlineProp !== undefined) {
+      if (layer.group === true || outlinePropsSeen.has(outlineProp))
+        return Effect.fail(new InvalidStyle({ property }));
+      const current = patch.outline ?? outlineOf(layer.outline);
+
+      if (outlineProp === "outline") {
+        if (Predicate.isNumber(raw)) return Effect.fail(new InvalidStyle({ property }));
+        const parsed = parseOutlineShorthand(raw, importColor);
+
+        if (parsed === undefined) return Effect.fail(new InvalidStyle({ property }));
+
+        let next: Outline = parsed ?? { ...current, width: 0, enabled: false };
+
+        if (parsed !== null && current.offset !== undefined && current.offset !== 0)
+          next = { ...next, offset: current.offset };
+
+        Object.assign(patch, { outline: next });
+      } else if (outlineProp === "outlineWidth") {
+        const px = parsePixel(raw);
+
+        if (px === undefined || px < 0) return Effect.fail(new InvalidStyle({ property }));
+        Object.assign(patch, { outline: { ...current, width: px, enabled: px > 0 } });
+      } else if (outlineProp === "outlineStyle") {
+        if (Predicate.isNumber(raw)) return Effect.fail(new InvalidStyle({ property }));
+        const lower = raw.trim().toLowerCase();
+
+        if (lower === "none") {
+          Object.assign(patch, { outline: { ...current, enabled: false } });
+        } else {
+          const matched = outlineStyles.find((candidate) => candidate === lower);
+
+          if (matched === undefined) return Effect.fail(new InvalidStyle({ property }));
+          Object.assign(patch, { outline: { ...current, style: matched } });
+        }
+      } else if (outlineProp === "outlineColor") {
+        if (Predicate.isNumber(raw)) return Effect.fail(new InvalidStyle({ property }));
+        const parsed = importColor(raw);
+
+        if (parsed === undefined) return Effect.fail(new InvalidStyle({ property }));
+        Object.assign(patch, {
+          outline: { ...current, color: parsed.color, opacity: parsed.opacity },
+        });
+      } else {
+        const px = parsePixel(raw);
+
+        if (px === undefined) return Effect.fail(new InvalidStyle({ property }));
+        Object.assign(patch, { outline: { ...current, offset: px } });
+      }
+
+      outlinePropsSeen.add(outlineProp);
+      continue;
+    }
+
     const filterInput = filterProperties.get(property);
 
     if (filterInput !== undefined) {
@@ -280,7 +360,12 @@ export function stylePatch(
     seen.add(key);
   }
 
-  if (seen.size === 0 && corners.size === 0 && filterTargetsSeen.size === 0)
+  if (
+    seen.size === 0 &&
+    corners.size === 0 &&
+    filterTargetsSeen.size === 0 &&
+    outlinePropsSeen.size === 0
+  )
     return Effect.fail(new InvalidStyle({ property: "styles" }));
 
   return Effect.succeed(patch);
