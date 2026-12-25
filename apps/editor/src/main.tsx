@@ -56,11 +56,14 @@ import {
   toWorld,
   zoomAt,
   type Camera,
+  type ClientId,
   type Layer,
   type LayerId,
   type LayerOrder,
   type PageId,
   type Patch,
+  type PeerPresence,
+  type Point,
 } from "@draftroom/core";
 import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
 import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
@@ -112,6 +115,13 @@ import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
 import { DesktopMenu } from "./desktop-menu.tsx";
 import { session, type OpacityEntry } from "./session.ts";
 import { collab } from "./collab-client.ts";
+import { presence } from "./presence.ts";
+import {
+  CursorChatInput,
+  followedCamera,
+  PresenceAvatars,
+  PresenceOverlay,
+} from "./presence-ui.tsx";
 import { WebSnapshotDialog, type WebSnapshotSubmission } from "./web-snapshot-dialog.tsx";
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
 
@@ -156,6 +166,7 @@ function Editor() {
   } = useSyncExternalStore(session.subscribe, session.get);
 
   const collabState = useSyncExternalStore(collab.subscribe, collab.getSnapshot);
+  const presenceState = useSyncExternalStore(presence.subscribe, presence.getSnapshot);
   const nudge = useNudgeSettings();
   const deepSelection = useDeepSelection();
   const wheel = useWheelSettings();
@@ -189,7 +200,15 @@ function Editor() {
   const [breakpointPreview, setBreakpointPreview] = useState<ReadonlySet<LayerId>>(() => new Set());
 
   const [snapPixels, setSnapPixels] = useState(true);
-  const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
+  const [camera, setCameraRaw] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
+  const [cursorsHidden, setCursorsHidden] = useState(false);
+  const [followingId, setFollowingId] = useState<ClientId | null>(null);
+
+  const [cursorChat, setCursorChat] = useState<{
+    readonly at: Point;
+    readonly text: string;
+  } | null>(null);
+
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>("full");
   const [navigation, navigateWithKey] = useReducer(navigationKeys, null);
   const [cssHost, setCssHost] = useState<HTMLDivElement | null>(null);
@@ -200,6 +219,38 @@ function Editor() {
   const layerName = useRef<HTMLInputElement>(null);
   const opacityEntry = useRef<OpacityEntry | undefined>(undefined);
   const temporaryNavigation = navigation?.mode ?? null;
+
+  /** Any user-driven camera motion cancels viewport follow mode immediately. */
+  const setCamera: typeof setCameraRaw = useCallback((next) => {
+    setFollowingId(null);
+    setCameraRaw(next);
+  }, []);
+
+  const openCursorChat = useCallback(
+    (at?: Point) => {
+      if (!collab.isCollaborative()) return;
+      const stage = main.current;
+
+      if (stage === null) return;
+      const worldCursor = presence.getLocalCursor();
+
+      const anchor =
+        at ??
+        (worldCursor === null
+          ? { x: stage.clientWidth / 2, y: stage.clientHeight / 2 }
+          : {
+              x: worldCursor.x * camera.zoom + camera.x,
+              y: worldCursor.y * camera.zoom + camera.y,
+            });
+
+      setCursorChat({ at: anchor, text: "" });
+    },
+    [camera.x, camera.y, camera.zoom],
+  );
+
+  const toggleFollow = useCallback((peer: PeerPresence) => {
+    setFollowingId((current) => (current === peer.clientId ? null : peer.clientId));
+  }, []);
 
   function hasActiveGesture() {
     return (
@@ -233,10 +284,14 @@ function Editor() {
       fold({ kind: "reset" });
     } else if (previous.page !== design.activePageId) previous.cameras.set(previous.page, camera);
     views.current = { file: activeFile, page: design.activePageId, cameras: previous.cameras };
-    const saved = previous.cameras.get(design.activePageId);
 
-    if (saved === undefined) center("page");
-    else setCamera(saved);
+    if (followingId === null) {
+      const saved = previous.cameras.get(design.activePageId);
+
+      if (saved === undefined) center("page");
+      else setCameraRaw(saved);
+    }
+
     setBreakpointPreview(new Set());
     clear();
   });
@@ -252,21 +307,101 @@ function Editor() {
       onRemoteReplica: (replica, notice) => {
         session.applyRemoteReplica(replica, notice);
       },
-      onPeersSnapshot: () => undefined,
-      onPeerUpdate: () => undefined,
-      onPeerLeft: () => undefined,
-      getInitialPresence: () => ({
-        name: collab.getSnapshot().name,
-        color: collab.getSnapshot().color,
-        kind: "user",
-        pageId: session.get().design.activePageId,
-        cursor: null,
-        selection: [],
-      }),
+      onPeersSnapshot: (peers) => {
+        presence.setRemotePeers(peers);
+        presence.resyncLocalAgent();
+      },
+      onPeerUpdate: (peer) => {
+        presence.upsertRemotePeer(peer);
+      },
+      onPeerLeft: (clientId) => {
+        presence.removeRemotePeer(clientId);
+      },
+      getInitialPresence: () => presence.buildLocalPayload(),
     });
 
     return () => {
       collab.stop();
+    };
+  }, []);
+
+  useEffect(() => {
+    const stage = main.current;
+
+    const viewport =
+      stage === null
+        ? undefined
+        : {
+            x: camera.x,
+            y: camera.y,
+            zoom: camera.zoom,
+            width: stage.clientWidth,
+            height: stage.clientHeight,
+          };
+
+    presence.setLocalContext(design.activePageId, [...selection], viewport);
+  }, [design.activePageId, selection, camera]);
+
+  // Follow another collaborator's page and viewport until the local user moves.
+  useEffect(() => {
+    if (followingId === null) return;
+    const target = presenceState.peers.find((peer) => peer.clientId === followingId);
+
+    if (target === undefined) {
+      setFollowingId(null);
+
+      return;
+    }
+
+    if (target.pageId !== design.activePageId) {
+      session.viewPage(target.pageId);
+    }
+
+    const stage = main.current;
+
+    if (target.viewport !== undefined && stage !== null) {
+      setCameraRaw(followedCamera(target.viewport, stage.clientWidth, stage.clientHeight));
+    }
+  }, [followingId, presenceState.peers, design.activePageId]);
+
+  const handleStagePointerMove = useEffectEvent((event: PointerEvent) => {
+    const stage = main.current;
+
+    if (stage === null || !collab.isCollaborative()) return;
+    const rect = stage.getBoundingClientRect();
+
+    presence.setLocalCursor(
+      toWorld(camera, { x: event.clientX - rect.left, y: event.clientY - rect.top }),
+    );
+  });
+
+  const handleStageContextMenu = useEffectEvent((event: MouseEvent) => {
+    const stage = main.current;
+
+    if (stage === null || event.defaultPrevented || !collab.isCollaborative() || hasActiveGesture())
+      return;
+    event.preventDefault();
+    const rect = stage.getBoundingClientRect();
+    openCursorChat({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+  });
+
+  useEffect(() => {
+    const stage = main.current;
+
+    if (stage === null) return undefined;
+
+    function onLeave() {
+      if (collab.isCollaborative()) presence.setLocalCursor(null);
+    }
+
+    stage.addEventListener("pointermove", handleStagePointerMove);
+    stage.addEventListener("pointerleave", onLeave);
+    stage.addEventListener("contextmenu", handleStageContextMenu);
+
+    return () => {
+      stage.removeEventListener("pointermove", handleStagePointerMove);
+      stage.removeEventListener("pointerleave", onLeave);
+      stage.removeEventListener("contextmenu", handleStageContextMenu);
     };
   }, []);
 
@@ -786,6 +921,29 @@ function Editor() {
     }
 
     if (desktop?.shortcut(e) === true) return;
+
+    if (!command && !e.altKey && e.shiftKey && e.code === "KeyM") {
+      e.preventDefault();
+
+      if (!e.repeat) setCursorsHidden((hidden) => !hidden);
+
+      return;
+    }
+
+    if (!command && !e.altKey && !e.shiftKey && e.key === "/" && collab.isCollaborative()) {
+      e.preventDefault();
+
+      if (!e.repeat && !hasActiveGesture()) openCursorChat();
+
+      return;
+    }
+
+    if (key === "escape" && followingId !== null) {
+      e.preventDefault();
+      setFollowingId(null);
+
+      return;
+    }
 
     if (viewer) {
       if (!desktop && command && e.shiftKey && !e.altKey && e.code === "KeyD") {
@@ -1386,9 +1544,15 @@ function Editor() {
             <span>{collabStatusLabels[collabState.status]}</span>
           </output>
         )}
+        <PresenceAvatars
+          peers={presenceState.peers}
+          followingId={followingId}
+          onToggleFollow={toggleFollow}
+        />
         {viewer ? null : (
           <>
             <McpConnection
+              workingBoards={activity?.file === activeFile ? activity.boards : undefined}
               setActivity={setActivity}
               design={design}
               file={activeFile}
@@ -1617,6 +1781,7 @@ function Editor() {
       <main
         ref={main}
         data-viewer-mode={viewer ? "true" : undefined}
+        data-cursors-hidden={cursorsHidden ? "true" : undefined}
         data-sampling={sample === null ? undefined : true}
         data-interface={
           interfaceMode === "full" || interfaceMode === "minimal" ? interfaceMode : "hidden"
@@ -1657,6 +1822,29 @@ function Editor() {
         {showGrid && sample === null && camera.zoom >= pixelGridThreshold ? (
           <PixelGrid camera={camera} />
         ) : null}
+        <PresenceOverlay
+          peers={presenceState.peers}
+          activePageId={design.activePageId}
+          sheet={sheet}
+          camera={camera}
+          stage={main.current}
+          cursorsHidden={cursorsHidden}
+        />
+        {cursorChat === null ? null : (
+          <CursorChatInput
+            at={cursorChat.at}
+            color={collabState.color}
+            value={cursorChat.text}
+            onChange={(text) => {
+              setCursorChat((current) => (current === null ? null : { ...current, text }));
+              presence.setLocalChat(text);
+            }}
+            onClose={(clearChat) => {
+              if (clearChat) presence.setLocalChat(null);
+              setCursorChat(null);
+            }}
+          />
+        )}
         {viewer ? (
           <div className="viewer-bar" data-viewer-mode="true">
             <output className="viewer-badge">
