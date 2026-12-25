@@ -1057,6 +1057,15 @@ export async function handleSharingHttpRequest(
       return true;
     }
 
+    if (!canManageAccessRole(updated.member.role)) {
+      await Effect.runPromise(
+        ctx.invitations.revokePendingInvitationsByActor({
+          teamId: sharing.teamId,
+          invitedBy: updated.member.principalId,
+        }),
+      );
+    }
+
     const teamRooms = await Effect.runPromise(ctx.members.listTeamRooms(sharing.teamId));
 
     const roleLabel = Match.value(updated.member.role).pipe(
@@ -1135,6 +1144,13 @@ export async function handleSharingHttpRequest(
 
       return true;
     }
+
+    await Effect.runPromise(
+      ctx.invitations.revokePendingInvitationsByActor({
+        teamId: sharing.teamId,
+        invitedBy: removed.value.principalId,
+      }),
+    );
 
     const teamRooms = await Effect.runPromise(ctx.members.listTeamRooms(sharing.teamId));
 

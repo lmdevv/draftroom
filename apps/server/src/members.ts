@@ -299,7 +299,7 @@ export interface MembersStore {
     readonly teamId: TeamId;
     readonly memberId: MemberId;
   }) => Effect.Effect<
-    { readonly memberId: MemberId; readonly teamId: TeamId },
+    { readonly memberId: MemberId; readonly teamId: TeamId; readonly principalId: PrincipalId },
     MemberNotFound | LastAdminRequired | StorageError
   >;
   readonly lookupSession: (
@@ -940,7 +940,11 @@ export function openMembersStore(
           stmtRevokeMemberSessions.run(ts, input.memberId);
         });
 
-        return { memberId: input.memberId, teamId: input.teamId };
+        return {
+          memberId: input.memberId,
+          teamId: input.teamId,
+          principalId: memberPrincipalId(input.memberId),
+        };
       }),
     );
   });

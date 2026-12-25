@@ -2121,4 +2121,130 @@ describe("sharing, roles, invitations, and security enforcement", () => {
       rawDb.close();
     }
   });
+
+  it("revokes pending invitations created by an Admin who is demoted or removed while keeping other Admins' invitations active", async () => {
+    const { server } = await spawn();
+    const doc = starterDesign();
+    const room = await createSharedRoom(server, doc, "team");
+
+    async function sendInvite(
+      actorToken: string,
+      email: string,
+      role: "admin" | "editor" | "viewer",
+    ) {
+      const beforeIds = new Set(
+        (await Effect.runPromise(server.mailSender.readSent)).map((item) => item.id),
+      );
+
+      const resp = await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+        method: "POST",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + actorToken,
+        },
+        body: JSON.stringify({ recipients: [{ email, role }] }),
+      });
+
+      assert.strictEqual(resp.status, 201);
+      const after = await Effect.runPromise(server.mailSender.readSent);
+      const mail = after.find((item) => !beforeIds.has(item.id) && item.to === email);
+      assert.isDefined(mail);
+
+      return extractInviteTokenFromUrl(mail.inviteUrl);
+    }
+
+    async function accept(token: string) {
+      const resp = await fetch(server.url + "/api/invitations/accept", {
+        method: "POST",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          Authorization: "Bearer " + token,
+        },
+      });
+
+      assert.strictEqual(resp.status, 200);
+
+      return decodeAcceptInvite(await resp.json());
+    }
+
+    // Create two extra Admins: Bob and Carol.
+    const bobAdmin = await accept(
+      await sendInvite(room.sessionToken, "bob-adm@example.test", "admin"),
+    );
+
+    const carolAdmin = await accept(
+      await sendInvite(room.sessionToken, "carol-adm@example.test", "admin"),
+    );
+
+    // Alice, Bob, and Carol each create one pending invitation.
+    const aliceInvite = await sendInvite(room.sessionToken, "by-alice@example.test", "editor");
+    const bobInvite = await sendInvite(bobAdmin.sessionToken, "by-bob@example.test", "editor");
+
+    const carolInvite = await sendInvite(
+      carolAdmin.sessionToken,
+      "by-carol@example.test",
+      "editor",
+    );
+
+    // 1. Demote Bob from Admin -> Editor -> Bob's pending invitation must be revoked (410), Alice's stays valid (200).
+    const demoteResp = await fetch(
+      server.url + "/api/rooms/" + room.roomId + "/members/" + bobAdmin.member.memberId,
+      {
+        method: "PATCH",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + room.sessionToken,
+        },
+        body: JSON.stringify({ role: "editor" }),
+      },
+    );
+
+    assert.strictEqual(demoteResp.status, 200);
+
+    const bobInspect = await fetch(server.url + "/api/invitations/inspect", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + bobInvite,
+      },
+    });
+
+    assert.strictEqual(bobInspect.status, 410);
+
+    const aliceInspect = await fetch(server.url + "/api/invitations/inspect", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + aliceInvite,
+      },
+    });
+
+    assert.strictEqual(aliceInspect.status, 200);
+
+    // 2. Remove Carol -> Carol's pending invitation must be revoked (410).
+    const removeResp = await fetch(
+      server.url + "/api/rooms/" + room.roomId + "/members/" + carolAdmin.member.memberId,
+      {
+        method: "DELETE",
+        headers: {
+          Origin: "http://127.0.0.1:4175",
+          Authorization: "Bearer " + room.sessionToken,
+        },
+      },
+    );
+
+    assert.strictEqual(removeResp.status, 200);
+
+    const carolInspect = await fetch(server.url + "/api/invitations/inspect", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + carolInvite,
+      },
+    });
+
+    assert.strictEqual(carolInspect.status, 410);
+  });
 });
