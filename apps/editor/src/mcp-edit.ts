@@ -29,7 +29,10 @@ import { importMcpHtml } from "./mcp-html.ts";
 import { stylePatch } from "./mcp-style.ts";
 import type { EditCall } from "./mcp-protocol.ts";
 
-type FileEdit = Exclude<EditCall, { name: "finish_working_on_nodes" }>;
+type FileEdit = Exclude<
+  EditCall,
+  { name: "finish_working_on_nodes" | "set_comment_thread_status" }
+>;
 
 function fresh() {
   return LayerId.make(crypto.randomUUID());
