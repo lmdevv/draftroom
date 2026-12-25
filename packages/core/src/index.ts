@@ -277,6 +277,7 @@ export {
 
 export {
   AccessRole,
+  AgentCredentialId,
   ClientId,
   ClientMessage,
   ColorTokenRecord,
@@ -349,6 +350,35 @@ export {
   type RegisterDelta,
   type UndoPatchResult,
 } from "./collab-replica.ts";
+
+export {
+  artworkFields,
+  BridgeCall,
+  ClientInfo,
+  describeMcpToolSpec,
+  EditCall,
+  editTools,
+  FileCall,
+  FileId,
+  fileTools,
+  FolderId,
+  Greeting,
+  isEditToolName,
+  mcpInstructions,
+  mcpPaths,
+  McpServerMessage,
+  mcpServerInfo,
+  pdfPageLimit,
+  PdfQuality,
+  Query,
+  ReadCall,
+  Reply,
+  sanitizeClientField,
+  ToolCall,
+  toolResult,
+  tools,
+  type SessionMode,
+} from "./mcp-protocol.ts";
 
 export {
   LocalFamily,

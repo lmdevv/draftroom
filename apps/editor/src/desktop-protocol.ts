@@ -1,5 +1,7 @@
-import { LocalFamily } from "@draftroom/core";
+import { LocalFamily, PdfQuality } from "@draftroom/core";
 import { Schema } from "effect";
+
+export { PdfQuality };
 
 /** Position is signed so monitors to the left of the primary display work. */
 export const WindowBounds = Schema.Struct({
@@ -35,9 +37,6 @@ export const DesktopCommand = Schema.Literals([
   "RenameSelection",
   "PasteReplace",
 ]);
-
-/** Quality preset controlling embedded raster image downsampling during vector PDF export. */
-export const PdfQuality = Schema.Literals(["high", "medium", "low"]);
 
 /** Single standalone HTML artboard page sent to Chromium's print-to-PDF engine. */
 export const IpcPrintPdfPage = Schema.Struct({

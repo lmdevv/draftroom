@@ -5,76 +5,28 @@ import type { Plugin } from "vite";
 import { WebSocket, WebSocketServer } from "ws";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import {
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-  ToolSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import {
   Reply,
   toolResult,
-  ReadCall,
-  ToolCall,
-  editTools,
-  tools,
-  FileCall,
-  fileTools,
   mcpPaths,
   type BridgeCall,
   type SessionMode,
 } from "../src/mcp-protocol.ts";
+import {
+  mcpInstructions,
+  mcpPermissions,
+  mcpServerInfo,
+  sanitizeClientField,
+} from "../src/mcp-manifest.ts";
 import { staticJsx } from "./static-jsx.ts";
 
-function describe(
-  {
-    name,
-    description,
-    args,
-  }: (typeof tools)[number] | (typeof editTools)[number] | (typeof fileTools)[number],
-  readOnlyHint: boolean,
-) {
-  return ToolSchema.parse({
-    name,
-    description,
-    annotations: { readOnlyHint, openWorldHint: false },
-    inputSchema: Schema.toJsonSchemaDocument(args, { onExcessProperty: "error" }).schema,
-  });
-}
-
-const manifest = tools.map((entry) => describe(entry, true));
-
-const writable = [...manifest, ...editTools.map((entry) => describe(entry, false))];
-
 const decodeReply = Schema.decodeUnknownOption(Schema.fromJsonString(Reply));
-
-const permissions = {
-  "read-only": { manifest, schema: ReadCall },
-  editing: { manifest: writable, schema: ToolCall },
-  files: {
-    manifest: fileTools.map((entry) => describe(entry, entry.name === "list_files")),
-    schema: FileCall,
-  },
-} satisfies Record<SessionMode, { manifest: readonly unknown[]; schema: Schema.Constraint }>;
 
 class Offline extends Schema.TaggedError<Offline, { readonly brand: unique symbol }>()(
   "Offline",
   {},
 ) {}
-
-function sanitizeField(value: string | undefined, max: number): string | undefined {
-  if (value === undefined) return undefined;
-
-  const cleaned = Array.from(value, (char) => {
-    const code = char.codePointAt(0) ?? 0;
-
-    return code < 32 || code === 127 ? " " : char;
-  })
-    .join("")
-    .trim()
-    .slice(0, max);
-
-  return cleaned.length > 0 ? cleaned : undefined;
-}
 
 /** Each socket belongs to one enabled tab. Keep no document snapshots on the server. */
 function connection(socket: WebSocket, mode: SessionMode) {
@@ -122,13 +74,13 @@ function connection(socket: WebSocket, mode: SessionMode) {
 
   function notifyClient(peer: { readonly name?: string; readonly version?: string }) {
     if (socket.readyState !== WebSocket.OPEN) return;
-    const name = sanitizeField(peer.name, 120) ?? "MCP client";
-    const version = sanitizeField(peer.version, 60);
+    const name = sanitizeClientField(peer.name, 120) ?? "MCP client";
+    const version = sanitizeClientField(peer.version, 60);
     const client = version === undefined ? { name } : { name, version };
     socket.send(JSON.stringify({ kind: "client", client }));
   }
 
-  const { schema, manifest: available } = permissions[mode];
+  const { schema, manifest: available } = mcpPermissions[mode];
 
   return {
     token,
@@ -141,7 +93,8 @@ function connection(socket: WebSocket, mode: SessionMode) {
 
 type Tab = ReturnType<typeof connection>;
 
-const prepare = Effect.fn("mcp.prepare")(function* (call: typeof BridgeCall.Type) {
+/** Compile static JSX payloads into HTML before forwarding calls to an editor tab. */
+export const prepareMcpCall = Effect.fn("mcp.prepare")(function* (call: typeof BridgeCall.Type) {
   if (call.name === "write_html" && call.arguments.format === "jsx") {
     const { targetNodeId, mode } = call.arguments;
     const html = yield* staticJsx(call.arguments.html);
@@ -170,13 +123,13 @@ const prepare = Effect.fn("mcp.prepare")(function* (call: typeof BridgeCall.Type
 
 // The lower-level SDK server accepts JSON schemas generated from the same Effect codecs as the editor.
 async function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
-  const server = new Server(
-    { name: "draftroom", version: "1.0.0" },
-    { capabilities: { tools: {} } },
-  );
+  const server = new Server(mcpServerInfo, {
+    capabilities: { tools: {} },
+    instructions: mcpInstructions,
+  });
 
   server.setRequestHandler(ListToolsRequestSchema, () => ({
-    tools: tab.available,
+    tools: [...tab.available],
   }));
   server.setRequestHandler(CallToolRequestSchema, ({ params }, { signal }) =>
     Effect.runPromise(
@@ -186,7 +139,7 @@ async function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
           arguments: params.arguments ?? {},
         })
         .pipe(
-          Effect.flatMap(prepare),
+          Effect.flatMap(prepareMcpCall),
           Effect.flatMap(tab.request),
           Effect.match({
             onFailure: (error) => {
