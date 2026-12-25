@@ -12,6 +12,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js";
 import {
   Reply,
+  toolResult,
   ReadCall,
   ToolCall,
   editTools,
@@ -140,24 +141,6 @@ function connection(socket: WebSocket, mode: SessionMode) {
 
 type Tab = ReturnType<typeof connection>;
 
-function result(isError: boolean, data: Schema.JsonObject, attachment?: Reply["attachment"]) {
-  const outcome = { isError, structuredContent: data };
-
-  if (!attachment)
-    return { ...outcome, content: [{ type: "text" as const, text: JSON.stringify(data) }] };
-
-  if (attachment.mimeType === "image/png")
-    return { ...outcome, content: [{ type: "image" as const, ...attachment }] };
-
-  const resource = {
-    uri: "draftroom://exports/" + crypto.randomUUID() + "/artboards.pdf",
-    mimeType: attachment.mimeType,
-    blob: attachment.data,
-  };
-
-  return { ...outcome, content: [{ type: "resource" as const, resource }] };
-}
-
 const prepare = Effect.fn("mcp.prepare")(function* (call: typeof BridgeCall.Type) {
   if (call.name !== "write_html" || call.arguments.format !== "jsx") return call;
   const { targetNodeId, mode } = call.arguments;
@@ -188,24 +171,25 @@ async function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
           Effect.flatMap(tab.request),
           Effect.match({
             onFailure: (error) => {
-              if (Schema.isSchemaError(error)) return result(true, { code: "InvalidArguments" });
+              if (Schema.isSchemaError(error))
+                return toolResult(true, { code: "InvalidArguments" });
 
               if (Predicate.isTagged(error, "InvalidJSX"))
-                return result(true, { code: "InvalidJSX", reason: error.reason });
+                return toolResult(true, { code: "InvalidJSX", reason: error.reason });
 
               if (
                 tab.available.some(
                   (tool) => tool.name === params.name && tool.annotations?.readOnlyHint === false,
                 )
               )
-                return result(true, {
+                return toolResult(true, {
                   code: "OutcomeUnknown",
                   message: "Check the document before repeating this edit.",
                 });
 
-              return result(true, { code: "EditorUnavailable" });
+              return toolResult(true, { code: "EditorUnavailable" });
             },
-            onSuccess: (reply) => result(reply.isError, reply.data, reply.attachment),
+            onSuccess: (reply) => toolResult(reply.isError, reply.data, reply.attachment),
           }),
         ),
       { signal },

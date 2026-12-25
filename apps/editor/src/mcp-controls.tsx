@@ -17,10 +17,13 @@ import type { FontAccess } from "./mcp-local-fonts.ts";
 type McpStatus = "off" | "connecting" | "connected" | "failed";
 
 type McpControlsProps = {
+  readonly local: boolean;
+  readonly browserAvailable: boolean;
+  readonly enableBrowser: (mode: "read-only" | "editing") => void;
   readonly fontAccess: FontAccess["status"];
   readonly shareFonts: (allow: boolean) => Promise<void>;
   readonly peer: ClientInfo | null;
-  readonly status: McpStatus;
+  readonly status: McpStatus | "browser" | "browser-failed";
   readonly mode: SessionMode;
   readonly enable: (mode: SessionMode) => void;
   readonly disable: () => void;
@@ -73,6 +76,12 @@ const editingStatusCopy: Record<"connecting" | "connected", StatusPresentation> 
   },
 };
 
+function panelStatus(connection: McpControlsProps["status"]): McpStatus {
+  if (connection === "browser-failed") return "failed";
+
+  return connection === "browser" ? "connected" : connection;
+}
+
 function describeStatus(status: McpStatus, mode: SessionMode): StatusPresentation {
   if (mode === "files")
     return {
@@ -112,14 +121,17 @@ const VIEWPORT_MARGIN = 8;
 const PANEL_GAP = 8;
 
 /**
- * Header trigger and anchored native popover for opt-in local Draftroom MCP access.
+ * Header trigger and anchored native popover for local clients and browser agents.
  * Sessions default to read-only, require explicit opt-in for editing, and keep tokens out of the DOM.
  */
 export function McpControls({
+  local,
+  browserAvailable,
+  enableBrowser,
   fontAccess,
   shareFonts,
   peer,
-  status,
+  status: connection,
   mode,
   enable,
   disable,
@@ -139,15 +151,21 @@ export function McpControls({
   const panelRef = useRef<HTMLDialogElement>(null);
   const copyRequest = useRef(0);
   const [open, setOpen] = useState(false);
+  const [browserSelected, selectBrowser] = useState(!local);
   const [choice, choose] = useState<SessionMode>("read-only");
   const [client, setClient] = useState<McpClientId>("claude-code");
   const [copying, setCopying] = useState(false);
   const [copyResult, setCopyResult] = useState<CopyResult>(null);
 
+  const browserActive = connection === "browser";
+  const browserFailed = connection === "browser-failed";
+  const status = panelStatus(connection);
   const canEnable = status === "off" || status === "failed";
   const activeEditing = mode === "editing";
   const allowEditingChecked = canEnable && choice === "editing";
   const allowFiles = canEnable && choice === "files";
+  const showLocal = local && !browserSelected;
+  const canSwitch = browserAvailable && local && canEnable;
   const meta = describeStatus(status, mode);
   const activeCopyResult: CopyResult = status === "connected" ? copyResult : null;
 
@@ -193,7 +211,7 @@ export function McpControls({
     if (panel !== null && document.activeElement === document.body) {
       panel.focus({ preventScroll: true });
     }
-  }, [open, status, mode, choice, client, peer, activeCopyResult, fontAccess]);
+  }, [open, status, mode, choice, client, peer, activeCopyResult, fontAccess, showLocal]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -253,7 +271,9 @@ export function McpControls({
   function handleEnable() {
     resetCopyState();
     choose("read-only");
-    enable(choice);
+
+    if (showLocal) enable(choice);
+    else enableBrowser(allowEditingChecked ? "editing" : "read-only");
   }
 
   function handleDisable() {
@@ -328,7 +348,7 @@ export function McpControls({
         <div className="mcp-header">
           <h2 id={titleId}>
             <Plug aria-hidden="true" />
-            Local MCP
+            {canSwitch ? "MCP access" : showLocal ? "Local MCP" : "WebMCP"}
           </h2>
           <span className="mcp-status-badge" data-status={status} data-mode={mode}>
             <span className="mcp-indicator" aria-hidden="true" />
@@ -336,9 +356,63 @@ export function McpControls({
           </span>
         </div>
 
-        <p className="mcp-summary">{meta.summary}</p>
+        {canSwitch ? (
+          <div className="mcp-actions">
+            {(["Local MCP", "WebMCP"] as const).map((label) => {
+              const browser = label === "WebMCP";
+              const selected = browserSelected === browser;
 
-        {activeEditing ? (
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  aria-pressed={selected}
+                  className={
+                    selected ? "mcp-button mcp-button-primary" : "mcp-button mcp-button-secondary"
+                  }
+                  onClick={() => {
+                    choose("read-only");
+                    selectBrowser(browser);
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
+
+        {browserFailed && !showLocal ? (
+          <p className="mcp-summary" role="alert">
+            Could not register WebMCP tools. Try again.
+          </p>
+        ) : showLocal && (!canSwitch || connection === "failed") ? (
+          <p className="mcp-summary">{meta.summary}</p>
+        ) : null}
+
+        {!showLocal ? (
+          <div className="mcp-details">
+            <div className="mcp-detail">
+              <span className="mcp-detail-label">
+                {browserActive
+                  ? activeEditing
+                    ? "Browser editing enabled"
+                    : "Read-only browser access"
+                  : "Browser agents · WebMCP"}
+              </span>
+              <p id={scopeId} className="mcp-detail-copy">
+                Browser agents can read design tokens and all layers in this file, including hidden
+                ones.
+                {activeEditing
+                  ? " They can also edit pages and change or delete editable layers and tokens."
+                  : ""}{" "}
+                Switching files disconnects WebMCP.
+              </p>
+            </div>
+          </div>
+        ) : null}
+
+        {showLocal && activeEditing ? (
           <div className="mcp-warning" role="note">
             <TriangleAlert aria-hidden="true" />
             <p id={scopeId}>
@@ -353,88 +427,92 @@ export function McpControls({
           </div>
         ) : null}
 
-        <div className="mcp-details">
-          <div className="mcp-detail">
-            <label className="mcp-detail-label" htmlFor={clientSelectId}>
-              Client setup
-            </label>
-            <select
-              id={clientSelectId}
-              className="mcp-client-select"
-              aria-label="MCP client"
-              value={client}
-              onChange={(event) => {
-                if (isMcpClientId(event.currentTarget.value)) setClient(event.currentTarget.value);
-              }}
-            >
-              {mcpClientIds.map((id) => (
-                <option key={id} value={id}>
-                  {mcpClients[id].label}
-                </option>
-              ))}
-            </select>
-            <p className="mcp-detail-copy">{clientSpec.hint}</p>
-            <pre className="mcp-snippet">
-              <code>{setupPreview}</code>
-            </pre>
-            <p className="mcp-detail-copy">
-              Tokens stay hidden from the page. Use Copy setup after connecting to copy a
-              ready-to-paste config with your session token.
-            </p>
-          </div>
-
-          {status === "connected" ? (
+        {showLocal ? (
+          <div className="mcp-details">
             <div className="mcp-detail">
-              <span className="mcp-detail-label">Client status</span>
-              <output className="mcp-peer" data-connected={peer !== null}>
-                {peer === null ? (
-                  "Waiting for client to connect…"
-                ) : (
-                  <>
-                    <CheckCircle2 aria-hidden="true" />
-                    <span>
-                      Connected to {peer.name}
-                      {peer.version === undefined ? "" : " " + peer.version}
-                    </span>
-                  </>
-                )}
-              </output>
-            </div>
-          ) : null}
-
-          <div className="mcp-detail">
-            <span className="mcp-detail-label">Local server URL</span>
-            <code className="mcp-endpoint">{endpoint}</code>
-          </div>
-
-          {mode === "files" || allowFiles ? (
-            <div className="mcp-detail">
-              <span className="mcp-detail-label">Personal file management</span>
-              <p id={scopeId} className="mcp-detail-copy">
-                Anyone with this token can see file and folder names, create, rename, move, archive
-                and restore them in this browser. Layers and design content stay private.
+              <label className="mcp-detail-label" htmlFor={clientSelectId}>
+                Client setup
+              </label>
+              <select
+                id={clientSelectId}
+                className="mcp-client-select"
+                aria-label="MCP client"
+                value={client}
+                onChange={(event) => {
+                  if (isMcpClientId(event.currentTarget.value))
+                    setClient(event.currentTarget.value);
+                }}
+              >
+                {mcpClientIds.map((id) => (
+                  <option key={id} value={id}>
+                    {mcpClients[id].label}
+                  </option>
+                ))}
+              </select>
+              <p className="mcp-detail-copy">{clientSpec.hint}</p>
+              <pre className="mcp-snippet">
+                <code>{setupPreview}</code>
+              </pre>
+              <p className="mcp-detail-copy">
+                Tokens stay hidden from the page. Use Copy setup after connecting to copy a
+                ready-to-paste config with your session token.
               </p>
             </div>
-          ) : activeEditing ? null : (
+
+            {status === "connected" ? (
+              <div className="mcp-detail">
+                <span className="mcp-detail-label">Client status</span>
+                <output className="mcp-peer" data-connected={peer !== null}>
+                  {peer === null ? (
+                    "Waiting for client to connect…"
+                  ) : (
+                    <>
+                      <CheckCircle2 aria-hidden="true" />
+                      <span>
+                        Connected to {peer.name}
+                        {peer.version === undefined ? "" : " " + peer.version}
+                      </span>
+                    </>
+                  )}
+                </output>
+              </div>
+            ) : null}
+
             <div className="mcp-detail">
-              <span className="mcp-detail-label">
-                {allowEditingChecked ? "Current file" : "Read-only access"}
-              </span>
-              <p id={scopeId} className="mcp-detail-copy">
-                Anyone with the token can read design tokens and all layers, including hidden ones,{" "}
-                {allowEditingChecked ? "in this file." : "in any file you open in this tab."}
+              <span className="mcp-detail-label">Local server URL</span>
+              <code className="mcp-endpoint">{endpoint}</code>
+            </div>
+
+            {mode === "files" || allowFiles ? (
+              <div className="mcp-detail">
+                <span className="mcp-detail-label">Personal file management</span>
+                <p id={scopeId} className="mcp-detail-copy">
+                  Anyone with this token can see file and folder names, create, rename, move,
+                  archive and restore them in this browser. Layers and design content stay private.
+                </p>
+              </div>
+            ) : activeEditing ? null : (
+              <div className="mcp-detail">
+                <span className="mcp-detail-label">
+                  {allowEditingChecked ? "Current file" : "Read-only access"}
+                </span>
+                <p id={scopeId} className="mcp-detail-copy">
+                  Anyone with the token can read design tokens and all layers, including hidden
+                  ones,{" "}
+                  {allowEditingChecked ? "in this file." : "in any file you open in this tab."}
+                </p>
+              </div>
+            )}
+
+            <div className="mcp-detail">
+              <span className="mcp-detail-label">Authentication</span>
+              <p className="mcp-detail-copy">
+                Pass the copied session token in the{" "}
+                <code className="mcp-inline-code">Authorization: Bearer &lt;token&gt;</code> header.
               </p>
             </div>
-          )}
-
-          <div className="mcp-detail">
-            <span className="mcp-detail-label">Authentication</span>
-            <p className="mcp-detail-copy">
-              Pass the copied session token in the{" "}
-              <code className="mcp-inline-code">Authorization: Bearer &lt;token&gt;</code> header.
-            </p>
           </div>
-        </div>
+        ) : null}
 
         {canEnable ? (
           <div className="mcp-opt-in" data-checked={allowEditingChecked ? "true" : "false"}>
@@ -457,7 +535,7 @@ export function McpControls({
           </div>
         ) : null}
 
-        {canEnable ? (
+        {showLocal && canEnable ? (
           <div className="mcp-opt-in" data-checked={allowFiles}>
             <label className="mcp-opt-in-label">
               <input
@@ -474,7 +552,7 @@ export function McpControls({
             </p>
           </div>
         ) : null}
-        {status === "connected" && mode !== "files" && "queryLocalFonts" in window ? (
+        {showLocal && status === "connected" && mode !== "files" && "queryLocalFonts" in window ? (
           <div className="mcp-opt-in" data-checked={fontAccess === "shared"}>
             <label className="mcp-opt-in-label">
               <input
@@ -505,16 +583,20 @@ export function McpControls({
                 onClick={handleEnable}
               >
                 {allowEditingChecked ? <Pencil aria-hidden="true" /> : <Plug aria-hidden="true" />}
-                {allowFiles
-                  ? "Enable file management"
+                {showLocal
+                  ? allowFiles
+                    ? "Enable file management"
+                    : allowEditingChecked
+                      ? "Enable editing"
+                      : "Enable MCP"
                   : allowEditingChecked
-                    ? "Enable editing"
-                    : "Enable MCP"}
+                    ? "Enable WebMCP edits"
+                    : "Enable WebMCP"}
               </button>
             </div>
           ) : null}
 
-          {status === "connected" ? (
+          {showLocal && status === "connected" ? (
             <div className="mcp-actions">
               <button
                 type="button"
@@ -549,7 +631,7 @@ export function McpControls({
                 onClick={handleDisable}
               >
                 <Unplug aria-hidden="true" />
-                Disconnect MCP
+                {browserActive ? "Disconnect WebMCP" : "Disconnect MCP"}
               </button>
             </div>
           ) : null}

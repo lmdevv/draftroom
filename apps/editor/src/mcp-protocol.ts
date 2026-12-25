@@ -396,3 +396,32 @@ export type Reply = typeof Reply.Type;
 export const Greeting = Schema.Struct({
   token: Schema.RedactedFromValue(Schema.NonEmptyString, { disallowEncode: true }),
 });
+
+function contentBlock(data: Schema.JsonObject, attachment: Reply["attachment"]) {
+  if (!attachment) return { type: "text" as const, text: JSON.stringify(data) };
+
+  if (attachment.mimeType === "image/png") return { type: "image" as const, ...attachment };
+
+  const resource = {
+    uri: "draftroom://exports/" + crypto.randomUUID() + "/artboards.pdf",
+    mimeType: attachment.mimeType,
+    blob: attachment.data,
+  };
+
+  return { type: "resource" as const, resource };
+}
+
+type ToolResult = {
+  readonly isError: boolean;
+  readonly structuredContent: Schema.JsonObject;
+  readonly content: [ReturnType<typeof contentBlock>];
+};
+
+/** Format canvas data and binary exports identically for HTTP and browser agents. */
+export function toolResult(
+  isError: boolean,
+  data: Schema.JsonObject,
+  attachment?: Reply["attachment"],
+): ToolResult {
+  return { isError, structuredContent: data, content: [contentBlock(data, attachment)] };
+}

@@ -204,6 +204,12 @@ New documents and imported Draftroom JSON files keep the previous design in this
 
 All files share the browser’s local storage limit. Keep JSON backups, especially before clearing site data. Edit in one tab at a time. If another tab has saved changes, storage fills up or autosave pauses, choose **Download a copy** before leaving. You can reopen that file in a browser with available storage. Unreadable local data stays untouched.
 
+## Connect a browser agent with WebMCP
+
+In a browser with WebMCP, open **MCP** in the top bar. Choose **WebMCP** if both connection types appear. **Enable WebMCP** lets browser agents read all layers (including hidden ones) and design tokens in this file. To grant edits, check **Allow edits to this file** before clicking **Enable WebMCP edits**. Each edit uses the same undo history as the editor.
+
+**Disconnect WebMCP**, switching files or reloading the tab revokes access. Browser sessions do not share local MCP tokens, personal file management or installed fonts. Use HTML for `write_html`. JSX input requires the local server.
+
 ## Connect a local tab with MCP
 
 Run `pnpm dev` on localhost. Click **MCP** in the top bar, then **Enable MCP** and **Copy token**. Configure your local MCP client for Streamable HTTP at the URL shown in the panel. Send `Authorization: Bearer <token>` with each request. Keep the token private. Anyone with it on this machine can read every layer in files you open in that tab, including hidden layers. **Disconnect MCP**, reloading or closing the tab revokes access.
@@ -255,7 +261,7 @@ Look up a property in `bindings` to see the token’s `kind`, `id`, `name`, imme
 
 ### Export artwork through MCP
 
-Pass a single `nodeId` from any page to `get_screenshot` for a PNG or `get_jsx` for React markup. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. MCP is available only on the development server.
+Pass a single `nodeId` from any page to `get_screenshot` for a PNG or `get_jsx` for React markup. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. The local MCP server is available only during development.
 
 Call `export_combined_pdf` to export the selected artboards, or supply `nodeIds` from one or more pages. Use visible top-level frames. The default order follows document pages, then the top edge and left edge of each artboard. To put the cover first regardless of its canvas position, pass `{"nodeIds":["cover","detail"],"order":"request","scale":2}` with your own IDs.
 
