@@ -473,7 +473,7 @@ export function Canvas({
 
   const [singleOutlineId] = outlines;
 
-  const showSpacing =
+  const spacingTarget =
     !readOnly &&
     !editingPaint &&
     !pen.active &&
@@ -482,7 +482,9 @@ export function Canvas({
     outlines.size === 1 &&
     singleOutlineId !== undefined &&
     (gesture === null || gesture.kind === "spacing") &&
-    flexLayoutOf(active.byId.get(singleOutlineId)) !== undefined;
+    flexLayoutOf(active.byId.get(singleOutlineId)) !== undefined
+      ? singleOutlineId
+      : undefined;
 
   const projected = useMemo(() => {
     const result = new Set<LayerId>();
@@ -490,7 +492,6 @@ export function Canvas({
     for (const id of outlines) {
       if (
         editingPaint ||
-        showSpacing ||
         ancestry(active, id).some(
           (layer) =>
             layer.opacity < 1 ||
@@ -502,7 +503,7 @@ export function Canvas({
     }
 
     return result;
-  }, [active, editingPaint, outlines, showSpacing]);
+  }, [active, editingPaint, outlines]);
 
   const treeSelection = useMemo(
     () => (projected.size === 0 ? outlines : outlines.difference(projected)),
@@ -822,9 +823,8 @@ export function Canvas({
       }
     }
 
-    if (showSpacing) {
-      const id = outlines.values().next().value;
-      const layer = id === undefined ? undefined : scene.byId.get(id);
+    if (spacingTarget !== undefined) {
+      const layer = scene.byId.get(spacingTarget);
       const dragSpacing = layer === undefined ? undefined : spacingDrag(scene, layer, target, at);
 
       if (dragSpacing !== undefined) {
@@ -1426,11 +1426,14 @@ export function Canvas({
                   : [],
               )
             : null}
-          {guided.size > 0 || projected.size > 0 || outlines.size > 1 ? (
+          {guided.size > 0 ||
+          projected.size > 0 ||
+          outlines.size > 1 ||
+          spacingTarget !== undefined ? (
             <SelectionOverlay
               readOnly={readOnly}
               gradientIndex={editingPaint ? fillIndex : undefined}
-              showSpacing={showSpacing}
+              spacingTarget={spacingTarget}
               spacingActive={drop?.spacing?.kind}
               doc={previewDoc}
               selected={projected}
@@ -1527,7 +1530,7 @@ function LiveCss({
 function SelectionOverlay({
   readOnly,
   gradientIndex,
-  showSpacing,
+  spacingTarget,
   spacingActive,
   guided,
   doc,
@@ -1539,7 +1542,7 @@ function SelectionOverlay({
   doc: Sheet;
   selected: ReadonlySet<LayerId>;
   gradientIndex: number | undefined;
-  showSpacing: boolean;
+  spacingTarget: LayerId | undefined;
   spacingActive: SpacingHandleKind | undefined;
   guided: ReadonlySet<LayerId>;
   outlines: ReadonlySet<LayerId>;
@@ -1571,22 +1574,23 @@ function SelectionOverlay({
 
   return (
     <div ref={overlay} className="selection-overlay" style={{ ...pixels, pointerEvents: "none" }}>
-      {scene === undefined || (selected.size === 0 && guided.size === 0) ? null : (
+      {scene === undefined ||
+      (selected.size === 0 && guided.size === 0 && spacingTarget === undefined) ? null : (
         <SelectionProjection
           scene={scene}
           selected={selected}
           guided={guided}
+          spacingTarget={spacingTarget}
+          spacingActive={spacingActive}
           zoom={zoom}
           handles={
             readOnly
               ? "none"
               : gradientIndex !== undefined
                 ? { gradientIndex }
-                : showSpacing
-                  ? { spacingActive }
-                  : outlines.size === 1
-                    ? "transform"
-                    : "none"
+                : outlines.size === 1
+                  ? "transform"
+                  : "none"
           }
         />
       )}
