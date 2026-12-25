@@ -122,3 +122,28 @@ export type WheelSettings = LocalPreference<WheelOptions>;
 export function useWheelSettings(): WheelSettings {
   return useLocalPreference(wheelPreference);
 }
+
+const googleFontsPreference: PreferenceOptions<boolean> = {
+  key: "draftroom.google-fonts.v1",
+  codec: Schema.fromJsonString(Schema.Boolean),
+  defaultValue: true,
+  readWarning: "Could not read Google Fonts preference. Using the default until you change it.",
+  saveWarning: "Could not save Google Fonts preference. Changes apply to this tab only.",
+};
+
+/** Browser-persisted toggle controlling whether Draftroom may contact Google Fonts. */
+export type GoogleFontsPreference = {
+  /** Whether on-demand fetches to Google Fonts are allowed. */
+  readonly enabled: boolean;
+  /** Storage warning shown after a read or save failure, or `null` when healthy. */
+  readonly warning: string | null;
+  /** Apply a new Google Fonts preference and persist it when storage is available. */
+  readonly update: (enabled: boolean) => void;
+};
+
+/** Allow the user to turn off all network requests to Google Fonts. */
+export function useGoogleFontsPreference(): GoogleFontsPreference {
+  const { value: enabled, warning, update } = useLocalPreference(googleFontsPreference);
+
+  return { enabled, warning, update };
+}

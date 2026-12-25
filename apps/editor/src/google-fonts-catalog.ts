@@ -5,7 +5,7 @@ const categories = ["sans-serif", "serif", "monospace", "display", "handwriting"
 const licenses = ["OFL", "Apache", "UFL"] as const;
 
 /** Normalized Google Fonts classification category. */
-type GoogleFontCategory = (typeof categories)[number];
+export type GoogleFontCategory = (typeof categories)[number];
 
 /** Font slope variants offered by a catalog family. */
 type GoogleFontStyle = "normal" | "italic";
@@ -22,7 +22,7 @@ type GoogleFontAxis = {
 };
 
 /** Decoded metadata for one Google Font family in the offline catalog. */
-type GoogleFontEntry = {
+export type GoogleFontEntry = {
   readonly family: string;
   readonly category: GoogleFontCategory;
   readonly styles: readonly GoogleFontStyle[];
