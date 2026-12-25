@@ -1,8 +1,9 @@
 import { Effect } from "effect";
 import { afterEach, describe, expect, it } from "vitest";
+import { googleFamilyOf, LayerId, newLayer, typographyOf, type Layer } from "@draftroom/core";
 import { googleFontCache } from "./google-fonts-cache.ts";
 import { embedGoogleFaces, type GoogleExportFace } from "./google-fonts-export.ts";
-import { loadGoogleFontFace } from "./google-fonts-loader.ts";
+import { collectPageGoogleFonts, loadGoogleFontFace } from "./google-fonts-loader.ts";
 import { isGoogleFontsEnabled } from "./preferences.ts";
 
 function withMockStorage<T>(
@@ -150,5 +151,32 @@ describe("Google Fonts export privacy", () => {
     expect(css).toContain(w700B64);
     expect(css).toContain("font-weight: 400;");
     expect(css).toContain("font-weight: 700;");
+  });
+
+  it("collects bold and explicit-weight text runs even when italic does not change", () => {
+    const ubuntu = googleFamilyOf("Ubuntu");
+
+    if (ubuntu === undefined) throw new Error("Expected GoogleFamily");
+
+    const base = newLayer(LayerId.make("weighted"), "Text", {
+      x: 0,
+      y: 0,
+      width: 200,
+      height: 40,
+    });
+
+    const layer: Layer = {
+      ...base,
+      text: "Hello bold heavy",
+      typography: { ...typographyOf(base), family: ubuntu, weight: 400, italic: false },
+      runs: [
+        { start: 6, end: 10, bold: true },
+        { start: 11, end: 16, weight: 700 },
+      ],
+    };
+
+    const requests = collectPageGoogleFonts([layer]);
+    const weights = requests.map((item) => item.weight).toSorted((a, b) => a - b);
+    expect(weights).toEqual([400, 700, 800]);
   });
 });

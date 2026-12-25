@@ -408,7 +408,7 @@ type MutablePageRequest = {
 };
 
 /** Collect all Google Font families, styles, axes and text used on a single page. */
-function collectPageGoogleFonts(layers: readonly Layer[]): readonly PageGoogleFontRequest[] {
+export function collectPageGoogleFonts(layers: readonly Layer[]): readonly PageGoogleFontRequest[] {
   const byKey = new Map<string, MutablePageRequest>();
 
   function add(
@@ -460,11 +460,16 @@ function collectPageGoogleFonts(layers: readonly Layer[]): readonly PageGoogleFo
 
     if (layer.runs !== undefined) {
       for (const run of layer.runs) {
-        if (run.italic !== undefined && run.italic !== (type.italic === true)) {
+        const runItalic = run.italic ?? type.italic === true;
+
+        const runWeight =
+          run.weight ?? (run.bold === undefined ? type.weight : run.bold ? 800 : 400);
+
+        if (runItalic !== (type.italic === true) || runWeight !== type.weight) {
           add(
             family,
-            run.italic,
-            run.weight ?? type.weight,
+            runItalic,
+            runWeight,
             type.axes,
             type.opticalSizing,
             layer.text.slice(run.start, run.end),

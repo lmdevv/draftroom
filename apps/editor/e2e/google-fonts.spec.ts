@@ -715,17 +715,9 @@ test("HTML export embeds only used faces with catalog license and MCP reads/writ
           id: LayerId.make("ufl-text"),
           parent: uflFrame.id,
           name: "UFL Title",
-          text: "Zebra 987",
-          typography: { ...typographyOf(headline), family: ubuntu, weight: 400 },
-        },
-        {
-          ...headline,
-          id: LayerId.make("ufl-bold"),
-          parent: uflFrame.id,
-          name: "UFL Bold",
           text: "Zebra Bold",
-          bold: true,
-          typography: { ...typographyOf(headline), family: ubuntu, weight: 700 },
+          typography: { ...typographyOf(headline), family: ubuntu, weight: 400 },
+          runs: [{ start: 6, end: 10, bold: true }],
         },
         apacheFrame,
         {
@@ -781,13 +773,17 @@ test("HTML export embeds only used faces with catalog license and MCP reads/writ
         expect(html).toContain(familyLabel);
         expect(html).not.toContain("font-style: italic");
         expect(html).not.toContain("U+0400-04FF");
+
+        return html;
       } finally {
         await offline.close();
       }
     }
 
     await exportAndCheck("OFL Card", "SIL OPEN FONT LICENSE", "Playfair Display");
-    await exportAndCheck("UFL Card", "UBUNTU FONT LICENCE", "Ubuntu");
+    const uflHtml = await exportAndCheck("UFL Card", "UBUNTU FONT LICENCE", "Ubuntu");
+    expect(uflHtml).toContain("font-weight: 400;");
+    expect(uflHtml).toContain("font-weight: 700;");
     await exportAndCheck("Apache Card", "Apache License, Version 2.0", "Aclonica");
 
     // MCP lookup, style read/write and JSX/Tailwind export of axes, features and underline.

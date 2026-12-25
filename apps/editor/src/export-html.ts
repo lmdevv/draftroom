@@ -515,15 +515,22 @@ function render(
 
           if (family !== undefined && run.italic !== undefined)
             styles.add(fontLoaders[family][run.italic ? "italic" : "normal"]);
-          else if (isGoogleFamily(type.family) && run.italic !== undefined) {
-            trackGoogleExportFace(googleFaces, {
-              family: googleFamilyName(type.family),
-              style: run.italic ? "italic" : "normal",
-              weight: run.weight ?? type.weight,
-              ...(type.axes !== undefined && { axes: type.axes }),
-              ...(type.opticalSizing !== undefined && { opticalSizing: type.opticalSizing }),
-              text: run.text,
-            });
+          else if (isGoogleFamily(type.family)) {
+            const runItalic = run.italic ?? type.italic === true;
+
+            const runWeight =
+              run.weight ?? (run.bold === undefined ? type.weight : run.bold ? 800 : 400);
+
+            if (runItalic !== (type.italic === true) || runWeight !== type.weight) {
+              trackGoogleExportFace(googleFaces, {
+                family: googleFamilyName(type.family),
+                style: runItalic ? "italic" : "normal",
+                weight: runWeight,
+                ...(type.axes !== undefined && { axes: type.axes }),
+                ...(type.opticalSizing !== undefined && { opticalSizing: type.opticalSizing }),
+                text: run.text,
+              });
+            }
           }
 
           if (target === "html") {
