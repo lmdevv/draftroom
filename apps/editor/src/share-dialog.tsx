@@ -710,13 +710,18 @@ function RoomShareContent({
       });
     }
 
-    if (cachedShareToken === null) return null;
+    const shareToken =
+      state?.activeShareLink?.token !== undefined
+        ? Redacted.make(state.activeShareLink.token)
+        : cachedShareToken;
+
+    if (shareToken === null) return null;
 
     return buildShareLink({
       webBaseUrl: currentWebBaseUrl(),
       roomId,
       wsUrl: effectiveShareWsUrl,
-      shareToken: cachedShareToken,
+      shareToken,
     });
   }
 

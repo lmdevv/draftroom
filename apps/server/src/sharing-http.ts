@@ -18,7 +18,7 @@ import {
 import type * as Access from "./access.ts";
 import type { InvitationStore } from "./invitations.ts";
 import type { MailSenderInterface } from "./mail-sink.ts";
-import type { MembersStore } from "./members.ts";
+import type { ActiveShareLinkInfo, MembersStore } from "./members.ts";
 import type { SlidingWindowLimiter } from "./rate-limit.ts";
 import type { RoomStore } from "./storage.ts";
 
@@ -195,6 +195,20 @@ function clientRateKey(req: IncomingMessage, trustProxy: boolean): string {
   }
 
   return req.socket.remoteAddress ?? "unknown";
+}
+
+function serializeActiveShareLink(
+  link: ActiveShareLinkInfo | null,
+  includeViewOnlyToken: boolean,
+): Schema.Json {
+  if (link === null) return null;
+
+  return {
+    linkId: link.linkId,
+    ...(includeViewOnlyToken && link.token !== undefined && { token: Redacted.value(link.token) }),
+    createdAt: link.createdAt,
+    expiresAt: link.expiresAt,
+  };
 }
 
 function sendJsonResponse(res: ServerResponse, status: number, body: Schema.Json): void {
@@ -813,7 +827,10 @@ export async function handleSharingHttpRequest(
       teamName: sharing.teamName,
       linkAccess: sharing.linkAccess,
       publicWsUrl: ctx.publicWsUrl,
-      activeShareLink: sharing.activeShareLink === null ? null : { ...sharing.activeShareLink },
+      activeShareLink: serializeActiveShareLink(
+        sharing.activeShareLink,
+        isTeamMember && sharing.linkAccess === "anyone",
+      ),
       currentUser: {
         principalId: grant.principalId,
         displayName: grant.displayName,
@@ -961,11 +978,12 @@ export async function handleSharingHttpRequest(
     const refreshed = await Effect.runPromise(ctx.members.getRoomSharing(roomId));
 
     const activeLink = refreshed?.activeShareLink ?? null;
+    const effectiveLinkAccess = refreshed?.linkAccess ?? nextLinkAccess;
 
     sendJsonResponse(res, 200, {
       roomId,
-      linkAccess: refreshed?.linkAccess ?? nextLinkAccess,
-      activeShareLink: activeLink === null ? null : { ...activeLink },
+      linkAccess: effectiveLinkAccess,
+      activeShareLink: serializeActiveShareLink(activeLink, effectiveLinkAccess === "anyone"),
       ...(newShareLink !== null && { shareLink: newShareLink }),
     });
 

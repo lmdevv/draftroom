@@ -75,11 +75,14 @@ All sharing tables are created additively with `CREATE TABLE IF NOT EXISTS` on t
 - `team_members (member_id, team_id, email, display_name, role, removed_at, created_at, updated_at)`
 - `member_sessions (token_hash, member_id, team_id, created_at, expires_at, revoked_at)`
 - `room_sharing (room_id, team_id, link_access, updated_at)`
-- `share_links (link_id, room_id, token_hash, created_by, created_at, revoked_at, expires_at)`
+- `share_links (link_id, room_id, token_hash, share_token, created_by, created_at, revoked_at, expires_at)`
 - `invitations (invitation_id, team_id, room_id, email, display_name, role, token_hash, invited_by, status, created_at, expires_at, accepted_at, revoked_at)`
 - `server_credentials (credential_id, token_hash, created_at)`
 
-All secret tokens (admin credentials, member sessions, share links, and one-time invitation tokens) are 32 random bytes encoded as base64url, wrapped in Effect `Redacted.Redacted` in memory, stored only as SHA-256 hex digests, never logged, and never transmitted in URL query strings. Browser links use URL fragments (`#room=...`, `#invite=...`) and HTTP calls send credentials in `Authorization: Bearer <token>`.
+All secret tokens (admin credentials, member sessions, share links, and one-time invitation tokens) are 32 random bytes encoded as base64url, wrapped in Effect `Redacted.Redacted` in memory, never logged, and never transmitted in URL query strings. Browser links use URL fragments (`#room=...`, `#invite=...`) and HTTP calls send credentials in `Authorization: Bearer <token>`.
+
+- **Hash-only credentials**: `server_credentials`, `member_sessions`, and `invitations` store **only** SHA-256 hex digests (`token_hash`) and never persist raw tokens.
+- **Readable view-only share links**: `share_links` indexes by `token_hash` and also stores the active view-only `share_token` so any active team member (in any browser or tab) can copy the current public link without rotating it. This trade-off is restricted strictly to `share_links` because those links grant read-only access to a document already stored in the same SQLite database; `share_token` is returned only to active members of the room's team while `linkAccess === "anyone"` and is cleared (`NULL`) on revocation or rotation. Existing databases without `share_token` are migrated automatically with `ALTER TABLE share_links ADD COLUMN share_token TEXT`.
 
 ### 3. Live enforcement and unsynced backup preservation
 

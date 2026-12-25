@@ -2011,4 +2011,114 @@ describe("sharing, roles, invitations, and security enforcement", () => {
 
     assert.strictEqual(firstBadB.status, 401);
   });
+
+  it("lets every team member read the current public view-only share link while keeping sessions, invites, and admin credentials hash-only", async () => {
+    const { server, dbPath } = await spawn();
+    const doc = starterDesign();
+    const room = await createSharedRoom(server, doc, "anyone");
+
+    // Invite Carol as a non-Admin Viewer.
+    await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({
+        recipients: [{ email: "carol-copy@example.test", displayName: "Carol", role: "viewer" }],
+      }),
+    });
+
+    const sent = await Effect.runPromise(server.mailSender.readSent);
+    const inviteToken = extractInviteTokenFromUrl(sent[0]?.inviteUrl ?? "");
+
+    const acceptResp = await fetch(server.url + "/api/invitations/accept", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + inviteToken,
+      },
+    });
+
+    const carol = decodeAcceptInvite(await acceptResp.json());
+
+    const SharingTokenViewSchema = Schema.Struct({
+      linkAccess: Schema.Literals(["team", "anyone"]),
+      activeShareLink: Schema.NullOr(
+        Schema.Struct({
+          linkId: Schema.NonEmptyString,
+          token: Schema.optionalKey(Schema.NonEmptyString),
+        }),
+      ),
+    });
+
+    const decodeView = Schema.decodeUnknownSync(SharingTokenViewSchema);
+
+    // Team member Carol (in a completely separate session/tab) receives the current public share link token.
+    const carolSharingResp = await fetch(server.url + "/api/rooms/" + room.roomId + "/sharing", {
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + carol.sessionToken,
+      },
+    });
+
+    assert.strictEqual(carolSharingResp.status, 200);
+    const carolView = decodeView(await carolSharingResp.json());
+    assert.strictEqual(carolView.activeShareLink?.token, room.shareLink.token);
+
+    // Anonymous guest does not receive the stored token field from GET /sharing.
+    const guestSharingResp = await fetch(server.url + "/api/rooms/" + room.roomId + "/sharing", {
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + room.shareLink.token,
+      },
+    });
+
+    assert.strictEqual(guestSharingResp.status, 200);
+    const guestView = decodeView(await guestSharingResp.json());
+    assert.isUndefined(guestView.activeShareLink?.token);
+
+    // When restricted to team-only, GET /sharing omits the public share link token.
+    await fetch(server.url + "/api/rooms/" + room.roomId + "/sharing", {
+      method: "PATCH",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({ linkAccess: "team" }),
+    });
+
+    const teamOnlyView = decodeView(
+      await (
+        await fetch(server.url + "/api/rooms/" + room.roomId + "/sharing", {
+          headers: {
+            Origin: "http://127.0.0.1:4175",
+            Authorization: "Bearer " + carol.sessionToken,
+          },
+        })
+      ).json(),
+    );
+
+    assert.isUndefined(teamOnlyView.activeShareLink?.token);
+
+    // Verify SQLite never stores raw tokens for member_sessions, invitations, or server_credentials.
+    const rawDb = new DatabaseSync(dbPath, { readOnly: true });
+
+    try {
+      const sessionRows = JSON.stringify(rawDb.prepare("SELECT * FROM member_sessions").all());
+      const inviteRows = JSON.stringify(rawDb.prepare("SELECT * FROM invitations").all());
+      const credRows = JSON.stringify(rawDb.prepare("SELECT * FROM server_credentials").all());
+      assert.isFalse(sessionRows.includes(room.sessionToken));
+      assert.isFalse(sessionRows.includes(carol.sessionToken));
+      assert.isFalse(inviteRows.includes(inviteToken));
+
+      if (server.adminToken !== null) {
+        assert.isFalse(credRows.includes(Redacted.value(server.adminToken)));
+      }
+    } finally {
+      rawDb.close();
+    }
+  });
 });

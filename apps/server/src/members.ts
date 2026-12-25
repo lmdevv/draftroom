@@ -51,9 +51,10 @@ export interface TeamMemberRecord {
   readonly updatedAt: number;
 }
 
-/** Public metadata for an active share link (raw token is never persisted). */
+/** Public metadata for an active share link (view-only token is kept readable for team members). */
 export interface ActiveShareLinkInfo {
   readonly linkId: ShareLinkId;
+  readonly token?: Redacted.Redacted;
   readonly createdAt: number;
   readonly expiresAt: number | null;
 }
@@ -126,10 +127,13 @@ const RoomSharingRow = Schema.Struct({
 const ShareLinkRow = Schema.Struct({
   link_id: ShareLinkId,
   room_id: RoomId,
+  share_token: Schema.NullOr(Schema.String),
   created_at: Schema.Int,
   revoked_at: Schema.NullOr(Schema.Int),
   expires_at: Schema.NullOr(Schema.Int),
 });
+
+const TableColumnRow = Schema.Struct({ name: Schema.String });
 
 const ShareLinkLookupRow = Schema.Struct({
   link_id: ShareLinkId,
@@ -155,6 +159,8 @@ const decodeSessionRow = Schema.decodeUnknownEffect(SessionRow);
 const decodeRoomSharingRow = Schema.decodeUnknownEffect(RoomSharingRow);
 
 const decodeShareLinkRow = Schema.decodeUnknownEffect(ShareLinkRow);
+
+const decodeTableColumnRows = Schema.decodeUnknownSync(Schema.Array(TableColumnRow));
 
 const decodeShareLinkLookupRow = Schema.decodeUnknownEffect(ShareLinkLookupRow);
 
@@ -374,6 +380,7 @@ export function openMembersStore(
       link_id TEXT PRIMARY KEY,
       room_id TEXT NOT NULL,
       token_hash TEXT NOT NULL UNIQUE,
+      share_token TEXT,
       created_by TEXT,
       created_at INTEGER NOT NULL,
       revoked_at INTEGER,
@@ -381,6 +388,14 @@ export function openMembersStore(
       FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
     );
   `);
+
+  const shareLinkColumns = decodeTableColumnRows(
+    db.prepare("PRAGMA table_info(share_links)").all(),
+  );
+
+  if (!shareLinkColumns.some((col) => col.name === "share_token")) {
+    db.exec("ALTER TABLE share_links ADD COLUMN share_token TEXT");
+  }
 
   const stmtCountCreds = db.prepare("SELECT COUNT(*) AS count FROM server_credentials");
 
@@ -462,11 +477,11 @@ export function openMembersStore(
   const stmtListTeamRooms = db.prepare("SELECT room_id FROM room_sharing WHERE team_id = ?");
 
   const stmtInsertShareLink = db.prepare(
-    "INSERT INTO share_links (link_id, room_id, token_hash, created_by, created_at, revoked_at, expires_at) VALUES (?, ?, ?, ?, ?, NULL, ?)",
+    "INSERT INTO share_links (link_id, room_id, token_hash, share_token, created_by, created_at, revoked_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
   );
 
   const stmtSelectActiveShareLink = db.prepare(
-    "SELECT link_id, room_id, created_at, revoked_at, expires_at FROM share_links WHERE room_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1",
+    "SELECT link_id, room_id, share_token, created_at, revoked_at, expires_at FROM share_links WHERE room_id = ? AND revoked_at IS NULL ORDER BY created_at DESC LIMIT 1",
   );
 
   const stmtSelectAllActiveShareLinks = db.prepare(
@@ -474,7 +489,7 @@ export function openMembersStore(
   );
 
   const stmtRevokeActiveShareLinks = db.prepare(
-    "UPDATE share_links SET revoked_at = ? WHERE room_id = ? AND revoked_at IS NULL",
+    "UPDATE share_links SET revoked_at = ?, share_token = NULL WHERE room_id = ? AND revoked_at IS NULL",
   );
 
   const stmtLookupShareLink = db.prepare(
@@ -619,6 +634,7 @@ export function openMembersStore(
             linkId,
             input.roomId,
             hashSecretToken(shareToken),
+            Redacted.value(shareToken),
             input.createdBy,
             ts,
             expiresAt,
@@ -648,6 +664,10 @@ export function openMembersStore(
       if (linkRow.expires_at === null || linkRow.expires_at > now()) {
         activeShareLink = {
           linkId: linkRow.link_id,
+          ...(linkRow.share_token !== null &&
+            linkRow.share_token.length > 0 && {
+              token: Redacted.make(linkRow.share_token),
+            }),
           createdAt: linkRow.created_at,
           expiresAt: linkRow.expires_at,
         };
@@ -738,6 +758,7 @@ export function openMembersStore(
                 linkId,
                 input.roomId,
                 hashSecretToken(token),
+                Redacted.value(token),
                 input.actor,
                 ts,
                 null,
@@ -793,6 +814,7 @@ export function openMembersStore(
             linkId,
             input.roomId,
             hashSecretToken(token),
+            Redacted.value(token),
             input.actor,
             ts,
             expiresAt,
