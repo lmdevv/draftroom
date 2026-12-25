@@ -170,6 +170,65 @@ export {
 } from "./pages.ts";
 
 export {
+  OrderKey,
+  compareOrderKeys,
+  orderKeyBetween,
+  orderKeysBetween,
+  initialOrderKeys,
+} from "./order-key.ts";
+
+export {
+  AccessRole,
+  ClientId,
+  ClientMessage,
+  ColorTokenRecord,
+  ConfirmedPatch,
+  CursorChat,
+  DividerRecord,
+  LayerFieldSet,
+  LayerFieldsRecord,
+  LayerRecord,
+  NumberVariableRecord,
+  OpId,
+  OperationSeq,
+  OptionalLayerFieldSchema,
+  PageRecord,
+  PatchOp,
+  PatchRejectReason,
+  PeerKind,
+  PeerPresence,
+  PresencePayload,
+  PresenceViewport,
+  Replica,
+  RoomId,
+  ServerErrorCode,
+  ServerMessage,
+  ServerSeq,
+  SyncPatch,
+  ThemeModeRecord,
+  TypographyTokenRecord,
+  optionalLayerFields,
+  requiredLayerFields,
+  type OptionalLayerField,
+  type RequiredLayerField,
+} from "./collab-schema.ts";
+
+export {
+  applyPatch,
+  buildUndoPatch,
+  canonicalDesignJson,
+  captureUndoEntry,
+  designToReplica,
+  diffDesigns,
+  diffReplica,
+  normalizeReplica,
+  rebasePending,
+  replicaToDesign,
+  type RegisterDelta,
+  type UndoPatchResult,
+} from "./collab-replica.ts";
+
+export {
   LocalFamily,
   webFontFamilies,
   genericFontFamilies,
