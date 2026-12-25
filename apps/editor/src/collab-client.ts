@@ -274,17 +274,14 @@ export class CollabClient {
     }
 
     this.tabStorage = tabSession;
-    const hadEarlyLocalEdits = this.pending.length > 0;
+    const earlyEdits = this.pending;
 
-    if (!hadEarlyLocalEdits) {
-      this.clientId = tabSession.clientId;
-      this.nextOpSeq = tabSession.nextOpSeq;
-      this.pending = [...tabSession.pending];
-    } else if (tabSession.pending.length > 0) {
-      // Preserve early edits made during hydration while adopting any closed tab's pending queue.
-      this.pending = [...tabSession.pending, ...this.pending];
-      this.persistTabQueue();
-    }
+    // Early edits keep their temporary client ID. The saved counter always belongs to the adopted ID.
+    this.clientId = tabSession.clientId;
+    this.nextOpSeq = tabSession.nextOpSeq;
+    this.pending = [...tabSession.pending, ...earlyEdits];
+
+    if (earlyEdits.length > 0) this.persistTabQueue();
 
     if (tabSession.confirmed !== null && this.confirmed === null) {
       this.confirmed = tabSession.confirmed;
@@ -642,6 +639,13 @@ export class CollabClient {
         this.emit();
       },
       PatchAccepted: ({ confirmed }) => {
+        // A missed patch would diverge silently. Rejoining replays everything after `lastSeq`.
+        if (confirmed.serverSeq > this.lastSeq + 1) {
+          this.socket?.close();
+
+          return;
+        }
+
         const prevPendingLen = this.pending.length;
         const roomChanged = this.applyConfirmedPatch(confirmed);
 
@@ -661,8 +665,11 @@ export class CollabClient {
         const notice = rejectNotice(reason);
 
         if (reason === "Unauthorized" && this.confirmed !== null && this.pending.length > 0) {
-          const unsynced = normalizeReplica(rebasePending(this.confirmed, this.pending));
-          this.unsyncedBackup = { design: unsynced, reason: notice };
+          // The first rejection still holds every pending edit, so later ones must not replace it.
+          this.unsyncedBackup ??= {
+            design: normalizeReplica(rebasePending(this.confirmed, this.pending)),
+            reason: notice,
+          };
           this.role = "viewer";
         }
 

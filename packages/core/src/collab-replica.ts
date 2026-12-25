@@ -61,13 +61,14 @@ function isJsonArray(value: Schema.Json): value is Schema.JsonArray {
   return Array.isArray(value);
 }
 
-function canonicalValue(value: Schema.Json): string {
+/** Deterministic JSON text with sorted object keys, for comparing or hashing encoded values. */
+export function canonicalJson(value: Schema.Json): string {
   if (value === null || Predicate.isBoolean(value) || Predicate.isString(value))
     return JSON.stringify(value);
 
   if (Predicate.isNumber(value)) return Object.is(value, -0) ? "0" : JSON.stringify(value);
 
-  if (isJsonArray(value)) return "[" + value.map(canonicalValue).join(",") + "]";
+  if (isJsonArray(value)) return "[" + value.map(canonicalJson).join(",") + "]";
 
   const keys = Object.keys(value).toSorted();
   const entries: string[] = [];
@@ -75,7 +76,7 @@ function canonicalValue(value: Schema.Json): string {
   for (const key of keys) {
     const item = value[key];
 
-    if (item !== undefined) entries.push(JSON.stringify(key) + ":" + canonicalValue(item));
+    if (item !== undefined) entries.push(JSON.stringify(key) + ":" + canonicalJson(item));
   }
 
   return "{" + entries.join(",") + "}";
@@ -89,7 +90,7 @@ export function canonicalDesignJson(design: DesignFile): string {
     encodeDesignJson(design),
   );
 
-  return canonicalValue(parsed);
+  return canonicalJson(parsed);
 }
 
 const equalLayerFieldSet = Schema.toEquivalence(LayerFieldSet);

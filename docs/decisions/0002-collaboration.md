@@ -36,7 +36,8 @@ A `SyncPatch` carries an `OpId` (`clientId` + monotonic `seq`) and an ordered li
 
 - The server assigns every accepted patch a monotonically increasing `ServerSeq`. That total order is the conflict rule across all replicas.
 - Clients apply local patches optimistically onto their local view, persist pending patches locally, and rebase remaining pending patches over each confirmed `ServerSeq` from the server.
-- Resending an `OpId` is idempotent: the server records `(room_id, client_id, op_seq) -> server_seq` in SQLite (retained across log compaction) and returns the already-confirmed patch without re-applying or re-sequencing it.
+- Resending an `OpId` is idempotent: the server records `(room_id, client_id, op_seq) -> (server_seq, patch digest)` in SQLite, kept across log compaction, and confirms an exact retry without applying it again. It keeps a digest, not a second copy, so embedded images are not stored twice.
+- A client that sees a gap in `ServerSeq` rejoins instead of applying the later patch. A client ahead of a restored server receives a full snapshot.
 
 ### 3. Deterministic normalization rules
 
@@ -69,6 +70,7 @@ Every document edit in `apps/editor/src/session.ts` flows through `record`.
 
 - Built as a standalone workspace package with zero hosted dependencies, using `ws` and Node's built-in `node:sqlite` (`DatabaseSync` in WAL mode with `synchronous = FULL`).
 - Each accepted patch is decoded, applied against the active room's in-memory cached replica (updated only after `COMMIT`, evicted on failure or when the last client leaves), normalized, and validated against `designSchema` invariants before commit. Invalid patches or conflicting payloads submitted under an already-committed `OpId` are rejected with `InvalidPatch`.
+- All rooms share one SQLite connection, so a semaphore keeps other work out of an open transaction.
 - Storage errors (`InternalError`) close the WebSocket with code `1011` and abort queued messages on that socket so later patches cannot overtake the failed one before the client reconnects and replays in order.
 - Per-socket patch rate limits apply back-pressure (pausing the socket and sleeping inside the serial queue) rather than dropping valid edits on burst reconnects.
 - Post-Join payloads allow up to 64 MiB (for embedded raster images), while pre-Join frames are capped at 64 KiB.

@@ -1,5 +1,5 @@
 import { afterEach, assert, describe, it } from "vitest";
-import { Effect, Option, Predicate, Redacted, Schema } from "effect";
+import { Effect, Option, Predicate, Redacted, Scheduler, Schema } from "effect";
 import { WebSocket } from "ws";
 import {
   apply,
@@ -721,6 +721,72 @@ describe("Draftroom collaboration server", () => {
     const finalReplica = await Effect.runPromise(server.store.currentReplica(room.roomId));
     const rect = normalizeReplica(finalReplica).pages[0].layers.find((l) => l.id === "rect-1");
     assert.strictEqual(rect?.x, 111);
+  });
+
+  it("sends a full snapshot to a client that is ahead of a restored server", async () => {
+    const server = await spawn({ dbPath: await tempDb() });
+    const initial = starterDesign();
+    const room = await server.createRoom({ design: initial });
+    const alice = connect(server.wsUrl);
+    await alice.open();
+
+    alice.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("ahead"),
+        token: Redacted.value(room.editorToken),
+        lastSeq: ServerSeq.make(100),
+        presence: makePresence("Alice", initial.pages[0].id),
+      }),
+    );
+
+    const welcome = await alice.nextWelcome();
+    assert.strictEqual(welcome.seq, 0);
+    assert.isNotNull(welcome.snapshot);
+  });
+
+  it("does not keep a second copy of each patch for deduplication", async () => {
+    const server = await spawn({ dbPath: await tempDb(), compactionThreshold: 1 });
+    const room = await server.createRoom({ design: starterDesign() });
+
+    const patch: SyncPatch = {
+      opId: makeOpId("image-client", 1),
+      ops: [{ op: "doc.name", value: "N".repeat(100_000) }],
+    };
+
+    await Effect.runPromise(server.store.commitPatch(room.roomId, patch));
+    const retry = await Effect.runPromise(server.store.commitPatch(room.roomId, patch));
+    assert.isTrue(retry.deduplicated);
+    const row = server.store.database.prepare("SELECT * FROM op_dedup").get();
+    assert.isBelow(JSON.stringify(row).length, 1000);
+  });
+
+  it("commits to two rooms at once when the runtime yields inside a transaction", async () => {
+    const server = await spawn({ dbPath: await tempDb() });
+    const first = await server.createRoom({ design: starterDesign() });
+    const second = await server.createRoom({ design: starterDesign() });
+
+    const commits = [first, second].flatMap(({ roomId }) =>
+      [1, 2, 3].map((seq) =>
+        server.store.commitPatch(roomId, {
+          opId: makeOpId("busy-client", seq),
+          ops: [{ op: "doc.name", value: "Edit " + String(seq) }],
+        }),
+      ),
+    );
+
+    const results = await Effect.runPromise(
+      Effect.all([...commits, server.store.loadRoom(first.roomId, ServerSeq.make(0))], {
+        concurrency: "unbounded",
+      }).pipe(
+        Effect.provideService(Scheduler.MaxOpsBeforeYield, 10),
+        Effect.match({ onFailure: () => "failed", onSuccess: () => "committed" }),
+      ),
+    );
+
+    assert.strictEqual(results, "committed");
+    const loaded = await Effect.runPromise(server.store.loadRoom(first.roomId, ServerSeq.make(0)));
+    assert.strictEqual(loaded.seq, 3);
   });
 
   it("applies back-pressure and accepts all 200 burst offline edits in order without dropping any", async () => {

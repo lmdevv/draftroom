@@ -1,9 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { Effect, Redacted, Schema } from "effect";
+import { Effect, Redacted, Schema, Semaphore } from "effect";
 import {
   AccessRole,
   applyPatch,
+  canonicalJson,
   designToReplica,
   fromSheet,
   isDesign,
@@ -58,7 +59,14 @@ const encodePatch = Schema.encodeEffect(SyncPatchJson);
 
 const decodePatch = Schema.decodeEffect(SyncPatchJson, { onExcessProperty: "error" });
 
-const equalSyncPatch = Schema.toEquivalence(SyncPatch);
+const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Json));
+
+/** Digest of a patch that does not depend on key order, so exact retries always match. */
+const patchDigest = Effect.fn("roomStore.patchDigest")(function* (encodedPatch: string) {
+  const value = yield* decodeJson(encodedPatch);
+
+  return createHash("sha256").update(canonicalJson(value), "utf8").digest("hex");
+});
 
 const RoomRow = Schema.Struct({
   room_id: Schema.String,
@@ -73,7 +81,7 @@ const PatchRow = Schema.Struct({
 
 const DedupRow = Schema.Struct({
   server_seq: Schema.Int,
-  patch_json: Schema.String,
+  patch_digest: Schema.String,
 });
 
 const TokenRow = Schema.Struct({
@@ -274,7 +282,7 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
       client_id TEXT NOT NULL,
       op_seq INTEGER NOT NULL,
       server_seq INTEGER NOT NULL,
-      patch_json TEXT NOT NULL,
+      patch_digest TEXT NOT NULL,
       PRIMARY KEY (room_id, client_id, op_seq),
       FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
     );
@@ -302,7 +310,7 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
   );
 
   const stmtSelectDedup = db.prepare(
-    "SELECT server_seq, patch_json FROM op_dedup WHERE room_id = ? AND client_id = ? AND op_seq = ?",
+    "SELECT server_seq, patch_digest FROM op_dedup WHERE room_id = ? AND client_id = ? AND op_seq = ?",
   );
 
   const stmtInsertPatch = db.prepare(
@@ -310,7 +318,7 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
   );
 
   const stmtInsertDedup = db.prepare(
-    "INSERT INTO op_dedup (room_id, client_id, op_seq, server_seq, patch_json) VALUES (?, ?, ?, ?, ?)",
+    "INSERT INTO op_dedup (room_id, client_id, op_seq, server_seq, patch_digest) VALUES (?, ?, ?, ?, ?)",
   );
 
   const stmtCountPatches = db.prepare("SELECT COUNT(*) AS count FROM patches WHERE room_id = ?");
@@ -334,6 +342,13 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
   const stmtDeleteToken = db.prepare("DELETE FROM room_tokens WHERE token_hash = ?");
 
   const activeCache = new Map<RoomId, CachedRoom>();
+
+  // All rooms share one connection, so another fiber must never run inside an open transaction.
+  const connection = Semaphore.makeUnsafe(1);
+
+  function exclusive<A, E>(work: Effect.Effect<A, E>): Effect.Effect<A, E> {
+    return connection.withPermit(work);
+  }
 
   const loadFullState = Effect.fn("roomStore.loadFullState")(function* (roomId: RoomId) {
     const rawRoom = yield* sqlEffect("selectRoom", () => stmtSelectRoom.get(roomId));
@@ -389,7 +404,8 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
       currentSeq: state.currentSeq,
     });
 
-    if (sinceSeq > 0 && sinceSeq >= state.snapshotSeq) {
+    // A client ahead of this room saw a history that a restore removed, so it needs a full copy.
+    if (sinceSeq > 0 && sinceSeq >= state.snapshotSeq && sinceSeq <= state.currentSeq) {
       const missed = state.patches.filter((entry) => entry.serverSeq > sinceSeq);
 
       return {
@@ -426,6 +442,9 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
     });
 
     const body = Effect.gen(function* () {
+      const encodedPatch = yield* decodeStorageSchema("encodePatch", encodePatch(patch));
+      const digest = yield* decodeStorageSchema("digestPatch", patchDigest(encodedPatch));
+
       const existingRaw = yield* sqlEffect("selectDedup", () =>
         stmtSelectDedup.get(roomId, patch.opId.clientId, patch.opId.seq),
       );
@@ -433,12 +452,7 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
       if (existingRaw !== undefined) {
         const dedup = yield* decodeStorageSchema("decodeDedup", decodeDedupRow(existingRaw));
 
-        const existingPatch = yield* decodeStorageSchema(
-          "decodeDedupPatch",
-          decodePatch(dedup.patch_json),
-        );
-
-        if (!equalSyncPatch(existingPatch, patch)) {
+        if (dedup.patch_digest !== digest) {
           return yield* new InvalidPatchError({
             reason: "Conflicting patch submitted under an already-committed operation ID",
           });
@@ -446,7 +460,7 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
 
         const confirmed: ConfirmedPatch = {
           serverSeq: ServerSeq.make(dedup.server_seq),
-          patch: existingPatch,
+          patch,
         };
 
         const outcome: CommitTxOutcome = {
@@ -480,7 +494,6 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
         });
       }
 
-      const encodedPatch = yield* decodeStorageSchema("encodePatch", encodePatch(patch));
       const now = Date.now();
 
       yield* sqlEffect("insertPatch", () => {
@@ -492,7 +505,7 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
           encodedPatch,
           now,
         );
-        stmtInsertDedup.run(roomId, patch.opId.clientId, patch.opId.seq, nextSeq, encodedPatch);
+        stmtInsertDedup.run(roomId, patch.opId.clientId, patch.opId.seq, nextSeq, digest);
       });
 
       const countRaw = yield* sqlEffect("countPatches", () => stmtCountPatches.get(roomId));
@@ -598,17 +611,17 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
 
   return {
     database: db,
-    createRoom,
-    loadRoom,
-    currentReplica,
-    commitPatch,
+    createRoom: (roomId, initialDesign) => exclusive(createRoom(roomId, initialDesign)),
+    loadRoom: (roomId, sinceSeq) => exclusive(loadRoom(roomId, sinceSeq)),
+    currentReplica: (roomId) => exclusive(currentReplica(roomId)),
+    commitPatch: (roomId, patch) => exclusive(commitPatch(roomId, patch)),
     evictRoom: (roomId: RoomId) => {
       activeCache.delete(roomId);
     },
     isRoomCached: (roomId: RoomId) => activeCache.has(roomId),
-    storeToken,
-    lookupToken,
-    deleteToken,
+    storeToken: (input) => exclusive(storeToken(input)),
+    lookupToken: (token) => exclusive(lookupToken(token)),
+    deleteToken: (token) => exclusive(deleteToken(token)),
     close: () => {
       activeCache.clear();
       db.close();

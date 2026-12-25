@@ -244,6 +244,7 @@ export {
   applyPatch,
   buildUndoPatch,
   canonicalDesignJson,
+  canonicalJson,
   captureUndoEntry,
   designToReplica,
   diffDesigns,
