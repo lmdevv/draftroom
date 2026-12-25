@@ -9,6 +9,7 @@ import {
   type ShaderFill,
 } from "@draftroom/core";
 import type { CSSProperties } from "react";
+import { onShaderAssetReady, renderShaderGl } from "./shader-gl.ts";
 
 type Rgb = readonly [number, number, number];
 
@@ -27,6 +28,10 @@ const scaledMaxDimension = 384;
 const cacheLimit = 64;
 
 const dataUrlCache = new Map<string, string>();
+
+onShaderAssetReady(() => {
+  dataUrlCache.clear();
+});
 
 const base64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 
@@ -224,33 +229,39 @@ export function renderShaderPixels(
   return pixels;
 }
 
-/** Draw a deterministic shader fallback frame directly into a 2D HTML canvas. */
+/** Draw a shader frame via shared WebGL2, falling back to a deterministic 2D static frame. */
 export function renderShaderCanvas(
   canvas: HTMLCanvasElement,
   fill: ShaderFill,
   options: RenderOptions = {},
 ): boolean {
+  const ratio =
+    options.pixelRatio !== undefined &&
+    Number.isFinite(options.pixelRatio) &&
+    options.pixelRatio > 0
+      ? options.pixelRatio
+      : 1;
+
   const target = shaderSurfaceSize(
     options.width ?? canvas.width,
     options.height ?? canvas.height,
-    options.pixelRatio ?? 1,
+    ratio,
   );
 
   if (canvas.width !== target.width) canvas.width = target.width;
 
   if (canvas.height !== target.height) canvas.height = target.height;
 
+  const time = options.time ?? 0;
+  const opacity = options.opacity ?? 1;
+
+  if (renderShaderGl(canvas, fill, target.width, target.height, time, opacity, ratio)) return true;
+
   const context = canvas.getContext("2d");
 
   if (context === null) return false;
 
-  const pixels = renderShaderPixels(
-    fill,
-    target.width,
-    target.height,
-    options.time ?? 0,
-    options.opacity ?? 1,
-  );
+  const pixels = renderShaderPixels(fill, target.width, target.height, time, opacity);
 
   const imageData = context.createImageData(target.width, target.height);
   imageData.data.set(pixels);
@@ -415,11 +426,11 @@ export function shaderDataUrl(
 
     if (
       renderShaderCanvas(canvas, fill, {
-        width: target.width,
-        height: target.height,
+        width,
+        height,
         time: 0,
         opacity: alpha,
-        pixelRatio: 1,
+        pixelRatio,
       })
     ) {
       const encoded = canvas.toDataURL("image/png");

@@ -1,10 +1,18 @@
-import { useLayoutEffect, useRef } from "react";
-import type { ShaderFill } from "@draftroom/core";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { shaderDefinition, type ShaderFill } from "@draftroom/core";
+import { onShaderAssetReady, registerShaderAnimation } from "./shader-gl.ts";
 import { renderShaderCanvas } from "./shader-render.ts";
 
+function prefersReducedMotion(): boolean {
+  if (!("matchMedia" in window)) return false;
+
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 /**
- * Live procedural shader canvas mounted inside a layer's clipped bounds.
- * Renders deterministically at t = 0 when paused or speed is 0, and animates smoothly otherwise.
+ * Live WebGL2 shader canvas mounted inside a layer's clipped bounds.
+ * Shares a single WebGL2 context, pauses offscreen/hidden/reduced-motion layers,
+ * respects DPR/corner-radius/clipping/opacity/blend-mode, and falls back to 2D if WebGL2 is absent.
  */
 export function ShaderFillCanvas({
   fill,
@@ -18,32 +26,83 @@ export function ShaderFillCanvas({
   opacity?: number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const [inViewport, setInViewport] = useState(true);
+  const [documentHidden, setDocumentHidden] = useState(() => document.hidden);
+  const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
+  const [assetVersion, setAssetVersion] = useState(0);
+
+  useEffect(() => {
+    const stopAssets = onShaderAssetReady(() => setAssetVersion((count) => count + 1));
+
+    const handleVisibility = () => setDocumentHidden(document.hidden);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    const media =
+      "matchMedia" in window ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+
+    const handleMotion = (event: MediaQueryListEvent) => setReducedMotion(event.matches);
+    media?.addEventListener("change", handleMotion);
+
+    return () => {
+      stopAssets();
+      document.removeEventListener("visibilitychange", handleVisibility);
+      media?.removeEventListener("change", handleMotion);
+    };
+  }, []);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+
+    if (canvas === null || !("IntersectionObserver" in window)) return undefined;
+
+    const observer = new IntersectionObserver(([entry]) => {
+      setInViewport(entry?.isIntersecting ?? true);
+    });
+
+    observer.observe(canvas);
+
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
+
+  const def = shaderDefinition(fill.kind);
+
+  const playing =
+    def.animated &&
+    !fill.paused &&
+    fill.speed > 0 &&
+    inViewport &&
+    !documentHidden &&
+    !reducedMotion;
 
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
 
     if (canvas === null) return undefined;
+    const rawRatio = window.devicePixelRatio;
 
-    renderShaderCanvas(canvas, fill, { width, height, time: 0, opacity });
+    const pixelRatio =
+      Number.isFinite(rawRatio) && rawRatio > 0 ? Math.min(2, Math.max(1, rawRatio)) : 1;
 
-    if (fill.paused || fill.speed === 0) return undefined;
+    renderShaderCanvas(canvas, fill, { width, height, time: 0, opacity, pixelRatio });
 
-    let frameId = 0;
+    if (!playing) return undefined;
+
     let start: number | undefined;
 
-    const tick = (now: number) => {
+    return registerShaderAnimation((now) => {
       start ??= now;
       const elapsedSeconds = ((now - start) / 1000) * fill.speed;
-      renderShaderCanvas(canvas, fill, { width, height, time: elapsedSeconds, opacity });
-      frameId = window.requestAnimationFrame(tick);
-    };
-
-    frameId = window.requestAnimationFrame(tick);
-
-    return () => {
-      window.cancelAnimationFrame(frameId);
-    };
-  }, [fill, width, height, opacity]);
+      renderShaderCanvas(canvas, fill, {
+        width,
+        height,
+        time: elapsedSeconds,
+        opacity,
+        pixelRatio,
+      });
+    });
+  }, [fill, width, height, opacity, playing, assetVersion]);
 
   return (
     <canvas
@@ -51,6 +110,7 @@ export function ShaderFillCanvas({
       className="shader-fill"
       data-shader-kind={fill.kind}
       data-shader-paused={fill.paused ? "true" : "false"}
+      data-shader-playing={playing ? "true" : "false"}
       aria-hidden="true"
       style={{
         position: "absolute",
