@@ -602,8 +602,12 @@ Vector paths now support `vectorEffect: "non-scaling-stroke"`, line cap, line jo
 
 `apps/desktop` (`@draftroom/desktop`, launched via `pnpm desktop`) now hosts Draftroom offline in a standalone Chromium app window with persisted signed window bounds, context-menu command dispatch, unsaved-close confirmation, atomic `.draftroom` local file open/save/recent-file tracking with external disk-change conflict prompts, native OS local font enumeration and missing-font indicators, and the shared localhost Streamable HTTP MCP bridge with clean shutdown. [Desktop host tests](../apps/desktop/src/host.test.ts) and [browser tests](../apps/editor/e2e/desktop.spec.ts) cover offline editing, font remeasurement, conflict recovery, MCP mutations and unsaved-close handling.
 
+## MCP component search, component modules and code links
+
+`find_nodes` now supports multi-page component (`componentId`, `componentName` wildcards, `component` / `variant` / `instance` roles) and token (`tokenId`, `tokenName` across color, typography and number variables) filters alongside existing page, branch, name, text and CSS filters. Draftroom MCP also adds `get_jsx_component`, `write_jsx_component`, `update_props`, `reset_overrides` and `set_component_link` with validated `ComponentLink` persistence on main components, single-step undo, sibling-isolated override updates and linked import codegen in `get_jsx` that reverts to inline markup on unlink without shifting canvas pixels. [MCP component unit tests](../apps/editor/src/mcp-components.test.ts) and [browser tests](../apps/editor/e2e/mcp-components.spec.ts) verify all three workflows.
+
 ## Next
 
-Integrate the remaining 4 Wave 2 workflows (`import.web-snapshot`, `mcp.find-nodes` / `mcp.component-modules` / `mcp.component-links`, plus completing the nearly-finished `text.rich-ranges` and `import.generate-*` / `mcp.image-generation` worktrees on Gemini Neon) and run the full end-to-end verification suite. `documents.safari-viewing` requires a Safari/WebKit environment. Team workspaces and collaboration remain outside version one.
+Integrate the remaining 4 parallel workstreams (`import.web-snapshot`, `text.rich-ranges`, `import.generate-*` / `mcp.image-generation` and `documents.safari-viewing`) and run the full end-to-end verification suite. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

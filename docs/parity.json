@@ -1977,17 +1977,17 @@
       "id": "mcp.find-nodes",
       "area": "mcp",
       "title": "Search pages and branches",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An agent finds layers by name, text, style or component.",
       "acceptanceCriteria": [
         "Search across two pages and restrict results to one page or one branch.",
         "When a page and node are supplied together, use the node as the search root."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp-components.spec.ts",
         "parityComparison": null
       },
-      "notes": "The Station fixture in apps/editor/e2e/mcp.spec.ts exercises file, page and branch scopes with wildcard name, text and saved CSS filters. Component and token searches and direct comparison remain open."
+      "notes": "The Station fixture in apps/editor/e2e/mcp.spec.ts exercises file, page and branch scopes with wildcard name, text and saved CSS filters. apps/editor/e2e/mcp-components.spec.ts and apps/editor/src/mcp-components.test.ts extend find_nodes with componentId, componentName wildcards, component/variant/instance roles, and tokenId/tokenName search across color, typography and number tokens. Direct comparison remains pending."
     },
     {
       "id": "mcp.comment-threads",
@@ -2057,33 +2057,33 @@
       "id": "mcp.component-modules",
       "area": "mcp",
       "title": "Round-trip component modules",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An agent creates and updates a reusable component from a JSX module.",
       "acceptanceCriteria": [
         "Create a component and compare the exported module with its visible instances.",
         "Change a property and reset overrides on one instance without affecting its siblings."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp-components.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper MCP advertises write_jsx_component, get_jsx_component, update_props and reset_overrides. Live comparison pending."
+      "notes": "Draftroom MCP implements write_jsx_component, get_jsx_component, update_props and reset_overrides with single-step undo, child slot preservation across component updates, sibling-isolated instance overrides and read-only enforcement. Unit tests live in apps/editor/src/mcp-components.test.ts and packages/core/src/components.test.ts. Live Paper comparison remains pending."
     },
     {
       "id": "mcp.component-links",
       "area": "mcp",
       "title": "Connect a component with a code export",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An agent associates a component with a package or repository export.",
       "acceptanceCriteria": [
         "Check generated JSX for the linked import and component properties.",
         "Remove the association and inspect the resulting JSX and canvas appearance."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp-components.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper MCP advertises set_component_link. Live comparison pending."
+      "notes": "set_component_link binds validated named or default code exports to main components so get_jsx emits linked imports and component prop attributes, reverting to inline markup when unlinked while keeping canvas pixels identical. Unit tests live in apps/editor/src/mcp-components.test.ts and packages/core/src/components.test.ts. Live Paper comparison remains pending."
     },
     {
       "id": "mcp.working-indicators",
