@@ -1,3 +1,4 @@
+import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 import { Predicate, Schema, Struct } from "effect";
 import { Typography, typographyOf } from "./typography.ts";
 
@@ -308,28 +309,51 @@ const pin = Schema.Literals(["start", "center", "end", "stretch"]);
 
 const pins = Schema.Struct({ horizontal: pin, vertical: pin });
 
+const packing = Schema.Literals([
+  "start",
+  "center",
+  "end",
+  "stretch",
+  "space-between",
+  "space-around",
+  "space-evenly",
+]);
+
 const lineLayout = Schema.Struct({
   enabled: Schema.Boolean,
   gap: spacing,
-  align: Schema.Literals([
-    "start",
-    "center",
-    "end",
-    "stretch",
-    "space-between",
-    "space-around",
-    "space-evenly",
-  ]),
+  align: packing,
 });
 
-const layout = Schema.Struct({
+/** Explicit grid tracks and row spacing. The layout gap is column spacing. */
+export const GridDefinition = Schema.Struct({
+  columns: GridTracks,
+  packColumns: Schema.optionalKey(packing),
+  packRows: Schema.optionalKey(packing),
+  autoColumns: Schema.optionalKey(GridAutoTracks),
+  autoRows: Schema.optionalKey(GridAutoTracks),
+  rows: GridTracks,
+  rowGap: spacing,
+  autoFlow: Schema.Literals(["row", "column", "dense", "row dense", "column dense"]),
+});
+
+const layoutFields = {
   wrap: Schema.optionalKey(lineLayout),
-  direction: Schema.Literals(["free", "row", "column"]),
   gap: spacing,
   padding: spacing,
   align: Schema.Literals(["start", "center", "end"]),
   justify: Schema.Literals(["start", "center", "end", "space-between"]),
-});
+};
+
+// Inactive track settings survive a switch to flex or free positioning.
+const layout = Schema.Union([
+  Schema.Struct({ ...layoutFields, direction: Schema.Literal("grid"), grid: GridDefinition }),
+  Schema.Struct({
+    ...layoutFields,
+    direction: Schema.Literals(["free", "row", "column"]),
+    grid: Schema.optionalKey(GridDefinition),
+  }),
+]);
 
 /** Freeform layer coordinates are retained while a parent arranges its children in flow. */
 export const Layer = Schema.Struct({
@@ -350,6 +374,7 @@ export const Layer = Schema.Struct({
   group: Schema.optionalKey(Schema.Literal(true)),
   pins: Schema.optionalKey(Schema.NullOr(pins)),
   layout: Schema.optionalKey(layout),
+  gridCell: Schema.optionalKey(Schema.Struct({ column: GridPlacement, row: GridPlacement })),
   layoutGuides: Schema.optionalKey(Schema.Array(layoutGuide)),
   overflow: Schema.optionalKey(Schema.Literals(["hidden", "visible", "scroll"])),
   id: LayerId,
@@ -419,6 +444,8 @@ export function numberValue(layer: Layer, property: NumberProperty): number | un
     case "padding":
       return flow?.[property];
     case "lineGap":
+      if (flow?.direction === "grid") return flow.grid.rowGap;
+
       return flow?.wrap?.enabled === true ? flow.wrap.gap : undefined;
     case "width":
     case "height":

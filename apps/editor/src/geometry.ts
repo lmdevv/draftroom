@@ -30,7 +30,11 @@ export type Scene = {
 
 /** Returns the flow axis for direct children, or undefined for free positioning. */
 export function axis(frame: Layer | undefined): "row" | "column" | undefined {
-  const direction = frame?.layout?.direction;
+  const layout = frame?.layout;
+
+  if (layout?.direction === "grid")
+    return layout.grid.autoFlow.startsWith("column") ? "column" : "row";
+  const direction = layout?.direction;
 
   return direction === "free" ? undefined : direction;
 }

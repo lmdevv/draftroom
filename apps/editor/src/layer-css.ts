@@ -103,6 +103,13 @@ function numberCss(layer: Layer, property: string, value: string) {
     case "gap": {
       const layout = layer.layout;
 
+      if (layout?.direction === "grid")
+        return (
+          pixel(bindings.lineGap, String(layout.grid.rowGap) + "px") +
+          " " +
+          pixel(bindings.gap, String(layout.gap) + "px")
+        );
+
       if (layout?.wrap?.enabled !== true) return pixel(bindings.gap, value);
       const gap = pixel(bindings.gap, String(layout.gap) + "px");
       const line = pixel(bindings.lineGap, String(layout.wrap.gap) + "px");

@@ -59,11 +59,15 @@ Use the alignment buttons in the inspector or hold Alt or Option and press A, W,
 
 Select three or more layers and press Control+Alt+H or Control+Alt+V to make the horizontal or vertical gaps equal. On Mac use Control+Option. The two outside layers stay put. For heavy overlap, the editor spaces the leading edges evenly to preserve layer order. It skips locked layers, hidden layers and children positioned by flex layout.
 
-Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. Alt+Shift+A removes flex and keeps the current positions. Use Show fill in the inspector to add a background.
+Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. Alt+Shift+A removes flex or grid layout and keeps the current positions. Use Show fill in the inspector to add a background.
 
 Turn on **Wrap lines** in Frame layout to move overflowing children to another row or column. Set **Row gap** and **Column gap** separately. **Pack lines** distributes the lines across the available space. Drag an item to reorder it across lines or hold Alt or Option while dragging to place a copy. Pinned children stay out of the flow.
 
 Select a frame and set Direction to Row or Column to arrange its children. Adjust Gap, Padding, Align and Justify, then drag children to reorder. Choose Free to restore their saved coordinates. Overflow controls whether children clip, extend past the frame, or scroll. Press **Alt/Option+C** to toggle clipping. On a scrolling frame this shows overflowing children. Undo restores scrolling.
+
+Set **Direction** to **Grid** for rows and columns. Try `repeat(3, minmax(0, 1fr))` in **Grid columns** and `2fr 1fr` in **Grid rows**. Choose **Auto flow** to fill rows or columns in order or to fill holes with a dense layout. Set both gaps and use **Pack columns** and **Pack rows** to distribute spare space. Expand **Implicit tracks** to size extra rows and columns.
+
+Select a child and set **Grid column** or **Grid row** to `auto`, `span 2` or a line range like `1 / -1`. Set sizing to Fill to stretch across the cell. Switching to absolute positioning frees the cell. Returning to flow restores the placement.
 
 Choose Width sizing and Height sizing separately. Hug fits text or a stack to its content. Fill shares available space with other Fill layers along the stack and stretches across it. Use Size limits to set optional minimums and maximums. Fixed restores the saved dimension. Dragging a resize handle sets the axes you change to Fixed.
 
@@ -71,7 +75,7 @@ Use **Fit content** in the inspector or double-click the resize handle. Text and
 
 From the keyboard, hold Ctrl or Command, Alt or Option, and Shift. Press **R** to fit content or **F** to fill the container. The command applies to eligible layers in the selection as one undo step.
 
-In **Variables**, choose a property and **Create number variable** to name its current pixel value. Reuse it on another layer from the **Number variable** list. Fixed width and height, padding, flex gaps and corner radii can share a value across pages. Enable **Wrap lines** to bind both gaps separately. Choose **Independent corners** to bind each corner.
+In **Variables**, choose a property and **Create number variable** to name its current pixel value. Reuse it on another layer from the **Number variable** list. Fixed width and height, padding, flex or grid gaps and corner radii can share a value across pages. In a grid or a wrapping stack, you can bind both gaps separately. Choose **Independent corners** to bind each corner.
 
 The pencil changes every use in one undo step. A variable used for width or height must stay above zero. Editing a local value detaches that property. Deleting a variable keeps the rendered values. A linked size stays fixed even if a parent resize would otherwise stretch it.
 
@@ -105,7 +109,7 @@ Select one editable layer and choose **Copy styles** in the inspector or right-c
 
 Styles carry fill, stroke, opacity, shadows, blur and blending across layer types. A shape’s border maps to the outline of the letters on a text layer. Text layers also exchange typography and text box borders with each other. Rectangles and frames share corner radius. Pasting preserves content, geometry and layout. Groups, locked layers and hidden branches are skipped.
 
-To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides and flex layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
+To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides and flex or grid layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 
 Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at its natural size. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
 
@@ -234,7 +238,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build, browser tests and a strict type check of the downloaded TSX. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include grid layouts, rich text, vector and image tools, MCP component tools and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include rich text, vector and image tools, MCP component tools and the desktop app.
 
 ## Project structure
 

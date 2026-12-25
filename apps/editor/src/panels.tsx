@@ -1,3 +1,4 @@
+import { GridControls, GridCellControls } from "./grid-controls.tsx";
 import "./frame-controls.css";
 import "./layer-tree.css";
 import { useId, useState, type DragEvent, type ReactNode, type RefObject, type Ref } from "react";
@@ -376,6 +377,7 @@ const directionOptions: readonly Choice<LayoutDirection>[] = [
   { value: "free", label: "Free" },
   { value: "row", label: "Row" },
   { value: "column", label: "Column" },
+  { value: "grid", label: "Grid" },
 ];
 
 const alignOptions: readonly Choice<LayoutAlign>[] = [
@@ -408,16 +410,29 @@ function FrameControls({ layer }: { layer: Layer }) {
   const current = layer.layout;
   const direction: LayoutDirection = current?.direction ?? "free";
   const overflow: FrameOverflow = layer.overflow ?? "hidden";
-  const stack = current !== undefined && current.direction !== "free" ? current : undefined;
+
+  const stack =
+    current?.direction === "row" || current?.direction === "column" ? current : undefined;
 
   const wrap = stack?.wrap;
   const row = direction === "row";
 
   function changeDirection(next: LayoutDirection) {
+    const base = current ?? starterLayout;
+
     const layout: FrameLayout =
-      current !== undefined
-        ? { ...current, direction: next }
-        : { ...starterLayout, direction: next };
+      next === "grid"
+        ? {
+            ...base,
+            direction: next,
+            grid: base.grid ?? {
+              columns: "repeat(2, 1fr)",
+              rows: "auto",
+              rowGap: base.wrap?.gap ?? base.gap,
+              autoFlow: "row",
+            },
+          }
+        : { ...base, direction: next };
 
     update(layer.id, { layout });
   }
@@ -432,6 +447,9 @@ function FrameControls({ layer }: { layer: Layer }) {
           options={directionOptions}
           onChange={changeDirection}
         />
+        {current?.direction === "grid" ? (
+          <GridControls packing={lineOptions} key={layer.id} layer={layer} layout={current} />
+        ) : null}
         {stack !== undefined ? (
           <>
             <label className="canvas-option wrap-lines">
@@ -722,7 +740,7 @@ type Details = {
   group: (() => void) | undefined;
   ungroup: (() => void) | undefined;
   wrap: ((mode: "frame" | "flex") => void) | undefined;
-  removeFlex: (() => void) | undefined;
+  removeLayout: (() => void) | undefined;
 };
 
 /** Right-side inspector showing actions and editable properties for the active selection. */
@@ -752,7 +770,7 @@ export function Inspector({
   group,
   ungroup,
   wrap,
-  removeFlex,
+  removeLayout,
 }: Details) {
   const { colorTokens, typographyTokens, numberVariables } = design;
   const first = layers[0];
@@ -949,7 +967,7 @@ export function Inspector({
         </div>
         <StackControls scene={scene} members={layers} order={order} />
         {arrangement !== undefined ? <ArrangeControls {...arrangement} /> : null}
-        {wrap !== undefined || removeFlex !== undefined ? (
+        {wrap !== undefined || removeLayout !== undefined ? (
           <div className="wrap-actions">
             {wrap !== undefined ? (
               <>
@@ -971,15 +989,19 @@ export function Inspector({
                 </button>
               </>
             ) : null}
-            {removeFlex !== undefined ? (
+            {removeLayout !== undefined ? (
               <button
                 type="button"
                 className="wrap-remove"
-                title="Remove flex (Alt+Shift+A)"
+                title={
+                  first.layout?.direction === "grid"
+                    ? "Remove grid (Alt+Shift+A)"
+                    : "Remove flex (Alt+Shift+A)"
+                }
                 aria-keyshortcuts="Alt+Shift+A"
-                onClick={removeFlex}
+                onClick={removeLayout}
               >
-                Remove flex
+                {first.layout?.direction === "grid" ? "Remove grid" : "Remove flex"}
               </button>
             ) : null}
           </div>
@@ -1004,6 +1026,9 @@ export function Inspector({
                     options={positionOptions}
                     onChange={(mode) => setAbsolute(first, mode)}
                   />
+                ) : null}
+                {inFlow && parent?.layout?.direction === "grid" ? (
+                  <GridCellControls key={first.id} layer={first} />
                 ) : null}
                 {inFlow ? null : (
                   <>

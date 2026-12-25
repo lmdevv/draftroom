@@ -13,7 +13,7 @@ import { TokenControls } from "./token-controls.tsx";
 
 function propertyNames(layer: Layer): Record<NumberProperty, string> {
   const column = layer.layout?.direction === "column";
-  const wrap = layer.layout?.wrap?.enabled === true;
+  const wrap = layer.layout?.direction === "grid" || layer.layout?.wrap?.enabled === true;
 
   return {
     gap: wrap ? (column ? "Row gap" : "Column gap") : "Gap",

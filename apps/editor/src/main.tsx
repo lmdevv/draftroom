@@ -69,7 +69,7 @@ import { useNudgeSettings } from "./nudge.ts";
 import { resizeShortcut } from "./resize-controls.tsx";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
 import { freezeFill } from "./sizing.ts";
-import { wrapLayers, removeFlexLayout, relativePose, relocate } from "./hierarchy.ts";
+import { wrapLayers, removeAutoLayout, relativePose, relocate } from "./hierarchy.ts";
 import { fit } from "./viewport.ts";
 import type { CopyCommit } from "./drag-copy.ts";
 import {
@@ -414,7 +414,7 @@ function Editor() {
 
   const canGroup = canWrap && members.length > 1 && axis(parent) === undefined;
   const canUngroup = members.length === 1 && first?.group === true && axis(parent) === undefined;
-  const canRemoveFlex = selection.size === 1 && axis(first) !== undefined;
+  const canRemoveLayout = selection.size === 1 && axis(first) !== undefined;
 
   function exportSelection(request: ExportRequest) {
     if (selection.size !== 1) return Promise.resolve();
@@ -444,10 +444,10 @@ function Editor() {
     choose("Select");
   }
 
-  function removeFlex() {
-    if (!canRemoveFlex || first === undefined) return;
+  function removeLayout() {
+    if (!canRemoveLayout || first === undefined) return;
     const scene = indexScene(sheet, main.current ?? undefined);
-    const command = removeFlexLayout(scene, first);
+    const command = removeAutoLayout(scene, first);
 
     if (command !== null) session.dispatch(command);
   }
@@ -813,7 +813,7 @@ function Editor() {
     if (!command && e.shiftKey && (e.code === "KeyA" || (e.code === "KeyF" && !e.altKey))) {
       e.preventDefault();
 
-      if (e.altKey) removeFlex();
+      if (e.altKey) removeLayout();
       else wrap(e.code === "KeyA" ? "flex" : "frame");
 
       return;
@@ -1310,7 +1310,7 @@ function Editor() {
           order={order}
           arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
           wrap={canWrap ? wrap : undefined}
-          removeFlex={canRemoveFlex ? removeFlex : undefined}
+          removeLayout={canRemoveLayout ? removeLayout : undefined}
           group={canGroup ? () => wrap("group") : undefined}
           ungroup={canUngroup ? ungroup : undefined}
           setAbsolute={setAbsolute}

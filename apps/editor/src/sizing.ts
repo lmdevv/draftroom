@@ -10,13 +10,17 @@ export function sizeStyle(layer: Layer, parent: Layer | undefined): CSSPropertie
   const height = layer.heightSizing;
   const fillX = parent !== undefined && width?.mode === "fill";
   const fillY = parent !== undefined && height?.mode === "fill";
+  const grid = flow !== undefined && parent?.layout?.direction === "grid";
   const grow = flow === "row" ? fillX : flow === "column" && fillY;
   const stretch = flow === "row" ? fillY : flow === "column" && fillX;
   const fillSize = flow === undefined ? "100%" : "auto";
 
   return {
-    flex: grow ? "1 1 0px" : "none",
-    alignSelf: stretch ? "stretch" : undefined,
+    flex: grid ? undefined : grow ? "1 1 0px" : "none",
+    gridColumn: grid ? layer.gridCell?.column : undefined,
+    gridRow: grid ? layer.gridCell?.row : undefined,
+    justifySelf: grid && fillX ? "stretch" : undefined,
+    alignSelf: (grid ? fillY : stretch) ? "stretch" : undefined,
     width: fillX ? fillSize : intrinsic && width?.mode === "hug" ? "max-content" : layer.width,
     height: fillY ? fillSize : intrinsic && height?.mode === "hug" ? "max-content" : layer.height,
     minWidth: width?.min ?? 1,

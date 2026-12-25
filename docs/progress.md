@@ -470,8 +470,14 @@ The [Tidepool tests](../apps/editor/e2e/fill-stack.spec.ts) add a translucent or
 
 The original fill anchors the stack so moving it preserves its color token. Only that fill supports a token. [File and clipboard tests](../packages/core/src/fill-stack.test.ts) cover older single fills, copied styles, hidden rows, bad data and protected groups. HTML exports omit hidden paints and store visible raster bytes once in CSS. Direct comparison remains pending.
 
+## CSS Grid
+
+The [Harbor tests](../apps/editor/e2e/grid.spec.ts) compare four original tiles against a separate Chromium grid. At 420 × 220 with 12 px padding and gaps of 8 px vertically and 12 px horizontally, Jetty spans two columns at 200 × 80 and Beacon spans two rows at 184 × 196. Changing the width to 516, editing tracks and placing Beacon on lines 1 through −1 keeps the bounds equal through reload and HTML export. A responsive variant checks automatic placement and implicit rows at widths of 420 and 284. Automatic columns now stretch to 124 px each instead of collapsing to 1 px.
+
+The same tests cover dense flow, undo, freezing positions, restoring a pinned tile and binding both gaps to a variable. The saved file restores 24 px gaps and a CSS override changes both to 32 px. [Core tests](../packages/core/src/grid.test.ts) check old documents, saved grids, clipboard validation and variable updates. Named lines, named areas and CSS expressions in track sizes remain unsupported. Paper availability and direct comparison remain unconfirmed.
+
 ## Next
 
-Add CSS Grid tracks, child spans and independent gaps. Check them against a native browser grid and connect gap variables. Team workspaces and collaboration remain outside version one.
+Draw open and closed paths with the pen. Check moving and deleting nodes, editing curves, hit testing at different zooms, undo, reload and SVG output. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

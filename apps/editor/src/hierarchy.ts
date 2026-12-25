@@ -231,8 +231,8 @@ export function wrapLayers(
   };
 }
 
-/** Removing flex freezes the currently visible composition, including stretched children. */
-export function removeFlexLayout(scene: Scene, frame: Layer): Command | null {
+/** Removing automatic layout freezes the currently visible composition, including stretched children. */
+export function removeAutoLayout(scene: Scene, frame: Layer): Command | null {
   if (
     frame.layout === undefined ||
     frame.layout.direction === "free" ||

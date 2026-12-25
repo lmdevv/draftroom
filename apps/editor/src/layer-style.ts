@@ -59,9 +59,31 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
   };
 }
 
+/** Inner layout shared by live frames and exported containers. */
 export function frameStyle(node: Layer): CSSProperties {
   const direction = axis(node);
   const layout = node.layout;
+  const overflow = node.overflow === "scroll" ? "auto" : (node.overflow ?? "hidden");
+
+  if (layout?.direction === "grid") {
+    const { grid } = layout;
+
+    return {
+      display: "grid",
+      overflow,
+      padding: layout.padding,
+      gridTemplateColumns: grid.columns,
+      gridTemplateRows: grid.rows,
+      gridAutoFlow: grid.autoFlow,
+      gridAutoColumns: grid.autoColumns,
+      gridAutoRows: grid.autoRows,
+      gap: String(grid.rowGap) + "px " + String(layout.gap) + "px",
+      alignItems: layout.align,
+      justifyContent: grid.packColumns ?? "stretch",
+      alignContent: grid.packRows ?? "stretch",
+    };
+  }
+
   const wrap = direction !== undefined && layout?.wrap?.enabled === true ? layout.wrap : undefined;
   const gap = layout?.gap;
 
@@ -73,7 +95,7 @@ export function frameStyle(node: Layer): CSSProperties {
       : gap;
 
   return {
-    overflow: node.overflow === "scroll" ? "auto" : (node.overflow ?? "hidden"),
+    overflow,
     display: direction === undefined ? undefined : "flex",
     flexDirection: direction,
     padding: direction === undefined ? undefined : node.layout?.padding,

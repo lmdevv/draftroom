@@ -619,17 +619,17 @@
       "id": "layout.css-grid",
       "area": "layout",
       "title": "CSS grid containers",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Grid containers arrange children across rows and columns with configurable row and column gaps and spans.",
       "acceptanceCriteria": [
         "Grid containers position children according to explicit column/row track definitions and item spans.",
         "Computed canvas bounds match the equivalent CSS grid rendering in the browser."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/grid.spec.ts",
         "parityComparison": null
       },
-      "notes": "Listed as planned at https://paper.design/roadmap. Keep this candidate open and check availability separately from shipped flex wrapping."
+      "notes": "Harbor matches native Chromium bounds for explicit and implicit tracks, numeric spans, automatic sizing, packing, resizing and HTML export. Tests cover gap variables, absolute overrides, undo, reload and removing layout. Named lines and areas remain unsupported. This candidate came from https://paper.design/roadmap. Availability and direct comparison remain unconfirmed."
     },
     {
       "id": "layout.absolute-override",
@@ -646,7 +646,7 @@
         "productTest": "apps/editor/e2e/flow.spec.ts",
         "parityComparison": null
       },
-      "notes": "Covered for freeform and flex frames. Grid placement and live comparisons remain open."
+      "notes": "Freeform and flex tests are joined by apps/editor/e2e/grid.spec.ts. Taking Jetty out of flow frees its cells, resizing keeps its right pin and returning to flow restores its two-column span. Direct comparison remains pending."
     },
     {
       "id": "layout.clip-and-overflow",
@@ -1474,7 +1474,7 @@
       "id": "styles.spacing-and-radius-variables",
       "area": "styles",
       "title": "Spacing, sizing, and corner-radius variables",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Numeric design variables can be bound to frame padding, flex/grid gaps, dimensions, and corner radii and propagate live updates across bound layers.",
       "acceptanceCriteria": [
         "Updating a spacing variable immediately reflows all flex/grid containers using it for gap or padding.",
@@ -1482,10 +1482,10 @@
         "Bound variable references survive document save/reload and appear in exported CSS variables."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/number-variables.spec.ts",
         "parityComparison": null
       },
-      "notes": "Slip in apps/editor/e2e/number-variables.spec.ts covers padding, both flex gaps, fixed dimensions and uniform or individual corner radii. It exercises cross-page edits, pin constraints, deletion, overrides, undo, JSON reopen and offline CSS. packages/core/src/number-variables.test.ts covers validation and protected layers. CSS Grid and its gaps remain open under layout.css-grid. Direct comparison remains pending."
+      "notes": "Slip in apps/editor/e2e/number-variables.spec.ts covers padding, both flex gaps, fixed dimensions and uniform or individual corner radii. It exercises cross-page edits, pin constraints, deletion, overrides, undo, JSON reopen and offline CSS. packages/core/src/number-variables.test.ts covers validation and protected layers. Harbor in apps/editor/e2e/grid.spec.ts binds both grid gaps and tests reflow, file reopen and exported overrides. packages/core/src/grid.test.ts checks grid bindings. Direct comparison remains pending."
     },
     {
       "id": "styles.theme-modes",

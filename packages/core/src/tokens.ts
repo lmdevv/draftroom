@@ -457,6 +457,9 @@ function assignNumber(layer: Layer, property: NumberProperty, value: number): La
     case "gap":
       return layout ? { ...layer, layout: { ...layout, [property]: value } } : layer;
     case "lineGap":
+      if (layout?.direction === "grid")
+        return { ...layer, layout: { ...layout, grid: { ...layout.grid, rowGap: value } } };
+
       return layout?.wrap
         ? { ...layer, layout: { ...layout, wrap: { ...layout.wrap, gap: value } } }
         : layer;

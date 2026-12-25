@@ -1,0 +1,54 @@
+.grid-spacing,
+.grid-input,
+.grid-hint {
+  grid-column: 1/-1;
+  min-width: 0;
+}
+.grid-spacing,
+.grid-input label {
+  display: grid;
+  gap: 6px;
+}
+.grid-input label span,
+.grid-hint {
+  color: var(--muted);
+  font-size: 11px;
+}
+.grid-input textarea.wide {
+  field-sizing: content;
+  height: auto;
+  min-height: 33px;
+  max-height: 100px;
+  resize: none;
+  margin: 0;
+  min-width: 0;
+  font:
+    11px/1.45 ui-monospace,
+    monospace;
+}
+.grid-input small {
+  display: block;
+  margin-top: 4px;
+  line-height: 1.4;
+  color: #b53242;
+}
+.grid-spacing .field span {
+  flex-shrink: 0;
+}
+.grid-spacing .field input {
+  min-width: 0;
+  text-align: right;
+}
+.grid-implicit {
+  grid-column: 1/-1;
+  min-width: 0;
+}
+.grid-implicit summary {
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 4px 0;
+}
+.grid-implicit .grid-input {
+  margin-top: 6px;
+}

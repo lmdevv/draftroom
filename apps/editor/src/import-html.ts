@@ -1,8 +1,10 @@
 import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
 import { importBorder } from "./import-border.ts";
-import { Effect, Predicate, Schema } from "effect";
+import { Effect, Option, Predicate, Schema } from "effect";
 import {
+  GridDefinition,
+  GridPlacement,
   blendModes,
   copyLayers,
   indexBranches,
@@ -123,6 +125,17 @@ function lineAlignment(value: string): NonNullable<Layout["wrap"]>["align"] {
   }
 }
 
+function gridDisplay(style: CSSStyleDeclaration) {
+  return style.display === "grid" || style.display === "inline-grid";
+}
+
+// CSSOM leaves the shorthand empty when only one edge was authored.
+function gridPlacement(start: string, end: string) {
+  const from = start || "auto";
+
+  return end === "" || end === "auto" ? from : from + " / " + end;
+}
+
 function layoutOf(style: CSSStyleDeclaration, children: readonly HTMLElement[]): Layout {
   const flex = style.display === "flex" || style.display === "inline-flex";
 
@@ -141,6 +154,22 @@ function layoutOf(style: CSSStyleDeclaration, children: readonly HTMLElement[]):
     gap: column ? rowGap : columnGap,
     padding: pixels(style.padding) ?? 0,
   };
+
+  if (gridDisplay(style)) {
+    const grid = Schema.decodeUnknownOption(GridDefinition)({
+      packColumns: lineAlignment(style.justifyContent),
+      packRows: lineAlignment(style.alignContent),
+      columns: style.gridTemplateColumns || "none",
+      rows: style.gridTemplateRows || "none",
+      rowGap,
+      autoFlow: style.gridAutoFlow || "row",
+      autoColumns: style.gridAutoColumns || "auto",
+      autoRows: style.gridAutoRows || "auto",
+    });
+
+    if (Option.isSome(grid))
+      return { ...layout, direction: "grid", gap: columnGap, grid: grid.value };
+  }
 
   if (!flex || style.flexWrap !== "wrap") return layout;
 
@@ -167,7 +196,11 @@ function sizing(
     parent !== undefined &&
     (style[axis] === "100%" ||
       (style.position !== "absolute" &&
-        (along ? Number(style.flexGrow) > 0 : style.alignSelf === "stretch")));
+        (parent.direction === "grid"
+          ? style[axis] === "" || style[axis] === "auto"
+          : along
+            ? Number(style.flexGrow) > 0
+            : style.alignSelf === "stretch")));
 
   const min = pixels(horizontal ? style.minWidth : style.minHeight);
   const max = pixels(horizontal ? style.maxWidth : style.maxHeight);
@@ -341,11 +374,14 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
         ? { ...imported.border, placement }
         : imported.border;
 
-    const flex = layoutStyle.display === "flex" || layoutStyle.display === "inline-flex";
+    const automatic =
+      gridDisplay(layoutStyle) ||
+      layoutStyle.display === "flex" ||
+      layoutStyle.display === "inline-flex";
 
     const flatten =
       !input &&
-      !flex &&
+      !automatic &&
       children.length > 0 &&
       children.every(
         (child) =>
@@ -368,7 +404,7 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
 
     const kind = plain
       ? "Text"
-      : empty && !flex
+      : empty && !automatic
         ? emptyKind(element, hint, paint !== undefined)
         : "Frame";
 
@@ -415,6 +451,15 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     )
       common = { ...common, fillOpacity: background.opacity };
 
+    if (parent?.layout?.direction === "grid") {
+      const column = gridPlacement(style.gridColumnStart, style.gridColumnEnd);
+      const row = gridPlacement(style.gridRowStart, style.gridRowEnd);
+
+      if (!Schema.is(GridPlacement)(column) || !Schema.is(GridPlacement)(row)) skipped = true;
+      else if (column !== "auto" || row !== "auto")
+        common = { ...common, gridCell: { column, row } };
+    }
+
     if (stack) common = { ...common, ...stack };
 
     if (image !== undefined) common = { ...common, fillOpacity: image.opacity };
@@ -443,8 +488,13 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
       (style.padding !== "" && pixels(style.padding) === undefined) ||
       (style.transform !== "" && style.transform !== "none" && rotation === undefined) ||
       style.flexWrap === "wrap-reverse" ||
-      style.display === "grid" ||
-      style.display === "inline-grid"
+      (gridDisplay(layoutStyle) &&
+        (layout.direction !== "grid" ||
+          (layoutStyle.gridTemplateAreas !== "" && layoutStyle.gridTemplateAreas !== "none") ||
+          (!["", "normal"].includes(layoutStyle.rowGap) &&
+            pixels(layoutStyle.rowGap) === undefined) ||
+          (!["", "normal"].includes(layoutStyle.columnGap) &&
+            pixels(layoutStyle.columnGap) === undefined)))
     )
       skipped = true;
 

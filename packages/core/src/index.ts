@@ -3,6 +3,8 @@ import { updateLayers } from "./resize.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
 import { documentSchema, editableRoots, type Sheet, type Layer, type LayerId } from "./model.ts";
 
+export { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
+
 export { constrained } from "./resize.ts";
 
 export { importTokens, exportTokens } from "./token-file.ts";
@@ -35,6 +37,7 @@ export {
   blendModes,
   ImageFill,
   FillPaint,
+  GridDefinition,
   ThemeMode,
   ThemeModeId,
   layerModes,
