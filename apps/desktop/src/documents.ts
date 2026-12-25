@@ -1,0 +1,190 @@
+import { readDesign } from "@draftroom/core";
+import {
+  DesktopEvent,
+  DesktopRequest,
+  type DesktopCommand,
+} from "@draftroom/editor/desktop-protocol";
+import { Effect, Schema, Semaphore } from "effect";
+import { normalize } from "node:path";
+import { atomicWrite, readText, watchFile } from "./disk.ts";
+import { disk, DiskError, DocumentPath, type windowState } from "./window-state.ts";
+
+type Settings = Effect.Success<ReturnType<typeof windowState>>;
+
+type Path = typeof DocumentPath.Type;
+
+type Active = { path: Path; source: string | null; close: () => void };
+
+const event = DesktopEvent.cases;
+
+const decode = Schema.decodeEffect(Schema.fromJsonString(DesktopRequest), {
+  onExcessProperty: "error",
+});
+
+function parsePath(raw: string) {
+  return Schema.decodeEffect(DocumentPath)(normalize(raw)).pipe(
+    Effect.mapError(
+      () => new DiskError({ message: "Enter an absolute path ending in .draftroom." }),
+    ),
+  );
+}
+
+function read(path: Path) {
+  return disk("Cannot read this document. Check the path and permissions.", () => readText(path));
+}
+
+/** Serialize watcher callbacks with saves so a rename never conflicts with its own writer. */
+export function documents(settings: Settings, send: (message: typeof DesktopEvent.Type) => void) {
+  const lock = Semaphore.makeUnsafe(1);
+  let active: Active | undefined;
+  let dirty = false;
+  let closed = false;
+
+  function detach() {
+    active?.close();
+    active = undefined;
+    dirty = false;
+  }
+
+  function submit(action: Effect.Effect<void, DiskError | Schema.SchemaError>) {
+    if (closed) return;
+    Effect.runFork(
+      lock.withPermit(
+        action.pipe(
+          Effect.catchTags({
+            DiskError: ({ message }) => Effect.sync(() => send(event.Error.make({ message }))),
+            SchemaError: () =>
+              Effect.sync(() =>
+                send(
+                  event.Error.make({
+                    message: "Invalid Draftroom file or command. No document was replaced.",
+                  }),
+                ),
+              ),
+          }),
+        ),
+      ),
+    );
+  }
+
+  const check = Effect.fn("desktop.checkDisk")(function* (path: Path) {
+    if (active?.path === path && (yield* read(path)) !== active.source)
+      send(event.Changed.make({ path }));
+  });
+
+  const activate = Effect.fn("desktop.activate")(function* (path: Path, source: string) {
+    const close = yield* Effect.try({
+      try: () =>
+        watchFile(
+          path,
+          () => submit(check(path)),
+          () =>
+            send(
+              event.Warning.make({ message: "File watching stopped. Reopen the file to resume." }),
+            ),
+        ),
+      catch: () => new DiskError({ message: "Cannot watch this folder. Choose another location." }),
+    });
+
+    detach();
+    active = { path, source, close };
+    yield* settings
+      .remember(path)
+      .pipe(
+        Effect.catchTag("DiskError", ({ message }) =>
+          Effect.sync(() => send(event.Warning.make({ message }))),
+        ),
+      );
+  });
+
+  const open = Effect.fn("desktop.open")(function* (raw: string) {
+    const path = yield* parsePath(raw);
+    const source = yield* read(path);
+
+    if (source === null)
+      return yield* new DiskError({
+        message: "File not found. Check the path or save a new copy.",
+      });
+    yield* readDesign(source);
+    yield* activate(path, source);
+    send(event.Opened.make({ path, source, recent: settings.current().recent }));
+
+    return yield* check(path);
+  });
+
+  const save = Effect.fn("desktop.save")(function* ({
+    path: raw,
+    source,
+    overwrite,
+  }: typeof DesktopRequest.cases.Save.Type) {
+    const path = yield* parsePath(raw);
+    yield* readDesign(source);
+    const current = yield* read(path);
+
+    if (active?.path === path && active.source !== current) {
+      send(event.SaveConflict.make({ path }));
+
+      return;
+    }
+
+    if (active?.path !== path && current !== null && !overwrite) {
+      send(event.Exists.make({ path }));
+
+      return;
+    }
+
+    yield* disk("Could not save the document. Check folder permissions and free space.", () =>
+      atomicWrite(path, source),
+    );
+
+    if (active?.path === path) {
+      active.source = source;
+      dirty = false;
+    } else yield* activate(path, source);
+    send(event.Saved.make({ path, recent: settings.current().recent }));
+    yield* check(path);
+  });
+
+  function dispatch(command: typeof DesktopCommand.Type) {
+    send(event.Command.make({ command }));
+  }
+
+  const handle = Effect.fn("desktop.receive")(function* (text: string) {
+    const request = yield* decode(text);
+    yield* DesktopRequest.match(request, {
+      Command: ({ command }) => Effect.sync(() => dispatch(command)),
+      Dirty: ({ dirty: next }) =>
+        Effect.sync(() => {
+          dirty = next;
+        }),
+      Bounds: ({ bounds }) =>
+        settings
+          .move(bounds)
+          .pipe(
+            Effect.catchTag("DiskError", ({ message }) =>
+              Effect.sync(() => send(event.Warning.make({ message }))),
+            ),
+          ),
+      Detach: () => Effect.sync(detach),
+      Open: ({ path }) => open(path),
+      Save: save,
+      Keep: Effect.fn("desktop.keep")(function* ({ path }: typeof DesktopRequest.cases.Keep.Type) {
+        if (active?.path !== path) return;
+        active.source = yield* read(active.path);
+        dirty = true;
+        send(event.Kept.make({ path }));
+      }),
+    });
+  });
+
+  return {
+    receive: (text: string) => submit(handle(text)),
+    dispatch,
+    dirty: () => dirty,
+    close: () => {
+      closed = true;
+
+      return lock.withPermit(Effect.sync(detach));
+    },
+  };
+}

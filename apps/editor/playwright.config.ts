@@ -20,5 +20,7 @@ export default defineConfig({
       ? { args: launchArgs, executablePath: system }
       : { args: launchArgs },
   },
-  webServer: { command: "pnpm dev --host 127.0.0.1 --port 4175 --strictPort", url: baseURL },
+  webServer: process.argv.some((arg) => arg.endsWith("desktop.spec.ts"))
+    ? []
+    : { command: "pnpm dev --host 127.0.0.1 --port 4175 --strictPort", url: baseURL },
 });

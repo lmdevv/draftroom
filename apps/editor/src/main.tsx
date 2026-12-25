@@ -99,6 +99,8 @@ import { copyShortcut } from "./export-controls.tsx";
 import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
 import { changeInterface, interfaceShortcut, type InterfaceMode } from "./interface-mode.ts";
 import { numericShortcut } from "./numeric-shortcuts.ts";
+import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
+import { DesktopMenu } from "./desktop-menu.tsx";
 import { session, type OpacityEntry } from "./session.ts";
 
 const initialFolds: FoldState = new Map();
@@ -636,25 +638,36 @@ function Editor() {
     void addHtml(source.text, stage);
   });
 
+  const desktop = useDesktop(design, {
+    step,
+    zoom,
+    scale: camera.zoom,
+    busy: () => sample !== null || hasActiveGesture(),
+  });
+
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     const previous = opacityEntry.current;
 
     if (!e.repeat) opacityEntry.current = undefined;
 
-    if (
-      dashboard ||
-      sample !== null ||
-      e.defaultPrevented ||
-      isEditing(e.target) ||
-      e.isComposing ||
-      e.key === "Process"
-    )
+    if (dashboard || sample !== null || e.defaultPrevented || e.isComposing || e.key === "Process")
       return;
 
     const key = e.key.toLowerCase();
     const command = e.ctrlKey || e.metaKey;
 
-    if (command && e.shiftKey && !e.altKey && e.code === "KeyD") {
+    if (isEditing(e.target)) {
+      if (desktop && command && !e.altKey && ["n", "o", "s"].includes(key)) {
+        if (e.target instanceof HTMLElement) e.target.blur();
+        desktop.shortcut(e);
+      }
+
+      return;
+    }
+
+    if (desktop?.shortcut(e) === true) return;
+
+    if (!desktop && command && e.shiftKey && !e.altKey && e.code === "KeyD") {
       e.preventDefault();
 
       if (!e.repeat && !hasActiveGesture()) setDashboard(true);
@@ -1045,15 +1058,19 @@ function Editor() {
         />
       )}
       <header>
-        <button
-          className="brand"
-          title="My files (⌘ / Ctrl + Shift + D)"
-          aria-label="My files"
-          onClick={() => setDashboard(true)}
-        >
-          <GalleryVerticalEnd size={21} />
-          Draftroom
-        </button>
+        {desktop ? (
+          <DesktopMenu desktop={desktop} design={design} />
+        ) : (
+          <button
+            className="brand"
+            title="My files (⌘ / Ctrl + Shift + D)"
+            aria-label="My files"
+            onClick={() => setDashboard(true)}
+          >
+            <GalleryVerticalEnd size={21} />
+            Draftroom
+          </button>
+        )}
         <input
           className="name"
           aria-label="Document name"
@@ -1070,7 +1087,10 @@ function Editor() {
           }}
         />
         <output className="status" data-autosave={autosave}>
-          {message}
+          {desktop
+            ? message ||
+              (desktop.dirty ? "Unsaved changes" : desktop.path ? "Saved" : "Local document")
+            : message}
         </output>
         <McpConnection
           setActivity={setActivity}
@@ -1106,16 +1126,18 @@ function Editor() {
         <button
           title="New document"
           aria-label="New document"
-          onClick={() => {
-            session.empty();
-          }}
+          onClick={() => (desktop ? desktop.command("New") : session.empty())}
         >
           <FilePlus2 />
         </button>
         <button
-          title="Open a Draftroom document, Figma JSON, HTML or image"
+          title={
+            desktop
+              ? "Open a .draftroom file"
+              : "Open a Draftroom document, Figma JSON, HTML or image"
+          }
           aria-label="Open document"
-          onClick={() => input.current?.click()}
+          onClick={() => (desktop ? desktop.command("Open") : input.current?.click())}
         >
           <FolderOpen />
         </button>
@@ -1160,20 +1182,31 @@ function Editor() {
         >
           <ImagePlus />
         </button>
-        <button
-          className="download"
-          data-autosave={autosave}
-          title={
-            autosave === "ready"
-              ? "Download document"
-              : "Autosave unavailable. Download a copy before leaving."
-          }
-          aria-label="Download document"
-          onClick={session.download}
-        >
-          <Download />
-          <span>{autosave === "ready" ? "Download" : "Download a copy"}</span>
-        </button>
+        {desktop?.ready === true ? (
+          <button
+            className="download"
+            aria-label="Save document"
+            title={desktop.path || "Save document"}
+            onClick={() => desktop.command("Save")}
+          >
+            Save
+          </button>
+        ) : (
+          <button
+            className="download"
+            data-autosave={autosave}
+            title={
+              autosave === "ready"
+                ? "Download document"
+                : "Autosave unavailable. Download a copy before leaving."
+            }
+            aria-label="Download document"
+            onClick={session.download}
+          >
+            <Download />
+            <span>{autosave === "ready" ? "Download" : "Download a copy"}</span>
+          </button>
+        )}
       </header>
       <aside className="left">
         <Pages design={design} change={session.pageCommand} />
@@ -1319,41 +1352,43 @@ function Editor() {
       {tool === "Frame" ? (
         <ArtboardPresets create={addArtboard} cancel={() => choose("Select")} />
       ) : (
-        <Inspector
-          design={design}
-          cssHostRef={setCssHost}
-          paintMode={{
-            active: gradientEditing,
-            toggle: toggleGradient,
-            index: fillIndex,
-            select: focusPaint,
-          }}
-          guides={{ shown: showGuides, setShown: setShowGuides }}
-          stage={main}
-          resizeSelection={resizeSelection}
-          sample={beginSample}
-          nameRef={layerName}
-          styles={(action) => {
-            void transfer(action);
-          }}
-          swap={swapSelectionPaints}
-          exportControls={{ scale, setScale, onExport: exportSelection }}
-          nudge={nudge}
-          deepSelection={deepSelection}
-          wheel={wheel}
-          order={order}
-          arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
-          wrap={canWrap ? wrap : undefined}
-          removeLayout={canRemoveLayout ? removeLayout : undefined}
-          group={canGroup ? () => wrap("group") : undefined}
-          ungroup={canUngroup ? ungroup : undefined}
-          setAbsolute={setAbsolute}
-          scene={tree}
-          layers={members}
-          selection={selection}
-          duplicate={duplicate}
-          remove={remove}
-        />
+        <DesktopFonts value={desktop?.families ?? []}>
+          <Inspector
+            design={design}
+            cssHostRef={setCssHost}
+            paintMode={{
+              active: gradientEditing,
+              toggle: toggleGradient,
+              index: fillIndex,
+              select: focusPaint,
+            }}
+            guides={{ shown: showGuides, setShown: setShowGuides }}
+            stage={main}
+            resizeSelection={resizeSelection}
+            sample={beginSample}
+            nameRef={layerName}
+            styles={(action) => {
+              void transfer(action);
+            }}
+            swap={swapSelectionPaints}
+            exportControls={{ scale, setScale, onExport: exportSelection }}
+            nudge={nudge}
+            deepSelection={deepSelection}
+            wheel={wheel}
+            order={order}
+            arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
+            wrap={canWrap ? wrap : undefined}
+            removeLayout={canRemoveLayout ? removeLayout : undefined}
+            group={canGroup ? () => wrap("group") : undefined}
+            ungroup={canUngroup ? ungroup : undefined}
+            setAbsolute={setAbsolute}
+            scene={tree}
+            layers={members}
+            selection={selection}
+            duplicate={duplicate}
+            remove={remove}
+          />
+        </DesktopFonts>
       )}
     </>
   );

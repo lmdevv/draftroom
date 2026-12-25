@@ -1,3 +1,4 @@
+import { desktopKey } from "./desktop-access.ts";
 import "./mcp-controls.css";
 import {
   useEffect,
@@ -535,7 +536,7 @@ export function McpControls({
           </div>
         ) : null}
 
-        {showLocal && canEnable ? (
+        {showLocal && canEnable && !desktopKey ? (
           <div className="mcp-opt-in" data-checked={allowFiles}>
             <label className="mcp-opt-in-label">
               <input

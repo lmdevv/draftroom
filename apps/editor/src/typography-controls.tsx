@@ -1,3 +1,5 @@
+import { useContext } from "react";
+import { DesktopFonts } from "./desktop-bridge.ts";
 import "./typography.css";
 import {
   isTypeMetric,
@@ -152,6 +154,15 @@ function TypeFields({
   size: React.ReactNode;
 }) {
   const { typography } = value;
+  const families = useContext(DesktopFonts);
+
+  const options: Choice<Typography["family"]>[] = [
+    ...familyOptions,
+    ...families.map((family) => ({ value: family, label: family.slice(6) + " · Local" })),
+  ];
+
+  if (!options.some((option) => option.value === typography.family))
+    options.push({ value: typography.family, label: typography.family.slice(6) + " · Missing" });
   const isBold = typography.weight >= 700;
   const weight = String(typography.weight);
 
@@ -175,7 +186,7 @@ function TypeFields({
       <SelectField
         label="Font family"
         value={typography.family}
-        options={familyOptions}
+        options={options}
         onChange={(family) =>
           change({
             ...typography,

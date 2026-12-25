@@ -107,6 +107,7 @@ export {
 } from "./pages.ts";
 
 export {
+  LocalFamily,
   webFontFamilies,
   genericFontFamilies,
   typographyOf,

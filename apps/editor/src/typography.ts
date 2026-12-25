@@ -14,7 +14,11 @@ export function typeStyle(style: Typography): CSSProperties {
   const tracking = Number.parseFloat(style.letterSpacing);
 
   return {
-    fontFamily: face === undefined ? style.family : webFonts[face].stack,
+    fontFamily: style.family.startsWith("local:")
+      ? '"' + style.family + '", sans-serif'
+      : face === undefined
+        ? style.family
+        : webFonts[face].stack,
     fontWeight: style.weight,
     fontStyle: style.italic === true ? "italic" : "normal",
     letterSpacing: style.letterSpacing.endsWith("%") ? String(tracking / 100) + "em" : tracking,

@@ -11,11 +11,12 @@
     "lint": "oxlint --disable-nested-config",
     "fmt": "oxfmt --disable-nested-config",
     "fmt:check": "oxfmt --disable-nested-config --check",
-    "test": "vitest run packages apps/editor/src apps/editor/server",
+    "test": "vitest run packages apps/editor/src apps/editor/server apps/desktop/src",
     "test:e2e": "pnpm --filter @draftroom/editor test:e2e",
     "knip": "knip",
     "check": "pnpm parity && pnpm typecheck && pnpm lint && pnpm fmt:check && pnpm test && pnpm knip && pnpm build && pnpm test:e2e && tsc --project apps/editor/tsconfig.exports.json",
-    "parity": "node scripts/check-parity.ts"
+    "parity": "node scripts/check-parity.ts",
+    "desktop": "pnpm --filter @draftroom/editor build && pnpm --filter @draftroom/desktop start"
   },
   "devDependencies": {
     "@effect/platform-node": "4.0.3",

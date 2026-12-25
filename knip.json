@@ -3,7 +3,15 @@
   "ignore": ["tools/oxlint/**"],
   "workspaces": {
     ".": {},
-    "apps/editor": { "project": ["src/**/*.{ts,tsx,css}", "server/**/*.ts", "e2e/**/*.ts"] },
-    "packages/core": { "project": ["src/**/*.ts"] }
+    "apps/editor": {
+      "project": ["src/**/*.{ts,tsx,css}", "server/**/*.ts", "e2e/**/*.ts"]
+    },
+    "packages/core": {
+      "project": ["src/**/*.ts"]
+    },
+    "apps/desktop": {
+      "project": ["src/**/*.ts"],
+      "entry": ["extension/menu.js"]
+    }
   }
 }

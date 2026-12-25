@@ -219,7 +219,79 @@ function local(req: IncomingMessage) {
   );
 }
 
-/** Vite development only. Authorize a single tab per bearer token, never the whole workspace. */
+type McpBridge = {
+  upgrade: (req: IncomingMessage, socket: Duplex, head: Buffer) => boolean;
+  request: (req: IncomingMessage, res: ServerResponse) => void;
+  close: () => void;
+};
+
+/** One listener owns its peers and revokes all capabilities on close. */
+export function createMcpBridge(): McpBridge {
+  const sockets = new WebSocketServer({ noServer: true });
+  const tabs = new Set<Tab>();
+
+  function upgrade(req: IncomingMessage, socket: Duplex, head: Buffer) {
+    const mode = Struct.keys(mcpPaths).find((key) => mcpPaths[key] === req.url);
+
+    if (mode === undefined) return false;
+
+    if (!local(req) || req.headers.origin === undefined) {
+      socket.destroy();
+
+      return true;
+    }
+
+    sockets.handleUpgrade(req, socket, head, (ws) => {
+      const tab = connection(ws, mode);
+      tabs.add(tab);
+      ws.once("close", () => tabs.delete(tab));
+    });
+
+    return true;
+  }
+
+  function close() {
+    for (const socket of sockets.clients) socket.terminate();
+    sockets.close();
+  }
+
+  function request(req: IncomingMessage, res: ServerResponse) {
+    res.setHeader("Cache-Control", "no-store");
+
+    if (!local(req)) {
+      res.writeHead(403).end();
+
+      return;
+    }
+
+    const authorization = Redacted.make(req.headers.authorization ?? "");
+
+    const tab = Array.from(tabs).find(
+      ({ token }) => Redacted.value(authorization) === "Bearer " + Redacted.value(token),
+    );
+
+    if (tab === undefined) {
+      res.writeHead(401, { "WWW-Authenticate": "Bearer" }).end();
+
+      return;
+    }
+
+    if (req.method !== "POST") {
+      res.writeHead(405, { Allow: "POST" }).end();
+
+      return;
+    }
+
+    void endpoint(tab, req, res).catch(() => {
+      if (!res.headersSent) res.writeHead(500);
+      res.end();
+    });
+  }
+
+  return { upgrade, request, close };
+}
+
+/** Serve the same opt-in protocol in the local Vite editor. */
 export function localMcp(): Plugin {
   return {
     name: "draftroom-mcp",
@@ -228,62 +300,12 @@ export function localMcp(): Plugin {
       const http = vite.httpServer;
 
       if (http === null) return;
-      const sockets = new WebSocketServer({ noServer: true });
-      const tabs = new Set<Tab>();
-
-      http.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-        const mode = Struct.keys(mcpPaths).find((key) => mcpPaths[key] === req.url);
-
-        if (mode === undefined) return;
-
-        if (!local(req) || req.headers.origin === undefined) {
-          socket.destroy();
-
-          return;
-        }
-
-        sockets.handleUpgrade(req, socket, head, (ws) => {
-          const tab = connection(ws, mode);
-          tabs.add(tab);
-          ws.once("close", () => tabs.delete(tab));
-        });
-      });
-      http.once("close", () => {
-        for (const socket of sockets.clients) socket.terminate();
-        sockets.close();
-      });
+      const bridge = createMcpBridge();
+      http.on("upgrade", bridge.upgrade);
+      http.once("close", bridge.close);
       vite.middlewares.use((req, res, next) => {
         if (req.url !== "/mcp") return next();
-        res.setHeader("Cache-Control", "no-store");
-
-        if (!local(req)) {
-          res.writeHead(403).end();
-
-          return;
-        }
-
-        const authorization = Redacted.make(req.headers.authorization ?? "");
-
-        const tab = Array.from(tabs).find(
-          ({ token }) => Redacted.value(authorization) === "Bearer " + Redacted.value(token),
-        );
-
-        if (tab === undefined) {
-          res.writeHead(401, { "WWW-Authenticate": "Bearer" }).end();
-
-          return;
-        }
-
-        if (req.method !== "POST") {
-          res.writeHead(405, { Allow: "POST" }).end();
-
-          return;
-        }
-
-        void endpoint(tab, req, res).catch(() => {
-          if (!res.headersSent) res.writeHead(500);
-          res.end();
-        });
+        bridge.request(req, res);
       });
     },
   };
