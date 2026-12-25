@@ -7,8 +7,8 @@ import {
   borderStyles,
   colorSpaceOf,
   isTypeMetric,
-  migrateLegacyBlur,
   newLayer,
+  parseFilterCss,
   type Border,
   type BorderEdge,
   type Fill,
@@ -724,15 +724,6 @@ function nonNegativePixels(value: string): number {
   const n = pixels(value);
 
   return n !== undefined && n > 0 ? cleanNumber(n) : 0;
-}
-
-function blurRadius(value: string): number | undefined {
-  const trimmed = value.trim();
-
-  if (trimmed === "" || trimmed === "none" || trimmed === "initial") return 0;
-  const length = /^blur\((.+)\)$/.exec(trimmed)?.[1];
-
-  return length === undefined ? undefined : pixels(length);
 }
 
 function extractRotation(transform: string): RotationExtraction {
@@ -1630,11 +1621,18 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
 
       if (borderResult.skipped) addOmission(omissions, "unsupported borders");
 
-      const blur = blurRadius(style.filter);
-      const backdropBlur = blurRadius(style.backdropFilter);
+      const layerFilters = parseFilterCss(style.filter, "layer", { clamp: true });
+      const backdropFilters = parseFilterCss(style.backdropFilter, "backdrop", { clamp: true });
 
-      if (blur === undefined || backdropBlur === undefined)
+      if (
+        layerFilters === undefined ||
+        layerFilters.unsupported ||
+        backdropFilters === undefined ||
+        backdropFilters.unsupported
+      )
         addOmission(omissions, "unsupported filters");
+
+      const filters = [...(layerFilters?.filters ?? []), ...(backdropFilters?.filters ?? [])];
 
       const blendMode = blendModes.find((mode) => mode === style.mixBlendMode);
 
@@ -1654,8 +1652,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         (backgroundPaint !== undefined && !clippedText) ||
         borderResult.border !== undefined ||
         (shadows !== undefined && shadows.length > 0) ||
-        (blur !== undefined && blur > 0) ||
-        (backdropBlur !== undefined && backdropBlur > 0);
+        filters.length > 0;
 
       const isImageElement = tagName === "IMG" && rasterFill !== undefined;
       const isInputElement = tagName === "INPUT" && node.inputText !== undefined;
@@ -1768,12 +1765,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         } else addOmission(omissions, "unsupported grid placement");
       }
 
-      const filters = migrateLegacyBlur(
-        blur !== undefined && blur > 0 ? cleanNumber(blur) : undefined,
-        backdropBlur !== undefined && backdropBlur > 0 ? cleanNumber(backdropBlur) : undefined,
-      );
-
-      if (filters !== undefined) layer = { ...layer, filters };
+      if (filters.length > 0) layer = { ...layer, filters };
 
       if (blendMode !== undefined && blendMode !== "normal") layer = { ...layer, blendMode };
 

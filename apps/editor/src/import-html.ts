@@ -16,8 +16,8 @@ import {
   colorSpaceOf,
   copyLayers,
   indexBranches,
-  migrateLegacyBlur,
   newLayer,
+  parseFilterCss,
   type DesignFile,
   type Layer,
   type LayerId,
@@ -42,13 +42,6 @@ function pixels(value: string) {
   const n = Number.parseFloat(value);
 
   return Number.isFinite(n) ? n : undefined;
-}
-
-function blurRadius(value: string) {
-  if (["", "none", "initial"].includes(value)) return 0;
-  const length = /^blur\((.+)\)$/.exec(value)?.[1];
-
-  return length === undefined ? undefined : pixels(length);
 }
 
 function inlineStyleValue(element: HTMLElement, property: string): string {
@@ -344,12 +337,12 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
         ? undefined
         : background?.color;
 
-    const blur = blurRadius(style.filter);
+    const layerFilters = parseFilterCss(style.filter, "layer", { clamp: true });
 
     const backdropFilter =
       style.backdropFilter || inlineStyleValue(element, "-webkit-backdrop-filter");
 
-    const backdropBlur = blurRadius(backdropFilter);
+    const backdropFilters = parseFilterCss(backdropFilter, "backdrop", { clamp: true });
     const blendMode = blendModes.find((mode) => mode === style.mixBlendMode);
     const paint = clippedPaint ? solid : (backgroundPaint ?? solid);
     const width = pixels(style.width);
@@ -453,9 +446,9 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
 
     if (shader !== undefined) common = { ...common, fillOpacity: shader.opacity };
 
-    const filters = migrateLegacyBlur(blur, backdropBlur);
+    const filters = [...(layerFilters?.filters ?? []), ...(backdropFilters?.filters ?? [])];
 
-    if (filters !== undefined) common = { ...common, filters };
+    if (filters.length > 0) common = { ...common, filters };
 
     if (blendMode !== undefined && blendMode !== "normal") common = { ...common, blendMode };
 
@@ -466,8 +459,10 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     if (positioned) common = { ...common, pins: { horizontal: "start", vertical: "start" } };
 
     if (
-      blur === undefined ||
-      backdropBlur === undefined ||
+      layerFilters === undefined ||
+      layerFilters.unsupported ||
+      backdropFilters === undefined ||
+      backdropFilters.unsupported ||
       (blendMode === undefined && !["", "initial"].includes(style.mixBlendMode)) ||
       shadows === undefined ||
       !supportedRadius ||

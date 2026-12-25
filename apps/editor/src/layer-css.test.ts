@@ -10,6 +10,7 @@ import {
 } from "@draftroom/core";
 import { indexScene } from "./geometry.ts";
 import { layerCss } from "./layer-css.ts";
+import { tailwindClass } from "./tailwind.ts";
 
 const box = { x: -15, y: 18, width: 120, height: 80 };
 
@@ -193,4 +194,32 @@ it("emits deterministic shader data URI fallback and configuration comment", () 
   expect(rule).toContain('"opacity":0.75');
   expect(rule).toContain('background-image: url("data:image/png;base64,iVBORw0KGgo');
   expect(rule).toContain("border-radius: 24px;");
+});
+
+it("preserves ordered layer and backdrop filter chains in CSS and Tailwind output", () => {
+  const rule = css({
+    ...frame,
+    filters: [
+      { kind: "invert", target: "layer", visible: true, value: 100, unit: "%" },
+      { kind: "blur", target: "layer", visible: false, value: 9, unit: "px" },
+      { kind: "brightness", target: "layer", visible: true, value: 50, unit: "%" },
+      { kind: "blur", target: "backdrop", visible: true, value: 10, unit: "px" },
+      { kind: "saturate", target: "backdrop", visible: true, value: 180, unit: "%" },
+    ],
+  });
+
+  expect(rule).toContain("filter: invert(100%) brightness(50%);");
+  expect(rule).toContain("backdrop-filter: blur(10px) saturate(180%);");
+  expect(rule).toContain("-webkit-backdrop-filter: blur(10px) saturate(180%);");
+  expect(rule).not.toContain("blur(9px)");
+
+  expect(tailwindClass("filter", "invert(100%) brightness(50%)")).toBe(
+    "[filter:invert(100%)_brightness(50%)]",
+  );
+  expect(tailwindClass("backdrop-filter", "blur(10px) saturate(180%)")).toBe(
+    "[backdrop-filter:blur(10px)_saturate(180%)]",
+  );
+  expect(tailwindClass("-webkit-backdrop-filter", "blur(10px) saturate(180%)")).toBe(
+    "[-webkit-backdrop-filter:blur(10px)_saturate(180%)]",
+  );
 });

@@ -404,3 +404,63 @@ describe("corner edits", () => {
     assert.equal(failStyle(ellipse, { borderTopRightRadius: 4 }).property, "borderTopRightRadius");
   });
 });
+
+describe("stylePatch filter and backdropFilter updates", () => {
+  it("parses ordered CSS filter chains, preserves the other target, and accepts legacy blur inputs", () => {
+    const patch = succeedPatch(rect, {
+      filter: "invert(100%) brightness(50%) blur(4px)",
+      "backdrop-filter": "blur(12px) saturate(160%)",
+    });
+
+    assert.deepEqual(patch.filters, [
+      { kind: "invert", target: "layer", visible: true, value: 100, unit: "%" },
+      { kind: "brightness", target: "layer", visible: true, value: 50, unit: "%" },
+      { kind: "blur", target: "layer", visible: true, value: 4, unit: "px" },
+      { kind: "blur", target: "backdrop", visible: true, value: 12, unit: "px" },
+      { kind: "saturate", target: "backdrop", visible: true, value: 160, unit: "%" },
+    ]);
+
+    const styled: Layer = { ...rect, filters: patch.filters ?? [] };
+    const layerOnly = succeedPatch(styled, { filter: "grayscale(50%) hue-rotate(-45deg)" });
+
+    assert.deepEqual(layerOnly.filters, [
+      { kind: "blur", target: "backdrop", visible: true, value: 12, unit: "px" },
+      { kind: "saturate", target: "backdrop", visible: true, value: 160, unit: "%" },
+      { kind: "grayscale", target: "layer", visible: true, value: 50, unit: "%" },
+      { kind: "hue-rotate", target: "layer", visible: true, value: -45, unit: "deg" },
+    ]);
+
+    const cleared = succeedPatch(styled, { filter: "none" });
+    assert.deepEqual(cleared.filters, [
+      { kind: "blur", target: "backdrop", visible: true, value: 12, unit: "px" },
+      { kind: "saturate", target: "backdrop", visible: true, value: 160, unit: "%" },
+    ]);
+
+    const legacy = succeedPatch(text, { blur: "6px", backdropBlur: 10 });
+    assert.deepEqual(legacy.filters, [
+      { kind: "blur", target: "layer", visible: true, value: 6, unit: "px" },
+      { kind: "blur", target: "backdrop", visible: true, value: 10, unit: "px" },
+    ]);
+
+    const webkit = succeedPatch(frame, { "-webkit-backdrop-filter": "sepia(40%) blur(3px)" });
+    assert.deepEqual(webkit.filters, [
+      { kind: "sepia", target: "backdrop", visible: true, value: 40, unit: "%" },
+      { kind: "blur", target: "backdrop", visible: true, value: 3, unit: "px" },
+    ]);
+  });
+
+  it("rejects invalid filter values, unsupported functions, duplicate aliases and group targets", () => {
+    assert.equal(failStyle(group, { filter: "blur(4px)" }).property, "filter");
+    assert.equal(failStyle(rect, { filter: "blur(-2px)" }).property, "filter");
+    assert.equal(failStyle(rect, { filter: "grayscale(120%)" }).property, "filter");
+    assert.equal(failStyle(rect, { filter: "drop-shadow(0 2px 4px black)" }).property, "filter");
+    assert.equal(failStyle(rect, { filter: 4 }).property, "filter");
+    assert.equal(failStyle(rect, { blur: -1 }).property, "blur");
+    assert.equal(failStyle(rect, { filter: "blur(4px)", blur: 4 }).property, "blur");
+    assert.equal(
+      failStyle(rect, { backdropFilter: "blur(4px)", "-webkit-backdrop-filter": "blur(4px)" })
+        .property,
+      "-webkit-backdrop-filter",
+    );
+  });
+});

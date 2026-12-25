@@ -98,13 +98,17 @@ test("gradient opacity multiplies each stop independently of the border", async 
   await expect(field(page, "Stop 1 opacity")).toHaveValue("25");
 });
 
-test("filter chains and unsupported units report a partial import", async ({ page }) => {
+test("filter chains import in order while unsupported functions and units report a partial import", async ({
+  page,
+}) => {
   await open(
     page,
-    prism.replace("blur(8px)", "blur(8px) contrast(2)").replace("blur(15px)", "blur(1em)"),
+    prism
+      .replace("blur(8px)", "blur(8px) contrast(2) drop-shadow(0 2px 4px black)")
+      .replace("blur(15px)", "blur(1em)"),
   );
   await expect(page.locator("output.status")).toContainText("Some HTML omitted");
-  await expect(layer(page, "Ink")).toHaveCSS("filter", "none");
+  await expect(layer(page, "Ink")).toHaveCSS("filter", "blur(8px) contrast(2)");
   await expect(layer(page, "Ink")).toHaveCSS("mix-blend-mode", "multiply");
   await expect(layer(page, "Glass")).toHaveCSS("backdrop-filter", "none");
 });
