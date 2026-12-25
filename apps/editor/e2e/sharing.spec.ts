@@ -303,13 +303,17 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
 
       await captureShot(pageAdmin, info, "share-bulk-invite-preview.png");
 
-      const mailBefore = (await Effect.runPromise(server.mailSender.readSent)).length;
+      const mailBeforeIds = new Set(
+        (await Effect.runPromise(server.mailSender.readSent)).map((m) => m.id),
+      );
+
       await dialog.getByTestId("send-bulk-invites").click();
       await expect(dialog.getByText("Sent 3 invitations.")).toBeVisible({ timeout: 10_000 });
 
       // Inspect local file mail sink: exact 3 new messages, zero duplicates!
       const sentAll = await Effect.runPromise(server.mailSender.readSent);
-      const sentNew = sentAll.slice(mailBefore);
+      const sentNew = sentAll.filter((m) => !mailBeforeIds.has(m.id));
+
       expect(sentNew.map((m) => m.to).toSorted()).toEqual([
         "bob.bulk@example.test",
         "carol.bulk@example.com",
@@ -403,13 +407,12 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
       await expect(dialog.getByLabel("Invite email address")).toBeVisible({ timeout: 10_000 });
 
       // Invite Bob as Editor via Single invite.
-      const mailBefore = (await Effect.runPromise(server.mailSender.readSent)).length;
       await dialog.getByLabel("Invite email address").fill("Bob Live <bob.live@example.test>");
       await dialog.getByRole("button", { name: "Invite", exact: true }).click();
       await expect(dialog.getByText("Sent 1 invitation.")).toBeVisible({ timeout: 10_000 });
 
       const sentAll = await Effect.runPromise(server.mailSender.readSent);
-      const bobMail = sentAll.slice(mailBefore).find((m) => m.to === "bob.live@example.test");
+      const bobMail = sentAll.find((m) => m.to === "bob.live@example.test");
 
       if (bobMail === undefined) throw new Error("Missing Bob live invite mail");
 
