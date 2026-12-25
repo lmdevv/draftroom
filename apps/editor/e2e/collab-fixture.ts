@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -10,4 +10,9 @@ export async function createE2eDb() {
     dbPath: join(dir, "collab.sqlite"),
     remove: () => rm(dir, { recursive: true, force: true }),
   };
+}
+
+/** Read a downloaded UTF-8 artifact file in Playwright tests without importing `node:fs` alongside Effect. */
+export function readE2eText(path: string): Promise<string> {
+  return readFile(path, "utf8");
 }

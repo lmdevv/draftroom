@@ -1,8 +1,8 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { Redacted } from "effect";
-import { fromSheet, LayerId, newLayer, type DesignFile } from "@draftroom/core";
+import { Effect, Redacted } from "effect";
+import { fromSheet, LayerId, newLayer, readDesign, type DesignFile } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
-import { createE2eDb } from "./collab-fixture.ts";
+import { createE2eDb, readE2eText } from "./collab-fixture.ts";
 
 function starterDoc(): DesignFile {
   const frame = newLayer(LayerId.make("board-1"), "Frame", {
@@ -352,6 +352,436 @@ test.describe("multiplayer collaboration and live presence", () => {
       await waitSynced(page);
       await expect(page.locator('[data-viewer-mode="true"]').first()).toBeVisible();
       await expect(page.getByRole("button", { name: "Switch to editing" })).toHaveCount(0);
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test("gives two tabs in one context and a duplicated tab distinct identities without losing edits", async ({
+    browser,
+  }) => {
+    const room = await server.createRoom({ design: starterDoc() });
+    const editorToken = Redacted.value(room.editorToken);
+    const url = roomUrl(server.wsUrl, room.roomId, editorToken, "Alice", "#6346ed");
+
+    // ONE browser context shared across all tabs (shares IndexedDB + Web Locks + origin).
+    const ctx = await browser.newContext();
+    const tab1 = await ctx.newPage();
+    const tab2 = await ctx.newPage();
+
+    try {
+      await Promise.all([tab1.goto(url), tab2.goto(url)]);
+      await Promise.all([waitSynced(tab1), waitSynced(tab2)]);
+
+      // Seed sessionStorage on tab1 to simulate a duplicated tab that copies sessionStorage.
+      await tab1.evaluate(() => {
+        sessionStorage.setItem("draftroom.dup.probe", "copied-from-tab1");
+      });
+
+      const copiedSession = await tab1.evaluate(() => Object.entries(sessionStorage));
+
+      // Both live tabs edit concurrently: neither edit may be dropped as a duplicate OpId!
+      await tab1.getByRole("button", { name: "Card A", exact: true }).click();
+      const x1 = tab1.getByLabel("x", { exact: true });
+      await x1.fill("111");
+      await x1.press("Enter");
+
+      await tab2.getByRole("button", { name: "Card B", exact: true }).click();
+      const y2 = tab2.getByLabel("y", { exact: true });
+      await y2.fill("222");
+      await y2.press("Enter");
+
+      await expect(tab1.locator('[data-id="rect-a"]')).toHaveCSS("left", "111px");
+      await expect(tab2.locator('[data-id="rect-a"]')).toHaveCSS("left", "111px");
+      await expect(tab1.locator('[data-id="rect-b"]')).toHaveCSS("top", "222px");
+      await expect(tab2.locator('[data-id="rect-b"]')).toHaveCSS("top", "222px");
+
+      // Open a duplicated tab with identical URL and copied sessionStorage while tab1 stays live.
+      const tabDup = await ctx.newPage();
+      await tabDup.addInitScript((entries: readonly (readonly [string, string])[]) => {
+        for (const [k, v] of entries) sessionStorage.setItem(k, v);
+      }, copiedSession);
+
+      await tabDup.goto(url);
+      await waitSynced(tabDup);
+
+      await tab1.getByRole("button", { name: "Card A", exact: true }).click();
+      await tabDup.getByRole("button", { name: "Card A", exact: true }).click();
+
+      const w1 = tab1.getByLabel("width", { exact: true });
+      const hDup = tabDup.getByLabel("height", { exact: true });
+
+      await Promise.all([
+        w1.fill("190").then(() => w1.press("Enter")),
+        hDup.fill("135").then(() => hDup.press("Enter")),
+      ]);
+
+      await expect(tab1.locator('[data-id="rect-a"]')).toHaveCSS("width", "190px");
+      await expect(tab1.locator('[data-id="rect-a"]')).toHaveCSS("height", "135px");
+      await expect(tabDup.locator('[data-id="rect-a"]')).toHaveCSS("width", "190px");
+      await expect(tabDup.locator('[data-id="rect-a"]')).toHaveCSS("height", "135px");
+    } finally {
+      await ctx.close();
+    }
+  });
+
+  test("preserves offline edits in IndexedDB across closing and reopening a tab", async ({
+    browser,
+  }) => {
+    const room = await server.createRoom({ design: starterDoc() });
+    const editorToken = Redacted.value(room.editorToken);
+    const url = roomUrl(server.wsUrl, room.roomId, editorToken, "Alice", "#6346ed");
+
+    const ctx = await browser.newContext();
+    const observerCtx = await browser.newContext();
+    const observer = await observerCtx.newPage();
+
+    try {
+      await observer.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Observer", "#0f9d7a"));
+      await waitSynced(observer);
+
+      const tab1 = await ctx.newPage();
+      let offline = false;
+      const sockets = new Set<{ close: () => void }>();
+
+      await tab1.routeWebSocket(/\/ws$/, (ws) => {
+        if (offline) {
+          void ws.close();
+
+          return;
+        }
+
+        const upstream = ws.connectToServer();
+
+        const handle = {
+          close: () => {
+            void ws.close();
+            void upstream.close();
+          },
+        };
+
+        sockets.add(handle);
+        ws.onClose(() => sockets.delete(handle));
+        upstream.onClose(() => sockets.delete(handle));
+      });
+
+      await tab1.goto(url);
+      await waitSynced(tab1);
+
+      // Go offline, edit Card A x=177, wait for IndexedDB queue commit, then CLOSE tab1.
+      offline = true;
+
+      for (const handle of sockets) handle.close();
+      await ctx.setOffline(true);
+      await expect(tab1.locator('[data-collab-status="offline"]')).toBeVisible({ timeout: 5_000 });
+
+      await tab1.getByRole("button", { name: "Card A", exact: true }).click();
+      const xInput = tab1.getByLabel("x", { exact: true });
+      await xInput.fill("177");
+      await xInput.press("Enter");
+      await expect(tab1.locator('[data-id="rect-a"]')).toHaveCSS("left", "177px");
+
+      // Confirm pending patch is durably written to IndexedDB before closing tab1.
+      await expect
+        .poll(async () =>
+          tab1.evaluate(async (targetRoomId) => {
+            const db = await new Promise<IDBDatabase>((resolve, reject) => {
+              const req = indexedDB.open("draftroom.collab.v2", 1);
+              req.addEventListener("success", () => resolve(req.result), { once: true });
+              req.addEventListener("error", () => reject(req.error), { once: true });
+            });
+
+            const rows = await new Promise<readonly { readonly pending?: readonly object[] }[]>(
+              (resolve, reject) => {
+                const tx = db.transaction("tabs", "readonly");
+                const req = tx.objectStore("tabs").index("byRoom").getAll(targetRoomId);
+                req.addEventListener("success", () => resolve(req.result), { once: true });
+                req.addEventListener("error", () => reject(req.error), { once: true });
+              },
+            );
+
+            db.close();
+
+            return rows.reduce((sum, row) => sum + (row.pending?.length ?? 0), 0);
+          }, room.roomId),
+        )
+        .toBeGreaterThan(0);
+
+      await tab1.close();
+
+      // Reopen a fresh tab in the same browser context after network returns -> adopts queue & syncs!
+      await ctx.setOffline(false);
+      const tab2 = await ctx.newPage();
+      await tab2.goto(url);
+      await waitSynced(tab2);
+
+      await expect(tab2.locator('[data-id="rect-a"]')).toHaveCSS("left", "177px");
+      await expect(observer.locator('[data-id="rect-a"]')).toHaveCSS("left", "177px", {
+        timeout: 10_000,
+      });
+    } finally {
+      await Promise.all([ctx.close(), observerCtx.close()]);
+    }
+  });
+
+  test("syncs 200 offline edits made in one go on reconnect without dropping any", async ({
+    browser,
+  }) => {
+    const room = await server.createRoom({ design: starterDoc() });
+    const editorToken = Redacted.value(room.editorToken);
+
+    const ctxA = await browser.newContext();
+    const ctxB = await browser.newContext();
+    const pageA = await ctxA.newPage();
+    const pageB = await ctxB.newPage();
+
+    let aliceOffline = false;
+    const aliceSockets = new Set<{ close: () => void }>();
+
+    await pageA.routeWebSocket(/\/ws$/, (ws) => {
+      if (aliceOffline) {
+        void ws.close();
+
+        return;
+      }
+
+      const upstream = ws.connectToServer();
+
+      const handle = {
+        close: () => {
+          void ws.close();
+          void upstream.close();
+        },
+      };
+
+      aliceSockets.add(handle);
+      ws.onClose(() => aliceSockets.delete(handle));
+      upstream.onClose(() => aliceSockets.delete(handle));
+    });
+
+    try {
+      await Promise.all([
+        pageA.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Alice", "#6346ed")),
+        pageB.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Bob", "#e04f5f")),
+      ]);
+
+      await Promise.all([waitSynced(pageA), waitSynced(pageB)]);
+
+      aliceOffline = true;
+
+      for (const handle of aliceSockets) handle.close();
+      await ctxA.setOffline(true);
+      await expect(pageA.locator('[data-collab-status="offline"]')).toBeVisible({ timeout: 5_000 });
+
+      // Select Card A (initial x=40) and nudge right 200 times while offline -> 200 distinct patches!
+      await pageA.getByRole("button", { name: "Card A", exact: true }).click();
+
+      await pageA.evaluate(
+        () =>
+          new Promise<void>((resolve) => {
+            let remaining = 200;
+
+            function tick(): void {
+              if (remaining <= 0) {
+                resolve();
+
+                return;
+              }
+
+              remaining -= 1;
+              window.dispatchEvent(
+                new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+              );
+              setTimeout(tick, 0);
+            }
+
+            tick();
+          }),
+      );
+
+      await expect(pageA.locator('[data-id="rect-a"]')).toHaveCSS("left", "240px", {
+        timeout: 15_000,
+      });
+
+      // Reconnect -> server back-pressure delivers all 200 edits in order without losing any!
+      aliceOffline = false;
+      await ctxA.setOffline(false);
+      await expect(pageA.locator('[data-collab-status="synced"]')).toBeVisible({
+        timeout: 20_000,
+      });
+      await expect(pageB.locator('[data-id="rect-a"]')).toHaveCSS("left", "240px", {
+        timeout: 20_000,
+      });
+    } finally {
+      await Promise.all([ctxA.close(), ctxB.close()]);
+    }
+  });
+
+  test("syncs a multi-MiB image edit between two clients", async ({ browser }) => {
+    const room = await server.createRoom({ design: starterDoc() });
+    const editorToken = Redacted.value(room.editorToken);
+
+    const ctxA = await browser.newContext();
+    const ctxB = await browser.newContext();
+    const pageA = await ctxA.newPage();
+    const pageB = await ctxB.newPage();
+
+    try {
+      await Promise.all([
+        pageA.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Alice", "#6346ed")),
+        pageB.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Bob", "#e04f5f")),
+      ]);
+
+      await Promise.all([waitSynced(pageA), waitSynced(pageB)]);
+
+      // Generate a real ~3 MiB PNG (1024x1024 pseudo-random RGBA noise so PNG stays > 2.5 MiB).
+      const pngBase64 = await pageA.evaluate(() => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 1024;
+        canvas.height = 1024;
+        const ctx = canvas.getContext("2d");
+
+        if (ctx === null) throw new Error("Canvas unavailable");
+        const img = ctx.createImageData(1024, 1024);
+        let seed = 0x12345678;
+
+        for (let i = 0; i < img.data.length; i += 4) {
+          seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+          img.data[i] = seed & 255;
+          img.data[i + 1] = (seed >>> 8) & 255;
+          img.data[i + 2] = (seed >>> 16) & 255;
+          img.data[i + 3] = 255;
+        }
+
+        ctx.putImageData(img, 0, 0);
+        const url = canvas.toDataURL("image/png");
+
+        return url.slice(url.indexOf(",") + 1);
+      });
+
+      const buffer = Buffer.from(pngBase64, "base64");
+      expect(buffer.byteLength).toBeGreaterThan(2 * 1024 * 1024);
+
+      await pageA.locator('input[aria-label="Image files"]').setInputFiles({
+        name: "BigPhoto.png",
+        mimeType: "image/png",
+        buffer,
+      });
+
+      await expect(pageA.locator('[data-name="BigPhoto"]')).toBeVisible({ timeout: 10_000 });
+      await waitSynced(pageA);
+      await expect(pageB.locator('[data-name="BigPhoto"]')).toBeVisible({ timeout: 15_000 });
+    } finally {
+      await Promise.all([ctxA.close(), ctxB.close()]);
+    }
+  });
+
+  test("refuses file switches inside a room and offers unsynced backup download on viewer downgrade", async ({
+    browser,
+  }, info) => {
+    const room = await server.createRoom({ design: starterDoc() });
+    const editorToken = Redacted.value(room.editorToken);
+    const viewerToken = Redacted.value(room.viewerToken);
+
+    const ctx = await browser.newContext();
+
+    try {
+      const tab1 = await ctx.newPage();
+      let offline = false;
+      const sockets = new Set<{ close: () => void }>();
+
+      await tab1.routeWebSocket(/\/ws$/, (ws) => {
+        if (offline) {
+          void ws.close();
+
+          return;
+        }
+
+        const upstream = ws.connectToServer();
+
+        const handle = {
+          close: () => {
+            void ws.close();
+            void upstream.close();
+          },
+        };
+
+        sockets.add(handle);
+        ws.onClose(() => sockets.delete(handle));
+        upstream.onClose(() => sockets.delete(handle));
+      });
+
+      await tab1.goto(roomUrl(server.wsUrl, room.roomId, editorToken, "Alice", "#6346ed"));
+      await waitSynced(tab1);
+
+      // Clicking "New document" inside a room must refuse cleanly and preserve the room document!
+      await tab1.getByRole("button", { name: "New document", exact: true }).click();
+      await expect(tab1.locator("output.status")).toContainText("Leave the collaborative room");
+      await expect(tab1.locator('[data-id="rect-a"]')).toBeVisible();
+
+      // Make an offline edit, confirm it is persisted in IndexedDB, then close tab1.
+      offline = true;
+
+      for (const handle of sockets) handle.close();
+      await ctx.setOffline(true);
+      await expect(tab1.locator('[data-collab-status="offline"]')).toBeVisible({ timeout: 5_000 });
+
+      await tab1.getByRole("button", { name: "Card A", exact: true }).click();
+      const xInput = tab1.getByLabel("x", { exact: true });
+      await xInput.fill("188");
+      await xInput.press("Enter");
+      await expect(tab1.locator('[data-id="rect-a"]')).toHaveCSS("left", "188px");
+
+      await expect
+        .poll(async () =>
+          tab1.evaluate(async (targetRoomId) => {
+            const db = await new Promise<IDBDatabase>((resolve, reject) => {
+              const req = indexedDB.open("draftroom.collab.v2", 1);
+              req.addEventListener("success", () => resolve(req.result), { once: true });
+              req.addEventListener("error", () => reject(req.error), { once: true });
+            });
+
+            const rows = await new Promise<readonly { readonly pending?: readonly object[] }[]>(
+              (resolve, reject) => {
+                const tx = db.transaction("tabs", "readonly");
+                const req = tx.objectStore("tabs").index("byRoom").getAll(targetRoomId);
+                req.addEventListener("success", () => resolve(req.result), { once: true });
+                req.addEventListener("error", () => reject(req.error), { once: true });
+              },
+            );
+
+            db.close();
+
+            return rows.reduce((sum, row) => sum + (row.pending?.length ?? 0), 0);
+          }, room.roomId),
+        )
+        .toBeGreaterThan(0);
+
+      await tab1.close();
+
+      // Reopen the room with a viewer token (simulating role downgrade) -> warning + downloadable backup!
+      await ctx.setOffline(false);
+      const tab2 = await ctx.newPage();
+      await tab2.goto(roomUrl(server.wsUrl, room.roomId, viewerToken, "Alice", "#6346ed"));
+      await waitSynced(tab2);
+
+      const backupBtn = tab2.getByTestId("download-unsynced-backup");
+      await expect(backupBtn).toBeVisible();
+      await expect(tab2.locator("output.status")).toContainText("Read-only access");
+
+      // Server view shows original x=40, while the downloaded backup contains offline x=188!
+      await expect(tab2.locator('[data-id="rect-a"]')).toHaveCSS("left", "40px");
+
+      const downloadPromise = tab2.waitForEvent("download");
+      await backupBtn.click();
+      const dl = await downloadPromise;
+      const outPath = info.outputPath("unsynced-backup.draftroom.json");
+      await dl.saveAs(outPath);
+
+      const raw = await readE2eText(outPath);
+      const parsed = Effect.runSync(readDesign(raw));
+      const backedUpCard = parsed.pages[0].layers.find((layer) => layer.id === "rect-a");
+      expect(backedUpCard?.x).toBe(188);
     } finally {
       await ctx.close();
     }
