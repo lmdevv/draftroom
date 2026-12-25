@@ -720,17 +720,17 @@
       "id": "documents.safari-viewing",
       "area": "documents",
       "title": "View files in Safari",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Open a multi-page fixture with text, rotated layers and overflow in Safari.",
       "acceptanceCriteria": [
         "Compare visible artwork, fonts and page navigation with the original fixture.",
         "Check pan, zoom and reload without changing the document. Record Safari and OS versions."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/safari-viewer.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/build-log describes Safari viewing. Confirm the available viewer controls separately from editing."
+      "notes": "Draftroom detects Safari user agents (and ?mode=view) into a dedicated read-only viewer mode separating pan, zoom, page navigation, read-only inspection and export from editing, adds -webkit-backdrop-filter and Safari gesture pinch-zoom support, and keeps persisted storage unchanged across page switches and reload. Unit tests live in apps/editor/src/viewer-mode.test.ts. Browser tests currently run in Chromium with a macOS Safari User-Agent string; native macOS Safari/WebKit verification (recording Safari and OS versions) and direct Paper comparison remain pending."
     },
     {
       "id": "documents.layer-hierarchy",

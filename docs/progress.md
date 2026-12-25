@@ -618,8 +618,12 @@ The header **Generate** panel (`apps/editor/src/generate-panel.tsx`) and edit-en
 
 Text layers now support mixed styled inline ranges (`runs`) for bold, italic, numeric weight, underline, strikethrough, color and validated links through an inline selection toolbar (`apps/editor/src/rich-text.tsx`) with synchronized focus/selection state, visible rich-text caret rendering and keyboard isolation. Editing characters inside or adjacent to styled runs updates run boundaries cleanly and commits in a single undo step, while HTML, React TSX, Tailwind TSX, PNG export, HTML import (filtering unsafe link schemes), clipboard copy/paste and save/reload preserve mixed spans losslessly. [Core rich-text tests](../packages/core/src/rich-text.test.ts) and [browser tests](../apps/editor/e2e/rich-text.spec.ts) verify editing, toolbar transitions, exports and persistence.
 
+## Safari viewing mode and WebKit compatibility
+
+Draftroom now detects Safari user agents (and explicit `?mode=view` / `?viewer=1` URLs) into a dedicated view-only mode (`apps/editor/src/viewer-mode.ts`) with a floating viewer toolbar for page navigation, zoom, fit, inspect CSS and optional opt-in switching to editing, while hiding editing tools and blocking accidental document mutations or storage writes across page switches, pan, zoom and reload. WebKit compatibility additions include `WebkitBackdropFilter` / `-webkit-backdrop-filter` across live canvas styles, CSS export and HTML import, plus Safari `gesturestart` / `gesturechange` / `gestureend` pinch-zoom handling. [Viewer mode unit tests](../apps/editor/src/viewer-mode.test.ts) and [browser tests](../apps/editor/e2e/safari-viewer.spec.ts) verify multi-page bundled fonts, rotated bounds, backdrop blur, overflow and unchanged storage under a macOS Safari User-Agent string in Chromium; native macOS Safari/WebKit verification remains pending because no macOS host is linked here.
+
 ## Next
 
-Integrate the final version-one workstream (`documents.safari-viewing`) and run the full end-to-end verification suite across `main`. Team workspaces and collaboration remain outside version one.
+All 123 version-one scenarios are now implemented with independent unit and Chromium browser coverage (6 collaboration scenarios remain deferred post-version-one). Run the full integrated browser suite across `main` and resolve any cross-feature regressions.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.
