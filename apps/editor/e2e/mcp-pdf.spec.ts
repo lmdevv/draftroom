@@ -490,3 +490,158 @@ test("Plain browser without print host shows explicit labelled raster fallback a
     await client.close();
   }
 });
+
+test("Vector PDF keeps selectable text with ordered filters, shadows, gradients and blend modes", async ({
+  page,
+}, info) => {
+  const pageId = PageId.make("effects-page");
+  const boardId = LayerId.make("effects-board");
+
+  const file: DesignFile = {
+    version: 2,
+    name: "Effects PDF",
+    activePageId: pageId,
+    pages: [
+      {
+        id: pageId,
+        name: "Effects",
+        layers: [
+          {
+            ...newLayer(boardId, "Frame", { x: 0, y: 0, width: 320, height: 200 }),
+            name: "Effects Board",
+            fill: {
+              kind: "linear",
+              angle: 120,
+              stops: [
+                { position: 0, color: "#14213d", opacity: 1 },
+                { position: 100, color: "#3a506b", opacity: 1 },
+              ],
+            },
+            shadows: [
+              {
+                inset: false,
+                visible: true,
+                x: 0,
+                y: 8,
+                blur: 16,
+                spread: 0,
+                color: "#000000",
+                opacity: 0.4,
+              },
+              {
+                inset: true,
+                visible: true,
+                x: 0,
+                y: 2,
+                blur: 4,
+                spread: 0,
+                color: "#ffffff",
+                opacity: 0.25,
+              },
+            ],
+          },
+          {
+            ...newLayer(
+              LayerId.make("effects-orb"),
+              "Ellipse",
+              { x: 210, y: 18, width: 90, height: 90 },
+              boardId,
+            ),
+            fill: {
+              kind: "radial",
+              contour: "circle",
+              x: 50,
+              y: 50,
+              stops: [
+                { position: 0, color: "#fca311", opacity: 1 },
+                { position: 100, color: "#e63946", opacity: 0.85 },
+              ],
+            },
+            blendMode: "screen",
+            filters: [
+              { kind: "brightness", target: "layer", visible: true, value: 110, unit: "%" },
+              { kind: "contrast", target: "layer", visible: true, value: 115, unit: "%" },
+              { kind: "saturate", target: "layer", visible: true, value: 125, unit: "%" },
+            ],
+          },
+          {
+            ...newLayer(
+              LayerId.make("effects-glass"),
+              "Frame",
+              { x: 16, y: 100, width: 288, height: 80 },
+              boardId,
+            ),
+            fill: "#ffffff",
+            fillOpacity: 0.2,
+            blendMode: "multiply",
+            filters: [{ kind: "blur", target: "backdrop", visible: true, value: 8, unit: "px" }],
+          },
+          {
+            ...newLayer(
+              LayerId.make("effects-heading"),
+              "Text",
+              { x: 20, y: 24, width: 180, height: 52 },
+              boardId,
+            ),
+            fill: "#ffffff",
+            text: "Filter Gradient Headline",
+            bold: true,
+            fontSize: 20,
+          },
+          {
+            ...newLayer(
+              LayerId.make("effects-caption"),
+              "Text",
+              { x: 28, y: 118, width: 260, height: 42 },
+              boardId,
+            ),
+            fill: "#ffffff",
+            text: "Shadow Blend Selectable Copy",
+            fontSize: 14,
+          },
+        ],
+      },
+    ],
+  };
+
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "effects.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(file)),
+  });
+  await expect(button(page, "Effects Board")).toBeVisible();
+
+  const { client } = await enable(page);
+
+  try {
+    const response = await client.callTool({
+      name,
+      arguments: { nodeIds: [boardId], quality: "high" },
+    });
+
+    expect(response.isError).toBe(false);
+    expect(response.structuredContent).toMatchObject({
+      pages: [{ nodeId: boardId, width: 320, height: 200 }],
+      mode: "vector",
+    });
+
+    const { resource } = readPdf(response).content[0];
+    const bytes = Buffer.from(resource.blob, "base64");
+    const outPath = info.outputPath("effects-vector.pdf");
+    await writePdfArtifact(outPath, bytes);
+
+    const pdf = await PDFDocument.load(bytes);
+    expect(pdf.getPageCount()).toBe(1);
+    const size = pdf.getPages()[0]?.getSize();
+    expect(Math.abs((size?.width ?? 0) - 320 * 0.75)).toBeLessThan(1);
+    expect(Math.abs((size?.height ?? 0) - 200 * 0.75)).toBeLessThan(1);
+    expect(inspectPdfInfo(outPath)).toMatch(/Pages:\s+1/);
+
+    const extracted = extractPdfText(outPath).replaceAll(/\s+/g, " ");
+    expect(extracted).toContain("Filter Gradient Headline");
+    expect(extracted).toContain("Shadow Blend Selectable Copy");
+  } finally {
+    await client.close();
+  }
+});

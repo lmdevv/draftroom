@@ -625,11 +625,105 @@ test("Electron prints multi-page vector PDFs with selectable text and exact CSS 
 
   const boardA = LayerId.make("board-a");
   const boardB = LayerId.make("board-b");
+  const boardC = LayerId.make("board-c");
 
   const doc = JSON.stringify({
     version: 1,
     name: "Specimen",
     layers: [
+      {
+        ...newLayer(boardC, "Frame", { x: 0, y: 200, width: 300, height: 180 }),
+        name: "Effects Board",
+        fill: {
+          kind: "linear",
+          angle: 135,
+          stops: [
+            { position: 0, color: "#1d3557", opacity: 1 },
+            { position: 100, color: "#457b9d", opacity: 1 },
+          ],
+        },
+        shadows: [
+          {
+            inset: false,
+            visible: true,
+            x: 0,
+            y: 6,
+            blur: 14,
+            spread: 0,
+            color: "#000000",
+            opacity: 0.35,
+          },
+          {
+            inset: true,
+            visible: true,
+            x: 0,
+            y: 1,
+            blur: 4,
+            spread: 0,
+            color: "#ffffff",
+            opacity: 0.25,
+          },
+        ],
+      },
+      {
+        ...newLayer(
+          LayerId.make("effects-badge"),
+          "Ellipse",
+          { x: 188, y: 18, width: 88, height: 88 },
+          boardC,
+        ),
+        fill: {
+          kind: "radial",
+          contour: "circle",
+          x: 50,
+          y: 50,
+          stops: [
+            { position: 0, color: "#ffb703", opacity: 1 },
+            { position: 100, color: "#fb8500", opacity: 0.85 },
+          ],
+        },
+        blendMode: "screen",
+        filters: [
+          { kind: "brightness", target: "layer", visible: true, value: 112, unit: "%" },
+          { kind: "contrast", target: "layer", visible: true, value: 118, unit: "%" },
+          { kind: "saturate", target: "layer", visible: true, value: 125, unit: "%" },
+        ],
+      },
+      {
+        ...newLayer(
+          LayerId.make("effects-card"),
+          "Frame",
+          { x: 16, y: 88, width: 268, height: 74 },
+          boardC,
+        ),
+        fill: "#f1faee",
+        fillOpacity: 0.22,
+        blendMode: "multiply",
+        filters: [{ kind: "blur", target: "backdrop", visible: true, value: 6, unit: "px" }],
+      },
+      {
+        ...newLayer(
+          LayerId.make("text-c-title"),
+          "Text",
+          { x: 18, y: 20, width: 170, height: 52 },
+          boardC,
+        ),
+        fill: "#ffffff",
+        text: "Effects Vector Headline",
+        bold: true,
+        fontSize: 18,
+      },
+      {
+        ...newLayer(
+          LayerId.make("text-c-body"),
+          "Text",
+          { x: 26, y: 104, width: 248, height: 42 },
+          boardC,
+        ),
+        fill: "#ffffff",
+        text: "Ordered Filters Shadows Blend",
+        fontSize: 14,
+      },
       {
         ...newLayer(boardB, "Frame", { x: 320, y: 0, width: 280, height: 168 }),
         name: "Board B",
@@ -695,18 +789,55 @@ test("Electron prints multi-page vector PDFs with selectable text and exact CSS 
     await expect(page.getByLabel("PDF quality")).toBeVisible();
     await expect(page.getByText(/Raster PDF \(browser fallback\)/i)).toHaveCount(0);
 
+    // Verify desktop host mounts /api/fetch-image and /api/figma-images under strict CSP.
+    const hostRoutes = await page.evaluate(async () => {
+      const fetchImg = await fetch("/api/fetch-image", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: "http://127.0.0.1:9/blocked.png" }),
+      });
+
+      const figmaProxy = await fetch("/api/figma-images", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ fileKey: "Key123" }),
+      });
+
+      let directBlocked = false;
+
+      try {
+        await fetch("https://api.figma.com/v1/files/Key123/images");
+      } catch {
+        directBlocked = true;
+      }
+
+      return {
+        fetchImageStatus: fetchImg.status,
+        figmaProxyStatus: figmaProxy.status,
+        directBlocked,
+      };
+    });
+
+    expect(hostRoutes).toEqual({
+      fetchImageStatus: 403,
+      figmaProxyStatus: 401,
+      directBlocked: true,
+    });
+
+    await page.screenshot({ path: info.outputPath("electron-effects-canvas.png") });
+
     // MCP export_combined_pdf prints via Electron's hidden BrowserWindow printToPDF.
     const client = await connectMcp(electronApp, page);
 
     try {
       const response = await client.callTool({
         name: "export_combined_pdf",
-        arguments: { nodeIds: ["board-b", "board-a"], order: "canvas", quality: "high" },
+        arguments: { nodeIds: ["board-c", "board-b", "board-a"], order: "canvas", quality: "high" },
       });
 
       expect(response.isError).toBe(false);
       expect(response.structuredContent).toMatchObject({
-        pages: [{ nodeId: "board-a" }, { nodeId: "board-b" }],
+        pages: [{ nodeId: "board-a" }, { nodeId: "board-b" }, { nodeId: "board-c" }],
         order: "canvas",
         quality: "high",
         mode: "vector",
@@ -718,21 +849,30 @@ test("Electron prints multi-page vector PDFs with selectable text and exact CSS 
       await writeFile(outPdf, bytes);
 
       const pdf = await PDFDocument.load(bytes);
-      expect(pdf.getPageCount()).toBe(2);
+      expect(pdf.getPageCount()).toBe(3);
       const size0 = pdf.getPages()[0]?.getSize();
       const size1 = pdf.getPages()[1]?.getSize();
+      const size2 = pdf.getPages()[2]?.getSize();
       expect(Math.abs((size0?.width ?? 0) - 240 * 0.75)).toBeLessThan(1);
       expect(Math.abs((size0?.height ?? 0) - 144 * 0.75)).toBeLessThan(1);
       expect(Math.abs((size1?.width ?? 0) - 280 * 0.75)).toBeLessThan(1);
       expect(Math.abs((size1?.height ?? 0) - 168 * 0.75)).toBeLessThan(1);
+      expect(Math.abs((size2?.width ?? 0) - 300 * 0.75)).toBeLessThan(1);
+      expect(Math.abs((size2?.height ?? 0) - 180 * 0.75)).toBeLessThan(1);
 
-      // No full-page rasterization: vector-only artboards emit zero image XObjects.
-      expect(collectPageImages(pdf)).toEqual([[], []]);
+      // No full-page rasterization on pure vector pages.
+      const pageImages = collectPageImages(pdf);
+      expect(pageImages[0]).toEqual([]);
+      expect(pageImages[1]).toEqual([]);
 
-      expect(inspectPdfInfo(outPdf)).toMatch(/Pages:\s+2/);
+      expect(inspectPdfInfo(outPdf)).toMatch(/Pages:\s+3/);
       const pagesText = extractPdfText(outPdf).split("\f");
       expect((pagesText[0] ?? "").replaceAll(/\s+/g, " ")).toContain("Electron Vector Page One");
       expect((pagesText[1] ?? "").replaceAll(/\s+/g, " ")).toContain("Electron Vector Page Two");
+      expect((pagesText[2] ?? "").replaceAll(/\s+/g, " ")).toContain("Effects Vector Headline");
+      expect((pagesText[2] ?? "").replaceAll(/\s+/g, " ")).toContain(
+        "Ordered Filters Shadows Blend",
+      );
     } finally {
       await client.close();
     }

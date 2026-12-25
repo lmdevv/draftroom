@@ -1,6 +1,7 @@
+import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
-import { Effect, Exit, Redacted, Schema, Scope } from "effect";
+import { Effect, Exit, Predicate, Redacted, Schema, Scope } from "effect";
 import { expect, it } from "vitest";
 import { WebSocket } from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -44,9 +45,9 @@ async function exchange(socket: WebSocket, operation: typeof DesktopRequest.Type
   return parseEvent(await reply);
 }
 
-async function start(root: string, dist: string) {
+async function start(root: string, dist: string, options?: Parameters<typeof startDesktop>[2]) {
   const scope = Scope.makeUnsafe();
-  const host = await Effect.runPromise(Scope.provide(startDesktop(root, dist), scope));
+  const host = await Effect.runPromise(Scope.provide(startDesktop(root, dist, options), scope));
 
   return {
     host,
@@ -267,6 +268,156 @@ it("binds a stable port across restarts and falls back cleanly with a warning wh
   } finally {
     await fallback.close();
     await new Promise<void>((done) => blocker.close(() => done()));
+    await temp.remove();
+  }
+});
+
+it("mounts /api/fetch-image with SSRF guards and proxies /api/figma-images without storing or leaking tokens", async () => {
+  const temp = await fixture();
+
+  const pngBytes = Buffer.from(
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+    "base64",
+  );
+
+  const figmaRequests: { readonly url: string; readonly token: string | null }[] = [];
+  const secretToken = "figd_desktop_host_secret_98765";
+
+  const imageServer = createHttpServer((req, res) => {
+    if (req.url === "/sample.png") {
+      res.writeHead(200, { "Content-Type": "image/png" }).end(pngBytes);
+
+      return;
+    }
+
+    res.writeHead(404).end();
+  });
+
+  await new Promise<void>((done) => imageServer.listen(0, "127.0.0.1", () => done()));
+  const imageAddr = imageServer.address();
+
+  if (imageAddr === null || Predicate.isString(imageAddr)) throw new Error("No image server port");
+  const imageUrl = "http://127.0.0.1:" + String(imageAddr.port) + "/sample.png";
+
+  // 1) Default SSRF guard blocks loopback URLs and cross-origin callers on /api/fetch-image.
+  const locked = await start(temp.root, temp.dist);
+
+  try {
+    const crossOrigin = await fetch(new URL("/api/fetch-image", locked.url), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", origin: "https://evil.example" },
+      body: JSON.stringify({ url: imageUrl }),
+    });
+
+    expect(crossOrigin.status).toBe(403);
+
+    const ssrfBlocked = await fetch(new URL("/api/fetch-image", locked.url), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", origin: locked.url.origin },
+      body: JSON.stringify({ url: imageUrl }),
+    });
+
+    expect(ssrfBlocked.status).toBe(403);
+  } finally {
+    await locked.close();
+  }
+
+  // 2) With test remote-image & Figma upstream hooks, both host endpoints succeed and never leak tokens.
+  const app = await start(temp.root, temp.dist, {
+    remoteImage: {
+      addressGuard: () => true,
+      lookup: async () => [{ address: "127.0.0.1", family: 4 }],
+    },
+    figmaFetch: async (url, init) => {
+      const headers = new Headers(init?.headers);
+      figmaRequests.push({ url, token: headers.get("X-Figma-Token") });
+
+      return new Response(
+        JSON.stringify({
+          error: false,
+          status: 200,
+          meta: { images: { hash1: "https://figma-cdn.example/hash1.png" } },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    },
+  });
+
+  try {
+    const imgRes = await fetch(new URL("/api/fetch-image", app.url), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", origin: app.url.origin },
+      body: JSON.stringify({ url: imageUrl }),
+    });
+
+    expect(imgRes.status).toBe(200);
+    expect(imgRes.headers.get("content-type")).toBe("image/png");
+    expect(Buffer.from(await imgRes.arrayBuffer())).toEqual(pngBytes);
+
+    // Cross-origin, invalid fileKey, and missing token are rejected on /api/figma-images.
+    expect(
+      (
+        await fetch(new URL("/api/figma-images", app.url), {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            origin: "https://evil.example",
+            "X-Figma-Token": secretToken,
+          },
+          body: JSON.stringify({ fileKey: "Key123" }),
+        })
+      ).status,
+    ).toBe(403);
+
+    const badKeyRes = await fetch(new URL("/api/figma-images", app.url), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        origin: app.url.origin,
+        "X-Figma-Token": secretToken,
+      },
+      body: JSON.stringify({ fileKey: "../evil" }),
+    });
+
+    expect(badKeyRes.status).toBe(400);
+    expect(await badKeyRes.text()).not.toContain(secretToken);
+
+    expect(
+      (
+        await fetch(new URL("/api/figma-images", app.url), {
+          method: "POST",
+          headers: { "Content-Type": "application/json", origin: app.url.origin },
+          body: JSON.stringify({ fileKey: "Key123" }),
+        })
+      ).status,
+    ).toBe(401);
+
+    // Valid same-origin request forwards token ONLY to https://api.figma.com/v1/files/<key>/images.
+    const figmaRes = await fetch(new URL("/api/figma-images", app.url), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        origin: app.url.origin,
+        "X-Figma-Token": secretToken,
+      },
+      body: JSON.stringify({ fileKey: "FileKey42" }),
+    });
+
+    expect(figmaRes.status).toBe(200);
+    expect(figmaRes.headers.get("cache-control")).toBe("no-store");
+    const figmaBody = await figmaRes.text();
+    expect(figmaBody).toContain("figma-cdn.example/hash1.png");
+    expect(figmaBody).not.toContain(secretToken);
+    expect(figmaRequests).toEqual([
+      { url: "https://api.figma.com/v1/files/FileKey42/images", token: secretToken },
+    ]);
+
+    // Token must never be written anywhere in profile settings.
+    const settingsText = await readText(join(temp.root, "window.json"));
+    expect(settingsText ?? "").not.toContain(secretToken);
+  } finally {
+    await app.close();
+    await new Promise<void>((done) => imageServer.close(() => done()));
     await temp.remove();
   }
 });

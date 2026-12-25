@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./server/mcp": "./server/mcp.ts",
+    "./server/remote-image": "./server/remote-image.ts",
     "./desktop-protocol": "./src/desktop-protocol.ts",
     "./pdf-pages": "./src/pdf-pages.ts"
   },

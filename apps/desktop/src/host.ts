@@ -5,11 +5,17 @@ import { WebSocket, WebSocketServer } from "ws";
 import { Effect, Option, Redacted, Schema, Predicate } from "effect";
 import { createMcpBridge } from "@draftroom/editor/server/mcp";
 import {
+  createRemoteImageHandler,
+  remoteImagePath,
+  type RemoteImageOptions,
+} from "@draftroom/editor/server/remote-image";
+import {
   DesktopEvent,
   DesktopRequest,
   type DesktopCommand,
 } from "@draftroom/editor/desktop-protocol";
 import { bytes } from "./disk.ts";
+import { createFigmaImagesHandler, figmaImagesPath, type FigmaProxyFetch } from "./figma-proxy.ts";
 import { disk, windowState } from "./window-state.ts";
 import { documents } from "./documents.ts";
 import { localFonts } from "./local-fonts.ts";
@@ -154,15 +160,24 @@ function parseDesktopTabId(rawUrl: string | undefined, host: string): string | u
   }
 }
 
+/** Optional injectable network handlers for desktop host tests. */
+export type DesktopHostOptions = {
+  readonly remoteImage?: RemoteImageOptions;
+  readonly figmaFetch?: FigmaProxyFetch;
+};
+
 function createHost(
   dist: string,
   index: string,
   settings: Effect.Success<ReturnType<typeof windowState>>,
   catalog: Effect.Success<ReturnType<typeof localFonts>>,
   recovery: ReturnType<typeof createRecoveryStore>,
+  options?: DesktopHostOptions,
 ) {
   const key = Redacted.make(crypto.randomUUID());
   const mcp = createMcpBridge();
+  const remoteImageHandler = createRemoteImageHandler(options?.remoteImage);
+  const figmaImagesHandler = createFigmaImagesHandler(options?.figmaFetch);
   const ipc = new WebSocketServer({ noServer: true });
   const sessions = new Map<string, TabDocumentSession>();
   const sockets = new Set<Duplex>();
@@ -315,6 +330,10 @@ function createHost(
     }
 
     if (req.url === "/mcp") return mcp.request(req, res);
+
+    if (req.url === remoteImagePath) return remoteImageHandler(req, res);
+
+    if (req.url === figmaImagesPath) return figmaImagesHandler(req, res);
     res.setHeader("Cache-Control", "no-store");
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
@@ -562,7 +581,11 @@ function createHost(
 }
 
 /** The enclosing scope owns all watchers, MCP sessions and HTTP connections. */
-export const startDesktop = Effect.fn("desktop.start")(function* (directory: string, dist: string) {
+export const startDesktop = Effect.fn("desktop.start")(function* (
+  directory: string,
+  dist: string,
+  options?: DesktopHostOptions,
+) {
   const settings = yield* windowState(directory);
 
   const index = yield* disk("Build the editor with pnpm build before starting Draftroom.", () =>
@@ -575,7 +598,7 @@ export const startDesktop = Effect.fn("desktop.start")(function* (directory: str
 
   const fonts = yield* localFonts();
   const recovery = createRecoveryStore(directory);
-  const host = createHost(dist, html, settings, fonts, recovery);
+  const host = createHost(dist, html, settings, fonts, recovery, options);
   yield* Effect.addFinalizer(host.close);
 
   return yield* host.start;

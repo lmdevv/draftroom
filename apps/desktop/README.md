@@ -39,7 +39,7 @@ Each window hosts a tab strip above independent `WebContentsView` editor session
   - `CmdOrCtrl+R` — Reload tab (renames the selected layer instead when the editor has a selection)
   - `CmdOrCtrl+Shift+R` — Force Reload tab (runs paste-to-replace instead when the editor has a selection)
 - **Window bounds**: size and signed coordinates persist on move, resize, and shutdown and restore on restart.
-- **Security**: `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, typed preload bridges, Effect Schema IPC validation rejecting unknown fields, strict loopback CSP, and navigation/`window.open` restricted to the loopback app origin (external `http:`/`https:` links open in the OS browser).
+- **Security**: `contextIsolation: true`, `sandbox: true`, `nodeIntegration: false`, typed preload bridges, Effect Schema IPC validation rejecting unknown fields, strict loopback CSP, and navigation/`window.open` restricted to the loopback app origin (external `http:`/`https:` links open in the OS browser). Remote HTML image fallback (`/api/fetch-image`, SSRF-hardened) and Figma missing-image manifest lookup (`/api/figma-images`, forwarding `X-Figma-Token` strictly to `https://api.figma.com` without storing or logging it) run through the same-origin loopback host so the page CSP stays locked down.
 
 ## Local fonts and MCP
 
