@@ -52,14 +52,28 @@ const defaults = {
 
 type Paint = typeof defaults;
 
-type Context = { matrix: DOMMatrix; paint: Paint; opacity: number; hidden: boolean };
+type VectorEffect = "none" | "non-scaling-stroke";
 
-function context(element: Element, parent: Context) {
+type Context = {
+  matrix: DOMMatrix;
+  paint: Paint;
+  opacity: number;
+  hidden: boolean;
+  vectorEffect: VectorEffect;
+};
+
+function context(element: Element, parent: Context): Context | undefined {
   const inline = document.createElement("span").style;
   inline.cssText = element.getAttribute("style") ?? "";
 
   for (const key of inline) {
-    if (!Object.hasOwn(defaults, key) && key !== "opacity" && key !== "display") return undefined;
+    if (
+      !Object.hasOwn(defaults, key) &&
+      key !== "opacity" &&
+      key !== "display" &&
+      key !== "vector-effect"
+    )
+      return undefined;
   }
 
   const property = (name: string) =>
@@ -67,8 +81,14 @@ function context(element: Element, parent: Context) {
 
   const matrix = svgMatrix(parent.matrix, element.getAttribute("transform"));
   const opacity = svgAlpha(property("opacity") ?? "1");
+  const rawVectorEffect = property("vector-effect") ?? "none";
 
-  if (!matrix || opacity === undefined) return undefined;
+  if (
+    !matrix ||
+    opacity === undefined ||
+    (rawVectorEffect !== "none" && rawVectorEffect !== "non-scaling-stroke")
+  )
+    return undefined;
   const paint = { ...parent.paint };
 
   for (const key in defaults) {
@@ -82,10 +102,10 @@ function context(element: Element, parent: Context) {
     paint.visibility === "hidden" ||
     paint.visibility === "collapse";
 
-  return { matrix, paint, opacity, hidden };
+  return { matrix, paint, opacity, hidden, vectorEffect: rawVectorEffect };
 }
 
-function ink({ paint, matrix }: Context, element: Element, layer: Layer) {
+function ink({ paint, matrix, vectorEffect }: Context, element: Element, layer: Layer) {
   const resolve = (token: string) =>
     token === "none"
       ? null
@@ -119,12 +139,17 @@ function ink({ paint, matrix }: Context, element: Element, layer: Layer) {
     (fillRule !== "nonzero" && fillRule !== "evenodd")
   )
     return undefined;
-  const scale = Math.sqrt(Math.abs(matrix.a * matrix.d - matrix.b * matrix.c));
+
+  const scale =
+    vectorEffect === "non-scaling-stroke"
+      ? 1
+      : Math.sqrt(Math.abs(matrix.a * matrix.d - matrix.b * matrix.c));
 
   return {
     lineCap,
     lineJoin,
     fillRule,
+    vectorEffect: vectorEffect === "non-scaling-stroke" ? vectorEffect : undefined,
     fill: fill?.color ?? "#000000",
     fillEnabled: fill !== null,
     fillOpacity: (fill?.opacity ?? 1) * fillAlpha,
@@ -202,8 +227,15 @@ function supported(element: Element) {
     )
       continue;
 
+    if (attr.localName === "vector-effect") {
+      const mode = attr.value.trim();
+
+      if (mode !== "none" && mode !== "non-scaling-stroke") return false;
+      continue;
+    }
+
     if (
-      /^on|^(?:href|clip-path|mask|filter|stroke-dasharray|vector-effect)$/i.test(attr.localName) ||
+      /^on|^(?:href|clip-path|mask|filter|stroke-dasharray)$/i.test(attr.localName) ||
       /url\s*\(/i.test(attr.value)
     )
       return false;
@@ -238,6 +270,7 @@ function parse(
     opacity: 1,
     hidden: false,
     paint: defaults,
+    vectorEffect: "none",
   });
 
   if (!initial) return undefined;
@@ -302,13 +335,18 @@ function parse(
     const colors = ink(placement, element, layer);
 
     if (!layer.path || !colors) return undefined;
-    const { lineCap, lineJoin, fillRule, ...surface } = colors;
+    const { lineCap, lineJoin, fillRule, vectorEffect, ...surface } = colors;
+
+    const vectorPath =
+      vectorEffect === undefined
+        ? { ...layer.path, lineCap, lineJoin, fillRule }
+        : { ...layer.path, lineCap, lineJoin, fillRule, vectorEffect };
 
     return [
       {
         ...layer,
         ...surface,
-        path: { ...layer.path, lineCap, lineJoin, fillRule },
+        path: vectorPath,
         name: label(element, "Path"),
         opacity,
         hidden,

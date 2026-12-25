@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Struct } from "effect";
 import {
+  apply,
   newLayer,
   LayerId,
   fromSheet,
@@ -48,6 +49,7 @@ it.effect("reject incomplete and mismatched path records at both boundaries", ()
       { ...hull, path: { ...path, fillRule: "unknown" } },
       { ...hull, path: { ...path, lineCap: "triangle" } },
       { ...hull, path: { ...path, lineJoin: "invalid" } },
+      { ...hull, path: { ...path, vectorEffect: "non-scaling-size" } },
       { ...hull, path: { ...path, subpaths: [{ closed: true, nodes: path.nodes.slice(0, 2) }] } },
       { ...hull, path: { ...path, subpaths: [{ closed: false, nodes: [] }] } },
       { ...hull, path: { ...path, nodes: [...path.nodes, { x: 1, y: 1, incoming: { x: 2 } }] } },
@@ -76,6 +78,7 @@ it.effect(
           fillRule: "evenodd",
           lineCap: "square",
           lineJoin: "bevel",
+          vectorEffect: "non-scaling-stroke",
           subpaths: [
             {
               closed: true,
@@ -94,3 +97,78 @@ it.effect(
       assert.deepEqual(yield* decodeLayers(yield* encodeLayers([window])), [window]);
     }),
 );
+
+it("resizing a vector group container scales unpinned children and nested groups proportionally while respecting pins", () => {
+  const container: Layer = {
+    ...newLayer(LayerId.make("svg-root"), "Frame", { x: 0, y: 0, width: 200, height: 100 }),
+    group: true,
+  };
+
+  const nested: Layer = {
+    ...newLayer(
+      LayerId.make("svg-group"),
+      "Frame",
+      { x: 20, y: 10, width: 100, height: 50 },
+      container.id,
+    ),
+    group: true,
+  };
+
+  const childPath: Layer = {
+    ...hull,
+    id: LayerId.make("svg-path"),
+    parent: nested.id,
+    x: 10,
+    y: 5,
+    width: 80,
+    height: 40,
+  };
+
+  const pinnedBadge: Layer = {
+    ...newLayer(
+      LayerId.make("pinned"),
+      "Rectangle",
+      { x: 160, y: 10, width: 20, height: 20 },
+      container.id,
+    ),
+    pins: { horizontal: "end", vertical: "start" },
+  };
+
+  const next = apply(
+    { version: 1, name: "Vector group", layers: [container, nested, childPath, pinnedBadge] },
+    { kind: "change", edits: new Map([[container.id, { width: 400, height: 150 }]]) },
+  );
+
+  const [nextRoot, nextNested, nextPath, nextPinned] = next.layers;
+
+  assert.equal(nextRoot?.width, 400);
+  assert.equal(nextRoot?.height, 150);
+  assert.deepEqual(
+    {
+      x: nextNested?.x,
+      y: nextNested?.y,
+      width: nextNested?.width,
+      height: nextNested?.height,
+    },
+    { x: 40, y: 15, width: 200, height: 75 },
+  );
+  assert.deepEqual(
+    {
+      x: nextPath?.x,
+      y: nextPath?.y,
+      width: nextPath?.width,
+      height: nextPath?.height,
+    },
+    { x: 20, y: 7.5, width: 160, height: 60 },
+  );
+  // Pinned child follows its end/start constraints instead of proportional group scaling.
+  assert.deepEqual(
+    {
+      x: nextPinned?.x,
+      y: nextPinned?.y,
+      width: nextPinned?.width,
+      height: nextPinned?.height,
+    },
+    { x: 360, y: 10, width: 20, height: 20 },
+  );
+});

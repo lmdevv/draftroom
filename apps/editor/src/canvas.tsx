@@ -8,8 +8,10 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type Dispatch,
   type SetStateAction,
   type PointerEvent,
@@ -41,7 +43,7 @@ import {
 import { flowInsertion } from "./flow-insertion.ts";
 import { transformSelection, type TransformHandle } from "./handle-motion.ts";
 import { TransformHandles, handleAt } from "./transform-handles.tsx";
-import { selectionBounds } from "./viewport.ts";
+import { selectionBounds, visibleRootIds, visibleWorldBounds } from "./viewport.ts";
 import { gradientDrag } from "./gradient-handles.tsx";
 import { SelectionProjection } from "./selection-projection.tsx";
 import { visibleGuide } from "./layout-guides.ts";
@@ -283,8 +285,7 @@ function destination(
 }
 
 /** Read the browser units before the deltas. One line defaults to an em for normal line height. */
-function wheelInput(event: WheelEvent, stage: HTMLElement): WheelInput {
-  const box = stage.getBoundingClientRect();
+function wheelInput(event: WheelEvent, stage: HTMLElement, box: DOMRect): WheelInput {
   let unitX = 1;
   let unitY = 1;
 
@@ -309,6 +310,32 @@ function wheelInput(event: WheelEvent, stage: HTMLElement): WheelInput {
     pinch: event.ctrlKey || event.metaKey,
     horizontal: event.shiftKey,
   };
+}
+
+function marqueeResult(
+  current: Extract<Gesture, { kind: "marquee" }>,
+  end: Point,
+  selection: ReadonlySet<LayerId>,
+  camera: Camera,
+) {
+  const base = new Set(current.additive ? selection : []);
+
+  if (current.start.x === end.x && current.start.y === end.y) {
+    if (current.click !== undefined) {
+      if (base.has(current.click)) base.delete(current.click);
+      else base.add(current.click);
+    }
+
+    return base;
+  }
+
+  return marqueeSelection(
+    current.scene,
+    toWorld(camera, current.start),
+    toWorld(camera, end),
+    current.deep,
+    base,
+  );
 }
 
 export function Canvas({
@@ -337,6 +364,7 @@ export function Canvas({
   resizeSelection,
 }: View) {
   const stage = useRef<HTMLDivElement>(null);
+  const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
   const [gesture, start] = useState<Gesture | null>(null);
   const [picker, setPicker] = useState<Picker | null>(null);
 
@@ -345,6 +373,28 @@ export function Canvas({
     guides: GuideFrame | null;
     gradient?: { snapped: boolean; value: string | undefined };
   } | null>(null);
+
+  useLayoutEffect(() => {
+    const element = stage.current;
+
+    if (element === null) return undefined;
+
+    const sync = (width: number, height: number) =>
+      setStageSize((current) =>
+        current.width === width && current.height === height ? current : { width, height },
+      );
+
+    sync(element.clientWidth, element.clientHeight);
+
+    const observer = new ResizeObserver(([entry]) => {
+      if (entry === undefined) return;
+      sync(entry.contentRect.width, entry.contentRect.height);
+    });
+
+    observer.observe(element);
+
+    return () => observer.disconnect();
+  }, []);
 
   const pen = usePen({
     doc,
@@ -360,59 +410,58 @@ export function Canvas({
   const pending = drop?.motion ?? pen.preview;
   const [editing, setEditing] = useState<{ kind: "title" | "text"; id: LayerId } | null>(null);
 
-  const editor: InlineTextEditor | null =
-    editing?.kind !== "text"
-      ? null
-      : {
-          id: editing.id,
-          render: (layer) => <InlineText layer={layer} finish={() => setEditing(null)} />,
-        };
+  const editor: InlineTextEditor | null = useMemo(
+    () =>
+      editing?.kind !== "text"
+        ? null
+        : {
+            id: editing.id,
+            render: (layer) => <InlineText layer={layer} finish={() => setEditing(null)} />,
+          },
+    [editing],
+  );
 
-  const previewDoc =
-    pending === null ? doc : apply(doc, pending.kind === "copy" ? pending.command : pending);
+  const previewDoc = useMemo(
+    () =>
+      pending === null ? doc : apply(doc, pending.kind === "copy" ? pending.command : pending),
+    [doc, pending],
+  );
 
-  const active = indexScene(previewDoc);
+  const active = useMemo(() => indexScene(previewDoc), [previewDoc]);
   const zoomFactor = temporaryZoomFactor(temporaryNavigation);
 
   const panning =
     temporaryNavigation === "pan" || (temporaryNavigation === null && tool === "Hand");
 
-  function marqueeResult(current: Extract<Gesture, { kind: "marquee" }>, end: Point) {
-    const base = new Set(current.additive ? selection : []);
+  const marqueeGesture = gesture?.kind === "marquee" ? gesture : null;
 
-    if (current.start.x === end.x && current.start.y === end.y) {
-      if (current.click !== undefined) {
-        if (base.has(current.click)) base.delete(current.click);
-        else base.add(current.click);
-      }
+  const marked = useMemo(
+    () =>
+      marqueeGesture === null
+        ? selection
+        : marqueeResult(marqueeGesture, marqueeGesture.end, selection, camera),
+    [marqueeGesture, camera, selection],
+  );
 
-      return base;
-    }
+  const outlines = useMemo(() => {
+    if (pen.active) return new Set<LayerId>();
 
-    return marqueeSelection(
-      current.scene,
-      toWorld(camera, current.start),
-      toWorld(camera, end),
-      current.deep,
-      base,
-    );
-  }
-
-  const marked = gesture?.kind === "marquee" ? marqueeResult(gesture, gesture.end) : selection;
-
-  const outlines =
-    pending?.kind === "copy"
+    return pending?.kind === "copy"
       ? new Set(pending.roots)
       : new Set(editableRoots(doc.layers, marked).map((layer) => layer.id));
+  }, [doc.layers, marked, pen.active, pending]);
 
-  if (pen.active) outlines.clear();
-  const guided = new Set<LayerId>();
+  const guided = useMemo(() => {
+    const result = new Set<LayerId>();
 
-  if (showGuides) {
-    for (const layer of previewDoc.layers) {
-      if (layer.layoutGuides?.some(visibleGuide) === true) guided.add(layer.id);
+    if (showGuides) {
+      for (const layer of previewDoc.layers) {
+        if (layer.layoutGuides?.some(visibleGuide) === true) result.add(layer.id);
+      }
     }
-  }
+
+    return result;
+  }, [previewDoc.layers, showGuides]);
 
   const editingPaint =
     gradientEditing &&
@@ -420,18 +469,29 @@ export function Canvas({
     outlines.size === 1 &&
     (gesture === null || gesture.kind === "gradient");
 
-  const projected = new Set<LayerId>();
+  const projected = useMemo(() => {
+    const result = new Set<LayerId>();
 
-  for (const id of outlines) {
-    if (
-      editingPaint ||
-      ancestry(active, id).some(
-        (layer) =>
-          layer.opacity < 1 || (layer.blur ?? 0) > 0 || (layer.blendMode ?? "normal") !== "normal",
+    for (const id of outlines) {
+      if (
+        editingPaint ||
+        ancestry(active, id).some(
+          (layer) =>
+            layer.opacity < 1 ||
+            (layer.blur ?? 0) > 0 ||
+            (layer.blendMode ?? "normal") !== "normal",
+        )
       )
-    )
-      projected.add(id);
-  }
+        result.add(id);
+    }
+
+    return result;
+  }, [active, editingPaint, outlines]);
+
+  const treeSelection = useMemo(
+    () => (projected.size === 0 ? outlines : outlines.difference(projected)),
+    [outlines, projected],
+  );
 
   function edit(id?: LayerId) {
     if (
@@ -478,15 +538,36 @@ export function Canvas({
   const lastDrag = useRef<DragPointer | null>(null);
   const keepParent = useRef(false);
   const copies = useRef<ReturnType<typeof prepareCopies> | null>(null);
+  const dragMoved = useRef(false);
+  const moveFrame = useRef<number | null>(null);
+
+  const pendingMove = useRef<{
+    readonly gesture: Gesture;
+    readonly point: Point;
+    readonly pointer: DragPointer;
+  } | null>(null);
+
+  function cancelPendingMove() {
+    if (moveFrame.current !== null) {
+      cancelAnimationFrame(moveFrame.current);
+      moveFrame.current = null;
+    }
+
+    pendingMove.current = null;
+  }
 
   function cancel() {
+    cancelPendingMove();
     pen.cancel();
     lastDrag.current = null;
     copies.current = null;
     keepParent.current = false;
+    dragMoved.current = false;
     start(null);
     preview(null);
   }
+
+  useEffect(() => cancelPendingMove, []);
 
   const cancelOnBlur = useEffectEvent(cancel);
 
@@ -510,6 +591,7 @@ export function Canvas({
 
       // A modifier can change the drop even with a stationary pointer.
       if (lastDrag.current !== null) {
+        cancelPendingMove();
         preview(
           drag(gesture, {
             ...lastDrag.current,
@@ -558,6 +640,26 @@ export function Canvas({
 
     if (element === null) return undefined;
 
+    const queue: WheelInput[] = [];
+    let frame: number | null = null;
+    let cachedBox: DOMRect | null = null;
+
+    const flush = () => {
+      frame = null;
+      cachedBox = null;
+
+      if (queue.length === 0) return;
+      const batch = queue.splice(0);
+
+      setCamera((current) => {
+        let next = current;
+
+        for (const item of batch) next = wheelCamera(next, item, wheelOptions);
+
+        return next;
+      });
+    };
+
     const wheel = (event: WheelEvent) => {
       if (
         !event.ctrlKey &&
@@ -569,14 +671,18 @@ export function Canvas({
       event.preventDefault();
 
       if (gesture !== null) return;
-      const input = wheelInput(event, element);
-
-      setCamera((current) => wheelCamera(current, input, wheelOptions));
+      cachedBox ??= element.getBoundingClientRect();
+      queue.push(wheelInput(event, element, cachedBox));
+      frame ??= requestAnimationFrame(flush);
     };
 
     element.addEventListener("wheel", wheel, { passive: false });
 
-    return () => element.removeEventListener("wheel", wheel);
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      queue.length = 0;
+      element.removeEventListener("wheel", wheel);
+    };
   }, [wheelOptions, setCamera, gesture]);
 
   function begin(e: PointerEvent<HTMLDivElement>) {
@@ -832,6 +938,24 @@ export function Canvas({
     return movement(current, end, e.shiftKey, e.altKey, e.ctrlKey || e.metaKey, fillIndex);
   }
 
+  function flushMove() {
+    moveFrame.current = null;
+    const queued = pendingMove.current;
+    pendingMove.current = null;
+
+    if (queued === null) return;
+    const { gesture: activeGesture, point, pointer } = queued;
+
+    if (activeGesture.kind === "pan") {
+      setCamera({
+        ...activeGesture.camera,
+        x: activeGesture.camera.x + point.x - activeGesture.start.x,
+        y: activeGesture.camera.y + point.y - activeGesture.start.y,
+      });
+    } else if (activeGesture.kind === "marquee") start({ ...activeGesture, end: point });
+    else preview(drag(activeGesture, pointer));
+  }
+
   function move(e: PointerEvent<HTMLDivElement>) {
     if (e.isPrimary && gesture === null && pen.active) {
       pen.move(toWorld(camera, location(e)), e.altKey, false);
@@ -841,22 +965,25 @@ export function Canvas({
 
     if (!e.isPrimary || gesture === null) return;
     const point = location(e);
+    const { currentTarget, clientX, clientY, shiftKey, altKey, ctrlKey, metaKey } = e;
 
-    if (gesture.kind === "pan") {
-      setCamera({
-        ...gesture.camera,
-        x: gesture.camera.x + point.x - gesture.start.x,
-        y: gesture.camera.y + point.y - gesture.start.y,
-      });
-    } else if (gesture.kind === "marquee") start({ ...gesture, end: point });
-    else {
-      if (gesture.kind !== "draw") {
-        const { currentTarget, clientX, clientY, shiftKey, altKey, ctrlKey, metaKey } = e;
-        lastDrag.current = { currentTarget, clientX, clientY, shiftKey, altKey, ctrlKey, metaKey };
-      }
+    const pointer: DragPointer = {
+      currentTarget,
+      clientX,
+      clientY,
+      shiftKey,
+      altKey,
+      ctrlKey,
+      metaKey,
+    };
 
-      preview(drag(gesture, e));
-    }
+    dragMoved.current = true;
+
+    if (gesture.kind !== "pan" && gesture.kind !== "marquee" && gesture.kind !== "draw")
+      lastDrag.current = pointer;
+
+    pendingMove.current = { gesture, point, pointer };
+    moveFrame.current ??= requestAnimationFrame(flushMove);
   }
 
   function finish(e: PointerEvent<HTMLDivElement>) {
@@ -867,9 +994,21 @@ export function Canvas({
     }
 
     if (!e.isPrimary || gesture === null) return;
+    const hadMotion = dragMoved.current;
+    cancelPendingMove();
 
-    if (gesture.kind === "marquee") setSelection(marqueeResult(gesture, location(e)));
-    else if (gesture.kind !== "pan" && (gesture.kind === "draw" || pending !== null)) {
+    if (gesture.kind === "pan") {
+      if (hadMotion) {
+        const point = location(e);
+        setCamera({
+          ...gesture.camera,
+          x: gesture.camera.x + point.x - gesture.start.x,
+          y: gesture.camera.y + point.y - gesture.start.y,
+        });
+      }
+    } else if (gesture.kind === "marquee")
+      setSelection(marqueeResult(gesture, location(e), selection, camera));
+    else if (gesture.kind === "draw" || pending !== null || hadMotion) {
       const command = drag(gesture, e)?.motion ?? null;
 
       if (command?.kind === "copy") commitCopies(command);
@@ -883,6 +1022,95 @@ export function Canvas({
 
     cancel();
   }
+
+  const rootLayerList = active.children.get(null);
+
+  const visibleRoots = useMemo(() => {
+    if (
+      pen.active ||
+      gesture?.kind === "marquee" ||
+      gesture?.kind === "draw" ||
+      rootLayerList === undefined ||
+      rootLayerList.length <= 1
+    )
+      return undefined;
+
+    const viewport = visibleWorldBounds(camera, stageSize.width, stageSize.height);
+
+    if (viewport === undefined) return undefined;
+
+    const pinned = new Set<LayerId>();
+
+    const pinBranch = (id: LayerId | null | undefined) => {
+      if (id === null || id === undefined) return;
+      const chain = ancestry(active, id);
+      const top = chain.at(-1);
+
+      if (top !== undefined) pinned.add(top.id);
+    };
+
+    for (const id of outlines) pinBranch(id);
+
+    for (const id of selection) pinBranch(id);
+    pinBranch(editing?.id);
+
+    if (pending !== null) {
+      if (pending.kind === "copy") {
+        for (const id of pending.roots) pinBranch(id);
+      } else if (pending.kind === "reparent") {
+        pinBranch(pending.parent);
+
+        for (const id of pending.placements.keys()) pinBranch(id);
+      } else if (pending.kind === "insert") {
+        pinBranch(pending.id);
+      } else if (pending.kind === "change") {
+        for (const id of pending.edits.keys()) pinBranch(id);
+      }
+    }
+
+    for (const root of rootLayerList) {
+      if (
+        root.hidden ||
+        root.widthSizing !== undefined ||
+        root.heightSizing !== undefined ||
+        root.overflow === "scroll"
+      )
+        pinned.add(root.id);
+    }
+
+    return visibleRootIds(active, viewport, pinned);
+  }, [
+    active,
+    camera,
+    editing,
+    gesture?.kind,
+    outlines,
+    pen.active,
+    pending,
+    rootLayerList,
+    selection,
+    stageSize,
+  ]);
+
+  let culledCount = 0;
+
+  if (visibleRoots !== undefined && rootLayerList !== undefined) {
+    for (const root of rootLayerList) {
+      if (!root.hidden && !visibleRoots.has(root.id)) culledCount += 1;
+    }
+  }
+
+  const cameraStyle = {
+    "--canvas-pixel": String(1 / camera.zoom) + "px",
+    transform:
+      "translate(" +
+      String(camera.x) +
+      "px," +
+      String(camera.y) +
+      "px) scale(" +
+      String(camera.zoom) +
+      ")",
+  } satisfies CSSProperties & { readonly "--canvas-pixel": string };
 
   const cursor =
     pending?.kind === "copy"
@@ -1002,30 +1230,27 @@ export function Canvas({
       >
         <div
           className="camera"
-          style={{
-            transform:
-              "translate(" +
-              String(camera.x) +
-              "px," +
-              String(camera.y) +
-              "px) scale(" +
-              String(camera.zoom) +
-              ")",
-          }}
+          data-culled={culledCount > 0 ? culledCount : undefined}
+          style={cameraStyle}
         >
           {renderTree(
             active,
             null,
-            projected.size === 0 ? outlines : outlines.difference(projected),
+            treeSelection,
             camera.zoom,
             editor,
             pending?.kind === "copy" ? pending.marker : pending,
             outlines.size === 1,
+            visibleRoots,
           )}
           {pen.overlay}
           {active.children
             .get(null)
-            ?.filter(isVisibleArtboard)
+            ?.filter(
+              (layer) =>
+                isVisibleArtboard(layer) &&
+                (visibleRoots === undefined || visibleRoots.has(layer.id)),
+            )
             .map((layer) => (
               <ArtboardTitle
                 working={working?.has(layer.id) === true}
@@ -1159,7 +1384,7 @@ function SelectionOverlay({
       observer.disconnect();
       stage.removeEventListener("scroll", refresh, true);
     };
-  }, [doc, zoom]);
+  }, [doc]);
 
   const group =
     scene !== undefined && outlines.size > 1 ? selectionBounds(scene, outlines) : undefined;

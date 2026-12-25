@@ -1,10 +1,40 @@
 import { visibleStroke, type Layer, type VectorPath } from "@draftroom/core";
-import type { CSSProperties } from "react";
+import { memo, type CSSProperties } from "react";
 import { Predicate } from "effect";
 import { pathData, sizedContours } from "./path-geometry.ts";
 import { hasStack, stackStyle } from "./stack-style.ts";
 
-function artwork(layer: Layer, path: VectorPath) {
+/** Resolved native SVG path geometry, paint attributes, and optional rich-fill clip surface. */
+export type PathArtwork = {
+  readonly ink: {
+    readonly d: string;
+    readonly fill: string;
+    readonly fillOpacity: number;
+    readonly stroke: string;
+    readonly strokeWidth: number;
+    readonly strokeOpacity: number;
+    readonly fillRule: "evenodd" | "nonzero";
+    readonly strokeLinecap: "butt" | "round" | "square";
+    readonly strokeLinejoin: "round" | "bevel" | "miter";
+    readonly vectorEffect?: "non-scaling-stroke";
+  };
+  readonly surface: CSSProperties | undefined;
+  readonly viewport: {
+    readonly viewBox: string;
+    readonly width: "100%";
+    readonly height: "100%";
+    readonly preserveAspectRatio: "none";
+    readonly overflow: "visible";
+  };
+};
+
+/**
+ * Resolve native vector path coordinates and SVG presentation attributes for a resized layer.
+ *
+ * Contours project into the layer's exact `width × height` viewBox so non-uniform container
+ * resizing scales geometry proportionally while keeping uniform stroke widths undistorted.
+ */
+export function pathArtwork(layer: Layer, path: VectorPath): PathArtwork {
   const line = visibleStroke(layer.border);
 
   const d = sizedContours(path, layer)
@@ -22,7 +52,7 @@ function artwork(layer: Layer, path: VectorPath) {
       }
     : undefined;
 
-  const ink = {
+  const baseInk = {
     d,
     fill: rich
       ? "transparent"
@@ -38,6 +68,11 @@ function artwork(layer: Layer, path: VectorPath) {
     strokeLinejoin: path.lineJoin ?? "round",
   } as const;
 
+  const ink: PathArtwork["ink"] =
+    path.vectorEffect === "non-scaling-stroke"
+      ? { ...baseInk, vectorEffect: "non-scaling-stroke" }
+      : baseInk;
+
   return {
     ink,
     surface,
@@ -52,8 +87,14 @@ function artwork(layer: Layer, path: VectorPath) {
 }
 
 /** Shape hit testing follows the painted curve, including open strokes. */
-export function PathArt({ layer, path }: { layer: Layer; path: VectorPath }) {
-  const { viewport, surface, ink } = artwork(layer, path);
+export const PathArt = memo(function PathArt({
+  layer,
+  path,
+}: {
+  readonly layer: Layer;
+  readonly path: VectorPath;
+}) {
+  const { viewport, surface, ink } = pathArtwork(layer, path);
 
   return (
     <svg {...viewport} style={{ display: "block", pointerEvents: "none" }}>
@@ -65,7 +106,7 @@ export function PathArt({ layer, path }: { layer: Layer; path: VectorPath }) {
       <path {...ink} style={{ pointerEvents: layer.locked ? "none" : "visiblePainted" }} />
     </svg>
   );
-}
+});
 
 const namespace = "http://www.w3.org/2000/svg";
 
@@ -76,7 +117,7 @@ export function pathElement(
   path: VectorPath,
   style?: (element: HTMLElement, properties: CSSProperties) => void,
 ) {
-  const { viewport, surface, ink } = artwork(layer, path);
+  const { viewport, surface, ink } = pathArtwork(layer, path);
   const svg = doc.createElementNS(namespace, "svg");
 
   for (const [key, value] of Object.entries(viewport)) svg.setAttribute(key, value);

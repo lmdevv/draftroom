@@ -1,6 +1,6 @@
-import { clampZoom, type Camera, type LayerId } from "@draftroom/core";
+import { clampZoom, type Box, type Camera, type Layer, type LayerId } from "@draftroom/core";
 import { ancestry, type Scene } from "./geometry.ts";
-import { enclosingBox, relativePose } from "./hierarchy.ts";
+import { enclosingBox, exportBounds, relativePose } from "./hierarchy.ts";
 
 /** Visible world bounds, including nested rotation, measured layout and scroll offsets. */
 export function selectionBounds(scene: Scene, ids: ReadonlySet<LayerId>) {
@@ -44,4 +44,118 @@ export function fit(
     y: height / 2 - 18 - (box.y + box.height / 2) * zoom,
     zoom,
   };
+}
+
+/** Project the viewport rectangle with a screen-pixel overscan margin into world coordinates. */
+export function visibleWorldBounds(
+  camera: Camera,
+  width: number,
+  height: number,
+  marginPx?: number,
+): Box | undefined {
+  if (
+    !Number.isFinite(width) ||
+    !Number.isFinite(height) ||
+    !Number.isFinite(camera.zoom) ||
+    width <= 0 ||
+    height <= 0 ||
+    camera.zoom <= 0
+  )
+    return undefined;
+
+  const pad = marginPx ?? Math.max(160, Math.min(480, Math.max(width, height) * 0.25));
+  const left = (-pad - camera.x) / camera.zoom;
+  const top = (-pad - camera.y) / camera.zoom;
+  const right = (width + pad - camera.x) / camera.zoom;
+  const bottom = (height + pad - camera.y) / camera.zoom;
+
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+function paintedLayerBounds(layer: Layer): Box {
+  const base = exportBounds(layer);
+  const blurPad = (layer.blur ?? 0) * 3;
+  let left = base.x - blurPad;
+  let top = base.y - blurPad;
+  let right = base.x + base.width + blurPad;
+  let bottom = base.y + base.height + blurPad;
+
+  for (const shadow of layer.shadows ?? []) {
+    if (!shadow.visible || shadow.inset) continue;
+    const reach = shadow.blur * 3 + Math.max(0, shadow.spread);
+    left = Math.min(left, base.x + shadow.x - reach);
+    top = Math.min(top, base.y + shadow.y - reach);
+    right = Math.max(right, base.x + base.width + shadow.x + reach);
+    bottom = Math.max(bottom, base.y + base.height + shadow.y + reach);
+  }
+
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+function mergeBounds(first: Box, second: Box): Box {
+  const left = Math.min(first.x, second.x);
+  const top = Math.min(first.y, second.y);
+  const right = Math.max(first.x + first.width, second.x + second.width);
+  const bottom = Math.max(first.y + first.height, second.y + second.height);
+
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/**
+ * Conservative world-space paint bounds for one root branch, including borders, shadows,
+ * blurs, rotation, and descendants of unclipped frames (`overflow === "visible"`).
+ */
+export function branchBounds(scene: Scene, root: Layer): Box {
+  let bounds = paintedLayerBounds(root);
+
+  if (root.kind !== "Frame" || root.overflow !== "visible") return bounds;
+
+  const stack: Layer[] = [...(scene.children.get(root.id) ?? [])];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (current === undefined || current.hidden) continue;
+    const pose = relativePose(scene, current, null, { x: 0, y: 0 });
+    bounds = mergeBounds(bounds, paintedLayerBounds({ ...current, ...pose }));
+
+    if (current.kind === "Frame" && current.overflow === "visible") {
+      for (const child of scene.children.get(current.id) ?? []) stack.push(child);
+    }
+  }
+
+  return bounds;
+}
+
+function intersects(first: Box, second: Box): boolean {
+  return (
+    first.x <= second.x + second.width &&
+    first.x + first.width >= second.x &&
+    first.y <= second.y + second.height &&
+    first.y + first.height >= second.y
+  );
+}
+
+/**
+ * Determine which visible root layers intersect the world viewport or must remain mounted.
+ *
+ * Roots in `pinned` (selected, edited, drag targets, or responsive/scrolling containers) stay
+ * mounted regardless of viewport position so measurements and editing gestures remain exact.
+ */
+export function visibleRootIds(
+  scene: Scene,
+  viewport: Box,
+  pinned: ReadonlySet<LayerId>,
+): ReadonlySet<LayerId> {
+  const visible = new Set<LayerId>();
+
+  for (const root of scene.children.get(null) ?? []) {
+    if (root.hidden) continue;
+
+    if (pinned.has(root.id) || intersects(branchBounds(scene, root), viewport)) {
+      visible.add(root.id);
+    }
+  }
+
+  return visible;
 }

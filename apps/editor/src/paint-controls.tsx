@@ -361,6 +361,28 @@ const placements = [
   { value: "outside", label: "Outside" },
 ] as const;
 
+const lineCaps = [
+  { value: "round", label: "Round" },
+  { value: "butt", label: "Butt" },
+  { value: "square", label: "Square" },
+] as const;
+
+const lineJoins = [
+  { value: "round", label: "Round" },
+  { value: "bevel", label: "Bevel" },
+  { value: "miter", label: "Miter" },
+] as const;
+
+const fillRules = [
+  { value: "nonzero", label: "Nonzero" },
+  { value: "evenodd", label: "Even-odd" },
+] as const;
+
+const strokeScalingOptions = [
+  { value: "none", label: "Scale with zoom" },
+  { value: "non-scaling-stroke", label: "Fixed on screen" },
+] as const;
+
 function StrokeEditor({
   first,
   sample,
@@ -469,6 +491,52 @@ function StrokeEditor({
           max={100}
           onCommit={(value) => change({ opacity: value / 100 })}
         />
+        {first.path !== undefined ? (
+          <>
+            <SelectField
+              label="Line cap"
+              options={lineCaps}
+              value={first.path.lineCap ?? "round"}
+              onChange={(lineCap) => {
+                if (first.path !== undefined)
+                  update(first.id, { path: { ...first.path, lineCap } });
+              }}
+            />
+            <SelectField
+              label="Line join"
+              options={lineJoins}
+              value={first.path.lineJoin ?? "round"}
+              onChange={(lineJoin) => {
+                if (first.path !== undefined)
+                  update(first.id, { path: { ...first.path, lineJoin } });
+              }}
+            />
+            <SelectField
+              label="Fill rule"
+              options={fillRules}
+              value={first.path.fillRule ?? "nonzero"}
+              onChange={(fillRule) => {
+                if (first.path !== undefined)
+                  update(first.id, { path: { ...first.path, fillRule } });
+              }}
+            />
+            <SelectField
+              label="Stroke scaling"
+              options={strokeScalingOptions}
+              value={first.path.vectorEffect ?? "none"}
+              onChange={(vectorEffect) => {
+                if (first.path === undefined) return;
+
+                const nextPath =
+                  vectorEffect === "non-scaling-stroke"
+                    ? { ...first.path, vectorEffect }
+                    : Struct.omit(first.path, ["vectorEffect"]);
+
+                update(first.id, { path: nextPath });
+              }}
+            />
+          </>
+        ) : null}
         {!text && !path ? (
           <>
             <SelectField
