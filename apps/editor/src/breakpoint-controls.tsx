@@ -1,3 +1,4 @@
+import { RichText } from "./rich-text.tsx";
 import "./breakpoint-controls.css";
 import { useRef, useState, type ReactElement, type ReactNode, type SubmitEvent } from "react";
 import { Check, Columns3, Minus, Plus } from "lucide-react";
@@ -358,9 +359,9 @@ function renderPreviewBranch(scene: Scene, node: Layer, parent: Layer | undefine
         <span
           className="copy"
           data-final-line={node.text === "" || node.text.endsWith("\n") ? true : undefined}
-          style={{ ...typeStyle(type), ...textBox(type) }}
+          style={{ ...typeStyle(type, node.runs), ...textBox(type) }}
         >
-          {node.text}
+          <RichText text={node.text} runs={node.runs} type={type} />
         </span>
       ) : null}
       {frame ? (

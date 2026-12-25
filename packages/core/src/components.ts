@@ -1,3 +1,4 @@
+import { applyTextEdit } from "./rich-text.ts";
 import { Array as Arr, Effect, Equal, Schema, Struct } from "effect";
 import { indexBranches } from "./copy.ts";
 import {
@@ -188,7 +189,8 @@ const typeFields = ["typography", "fontSize", "bold", "typographyToken"] as cons
 function capture(before: Layer, node: Layer, existing: SlotOverrides): SlotOverrides {
   let result = existing;
 
-  if (before.text !== node.text) result = { ...result, text: node.text };
+  if (before.text !== node.text || !Equal.equals(before.runs, node.runs))
+    result = { ...result, text: node.text, runs: node.runs ?? [] };
 
   if (before.hidden !== node.hidden) result = { ...result, hidden: node.hidden };
 
@@ -208,6 +210,9 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
   if (!override) return node;
   const { fill, typography, ...rest } = override;
   let result = { ...node, ...rest };
+
+  if (override.text !== undefined && override.runs === undefined && node.runs !== undefined)
+    result = { ...result, runs: applyTextEdit(node.text, override.text, node.runs) };
 
   if (fill) result = { ...Struct.omit(result, paints), ...fill };
 
@@ -510,7 +515,7 @@ function reset(
   field: { slot: LayerId; key: keyof SlotOverrides },
 ): Overrides {
   const { slot, key } = field;
-  const rest = Struct.omit(overrides[slot] ?? {}, [key]);
+  const rest = Struct.omit(overrides[slot] ?? {}, key === "text" ? ["text", "runs"] : [key]);
 
   return Object.keys(rest).length === 0
     ? Struct.omit(overrides, [slot])
@@ -672,9 +677,18 @@ function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefin
       )
         return undefined;
 
+      let value = { ...node.overrides?.[slot], ...command.value };
+
+      if (
+        command.value.text !== undefined &&
+        command.value.runs === undefined &&
+        target.runs !== undefined
+      )
+        value = { ...value, runs: applyTextEdit(target.text, command.value.text, target.runs) };
+
       return revise(file, {
         ...node,
-        overrides: { ...node.overrides, [slot]: { ...node.overrides?.[slot], ...command.value } },
+        overrides: { ...node.overrides, [slot]: value },
       });
     }
 

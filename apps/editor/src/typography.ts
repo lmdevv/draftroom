@@ -2,6 +2,7 @@ import {
   typographyOf,
   type Layer,
   type Typography,
+  type TextRun,
   type Patch,
   type LayerId,
 } from "@draftroom/core";
@@ -9,7 +10,7 @@ import { editedWeight, webFontFor, webFonts } from "./web-fonts.ts";
 import type { CSSProperties } from "react";
 
 /** The editor, measurement span and displayed label use identical font metrics. */
-export function typeStyle(style: Typography): CSSProperties {
+export function typeStyle(style: Typography, runs?: Layer["runs"]): CSSProperties {
   const face = webFontFor(style.family);
   const tracking = Number.parseFloat(style.letterSpacing);
 
@@ -21,7 +22,7 @@ export function typeStyle(style: Typography): CSSProperties {
     lineHeight: style.lineHeight,
     textAlign: style.align,
     textTransform: style.transform,
-    textDecoration: style.decoration,
+    textDecoration: (runs?.length ?? 0) > 0 ? "none" : style.decoration,
   };
 }
 
@@ -130,4 +131,16 @@ export function textShortcuts(event: KeyboardEvent, layers: readonly Layer[]) {
   }
 
   return edits;
+}
+
+/** Scope decorations to each segment because CSS paints ancestor decorations across all inline descendants. */
+export function runStyle(run: TextRun, type: Typography): CSSProperties {
+  return {
+    fontWeight: run.weight ?? (run.bold === undefined ? undefined : run.bold ? 800 : 400),
+    fontStyle: run.italic === undefined ? undefined : run.italic ? "italic" : "normal",
+    color: run.color ?? (run.href === undefined ? undefined : "inherit"),
+    textDecoration:
+      run.decoration ??
+      (run.href !== undefined && type.decoration === "none" ? "underline" : type.decoration),
+  };
 }

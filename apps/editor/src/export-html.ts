@@ -10,6 +10,7 @@ import {
   isShaderFill,
   resizeArtboardToWidth,
   sortBreakpoints,
+  segmentText,
   typographyOf,
   type ComponentProp,
   type Camera,
@@ -20,7 +21,7 @@ import type { CSSProperties } from "react";
 import { indexScene, type Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
-import { textBox, typeStyle } from "./typography.ts";
+import { runStyle, textBox, typeStyle } from "./typography.ts";
 
 import { webFontFor, type WebFamily } from "./web-fonts.ts";
 
@@ -359,7 +360,7 @@ function render(
 
       if (family !== undefined)
         styles.add(fontLoaders[family][type.italic === true ? "italic" : "normal"]);
-      style(element, { margin: 0, fontSize: node.fontSize, ...typeStyle(type) });
+      style(element, { margin: 0, fontSize: node.fontSize, ...typeStyle(type, node.runs) });
       const copy = doc.createElement("span");
       style(copy, {
         display: "block",
@@ -367,7 +368,32 @@ function render(
         overflowWrap: "break-word",
         ...textBox(type),
       });
-      copy.textContent = node.text;
+
+      if (node.runs && node.runs.length > 0) {
+        if (target === "html") copy.dataset.draftroomDecoration = type.decoration;
+
+        for (const run of segmentText(node.text, node.runs)) {
+          const part = doc.createElement(run.href === undefined ? "span" : "a");
+
+          if (run.href !== undefined) {
+            part.setAttribute("href", run.href);
+            part.setAttribute("rel", "noopener noreferrer");
+          }
+
+          if (family !== undefined && run.italic !== undefined)
+            styles.add(fontLoaders[family][run.italic ? "italic" : "normal"]);
+
+          if (target === "html") {
+            if (run.bold !== undefined) part.dataset.draftroomBold = String(run.bold);
+
+            if (run.decoration === undefined) part.dataset.draftroomInheritedDecoration = "";
+          }
+
+          style(part, runStyle(run, type));
+          part.textContent = run.text;
+          copy.append(part);
+        }
+      } else copy.textContent = node.text;
       const content = binding(node, "text");
 
       if (content) bindings.set(copy, { prop: content, hidden: false });

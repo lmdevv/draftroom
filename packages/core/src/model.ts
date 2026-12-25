@@ -1,3 +1,4 @@
+import { TextRun, validTextRuns } from "./rich-text.ts";
 import { Color } from "./color.ts";
 import { VectorPath } from "./path.ts";
 import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
@@ -423,6 +424,7 @@ const componentProperty = Schema.Union([
 export type ComponentProp = typeof componentProperty.Type;
 
 const overrides = Schema.Struct({
+  runs: Schema.optionalKey(Schema.Array(TextRun)),
   text: Schema.optionalKey(Schema.String),
   hidden: Schema.optionalKey(Schema.Boolean),
   opacity: Schema.optionalKey(opacity),
@@ -443,7 +445,11 @@ const overrides = Schema.Struct({
       typographyToken: Schema.optionalKey(TypographyTokenId),
     }),
   ),
-});
+}).check(
+  Schema.makeFilter(
+    ({ text, runs }) => runs === undefined || (text !== undefined && validTextRuns(text, runs)),
+  ),
+);
 
 /** Only explicit edits mask values inherited from a source slot. */
 export type SlotOverrides = typeof overrides.Type;
@@ -495,13 +501,18 @@ export const Layer = Schema.Struct({
   opacity,
   radius,
   text: Schema.String,
+  runs: Schema.optionalKey(Schema.Array(TextRun)),
   typography: Schema.optionalKey(Typography),
   typographyToken: Schema.optionalKey(TypographyTokenId),
   fontSize: dimension,
   bold: Schema.Boolean,
   hidden: Schema.Boolean,
   locked: Schema.Boolean,
-});
+}).check(
+  Schema.makeFilter(
+    ({ kind, text, runs }) => runs === undefined || (kind === "Text" && validTextRuns(text, runs)),
+  ),
+);
 
 export type Layer = typeof Layer.Type;
 

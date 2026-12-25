@@ -1,0 +1,50 @@
+.range-toolbar,
+.range-toolbar form {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.range-toolbar {
+  position: fixed;
+  z-index: 30;
+  padding: 5px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  box-shadow: 0 3px 14px #1e164621;
+  max-width: calc(100vw - 16px);
+  flex-wrap: wrap;
+}
+
+.range-toolbar button[aria-pressed="true"] {
+  background: #eeeaff;
+  color: var(--accent);
+}
+
+.range-toolbar input {
+  width: 112px;
+  border-radius: 5px;
+  padding: 6px;
+  background: var(--soft);
+}
+
+.range-toolbar input[type="number"] {
+  width: 58px;
+}
+
+.range-toolbar input[type="color"] {
+  width: 30px;
+  height: 29px;
+  padding: 2px;
+  cursor: pointer;
+}
+
+.range-toolbar form {
+  border-left: 1px solid var(--line);
+  padding-left: 7px;
+}
+
+textarea.inline::selection {
+  background: #8666ff4d;
+}
