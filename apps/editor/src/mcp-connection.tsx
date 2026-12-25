@@ -64,7 +64,14 @@ export function McpConnection(editor: LiveEditor) {
       return Effect.succeed({ id, isError: true, data: { code: "EditorBusy" } });
 
     const action = Effect.gen(function* () {
-      if (!isEdit(call)) return yield* inspect(call, { ...editor, stage });
+      if (!isEdit(call)) {
+        const read = inspect(call, { ...editor, stage });
+
+        // Allow five seconds to deliver a result before the bridge closes the request.
+        return yield* call.name === "export_combined_pdf"
+          ? read.pipe(Effect.timeout("40 seconds"))
+          : read;
+      }
 
       if (access === null) return yield* new ReadOnly();
       const batch = yield* planEdit(call, editor.design, stage);
@@ -146,6 +153,9 @@ export function McpConnection(editor: LiveEditor) {
               SearchScopeNotFound: () => ({ code: "SearchScopeNotFound" }),
               NodeHidden: ({ nodeId }) => ({ code: "NodeHidden", nodeId }),
               NodeNotFound: ({ nodeId }) => ({ code: "NodeNotFound", nodeId }),
+              TimeoutError: () => ({ code: "PdfTimeout" }),
+              PdfFailure: () => ({ code: "PdfFailed" }),
+              InvalidPdfExport: ({ reason }) => ({ code: reason }),
               RasterFailure: ({ reason }) => ({ code: reason }),
               HtmlFailure: () => ({ code: "RenderFailed" }),
               HtmlImportError: ({ reason }) => ({ code: "InvalidHTML", reason }),

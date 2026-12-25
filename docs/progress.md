@@ -516,8 +516,14 @@ The [Grove browser tests](../apps/editor/e2e/mcp.spec.ts) create color, spacing 
 
 I inspected the permissions dialog and both states of the Pine fixture. A Night override changed the heading to gold at 40 px and the radius to 36 px. A Base edit propagated through the alias on the other page. Deleting the bindings kept the two distinct colors. Undo restored the mint heading at 34 px and the 22 px radius. The request formats are Draftroom’s own. Direct comparison remains pending.
 
+## Combined PDF export through MCP
+
+The [Atlas tests](../apps/editor/e2e/mcp-pdf.spec.ts) use a read-only client to request Sage, Elm, Berry and Sky from two rows with the right column first in each row. Draftroom’s default canvas order returns Elm, Sage, Sky and Berry. I rendered the PDF with Poppler and inspected all four pages against the canvas. `pdfinfo` reported 180 × 108, 195 × 117, 210 × 126 and 225 × 135 points. The 2× rasters retained the same physical sizes as the 1× export. I also inspected all five pages in explicit request order with Cove from the inactive page first.
+
+Tests decode PDF image streams, check both colors and dimensions, export the current selection and check that hidden, missing, repeated, oversized and nested targets cannot produce a partial document. A failed worker load leaves the next export usable. With a cold dependency cache, the first export disconnected MCP until Vite prebundled the writer. The cold-start run now passes. Artwork and text are rasterized. The page ordering rule and CSS pixel conversion are Draftroom choices pending direct comparison.
+
 ## Next
 
-Export several artboards as a single PDF through MCP. Check page sizes and ordering with an original two-row fixture and reverse the requested column order. Team workspaces and collaboration remain outside version one.
+Show which artboards an MCP client is editing. Check clearing one board, clearing all and disconnecting without changing document history. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

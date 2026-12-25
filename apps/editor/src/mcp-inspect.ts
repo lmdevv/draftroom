@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
 import {
+  activePage,
   type DesignFile,
   toWorld,
   typographyOf,
@@ -12,9 +13,10 @@ import { tokenLists } from "./mcp-bindings.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
 import { renderBranch } from "./export-html.ts";
 import { exportJsx } from "./export-jsx.ts";
+import { combineArtboards, InvalidPdfExport } from "./mcp-pdf.ts";
 import { screenshot } from "./raster.ts";
 import { findNodes, SearchScopeNotFound } from "./mcp-search.ts";
-import type { ReadCall } from "./mcp-protocol.ts";
+import { pdfPageLimit, type ReadCall } from "./mcp-protocol.ts";
 import { inspectPage, treeReader } from "./mcp-tree.ts";
 
 export type Inspection = {
@@ -169,8 +171,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
     return { data: { document, page, selection: selected.map(tree.summary), viewport } };
   }
 
-  if (call.name === "get_screenshot" || call.name === "get_jsx") {
-    const { nodeId } = call.arguments;
+  const target = Effect.fn("mcp.renderTarget")(function* (nodeId: LayerId) {
     const source = owners.get(nodeId);
 
     if (source === undefined) return yield* new NodeNotFound({ nodeId });
@@ -181,12 +182,49 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
 
     if (!elements.has(nodeId)) return yield* new NodeHidden({ nodeId });
 
-    if (call.name === "get_screenshot")
-      return yield* screenshot(scene, node, call.arguments.scale ?? 1, call.arguments.region);
+    return { scene, node, pageId: source.id };
+  });
+
+  if (call.name === "export_combined_pdf") {
+    const { order = "canvas", scale = 1 } = call.arguments;
+    const ids = call.arguments.nodeIds ?? [...selection];
+
+    if (!ids.length) return yield* new InvalidPdfExport({ reason: "NoArtboards" });
+
+    if (ids.length > pdfPageLimit) return yield* new InvalidPdfExport({ reason: "PdfTooLarge" });
+
+    if (new Set(ids).size !== ids.length)
+      return yield* new InvalidPdfExport({ reason: "DuplicateArtboard" });
+
+    // Capture live geometry before an inactive page can yield to the next editor revision.
+    const active = activePage(design);
+
+    if (ids.some((id) => owners.get(id) === active)) yield* layout(active);
+
+    const targets = yield* Effect.forEach(ids, target);
+
+    return yield* combineArtboards(design, targets, order, scale);
+  }
+
+  if (call.name === "get_screenshot" || call.name === "get_jsx") {
+    const { nodeId } = call.arguments;
+    const { scene, node, pageId } = yield* target(nodeId);
+
+    if (call.name === "get_screenshot") {
+      const { data, png } = yield* screenshot(
+        scene,
+        node,
+        call.arguments.scale ?? 1,
+        call.arguments.region,
+      );
+
+      return { data, attachment: { mimeType: "image/png" as const, data: png } };
+    }
+
     const { selected, props } = yield* renderBranch(scene, node, "jsx");
 
     return {
-      data: { nodeId, pageId: source.id, jsx: exportJsx(selected, props, call.arguments.styles) },
+      data: { nodeId, pageId, jsx: exportJsx(selected, props, call.arguments.styles) },
     };
   }
 

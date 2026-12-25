@@ -30,6 +30,14 @@ const positive = Schema.Finite.check(Schema.isGreaterThan(0));
 
 const origin = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
+export const pdfPageLimit = 100;
+
+const combinedPdf = Schema.Struct({
+  nodeIds: Schema.optionalKey(boundedNodeIds(pdfPageLimit)),
+  order: Schema.optionalKey(Schema.Literals(["canvas", "request"])),
+  scale: Schema.optionalKey(Schema.Literals([1, 2, 3])),
+});
+
 const screenshot = Schema.Struct({
   nodeId: LayerId,
   scale: Schema.optionalKey(positive),
@@ -108,6 +116,11 @@ export const tools = [
     "get_tree_summary",
     "Summarize up to 1000 nodes across 20 roots. Depth zero returns only roots. Check truncated and notFound for omissions.",
     tree,
+  ),
+  tool(
+    "export_combined_pdf",
+    "Return a PDF resource with one page per visible artboard. Supply distinct nodeIds or omit for the current selection. Defaults to file page, top edge and left edge order. Use order 'request' for the supplied order. Scale 1, 2 or 3 controls raster density only.",
+    combinedPdf,
   ),
   tool(
     "get_screenshot",
@@ -262,7 +275,12 @@ export const Reply = Schema.Struct({
   id: Schema.String,
   isError: Schema.Boolean,
   data: Schema.JsonObject,
-  png: Schema.optionalKey(Schema.NonEmptyString),
+  attachment: Schema.optionalKey(
+    Schema.Struct({
+      mimeType: Schema.Literals(["image/png", "application/pdf"]),
+      data: Schema.NonEmptyString,
+    }),
+  ),
 });
 
 export type Reply = typeof Reply.Type;

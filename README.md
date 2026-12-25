@@ -224,7 +224,15 @@ In `get_node_info`, each layer’s `effectiveModeId` includes overrides inherite
 
 Look up a property in `bindings` to see the token’s `kind`, `id`, `name`, immediate `alias` target ID and resolved `value`. The alias is `null` for a direct value. Use `bindings.fill` for color, `bindings.typography` for the full text style and keys such as `bindings.radius` or `bindings.gap` for numeric variables. Literal properties have no entry. The binding ID stays the same when a mode changes its value.
 
+### Export artwork through MCP
+
 Pass a single `nodeId` from any page to `get_screenshot` for a PNG or `get_jsx` for React markup. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. MCP is available only on the development server.
+
+Call `export_combined_pdf` to export the selected artboards, or supply `nodeIds` from one or more pages. Use visible top-level frames. The default order follows document pages, then the top edge and left edge of each artboard. To put the cover first regardless of its canvas position, pass `{"nodeIds":["cover","detail"],"order":"request","scale":2}` with your own IDs.
+
+The first MCP content block embeds an `application/pdf` resource. Decode `resource.blob` from base64 to save the PDF. The structured result lists each page’s `nodeId`, `pageId`, name, width and height in CSS pixels. Each PDF page contains a lossless raster of the artwork, including the lettering. One CSS pixel occupies 0.75 PDF points. Use `scale` 1 (default), 2 or 3 to increase image resolution while keeping the physical size fixed.
+
+A single request accepts up to 100 different artboards and 33,554,432 rendered pixels in total. The existing per-image limits also apply. If an artboard is missing, hidden or too large, the whole request fails. Try fewer artboards or a lower scale for large files.
 
 ### Edit the current file
 
@@ -268,7 +276,7 @@ pnpm check
 
 On NixOS the tests use system Chromium when available. The full check runs the inventory checker, type checks, lint, formatting, unit tests, unused-code checks, a production build, browser tests and a strict type check of the downloaded TSX. Lefthook runs the fast checks before commit.
 
-[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include rich text, advanced SVG import and combined PDF export, image tools, MCP component tools and the desktop app.
+[Feature inventory](docs/parity.md) explains what is implemented and what still needs reference testing. Major gaps include rich text, advanced SVG import and vector PDF output, image tools, MCP component tools and the desktop app.
 
 ## Project structure
 

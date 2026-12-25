@@ -1425,17 +1425,17 @@
       "id": "output.combined-pdf",
       "area": "output",
       "title": "Combine selections into one PDF",
-      "status": "open",
+      "status": "implemented",
       "scenario": "A desktop user exports several artboards through MCP.",
       "acceptanceCriteria": [
         "Each selected artboard occupies one page at the correct size.",
         "Verify page order against a two-row fixture with columns selected in reverse order."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp-pdf.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper MCP advertises export_combined_pdf. Live comparison pending."
+      "notes": "Atlas checks export_combined_pdf from the selected frames and explicit IDs, both canvas and request order, inactive pages, media sizes and image colors at three raster scales. Each page embeds a PNG. Direct comparison of order, size and vector support remains pending."
     },
     {
       "id": "styles.transfer",

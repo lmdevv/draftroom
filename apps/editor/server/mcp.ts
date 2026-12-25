@@ -80,7 +80,7 @@ function connection(socket: WebSocket, editing: boolean) {
       return Effect.sync(() => {
         pending.delete(id);
       });
-    }).pipe(Effect.timeout("10 seconds"));
+    }).pipe(Effect.timeout(call.name === "export_combined_pdf" ? "45 seconds" : "10 seconds"));
   }
 
   return { token, request, editing };
@@ -88,15 +88,22 @@ function connection(socket: WebSocket, editing: boolean) {
 
 type Tab = ReturnType<typeof connection>;
 
-function result(isError: boolean, data: Schema.JsonObject, png?: string) {
-  return {
-    isError,
-    structuredContent: data,
-    content:
-      png === undefined
-        ? [{ type: "text" as const, text: JSON.stringify(data) }]
-        : [{ type: "image" as const, mimeType: "image/png", data: png }],
+function result(isError: boolean, data: Schema.JsonObject, attachment?: Reply["attachment"]) {
+  const outcome = { isError, structuredContent: data };
+
+  if (!attachment)
+    return { ...outcome, content: [{ type: "text" as const, text: JSON.stringify(data) }] };
+
+  if (attachment.mimeType === "image/png")
+    return { ...outcome, content: [{ type: "image" as const, ...attachment }] };
+
+  const resource = {
+    uri: "draftroom://exports/" + crypto.randomUUID() + "/artboards.pdf",
+    mimeType: attachment.mimeType,
+    blob: attachment.data,
   };
+
+  return { ...outcome, content: [{ type: "resource" as const, resource }] };
 }
 
 // The lower-level SDK server accepts JSON schemas generated from the same Effect codecs as the editor.
@@ -128,7 +135,7 @@ function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
 
             return result(true, { code: "EditorUnavailable" });
           },
-          onSuccess: (reply) => result(reply.isError, reply.data, reply.png),
+          onSuccess: (reply) => result(reply.isError, reply.data, reply.attachment),
         }),
       ),
       { signal },
