@@ -24,6 +24,7 @@ export type RelayPanelState = {
 
 type McpRelayPanelProps = {
   readonly open: boolean;
+  readonly readOnly: boolean;
   readonly relay: RelayPanelState;
   readonly onAction: (action: RelayControlAction) => void;
   readonly onCopyText: (text: string) => Promise<boolean>;
@@ -74,6 +75,7 @@ function describeSessionMode(session: RelaySessionSummary): string {
  */
 export function McpRelayPanel({
   open,
+  readOnly,
   relay,
   onAction,
   onCopyText,
@@ -283,6 +285,7 @@ export function McpRelayPanel({
                             <button
                               type="button"
                               className="mcp-button mcp-button-warning"
+                              disabled={readOnly}
                               aria-label={"Allow edits for " + session.client.name}
                               onClick={() =>
                                 onAction(

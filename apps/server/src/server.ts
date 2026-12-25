@@ -4,14 +4,15 @@ import type { Duplex } from "node:stream";
 import { Effect, Option, Predicate, Redacted, Schema, type Layer } from "effect";
 import { WebSocket, WebSocketServer } from "ws";
 import {
+  canEditRole,
   ClientMessage,
-  designSchema,
   RoomId,
   ServerMessage,
   type AccessRole,
   type ClientId,
   type ConfirmedPatch,
   type DesignFile,
+  type MemberId,
   type OpId,
   type PatchRejectReason,
   type PeerPresence,
@@ -19,7 +20,14 @@ import {
   type ServerErrorCode,
 } from "@draftroom/core";
 import * as Access from "./access.ts";
-import { openRoomStore, type RoomStore } from "./storage.ts";
+import { defaultMailSinkDir } from "./file-io.ts";
+import { openInvitationStore, type InvitationStore } from "./invitations.ts";
+import { makeFileMailSink, type MailSenderInterface } from "./mail-sink.ts";
+import { openMembersStore, type MembersStore } from "./members.ts";
+import { clientAddress, createRateLimiter } from "./rate-limit.ts";
+import { sharingAccessLayer } from "./sharing.ts";
+import { handleSharingHttpRequest, type LiveAccessEnforcer } from "./sharing-http.ts";
+import { openRoomStore, type RoomStore, type StorageError } from "./storage.ts";
 
 const decodeClientMessage = Schema.decodeUnknownOption(Schema.fromJsonString(ClientMessage), {
   onExcessProperty: "error",
@@ -27,21 +35,32 @@ const decodeClientMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Cli
 
 const encodeServerMessage = Schema.encodeSync(Schema.fromJsonString(ServerMessage));
 
-const CreateRoomBody = Schema.Struct({
-  roomId: Schema.optionalKey(RoomId),
-  design: Schema.optionalKey(designSchema),
-});
-
-const decodeCreateRoomBody = Schema.decodeUnknownOption(Schema.fromJsonString(CreateRoomBody), {
-  onExcessProperty: "error",
-});
-
 const loopbackOriginPattern = /^https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/;
 
-/** Extension context passed to custom HTTP route hooks (comments, sharing, invitations). */
+const loopbackHosts = new Set(["127.0.0.1", "localhost", "::1"]);
+
+/** Extension context passed to custom HTTP route hooks (e.g. canvas comments). */
 export interface ServerExtensionContext {
   readonly store: RoomStore;
   readonly access: Access.Interface;
+  /** Parse `Authorization: Bearer <token>` and resolve the room's `AccessGrant` / identity. */
+  readonly authorizeRequest: (
+    req: IncomingMessage,
+    roomId: RoomId,
+  ) => Effect.Effect<Access.AccessGrant, Access.AccessDenied | StorageError>;
+  /** Look up the live `ConnectionIdentity` for a currently connected WebSocket peer. */
+  readonly getConnectionIdentity: (
+    roomId: RoomId,
+    clientId: ClientId,
+  ) => Access.ConnectionIdentity | undefined;
+}
+
+/** Optional rate-limit overrides for authentication failures and invitation creation. */
+export interface CollabRateLimitOptions {
+  readonly authWindowMs?: number;
+  readonly maxAuthFailures?: number;
+  readonly inviteWindowMs?: number;
+  readonly maxInvites?: number;
 }
 
 /** Configuration options for the self-hostable collaboration server. */
@@ -58,10 +77,27 @@ export interface CollabServerOptions {
   readonly heartbeatIntervalMs?: number;
   readonly peerTimeoutMs?: number;
   readonly handshakeTimeoutMs?: number;
+  /** Public external HTTP(S) origin used for share and invitation links (e.g. behind HTTPS proxy). */
+  readonly publicUrl?: string;
+  /** Read the client IP from the last `X-Forwarded-For` entry, added by a configured reverse proxy. */
+  readonly trustProxy?: boolean;
+  /** Pre-configured server admin credential for `POST /api/rooms` (hashed in SQLite). */
+  readonly adminToken?: Redacted.Redacted;
+  /** Allow loopback-only `POST /api/rooms` without an admin token when bound to loopback. */
+  readonly allowLoopbackCreate?: boolean;
+  /** Directory for the default local file mail sink (defaults to `<dirname(dbPath)>/mail-sink`). */
+  readonly mailSinkDir?: string;
+  /** Injectable mail transport for invitations (defaults to the local file mail sink). */
+  readonly mailSender?: MailSenderInterface;
+  readonly rateLimits?: CollabRateLimitOptions;
+  /** Injectable clock for deterministic expiry and rate-limit tests. */
+  readonly now?: () => number;
   readonly accessLayer?: Layer.Layer<Access.Service>;
   /** Test hook invoked immediately after a patch commits to SQLite and before broadcast. */
   readonly onAfterCommitBeforeBroadcast?: (confirmed: ConfirmedPatch) => void;
-  /** Extension hook for sibling HTTP routes (e.g. comments, share links, invitations). */
+  /** Test hook invoked during Join right before `store.loadRoom` resolves. */
+  readonly onBeforeLoadRoom?: (roomId: RoomId) => void | Promise<void>;
+  /** Extension hook for sibling HTTP routes (e.g. canvas comments). */
   readonly onHttpRequest?: (
     req: IncomingMessage,
     res: ServerResponse,
@@ -80,8 +116,16 @@ export interface CollabServer {
   readonly port: number;
   readonly url: string;
   readonly wsUrl: string;
+  readonly publicUrl: string;
+  readonly publicWsUrl: string;
   readonly store: RoomStore;
   readonly access: Access.Interface;
+  readonly members: MembersStore;
+  readonly invitations: InvitationStore;
+  readonly mailSinkDir: string;
+  readonly mailSender: MailSenderInterface;
+  /** Freshly generated or configured server admin token (`null` when reopening an existing DB). */
+  readonly adminToken: Redacted.Redacted | null;
   readonly createRoom: (input?: {
     readonly roomId?: RoomId;
     readonly design?: DesignFile;
@@ -138,7 +182,13 @@ type RoomClient = {
   readonly socket: WebSocket;
   readonly roomId: RoomId;
   readonly clientId: ClientId;
-  readonly role: AccessRole;
+  role: AccessRole;
+  identity: Access.ConnectionIdentity;
+  readonly authSource: Access.AuthSource;
+  expiresAt: number | null;
+  pendingJoin: boolean;
+  revoked: boolean;
+  roleVersion: number;
   presence: PeerPresence;
   readonly agents: Map<ClientId, PeerPresence>;
   lastSeenAt: number;
@@ -146,6 +196,38 @@ type RoomClient = {
   readonly patchBucket: RateBucket;
   readonly presenceBucket: RateBucket;
 };
+
+/** Messages sent to a room after a joiner's copy was loaded and before its `Welcome`. */
+type JoinBacklog = {
+  readonly roomId: RoomId;
+  readonly messages: string[];
+};
+
+type WsAccessRejection = {
+  readonly code: ServerErrorCode;
+  readonly closeCode: number;
+  readonly message: string;
+};
+
+function mapAccessDeniedToWs(error: Access.AccessDenied): WsAccessRejection {
+  switch (error.code) {
+    case "MissingCredentials":
+    case "InvalidToken":
+    case "WrongRoom":
+      return { code: "InvalidLink", closeCode: 4401, message: error.reason };
+    case "TokenRevoked":
+    case "MemberRemoved":
+      return { code: "LinkRevoked", closeCode: 4401, message: error.reason };
+    case "TokenExpired":
+      return { code: "LinkExpired", closeCode: 4401, message: error.reason };
+    case "TeamOnly":
+      return { code: "TeamOnly", closeCode: 4403, message: error.reason };
+    case "RateLimited":
+      return { code: "RateLimited", closeCode: 4429, message: error.reason };
+  }
+
+  return error.code satisfies never;
+}
 
 function parseBearer(header: string | undefined): Redacted.Redacted | undefined {
   if (header === undefined) return undefined;
@@ -165,6 +247,45 @@ function isOriginAllowed(
   if (allowedOrigins !== undefined) return allowedOrigins.includes(origin);
 
   return loopbackOriginPattern.test(origin);
+}
+
+function formatHostForUrl(host: string): string {
+  return host.includes(":") && !host.startsWith("[") ? "[" + host + "]" : host;
+}
+
+function resolvePublicUrls(
+  configuredPublicUrl: string | undefined,
+  boundHost: string,
+  boundPort: number,
+) {
+  const hostForUrl = formatHostForUrl(boundHost);
+
+  if (configuredPublicUrl === undefined || configuredPublicUrl.trim().length === 0) {
+    return {
+      publicUrl: "http://" + hostForUrl + ":" + String(boundPort),
+      publicWsUrl: "ws://" + hostForUrl + ":" + String(boundPort) + "/ws",
+    };
+  }
+
+  let parsed: URL;
+
+  try {
+    parsed = new URL(configuredPublicUrl.trim());
+  } catch {
+    throw new Error("Invalid PUBLIC_URL: must be a valid http:// or https:// URL");
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    throw new Error("Invalid PUBLIC_URL: protocol must be http: or https:");
+  }
+
+  const basePath = parsed.pathname.replace(/\/+$/, "");
+  const wsProtocol = parsed.protocol === "https:" ? "wss:" : "ws:";
+
+  return {
+    publicUrl: parsed.origin + basePath,
+    publicWsUrl: wsProtocol + "//" + parsed.host + basePath + "/ws",
+  };
 }
 
 function sendJson(socket: WebSocket, message: ServerMessage): void {
@@ -220,12 +341,39 @@ function readBody(req: IncomingMessage, maxBytes: number): Promise<string | null
   });
 }
 
-function toPeerPresence(clientId: ClientId, payload: PresencePayload): PeerPresence {
+function toPeerPresence(
+  clientId: ClientId,
+  payload: PresencePayload,
+  verified?: {
+    readonly identity: Access.ConnectionIdentity;
+    readonly authSource: Access.AuthSource;
+  },
+): PeerPresence {
+  let name = payload.name;
+  let isGuest = false;
+
+  if (verified !== undefined) {
+    if (verified.authSource.kind === "member") {
+      name = verified.identity.displayName;
+      isGuest = false;
+    } else if (verified.authSource.kind === "shareLink") {
+      isGuest = true;
+
+      if (!verified.identity.isAnonymous) {
+        name = verified.identity.displayName;
+      } else {
+        const trimmed = payload.name.trim().slice(0, 80);
+        name = trimmed.length > 0 ? trimmed : "Guest";
+      }
+    }
+  }
+
   return {
     clientId,
-    name: payload.name,
+    name,
     color: payload.color,
     kind: payload.kind,
+    ...(isGuest && { isGuest: true }),
     pageId: payload.pageId,
     cursor: payload.cursor,
     selection: payload.selection,
@@ -241,6 +389,7 @@ function toPeerPresence(clientId: ClientId, payload: PresencePayload): PeerPrese
  */
 export async function startCollabServer(options: CollabServerOptions): Promise<CollabServer> {
   const host = options.host ?? "127.0.0.1";
+  const trustProxy = options.trustProxy ?? false;
   const requestedPort = options.port ?? 4176;
   const maxPayloadBytes = options.maxPayloadBytes ?? 64 * 1024 * 1024;
   const maxPreJoinPayloadBytes = options.maxPreJoinPayloadBytes ?? 64 * 1024;
@@ -257,13 +406,36 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     }),
   });
 
-  const accessLayer = options.accessLayer ?? Access.tokenAccessLayer(store);
+  const clock = options.now ?? (() => Date.now());
+  const memberStore = openMembersStore(store, clock);
+  const invitations = openInvitationStore(store, memberStore, clock);
+  const mailSinkDir = options.mailSinkDir ?? defaultMailSinkDir(options.dbPath);
+  const mailSender = options.mailSender ?? makeFileMailSink(mailSinkDir);
+
+  const authLimiter = createRateLimiter({
+    windowMs: options.rateLimits?.authWindowMs ?? 60_000,
+    maxRequests: options.rateLimits?.maxAuthFailures ?? 20,
+    now: clock,
+  });
+
+  const inviteLimiter = createRateLimiter({
+    windowMs: options.rateLimits?.inviteWindowMs ?? 60_000,
+    maxRequests: options.rateLimits?.maxInvites ?? 50,
+    now: clock,
+  });
+
+  const { createdToken: adminToken } = await Effect.runPromise(
+    memberStore.ensureServerAdminCredential(options.adminToken),
+  );
+
+  const accessLayer = options.accessLayer ?? sharingAccessLayer(store, memberStore);
 
   const access = await Effect.runPromise(
     Access.Service.useSync((service) => service).pipe(Effect.provide(accessLayer)),
   );
 
   const rooms = new Map<RoomId, Set<RoomClient>>();
+  const joinBacklogs = new Set<JoinBacklog>();
 
   function roomClients(roomId: RoomId): Set<RoomClient> {
     let set = rooms.get(roomId);
@@ -277,13 +449,27 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   }
 
   function broadcast(roomId: RoomId, message: ServerMessage, except?: RoomClient): void {
+    const encoded = encodeServerMessage(message);
+
+    // `Welcome` lists the current peers, so a joiner only needs the other messages it missed.
+    if (
+      !Predicate.isTagged(message, "PresenceBroadcast") &&
+      !Predicate.isTagged(message, "PeerLeft")
+    ) {
+      for (const backlog of joinBacklogs) {
+        if (backlog.roomId === roomId) backlog.messages.push(encoded);
+      }
+    }
+
     const members = rooms.get(roomId);
 
     if (members === undefined) return;
-    const encoded = encodeServerMessage(message);
 
     for (const member of members) {
-      if (member === except || member.socket.readyState !== WebSocket.OPEN) continue;
+      if (member === except || member.pendingJoin || member.socket.readyState !== WebSocket.OPEN) {
+        continue;
+      }
+
       member.socket.send(encoded);
     }
   }
@@ -295,7 +481,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     const peers: PeerPresence[] = [];
 
     for (const member of members) {
-      if (member === except) continue;
+      if (member === except || member.pendingJoin) continue;
       peers.push(member.presence);
 
       for (const agent of member.agents.values()) peers.push(agent);
@@ -309,22 +495,184 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
     if (members === undefined || !members.delete(client)) return;
 
-    for (const agentId of client.agents.keys()) {
-      broadcast(client.roomId, ServerMessage.cases.PeerLeft.make({ clientId: agentId }), client);
-    }
+    if (!client.pendingJoin) {
+      for (const agentId of client.agents.keys()) {
+        broadcast(client.roomId, ServerMessage.cases.PeerLeft.make({ clientId: agentId }), client);
+      }
 
-    client.agents.clear();
-    broadcast(
-      client.roomId,
-      ServerMessage.cases.PeerLeft.make({ clientId: client.clientId }),
-      client,
-    );
+      client.agents.clear();
+      broadcast(
+        client.roomId,
+        ServerMessage.cases.PeerLeft.make({ clientId: client.clientId }),
+        client,
+      );
+    }
 
     if (members.size === 0) {
       rooms.delete(client.roomId);
       store.evictRoom(client.roomId);
     }
   }
+
+  function isClientExpired(client: RoomClient): boolean {
+    return client.expiresAt !== null && client.expiresAt <= clock();
+  }
+
+  function expireClient(client: RoomClient): void {
+    if (client.revoked) return;
+    client.revoked = true;
+
+    const message =
+      client.authSource.kind === "member"
+        ? "Your session has expired."
+        : "This share link has expired.";
+
+    sendServerError(client.socket, "LinkExpired", message, 4401);
+  }
+
+  function findClientsById(roomId: RoomId, clientId: ClientId): RoomClient[] {
+    const connected = rooms.get(roomId);
+
+    if (connected === undefined) return [];
+    const matches: RoomClient[] = [];
+
+    for (const member of connected) {
+      if (member.clientId === clientId && !member.revoked) matches.push(member);
+    }
+
+    return matches;
+  }
+
+  function canSupersedeClient(
+    existing: RoomClient,
+    incoming: {
+      readonly identity: Access.ConnectionIdentity;
+      readonly authSource: Access.AuthSource;
+    },
+  ): boolean {
+    if (existing.authSource.kind === "member" && incoming.authSource.kind === "member") {
+      return existing.identity.principalId === incoming.identity.principalId;
+    }
+
+    if (existing.authSource.kind === "roomToken" && incoming.authSource.kind === "roomToken") {
+      return (
+        existing.authSource.tokenHash === incoming.authSource.tokenHash &&
+        existing.identity.principalId === incoming.identity.principalId
+      );
+    }
+
+    return false;
+  }
+
+  function supersedeClient(existing: RoomClient): void {
+    existing.revoked = true;
+    const members = rooms.get(existing.roomId);
+    members?.delete(existing);
+
+    for (const agentId of existing.agents.keys()) {
+      broadcast(
+        existing.roomId,
+        ServerMessage.cases.PeerLeft.make({ clientId: agentId }),
+        existing,
+      );
+    }
+
+    existing.agents.clear();
+
+    if (existing.socket.readyState === WebSocket.OPEN) {
+      existing.socket.close(4000, "Superseded");
+    }
+  }
+
+  function getConnectionIdentity(
+    roomId: RoomId,
+    clientId: ClientId,
+  ): Access.ConnectionIdentity | undefined {
+    const membersSet = rooms.get(roomId);
+
+    if (membersSet === undefined) return undefined;
+
+    for (const member of membersSet) {
+      if (!member.pendingJoin && !member.revoked && member.clientId === clientId) {
+        return member.identity;
+      }
+    }
+
+    return undefined;
+  }
+
+  const enforcer: LiveAccessEnforcer = {
+    notifyMemberRoleChanged: (roomIds, memberId: MemberId, role, reason) => {
+      for (const roomId of roomIds) {
+        const connected = rooms.get(roomId);
+
+        if (connected === undefined) continue;
+
+        for (const client of connected) {
+          if (client.authSource.kind === "member" && client.authSource.memberId === memberId) {
+            client.role = role;
+            client.identity = { ...client.identity, role };
+            client.roleVersion += 1;
+
+            if (!client.pendingJoin) {
+              sendJson(client.socket, ServerMessage.cases.RoleChanged.make({ role, reason }));
+            }
+          }
+        }
+      }
+    },
+    disconnectMember: (roomIds, memberId: MemberId, code, message, closeCode) => {
+      for (const roomId of roomIds) {
+        const connected = rooms.get(roomId);
+
+        if (connected === undefined) continue;
+
+        for (const client of Array.from(connected)) {
+          if (client.authSource.kind === "member" && client.authSource.memberId === memberId) {
+            client.revoked = true;
+            sendServerError(client.socket, code, message, closeCode);
+          }
+        }
+      }
+    },
+    disconnectShareLinks: (roomId, linkIds, code, message, closeCode) => {
+      const connected = rooms.get(roomId);
+
+      if (connected === undefined) return;
+
+      for (const client of Array.from(connected)) {
+        if (client.authSource.kind === "shareLink" && linkIds.has(client.authSource.linkId)) {
+          client.revoked = true;
+          sendServerError(client.socket, code, message, closeCode);
+        }
+      }
+    },
+    disconnectAnonymousVisitors: (roomId, code, message, closeCode) => {
+      const connected = rooms.get(roomId);
+
+      if (connected === undefined) return;
+
+      for (const client of Array.from(connected)) {
+        if (client.authSource.kind === "shareLink") {
+          client.revoked = true;
+          sendServerError(client.socket, code, message, closeCode);
+        }
+      }
+    },
+    disconnectSession: (sessionHash, code, message, closeCode) => {
+      for (const connected of rooms.values()) {
+        for (const client of Array.from(connected)) {
+          if (
+            client.authSource.kind === "member" &&
+            client.authSource.sessionHash === sessionHash
+          ) {
+            client.revoked = true;
+            sendServerError(client.socket, code, message, closeCode);
+          }
+        }
+      }
+    },
+  };
 
   const wss = new WebSocketServer({ noServer: true, maxPayload: maxPayloadBytes });
 
@@ -333,6 +681,11 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     let activeClient: RoomClient | null = null;
     let aborted = false;
     let queue: Promise<void> = Promise.resolve();
+    let joinBacklog: JoinBacklog | null = null;
+
+    function isSocketDead(): boolean {
+      return aborted || socket.readyState !== WebSocket.OPEN;
+    }
 
     const handshakeTimer = setTimeout(() => {
       if (activeClient === null && socket.readyState === WebSocket.OPEN) {
@@ -383,25 +736,83 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
       if (activeClient === null) {
         await ClientMessage.match(msg, {
-          Join: async ({ roomId, clientId, token, lastSeq, presence }) => {
+          Join: async ({ roomId, clientId, token, shareToken, lastSeq, presence }) => {
             clearTimeout(handshakeTimer);
+            const rateKey = clientAddress(req, trustProxy);
             const effectiveToken = token !== undefined ? Redacted.make(token) : headerToken;
+            const effectiveShare = shareToken !== undefined ? Redacted.make(shareToken) : undefined;
 
             const grantResult = await Effect.runPromise(
-              access.authorize({ roomId, token: effectiveToken }).pipe(
-                Effect.match({
-                  onFailure: (error) => ({ ok: false as const, error }),
-                  onSuccess: (grant) => ({ ok: true as const, grant }),
-                }),
-              ),
+              access
+                .authorize({
+                  roomId,
+                  token: effectiveToken,
+                  ...(effectiveShare !== undefined && { shareToken: effectiveShare }),
+                  clientId,
+                  fallbackName: presence.name,
+                })
+                .pipe(
+                  Effect.match({
+                    onFailure: (error) => ({ ok: false as const, error }),
+                    onSuccess: (grant) => ({ ok: true as const, grant }),
+                  }),
+                ),
             );
 
             if (!grantResult.ok) {
               aborted = true;
-              sendServerError(socket, "Unauthorized", "Invalid or missing room credentials", 4401);
+
+              if (Predicate.isTagged(grantResult.error, "AccessDenied")) {
+                const decision = authLimiter.consume(rateKey);
+
+                if (!decision.allowed) {
+                  sendServerError(
+                    socket,
+                    "RateLimited",
+                    "Too many access attempts. Please wait and try again.",
+                    4429,
+                  );
+
+                  return;
+                }
+
+                const mapped = mapAccessDeniedToWs(grantResult.error);
+                sendServerError(socket, mapped.code, mapped.message, mapped.closeCode);
+
+                return;
+              }
+
+              sendServerError(socket, "InternalError", "Could not verify room credentials", 1011);
 
               return;
             }
+
+            const preExistingConflicts = findClientsById(roomId, clientId).filter(
+              (existing) =>
+                !canSupersedeClient(existing, {
+                  identity: grantResult.grant,
+                  authSource: grantResult.grant.authSource,
+                }),
+            );
+
+            if (preExistingConflicts.length > 0) {
+              aborted = true;
+              sendServerError(
+                socket,
+                "ClientIdInUse",
+                "Client ID is already in use by another collaborator.",
+                4409,
+              );
+
+              return;
+            }
+
+            if (options.onBeforeLoadRoom !== undefined) {
+              await options.onBeforeLoadRoom(roomId);
+            }
+
+            joinBacklog = { roomId, messages: [] };
+            joinBacklogs.add(joinBacklog);
 
             const loadedResult = await Effect.runPromise(
               store.loadRoom(roomId, lastSeq).pipe(
@@ -422,7 +833,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               sendServerError(
                 socket,
                 code,
-                "Room unavailable",
+                code === "RoomNotFound"
+                  ? "This document room was not found or is no longer available."
+                  : "Room unavailable",
                 code === "RoomNotFound" ? 4404 : 1011,
               );
 
@@ -432,13 +845,49 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             if (aborted || socket.readyState !== WebSocket.OPEN) return;
 
             const now = Date.now();
-            const peerPresence = toPeerPresence(clientId, presence);
+            const grant = grantResult.grant;
+
+            const identity: Access.ConnectionIdentity = {
+              principalId: grant.principalId,
+              displayName: grant.displayName,
+              role: grant.role,
+              isAnonymous: grant.isAnonymous,
+              ...(grant.email !== undefined && { email: grant.email }),
+            };
+
+            const postLoadConflicts = findClientsById(roomId, clientId).filter(
+              (existing) =>
+                !canSupersedeClient(existing, { identity, authSource: grant.authSource }),
+            );
+
+            if (postLoadConflicts.length > 0) {
+              aborted = true;
+              sendServerError(
+                socket,
+                "ClientIdInUse",
+                "Client ID is already in use by another collaborator.",
+                4409,
+              );
+
+              return;
+            }
+
+            const peerPresence = toPeerPresence(clientId, presence, {
+              identity,
+              authSource: grant.authSource,
+            });
 
             const client: RoomClient = {
               socket,
               roomId,
               clientId,
-              role: grantResult.grant.role,
+              role: grant.role,
+              identity,
+              authSource: grant.authSource,
+              expiresAt: grant.expiresAt ?? null,
+              pendingJoin: true,
+              revoked: false,
+              roleVersion: 0,
               presence: peerPresence,
               agents: new Map(),
               lastSeenAt: now,
@@ -447,16 +896,119 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               presenceBucket: { tokens: maxPresencePerSecond, lastRefill: now },
             };
 
+            // Register before re-checking authorization so LiveAccessEnforcer sees any concurrent
+            // removal, downgrade, link revocation, or team-only change from this point onward.
             activeClient = client;
-            const members = roomClients(roomId);
-            const peers = listPeers(roomId);
-            members.add(client);
+            const membersSet = roomClients(roomId);
+            membersSet.add(client);
+            const roleVersionBeforeRecheck = client.roleVersion;
+
+            const recheckResult = await Effect.runPromise(
+              access
+                .authorize({
+                  roomId,
+                  token: effectiveToken,
+                  ...(effectiveShare !== undefined && { shareToken: effectiveShare }),
+                  clientId,
+                  fallbackName: presence.name,
+                })
+                .pipe(
+                  Effect.match({
+                    onFailure: (error) => ({ ok: false as const, error }),
+                    onSuccess: (refreshedGrant) => ({ ok: true as const, grant: refreshedGrant }),
+                  }),
+                ),
+            );
+
+            if (client.revoked || isSocketDead()) {
+              removeClient(client);
+              activeClient = null;
+
+              return;
+            }
+
+            if (!recheckResult.ok) {
+              removeClient(client);
+              activeClient = null;
+              aborted = true;
+
+              if (Predicate.isTagged(recheckResult.error, "AccessDenied")) {
+                const mapped = mapAccessDeniedToWs(recheckResult.error);
+                sendServerError(socket, mapped.code, mapped.message, mapped.closeCode);
+
+                return;
+              }
+
+              sendServerError(socket, "InternalError", "Could not verify room credentials", 1011);
+
+              return;
+            }
+
+            const refreshed = recheckResult.grant;
+
+            if (client.roleVersion === roleVersionBeforeRecheck) {
+              client.role = refreshed.role;
+              client.identity = {
+                ...client.identity,
+                role: refreshed.role,
+                displayName: refreshed.displayName,
+              };
+            }
+
+            client.expiresAt = refreshed.expiresAt ?? null;
+            client.presence = toPeerPresence(clientId, presence, {
+              identity: client.identity,
+              authSource: client.authSource,
+            });
+
+            if (isClientExpired(client)) {
+              removeClient(client);
+              activeClient = null;
+              aborted = true;
+              expireClient(client);
+
+              return;
+            }
+
+            const existingSameId = findClientsById(roomId, clientId).filter(
+              (other) => other !== client,
+            );
+
+            if (
+              existingSameId.some(
+                (other) =>
+                  !canSupersedeClient(other, {
+                    identity: client.identity,
+                    authSource: client.authSource,
+                  }),
+              )
+            ) {
+              removeClient(client);
+              activeClient = null;
+              aborted = true;
+              sendServerError(
+                socket,
+                "ClientIdInUse",
+                "Client ID is already in use by another collaborator.",
+                4409,
+              );
+
+              return;
+            }
+
+            for (const stale of existingSameId) supersedeClient(stale);
+
+            client.pendingJoin = false;
+            const peers = listPeers(roomId, client);
 
             sendJson(
               socket,
               ServerMessage.cases.Welcome.make({
                 roomId,
-                role: grantResult.grant.role,
+                role: client.role,
+                principalId: client.identity.principalId,
+                displayName: client.identity.displayName,
+                isAnonymous: client.identity.isAnonymous,
                 seq: loadedResult.loaded.seq,
                 snapshot: loadedResult.loaded.snapshot,
                 patches: [...loadedResult.loaded.patches],
@@ -464,9 +1016,12 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               }),
             );
 
+            // Clients ignore edits already included in `Welcome`.
+            for (const encoded of joinBacklog.messages) socket.send(encoded);
+
             broadcast(
               roomId,
-              ServerMessage.cases.PresenceBroadcast.make({ peer: peerPresence }),
+              ServerMessage.cases.PresenceBroadcast.make({ peer: client.presence }),
               client,
             );
           },
@@ -496,6 +1051,14 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       }
 
       const client = activeClient;
+
+      if (isClientExpired(client)) {
+        aborted = true;
+        expireClient(client);
+
+        return;
+      }
+
       client.lastSeenAt = Date.now();
 
       await ClientMessage.match(msg, {
@@ -503,7 +1066,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
           sendServerError(socket, "InvalidMessage", "Already joined a room");
         },
         PushPatch: async ({ patch }) => {
-          if (client.role !== "editor") {
+          if (!canEditRole(client.role)) {
             sendReject(socket, patch.opId, "Unauthorized");
 
             return;
@@ -562,7 +1125,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
         },
         PresenceUpdate: async ({ presence }) => {
           if (!consumeRate(client.presenceBucket, maxPresencePerSecond, Date.now())) return;
-          client.presence = toPeerPresence(client.clientId, presence);
+          client.presence = toPeerPresence(client.clientId, presence, {
+            identity: client.identity,
+            authSource: client.authSource,
+          });
 
           broadcast(
             client.roomId,
@@ -572,6 +1138,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
         },
         AgentPresence: async ({ agentId, presence }) => {
           if (!consumeRate(client.presenceBucket, maxPresencePerSecond, Date.now())) return;
+
+          if (findClientsById(client.roomId, agentId).length > 0) return;
 
           if (presence === null) {
             if (client.agents.delete(agentId)) {
@@ -585,7 +1153,14 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             return;
           }
 
-          const agentPeer = toPeerPresence(agentId, { ...presence, kind: "mcp" });
+          const agentPeer = toPeerPresence(
+            agentId,
+            { ...presence, kind: "mcp" },
+            client.authSource.kind === "shareLink"
+              ? { identity: client.identity, authSource: client.authSource }
+              : undefined,
+          );
+
           client.agents.set(agentId, agentPeer);
 
           broadcast(
@@ -622,6 +1197,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
       queue = queue
         .then(() => handleMessage(text, byteLength))
+        .finally(() => {
+          if (joinBacklog !== null) joinBacklogs.delete(joinBacklog);
+          joinBacklog = null;
+        })
         .catch(() => {
           aborted = true;
           sendServerError(socket, "InternalError", "Unexpected server failure", 1011);
@@ -633,7 +1212,12 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     const now = Date.now();
 
     for (const members of rooms.values()) {
-      for (const client of members) {
+      for (const client of Array.from(members)) {
+        if (isClientExpired(client)) {
+          expireClient(client);
+          continue;
+        }
+
         if (client.backpressureActive) continue;
 
         if (now - client.lastSeenAt > peerTimeoutMs) {
@@ -673,12 +1257,21 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
     if (!isOriginAllowed(origin, options.allowedOrigins, false)) return false;
     res.setHeader("Access-Control-Allow-Origin", origin);
-    res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-    res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST, PATCH, DELETE, OPTIONS");
+    res.setHeader(
+      "Access-Control-Allow-Headers",
+      "Content-Type, Authorization, X-Draftroom-Share-Token",
+    );
     res.setHeader("Vary", "Origin");
 
     return true;
   }
+
+  let resolvedPublic = resolvePublicUrls(options.publicUrl, host, requestedPort);
+  const isLoopbackHost = loopbackHosts.has(host);
+
+  const authorizeRequest: ServerExtensionContext["authorizeRequest"] = (req, roomId) =>
+    access.authorize({ roomId, token: parseBearer(req.headers.authorization) });
 
   const httpServer = createServer((req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -704,70 +1297,48 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       return;
     }
 
-    if (req.method === "POST" && pathname === "/api/rooms") {
-      void (async () => {
-        const raw = await readBody(req, maxPayloadBytes);
+    void (async () => {
+      const handledBySharing = await handleSharingHttpRequest(req, res, pathname, {
+        store,
+        access,
+        members: memberStore,
+        invitations,
+        mailSender,
+        authLimiter,
+        inviteLimiter,
+        maxPayloadBytes,
+        publicUrl: resolvedPublic.publicUrl,
+        publicWsUrl: resolvedPublic.publicWsUrl,
+        trustProxy,
+        isLoopbackHost,
+        allowLoopbackCreate: options.allowLoopbackCreate ?? false,
+        isOriginAllowed: (origin, hasBearer) =>
+          isOriginAllowed(origin, options.allowedOrigins, hasBearer),
+        parseBearer,
+        readBody,
+        enforcer,
+      });
 
-        if (raw === null) {
-          res.writeHead(413, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "PayloadTooLarge" }));
+      if (handledBySharing) return;
 
-          return;
-        }
+      const customHandler = options.onHttpRequest;
 
-        let roomId: RoomId | undefined;
-        let design: DesignFile | undefined;
-
-        if (raw.trim().length > 0) {
-          const parsed = decodeCreateRoomBody(raw);
-
-          if (Option.isNone(parsed)) {
-            res.writeHead(400, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "InvalidRoomPayload" }));
-
-            return;
-          }
-
-          roomId = parsed.value.roomId;
-          design = parsed.value.design;
-        }
-
-        const created = await createRoomProgram({
-          ...(roomId !== undefined && { roomId }),
-          ...(design !== undefined && { design }),
+      if (customHandler !== undefined) {
+        const handled = await customHandler(req, res, {
+          store,
+          access,
+          authorizeRequest,
+          getConnectionIdentity,
         });
 
-        res.writeHead(201, { "Content-Type": "application/json" });
-        res.end(
-          JSON.stringify({
-            roomId: created.roomId,
-            editorToken: Redacted.value(created.editorToken),
-            viewerToken: Redacted.value(created.viewerToken),
-          }),
-        );
-      })().catch(() => {
-        if (!res.headersSent) res.writeHead(500, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "RoomCreationFailed" }));
-      });
+        if (handled || res.headersSent) return;
+      }
 
-      return;
-    }
-
-    const customHandler = options.onHttpRequest;
-
-    if (customHandler !== undefined) {
-      void (async () => {
-        const handled = await customHandler(req, res, { store, access });
-
-        if (!handled && !res.headersSent) res.writeHead(404).end();
-      })().catch(() => {
-        if (!res.headersSent) res.writeHead(500).end();
-      });
-
-      return;
-    }
-
-    res.writeHead(404).end();
+      if (!res.headersSent) res.writeHead(404).end();
+    })().catch(() => {
+      if (!res.headersSent) res.writeHead(500, { "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: "InternalError" }));
+    });
   });
 
   httpServer.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
@@ -806,16 +1377,25 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
   const boundPort = addr !== null && !Predicate.isString(addr) ? addr.port : requestedPort;
 
-  const url = "http://" + host + ":" + String(boundPort);
-  const wsUrl = "ws://" + host + ":" + String(boundPort) + "/ws";
+  const hostForUrl = formatHostForUrl(host);
+  const url = "http://" + hostForUrl + ":" + String(boundPort);
+  const wsUrl = "ws://" + hostForUrl + ":" + String(boundPort) + "/ws";
+  resolvedPublic = resolvePublicUrls(options.publicUrl, host, boundPort);
 
   return {
     host,
     port: boundPort,
     url,
     wsUrl,
+    publicUrl: resolvedPublic.publicUrl,
+    publicWsUrl: resolvedPublic.publicWsUrl,
     store,
     access,
+    members: memberStore,
+    invitations,
+    mailSinkDir,
+    mailSender,
+    adminToken,
     createRoom: createRoomProgram,
     close: async () => {
       clearInterval(heartbeatTimer);

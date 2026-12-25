@@ -1,0 +1,710 @@
+import { Effect, Option, Redacted, Schema } from "effect";
+import {
+  AccessRole,
+  EmailAddress,
+  InvitationId,
+  LinkAccess,
+  MemberId,
+  PrincipalId,
+  RoomId,
+  ShareLinkId,
+  TeamId,
+  type DesignFile,
+} from "@draftroom/core";
+import { INSECURE_SERVER_MESSAGE, isAllowedServerTransport } from "./collab-config.ts";
+
+const SESSIONS_STORAGE_KEY = "draftroom.collab.sessions.v1";
+
+const SHARE_LINKS_STORAGE_KEY = "draftroom.collab.shareLinks.v1";
+
+/** Typed HTTP error returned by the collaboration server's sharing and invitation endpoints. */
+export class ShareApiError extends Schema.TaggedError<
+  ShareApiError,
+  { readonly brand: unique symbol }
+>()("ShareApiError", {
+  status: Schema.Int,
+  code: Schema.String,
+  message: Schema.String,
+}) {}
+
+/** Persisted team member session stored per collaboration server origin in `localStorage`. */
+const StoredMemberSessionSchema = Schema.Struct({
+  sessionToken: Schema.NonEmptyString,
+  memberId: MemberId,
+  principalId: PrincipalId,
+  email: EmailAddress,
+  displayName: Schema.NonEmptyString,
+  role: AccessRole,
+  teamId: TeamId,
+});
+
+const StoredSessionMapSchema = Schema.Record(Schema.String, StoredMemberSessionSchema);
+
+const decodeStoredSessionMap = Schema.decodeUnknownOption(
+  Schema.fromJsonString(StoredSessionMapSchema),
+);
+
+const StoredShareLinkMapSchema = Schema.Record(Schema.String, Schema.NonEmptyString);
+
+const decodeStoredShareLinkMap = Schema.decodeUnknownOption(
+  Schema.fromJsonString(StoredShareLinkMapSchema),
+);
+
+/** Decoded saved team member session with secret token wrapped in `Redacted`. */
+export interface SavedMemberSession {
+  readonly sessionToken: Redacted.Redacted;
+  readonly memberId: MemberId;
+  readonly principalId: PrincipalId;
+  readonly email: EmailAddress;
+  readonly displayName: string;
+  readonly role: AccessRole;
+  readonly teamId: TeamId;
+}
+
+const ErrorBodySchema = Schema.Struct({
+  error: Schema.optionalKey(Schema.String),
+  message: Schema.optionalKey(Schema.String),
+});
+
+const decodeErrorBody = Schema.decodeUnknownOption(ErrorBodySchema);
+
+const ServerInfoResponseSchema = Schema.Struct({
+  ok: Schema.Boolean,
+  loopback: Schema.Boolean,
+  requiresAdminTokenForCreate: Schema.Boolean,
+  publicUrl: Schema.optionalKey(Schema.NonEmptyString),
+  publicWsUrl: Schema.optionalKey(Schema.NonEmptyString),
+});
+
+const MemberSummarySchema = Schema.Struct({
+  memberId: MemberId,
+  principalId: PrincipalId,
+  email: EmailAddress,
+  displayName: Schema.String,
+  role: AccessRole,
+});
+
+const ActiveShareLinkSchema = Schema.Struct({
+  linkId: ShareLinkId,
+  token: Schema.optionalKey(Schema.NonEmptyString),
+  createdAt: Schema.Int,
+  expiresAt: Schema.NullOr(Schema.Int),
+});
+
+const CreatedShareLinkSchema = Schema.Struct({
+  linkId: ShareLinkId,
+  token: Schema.NonEmptyString,
+  createdAt: Schema.Int,
+  expiresAt: Schema.NullOr(Schema.Int),
+});
+
+const CreateSharedRoomResponseSchema = Schema.Struct({
+  roomId: RoomId,
+  teamId: TeamId,
+  linkAccess: LinkAccess,
+  shareLink: CreatedShareLinkSchema,
+  sessionToken: Schema.optionalKey(Schema.NonEmptyString),
+  member: Schema.optionalKey(MemberSummarySchema),
+});
+
+const PendingInvitationSchema = Schema.Struct({
+  invitationId: InvitationId,
+  teamId: TeamId,
+  roomId: Schema.NullOr(RoomId),
+  email: EmailAddress,
+  displayName: Schema.NullOr(Schema.String),
+  role: AccessRole,
+  status: Schema.Literals(["pending", "accepted", "revoked", "expired"]),
+  createdAt: Schema.Int,
+  expiresAt: Schema.Int,
+});
+
+const RoomSharingStateSchema = Schema.Struct({
+  roomId: RoomId,
+  teamId: Schema.NullOr(TeamId),
+  teamName: Schema.NullOr(Schema.String),
+  linkAccess: LinkAccess,
+  publicWsUrl: Schema.optionalKey(Schema.NonEmptyString),
+  activeShareLink: Schema.NullOr(ActiveShareLinkSchema),
+  currentUser: Schema.Struct({
+    principalId: PrincipalId,
+    displayName: Schema.String,
+    role: AccessRole,
+    isAnonymous: Schema.Boolean,
+    email: Schema.optionalKey(EmailAddress),
+  }),
+  members: Schema.Array(MemberSummarySchema),
+  invitations: Schema.Array(PendingInvitationSchema),
+});
+
+const PatchSharingResponseSchema = Schema.Struct({
+  roomId: RoomId,
+  linkAccess: LinkAccess,
+  activeShareLink: Schema.NullOr(ActiveShareLinkSchema),
+  shareLink: Schema.optionalKey(CreatedShareLinkSchema),
+});
+
+const PatchMemberResponseSchema = Schema.Struct({
+  member: MemberSummarySchema,
+});
+
+const SendInvitationsResponseSchema = Schema.Struct({
+  created: Schema.Array(PendingInvitationSchema),
+  skipped: Schema.Array(
+    Schema.Struct({
+      email: EmailAddress,
+      reason: Schema.Literals(["duplicate_in_batch", "already_member", "already_invited"]),
+    }),
+  ),
+  deliveryFailures: Schema.Array(
+    Schema.Struct({
+      email: EmailAddress,
+      reason: Schema.String,
+    }),
+  ),
+});
+
+const InspectInvitationResponseSchema = Schema.Struct({
+  invitationId: InvitationId,
+  teamId: TeamId,
+  teamName: Schema.String,
+  roomId: Schema.NullOr(RoomId),
+  email: EmailAddress,
+  displayName: Schema.NullOr(Schema.String),
+  role: AccessRole,
+  expiresAt: Schema.Int,
+});
+
+const AcceptInvitationResponseSchema = Schema.Struct({
+  invitationId: InvitationId,
+  teamId: TeamId,
+  teamName: Schema.String,
+  roomId: Schema.NullOr(RoomId),
+  sessionToken: Schema.NonEmptyString,
+  member: MemberSummarySchema,
+});
+
+export type ServerInfo = typeof ServerInfoResponseSchema.Type;
+
+export type RoomSharingState = typeof RoomSharingStateSchema.Type;
+
+export type InvitationInspectPreview = typeof InspectInvitationResponseSchema.Type;
+
+function serverOriginKey(httpUrl: string): string {
+  try {
+    return new URL(httpUrl).origin;
+  } catch {
+    return httpUrl.trim();
+  }
+}
+
+function readRawSessions(): Record<string, typeof StoredMemberSessionSchema.Type> {
+  if (!("localStorage" in globalThis)) return {};
+
+  try {
+    const raw = globalThis.localStorage.getItem(SESSIONS_STORAGE_KEY);
+
+    if (raw === null) return {};
+    const parsed = decodeStoredSessionMap(raw);
+
+    return Option.isSome(parsed) ? { ...parsed.value } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** Retrieve the saved team member session for a collaboration server origin, if any. */
+export function getStoredMemberSession(httpUrl: string): SavedMemberSession | null {
+  const key = serverOriginKey(httpUrl);
+  const entry = readRawSessions()[key];
+
+  if (entry === undefined) return null;
+
+  return {
+    sessionToken: Redacted.make(entry.sessionToken),
+    memberId: entry.memberId,
+    principalId: entry.principalId,
+    email: entry.email,
+    displayName: entry.displayName,
+    role: entry.role,
+    teamId: entry.teamId,
+  };
+}
+
+/** Save a team member session token for a collaboration server origin in `localStorage`. */
+function saveMemberSession(httpUrl: string, session: SavedMemberSession): void {
+  if (!("localStorage" in globalThis)) return;
+
+  try {
+    const map = readRawSessions();
+
+    map[serverOriginKey(httpUrl)] = {
+      sessionToken: Redacted.value(session.sessionToken),
+      memberId: session.memberId,
+      principalId: session.principalId,
+      email: session.email,
+      displayName: session.displayName,
+      role: session.role,
+      teamId: session.teamId,
+    };
+
+    globalThis.localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore browser storage errors (e.g. private browsing quota).
+  }
+}
+
+function readRawShareLinks(): Record<string, string> {
+  if (!("sessionStorage" in globalThis)) return {};
+
+  try {
+    const raw = globalThis.sessionStorage.getItem(SHARE_LINKS_STORAGE_KEY);
+
+    if (raw === null) return {};
+    const parsed = decodeStoredShareLinkMap(raw);
+
+    return Option.isSome(parsed) ? { ...parsed.value } : {};
+  } catch {
+    return {};
+  }
+}
+
+function shareLinkCacheKey(httpUrl: string, roomId: RoomId): string {
+  return serverOriginKey(httpUrl) + "::" + roomId;
+}
+
+/** Cache a newly minted raw share link token in `sessionStorage` so "Copy link" works in this tab. */
+function cacheRoomShareToken(httpUrl: string, roomId: RoomId, token: Redacted.Redacted): void {
+  if (!("sessionStorage" in globalThis)) return;
+
+  try {
+    const map = readRawShareLinks();
+    map[shareLinkCacheKey(httpUrl, roomId)] = Redacted.value(token);
+    globalThis.sessionStorage.setItem(SHARE_LINKS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+/** Read a tab-cached raw share link token for `roomId`, if present. */
+export function getCachedRoomShareToken(httpUrl: string, roomId: RoomId): Redacted.Redacted | null {
+  const token = readRawShareLinks()[shareLinkCacheKey(httpUrl, roomId)];
+
+  return token !== undefined && token.length > 0 ? Redacted.make(token) : null;
+}
+
+/** Remove the tab-cached share link token for `roomId` after revoking it. */
+function clearCachedRoomShareToken(httpUrl: string, roomId: RoomId): void {
+  if (!("sessionStorage" in globalThis)) return;
+
+  try {
+    const map = readRawShareLinks();
+    delete map[shareLinkCacheKey(httpUrl, roomId)];
+    globalThis.sessionStorage.setItem(SHARE_LINKS_STORAGE_KEY, JSON.stringify(map));
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+async function requestJson<A, E>(
+  url: string,
+  init: RequestInit,
+  schema: Schema.Codec<A, E>,
+): Promise<
+  { readonly ok: true; readonly data: A } | { readonly ok: false; readonly error: ShareApiError }
+> {
+  if (!isAllowedServerTransport(url)) {
+    return {
+      ok: false,
+      error: new ShareApiError({
+        status: 0,
+        code: "InsecureTransport",
+        message: INSECURE_SERVER_MESSAGE,
+      }),
+    };
+  }
+
+  return await Effect.runPromise(
+    Effect.gen(function* () {
+      const response = yield* Effect.tryPromise({
+        try: () => fetch(url, init),
+        catch: () =>
+          new ShareApiError({
+            status: 0,
+            code: "NetworkError",
+            message: "Could not reach the collaboration server at " + url + ".",
+          }),
+      });
+
+      const rawText = yield* Effect.tryPromise({
+        try: () => response.text(),
+        catch: () =>
+          new ShareApiError({
+            status: response.status,
+            code: "NetworkError",
+            message: "Could not read response from server.",
+          }),
+      });
+
+      let parsedJson: Schema.Json | undefined;
+
+      if (rawText.trim().length > 0) {
+        const jsonResult = Schema.decodeOption(Schema.fromJsonString(Schema.Json))(rawText);
+
+        if (Option.isSome(jsonResult)) parsedJson = jsonResult.value;
+      }
+
+      if (!response.ok) {
+        const errBody = parsedJson !== undefined ? decodeErrorBody(parsedJson) : Option.none();
+
+        const code =
+          Option.isSome(errBody) && errBody.value.error !== undefined
+            ? errBody.value.error
+            : "HttpError";
+
+        const message =
+          Option.isSome(errBody) && errBody.value.message !== undefined
+            ? errBody.value.message
+            : "Request failed with status " + String(response.status) + ".";
+
+        return yield* new ShareApiError({ status: response.status, code, message });
+      }
+
+      const decoded = yield* Schema.decodeUnknownEffect(schema)(parsedJson).pipe(
+        Effect.mapError(
+          () =>
+            new ShareApiError({
+              status: response.status,
+              code: "InvalidServerResponse",
+              message: "Server returned an unexpected response.",
+            }),
+        ),
+      );
+
+      return decoded;
+    }).pipe(
+      Effect.match({
+        onFailure: (error) => ({ ok: false as const, error }),
+        onSuccess: (data) => ({ ok: true as const, data }),
+      }),
+    ),
+  );
+}
+
+/** Query non-sensitive server capabilities (whether room creation needs a server admin token). */
+export function fetchServerInfo(httpUrl: string) {
+  return requestJson(
+    serverOriginKey(httpUrl) + "/api/server-info",
+    { method: "GET" },
+    ServerInfoResponseSchema,
+  );
+}
+
+/** Upload a local design document to create a new collaborative room on `httpUrl`. */
+export async function createSharedRoom(input: {
+  readonly httpUrl: string;
+  readonly design: DesignFile;
+  readonly teamName: string;
+  readonly ownerName: string;
+  readonly ownerEmail?: string;
+  readonly linkAccess: LinkAccess;
+  readonly authToken?: Redacted.Redacted;
+}) {
+  const headers = {
+    "Content-Type": "application/json",
+    ...(input.authToken !== undefined && {
+      Authorization: "Bearer " + Redacted.value(input.authToken),
+    }),
+  };
+
+  const result = await requestJson(
+    serverOriginKey(input.httpUrl) + "/api/rooms",
+    {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        design: input.design,
+        teamName: input.teamName,
+        ownerName: input.ownerName,
+        ...(input.ownerEmail !== undefined &&
+          input.ownerEmail.trim().length > 0 && { ownerEmail: input.ownerEmail.trim() }),
+        linkAccess: input.linkAccess,
+      }),
+    },
+    CreateSharedRoomResponseSchema,
+  );
+
+  if (!result.ok) return result;
+
+  const shareToken = Redacted.make(result.data.shareLink.token);
+  cacheRoomShareToken(input.httpUrl, result.data.roomId, shareToken);
+
+  if (result.data.sessionToken !== undefined && result.data.member !== undefined) {
+    saveMemberSession(input.httpUrl, {
+      sessionToken: Redacted.make(result.data.sessionToken),
+      memberId: result.data.member.memberId,
+      principalId: result.data.member.principalId,
+      email: result.data.member.email,
+      displayName: result.data.member.displayName,
+      role: result.data.member.role,
+      teamId: result.data.teamId,
+    });
+  }
+
+  return {
+    ok: true as const,
+    data: {
+      roomId: result.data.roomId,
+      teamId: result.data.teamId,
+      linkAccess: result.data.linkAccess,
+      shareToken,
+      sessionToken:
+        result.data.sessionToken !== undefined
+          ? Redacted.make(result.data.sessionToken)
+          : input.authToken,
+      member: result.data.member,
+    },
+  };
+}
+
+/** Fetch current room sharing settings, team members, and (for admins) pending invitations. */
+export function fetchRoomSharing(input: {
+  readonly httpUrl: string;
+  readonly roomId: RoomId;
+  readonly token?: Redacted.Redacted;
+  readonly shareToken?: Redacted.Redacted;
+}) {
+  const headers = {
+    ...(input.token !== undefined && { Authorization: "Bearer " + Redacted.value(input.token) }),
+    ...(input.shareToken !== undefined && {
+      "X-Draftroom-Share-Token": Redacted.value(input.shareToken),
+    }),
+  };
+
+  return requestJson(
+    serverOriginKey(input.httpUrl) + "/api/rooms/" + encodeURIComponent(input.roomId) + "/sharing",
+    { method: "GET", headers },
+    RoomSharingStateSchema,
+  );
+}
+
+/** Update link access mode or rotate/revoke the room's public share link (Admin only). */
+export async function updateRoomSharing(input: {
+  readonly httpUrl: string;
+  readonly roomId: RoomId;
+  readonly token: Redacted.Redacted;
+  readonly linkAccess?: LinkAccess;
+  readonly rotateShareLink?: boolean;
+  readonly revokeShareLink?: boolean;
+}) {
+  const result = await requestJson(
+    serverOriginKey(input.httpUrl) + "/api/rooms/" + encodeURIComponent(input.roomId) + "/sharing",
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + Redacted.value(input.token),
+      },
+      body: JSON.stringify({
+        ...(input.linkAccess !== undefined && { linkAccess: input.linkAccess }),
+        ...(input.rotateShareLink === true && { rotateShareLink: true }),
+        ...(input.revokeShareLink === true && { revokeShareLink: true }),
+      }),
+    },
+    PatchSharingResponseSchema,
+  );
+
+  if (!result.ok) return result;
+
+  if (input.revokeShareLink === true) {
+    clearCachedRoomShareToken(input.httpUrl, input.roomId);
+  } else if (result.data.shareLink !== undefined) {
+    cacheRoomShareToken(input.httpUrl, input.roomId, Redacted.make(result.data.shareLink.token));
+  }
+
+  return {
+    ok: true as const,
+    data: {
+      roomId: result.data.roomId,
+      linkAccess: result.data.linkAccess,
+      activeShareLink: result.data.activeShareLink,
+      newShareToken:
+        result.data.shareLink !== undefined ? Redacted.make(result.data.shareLink.token) : null,
+    },
+  };
+}
+
+/** Change a team member's role (Admin only; enforced live on active sockets). */
+export function updateTeamMemberRole(input: {
+  readonly httpUrl: string;
+  readonly roomId: RoomId;
+  readonly token: Redacted.Redacted;
+  readonly memberId: MemberId;
+  readonly role: AccessRole;
+}) {
+  return requestJson(
+    serverOriginKey(input.httpUrl) +
+      "/api/rooms/" +
+      encodeURIComponent(input.roomId) +
+      "/members/" +
+      encodeURIComponent(input.memberId),
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + Redacted.value(input.token),
+      },
+      body: JSON.stringify({ role: input.role }),
+    },
+    PatchMemberResponseSchema,
+  );
+}
+
+/** Remove a team member and disconnect their live sessions immediately (Admin only). */
+export function removeTeamMember(input: {
+  readonly httpUrl: string;
+  readonly roomId: RoomId;
+  readonly token: Redacted.Redacted;
+  readonly memberId: MemberId;
+}) {
+  return requestJson(
+    serverOriginKey(input.httpUrl) +
+      "/api/rooms/" +
+      encodeURIComponent(input.roomId) +
+      "/members/" +
+      encodeURIComponent(input.memberId),
+    {
+      method: "DELETE",
+      headers: {
+        Authorization: "Bearer " + Redacted.value(input.token),
+      },
+    },
+    Schema.Struct({ ok: Schema.Boolean, memberId: MemberId }),
+  );
+}
+
+/** Send one or more deduplicated team invitations through the server's mail sink (Admin only). */
+export function sendRoomInvitations(input: {
+  readonly httpUrl: string;
+  readonly roomId: RoomId;
+  readonly token: Redacted.Redacted;
+  readonly recipients: readonly {
+    readonly email: EmailAddress;
+    readonly displayName?: string;
+    readonly role: AccessRole;
+  }[];
+  readonly editorBaseUrl: string;
+}) {
+  return requestJson(
+    serverOriginKey(input.httpUrl) +
+      "/api/rooms/" +
+      encodeURIComponent(input.roomId) +
+      "/invitations",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + Redacted.value(input.token),
+      },
+      body: JSON.stringify({
+        recipients: input.recipients.map((item) => ({
+          email: item.email,
+          ...(item.displayName !== undefined && { displayName: item.displayName }),
+          role: item.role,
+        })),
+        editorBaseUrl: input.editorBaseUrl,
+      }),
+    },
+    SendInvitationsResponseSchema,
+  );
+}
+
+/** Revoke a pending invitation so its one-time link can no longer be accepted (Admin only). */
+export function revokeRoomInvitation(input: {
+  readonly httpUrl: string;
+  readonly roomId: RoomId;
+  readonly token: Redacted.Redacted;
+  readonly invitationId: InvitationId;
+}) {
+  return requestJson(
+    serverOriginKey(input.httpUrl) +
+      "/api/rooms/" +
+      encodeURIComponent(input.roomId) +
+      "/invitations/" +
+      encodeURIComponent(input.invitationId),
+    {
+      method: "DELETE",
+      headers: {
+        Authorization: "Bearer " + Redacted.value(input.token),
+      },
+    },
+    Schema.Struct({ ok: Schema.Boolean, invitationId: InvitationId }),
+  );
+}
+
+/** Read-only inspection of a one-time invitation token (never consumes it). */
+export function inspectInvitation(input: {
+  readonly httpUrl: string;
+  readonly inviteToken: Redacted.Redacted;
+}) {
+  return requestJson(
+    serverOriginKey(input.httpUrl) + "/api/invitations/inspect",
+    {
+      method: "POST",
+      headers: {
+        Authorization: "Bearer " + Redacted.value(input.inviteToken),
+      },
+    },
+    InspectInvitationResponseSchema,
+  );
+}
+
+/** Atomically redeem a one-time invitation token and persist the new member session locally. */
+export async function acceptInvitation(input: {
+  readonly httpUrl: string;
+  readonly inviteToken: Redacted.Redacted;
+  readonly displayName?: string;
+}) {
+  const result = await requestJson(
+    serverOriginKey(input.httpUrl) + "/api/invitations/accept",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + Redacted.value(input.inviteToken),
+      },
+      body: JSON.stringify(
+        input.displayName !== undefined && input.displayName.trim().length > 0
+          ? { displayName: input.displayName.trim() }
+          : {},
+      ),
+    },
+    AcceptInvitationResponseSchema,
+  );
+
+  if (!result.ok) return result;
+
+  const sessionToken = Redacted.make(result.data.sessionToken);
+
+  saveMemberSession(input.httpUrl, {
+    sessionToken,
+    memberId: result.data.member.memberId,
+    principalId: result.data.member.principalId,
+    email: result.data.member.email,
+    displayName: result.data.member.displayName,
+    role: result.data.member.role,
+    teamId: result.data.teamId,
+  });
+
+  return {
+    ok: true as const,
+    data: {
+      invitationId: result.data.invitationId,
+      teamId: result.data.teamId,
+      teamName: result.data.teamName,
+      roomId: result.data.roomId,
+      sessionToken,
+      member: result.data.member,
+    },
+  };
+}

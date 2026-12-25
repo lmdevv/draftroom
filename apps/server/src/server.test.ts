@@ -38,8 +38,15 @@ const decodeServerMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Ser
 
 const CreatedRoomResponse = Schema.Struct({
   roomId: RoomId,
-  editorToken: Schema.NonEmptyString,
-  viewerToken: Schema.NonEmptyString,
+  teamId: Schema.NonEmptyString,
+  linkAccess: Schema.Literals(["team", "anyone"]),
+  shareLink: Schema.Struct({
+    linkId: Schema.NonEmptyString,
+    token: Schema.NonEmptyString,
+    createdAt: Schema.Int,
+    expiresAt: Schema.NullOr(Schema.Int),
+  }),
+  sessionToken: Schema.optionalKey(Schema.NonEmptyString),
 });
 
 const decodeCreatedRoom = Schema.decodeUnknownSync(CreatedRoomResponse);
@@ -653,18 +660,31 @@ describe("Draftroom collaboration server", () => {
     assert.strictEqual(r2.confirmed.serverSeq, 2);
     assert.strictEqual(r3.confirmed.serverSeq, 3);
 
-    // HTTP POST /api/rooms creates a new room with editor & viewer tokens.
-    const resp = await fetch(server.url + "/api/rooms", {
+    // HTTP POST /api/rooms requires server admin credentials and creates a shared room.
+    const unauthResp = await fetch(server.url + "/api/rooms", {
       method: "POST",
       headers: { Origin: "http://127.0.0.1:4175", "Content-Type": "application/json" },
+      body: JSON.stringify({ design: initial }),
+    });
+
+    assert.strictEqual(unauthResp.status, 401);
+    assert.isNotNull(server.adminToken);
+
+    const resp = await fetch(server.url + "/api/rooms", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + Redacted.value(server.adminToken),
+      },
       body: JSON.stringify({ design: initial }),
     });
 
     assert.strictEqual(resp.status, 201);
 
     const created = decodeCreatedRoom(await resp.json());
-    assert.isTrue(created.editorToken.length >= 32);
-    assert.isTrue(created.viewerToken.length >= 32);
+    assert.isTrue(created.shareLink.token.length >= 32);
+    assert.isTrue((created.sessionToken ?? "").length >= 32);
 
     assert.isNotNull(designToReplica(initial));
   });
