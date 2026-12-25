@@ -1,5 +1,5 @@
 import { desktopKey } from "./desktop-access.ts";
-import { figmaJson, figmaPayload, importFigma } from "./import-figma.ts";
+import { figmaJson, figmaPayload, importFigma, type MissingFigmaImage } from "./import-figma.ts";
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
@@ -633,16 +633,26 @@ const figmaLayers = Effect.fn("document.figmaLayers")(function* (
   return { layers: design.pages.flatMap((page) => page.layers), omissions };
 });
 
+const noMissingImages: readonly MissingFigmaImage[] = [];
+
 const openFile = Effect.fn("document.open")(function* (file: File, fresh: () => LayerId) {
   const source = yield* readFile(file);
 
-  const { design, omissions } = figmaJson(source)
+  const imported = figmaJson(source)
     ? yield* importFigma(source, fresh)
-    : { design: yield* readDesign(source), omissions: [] };
+    : {
+        design: yield* readDesign(source),
+        omissions: [],
+        missingImages: noMissingImages,
+      };
 
   yield* SubscriptionRef.updateEffect(state, (current) =>
-    record(current, design, true).pipe(Effect.map((next) => withOmissions(next, omissions))),
+    record(current, imported.design, true).pipe(
+      Effect.map((next) => withOmissions(next, imported.omissions)),
+    ),
   );
+
+  return imported.missingImages;
 });
 
 const pasteLayers = Effect.fn("document.pasteLayers")(function* (
@@ -889,6 +899,17 @@ export const session = {
       ),
     ),
   edit,
+  applyFigmaImages: (file: symbol, before: DesignFile, design: DesignFile, summary: string) =>
+    Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
+        Effect.gen(function* () {
+          if (current.file !== file || current.design !== before) return [false, current] as const;
+          const next = yield* record(current, design);
+
+          return [true, next.autosave === "ready" ? { ...next, message: summary } : next] as const;
+        }),
+      ),
+    ),
   setOpacity: (selection: ReadonlySet<LayerId>, input: OpacityInput) =>
     Effect.runSync(setOpacity(selection, input)),
   pageCommand,

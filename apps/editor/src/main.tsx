@@ -1,5 +1,5 @@
 import { paintEditsAt, paintLayer, primaryIndex, orderedFills } from "./fill-stack.ts";
-import { Predicate } from "effect";
+import { Effect, Predicate, Result } from "effect";
 import { GeneratePanel } from "./generate-panel.tsx";
 import { placeArtwork } from "./generate-image.ts";
 import { imageTypes } from "./import-image.ts";
@@ -112,6 +112,12 @@ import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
 import { DesktopMenu } from "./desktop-menu.tsx";
 import { session, type OpacityEntry } from "./session.ts";
 import { WebSnapshotDialog, type WebSnapshotSubmission } from "./web-snapshot-dialog.tsx";
+import {
+  applyResolvedFigmaImages,
+  fetchFigmaImages,
+  type PendingFigmaImages,
+} from "./figma-images.ts";
+import { FigmaImagesDialog, type FigmaImagesSubmission } from "./figma-images-dialog.tsx";
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
 
 const initialFolds: FoldState = new Map();
@@ -160,6 +166,8 @@ function Editor() {
   const viewer = viewerMode === "view";
   const [dashboard, setDashboard] = useState(false);
   const [snapshotDialog, setSnapshotDialog] = useState(false);
+  const [figmaImagesDialog, setFigmaImagesDialog] = useState(false);
+  const [pendingFigmaImages, setPendingFigmaImages] = useState<PendingFigmaImages | null>(null);
   const [direct, setDirect] = useState(false);
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [activity, setActivity] = useState<McpActivity | null>(null);
@@ -652,6 +660,81 @@ function Editor() {
     return { ok: true as const };
   }
 
+  const activePendingImages = useMemo<PendingFigmaImages | null>(() => {
+    if (pendingFigmaImages === null) return null;
+    const ids = new Set(sheet.layers.map((layer) => layer.id));
+    const items = pendingFigmaImages.items.filter((item) => ids.has(item.layerId));
+
+    return items.length > 0 ? { fileKey: pendingFigmaImages.fileKey, items } : null;
+  }, [pendingFigmaImages, sheet.layers]);
+
+  async function fetchMissingFigmaImages(submission: FigmaImagesSubmission) {
+    if (activePendingImages === null) {
+      return { ok: false as const, reason: "No pending Figma images remain on this page." };
+    }
+
+    const result = await Effect.runPromise(
+      Effect.result(
+        fetchFigmaImages({
+          fileKey: submission.fileKey,
+          token: submission.token,
+          items: activePendingImages.items,
+        }),
+      ),
+    );
+
+    if (Result.isFailure(result)) {
+      return { ok: false as const, reason: result.failure.reason };
+    }
+
+    const current = session.get();
+    const applied = applyResolvedFigmaImages(current.design, result.success.resolved);
+
+    if (applied.appliedCount === 0) {
+      return {
+        ok: false as const,
+        reason: "Figma returned no matching image URLs for these layers.",
+      };
+    }
+
+    const remaining = result.success.unresolved;
+
+    const summary =
+      remaining.length === 0
+        ? "Fetched " +
+          String(applied.appliedCount) +
+          (applied.appliedCount === 1 ? " Figma image" : " Figma images")
+        : "Fetched " +
+          String(applied.appliedCount) +
+          " of " +
+          String(activePendingImages.items.length) +
+          " Figma images";
+
+    const committed = session.applyFigmaImages(
+      current.file,
+      current.design,
+      applied.design,
+      summary,
+    );
+
+    if (!committed) {
+      return { ok: false as const, reason: "Document changed while fetching images. Try again." };
+    }
+
+    setPendingFigmaImages(
+      remaining.length > 0 ? { fileKey: submission.fileKey, items: remaining } : null,
+    );
+
+    return { ok: true as const };
+  }
+
+  async function openPickedFile(file: File) {
+    const missing = await session.open(file, fresh);
+    setPendingFigmaImages(
+      missing !== undefined && missing.length > 0 ? { fileKey: null, items: missing } : null,
+    );
+  }
+
   async function addHtml(source: string | File, stage: HTMLElement) {
     const at = toWorld(camera, { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
     const id = await session.importHtml(source, at, fresh);
@@ -669,6 +752,7 @@ function Editor() {
     if (
       dashboard ||
       snapshotDialog ||
+      figmaImagesDialog ||
       sample !== null ||
       stage === null ||
       hasActiveGesture() ||
@@ -732,6 +816,7 @@ function Editor() {
     if (
       dashboard ||
       snapshotDialog ||
+      figmaImagesDialog ||
       sample !== null ||
       e.defaultPrevented ||
       e.isComposing ||
@@ -1305,6 +1390,13 @@ function Editor() {
       {snapshotDialog && (
         <WebSnapshotDialog onImport={importWebSnapshot} close={() => setSnapshotDialog(false)} />
       )}
+      {figmaImagesDialog && activePendingImages !== null && (
+        <FigmaImagesDialog
+          pending={activePendingImages}
+          onFetch={fetchMissingFigmaImages}
+          close={() => setFigmaImagesDialog(false)}
+        />
+      )}
       <header>
         {desktop ? (
           <DesktopMenu desktop={desktop} design={design} />
@@ -1342,6 +1434,15 @@ function Editor() {
               (desktop.dirty ? "Unsaved changes" : desktop.path ? "Saved" : "Local document")
             : message}
         </output>
+        {!viewer && activePendingImages !== null ? (
+          <button
+            type="button"
+            className="status-action"
+            onClick={() => setFigmaImagesDialog(true)}
+          >
+            Fetch Figma images
+          </button>
+        ) : null}
         {viewer ? null : (
           <>
             <McpConnection
@@ -1351,6 +1452,7 @@ function Editor() {
               busy={() =>
                 dashboard ||
                 snapshotDialog ||
+                figmaImagesDialog ||
                 sample !== null ||
                 isEditing(document.activeElement) ||
                 hasActiveGesture()
@@ -1422,7 +1524,7 @@ function Editor() {
               (file.type.startsWith("image/") || /\.(?:png|webp|jpe?g|gif|svg)$/i.test(file.name))
             )
               void addImages([file]);
-            else void session.open(file, fresh);
+            else void openPickedFile(file);
           }}
         />
         {viewer ? null : (
