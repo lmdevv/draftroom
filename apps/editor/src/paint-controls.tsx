@@ -25,6 +25,7 @@ import {
   type FillPaint,
   type LayerId,
 } from "@draftroom/core";
+import { FilterControls } from "./filter-controls.tsx";
 import { TokenControls } from "./token-controls.tsx";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
@@ -335,20 +336,10 @@ export function PaintControls({
               onChange={(blendMode) => update(first.id, { blendMode })}
             />
             <OpacityInput layers={layers} selection={selection} />
-            <NumberField
-              label="Layer blur"
-              caption="Blur"
-              value={first.blur ?? 0}
-              onCommit={(blur) => update(first.id, { blur })}
-            />
-            <NumberField
-              label="Backdrop blur"
-              value={first.backdropBlur ?? 0}
-              onCommit={(backdropBlur) => update(first.id, { backdropBlur })}
-            />
           </div>
         </section>
       ) : null}
+      {single ? <FilterControls layer={first} /> : null}
       {single ? <ShadowControls layer={first} /> : null}
     </>
   );

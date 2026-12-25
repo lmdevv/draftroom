@@ -1,5 +1,5 @@
 import { Schema, SchemaGetter, SchemaTransformation } from "effect";
-import { Layer, validTree } from "./model.ts";
+import { MigratedLayer, validTree, type Layer } from "./model.ts";
 
 /** Identifies portable Draftroom layer clipboard payloads. */
 export const layerClipboardMarker = "Draftroom layers v";
@@ -22,7 +22,7 @@ function validClipboardTree(layers: readonly Layer[]): boolean {
   return validTree({ layers: normalized });
 }
 
-const clipboardLayers = Schema.Array(Layer).check(
+const clipboardLayers = Schema.Array(MigratedLayer).check(
   Schema.isNonEmpty(),
   Schema.makeFilter(validClipboardTree),
 );

@@ -617,3 +617,187 @@ test("PNG copy shortcut uses the selected scale on canvas and from the copy menu
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.locator('[data-id="label"]')).toHaveCount(0);
 });
+
+test("ordered layer and backdrop filters survive HTML, React, Tailwind, SVG and PNG pixel export", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+
+  const board = {
+    ...newLayer(LayerId.make("label"), "Frame", { x: 0, y: 0, width: 240, height: 120 }),
+    name: "Canal pass",
+    fill: "#183653",
+  };
+
+  const firstOrder = {
+    ...newLayer(
+      LayerId.make("order-a"),
+      "Rectangle",
+      { x: 16, y: 20, width: 88, height: 80 },
+      board.id,
+    ),
+    name: "Invert first",
+    fill: "#cc6633",
+    filters: [
+      {
+        kind: "invert" as const,
+        target: "layer" as const,
+        visible: true,
+        value: 100,
+        unit: "%" as const,
+      },
+      {
+        kind: "brightness" as const,
+        target: "layer" as const,
+        visible: true,
+        value: 50,
+        unit: "%" as const,
+      },
+      {
+        kind: "blur" as const,
+        target: "backdrop" as const,
+        visible: true,
+        value: 8,
+        unit: "px" as const,
+      },
+      {
+        kind: "saturate" as const,
+        target: "backdrop" as const,
+        visible: true,
+        value: 160,
+        unit: "%" as const,
+      },
+    ],
+  };
+
+  const secondOrder = {
+    ...newLayer(
+      LayerId.make("order-b"),
+      "Rectangle",
+      { x: 136, y: 20, width: 88, height: 80 },
+      board.id,
+    ),
+    name: "Bright first",
+    fill: "#cc6633",
+    filters: [
+      {
+        kind: "brightness" as const,
+        target: "layer" as const,
+        visible: true,
+        value: 50,
+        unit: "%" as const,
+      },
+      {
+        kind: "invert" as const,
+        target: "layer" as const,
+        visible: true,
+        value: 100,
+        unit: "%" as const,
+      },
+    ],
+  };
+
+  await open(page, {
+    version: 1,
+    name: "Ordered filters",
+    layers: [board, firstOrder, secondOrder],
+  });
+
+  // React JSX inline export preserves exact order and WebkitBackdropFilter
+  await page.getByRole("button", { name: "Copy React", exact: true }).click();
+  const react = await page.evaluate(() => navigator.clipboard.readText());
+  expect(react).toContain('"filter":"invert(100%) brightness(50%)"');
+  expect(react).toContain('"filter":"brightness(50%) invert(100%)"');
+  expect(react).toContain('"backdropFilter":"blur(8px) saturate(160%)"');
+  expect(react).toContain('"WebkitBackdropFilter":"blur(8px) saturate(160%)"');
+
+  // Tailwind export preserves order and compiles with Tailwind v4
+  await page.getByRole("button", { name: "Copy Tailwind", exact: true }).click();
+  const tw = await page.evaluate(() => navigator.clipboard.readText());
+  expect(tw).toContain("[filter:invert(100%)_brightness(50%)]");
+  expect(tw).toContain("[filter:brightness(50%)_invert(100%)]");
+  expect(tw).toContain("[backdrop-filter:blur(8px)_saturate(160%)]");
+  expect(tw).toContain("[-webkit-backdrop-filter:blur(8px)_saturate(160%)]");
+
+  const candidates = new Scanner({ sources: [] }).scanFiles([{ extension: "tsx", content: tw }]);
+  const builtCss = (await compile("@tailwind utilities;")).build(candidates);
+  expect(builtCss).toContain("filter: invert(100%) brightness(50%)");
+  expect(builtCss).toContain("-webkit-backdrop-filter: blur(8px) saturate(160%)");
+
+  // Standalone HTML export preserves order and -webkit-backdrop-filter
+  const htmlPending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export HTML", exact: true }).click();
+  const htmlFile = await htmlPending;
+  const htmlPath = test.info().outputPath("ordered-filters.html");
+  await htmlFile.saveAs(htmlPath);
+  const htmlPage = await page.context().newPage();
+
+  try {
+    await htmlPage.goto(pathToFileURL(htmlPath).href);
+    const htmlContent = await htmlPage.content();
+    expect(htmlContent).toContain("-webkit-backdrop-filter: blur(8px) saturate(160%)");
+    await expect(htmlPage.locator('[layer-name="Invert first"]')).toHaveCSS(
+      "filter",
+      "invert(1) brightness(0.5)",
+    );
+    await expect(htmlPage.locator('[layer-name="Bright first"]')).toHaveCSS(
+      "filter",
+      "brightness(0.5) invert(1)",
+    );
+  } finally {
+    await htmlPage.close();
+  }
+
+  // SVG export keeps foreignObject filters in order
+  await format(page).selectOption("svg");
+  const svgPath = await save(page, "SVG", "Canal pass.svg");
+  const svgPage = await page.context().newPage();
+
+  try {
+    await svgPage.goto(pathToFileURL(svgPath).href);
+    const svgText = await svgPage.content();
+    expect(svgText).toContain("invert(100%) brightness(50%)");
+    expect(svgText).toContain("brightness(50%) invert(100%)");
+  } finally {
+    await svgPage.close();
+  }
+
+  // PNG raster export pixels reflect filter order (dark teal vs light sky blue)
+  await format(page).selectOption("png");
+  await scale(page).selectOption("1");
+  const pngPath = await save(page, "PNG", "Canal pass.png");
+  const imgPage = await page.context().newPage();
+
+  try {
+    await imgPage.goto(pathToFileURL(pngPath).href);
+
+    const sampled = await imgPage.locator("img").evaluate(async (img) => {
+      if (!(img instanceof HTMLImageElement)) throw new Error("Missing image");
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const ctx = canvas.getContext("2d");
+
+      if (ctx === null) throw new Error("No 2d context");
+      ctx.drawImage(img, 0, 0);
+
+      return {
+        invertFirst: Array.from(ctx.getImageData(60, 60, 1, 1).data),
+        brightFirst: Array.from(ctx.getImageData(180, 60, 1, 1).data),
+      };
+    });
+
+    // #cc6633 (204,102,51) -> invert(100%) -> (51,153,204) -> brightness(50%) -> (~26,77,102)
+    expect(sampled.invertFirst[0]).toBeLessThan(45);
+    expect(sampled.invertFirst[2]).toBeGreaterThan(80);
+    expect(sampled.invertFirst[2]).toBeLessThan(125);
+
+    // #cc6633 (204,102,51) -> brightness(50%) -> (102,51,26) -> invert(100%) -> (~153,204,230)
+    expect(sampled.brightFirst[0]).toBeGreaterThan(135);
+    expect(sampled.brightFirst[2]).toBeGreaterThan(210);
+  } finally {
+    await imgPage.close();
+  }
+});

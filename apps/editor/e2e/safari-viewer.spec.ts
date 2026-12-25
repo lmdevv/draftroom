@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import {
+  blurFilter,
   LayerId,
   PageId,
   newLayer,
@@ -96,7 +97,7 @@ function buildFixture(): DesignFile {
     fill: "#ffffff",
     fillOpacity: 0.45,
     radius: 14,
-    backdropBlur: 14,
+    filters: [blurFilter(14, "backdrop")],
     border: { width: 1, color: "#ffffff", opacity: 0.7, enabled: true },
   };
 

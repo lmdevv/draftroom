@@ -250,3 +250,27 @@ it("rejects malformed descendants, impossible bounds and empty imports atomicall
     expect(Result.isFailure(Effect.runSync(Effect.result(importFigma(source, ids()))))).toBe(true);
   }
 });
+
+it("imports Figma layer and background blur effects in order while omitting unsupported effects", () => {
+  const source = JSON.stringify({
+    nodes: [
+      {
+        ...block,
+        name: "Glass",
+        effects: [
+          { type: "LAYER_BLUR", radius: 8, visible: true },
+          { type: "BACKGROUND_BLUR", radius: 24, visible: false },
+          { type: "LAYER_BLUR", radius: 6, blurType: "PROGRESSIVE" },
+          { type: "DROP_SHADOW" },
+        ],
+      },
+    ],
+  });
+
+  const { design, omissions } = Effect.runSync(importFigma(source, ids()));
+  expect(omissions).toEqual(["effects"]);
+  expect(design.pages[0].layers[0]?.filters).toEqual([
+    { kind: "blur", target: "layer", visible: true, value: 4, unit: "px" },
+    { kind: "blur", target: "backdrop", visible: false, value: 12, unit: "px" },
+  ]);
+});
