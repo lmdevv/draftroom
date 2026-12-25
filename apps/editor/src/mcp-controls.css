@@ -494,6 +494,187 @@
   color: #a61b1b;
 }
 
+.mcp-relay-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mcp-relay-list,
+.mcp-agent-list,
+.mcp-trusted-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.mcp-relay-item,
+.mcp-agent-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: 7px;
+  border: 1px solid var(--line);
+  background: white;
+}
+
+.mcp-relay-item[data-relay-mode="pending"] {
+  border-color: #ebd094;
+  background: #fffdf5;
+}
+
+.mcp-relay-item[data-relay-mode="editing"] {
+  border-color: #f3a661;
+  background: #fff7ed;
+}
+
+.mcp-relay-row,
+.mcp-agent-row,
+.mcp-trusted-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mcp-relay-name,
+.mcp-agent-name {
+  font-size: 12px;
+  font-weight: 600;
+  color: #242429;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-relay-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  flex-shrink: 0;
+  background: #eafaf0;
+  color: #136135;
+}
+
+.mcp-relay-badge svg {
+  width: 12px;
+  height: 12px;
+}
+
+.mcp-relay-badge[data-relay-mode="pending"] {
+  background: #fef7e6;
+  color: #7a4f01;
+}
+
+.mcp-relay-badge[data-relay-mode="editing"] {
+  background: #fff1e6;
+  color: #9a3412;
+}
+
+.mcp-agent-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.mcp-chip-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--soft);
+  color: #242429;
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.mcp-chip-button:hover:not(:disabled) {
+  background: #ececf2;
+}
+
+.mcp-chip-button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.mcp-chip-button svg {
+  width: 12px;
+  height: 12px;
+}
+
+.mcp-chip-danger {
+  background: #fef2f2;
+  border-color: #f5c2c2;
+  color: #a61b1b;
+}
+
+.mcp-chip-danger:hover:not(:disabled) {
+  background: #fde2e2;
+}
+
+.mcp-agent-error {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #a61b1b;
+  overflow-wrap: anywhere;
+}
+
+.mcp-confirm-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 4px;
+  padding: 9px;
+  border-radius: 8px;
+  border: 1px solid #c2c2cf;
+  background: white;
+}
+
+.mcp-confirm-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 650;
+  color: #242429;
+}
+
+.mcp-trusted-item {
+  font-size: 11px;
+  color: #3f3f4a;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: white;
+  border: 1px solid var(--line);
+}
+
+.mcp-link-button {
+  border: none;
+  background: transparent;
+  color: #a61b1b;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+
+.mcp-link-button:hover {
+  text-decoration: underline;
+}
+
 @media (max-width: 730px) {
   .mcp-controls {
     margin-right: 2px;
