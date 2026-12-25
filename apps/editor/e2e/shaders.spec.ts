@@ -655,3 +655,624 @@ test("MCP lists shader kinds with parameters, rejects set_shader_fill in read-on
     await writer.client.close();
   }
 });
+
+test("renders dot-grid at full DPR resolution (30 dots across 960x640) and exports sharp 2x PNG", async ({
+  page,
+}, info) => {
+  const activePageId = PageId.make("res-test");
+
+  const dotGridFill = {
+    kind: "dot-grid" as const,
+    params: {
+      colorBack: "#ffffff",
+      colorFill: "#000000",
+      colorStroke: "#000000",
+      ["shape"]: "circle",
+      size: 8,
+      gapX: 32,
+      gapY: 32,
+      strokeWidth: 0,
+      sizeRange: 0,
+      opacityRange: 0,
+    },
+    speed: 0,
+    paused: true,
+  };
+
+  const largeDots: Layer = {
+    ...newLayer(LayerId.make("large-dots"), "Rectangle", { x: 20, y: 20, width: 960, height: 640 }),
+    name: "Large Dots",
+    fill: dotGridFill,
+  };
+
+  const sharpDots: Layer = {
+    ...newLayer(LayerId.make("sharp-dots"), "Rectangle", {
+      x: 20,
+      y: 700,
+      width: 320,
+      height: 240,
+    }),
+    name: "Sharp Dots",
+    fill: {
+      ...dotGridFill,
+      params: { ...dotGridFill.params, size: 4, gapX: 16, gapY: 16 },
+    },
+  };
+
+  const design: DesignFile = {
+    name: "Resolution Check",
+    version: 2,
+    activePageId,
+    pages: [{ id: activePageId, name: "Res", layers: [largeDots, sharpDots] }],
+  };
+
+  await page.goto("/");
+  await field(page, "Open file").setInputFiles({
+    name: "resolution.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(design)),
+  });
+
+  const largeLayer = page.locator('[data-name="Large Dots"]');
+  await expect(largeLayer.locator("canvas.shader-fill")).toBeVisible();
+  await largeLayer.screenshot({ path: info.outputPath("dots-960x640.png") });
+
+  const metrics = await largeLayer.locator("canvas.shader-fill").evaluate((node) => {
+    if (!(node instanceof HTMLCanvasElement)) throw new Error("Canvas missing");
+    const ctx = node.getContext("2d");
+
+    if (ctx === null) throw new Error("2D context unavailable");
+    const data = ctx.getImageData(0, 0, node.width, node.height).data;
+    let best = 0;
+
+    for (let y = 0; y < node.height; y += 2) {
+      let runs = 0;
+      let on = false;
+
+      for (let x = 0; x < node.width; x += 1) {
+        const dark = (data[(y * node.width + x) * 4] ?? 255) < 128;
+
+        if (dark && !on) runs += 1;
+        on = dark;
+      }
+
+      if (runs > best) best = runs;
+    }
+
+    return { width: node.width, height: node.height, dotsAcross: best };
+  });
+
+  expect(metrics.width).toBe(1920);
+  expect(metrics.height).toBe(1280);
+  expect(metrics.dotsAcross).toBe(30);
+
+  // Verify 2x PNG export renders at full 640x480 with crisp 20 dots across.
+  await button(page, "Sharp Dots").click();
+  await field(page, "Export format").selectOption("png");
+  await field(page, "Export scale").selectOption("2");
+  const pending = page.waitForEvent("download");
+  await button(page, "Download PNG").click();
+  const out2x = info.outputPath("sharp-dots-2x.png");
+  await (await pending).saveAs(out2x);
+
+  const viewer = await page.context().newPage();
+
+  try {
+    await viewer.goto(pathToFileURL(out2x).href);
+
+    const exported = await viewer.locator("img").evaluate(async (node) => {
+      if (!(node instanceof HTMLImageElement)) throw new Error("Missing img");
+      await node.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = node.naturalWidth;
+      canvas.height = node.naturalHeight;
+      const ctx = canvas.getContext("2d");
+
+      if (ctx === null) throw new Error("2D unavailable");
+      ctx.drawImage(node, 0, 0);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let bestRuns = 0;
+      let minVal = 255;
+      let maxVal = 0;
+
+      for (let y = 0; y < canvas.height; y += 1) {
+        let runs = 0;
+        let on = false;
+
+        for (let x = 0; x < canvas.width; x += 1) {
+          const r = data[(y * canvas.width + x) * 4] ?? 255;
+
+          if (r < minVal) minVal = r;
+
+          if (r > maxVal) maxVal = r;
+          const dark = r < 128;
+
+          if (dark && !on) runs += 1;
+          on = dark;
+        }
+
+        if (runs > bestRuns) bestRuns = runs;
+      }
+
+      return {
+        width: canvas.width,
+        height: canvas.height,
+        dotsAcross: bestRuns,
+        minVal,
+        maxVal,
+      };
+    });
+
+    expect(exported.width).toBe(640);
+    expect(exported.height).toBe(480);
+    expect(exported.dotsAcross).toBe(20);
+    expect(exported.minVal).toBeLessThan(10);
+    expect(exported.maxVal).toBeGreaterThan(245);
+  } finally {
+    await viewer.close();
+  }
+});
+
+test("migrates legacy halftone, mesh, and grain files keeping background and all dot colors", async ({
+  page,
+}, info) => {
+  const legacyFile = {
+    version: 1,
+    name: "Legacy Migration",
+    layers: [
+      {
+        ...newLayer(LayerId.make("old-halftone"), "Rectangle", {
+          x: 20,
+          y: 20,
+          width: 500,
+          height: 400,
+        }),
+        name: "Old Halftone",
+        fill: {
+          kind: "halftone",
+          colors: ["#f7f3e8", "#2d2a4a", "#e85d75", "#38bdf8"],
+          scale: 1.5,
+          intensity: 0.75,
+          seed: 1,
+          speed: 0.5,
+          paused: true,
+        },
+      },
+      {
+        ...newLayer(LayerId.make("old-mesh"), "Rectangle", {
+          x: 540,
+          y: 20,
+          width: 320,
+          height: 240,
+        }),
+        name: "Old Mesh",
+        fill: {
+          kind: "mesh",
+          colors: ["#6346ed", "#f472b6", "#38bdf8"],
+          scale: 1.5,
+          intensity: 0.8,
+          seed: 12,
+          speed: 0.75,
+          paused: true,
+        },
+      },
+      {
+        ...newLayer(LayerId.make("old-grain"), "Rectangle", {
+          x: 540,
+          y: 280,
+          width: 320,
+          height: 240,
+        }),
+        name: "Old Grain",
+        fill: {
+          kind: "grain",
+          colors: ["#1f2430", "#f4e8c1"],
+          scale: 2,
+          intensity: 0.55,
+          seed: 7,
+          speed: 1,
+          paused: true,
+        },
+      },
+    ],
+  };
+
+  await page.goto("/");
+  await field(page, "Open file").setInputFiles({
+    name: "legacy.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(legacyFile)),
+  });
+
+  const halftone = page.locator('[data-name="Old Halftone"]');
+  const mesh = page.locator('[data-name="Old Mesh"]');
+  const grain = page.locator('[data-name="Old Grain"]');
+
+  await expect(halftone.locator('canvas.shader-fill[data-shader-kind="dot-orbit"]')).toBeVisible();
+  await expect(mesh.locator('canvas.shader-fill[data-shader-kind="mesh-gradient"]')).toBeVisible();
+  await expect(
+    grain.locator('canvas.shader-fill[data-shader-kind="grain-gradient"]'),
+  ).toBeVisible();
+
+  await halftone.screenshot({ path: info.outputPath("legacy-halftone.png") });
+  await mesh.screenshot({ path: info.outputPath("legacy-mesh.png") });
+  await grain.screenshot({ path: info.outputPath("legacy-grain.png") });
+
+  const colorCounts = await halftone.locator("canvas.shader-fill").evaluate((node) => {
+    if (!(node instanceof HTMLCanvasElement)) throw new Error("Canvas missing");
+    const ctx = node.getContext("2d");
+
+    if (ctx === null) throw new Error("2D context unavailable");
+    const data = ctx.getImageData(0, 0, node.width, node.height).data;
+
+    let cream = 0;
+    let purple = 0;
+    let pink = 0;
+    let blue = 0;
+
+    for (let i = 0; i < data.length; i += 16) {
+      const r = data[i] ?? 0;
+      const g = data[i + 1] ?? 0;
+      const b = data[i + 2] ?? 0;
+
+      if (Math.hypot(r - 247, g - 243, b - 232) < 55) cream += 1;
+
+      if (Math.hypot(r - 45, g - 42, b - 74) < 55) purple += 1;
+
+      if (Math.hypot(r - 232, g - 93, b - 117) < 55) pink += 1;
+
+      if (Math.hypot(r - 56, g - 189, b - 248) < 55) blue += 1;
+    }
+
+    return { cream, purple, pink, blue };
+  });
+
+  expect(colorCounts.cream).toBeGreaterThan(500);
+  expect(colorCounts.purple).toBeGreaterThan(20);
+  expect(colorCounts.pink).toBeGreaterThan(20);
+  expect(colorCounts.blue).toBeGreaterThan(20);
+});
+
+test("preserves accumulated animation time across pause, parameter edits, and resize while exports stay deterministic", async ({
+  page,
+}) => {
+  await openPoster(page, 0);
+  const layer = poster(page);
+  const canvas = layer.locator("canvas.shader-fill");
+
+  await field(page, "Fill type").selectOption("mesh-gradient");
+  const speed = field(page, "Shader speed");
+  await speed.fill("2");
+  await speed.press("Enter");
+
+  const t0 = await sampleLiveCanvas(layer);
+  await page.waitForTimeout(550);
+  const beforePause = await sampleLiveCanvas(layer);
+  const elapsedBeforePause = Number((await canvas.getAttribute("data-shader-elapsed-ms")) ?? "0");
+  expect(elapsedBeforePause).toBeGreaterThan(200);
+  expect(maxChannelDiff(beforePause.grid, t0.grid)).toBeGreaterThan(12);
+
+  // Pausing must hold the accumulated time rather than jumping back to frame 0.
+  await button(page, "Pause animation").click();
+  const elapsedAfterPause = Number((await canvas.getAttribute("data-shader-elapsed-ms")) ?? "0");
+  const afterPause = await sampleLiveCanvas(layer);
+  expect(elapsedAfterPause).toBeGreaterThanOrEqual(elapsedBeforePause);
+  expect(maxChannelDiff(afterPause.grid, t0.grid)).toBeGreaterThan(12);
+
+  await page.waitForTimeout(150);
+  expect(Number((await canvas.getAttribute("data-shader-elapsed-ms")) ?? "0")).toBe(
+    elapsedAfterPause,
+  );
+  expect(await sampleLiveCanvas(layer)).toEqual(afterPause);
+
+  // Editing a parameter or resizing keeps the held time instead of jumping back to t0.
+  const distortion = field(page, "Shader distortion");
+  await distortion.fill("0.79");
+  await distortion.press("Enter");
+  expect(Number((await canvas.getAttribute("data-shader-elapsed-ms")) ?? "0")).toBe(
+    elapsedAfterPause,
+  );
+  const afterEdit = await sampleLiveCanvas(layer);
+  expect(maxChannelDiff(afterEdit.grid, t0.grid)).toBeGreaterThan(12);
+
+  const widthField = field(page, "width");
+  await widthField.fill("260");
+  await widthField.press("Enter");
+  expect(Number((await canvas.getAttribute("data-shader-elapsed-ms")) ?? "0")).toBe(
+    elapsedAfterPause,
+  );
+
+  // Exports remain deterministic regardless of live accumulated time.
+  const pngA = await downloadExport(page, "png", "Download PNG", "det-a.png");
+  const pngB = await downloadExport(page, "png", "Download PNG", "det-b.png");
+  expect(await decodeExportedImage(page, pngA)).toEqual(await decodeExportedImage(page, pngB));
+});
+
+test("caches failed shader images instead of reloading every frame and reports the error in the inspector", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    const OrigImage = window.Image;
+    let corruptLoads = 0;
+
+    Object.defineProperty(window, "corruptImageLoads", {
+      get: () => corruptLoads,
+    });
+
+    class TrackedImage extends OrigImage {
+      override set src(value: string) {
+        if (value.includes("iVBORw0KGgoAAAAA")) corruptLoads += 1;
+        super.src = value;
+      }
+
+      override get src() {
+        return super.src;
+      }
+    }
+
+    Object.defineProperty(window, "Image", { value: TrackedImage });
+  });
+
+  const activePageId = PageId.make("bad-img-page");
+
+  const brokenLayer: Layer = {
+    ...newLayer(LayerId.make("broken-water"), "Rectangle", {
+      x: 20,
+      y: 20,
+      width: 220,
+      height: 160,
+    }),
+    name: "Broken Water",
+    fill: {
+      ...defaultShaderFill("water", { image: "data:image/png;base64,iVBORw0KGgoAAAAA" }),
+      speed: 1,
+      paused: false,
+    },
+  };
+
+  const design: DesignFile = {
+    name: "Broken Image",
+    version: 2,
+    activePageId,
+    pages: [{ id: activePageId, name: "Broken", layers: [brokenLayer] }],
+  };
+
+  await page.goto("/");
+  await field(page, "Open file").setInputFiles({
+    name: "broken.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(design)),
+  });
+
+  await button(page, "Broken Water").click();
+  await expect(page.locator('.shader-image-box [role="alert"]')).toBeVisible();
+  await page.waitForTimeout(450);
+
+  const loads = await page.evaluate(() =>
+    "corruptImageLoads" in window ? Number(window.corruptImageLoads) : -1,
+  );
+
+  expect(loads).toBeGreaterThanOrEqual(1);
+  expect(loads).toBeLessThanOrEqual(2);
+});
+
+test("MCP get_screenshot waits for newly set shader images and rejects corrupt shader images", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+
+  const logoPng = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 512;
+    canvas.height = 512;
+    const ctx = canvas.getContext("2d");
+
+    if (ctx === null) throw new Error("2D unavailable");
+    ctx.fillStyle = "#000000";
+    ctx.beginPath();
+    ctx.arc(256, 256, 200, 0, Math.PI * 2);
+    ctx.fill();
+
+    return canvas.toDataURL("image/png");
+  });
+
+  const writer = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+
+    const created = await invoke(writer.client, "set_shader_fill", {
+      kind: "liquid-metal",
+      name: "Fresh Metal",
+      width: 240,
+      height: 240,
+      paused: true,
+      frame: 1000,
+      image: logoPng,
+    });
+
+    const nodeId = /"id":"([^"]+)"/.exec(JSON.stringify(created))?.[1] ?? "";
+    expect(nodeId.length).toBeGreaterThan(0);
+
+    // Immediately request a screenshot without waiting for async logo processing to finish.
+    const shotNow = await writer.client.callTool({
+      name: "get_screenshot",
+      arguments: { nodeId, scale: 1 },
+    });
+
+    expect(shotNow.isError).toBe(false);
+    const pngNow = /"data":"([^"]+)"/.exec(JSON.stringify(shotNow.content))?.[1] ?? "";
+    expect(pngNow.length).toBeGreaterThan(20);
+
+    await page.waitForTimeout(2000);
+
+    const shotLater = await writer.client.callTool({
+      name: "get_screenshot",
+      arguments: { nodeId, scale: 1 },
+    });
+
+    expect(shotLater.isError).toBe(false);
+    const pngLater = /"data":"([^"]+)"/.exec(JSON.stringify(shotLater.content))?.[1] ?? "";
+
+    // Immediate screenshot must already include the processed image, matching the later screenshot.
+    expect(pngNow).toBe(pngLater);
+
+    // Corrupt image must fail screenshot cleanly with a typed error.
+    const bad = await invoke(writer.client, "set_shader_fill", {
+      kind: "lens-distortion",
+      name: "Bad Image",
+      width: 120,
+      height: 120,
+      image: "data:image/png;base64,iVBORw0KGgoAAAAA",
+    });
+
+    const badId = /"id":"([^"]+)"/.exec(JSON.stringify(bad))?.[1] ?? "";
+
+    const badShot = await writer.client.callTool({
+      name: "get_screenshot",
+      arguments: { nodeId: badId, scale: 1 },
+    });
+
+    expect(badShot.isError).toBe(true);
+  } finally {
+    await writer.client.close();
+  }
+});
+
+test("keeps smaller layers aligned after a larger layer grows the shared WebGL canvas", async ({
+  page,
+}) => {
+  await page.goto("/");
+
+  const splitPng = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+
+    if (ctx === null) throw new Error("2D unavailable");
+    ctx.fillStyle = "#ff0000";
+    ctx.fillRect(0, 0, 64, 32);
+    ctx.fillStyle = "#0000ff";
+    ctx.fillRect(0, 32, 64, 32);
+
+    return canvas.toDataURL("image/png");
+  });
+
+  const activePageId = PageId.make("shared-canvas-page");
+
+  const large: Layer = {
+    ...newLayer(LayerId.make("big-bg"), "Rectangle", { x: 20, y: 20, width: 700, height: 500 }),
+    name: "Big Layer",
+    fill: { ...defaultShaderFill("mesh-gradient"), paused: true, frame: 500 },
+  };
+
+  const small: Layer = {
+    ...newLayer(LayerId.make("small-split"), "Rectangle", {
+      x: 740,
+      y: 20,
+      width: 160,
+      height: 120,
+    }),
+    name: "Small Split",
+    fill: {
+      ...defaultShaderFill("lens-distortion", { image: splitPng }),
+      params: {
+        ...defaultShaderFill("lens-distortion").params,
+        spread: 0,
+        lensBulge: 0,
+        swirl: 0,
+        noise: 0,
+      },
+      paused: true,
+    },
+  };
+
+  const animA: Layer = {
+    ...newLayer(LayerId.make("anim-a"), "Rectangle", { x: 20, y: 540, width: 640, height: 320 }),
+    name: "Anim A",
+    fill: { ...defaultShaderFill("mesh-gradient"), speed: 1, paused: false },
+  };
+
+  const animB: Layer = {
+    ...newLayer(LayerId.make("anim-b"), "Rectangle", { x: 680, y: 540, width: 420, height: 240 }),
+    name: "Anim B",
+    fill: { ...defaultShaderFill("warp"), speed: 1, paused: false },
+  };
+
+  const animC: Layer = {
+    ...newLayer(LayerId.make("anim-c"), "Rectangle", { x: 740, y: 160, width: 300, height: 200 }),
+    name: "Anim C",
+    fill: { ...defaultShaderFill("waves"), speed: 1, paused: false },
+  };
+
+  const design: DesignFile = {
+    name: "Shared Canvas",
+    version: 2,
+    activePageId,
+    pages: [{ id: activePageId, name: "Shared", layers: [large, small, animA, animB, animC] }],
+  };
+
+  await field(page, "Open file").setInputFiles({
+    name: "shared.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(design)),
+  });
+
+  const smallLayer = page.locator('[data-name="Small Split"]');
+  await expect(smallLayer.locator("canvas.shader-fill")).toBeVisible();
+
+  await expect
+    .poll(async () => {
+      const px = await smallLayer.locator("canvas.shader-fill").evaluate((node) => {
+        if (!(node instanceof HTMLCanvasElement)) throw new Error("Missing canvas");
+        const ctx = node.getContext("2d");
+
+        if (ctx === null) throw new Error("2D unavailable");
+
+        const top = Array.from(
+          ctx.getImageData(Math.floor(node.width / 2), Math.floor(node.height * 0.2), 1, 1).data,
+        );
+
+        const bottom = Array.from(
+          ctx.getImageData(Math.floor(node.width / 2), Math.floor(node.height * 0.8), 1, 1).data,
+        );
+
+        return { top, bottom };
+      });
+
+      return (px.top[0] ?? 0) > 180 && (px.top[2] ?? 255) < 80 && (px.bottom[2] ?? 0) > 180;
+    })
+    .toBe(true);
+
+  const avgFrameMs = await page.evaluate(
+    () =>
+      new Promise<number>((resolve) => {
+        const times: number[] = [];
+        let last = performance.now();
+
+        function step(now: number) {
+          times.push(now - last);
+          last = now;
+
+          if (times.length >= 20) {
+            const sum = times.reduce((a, b) => a + b, 0);
+            resolve(sum / times.length);
+
+            return;
+          }
+
+          window.requestAnimationFrame(step);
+        }
+
+        window.requestAnimationFrame(step);
+      }),
+  );
+
+  test.info().annotations.push({
+    type: "perf",
+    description: "meanFrameMs=" + avgFrameMs.toFixed(1),
+  });
+  expect(avgFrameMs).toBeGreaterThan(0);
+});

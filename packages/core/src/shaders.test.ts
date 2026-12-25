@@ -227,7 +227,14 @@ it.effect("migrates legacy mesh, grain, and halftone fills and round-trips old f
     assert.deepEqual(third.fill, migrateLegacyShaderFill(legacyHalftone));
     assert.strictEqual(isShaderFill(first.fill) ? first.fill.kind : "", "mesh-gradient");
     assert.strictEqual(isShaderFill(second.fill) ? second.fill.kind : "", "grain-gradient");
-    assert.strictEqual(isShaderFill(third.fill) ? third.fill.kind : "", "halftone-dots");
+    assert.strictEqual(isShaderFill(third.fill) ? third.fill.kind : "", "dot-orbit");
+
+    if (isShaderFill(third.fill)) {
+      assert.strictEqual(shaderDefinition(third.fill.kind).image, "none");
+      assert.strictEqual(third.fill.params.colorBack, "#faf6ec");
+      assert.strictEqual(third.fill.params.spreading, 0);
+      assert.deepEqual(third.fill.colors, ["#232136", "#ea580c", "#0ea5e9"]);
+    }
 
     const reencoded = yield* writeDesign(decoded);
     assert.deepEqual(yield* readDesign(reencoded), decoded);

@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { shaderDefinition, type ShaderFill } from "@draftroom/core";
 import { onShaderAssetReady, registerShaderAnimation } from "./shader-gl.ts";
-import { renderShaderCanvas } from "./shader-render.ts";
+import { renderShaderCanvas, shaderMinLivePixelRatio } from "./shader-render.ts";
 
 function prefersReducedMotion(): boolean {
   if (!("matchMedia" in window)) return false;
@@ -26,6 +26,9 @@ export function ShaderFillCanvas({
   opacity?: number;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const elapsedSecondsRef = useRef(0);
+  const prevKindRef = useRef(fill.kind);
+  const prevFrameRef = useRef(fill.frame);
   const [inViewport, setInViewport] = useState(true);
   const [documentHidden, setDocumentHidden] = useState(() => document.hidden);
   const [reducedMotion, setReducedMotion] = useState(prefersReducedMotion);
@@ -80,24 +83,43 @@ export function ShaderFillCanvas({
     const canvas = canvasRef.current;
 
     if (canvas === null) return undefined;
+
+    // Reset accumulated playback only when switching shader kind or explicitly changing Frame ms.
+    if (prevKindRef.current !== fill.kind || prevFrameRef.current !== fill.frame) {
+      elapsedSecondsRef.current = 0;
+      prevKindRef.current = fill.kind;
+      prevFrameRef.current = fill.frame;
+    }
+
     const rawRatio = window.devicePixelRatio;
+    const dpr = Number.isFinite(rawRatio) && rawRatio > 0 ? rawRatio : 1;
+    const pixelRatio = Math.max(dpr, shaderMinLivePixelRatio);
 
-    const pixelRatio =
-      Number.isFinite(rawRatio) && rawRatio > 0 ? Math.min(2, Math.max(1, rawRatio)) : 1;
-
-    renderShaderCanvas(canvas, fill, { width, height, time: 0, opacity, pixelRatio });
+    canvas.dataset.shaderElapsedMs = String(Math.round(elapsedSecondsRef.current * 1000));
+    renderShaderCanvas(canvas, fill, {
+      width,
+      height,
+      time: elapsedSecondsRef.current,
+      opacity,
+      pixelRatio,
+    });
 
     if (!playing) return undefined;
 
-    let start: number | undefined;
+    let lastNow: number | undefined;
 
     return registerShaderAnimation((now) => {
-      start ??= now;
-      const elapsedSeconds = ((now - start) / 1000) * fill.speed;
+      if (lastNow !== undefined) {
+        const dtSeconds = Math.max(0, Math.min(0.25, (now - lastNow) / 1000));
+        elapsedSecondsRef.current += dtSeconds * fill.speed;
+      }
+
+      lastNow = now;
+      canvas.dataset.shaderElapsedMs = String(Math.round(elapsedSecondsRef.current * 1000));
       renderShaderCanvas(canvas, fill, {
         width,
         height,
-        time: elapsedSeconds,
+        time: elapsedSecondsRef.current,
         opacity,
         pixelRatio,
       });

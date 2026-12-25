@@ -5,9 +5,10 @@ import type { Layer } from "@draftroom/core";
 import type { CopyOptions } from "./copy-layer.ts";
 import type { Scene } from "./geometry.ts";
 import { layerCss } from "./layer-css.ts";
-import { exportHtml } from "./export-html.ts";
+import { collectVisibleSubtree, exportHtml } from "./export-html.ts";
 import { exportComponent } from "./export-jsx.ts";
 import { encodeImage, type ImageFormat } from "./raster.ts";
+import { prepareShaderAssets } from "./shader-gl.ts";
 
 export type ExportOptions =
   | { readonly format: ImageFormat; readonly scale: ExportSize }
@@ -37,6 +38,7 @@ export const exportLayer = Effect.fn("layer.export")(function* (
     }
 
     case "css": {
+      yield* prepareShaderAssets(collectVisibleSubtree(scene, layer));
       const css = layerCss(scene, layer);
 
       return { name: name + "css", blob: new Blob([css], { type: "text/css;charset=utf-8" }) };

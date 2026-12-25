@@ -1,4 +1,4 @@
-import { Predicate } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 import {
   colorPanelsFragmentShader,
   ditheringFragmentShader,
@@ -38,11 +38,21 @@ import {
   wavesFragmentShader,
 } from "@paper-design/shaders";
 import {
+  isShaderFill,
   shaderDefinition,
+  type Layer,
   type ShaderFill,
   type ShaderImageProcessor,
   type ShaderKind,
 } from "@draftroom/core";
+
+/** Recoverable failure when an export or screenshot cannot load a shader's required image asset. */
+class ShaderAssetFailure extends Schema.TaggedError<
+  ShaderAssetFailure,
+  { readonly brand: unique symbol }
+>()("ShaderAssetFailure", {
+  reason: Schema.Literals(["ImageLoadFailed", "AssetTimeout"]),
+}) {}
 
 /**
  * Fragment shader lookup derived from @paper-design/shaders (Apache-2.0).
@@ -251,9 +261,13 @@ const assetListeners = new Set<() => void>();
 
 const imageSourceCache = new Map<string, CachedImageSource>();
 
-const imagePending = new Set<string>();
+const imagePending = new Map<string, Promise<CachedImageSource>>();
+
+const imageErrorCache = new Map<string, string>();
 
 let noiseImage: HTMLImageElement | null = null;
+
+let noiseReadyPromise: Promise<void> | null = null;
 
 let fallbackFilterCanvas: HTMLCanvasElement | null = null;
 
@@ -596,27 +610,44 @@ function uploadTexture(
   return texture;
 }
 
-function ensureNoiseTexture(state: SharedGlState): WebGLTexture | null {
+function ensureNoiseImageReady(): Promise<void> {
+  if (noiseReadyPromise !== null) return noiseReadyPromise;
+
   if (noiseImage === null) {
     const img = getShaderNoiseTexture();
 
-    if (img !== undefined) {
-      noiseImage = img;
-
-      if (!img.complete || img.naturalWidth === 0) {
-        img.addEventListener(
-          "load",
-          () => {
-            if (sharedGl !== null && !sharedGl.lost) {
-              sharedGl.noiseReady = false;
-              notifyAssetReady();
-            }
-          },
-          { once: true },
-        );
-      }
-    }
+    if (img !== undefined) noiseImage = img;
   }
+
+  const img = noiseImage;
+
+  if (img === null || (img.complete && img.naturalWidth > 0)) {
+    noiseReadyPromise = Promise.resolve();
+
+    return noiseReadyPromise;
+  }
+
+  noiseReadyPromise = new Promise<void>((resolve) => {
+    img.addEventListener(
+      "load",
+      () => {
+        if (sharedGl !== null && !sharedGl.lost) {
+          sharedGl.noiseReady = false;
+          notifyAssetReady();
+        }
+
+        resolve();
+      },
+      { once: true },
+    );
+    img.addEventListener("error", () => resolve(), { once: true });
+  });
+
+  return noiseReadyPromise;
+}
+
+function ensureNoiseTexture(state: SharedGlState): WebGLTexture | null {
+  void ensureNoiseImageReady();
 
   if (state.noiseTexture !== null && state.noiseReady) {
     state.gl.activeTexture(state.gl.TEXTURE0);
@@ -646,11 +677,26 @@ function loadImageElement(src: string): Promise<HTMLImageElement> {
   });
 }
 
-function requestImageAsset(src: string, processor: ShaderImageProcessor | undefined) {
-  const key = (processor ?? "raw") + ":" + src;
+function imageAssetKey(src: string, processor: ShaderImageProcessor | undefined): string {
+  return (processor ?? "raw") + ":" + src;
+}
 
-  if (imageSourceCache.has(key) || imagePending.has(key)) return;
-  imagePending.add(key);
+function loadImageAsset(
+  src: string,
+  processor: ShaderImageProcessor | undefined,
+): Promise<CachedImageSource> {
+  const key = imageAssetKey(src, processor);
+  const cached = imageSourceCache.get(key);
+
+  if (cached !== undefined) return Promise.resolve(cached);
+
+  const failed = imageErrorCache.get(key);
+
+  if (failed !== undefined) return Promise.reject(new Error(failed));
+
+  const existing = imagePending.get(key);
+
+  if (existing !== undefined) return existing;
 
   const load = async (): Promise<CachedImageSource> => {
     if (processor === "heatmap") {
@@ -691,7 +737,7 @@ function requestImageAsset(src: string, processor: ShaderImageProcessor | undefi
     return { source: img, width: img.naturalWidth, height: img.naturalHeight };
   };
 
-  void load()
+  const pending = load()
     .then((entry) => {
       if (imageSourceCache.size >= maxTextureCache) {
         const oldest = imageSourceCache.keys().next().value;
@@ -699,16 +745,126 @@ function requestImageAsset(src: string, processor: ShaderImageProcessor | undefi
         if (oldest !== undefined) imageSourceCache.delete(oldest);
       }
 
+      imageErrorCache.delete(key);
       imageSourceCache.set(key, entry);
       notifyAssetReady();
 
-      return undefined;
+      return entry;
     })
-    .catch(() => undefined)
+    .catch(() => {
+      const message = "Could not decode shader image. Choose another image.";
+
+      if (imageErrorCache.size >= maxTextureCache) {
+        const oldest = imageErrorCache.keys().next().value;
+
+        if (oldest !== undefined) imageErrorCache.delete(oldest);
+      }
+
+      imageErrorCache.set(key, message);
+      notifyAssetReady();
+
+      throw new Error(message);
+    })
     .finally(() => {
       imagePending.delete(key);
     });
+
+  imagePending.set(key, pending);
+
+  return pending;
 }
+
+function requestImageAsset(src: string, processor: ShaderImageProcessor | undefined) {
+  const key = imageAssetKey(src, processor);
+
+  if (imageSourceCache.has(key) || imageErrorCache.has(key) || imagePending.has(key)) return;
+  void loadImageAsset(src, processor).catch(() => undefined);
+}
+
+/** Return the cached decode error message for a shader fill's custom image, if loading failed. */
+export function shaderImageError(fill: ShaderFill): string | undefined {
+  const def = shaderDefinition(fill.kind);
+
+  if (def.image === "none" || fill.image === undefined) return undefined;
+
+  return imageErrorCache.get(imageAssetKey(fill.image, def.imageProcessor));
+}
+
+function collectLayerShaders(layers: readonly Layer[]): readonly ShaderFill[] {
+  const result: ShaderFill[] = [];
+
+  for (const layer of layers) {
+    if (layer.hidden || layer.group === true) continue;
+
+    if (layer.fillEnabled !== false && isShaderFill(layer.fill)) result.push(layer.fill);
+
+    if (layer.fillStack !== undefined) {
+      for (const row of [...layer.fillStack.above, ...layer.fillStack.below]) {
+        if (row.fillEnabled && isShaderFill(row.fill)) result.push(row.fill);
+      }
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Wait for all noise and custom image assets required by visible shader fills in `layers`
+ * before deterministic export or screenshot capture, failing with a typed `ShaderAssetFailure`
+ * if an image cannot be decoded or loading exceeds `timeoutMs`.
+ */
+export const prepareShaderAssets = Effect.fn("shader.prepareAssets")(function* (
+  layers: readonly Layer[],
+  timeoutMs: number = 10_000,
+) {
+  if (!("document" in globalThis)) return;
+
+  const fills = collectLayerShaders(layers);
+
+  if (fills.length === 0) return;
+
+  const tasks: Promise<unknown>[] = [];
+  let needsNoise = false;
+
+  for (const fill of fills) {
+    const def = shaderDefinition(fill.kind);
+
+    if (def.usesNoiseTexture === true) needsNoise = true;
+
+    if (def.image !== "none" && fill.image !== undefined) {
+      tasks.push(loadImageAsset(fill.image, def.imageProcessor));
+    }
+  }
+
+  if (needsNoise) tasks.push(ensureNoiseImageReady());
+
+  if (tasks.length === 0) return;
+
+  yield* Effect.tryPromise({
+    try: () =>
+      new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          reject(new ShaderAssetFailure({ reason: "AssetTimeout" }));
+        }, timeoutMs);
+
+        void Promise.all(tasks)
+          .then(() => {
+            clearTimeout(timer);
+            resolve();
+
+            return undefined;
+          })
+          .catch(() => {
+            clearTimeout(timer);
+            reject(new ShaderAssetFailure({ reason: "ImageLoadFailed" }));
+          });
+      }),
+    catch: (error) =>
+      error instanceof ShaderAssetFailure
+        ? error
+        : new ShaderAssetFailure({ reason: "ImageLoadFailed" }),
+  });
+});
 
 function ensureImageTexture(
   state: SharedGlState,
@@ -853,11 +1009,7 @@ export function renderShaderGl(
   const { uniforms } = compiled;
   const def = shaderDefinition(fill.kind);
   const baseFrameSeconds = (fill.frame ?? 0) / 1000;
-
-  const effectiveTime =
-    fill.paused || fill.speed === 0 || !def.animated
-      ? baseFrameSeconds
-      : baseFrameSeconds + timeSeconds;
+  const effectiveTime = def.animated ? baseFrameSeconds + timeSeconds : baseFrameSeconds;
 
   setFloat(gl, uniforms, "u_time", effectiveTime);
   const resLoc = uniforms.get("u_resolution");

@@ -5,9 +5,10 @@ import { Effect, Schema } from "effect";
 import { layerClipboardMarker, type Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { layerCss } from "./layer-css.ts";
-import { renderBranch } from "./export-html.ts";
+import { collectVisibleSubtree, renderBranch } from "./export-html.ts";
 import { exportJsx } from "./export-jsx.ts";
 import { encodeImage } from "./raster.ts";
+import { prepareShaderAssets } from "./shader-gl.ts";
 
 class ClipboardFailure extends Schema.TaggedError<
   ClipboardFailure,
@@ -92,6 +93,7 @@ export const copyLayer = Effect.fn("layer.copy")(function* (
 ) {
   switch (options.format) {
     case "css": {
+      yield* prepareShaderAssets(collectVisibleSubtree(scene, node));
       yield* writeClipboardText(layerCss(scene, node));
 
       return "Copied CSS";

@@ -5,6 +5,7 @@ import {
   renderShaderPixels,
   shaderCssComment,
   shaderDataUrl,
+  shaderMaxPixelCount,
   shaderMetadata,
   shaderSurfaceSize,
 } from "./shader-render.ts";
@@ -36,16 +37,17 @@ it("produces deterministic non-blank fallback pixels for all 30 registry shaders
   }
 });
 
-it("freezes animation deterministically when paused and advances when running", () => {
+it("advances with accumulated time and keeps static exports deterministic when paused", () => {
   const running = defaultShaderFill("mesh-gradient");
 
   const t0 = renderShaderPixels(running, 40, 40, 0, 1);
   const t1 = renderShaderPixels(running, 40, 40, 1.5, 1);
   expect(t0).not.toEqual(t1);
 
+  // Pausing holds the accumulated frame when passed to renderShaderPixels, while exports use frame time.
   const paused = { ...running, paused: true };
-  expect(renderShaderPixels(paused, 40, 40, 0, 1)).toEqual(t0);
-  expect(renderShaderPixels(paused, 40, 40, 1.5, 1)).toEqual(t0);
+  expect(renderShaderPixels(paused, 40, 40, 1.5, 1)).toEqual(t1);
+  expect(shaderDataUrl(paused, 40, 40, 1)).toBe(shaderDataUrl(running, 40, 40, 1));
 });
 
 it("responds to parameter, scale, color, and opacity changes", () => {
@@ -86,8 +88,15 @@ it("encodes valid PNG data URIs and documented metadata comments", () => {
   expect(shaderCssComment(fill, 0.75)).toBe("/* draftroom-shader: " + meta + " */");
 });
 
-it("bounds large surface dimensions while preserving aspect ratio", () => {
-  expect(shaderSurfaceSize(120, 80)).toEqual({ width: 120, height: 80 });
-  expect(shaderSurfaceSize(1024, 512)).toEqual({ width: 256, height: 128 });
-  expect(shaderSurfaceSize(1024, 512, 2)).toEqual({ width: 384, height: 192 });
+it("sizes surfaces at full DPR/export scale up to 1920x1080x4 pixels and scales pixelRatio when capped", () => {
+  expect(shaderSurfaceSize(960, 640, 2)).toEqual({ width: 1920, height: 1280, pixelRatio: 2 });
+  expect(shaderSurfaceSize(1024, 512, 1)).toEqual({ width: 1024, height: 512, pixelRatio: 1 });
+  expect(shaderSurfaceSize(1024, 512, 2)).toEqual({ width: 2048, height: 1024, pixelRatio: 2 });
+
+  const capped = shaderSurfaceSize(4000, 4000, 2);
+  expect(capped.width * capped.height).toBeLessThanOrEqual(shaderMaxPixelCount);
+  expect(capped.width).toBe(2880);
+  expect(capped.height).toBe(2880);
+  expect(capped.pixelRatio).toBeCloseTo(2880 / 4000, 6);
+  expect(capped.width / capped.pixelRatio).toBeCloseTo(4000, 1);
 });

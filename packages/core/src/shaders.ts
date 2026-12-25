@@ -1870,20 +1870,33 @@ export function migrateLegacyShaderFill(legacy: LegacyShaderFill): ModernShaderF
     }
 
     case "halftone": {
-      const def = shaderDefinition("halftone-dots");
+      const def = shaderDefinition("dot-orbit");
+      const [first, ...rest] = legacy.colors;
+      const palette = rest.length > 0 ? rest : ["#2d2a4a"];
+      const angle = Number(((22.5 + (legacy.seed % 67)) % 360).toFixed(2));
+
+      const orbitScale = clamp(
+        Number((0.65 / legacy.scale).toFixed(2)),
+        shaderScaleBounds.minimum,
+        shaderScaleBounds.maximum,
+      );
 
       return {
-        kind: "halftone-dots",
+        kind: "dot-orbit",
+        colors: palette,
         params: {
           ...defaultParamsFor(def),
-          colorBack: legacy.colors[0] ?? "#f7f3e8",
-          colorFront: legacy.colors[1] ?? "#2d2a4a",
-          contrast: clamp(legacy.intensity, 0, 1),
+          colorBack: first ?? "#f7f3e8",
+          size: clamp(Number((0.72 + 0.28 * legacy.intensity).toFixed(2)), 0, 1),
+          sizeRange: clamp(Number((0.18 + 0.16 * legacy.intensity).toFixed(2)), 0, 1),
+          spreading: 0,
+          stepsPerColor: 3,
         },
         speed: legacy.speed,
         paused: legacy.paused,
         frame,
-        scale: baseScale,
+        scale: orbitScale,
+        rotation: angle,
       };
     }
   }
@@ -1902,7 +1915,7 @@ function toLegacyFallback(fill: ModernShaderFill): LegacyShaderFill {
   let legacyKind: LegacyShaderKind = "mesh";
 
   if (fill.kind === "grain-gradient") legacyKind = "grain";
-  else if (fill.kind === "halftone-dots") legacyKind = "halftone";
+  else if (fill.kind === "dot-orbit" || fill.kind === "halftone-dots") legacyKind = "halftone";
 
   return {
     kind: legacyKind,

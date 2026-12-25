@@ -21,9 +21,15 @@ type RenderOptions = {
   readonly pixelRatio?: number;
 };
 
-const baseMaxDimension = 256;
+const fallbackBaseMaxDimension = 256;
 
-const scaledMaxDimension = 384;
+const fallbackScaledMaxDimension = 384;
+
+/** Maximum WebGL shader surface area matching @paper-design/shaders ShaderMount. */
+export const shaderMaxPixelCount = 1920 * 1080 * 4;
+
+/** Minimum live render pixel ratio matching @paper-design/shaders ShaderMount. */
+export const shaderMinLivePixelRatio = 2;
 
 const cacheLimit = 64;
 
@@ -98,22 +104,46 @@ function mulberry32(seed: number): () => number {
   };
 }
 
-/** Bounded surface dimensions computed for deterministic shader rendering. */
+/** Bounded surface dimensions and effective pixel ratio computed for shader rendering. */
 export type ShaderSurfaceDimensions = {
   readonly width: number;
   readonly height: number;
+  readonly pixelRatio: number;
 };
 
-/** Compute bounded deterministic backing dimensions while preserving layer aspect ratio. */
+/**
+ * Compute backing dimensions and effective pixel ratio matching @paper-design/shaders ShaderMount.
+ * Caps total area at `maxPixelCount` (default 1920×1080×4) and scales `pixelRatio` by the same factor
+ * so pattern uniforms stay true to CSS coordinates even when capped.
+ */
 export function shaderSurfaceSize(
   width: number,
   height: number,
   pixelRatio = 1,
+  maxPixelCount = shaderMaxPixelCount,
 ): ShaderSurfaceDimensions {
+  const cssWidth = Math.max(1, Math.round(Number.isFinite(width) && width > 0 ? width : 128));
+  const cssHeight = Math.max(1, Math.round(Number.isFinite(height) && height > 0 ? height : 128));
+  const ratio = Number.isFinite(pixelRatio) && pixelRatio > 0 ? pixelRatio : 1;
+  const targetWidth = cssWidth * ratio;
+  const targetHeight = cssHeight * ratio;
+  const totalPixels = targetWidth * targetHeight;
+  const scale = totalPixels > maxPixelCount ? Math.sqrt(maxPixelCount / totalPixels) : 1;
+  const backingWidth = Math.max(1, Math.round(targetWidth * scale));
+  const backingHeight = Math.max(1, Math.round(targetHeight * scale));
+
+  return {
+    width: backingWidth,
+    height: backingHeight,
+    pixelRatio: backingWidth / cssWidth,
+  };
+}
+
+function cpuFallbackSurfaceSize(width: number, height: number, pixelRatio = 1) {
   const ratio = Number.isFinite(pixelRatio) && pixelRatio > 0 ? pixelRatio : 1;
   const safeW = Number.isFinite(width) && width > 0 ? width * ratio : 128;
   const safeH = Number.isFinite(height) && height > 0 ? height * ratio : 128;
-  const limit = ratio > 1 ? scaledMaxDimension : baseMaxDimension;
+  const limit = ratio > 1 ? fallbackScaledMaxDimension : fallbackBaseMaxDimension;
   const longest = Math.max(safeW, safeH);
   const scale = longest > limit ? limit / longest : 1;
 
@@ -157,7 +187,7 @@ export function renderShaderPixels(
   const colors = shaderPrimaryColors(fill);
   const palette = colors.map(parseHexRgb);
   const def = shaderDefinition(fill.kind);
-  const effectiveTime = fill.paused || fill.speed === 0 || !def.animated ? 0 : time;
+  const effectiveTime = def.animated ? time : 0;
   const seed = fallbackSeed(fill);
   const rand = mulberry32(seed + 101);
   const count = Math.max(4, palette.length * 2);
@@ -242,11 +272,9 @@ export function renderShaderCanvas(
       ? options.pixelRatio
       : 1;
 
-  const target = shaderSurfaceSize(
-    options.width ?? canvas.width,
-    options.height ?? canvas.height,
-    ratio,
-  );
+  const cssWidth = options.width ?? canvas.width;
+  const cssHeight = options.height ?? canvas.height;
+  const target = shaderSurfaceSize(cssWidth, cssHeight, ratio);
 
   if (canvas.width !== target.width) canvas.width = target.width;
 
@@ -255,15 +283,22 @@ export function renderShaderCanvas(
   const time = options.time ?? 0;
   const opacity = options.opacity ?? 1;
 
-  if (renderShaderGl(canvas, fill, target.width, target.height, time, opacity, ratio)) return true;
+  if (renderShaderGl(canvas, fill, target.width, target.height, time, opacity, target.pixelRatio))
+    return true;
+
+  const fallback = cpuFallbackSurfaceSize(cssWidth, cssHeight, ratio);
+
+  if (canvas.width !== fallback.width) canvas.width = fallback.width;
+
+  if (canvas.height !== fallback.height) canvas.height = fallback.height;
 
   const context = canvas.getContext("2d");
 
   if (context === null) return false;
 
-  const pixels = renderShaderPixels(fill, target.width, target.height, time, opacity);
+  const pixels = renderShaderPixels(fill, fallback.width, fallback.height, time, opacity);
 
-  const imageData = context.createImageData(target.width, target.height);
+  const imageData = context.createImageData(fallback.width, fallback.height);
   imageData.data.set(pixels);
   context.putImageData(imageData, 0, 0);
 
@@ -413,7 +448,7 @@ export function shaderDataUrl(
   const target = shaderSurfaceSize(width, height, pixelRatio);
   const alpha = clampUnit(opacity);
 
-  const key = JSON.stringify([fill, target.width, target.height, alpha]);
+  const key = JSON.stringify([fill, target.width, target.height, target.pixelRatio, alpha]);
 
   const cached = dataUrlCache.get(key);
 
@@ -439,13 +474,17 @@ export function shaderDataUrl(
     }
   }
 
-  const resolved =
-    uri ??
-    encodePngDataUrl(
-      renderShaderPixels(fill, target.width, target.height, 0, alpha),
-      target.width,
-      target.height,
+  let resolved = uri;
+
+  if (resolved === undefined) {
+    const fallback = cpuFallbackSurfaceSize(width, height, pixelRatio);
+
+    resolved = encodePngDataUrl(
+      renderShaderPixels(fill, fallback.width, fallback.height, 0, alpha),
+      fallback.width,
+      fallback.height,
     );
+  }
 
   if (dataUrlCache.size >= cacheLimit) {
     const oldest = dataUrlCache.keys().next().value;

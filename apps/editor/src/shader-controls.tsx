@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Effect, Predicate } from "effect";
 import { ArrowDown, ArrowUp, ImagePlus, Minus, Pause, Play, Plus, Trash2 } from "lucide-react";
 import {
@@ -17,6 +17,7 @@ import {
 } from "@draftroom/core";
 import { imageTypes, readImage } from "./import-image.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
+import { onShaderAssetReady, shaderImageError } from "./shader-gl.ts";
 import "./shader-controls.css";
 
 const extraPalette = ["#38bdf8", "#f472b6", "#f59e0b", "#10b981", "#a855f7", "#ef4444"] as const;
@@ -96,6 +97,11 @@ export function ShaderControls({
   const imageInput = useRef<HTMLInputElement>(null);
   const [imageError, setImageError] = useState<string | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [, setAssetVersion] = useState(0);
+
+  useEffect(() => onShaderAssetReady(() => setAssetVersion((count) => count + 1)), []);
+
+  const displayedImageError = imageError ?? shaderImageError(shader) ?? null;
 
   const activePreset = matchingPresetName(shader);
 
@@ -332,6 +338,7 @@ export function ShaderControls({
                 type="button"
                 aria-label="Clear shader image"
                 onClick={() => {
+                  setImageError(null);
                   const { image: _removed, ...rest } = shader;
                   apply(rest);
                 }}
@@ -344,7 +351,7 @@ export function ShaderControls({
                 {def.image === "required" ? "Using sample image" : "Optional image mask"}
               </span>
             )}
-            {imageError !== null ? <span role="alert">{imageError}</span> : null}
+            {displayedImageError !== null ? <span role="alert">{displayedImageError}</span> : null}
           </div>
         </div>
       ) : null}

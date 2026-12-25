@@ -3,6 +3,7 @@ import { pathElement } from "./path-art.tsx";
 import { hasStack, stackMetadata } from "./stack-style.ts";
 import { imageMetadata } from "./image-fill.ts";
 import { shaderMetadata } from "./shader-render.ts";
+import { prepareShaderAssets } from "./shader-gl.ts";
 import type { LiveShaderBinding } from "./shader-react.ts";
 import { borderOverlay } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
@@ -86,7 +87,8 @@ function safeComment(label: string): string {
   return label.replaceAll("*/", "* /").replaceAll(/[\r\n]+/g, " ");
 }
 
-function collectVisibleSubtree(scene: Scene, root: Layer): Layer[] {
+/** Collect `root` and its visible descendants in document order for export and asset preparation. */
+export function collectVisibleSubtree(scene: Scene, root: Layer): Layer[] {
   const result: Layer[] = [];
   const stack: Layer[] = [root];
 
@@ -628,13 +630,24 @@ type RenderOptions = {
 };
 
 /** Render one layer subtree or visible viewport into an isolated HTML document. */
-export function renderBranch(
+export const renderBranch = Effect.fn("html.renderBranch")(function* (
   scene: Scene,
   source: Layer | SampleViewport,
   target: Target,
   options: RenderOptions = {},
 ) {
-  return Effect.try({
+  const skipShaderRaster = options.liveShaders === true && (target === "jsx" || target === "tsx");
+
+  if (!skipShaderRaster) {
+    const layers =
+      "camera" in source
+        ? Array.from(scene.byId.values()).filter((layer) => !layer.hidden)
+        : collectVisibleSubtree(scene, source);
+
+    yield* prepareShaderAssets(layers);
+  }
+
+  return yield* Effect.try({
     try: () =>
       render(
         scene,
@@ -647,7 +660,7 @@ export function renderBranch(
       ),
     catch: () => new HtmlFailure({ reason: "Could not render HTML" }),
   });
-}
+});
 
 /** Render a layer subtree or viewport together with its embedded font stylesheet. */
 export const standalone = Effect.fn("html.standalone")(function* (
