@@ -464,8 +464,14 @@ Kite is an original 240 × 144 two-color raster with a cream circle. The [browse
 
 [Geometry tests](../apps/editor/src/image-fill.test.ts) check repeated crops, expansion and ordinary resizing. [Document tests](../packages/core/src/images.test.ts) cover style and layer transfers and reject malformed or external sources. The editor decodes every file before committing a batch. The shared paint renderer keeps crop and fill opacity separate from borders and children. Embedded bytes make downloads self-contained but can exceed the browser autosave quota. Use Download a copy if saving fails. Direct comparison remains pending.
 
+## Stacked fills
+
+The [Tidepool tests](../apps/editor/e2e/fill-stack.spec.ts) add a translucent orange fill above a blue tile, compare a zoomed canvas sample with a downloaded PNG and move the orange below the blue. The center returns to blue. Hiding blue reveals the half-transparent orange. The corner stays clear and the border stays opaque. Undo, reload and HTML import reproduce the painted result. Other checks exercise gradient handles, token CSS, a hidden image and three fills clipped to editable text.
+
+The original fill anchors the stack so moving it preserves its color token. Only that fill supports a token. [File and clipboard tests](../packages/core/src/fill-stack.test.ts) cover older single fills, copied styles, hidden rows, bad data and protected groups. HTML exports omit hidden paints and store visible raster bytes once in CSS. Direct comparison remains pending.
+
 ## Next
 
-Add multiple fills with ordering, visibility and opacity. Keep CSS Grid and its gap variables open. Team workspaces and collaboration remain outside version one.
+Add CSS Grid tracks, child spans and independent gaps. Check them against a native browser grid and connect gap variables. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

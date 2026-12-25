@@ -1,3 +1,4 @@
+import { hasStack } from "./stack-style.ts";
 import { createPortal } from "react-dom";
 import { layerCss } from "./layer-css.ts";
 import { Predicate } from "effect";
@@ -107,6 +108,7 @@ type Gesture =
 type View = {
   dropImages: (files: readonly File[], point: Point) => Promise<void>;
   cssHost: HTMLDivElement | null;
+  fillIndex: number;
   gradientEditing: boolean;
   doc: Sheet;
   tool: Tool;
@@ -148,7 +150,7 @@ function InlineText({ layer, finish }: { layer: Layer; finish: () => void }) {
         className="copy inline"
         style={{
           ...style,
-          color: Predicate.isString(layer.fill) ? undefined : "var(--accent)",
+          color: !hasStack(layer) && Predicate.isString(layer.fill) ? undefined : "var(--accent)",
           caretColor: layer.fillEnabled === false ? "var(--accent)" : undefined,
         }}
         value={draft}
@@ -183,6 +185,7 @@ function movement(
   shift: boolean,
   alt: boolean,
   crop = false,
+  fillIndex = 0,
 ): Command | null {
   const { scene, pixels } = gesture;
 
@@ -207,6 +210,7 @@ function movement(
       shift,
       centered: alt,
       crop,
+      fillIndex,
     });
 
     return changes.size === 0 ? null : { kind: "change", edits: changes };
@@ -308,6 +312,7 @@ function wheelInput(event: WheelEvent, stage: HTMLElement): WheelInput {
 export function Canvas({
   dropImages,
   cssHost,
+  fillIndex,
   gradientEditing,
   doc,
   tool,
@@ -585,7 +590,9 @@ export function Canvas({
       const layer = id === undefined ? undefined : scene.byId.get(id);
 
       const dragPaint =
-        layer === undefined ? undefined : gradientDrag(scene, layer, camera.zoom, target, at);
+        layer === undefined
+          ? undefined
+          : gradientDrag(scene, layer, camera.zoom, target, at, fillIndex);
 
       if (dragPaint) {
         e.preventDefault();
@@ -786,7 +793,7 @@ export function Canvas({
       }
     }
 
-    return movement(current, end, e.shiftKey, e.altKey, e.ctrlKey || e.metaKey);
+    return movement(current, end, e.shiftKey, e.altKey, e.ctrlKey || e.metaKey, fillIndex);
   }
 
   function move(e: PointerEvent<HTMLDivElement>) {
@@ -978,7 +985,7 @@ export function Canvas({
             ))}
           {guided.size > 0 || projected.size > 0 || outlines.size > 1 ? (
             <SelectionOverlay
-              editingPaint={editingPaint}
+              gradientIndex={editingPaint ? fillIndex : undefined}
               doc={previewDoc}
               selected={projected}
               guided={guided}
@@ -1065,7 +1072,7 @@ function LiveCss({
 
 /** Keep selection controls outside opacity groups while tracking layout and scrolling. */
 function SelectionOverlay({
-  editingPaint,
+  gradientIndex,
   guided,
   doc,
   outlines,
@@ -1074,7 +1081,7 @@ function SelectionOverlay({
 }: {
   doc: Sheet;
   selected: ReadonlySet<LayerId>;
-  editingPaint: boolean;
+  gradientIndex: number | undefined;
   guided: ReadonlySet<LayerId>;
   outlines: ReadonlySet<LayerId>;
   zoom: number;
@@ -1111,7 +1118,13 @@ function SelectionOverlay({
           selected={selected}
           guided={guided}
           zoom={zoom}
-          handles={editingPaint ? "gradient" : outlines.size === 1 ? "transform" : "none"}
+          handles={
+            gradientIndex !== undefined
+              ? { gradientIndex }
+              : outlines.size === 1
+                ? "transform"
+                : "none"
+          }
         />
       )}
       {group === undefined || scene === undefined ? null : (

@@ -1,3 +1,4 @@
+import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { cropImage } from "./image-fill.ts";
 import { Predicate } from "effect";
 import { type Layer, type LayerId, type Patch, type Point, type Box } from "@draftroom/core";
@@ -25,6 +26,7 @@ type Options = {
   shift: boolean;
   centered: boolean;
   crop?: boolean;
+  fillIndex?: number;
 };
 
 function center(box: Box) {
@@ -98,11 +100,11 @@ function resizeOne(
 
   const w = ((patch.width ?? item.width) - item.width) / 2;
   const h = ((patch.height ?? item.height) - item.height) / 2;
-  const fill = item.fill;
+  const fill = paintLayer(item, options.fillIndex).fill;
 
   const resizedPatch =
     options.crop === true && !Predicate.isString(fill) && fill.kind === "image"
-      ? {
+      ? paintPatch(item, options.fillIndex, {
           ...patch,
           fill: cropImage(
             fill,
@@ -110,7 +112,7 @@ function resizeOne(
             { width: patch.width ?? item.width, height: patch.height ?? item.height },
             { x: options.centered ? -w : (u - 1) * w, y: options.centered ? -h : (v - 1) * h },
           ),
-        }
+        })
       : patch;
 
   if (flowAxis(parent, item) !== undefined) return resizedPatch;

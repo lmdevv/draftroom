@@ -1,3 +1,4 @@
+import { paintLayer } from "./fill-stack.ts";
 import type { ReactNode } from "react";
 import { borderSpace } from "./borders.ts";
 import type { LayerId } from "@draftroom/core";
@@ -7,7 +8,7 @@ import { GradientHandles } from "./gradient-handles.tsx";
 import { LayoutGuides } from "./guide-overlay.tsx";
 import { SelectionBounds } from "./render-tree.tsx";
 
-type Handles = "transform" | "gradient" | "none";
+type Handles = "transform" | { gradientIndex: number } | "none";
 
 function renderBranch(
   scene: Scene,
@@ -74,7 +75,9 @@ function renderBranch(
               zoom={zoom}
               handles={handles === "transform"}
             />
-            {handles === "gradient" ? <GradientHandles layer={node} zoom={zoom} /> : null}
+            {handles !== "none" && handles !== "transform" ? (
+              <GradientHandles layer={paintLayer(node, handles.gradientIndex)} zoom={zoom} />
+            ) : null}
           </>
         ) : null}
       </div>,

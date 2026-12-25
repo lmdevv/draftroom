@@ -38,7 +38,7 @@ import type { DeepSelection, WheelSettings } from "./preferences.ts";
 import { GuideControls, type GuideVisibility } from "./guide-controls.tsx";
 import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
-import { PaintControls, SampleButton, type GradientMode } from "./paint-controls.tsx";
+import { PaintControls, SampleButton, type PaintMode } from "./paint-controls.tsx";
 import { StackControls } from "./stack-controls.tsx";
 import { ActiveMode } from "./token-controls.tsx";
 import { ThemeControls, currentMode } from "./theme-controls.tsx";
@@ -699,7 +699,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 type Details = {
   design: DesignFile;
   cssHostRef: Ref<HTMLDivElement>;
-  gradientMode: GradientMode;
+  paintMode: PaintMode;
   guides: GuideVisibility;
   styles: (action: StyleAction) => void;
   stage: RefObject<HTMLElement | null>;
@@ -729,7 +729,7 @@ type Details = {
 export function Inspector({
   design,
   cssHostRef,
-  gradientMode,
+  paintMode,
   guides,
   styles,
   stage,
@@ -1060,7 +1060,7 @@ export function Inspector({
         ) : null}
         <PaintControls
           colorTokens={colorTokens}
-          gradientMode={gradientMode}
+          paintMode={paintMode}
           styles={styles}
           sample={sample}
           layers={layers}

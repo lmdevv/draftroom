@@ -1,3 +1,4 @@
+import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
 import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
@@ -342,7 +343,7 @@ const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
 
 type ImageTarget =
   | { kind: "add"; at: Point; fresh: () => LayerId }
-  | { kind: "replace"; id: LayerId };
+  | { kind: "replace"; id: LayerId; index: number };
 
 /** Decode the batch before writing. A delayed file read must never land on a different revision. */
 const placeImages = Effect.fn("document.images")(function* (
@@ -372,7 +373,7 @@ const placeImages = Effect.fn("document.images")(function* (
 
         if (!layer || layer.group === true || images.length !== 1)
           return yield* new StaleDocument();
-        const existing = layer.fill;
+        const existing = paintLayer(layer, target.index).fill;
 
         const fit =
           !Predicate.isString(existing) && existing.kind === "image"
@@ -382,7 +383,12 @@ const placeImages = Effect.fn("document.images")(function* (
         ids = [layer.id];
         command = {
           kind: "change",
-          edits: new Map([[layer.id, { fill: { ...first.fill, fit }, fillEnabled: true }]]),
+          edits: new Map([
+            [
+              layer.id,
+              paintPatch(layer, target.index, { fill: { ...first.fill, fit }, fillEnabled: true }),
+            ],
+          ]),
         };
       } else {
         let left = target.at.x - first.fill.width / 2;

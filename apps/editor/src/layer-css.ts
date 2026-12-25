@@ -1,3 +1,4 @@
+import { hasStack, stackStyle } from "./stack-style.ts";
 import { borderOverlay } from "./borders.ts";
 import { Predicate, Struct } from "effect";
 import type { CSSProperties } from "react";
@@ -36,7 +37,8 @@ function layerProperties(layer: Layer, parent: Layer | undefined): CSSProperties
         ? variable
         : "color-mix(in srgb, " + variable + " " + String(alpha * 100) + "%, transparent)";
 
-    if (layer.kind === "Text") base.color = paint;
+    if (hasStack(layer)) Object.assign(base, stackStyle(layer, paint));
+    else if (layer.kind === "Text") base.color = paint;
     else base.backgroundColor = paint;
   }
 

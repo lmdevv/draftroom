@@ -1,3 +1,4 @@
+import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
 import { importBorder } from "./import-border.ts";
 import { Effect, Predicate, Schema } from "effect";
@@ -321,8 +322,9 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
       type.paint.color.kind === "solid" ? type.paint.color : { color: type.fill, opacity: 0 };
 
     const shadows = importShadows(style.boxShadow, current);
-    const image = importImagePaint(element);
-    const backgroundPaint = image?.fill ?? importGradient(style.backgroundImage);
+    const stack = importStack(element);
+    const image = stack ? undefined : importImagePaint(element);
+    const backgroundPaint = stack?.fill ?? image?.fill ?? importGradient(style.backgroundImage);
     const clippedPaint = backgroundPaint !== undefined && style.backgroundClip === "text";
     const background = importColor(style.backgroundColor);
     const solid = background?.opacity === 0 ? undefined : background?.color;
@@ -413,6 +415,8 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     )
       common = { ...common, fillOpacity: background.opacity };
 
+    if (stack) common = { ...common, ...stack };
+
     if (image !== undefined) common = { ...common, fillOpacity: image.opacity };
 
     if (blur !== undefined && blur > 0) common = { ...common, blur };
@@ -457,7 +461,12 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
       const label = { ...common, ...textProperties(textType), text: preserve ? raw : raw.trim() };
       layers.push(
         clippedPaint
-          ? { ...label, fill: backgroundPaint, fillEnabled: true, fillOpacity: image?.opacity ?? 1 }
+          ? {
+              ...label,
+              fill: backgroundPaint,
+              fillEnabled: true,
+              fillOpacity: stack?.fillOpacity ?? image?.opacity ?? 1,
+            }
           : label,
       );
 

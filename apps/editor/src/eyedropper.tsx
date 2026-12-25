@@ -1,3 +1,4 @@
+import { paintEditsAt, paintLayer } from "./fill-stack.ts";
 import "./eyedropper.css";
 import { Effect, Fiber } from "effect";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -22,6 +23,7 @@ export type SampleTarget = PaintChannel | "clipboard";
 export interface SampleRequest {
   readonly sheet: Sheet;
   readonly layers: readonly Layer[];
+  readonly fillIndex: number;
   readonly target: SampleTarget;
   readonly scene: Scene;
   readonly rect: DOMRect;
@@ -132,7 +134,10 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
-  const canAdd = target === "fill" && request.layers.some((layer) => isGradient(layer.fill));
+  const index = request.layers.length === 1 && target === "fill" ? request.fillIndex : undefined;
+
+  const canAdd =
+    target === "fill" && request.layers.some((layer) => isGradient(paintLayer(layer, index).fill));
 
   function pick(at: Point, shift: boolean) {
     if (image === undefined) return;
@@ -149,10 +154,11 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
 
     const color = pixel.hex.toLowerCase();
 
-    if (shift && canAdd) {
+    const changes = paintEditsAt(request.layers, index, (layers) => {
+      if (!shift || !canAdd) return paintEdits(layers, target, color);
       const edits = new Map<LayerId, Patch>();
 
-      for (const { id, fill } of request.layers) {
+      for (const { id, fill } of layers) {
         if (isGradient(fill))
           edits.set(id, {
             fill: { ...fill, stops: addStop(fill.stops, color) },
@@ -160,14 +166,10 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
           });
       }
 
-      session.dispatch({ kind: "change", edits });
+      return edits;
+    });
 
-      return;
-    }
-
-    const edits = paintEdits(request.layers, target, color);
-
-    if (edits.size > 0) session.dispatch({ kind: "change", edits });
+    if (changes.size > 0) session.dispatch({ kind: "change", edits: changes });
   }
 
   function nudge(key: string) {

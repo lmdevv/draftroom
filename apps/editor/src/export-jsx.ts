@@ -35,7 +35,7 @@ export function exportJsx(
 
     if (styles === "tailwind") {
       const { backgroundImage, ...rest } = properties;
-      const embedded = backgroundImage?.startsWith('url("data:image/') === true;
+      const embedded = backgroundImage?.includes('url("data:image/') === true;
 
       if (embedded) pairs.push("style={" + literal({ backgroundImage }) + "}");
 

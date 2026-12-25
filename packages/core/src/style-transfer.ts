@@ -5,6 +5,7 @@ import { prefixedClipboard } from "./transfer.ts";
 const paintFields = [
   "fill",
   "fillEnabled",
+  "fillStack",
   "fillOpacity",
   "opacity",
   "shadows",

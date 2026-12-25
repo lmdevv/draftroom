@@ -34,6 +34,7 @@ export {
   type Border,
   blendModes,
   ImageFill,
+  FillPaint,
   ThemeMode,
   ThemeModeId,
   layerModes,

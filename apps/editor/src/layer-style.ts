@@ -1,3 +1,4 @@
+import { hasStack, stackStyle } from "./stack-style.ts";
 import { imageStyle } from "./image-fill.ts";
 import { borderStyle } from "./borders.ts";
 import type { CSSProperties } from "react";
@@ -19,7 +20,8 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
 
   const glyphs = visibleStroke(node.textStroke);
   const text = node.kind === "Text";
-  const fill = node.fillEnabled === false || node.group === true ? undefined : node.fill;
+  const stacked = hasStack(node);
+  const fill = stacked || node.fillEnabled === false || node.group === true ? undefined : node.fill;
 
   const gradient =
     fill !== undefined && isGradient(fill) ? gradientCss(fill, node.fillOpacity) : undefined;
@@ -48,6 +50,7 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
     backgroundImage: gradient,
     ...(image && imageStyle(image, node.fillOpacity)),
     backgroundClip: text && (image || gradient !== undefined) ? "text" : undefined,
+    ...(stacked && stackStyle(node)),
     paintOrder: glyphs === undefined ? undefined : "stroke",
     WebkitTextStrokeWidth: glyphs === undefined ? undefined : String(glyphs.width) + "px",
     WebkitTextStrokeColor: glyphs ? paintColor(glyphs) : undefined,

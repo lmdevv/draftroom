@@ -1,3 +1,4 @@
+import { paintEditsAt, paintLayer, primaryIndex, orderedFills } from "./fill-stack.ts";
 import { imageTypes } from "./import-image.ts";
 import { isGradient } from "./gradients.ts";
 import "@fontsource-variable/inter/index.css";
@@ -131,6 +132,12 @@ function Editor() {
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [folds, fold] = useReducer(foldLayers, initialFolds);
   const [tool, choose] = useState<Tool>("Select");
+
+  const [paintFocus, setPaintFocus] = useState<{
+    selection: ReadonlySet<LayerId>;
+    index: number;
+  }>();
+
   const [gradientSelection, setGradientSelection] = useState<ReadonlySet<LayerId> | null>(null);
   const [sample, setSample] = useState<SampleRequest | null>(null);
   const [showGrid, setShowGrid] = useState(true);
@@ -319,6 +326,7 @@ function Editor() {
     setSample({
       sheet,
       layers: members,
+      fillIndex,
       target,
       camera,
       scene: indexScene(sheet, stage),
@@ -329,11 +337,25 @@ function Editor() {
 
   const first = members[0];
 
+  const fillIndex =
+    first && selection.size === 1
+      ? paintFocus?.selection === selection && orderedFills(first)[paintFocus.index]
+        ? paintFocus.index
+        : primaryIndex(first)
+      : 0;
+
+  const activePaint = first && paintLayer(first, fillIndex);
+
+  function focusPaint(index: number) {
+    setPaintFocus({ selection, index });
+    setGradientSelection(null);
+  }
+
   const hasGradient =
     selection.size === 1 &&
-    first !== undefined &&
-    isGradient(first.fill) &&
-    first.fillEnabled !== false;
+    activePaint !== undefined &&
+    isGradient(activePaint.fill) &&
+    activePaint.fillEnabled !== false;
 
   const gradientEditing = hasGradient && selection === gradientSelection && tool === "Select";
 
@@ -357,7 +379,7 @@ function Editor() {
 
   function swapSelectionPaints() {
     if (hasActiveGesture()) return;
-    const edits = swapPaints(members);
+    const edits = paintEditsAt(members, fillIndex, swapPaints);
 
     if (edits.size > 0) session.dispatch({ kind: "change", edits });
   }
@@ -1169,6 +1191,7 @@ function Editor() {
         <Canvas
           dropImages={addImages}
           cssHost={cssHost}
+          fillIndex={fillIndex}
           gradientEditing={gradientEditing && sample === null}
           commitCopies={commitCopies}
           key={design.activePageId}
@@ -1265,7 +1288,12 @@ function Editor() {
         <Inspector
           design={design}
           cssHostRef={setCssHost}
-          gradientMode={{ active: gradientEditing, toggle: toggleGradient }}
+          paintMode={{
+            active: gradientEditing,
+            toggle: toggleGradient,
+            index: fillIndex,
+            select: focusPaint,
+          }}
           guides={{ shown: showGuides, setShown: setShowGuides }}
           stage={main}
           resizeSelection={resizeSelection}

@@ -160,6 +160,15 @@ export type ImageFill = typeof ImageFill.Type;
 
 const fill = Schema.Union([color, gradient, ImageFill]);
 
+/** One independently visible paint in a front-to-back fill stack. */
+export const FillPaint = Schema.Struct({ fill, fillEnabled: Schema.Boolean, fillOpacity: opacity });
+
+/** A paint with explicit visibility and opacity, including the resolved defaults of older layers. */
+export type FillPaint = typeof FillPaint.Type;
+
+// Anchor other paints around the existing fill so moving a row never detaches a color token.
+const fillStack = Schema.Struct({ above: Schema.Array(FillPaint), below: Schema.Array(FillPaint) });
+
 const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const NumberVariableId = tokenId.pipe(Schema.brand("NumberVariableId"));
@@ -326,6 +335,7 @@ const layout = Schema.Struct({
 export const Layer = Schema.Struct({
   widthSizing: Schema.optionalKey(sizing),
   heightSizing: Schema.optionalKey(sizing),
+  fillStack: Schema.optionalKey(fillStack),
   fillEnabled: Schema.optionalKey(Schema.Boolean),
   fillOpacity: Schema.optionalKey(opacity),
   fillToken: Schema.optionalKey(ColorTokenId),
@@ -520,7 +530,12 @@ export function validTree(doc: Pick<Sheet, "layers">) {
     )
       return false;
 
-    if (layer.group === true && (!Predicate.isString(layer.fill) || layer.fillToken !== undefined))
+    if (
+      layer.group === true &&
+      (!Predicate.isString(layer.fill) ||
+        layer.fillToken !== undefined ||
+        layer.fillStack !== undefined)
+    )
       return false;
 
     if (layer.group === true && layer.shadows !== undefined && layer.shadows.length > 0)

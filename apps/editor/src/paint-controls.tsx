@@ -1,7 +1,10 @@
+import { FillRows } from "./fill-rows.tsx";
+import { changeStack, paintLayer, paintPatch, primaryIndex } from "./fill-stack.ts";
+import { hasStack } from "./stack-style.ts";
 import { imageTypes } from "./import-image.ts";
 import { useRef, useState } from "react";
 import { Predicate, Struct } from "effect";
-import { ArrowLeftRight, Eye, EyeOff, Pipette, PanelsTopLeft } from "lucide-react";
+import { Plus, ArrowLeftRight, Eye, EyeOff, Pipette, PanelsTopLeft } from "lucide-react";
 import {
   blendModes,
   borderStyles,
@@ -15,6 +18,7 @@ import {
   strokePatch,
   visibleStroke,
   type Layer,
+  type FillPaint,
   type LayerId,
 } from "@draftroom/core";
 import { TokenControls } from "./token-controls.tsx";
@@ -76,12 +80,18 @@ function PaintToggle({
   );
 }
 
-export type GradientMode = { readonly active: boolean; readonly toggle: () => void };
+/** Selected inspector paint and its optional canvas handles. */
+export type PaintMode = {
+  readonly index: number;
+  readonly select: (index: number) => void;
+  readonly active: boolean;
+  readonly toggle: () => void;
+};
 
 /** A shared swap command applies to each selected layer's own paints. */
 export function PaintControls({
   colorTokens,
-  gradientMode,
+  paintMode,
   styles,
   layers,
   selection,
@@ -89,7 +99,7 @@ export function PaintControls({
   sample,
 }: {
   colorTokens: DesignFile["colorTokens"];
-  gradientMode: GradientMode;
+  paintMode: PaintMode;
   styles: (action: StyleAction) => void;
   layers: readonly Layer[];
   selection: ReadonlySet<LayerId>;
@@ -97,13 +107,28 @@ export function PaintControls({
   sample: (channel: PaintChannel) => void;
 }) {
   const picker = useRef<HTMLInputElement>(null);
-  const first = layers[0];
+  const layer = layers[0];
 
-  if (first === undefined) return null;
+  if (!layer) return null;
+  const first = paintLayer(layer, paintMode.index);
+  const stacked = hasStack(layer);
+  const primary = paintMode.index === primaryIndex(layer);
+
+  const edit = (patch: Partial<FillPaint>) =>
+    update(first.id, paintPatch(layer, paintMode.index, patch));
+
+  const add = () => {
+    const change = changeStack(layer, { kind: "add" });
+
+    if (!change) return;
+    update(first.id, change.patch);
+    paintMode.select(change.index);
+  };
+
   const single = layers.length === 1 && first.group !== true;
   const text = first.kind === "Text";
   const fill = first.fillEnabled !== false;
-  const editable = layers.some((layer) => layer.group !== true);
+  const editable = layers.some((item) => item.group !== true);
 
   function setColor(channel: PaintChannel, color: string) {
     const edits = paintEdits(layers, channel, color);
@@ -125,7 +150,9 @@ export function PaintControls({
               aria-keyshortcuts="Shift+X"
               title="Swap fill and stroke (Shift+X)"
               disabled={
-                !layers.some((layer) => layer.group !== true && Predicate.isString(layer.fill))
+                single
+                  ? !Predicate.isString(first.fill)
+                  : !layers.some((item) => item.group !== true && Predicate.isString(item.fill))
               }
               onClick={swap}
             >
@@ -133,6 +160,17 @@ export function PaintControls({
             </button>
           ) : null}
           {single ? (
+            <button
+              type="button"
+              className="fill-toggle"
+              aria-label="Add fill"
+              title="Add fill"
+              onClick={add}
+            >
+              <Plus />
+            </button>
+          ) : null}
+          {single && !stacked ? (
             <PaintToggle
               name="fill"
               enabled={fill}
@@ -140,6 +178,9 @@ export function PaintControls({
             />
           ) : null}
         </div>
+        {single && stacked ? (
+          <FillRows layer={layer} index={paintMode.index} select={paintMode.select} />
+        ) : null}
         {single ? (
           <input
             type="file"
@@ -151,7 +192,12 @@ export function PaintControls({
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = "";
 
-              if (file) void session.importImages([file], { kind: "replace", id: first.id });
+              if (file)
+                void session.importImages([file], {
+                  kind: "replace",
+                  id: first.id,
+                  index: paintMode.index,
+                });
             }}
           />
         ) : null}
@@ -163,7 +209,7 @@ export function PaintControls({
               options={fills}
               onChange={(kind) => {
                 if (kind === "image") picker.current?.click();
-                else update(first.id, { fill: changeFill(first.fill, kind), fillEnabled: true });
+                else edit({ fill: changeFill(first.fill, kind), fillEnabled: true });
               }}
             />
           ) : null}
@@ -174,7 +220,7 @@ export function PaintControls({
                   type="color"
                   aria-label="Color"
                   value={first.fill}
-                  onChange={(e) => setColor("fill", e.currentTarget.value)}
+                  onChange={(e) => edit({ fill: e.currentTarget.value, fillEnabled: true })}
                 />
                 {first.fill.slice(1).toUpperCase()}
               </label>
@@ -201,33 +247,36 @@ export function PaintControls({
               caption="Fill %"
               value={(first.fillOpacity ?? 1) * 100}
               max={100}
-              onCommit={(value) => update(first.id, { fillOpacity: value / 100 })}
+              onCommit={(value) => edit({ fillOpacity: value / 100 })}
             />
           ) : (
             <OpacityInput layers={layers} selection={selection} />
           )}
           {single && !Predicate.isString(first.fill) && first.fill.kind === "image" ? (
-            <ImageSettings fill={first.fill} id={first.id} />
+            <ImageSettings fill={first.fill} edit={edit} />
           ) : null}
           {single && isGradient(first.fill) ? (
             <>
               <button
                 className="edit-gradient"
                 type="button"
-                aria-pressed={gradientMode.active}
+                aria-pressed={paintMode.active}
                 aria-label="Edit gradient on canvas"
                 aria-keyshortcuts="G"
                 disabled={!fill}
-                onClick={gradientMode.toggle}
+                onClick={paintMode.toggle}
               >
-                {gradientMode.active ? "Done editing" : "Edit on canvas"}
+                {paintMode.active ? "Done editing" : "Edit on canvas"}
                 <kbd>G</kbd>
               </button>
-              <GradientControls gradient={first.fill} id={first.id} />
+              <GradientControls
+                gradient={first.fill}
+                apply={(gradient) => edit({ fill: gradient, fillEnabled: true })}
+              />
             </>
           ) : null}
         </div>
-        {single && Predicate.isString(first.fill) ? (
+        {single && primary && Predicate.isString(first.fill) ? (
           <TokenControls<ColorTokenId, string>
             key={JSON.stringify([first.id, first.fillToken])}
             layerId={first.id}
@@ -446,9 +495,15 @@ const fitOptions: readonly Choice<ImageFill["fit"]>[] = [
   { value: "fill", label: "Fill" },
 ];
 
-function ImageSettings({ fill, id }: { fill: ImageFill; id: LayerId }) {
+function ImageSettings({
+  fill,
+  edit,
+}: {
+  fill: ImageFill;
+  edit: (patch: Partial<FillPaint>) => void;
+}) {
   function fitImage(fit: ImageFill["fit"]) {
-    update(id, { fill: { ...Struct.omit(fill, ["crop"]), fit } });
+    edit({ fill: { ...Struct.omit(fill, ["crop"]), fit } });
   }
 
   return (

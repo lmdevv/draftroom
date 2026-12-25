@@ -1024,17 +1024,17 @@
       "id": "rendering.fills-strokes-corners",
       "area": "rendering",
       "title": "Fills, gradients and strokes",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Layers render solid fills, linear/radial/conic gradients, image fills, stacked multi-fills and configurable borders accurately across zoom levels.",
       "acceptanceCriteria": [
         "Multi-layer fills composite in declared stack order with per-fill opacity and visibility toggles.",
         "Borders support independent side widths, styles, colors, and inside/center/outside alignment."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/fill-stack.spec.ts",
         "parityComparison": null
       },
-      "notes": "See rendering.border-sides, rendering.independent-corners, rendering.gradient-fills and import.raster-images. Stacked fills remain open."
+      "notes": "Tidepool samples a zoomed layer and its PNG, checks reordered and hidden fills, gradient handles, token CSS, text clipping and HTML round trips. See rendering.border-sides, rendering.independent-corners, rendering.gradient-fills and import.raster-images for the individual paints and edges. Comparison pending."
     },
     {
       "id": "rendering.border-sides",

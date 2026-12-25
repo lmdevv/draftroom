@@ -1,3 +1,4 @@
+import { paintLayer, paintPatch } from "./fill-stack.ts";
 import type { Layer, Point, Command } from "@draftroom/core";
 import { paddingBox, insideParent, localPoint, type Scene } from "./geometry.ts";
 import { isGradient, type Gradient } from "./gradients.ts";
@@ -36,11 +37,12 @@ export function gradientDrag(
   zoom: number,
   target: EventTarget,
   start: Point,
+  index: number,
 ) {
   const handle = handleAt(target);
-  const fill = layer.fill;
+  const { fill, fillEnabled } = paintLayer(layer, index);
 
-  if (!handle || !isGradient(fill) || layer.fillEnabled === false) return undefined;
+  if (!handle || !isGradient(fill) || fillEnabled === false) return undefined;
   const { width, height } = paddingBox(layer);
   const track = gradientTrack(fill, width, height, zoom);
   const origin = handle.kind === "stop" ? track.stops[handle.index] : track[handle.kind];
@@ -56,7 +58,11 @@ export function gradientDrag(
     const next = dragGradient(fill, width, height, zoom, handle, point, { shift, free });
 
     if (next.fill === fill) return null;
-    const motion: Command = { kind: "change", edits: new Map([[layer.id, { fill: next.fill }]]) };
+
+    const motion: Command = {
+      kind: "change",
+      edits: new Map([[layer.id, paintPatch(layer, index, { fill: next.fill })]]),
+    };
 
     return {
       motion,

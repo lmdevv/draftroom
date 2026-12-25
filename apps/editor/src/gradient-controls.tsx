@@ -1,6 +1,5 @@
 import { ArrowLeftRight, Minus, Plus } from "lucide-react";
-import type { LayerId } from "@draftroom/core";
-import { NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
+import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import { addStop, gradientCss, type Gradient, type ColorStop } from "./gradients.ts";
 import "./gradient-controls.css";
 
@@ -10,9 +9,14 @@ const contours: readonly Choice<"circle" | "ellipse">[] = [
 ];
 
 /** Commit each stop or direction change in one history entry. */
-export function GradientControls({ id, gradient }: { id: LayerId; gradient: Gradient }) {
+export function GradientControls({
+  apply,
+  gradient,
+}: {
+  apply: (fill: Gradient) => void;
+  gradient: Gradient;
+}) {
   const { stops } = gradient;
-  const apply = (fill: Gradient) => update(id, { fill, fillEnabled: true });
   const setStops = (next: Gradient["stops"]) => apply({ ...gradient, stops: next });
 
   function edit(index: number, patch: Partial<ColorStop>) {

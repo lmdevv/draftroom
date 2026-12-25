@@ -1,3 +1,4 @@
+import { hasStack, stackMetadata } from "./stack-style.ts";
 import { imageMetadata } from "./image-fill.ts";
 import { borderOverlay } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
@@ -69,7 +70,8 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
     if (target === "html") {
       element.setAttribute("data-draftroom-kind", node.kind);
 
-      if (
+      if (hasStack(node)) element.setAttribute("data-draftroom-fills", stackMetadata(node));
+      else if (
         node.fillEnabled !== false &&
         !Predicate.isString(node.fill) &&
         node.fill.kind === "image"
