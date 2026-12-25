@@ -17,6 +17,9 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import { editable, indexFile, pageSheet, reject, replaceLayers, type Page } from "./mcp-pages.ts";
+import { defaults } from "./artwork.ts";
+import { placeArtwork, prepareArtwork } from "./generate-image.ts";
+import { primaryIndex } from "./fill-stack.ts";
 import { nextArtboardX } from "./artboard.ts";
 import { measureSheet } from "./measure-sheet.tsx";
 import { planTokens } from "./mcp-tokens.ts";
@@ -86,6 +89,31 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
   const edits = new Map<LayerId, Patch>();
 
   switch (call.name) {
+    case "generate_image": {
+      const { targetNodeId, ...options } = call.arguments;
+      const target = targetNodeId === undefined ? undefined : yield* lookup(targetNodeId);
+
+      const replace =
+        target &&
+        !Predicate.isString(target.fill) &&
+        target.fill.kind === "image" &&
+        options.format !== "svg"
+          ? { layer: target, index: primaryIndex(target), image: target.fill }
+          : undefined;
+
+      if (target && !replace && target.kind !== "Frame")
+        return yield* reject("Choose a frame or an image fill for raster replacement.");
+
+      const preview = yield* prepareArtwork({ ...defaults, ...options }, fresh).pipe(
+        Effect.mapError(({ reason }) => reject(reason)),
+      );
+
+      const origin = { x: target ? 0 : nextArtboardX(sheet.layers), y: 0 };
+      const { command, changed } = placeArtwork(preview, origin, target?.id ?? null, replace);
+
+      return { commands: [command], changed, removed: [] } satisfies Batch;
+    }
+
     case "create_artboard": {
       const { styles, name } = call.arguments;
 
@@ -243,7 +271,13 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
   const { owners, sources } = indexFile(file);
   const involved = new Set<Page>();
 
-  if (call.name === "create_artboard") {
+  if (call.name === "generate_image") {
+    const id = call.arguments.targetNodeId;
+    const page = id === undefined ? sources.get(file.activePageId) : owners.get(id);
+
+    if (!page) return yield* reject("Missing target");
+    involved.add(page);
+  } else if (call.name === "create_artboard") {
     const page = sources.get(call.arguments.pageId ?? file.activePageId);
 
     if (page === undefined) return yield* reject("Missing page");

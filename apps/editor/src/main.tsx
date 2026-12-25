@@ -1,4 +1,7 @@
 import { paintEditsAt, paintLayer, primaryIndex, orderedFills } from "./fill-stack.ts";
+import { Predicate } from "effect";
+import { GeneratePanel } from "./generate-panel.tsx";
+import { placeArtwork } from "./generate-image.ts";
 import { imageTypes } from "./import-image.ts";
 import { isGradient } from "./gradients.ts";
 import "@fontsource-variable/inter/index.css";
@@ -112,6 +115,7 @@ const offsets = new Map([
 
 function isEditing(target: EventTarget | null) {
   return (
+    (target instanceof Element && target.closest("dialog.generate") !== null) ||
     target instanceof HTMLSelectElement ||
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
@@ -1148,7 +1152,10 @@ function Editor() {
 
             if (/\.html?$/i.test(file.name) && main.current !== null)
               void addHtml(file, main.current);
-            else if (file.type.startsWith("image/") || /\.(?:png|webp|jpe?g|svg)$/i.test(file.name))
+            else if (
+              file.type.startsWith("image/") ||
+              /\.(?:png|webp|jpe?g|gif|svg)$/i.test(file.name)
+            )
               void addImages([file]);
             else void session.open(file, fresh);
           }}
@@ -1175,6 +1182,41 @@ function Editor() {
         >
           <ImagePlus />
         </button>
+        <GeneratePanel
+          key={directory.current.id}
+          fresh={fresh}
+          target={
+            selection.size === 1 &&
+            first &&
+            activePaint &&
+            !Predicate.isString(activePaint.fill) &&
+            activePaint.fill.kind === "image"
+              ? { layer: first, index: fillIndex, image: activePaint.fill }
+              : undefined
+          }
+          commit={(preview, target) => {
+            const stage = main.current;
+
+            if (!stage) return;
+
+            const midpoint = toWorld(camera, {
+              x: stage.clientWidth / 2,
+              y: stage.clientHeight / 2,
+            });
+
+            const [root] = preview.layers;
+
+            const { command } = placeArtwork(
+              preview,
+              { x: midpoint.x - root.width / 2, y: midpoint.y - root.height / 2 },
+              null,
+              target,
+            );
+
+            session.dispatch(command);
+            selectPasted([target?.layer.id ?? root.id]);
+          }}
+        />
         <button
           className="download"
           data-autosave={autosave}

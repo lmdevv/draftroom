@@ -11,6 +11,7 @@ import {
   PageName,
   PageUpdate,
 } from "@draftroom/core";
+import { artworkFields } from "./artwork.ts";
 import { FileId } from "./file-directory.ts";
 import { FolderId } from "./file-folders.ts";
 
@@ -205,6 +206,18 @@ const typography = tokenSchemas("typography", TypographyToken.fields);
 
 /** These calls are only available on a separate file-scoped edit connection. */
 export const editTools = [
+  tool(
+    "generate_image",
+    "Generate offline artwork from a prompt. Defaults to 512 × 512 PNG. Use svg for editable paths or gif for a loop. Omit targetNodeId to add beside the active page’s layers, target a frame to insert a child, or target an image to replace its raster fill in place. Returns affected nodes.",
+    Schema.Struct({
+      prompt: artworkFields.prompt,
+      width: Schema.optionalKey(artworkFields.width),
+      height: Schema.optionalKey(artworkFields.height),
+      format: Schema.optionalKey(artworkFields.format),
+      seed: Schema.optionalKey(artworkFields.seed),
+      targetNodeId: Schema.optionalKey(LayerId),
+    }),
+  ),
   tool(
     "finish_working_on_nodes",
     "Clear MCP activity on the artboards containing these nodes. Omit nodeIds to clear all artboards in this file. Leaves the document and undo history unchanged.",
