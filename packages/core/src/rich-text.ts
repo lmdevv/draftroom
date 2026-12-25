@@ -1,0 +1,221 @@
+import { Schema } from "effect";
+import { Color } from "./color.ts";
+import { Typography } from "./typography.ts";
+
+/** Only web, mail, phone and local fragment links may reach an exported anchor. */
+export const SafeUrl = Schema.String.check(
+  Schema.isPattern(/^(?:https?:\/\/|mailto:|tel:|#)[^\s\p{Cc}]+$/iu),
+).pipe(Schema.brand("SafeUrl"));
+
+/** A link checked at the document, clipboard or editing boundary. */
+export type SafeUrl = typeof SafeUrl.Type;
+
+const styleFields = {
+  bold: Schema.optionalKey(Schema.Boolean),
+  italic: Schema.optionalKey(Schema.Boolean),
+  weight: Schema.optionalKey(Typography.fields.weight),
+  color: Schema.optionalKey(Color),
+  decoration: Schema.optionalKey(Typography.fields.decoration),
+  href: Schema.optionalKey(SafeUrl),
+};
+
+/** Half-open UTF-16 offsets match textarea selectionStart and selectionEnd. */
+export const TextRun = Schema.Struct({
+  start: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  end: Schema.Int,
+  ...styleFields,
+}).check(Schema.makeFilter(({ start, end }) => start < end));
+
+/** A contiguous override of the layer's typography. */
+export type TextRun = typeof TextRun.Type;
+
+type Style = Omit<TextRun, "start" | "end">;
+
+/** Null removes an override so the range follows the layer again. */
+export type TextStylePatch = { readonly [Key in keyof Style]?: Style[Key] | null };
+
+type Runs = readonly TextRun[];
+
+function same(a: Style, b: Style) {
+  return (
+    a.bold === b.bold &&
+    a.italic === b.italic &&
+    a.weight === b.weight &&
+    a.color === b.color &&
+    a.decoration === b.decoration &&
+    a.href === b.href
+  );
+}
+
+/** Document runs must be sorted, disjoint, within the text and already coalesced. */
+export function validTextRuns(text: string, runs: Runs): boolean {
+  return runs.every((run, index) => {
+    const prior = runs[index - 1];
+
+    return (
+      run.end <= text.length &&
+      (!prior || prior.end < run.start || (prior.end === run.start && !same(prior, run)))
+    );
+  });
+}
+
+function append(result: TextRun[], run: TextRun) {
+  if (run.start >= run.end || same(run, {})) return;
+  const prior = result.at(-1);
+
+  if (prior?.end === run.start && same(prior, run))
+    result[result.length - 1] = { ...prior, end: run.end };
+  else result.push(run);
+}
+
+/** Clip and rebase ordered text fragments, combining matching neighbors. */
+export function sliceTextRuns(runs: Runs, start: number, end: number): Runs {
+  const result: TextRun[] = [];
+
+  for (const run of runs) {
+    if (run.start >= end) break;
+
+    if (run.end > start)
+      append(result, {
+        ...run,
+        start: Math.max(0, run.start - start),
+        end: Math.min(end, run.end) - start,
+      });
+  }
+
+  return result;
+}
+
+/** Include unstyled gaps so each character is rendered exactly once. */
+export function segmentText(
+  text: string,
+  runs: Runs = [],
+): readonly (TextRun & { readonly text: string })[] {
+  const segments = [];
+  let start = 0;
+
+  for (const run of runs) {
+    if (start < run.start)
+      segments.push({ start, end: run.start, text: text.slice(start, run.start) });
+    segments.push({ ...run, text: text.slice(run.start, run.end) });
+    start = run.end;
+  }
+
+  if (start < text.length) segments.push({ start, end: text.length, text: text.slice(start) });
+
+  return segments;
+}
+
+const isRun = Schema.is(TextRun);
+
+/** Apply only the supplied fields, splitting intersected runs and filling plain gaps. */
+export function styleRange(
+  text: string,
+  runs: Runs = [],
+  start: number,
+  end: number,
+  patch: TextStylePatch,
+): Runs {
+  if (
+    !Number.isInteger(start) ||
+    !Number.isInteger(end) ||
+    start < 0 ||
+    end > text.length ||
+    start >= end
+  )
+    return runs;
+  const result: TextRun[] = [];
+
+  for (const { text: _content, ...run } of segmentText(text, runs)) {
+    if (run.end <= start || run.start >= end) {
+      append(result, run);
+      continue;
+    }
+
+    if (run.start < start) append(result, { ...run, end: start });
+
+    const styled = {
+      ...run,
+      ...patch,
+      start: Math.max(start, run.start),
+      end: Math.min(end, run.end),
+    };
+
+    const next = Object.fromEntries(Object.entries(styled).filter(([, value]) => value != null));
+
+    if (!isRun(next)) return runs;
+    append(result, next);
+
+    if (run.end > end) append(result, { ...run, start: end });
+  }
+
+  return result;
+}
+
+/** Replace one selection. Typing strictly inside a run inherits it, typing at either edge does not. */
+export function replaceTextRange(
+  runs: Runs,
+  start: number,
+  end: number,
+  length: number,
+  pasted?: Runs,
+): Runs {
+  const result: TextRun[] = [];
+  const delta = length - (end - start);
+
+  for (const run of runs) {
+    if (run.start >= start) break;
+    append(result, { ...run, end: Math.min(run.end, start) });
+  }
+
+  if (pasted !== undefined) {
+    for (const run of pasted)
+      append(result, { ...run, start: run.start + start, end: run.end + start });
+  } else if (length > 0) {
+    const enclosing = runs.find((run) =>
+      start === end ? run.start < start && end < run.end : run.start <= start && end <= run.end,
+    );
+
+    if (enclosing) append(result, { ...enclosing, start, end: start + length });
+  }
+
+  for (const run of runs) {
+    if (run.end > end)
+      append(result, { ...run, start: Math.max(end, run.start) + delta, end: run.end + delta });
+  }
+
+  return result;
+}
+
+/** Reconcile a single contiguous edit, using the resulting caret to disambiguate repeated letters. */
+export function applyTextEdit(
+  oldText: string,
+  newText: string,
+  runs: Runs = [],
+  caret?: number,
+): Runs {
+  if (oldText === newText || runs.length === 0) return runs;
+  let end = oldText.length;
+  let nextEnd = newText.length;
+
+  if (
+    caret !== undefined &&
+    caret >= 0 &&
+    caret <= nextEnd &&
+    oldText.endsWith(newText.slice(caret))
+  ) {
+    end -= nextEnd - caret;
+    nextEnd = caret;
+  }
+
+  let start = 0;
+
+  while (start < end && start < nextEnd && oldText[start] === newText[start]) start++;
+
+  while (end > start && nextEnd > start && oldText[end - 1] === newText[nextEnd - 1]) {
+    end--;
+    nextEnd--;
+  }
+
+  return replaceTextRange(runs, start, end, nextEnd - start);
+}

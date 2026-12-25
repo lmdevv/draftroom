@@ -1,3 +1,4 @@
+import { RichText } from "./rich-text.tsx";
 import { PathArt } from "./path-art.tsx";
 import { ShaderFillCanvas } from "./shader-fill.tsx";
 import { hasStack } from "./stack-style.ts";
@@ -208,9 +209,9 @@ const LayerBranch = memo(function LayerBranch({
         <span
           className="copy"
           data-final-line={node.text === "" || node.text.endsWith("\n") ? true : undefined}
-          style={{ ...typeStyle(type), ...textBox(type) }}
+          style={{ ...typeStyle(type, node.runs), ...textBox(type) }}
         >
-          {node.text}
+          <RichText text={node.text} runs={node.runs} type={type} />
         </span>
       ) : null}
       {frame ? (

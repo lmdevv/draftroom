@@ -1,8 +1,7 @@
 import { usePen } from "./pen.tsx";
-import { hasStack } from "./stack-style.ts";
+import { InlineText } from "./rich-text.tsx";
 import { createPortal } from "react-dom";
 import { layerCss } from "./layer-css.ts";
-import { Predicate } from "effect";
 import type { ExportSize } from "./export-size.ts";
 import {
   useEffect,
@@ -19,7 +18,6 @@ import {
 import {
   apply,
   LayerId,
-  typographyOf,
   newLayer,
   editableRoots,
   toWorld,
@@ -54,7 +52,6 @@ import { pixelSnapping } from "./pixel-snapping.ts";
 import { relativePose, relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
 import { pointerTarget, marqueeSelection } from "./selection.ts";
-import { typeStyle } from "./typography.ts";
 import type { ResizeAction } from "./resize-selection.ts";
 import type { TransferAction } from "./layer-transfer.ts";
 import type { CopyOptions } from "./copy-layer.ts";
@@ -135,55 +132,6 @@ type View = {
   copySelection: (options: CopyOptions) => void;
   commitCopies: (copy: CopyDrop) => void;
 };
-
-function InlineText({ layer, finish }: { layer: Layer; finish: () => void }) {
-  const input = useRef<HTMLTextAreaElement>(null);
-  const [draft, setDraft] = useState(layer.text);
-  const style = typeStyle(typographyOf(layer));
-  useLayoutEffect(() => {
-    input.current?.focus();
-    input.current?.select();
-  }, []);
-
-  return (
-    <>
-      <span className="copy" aria-hidden="true" style={{ ...style, visibility: "hidden" }}>
-        {draft + "\u200b"}
-      </span>
-      <textarea
-        ref={input}
-        aria-label="Edit on canvas"
-        className="copy inline"
-        style={{
-          ...style,
-          color: !hasStack(layer) && Predicate.isString(layer.fill) ? undefined : "var(--accent)",
-          caretColor: layer.fillEnabled === false ? "var(--accent)" : undefined,
-        }}
-        value={draft}
-        onChange={(event) => setDraft(event.currentTarget.value)}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-
-          if (
-            event.key === "Escape" ||
-            (event.key === "Enter" && (event.ctrlKey || event.metaKey))
-          ) {
-            event.preventDefault();
-            event.stopPropagation();
-            event.currentTarget.blur();
-          }
-        }}
-        onBlur={(event) => {
-          const text = event.currentTarget.value;
-
-          if (text !== layer.text)
-            session.dispatch({ kind: "change", edits: new Map([[layer.id, { text }]]) });
-          finish();
-        }}
-      />
-    </>
-  );
-}
 
 function movement(
   gesture: Exclude<Gesture, { kind: "pan" | "marquee" | "gradient" }>,
@@ -420,7 +368,16 @@ export function Canvas({
         ? null
         : {
             id: editing.id,
-            render: (layer) => <InlineText layer={layer} finish={() => setEditing(null)} />,
+            render: (layer) => (
+              <InlineText
+                layer={layer}
+                finish={(patch) => {
+                  if (patch)
+                    session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
+                  setEditing(null);
+                }}
+              />
+            ),
           },
     [editing],
   );
@@ -524,7 +481,7 @@ export function Canvas({
       picker !== null ||
       event.key !== "Enter" ||
       (event.target instanceof Element &&
-        event.target.closest(".pages-section, .layers-bar, dialog") !== null) ||
+        event.target.closest(".pages-section, .layers-bar, .range-toolbar, dialog") !== null) ||
       event.shiftKey ||
       event.ctrlKey ||
       event.metaKey ||

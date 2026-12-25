@@ -1,0 +1,426 @@
+import {
+  applyTextEdit,
+  sliceTextRuns,
+  replaceTextRange,
+  SafeUrl,
+  segmentText,
+  styleRange,
+  TextRun,
+  toSrgbHex,
+  typographyOf,
+  validTextRuns,
+  type Layer,
+  type Patch,
+  type TextStylePatch,
+  type Typography,
+} from "@draftroom/core";
+import { Equal, Option, Predicate, Schema } from "effect";
+import { Bold, Italic, Strikethrough, Underline, Link2, Check } from "lucide-react";
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FocusEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
+import { hasStack } from "./stack-style.ts";
+import { runStyle, typeStyle } from "./typography.ts";
+import "./rich-text.css";
+
+/** Canvas links preview their styling without navigating away from the document. */
+export function RichText({
+  text,
+  runs,
+  type,
+}: {
+  text: string;
+  runs: Layer["runs"];
+  type: Typography;
+}): ReactNode {
+  if (!runs || runs.length === 0) return text;
+
+  return segmentText(text, runs).map((run) => {
+    const style = runStyle(run, type);
+
+    return run.href === undefined ? (
+      <span key={run.start} style={style}>
+        {run.text}
+      </span>
+    ) : (
+      <a
+        key={run.start}
+        style={style}
+        href={run.href}
+        rel="noopener noreferrer"
+        tabIndex={-1}
+        draggable={false}
+        onClick={(event) => event.preventDefault()}
+      >
+        {run.text}
+      </a>
+    );
+  });
+}
+
+const clipboardType = "application/x-draftroom-text";
+
+const clipboard = Schema.Struct({ text: Schema.String, runs: Schema.Array(TextRun) }).check(
+  Schema.makeFilter(({ text, runs }) => validTextRuns(text, runs)),
+);
+
+const readClipboard = Schema.decodeOption(Schema.fromJsonString(clipboard));
+
+const validUrl = Schema.is(SafeUrl);
+
+const toggles = [
+  { name: "Bold", icon: Bold, code: "KeyB" },
+  { name: "Italic", icon: Italic, code: "KeyI" },
+  { name: "Underline", icon: Underline, code: "KeyU" },
+  { name: "Strikethrough", icon: Strikethrough, code: "" },
+] as const;
+
+type Toggle = (typeof toggles)[number]["name"];
+
+type RangeDraft = { readonly key: string; readonly value: string };
+
+function selection(input: HTMLTextAreaElement) {
+  return { start: input.selectionStart, end: input.selectionEnd };
+}
+
+/** Keep all text and formatting changes local until focus leaves both editor and toolbar. */
+export function InlineText({
+  layer,
+  finish,
+}: {
+  layer: Layer;
+  finish: (patch?: Patch) => void;
+}): ReactNode {
+  const input = useRef<HTMLTextAreaElement>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const [draft, setDraft] = useState({ text: layer.text, runs: layer.runs ?? [] });
+  const [range, setRange] = useState({ start: 0, end: layer.text.length });
+  const [weightDraft, setWeightDraft] = useState<RangeDraft | null>(null);
+  const [linkDraft, setLinkDraft] = useState<RangeDraft | null>(null);
+  const { text, runs } = draft;
+  const { start, end } = range;
+  const type = typographyOf(layer);
+  const style = typeStyle(type, runs);
+  const visible = start < end;
+
+  const selected = visible
+    ? segmentText(text, runs).filter((run) => run.start < end && run.end > start)
+    : [];
+
+  const first = selected[0];
+
+  const weight = (run: TextRun) =>
+    run.weight ?? (run.bold === undefined ? type.weight : run.bold ? 800 : 400);
+
+  const active = {
+    Bold: selected.every((run) => weight(run) >= 700),
+    Italic: selected.every((run) => run.italic ?? type.italic === true),
+    Underline: selected.every((run) => runStyle(run, type).textDecoration === "underline"),
+    Strikethrough: selected.every((run) => runStyle(run, type).textDecoration === "line-through"),
+  };
+
+  const color = first?.color ?? (Predicate.isString(layer.fill) ? layer.fill : "#000000");
+  const key = String(start) + "-" + String(end);
+
+  const weightValue =
+    weightDraft?.key === key ? weightDraft.value : first ? String(weight(first)) : "";
+
+  const linkValue = linkDraft?.key === key ? linkDraft.value : (first?.href ?? "");
+
+  function syncRange(field: HTMLTextAreaElement) {
+    const next = selection(field);
+    setRange((current) =>
+      current.start === next.start && current.end === next.end ? current : next,
+    );
+  }
+
+  useLayoutEffect(() => {
+    const field = input.current;
+
+    if (!field) return undefined;
+    const update = () => syncRange(field);
+    field.addEventListener("selectionchange", update);
+    field.focus();
+    field.select();
+    syncRange(field);
+
+    return () => field.removeEventListener("selectionchange", update);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (!visible) return undefined;
+
+    function place() {
+      const rect = input.current?.getBoundingClientRect();
+      const menu = bar.current;
+
+      if (!rect || !menu) return;
+      const top = rect.top - menu.offsetHeight - 10;
+      const left = rect.left + (rect.width - menu.offsetWidth) / 2;
+      menu.style.left =
+        String(Math.max(8, Math.min(left, innerWidth - menu.offsetWidth - 8))) + "px";
+      menu.style.top =
+        String(
+          Math.max(
+            8,
+            Math.min(top < 8 ? rect.bottom + 10 : top, innerHeight - menu.offsetHeight - 8),
+          ),
+        ) + "px";
+    }
+
+    place();
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [visible, start, end]);
+
+  function format(patch: TextStylePatch) {
+    setDraft((current) => ({
+      text: current.text,
+      runs: styleRange(current.text, current.runs, start, end, patch),
+    }));
+  }
+
+  function toggle(name: Toggle) {
+    switch (name) {
+      case "Bold":
+        setWeightDraft(null);
+        format({ bold: !active.Bold, weight: null });
+        break;
+      case "Italic":
+        format({ italic: !active.Italic });
+        break;
+      case "Underline":
+        format({ decoration: active.Underline ? "none" : "underline" });
+        break;
+      case "Strikethrough":
+        format({ decoration: active.Strikethrough ? "none" : "line-through" });
+        break;
+    }
+
+    input.current?.focus();
+  }
+
+  function blur(event: FocusEvent) {
+    const target = event.relatedTarget;
+
+    if (
+      target === input.current ||
+      (target instanceof Node && bar.current?.contains(target) === true)
+    )
+      return;
+
+    if (Equal.equals(runs, layer.runs ?? []) && text === layer.text) finish();
+    else if (layer.runs === undefined && runs.length === 0) finish({ text });
+    else finish({ text, runs });
+  }
+
+  function leaveLink(event: FocusEvent<HTMLInputElement | HTMLButtonElement>) {
+    const form = event.currentTarget.form;
+
+    if (form !== null && event.relatedTarget instanceof Node && form.contains(event.relatedTarget))
+      return;
+
+    form?.querySelector("input")?.setCustomValidity("");
+    setLinkDraft(null);
+  }
+
+  function replace(field: HTMLTextAreaElement, value: typeof clipboard.Type) {
+    const { start: from, end: to } = selection(field);
+    field.setRangeText(value.text, from, to, "end");
+    syncRange(field);
+    setDraft({
+      text: field.value,
+      runs: replaceTextRange(runs, from, to, value.text.length, value.runs),
+    });
+  }
+
+  function copy(event: ClipboardEvent<HTMLTextAreaElement>) {
+    const field = event.currentTarget;
+    const { start: from, end: to } = selection(field);
+
+    if (from === to) return;
+    const clipped = sliceTextRuns(runs, from, to);
+
+    if (clipped.length === 0) return;
+    const content = text.slice(from, to);
+    event.preventDefault();
+    event.clipboardData.setData("text/plain", content);
+    event.clipboardData.setData(clipboardType, JSON.stringify({ text: content, runs: clipped }));
+
+    if (event.type === "cut") replace(field, { text: "", runs: [] });
+  }
+
+  const accent = hasStack(layer) || !Predicate.isString(layer.fill) || layer.fillEnabled === false;
+  const rich = runs.length > 0;
+
+  return (
+    <>
+      <span
+        className="copy"
+        aria-hidden="true"
+        style={{ ...style, visibility: rich ? undefined : "hidden", pointerEvents: "none" }}
+      >
+        <RichText text={text} runs={runs} type={type} />
+        {"\u200b"}
+      </span>
+      <textarea
+        ref={input}
+        aria-label="Edit on canvas"
+        className="copy inline"
+        style={{
+          ...style,
+          color: rich ? "transparent" : accent ? "var(--accent)" : undefined,
+          caretColor: accent || !Predicate.isString(layer.fill) ? "var(--accent)" : layer.fill,
+        }}
+        value={text}
+        onFocus={(event) => syncRange(event.currentTarget)}
+        onSelect={(event) => syncRange(event.currentTarget)}
+        onChange={(event) => {
+          const field = event.currentTarget;
+          syncRange(field);
+          setDraft({
+            text: field.value,
+            runs: applyTextEdit(text, field.value, runs, field.selectionStart),
+          });
+        }}
+        onCopy={copy}
+        onCut={copy}
+        onPaste={(event) => {
+          const value = readClipboard(event.clipboardData.getData(clipboardType));
+
+          if (Option.isNone(value)) return;
+          event.preventDefault();
+          replace(event.currentTarget, value.value);
+        }}
+        onKeyDown={(event) => {
+          if (event.nativeEvent.isComposing) return;
+          const command = event.ctrlKey || event.metaKey;
+          const shortcut = toggles.find((item) => item.code === event.code && item.code !== "");
+
+          if (command && !event.altKey && !event.shiftKey && visible && shortcut) {
+            event.preventDefault();
+            event.stopPropagation();
+            toggle(shortcut.name);
+          } else if (event.key === "Escape" || (event.key === "Enter" && command)) {
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.blur();
+          }
+        }}
+        onBlur={blur}
+      />
+      {visible &&
+        first &&
+        createPortal(
+          <div
+            className="range-toolbar"
+            role="toolbar"
+            tabIndex={-1}
+            aria-label="Format selected text"
+            ref={bar}
+            onPointerDown={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              event.stopPropagation();
+
+              if (event.key === "Escape") {
+                event.preventDefault();
+                input.current?.focus();
+              }
+            }}
+            onBlur={blur}
+          >
+            {toggles.map(({ name, icon: Icon }) => (
+              <button
+                type="button"
+                key={name}
+                aria-label={name}
+                title={name}
+                aria-pressed={active[name]}
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => toggle(name)}
+              >
+                <Icon />
+              </button>
+            ))}
+            <input
+              type="number"
+              aria-label="Range weight"
+              min={1}
+              max={1000}
+              title="Font weight"
+              value={weightValue}
+              onFocus={(event) => setWeightDraft({ key, value: event.currentTarget.value })}
+              onChange={(event) => {
+                const field = event.currentTarget;
+                setWeightDraft({ key, value: field.value });
+
+                if (field.validity.valid && Number.isInteger(field.valueAsNumber))
+                  format({ weight: field.valueAsNumber, bold: null });
+              }}
+              onBlur={() => setWeightDraft(null)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  input.current?.focus();
+                }
+              }}
+            />
+            <input
+              type="color"
+              aria-label="Range color"
+              title="Text color"
+              value={toSrgbHex(color)}
+              onChange={(event) => format({ color: event.currentTarget.value })}
+            />
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const field = event.currentTarget.querySelector("input");
+
+                if (!field) return;
+                const href = field.value.trim();
+
+                if (href === "" || validUrl(href)) {
+                  setLinkDraft(null);
+                  format({ href: href === "" ? null : href });
+                  input.current?.focus();
+                } else {
+                  field.setCustomValidity("Use https://, http://, mailto:, tel: or a #fragment.");
+                  field.reportValidity();
+                }
+              }}
+            >
+              <Link2 size={15} />
+              <input
+                aria-label="Link URL"
+                placeholder="Link URL"
+                value={linkValue}
+                onFocus={(event) => setLinkDraft({ key, value: event.currentTarget.value })}
+                onBlur={leaveLink}
+                onChange={(event) => {
+                  event.currentTarget.setCustomValidity("");
+                  setLinkDraft({ key, value: event.currentTarget.value });
+                }}
+              />
+              <button type="submit" aria-label="Apply link" title="Apply link" onBlur={leaveLink}>
+                <Check />
+              </button>
+            </form>
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}

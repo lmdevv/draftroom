@@ -212,6 +212,7 @@ test("underline shortcut edits only selected text and restores each decoration o
   await expect(amount).toHaveCSS("text-decoration-line", "underline");
   await page.keyboard.press("Enter");
   const input = page.getByLabel("Edit on canvas");
+  await input.press("Home");
   await input.press("Control+u");
   await expect(page.locator("body")).toHaveAttribute("data-handled", "false");
   await input.press("Shift+Escape");

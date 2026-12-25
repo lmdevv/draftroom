@@ -3,6 +3,20 @@ import { updateLayers } from "./resize.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
 import { documentSchema, editableRoots, type Sheet, type Layer, type LayerId } from "./model.ts";
 
+import { applyTextEdit } from "./rich-text.ts";
+
+export {
+  applyTextEdit,
+  sliceTextRuns,
+  replaceTextRange,
+  validTextRuns,
+  SafeUrl,
+  segmentText,
+  styleRange,
+  TextRun,
+  type TextStylePatch,
+} from "./rich-text.ts";
+
 export {
   Color,
   parseColor,
@@ -417,7 +431,12 @@ export function apply(doc: Sheet, command: Command): Sheet {
         layers: updateLayers(doc.layers, (layer) => {
           const edit = command.edits.get(layer.id);
 
-          return edit === undefined ? layer : { ...layer, ...edit };
+          if (edit === undefined) return layer;
+
+          if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
+            return { ...layer, ...edit, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
+
+          return { ...layer, ...edit };
         }),
       };
     case "order":

@@ -6,6 +6,10 @@ import { importShaderPaint } from "./shader-render.ts";
 import { importBorder } from "./import-border.ts";
 import { Array as Arr, Effect, Option, Predicate, Schema } from "effect";
 import {
+  sliceTextRuns,
+  SafeUrl,
+  Typography,
+  type TextRun,
   GridDefinition,
   GridPlacement,
   blendModes,
@@ -468,8 +472,16 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
         copy?.whiteSpace.startsWith("pre") === true ||
         tagName === "PRE";
 
-      const raw = inlineText(element, preserve);
-      const label = { ...common, ...textProperties(textType), text: preserve ? raw : raw.trim() };
+      const decoration = wrapper?.getAttribute("data-draftroom-decoration");
+
+      const baseType = Schema.is(Typography.fields.decoration)(decoration)
+        ? { ...textType, typography: { ...textType.typography, decoration } }
+        : textType;
+
+      const rich = inlineText(element, preserve, baseType);
+
+      if (rich.skipped) skipped = true;
+      const label = { ...common, ...textProperties(baseType), ...rich.content };
       layers.push(
         clippedPaint
           ? {
@@ -507,9 +519,9 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
 
     if (input || flatten) {
       const label = document.createElement("span");
-      label.textContent = input
-        ? element.value || element.placeholder
-        : inlineText(element, false).trim();
+
+      if (input) label.textContent = element.value || element.placeholder;
+      else label.append(...element.childNodes);
 
       if (label.textContent !== "") return visit(label, node, textType);
     } else {
@@ -536,18 +548,82 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
   return { layers, skipped };
 }
 
-function inlineText(element: HTMLElement, preserve: boolean): string {
-  if (element.tagName === "BR") return "\n";
-  let result = "";
+type InlineStyle = Omit<TextRun, "start" | "end">;
 
-  for (const node of element.childNodes) {
-    if (node instanceof Text)
-      result += preserve ? node.data : node.data.replace(/[ \r\t\n]+/g, " ");
-    else if (node instanceof HTMLElement && inline.has(node.tagName))
-      result += inlineText(node, preserve);
+function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType) {
+  let raw = "";
+  let skipped = false;
+  const runs: TextRun[] = [];
+
+  function append(value: string, style: InlineStyle) {
+    const start = raw.length;
+    raw += value;
+
+    if (raw.length > start && Object.keys(style).length > 0)
+      runs.push({ ...style, start, end: raw.length });
   }
 
-  return result;
+  function walk(parent: HTMLElement, inherited: InlineStyle, type: ImportedType) {
+    const { tagName, style } = parent;
+    const nested = importedType(style, type);
+    let range = inherited;
+
+    if (tagName === "A") {
+      const href = parent.getAttribute("href");
+
+      if (Schema.is(SafeUrl)(href)) range = { ...range, href };
+      else if (href !== null) skipped = true;
+    }
+
+    if (parent !== element) {
+      const bold = parent.dataset.draftroomBold;
+
+      if (
+        bold === "true" ||
+        bold === "false" ||
+        style.fontWeight === "bold" ||
+        (style.fontWeight === "" && (tagName === "B" || tagName === "STRONG"))
+      ) {
+        const { weight: _weight, ...rest } = range;
+        range = { ...rest, bold: bold !== "false" };
+      } else if (style.fontWeight !== "") {
+        const { bold: _bold, ...rest } = range;
+        range = { ...rest, weight: nested.typography.weight };
+      }
+
+      if (style.fontStyle !== "") range = { ...range, italic: nested.typography.italic === true };
+      else if (tagName === "EM" || tagName === "I") range = { ...range, italic: true };
+
+      if (style.color !== "" && style.color !== "inherit") {
+        const paint = importColor(style.color);
+
+        if (paint) range = { ...range, color: paint.color };
+      }
+
+      if (!parent.hasAttribute("data-draftroom-inherited-decoration")) {
+        if (style.textDecorationLine !== "" || style.textDecoration !== "")
+          range = { ...range, decoration: nested.typography.decoration };
+        else if (tagName === "U") range = { ...range, decoration: "underline" };
+        else if (tagName === "S") range = { ...range, decoration: "line-through" };
+      }
+    }
+
+    if (tagName === "BR") append("\n", range);
+
+    for (const child of parent.childNodes) {
+      if (child instanceof Text)
+        append(preserve ? child.data : child.data.replace(/[ \r\t\n]+/g, " "), range);
+      else if (child instanceof HTMLElement && inline.has(child.tagName))
+        walk(child, range, nested);
+    }
+  }
+
+  walk(element, {}, base);
+  const text = preserve ? raw : raw.trim();
+  const offset = preserve ? 0 : raw.length - raw.trimStart().length;
+  const trimmed = sliceTextRuns(runs, offset, offset + text.length);
+
+  return { content: trimmed.length > 0 ? { text, runs: trimmed } : { text }, skipped };
 }
 
 export const importHtml = Effect.fn("html.import")(function* (
