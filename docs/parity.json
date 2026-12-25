@@ -888,7 +888,7 @@
       "id": "text.rich-ranges",
       "area": "text",
       "title": "Mixed inline rich text ranges",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Applying bold, italic, color, weight, or link styles to a substring inside a text layer preserves mixed styled runs across edits, copy/paste, and serialization.",
       "acceptanceCriteria": [
         "Styling a selected substring changes only that range while leaving surrounding characters untouched.",
@@ -896,10 +896,10 @@
         "Save/reload and HTML/JSX export preserve mixed inline spans accurately."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/rich-text.spec.ts",
         "parityComparison": null
       },
-      "notes": "Candidate under review. Paper describes flattening inline text during HTML paste at https://paper.design/docs/paste/html. Check native editing separately before drawing a conclusion."
+      "notes": "Inline rich-text ranges support bold, italic, numeric weight, underline, strikethrough, color and validated https/http/mailto links via an inline range toolbar with synchronized selection/focus state, single-step undo, run-boundary maintenance across insertions/deletions, HTML/React/Tailwind export, HTML import with unsafe-link filtering and save/reload persistence. Core tests live in packages/core/src/rich-text.test.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "text.web-fonts",

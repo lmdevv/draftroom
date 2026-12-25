@@ -614,8 +614,12 @@ Draftroom now imports stylesheet-backed HTML snapshots into editable native laye
 
 The header **Generate** panel (`apps/editor/src/generate-panel.tsx`) and edit-enabled MCP tools now generate deterministic offline raster PNG artwork (including prompt-driven edits to a selected image fill), editable native SVG `Path` layers with live pen anchors, and multi-frame LZW-encoded animated GIF artwork with playback controls, aspect ratio/style/motion selectors, cancellation, error recovery and single-step undo. Read-only MCP sessions reject generation requests cleanly. [Artwork generation unit tests](../apps/editor/src/generate-art.test.ts) (including an independent LZW GIF decoder) and [browser tests](../apps/editor/e2e/generate.spec.ts) verify all four workflows.
 
+## Mixed inline rich text ranges
+
+Text layers now support mixed styled inline ranges (`runs`) for bold, italic, numeric weight, underline, strikethrough, color and validated links through an inline selection toolbar (`apps/editor/src/rich-text.tsx`) with synchronized focus/selection state, visible rich-text caret rendering and keyboard isolation. Editing characters inside or adjacent to styled runs updates run boundaries cleanly and commits in a single undo step, while HTML, React TSX, Tailwind TSX, PNG export, HTML import (filtering unsafe link schemes), clipboard copy/paste and save/reload preserve mixed spans losslessly. [Core rich-text tests](../packages/core/src/rich-text.test.ts) and [browser tests](../apps/editor/e2e/rich-text.spec.ts) verify editing, toolbar transitions, exports and persistence.
+
 ## Next
 
-Integrate the remaining 2 parallel workstreams (`text.rich-ranges` and `documents.safari-viewing`) and run the full end-to-end verification suite across `main`. Team workspaces and collaboration remain outside version one.
+Integrate the final version-one workstream (`documents.safari-viewing`) and run the full end-to-end verification suite across `main`. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.
