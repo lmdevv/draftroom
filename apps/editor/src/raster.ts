@@ -158,9 +158,9 @@ const raster = Effect.fn("raster.render")(function* (
 
   const pixelRatio = Math.max(1, width / area.width, height / area.height);
 
-  const { css, selected } = yield* standalone(scene, node, "image", { pixelRatio });
+  const { css, selected, missingFonts } = yield* standalone(scene, node, "image", { pixelRatio });
 
-  return yield* drawSurface(
+  const canvas = yield* drawSurface(
     {
       css,
       selected,
@@ -172,6 +172,8 @@ const raster = Effect.fn("raster.render")(function* (
     },
     format,
   );
+
+  return { canvas, missingFonts };
 });
 
 /** Rasterize the visible artwork in one viewport snapshot for color sampling. */
@@ -215,7 +217,7 @@ export const screenshot = Effect.fn("raster.screenshot")(function* (
   scale: number,
   region?: Box,
 ) {
-  const canvas = yield* raster(scene, node, scale, "png", region);
+  const { canvas, missingFonts } = yield* raster(scene, node, scale, "png", region);
 
   return yield* Effect.try({
     try: () => {
@@ -225,8 +227,14 @@ export const screenshot = Effect.fn("raster.screenshot")(function* (
       if (!uri.startsWith(prefix)) throw new Error("PNG unavailable");
 
       return {
-        data: { nodeId: node.id, width: canvas.width, height: canvas.height },
+        data: {
+          nodeId: node.id,
+          width: canvas.width,
+          height: canvas.height,
+          ...(missingFonts.length > 0 && { missingFonts }),
+        },
         png: uri.slice(prefix.length),
+        missingFonts,
       };
     },
     catch: () => new RasterFailure({ reason: "RenderFailed" }),
@@ -240,12 +248,15 @@ export const encodeImage = Effect.fn("raster.encode")(function* (
   format: ImageFormat,
   scale: ExportSize,
 ) {
-  const canvas = yield* raster(scene, node, scale, format);
+  const { canvas, missingFonts } = yield* raster(scene, node, scale, format);
 
-  if (format === "avif")
-    return yield* encodeAvif(canvas).pipe(
+  if (format === "avif") {
+    const blob = yield* encodeAvif(canvas).pipe(
       Effect.mapError(() => new RasterFailure({ reason: "RenderFailed" })),
     );
+
+    return { blob, missingFonts };
+  }
 
   const type = "image/" + format;
 
@@ -257,5 +268,5 @@ export const encodeImage = Effect.fn("raster.encode")(function* (
   if (blob === null || blob.type !== type)
     return yield* new RasterFailure({ reason: "RenderFailed" });
 
-  return blob;
+  return { blob, missingFonts };
 });

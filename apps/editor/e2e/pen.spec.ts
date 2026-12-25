@@ -97,8 +97,8 @@ test("close the hull, change paints and recover its native SVG after file and HT
   const doc = await download(page, "Download document", "Skiff.json");
   await button(page, "New document").click();
   await field(page, "Open file").setInputFiles(doc);
-  await page.mouse.click(650, 430);
   await expect(hull(page)).toHaveAttribute("fill", "#13827b");
+  await page.mouse.click(650, 430);
   await field(page, "Export format").selectOption("svg");
   const svg = await download(page, "Download SVG", "Skiff.svg");
   const offline = await page.context().newPage();

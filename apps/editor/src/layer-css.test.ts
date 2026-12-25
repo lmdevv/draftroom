@@ -3,9 +3,13 @@ import {
   blurFilter,
   BreakpointId,
   defaultShaderFill,
+  FontAxisTag,
+  FontFeatureTag,
+  googleFamilyOf,
   LayerId,
   newLayer,
   typographyOf,
+  TypographyTokenId,
   type Layer,
 } from "@draftroom/core";
 import { indexScene } from "./geometry.ts";
@@ -194,6 +198,51 @@ it("emits deterministic shader data URI fallback and configuration comment", () 
   expect(rule).toContain('"opacity":0.75');
   expect(rule).toContain('background-image: url("data:image/png;base64,iVBORw0KGgo');
   expect(rule).toContain("border-radius: 24px;");
+});
+
+it("emits Google family stacks, variable axes, OpenType features and underline declarations", () => {
+  const family = googleFamilyOf("Roboto Flex");
+
+  if (family === undefined) throw new Error("Expected GoogleFamily");
+
+  const styled = css({
+    ...label,
+    typographyToken: TypographyTokenId.make("heading"),
+    typography: {
+      ...typographyOf(label),
+      family,
+      opticalSizing: "none",
+      axes: { [FontAxisTag.make("opsz")]: 32, [FontAxisTag.make("wdth")]: 110 },
+      features: { [FontFeatureTag.make("smcp")]: 1, [FontFeatureTag.make("tnum")]: 1 },
+      decoration: "underline",
+      underline: {
+        color: "#e11d48",
+        thickness: 2,
+        offset: 4,
+        style: "wavy",
+      },
+    },
+  });
+
+  expect(styled).toContain("font-optical-sizing: var(--type-heading-font-optical-sizing, none);");
+  expect(styled).toContain(
+    'font-variation-settings: var(--type-heading-font-variation-settings, "opsz" 32, "wdth" 110);',
+  );
+  expect(styled).toContain(
+    'font-feature-settings: var(--type-heading-font-feature-settings, "smcp" 1, "tnum" 1);',
+  );
+  expect(styled).toContain(
+    "text-decoration-color: var(--type-heading-text-decoration-color, #e11d48);",
+  );
+  expect(styled).toContain(
+    "text-decoration-thickness: var(--type-heading-text-decoration-thickness, 2px);",
+  );
+  expect(styled).toContain(
+    "text-underline-offset: var(--type-heading-text-underline-offset, 4px);",
+  );
+  expect(styled).toContain(
+    "text-decoration-style: var(--type-heading-text-decoration-style, wavy);",
+  );
 });
 
 it("preserves ordered layer and backdrop filter chains in CSS and Tailwind output", () => {

@@ -33,6 +33,9 @@ export const shaderMinLivePixelRatio = 2;
 
 const cacheLimit = 64;
 
+/** A full-size shader image can take many megabytes, so the cache is also limited by length. */
+const cacheMaxLength = 64 * 1024 * 1024;
+
 const dataUrlCache = new Map<string, string>();
 
 onShaderAssetReady(() => {
@@ -437,6 +440,33 @@ export function encodePngDataUrl(pixels: Uint8ClampedArray, width: number, heigh
   return "data:image/png;base64," + encodeBase64(png);
 }
 
+function entryLength(key: string, image: string): number {
+  return key.length + image.length;
+}
+
+/** Keep recent images within a count and total length, dropping the oldest first. */
+export function rememberImage(
+  cache: Map<string, string>,
+  key: string,
+  image: string,
+  maxLength = cacheMaxLength,
+): void {
+  cache.delete(key);
+
+  if (entryLength(key, image) > maxLength) return;
+  let total = entryLength(key, image);
+
+  for (const [entryKey, entry] of cache) total += entryLength(entryKey, entry);
+
+  for (const [entryKey, entry] of cache) {
+    if (cache.size < cacheLimit && total <= maxLength) break;
+    cache.delete(entryKey);
+    total -= entryLength(entryKey, entry);
+  }
+
+  cache.set(key, image);
+}
+
 /** Generate a deterministic static PNG data URI for exports, CSS, and offline fallbacks. */
 export function shaderDataUrl(
   fill: ShaderFill,
@@ -486,13 +516,7 @@ export function shaderDataUrl(
     );
   }
 
-  if (dataUrlCache.size >= cacheLimit) {
-    const oldest = dataUrlCache.keys().next().value;
-
-    if (oldest !== undefined) dataUrlCache.delete(oldest);
-  }
-
-  dataUrlCache.set(key, resolved);
+  rememberImage(dataUrlCache, key, resolved);
 
   return resolved;
 }

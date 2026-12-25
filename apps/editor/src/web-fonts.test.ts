@@ -71,4 +71,28 @@ it("emits font stacks in layer CSS and Tailwind utilities that scan cleanly from
     const css = tailwind.build(candidates);
     expect(css).toContain("font-family: " + compiled + ";");
   }
+
+  const extra = [
+    tailwindClass("font-optical-sizing", "none"),
+    tailwindClass("font-variation-settings", '"opsz" 24, "wdth" 110'),
+    tailwindClass("font-feature-settings", '"smcp" 1, "tnum" 1'),
+    tailwindClass("text-decoration-color", "#e11d48"),
+    tailwindClass("text-decoration-thickness", "2px"),
+    tailwindClass("text-underline-offset", "4px"),
+    tailwindClass("text-decoration-style", "wavy"),
+  ];
+
+  for (const utility of extra) {
+    expect(utility).not.toContain('"');
+  }
+
+  const tsx = "<p className={" + JSON.stringify(extra.join(" ")) + "}>Specimen</p>";
+  const extraCss = tailwind.build(new Scanner({}).scanFiles([{ extension: "tsx", content: tsx }]));
+  expect(extraCss).toContain("font-optical-sizing: none;");
+  expect(extraCss).toContain("font-variation-settings: 'opsz' 24, 'wdth' 110;");
+  expect(extraCss).toContain("font-feature-settings: 'smcp' 1, 'tnum' 1;");
+  expect(extraCss).toContain("text-decoration-color: #e11d48;");
+  expect(extraCss).toContain("text-decoration-thickness: 2px;");
+  expect(extraCss).toContain("text-underline-offset: 4px;");
+  expect(extraCss).toContain("text-decoration-style: wavy;");
 });

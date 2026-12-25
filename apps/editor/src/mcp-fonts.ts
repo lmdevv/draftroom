@@ -1,4 +1,10 @@
 import { genericFontFamilies } from "@draftroom/core";
+import {
+  lookupGoogleFont,
+  type GoogleFontCatalog,
+  type GoogleFontCategory,
+  type GoogleFontEntry,
+} from "./google-fonts-catalog.ts";
 import { webFontFor } from "./web-fonts.ts";
 
 export type LocalFace = { readonly family: string; readonly style: string };
@@ -64,33 +70,78 @@ function lookup(entries: readonly (WebFace | LocalFace)[], key: string) {
   return family === undefined ? undefined : { family, faces: [...faces.values()] };
 }
 
+function googleCatalogFaces(entry: GoogleFontEntry): readonly Face[] {
+  const wght = entry.axes.find((axis) => axis.tag === "wght");
+
+  if (wght !== undefined) {
+    const range = String(wght.min) + " " + String(wght.max);
+
+    return entry.styles.map((style) => ({ style, weight: range }));
+  }
+
+  const faces: Face[] = [];
+
+  for (const style of entry.styles) {
+    for (const weight of entry.weights) {
+      faces.push({ style, weight: String(weight) });
+    }
+  }
+
+  return faces;
+}
+
 type FontFamilyInfo = {
   readonly family: string;
-  readonly source: "web" | "generic" | "local" | "missing";
+  readonly source: "web" | "generic" | "local" | "google" | "missing";
   readonly faces: readonly Face[];
   readonly localFontsChecked: boolean;
+  readonly category?: GoogleFontCategory;
+  readonly license?: "OFL" | "Apache" | "UFL";
+  readonly axes?: GoogleFontEntry["axes"];
 };
 
 export function fontFamilyInfo(
   family: string,
   web: readonly WebFace[],
   local: readonly LocalFace[] | null,
+  catalog?: GoogleFontCatalog,
 ): FontFamilyInfo {
-  const requested = unquote(family);
+  const raw = unquote(family);
+  const requested = raw.startsWith("google:") ? raw.slice(7).trim() : raw;
   const key = requested.toLowerCase();
   const localFontsChecked = local !== null;
   const canonical = webFontFor(requested)?.toLowerCase();
 
-  const webHit =
-    lookup(web, key) ??
-    (canonical !== undefined && canonical !== key ? lookup(web, canonical) : undefined);
+  if (canonical !== undefined) {
+    const bundledHit = lookup(web, key) ?? (canonical !== key ? lookup(web, canonical) : undefined);
 
-  if (webHit) return { ...webHit, source: "web", localFontsChecked };
+    if (bundledHit) return { ...bundledHit, source: "web", localFontsChecked };
+  }
 
   if (generics.has(key)) return { family: key, source: "generic", faces: [], localFontsChecked };
   const installed = local === null ? undefined : lookup(local, key);
 
   if (installed) return { ...installed, source: "local", localFontsChecked };
+
+  if (catalog !== undefined) {
+    const google = lookupGoogleFont(catalog, requested);
+
+    if (google !== undefined) {
+      return {
+        family: google.family,
+        source: "google",
+        faces: googleCatalogFaces(google),
+        localFontsChecked,
+        category: google.category,
+        license: google.license,
+        axes: google.axes,
+      };
+    }
+  }
+
+  const webHit = lookup(web, key);
+
+  if (webHit) return { ...webHit, source: "web", localFontsChecked };
 
   return { family: requested, source: "missing", faces: [], localFontsChecked };
 }

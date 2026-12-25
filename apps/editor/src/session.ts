@@ -21,11 +21,17 @@ import {
   type PasteMode,
   editableRoots,
   activePage,
+  applyPatch,
+  buildUndoPatch,
+  captureUndoEntry,
   changePage,
   changeBreakpoint,
   changeColorToken,
   changeTheme,
   changeNumberVariable,
+  designToReplica,
+  diffReplica,
+  normalizeReplica,
   reconcileTokens,
   changeTypographyToken,
   fromSheet,
@@ -38,6 +44,8 @@ import {
   type DesignFile,
   type PageCommand,
   type PageId,
+  type RegisterDelta,
+  type Replica,
   type Sheet,
   type Command,
   type Layer,
@@ -70,12 +78,25 @@ import { archivedFolders } from "./file-folders.ts";
 import { sample } from "./sample.ts";
 import { FileId, changeFile, firstFile, type Directory, type FileEntry } from "./file-directory.ts";
 import { StorageFailure, loadFiles, saveFiles } from "./local-files.ts";
+import { collab } from "./collab-client.ts";
 
-type Snapshot = {
-  readonly design: DesignFile;
-  readonly fileId: FileId;
-  readonly returnPage: PageId;
-};
+const ROOM_FILE_SWITCH_NOTICE =
+  "Leave the collaborative room before opening, creating, or switching files.";
+
+type HistoryEntry =
+  | {
+      readonly kind: "snapshot";
+      readonly design: DesignFile;
+      readonly fileId: FileId;
+      readonly returnPage: PageId;
+    }
+  | {
+      readonly kind: "patch";
+      readonly fileId: FileId;
+      readonly returnPage: PageId;
+      readonly beforePage: PageId;
+      readonly deltas: readonly RegisterDelta[];
+    };
 
 function project(design: DesignFile): Sheet {
   return { version: 1, name: design.name, layers: activePage(design).layers };
@@ -85,11 +106,12 @@ type State = {
   readonly file: symbol;
   readonly directory: Directory;
   readonly design: DesignFile;
+  readonly replica: Replica | null;
   readonly sheet: Sheet;
   readonly message: string;
   readonly autosave: "ready" | "paused" | "failed";
-  readonly past: readonly Snapshot[];
-  readonly future: readonly Snapshot[];
+  readonly past: readonly HistoryEntry[];
+  readonly future: readonly HistoryEntry[];
 };
 
 const download = Effect.fn("document.download")(function* (blob: Blob, name: string) {
@@ -113,34 +135,44 @@ const sendLayer = Effect.fn("layer.send")(function* (
 ) {
   if (request.destination === "clipboard") return yield* copyLayer(scene, layer, request);
 
-  const { name, blob } = yield* exportLayer(scene, layer, request);
+  const { name, blob, missingFonts } = yield* exportLayer(scene, layer, request);
   yield* download(blob, name);
 
-  return "Downloaded " + name;
+  return missingFonts.length > 0
+    ? "Downloaded " + name + " (missing fonts: " + missingFonts.join(", ") + ")"
+    : "Downloaded " + name;
 });
 
 const initial = desktopKey
   ? { design: fromSheet(sample), directory: firstFile(), readable: true, message: "" }
-  : Effect.runSync(
-      loadFiles().pipe(
-        Effect.match({
-          onFailure: (error) => ({
-            design: fromSheet(sample),
-            directory: firstFile(),
-            readable: false,
-            message:
-              (Predicate.isTagged(error, "StorageFailure") ? error.reason : "Could not load") +
-              ". Autosave paused.",
+  : collab.isCollaborative()
+    ? {
+        design: fromSheet({ version: 1, name: "Connecting…", layers: [] }),
+        directory: firstFile(),
+        readable: true,
+        message: "",
+      }
+    : Effect.runSync(
+        loadFiles().pipe(
+          Effect.match({
+            onFailure: (error) => ({
+              design: fromSheet(sample),
+              directory: firstFile(),
+              readable: false,
+              message:
+                (Predicate.isTagged(error, "StorageFailure") ? error.reason : "Could not load") +
+                ". Autosave paused.",
+            }),
+            onSuccess: (files) => files,
           }),
-          onSuccess: (files) => files,
-        }),
-      ),
-    );
+        ),
+      );
 
 const state = Effect.runSync(
   SubscriptionRef.make<State>({
     file: Symbol(),
     design: initial.design,
+    replica: collab.isCollaborative() ? designToReplica(initial.design) : null,
     directory: initial.directory,
     sheet: project(initial.design),
     message: initial.message,
@@ -151,7 +183,7 @@ const state = Effect.runSync(
 );
 
 const persist = Effect.fn("document.persist")(function* (next: State, before?: State) {
-  if (desktopKey) return { ...next, message: "" };
+  if (desktopKey || collab.isCollaborative()) return { ...next, message: "" };
 
   if (next.autosave === "paused") return { ...next, message: "Autosave paused. Download a copy." };
 
@@ -180,36 +212,102 @@ function switchTo(current: State, target: FileEntry) {
     file: Symbol(),
     directory: changeFile(current.directory, current.design, target),
     design: target.design,
+    replica: null,
     sheet: project(target.design),
   };
 }
 
-function record(current: State, design: DesignFile, fileChange = false) {
-  const snapshot = {
-    design: current.design,
+function record(current: State, design: DesignFile, fileChange = false, syncFrom?: Replica | null) {
+  if (fileChange) {
+    if (collab.isCollaborative()) {
+      return Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE });
+    }
+
+    const entry: HistoryEntry = {
+      kind: "snapshot",
+      design: current.design,
+      fileId: current.directory.current.id,
+      returnPage: design.activePageId,
+    };
+
+    return persist(
+      {
+        ...current,
+        ...switchTo(current, { id: FileId.make(crypto.randomUUID()), folder: null, design }),
+        past: [...current.past.slice(-99), entry],
+        future: [],
+      },
+      current,
+    );
+  }
+
+  // Outside a collaborative room, keep exact document snapshots without running diffReplica or normalizeReplica.
+  if (!collab.isCollaborative()) {
+    const entry: HistoryEntry = {
+      kind: "snapshot",
+      design: current.design,
+      fileId: current.directory.current.id,
+      returnPage: design.activePageId,
+    };
+
+    return persist(
+      {
+        ...current,
+        design,
+        replica: null,
+        sheet: project(design),
+        past: [...current.past.slice(-99), entry],
+        future: [],
+      },
+      current,
+    );
+  }
+
+  const baseReplica = current.replica ?? designToReplica(current.design);
+  const patch = diffReplica(baseReplica, design, collab.allocateOpId());
+
+  const outgoing = syncFrom == null ? patch : diffReplica(syncFrom, design, collab.allocateOpId());
+
+  if (outgoing.ops.length > 0) {
+    const sizeCheck = collab.checkPatchSize(outgoing);
+
+    if (!sizeCheck.ok) {
+      return Effect.succeed({ ...current, message: sizeCheck.message });
+    }
+  }
+
+  const deltas = captureUndoEntry(baseReplica, patch);
+  const nextReplica = applyPatch(baseReplica, patch);
+
+  if (outgoing.ops.length > 0) collab.enqueueLocalPatch(outgoing);
+
+  const entry: HistoryEntry = {
+    kind: "patch",
     fileId: current.directory.current.id,
     returnPage: design.activePageId,
+    beforePage: current.design.activePageId,
+    deltas,
   };
 
   return persist(
     {
       ...current,
-      ...(fileChange
-        ? switchTo(current, { id: FileId.make(crypto.randomUUID()), folder: null, design })
-        : { design, sheet: project(design) }),
-      past: [...current.past.slice(-99), snapshot],
+      design,
+      replica: nextReplica,
+      sheet: project(design),
+      past: [...current.past.slice(-99), entry],
       future: [],
     },
     current,
   );
 }
 
-function replace(current: State, sheet: Sheet) {
+function replace(current: State, sheet: Sheet, syncFrom?: Replica | null) {
   const next = withSheet(current.design, sheet);
 
   return next === current.design
     ? Effect.succeed({ ...current, message: "Edit the main component to change its structure." })
-    : record(current, reconcileTokens(next, current.design));
+    : record(current, reconcileTokens(next, current.design), false, syncFrom);
 }
 
 /** A second digit can replace the first only while its exact revision is current. */
@@ -262,8 +360,15 @@ const setOpacity = Effect.fn("document.setOpacity")(function* (
 
       if (edits.size > 0) {
         const sheet = yield* commit(before.sheet, { kind: "change", edits });
-        after = yield* replace(before, sheet);
+        after = yield* replace(before, sheet, pair !== undefined ? current.replica : undefined);
       } else if (before !== current) {
+        if (collab.isCollaborative()) {
+          const base = current.replica ?? designToReplica(current.design);
+          const revertPatch = diffReplica(base, before.design, collab.allocateOpId());
+
+          if (revertPatch.ops.length > 0) collab.enqueueLocalPatch(revertPatch);
+        }
+
         after = yield* persist(before);
       }
 
@@ -343,26 +448,69 @@ function step(forward: boolean) {
   Effect.runSync(
     SubscriptionRef.updateEffect(state, (current) => {
       const from = forward ? current.future : current.past;
-      const snapshot = from.at(-1);
+      const entry = from.at(-1);
 
-      if (snapshot === undefined) return Effect.succeed(current);
+      if (entry === undefined) return Effect.succeed(current);
 
-      const previous = {
-        design: changePage(current.design, { kind: "select", id: snapshot.returnPage }),
+      if (entry.kind === "snapshot") {
+        const previous: HistoryEntry = {
+          kind: "snapshot",
+          design: changePage(current.design, { kind: "select", id: entry.returnPage }),
+          fileId: current.directory.current.id,
+          returnPage: entry.design.activePageId,
+        };
+
+        const target =
+          entry.fileId === current.directory.current.id
+            ? undefined
+            : current.directory.files.find((file) => file.id === entry.fileId);
+
+        return persist(
+          {
+            ...current,
+            ...(target
+              ? switchTo(current, { ...target, design: entry.design })
+              : {
+                  design: entry.design,
+                  replica: null,
+                  sheet: project(entry.design),
+                }),
+            past: forward ? [...current.past, previous] : from.slice(0, -1),
+            future: forward ? from.slice(0, -1) : [...current.future, previous],
+          },
+          current,
+        );
+      }
+
+      const baseReplica = current.replica ?? designToReplica(current.design);
+      const { patch, inverse } = buildUndoPatch(baseReplica, entry.deltas, collab.allocateOpId());
+
+      if (collab.isCollaborative() && patch.ops.length > 0) {
+        const sizeCheck = collab.checkPatchSize(patch);
+
+        if (!sizeCheck.ok) return Effect.succeed({ ...current, message: sizeCheck.message });
+        collab.enqueueLocalPatch(patch);
+      }
+
+      const nextReplica = applyPatch(baseReplica, patch);
+      const nextDesign = normalizeReplica(nextReplica, entry.beforePage);
+
+      const flipped: HistoryEntry = {
+        kind: "patch",
         fileId: current.directory.current.id,
-        returnPage: snapshot.design.activePageId,
+        returnPage: entry.beforePage,
+        beforePage: entry.returnPage,
+        deltas: inverse,
       };
-
-      const target = current.directory.files.find((file) => file.id === snapshot.fileId);
 
       return persist(
         {
           ...current,
-          ...(target
-            ? switchTo(current, { ...target, design: snapshot.design })
-            : { design: snapshot.design, sheet: project(snapshot.design) }),
-          past: forward ? [...current.past, previous] : from.slice(0, -1),
-          future: forward ? from.slice(0, -1) : [...current.future, previous],
+          design: nextDesign,
+          replica: nextReplica,
+          sheet: project(nextDesign),
+          past: forward ? [...current.past, flipped] : from.slice(0, -1),
+          future: forward ? from.slice(0, -1) : [...current.future, flipped],
         },
         current,
       );
@@ -892,7 +1040,7 @@ function libraryHistory(current: State, directory: Directory) {
       stale.add(file.id);
   }
 
-  function trim(history: readonly Snapshot[]) {
+  function trim(history: readonly HistoryEntry[]) {
     const last = history.findLastIndex((item) => stale.has(item.fileId));
 
     return last < 0 ? history : history.slice(last + 1);
@@ -904,6 +1052,9 @@ function libraryHistory(current: State, directory: Directory) {
 const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCall) {
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
+      if (collab.isCollaborative() && call.name !== "list_files")
+        return yield* new LibraryFailure({ code: "LibraryUnavailable" });
+
       if (current.autosave !== "ready")
         return yield* new LibraryFailure({ code: "LibraryUnavailable" });
       const plan = yield* planLibrary(call, current.directory, current.design);
@@ -927,18 +1078,35 @@ const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCa
 
 export const session = {
   clearMessage: () => Effect.runSync(report("")),
+  reportNotice: (message: string) => Effect.runSync(report(message)),
   /** Opening a disk document starts a new history and revokes the old editing capability. */
   loadDesktop: (design: DesignFile) =>
     Effect.runSync(
       SubscriptionRef.update(state, (current) => ({
         ...current,
         design,
+        replica: collab.isCollaborative() ? designToReplica(design) : null,
         sheet: project(design),
         file: Symbol(),
         past: [],
         future: [],
         message: "",
       })),
+    ),
+  /** Apply a confirmed/rebased remote replica without touching undo history or local-file storage. */
+  applyRemoteReplica: (replica: Replica, notice?: string) =>
+    Effect.runSync(
+      SubscriptionRef.update(state, (current) => {
+        const design = normalizeReplica(replica, current.design.activePageId);
+
+        return {
+          ...current,
+          design,
+          replica,
+          sheet: project(design),
+          ...(notice !== undefined && { message: notice }),
+        };
+      }),
     ),
   manageLibrary,
   readSource: () =>
@@ -1123,6 +1291,13 @@ export const session = {
   manageFiles: (directory: Directory, target?: FileEntry) =>
     Effect.runSync(
       SubscriptionRef.modifyEffect(state, (current) => {
+        if (collab.isCollaborative()) {
+          return Effect.succeed([
+            ROOM_FILE_SWITCH_NOTICE,
+            { ...current, message: ROOM_FILE_SWITCH_NOTICE },
+          ] as const);
+        }
+
         if (current.autosave !== "ready")
           return Effect.succeed([current.message, current] as const);
         const next = { ...current, directory };
@@ -1140,19 +1315,23 @@ export const session = {
   empty: () =>
     Effect.runSync(
       SubscriptionRef.updateEffect(state, (current) =>
-        record(current, fromSheet({ version: 1, name: "Untitled", layers: [] }), true),
+        collab.isCollaborative()
+          ? Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE })
+          : record(current, fromSheet({ version: 1, name: "Untitled", layers: [] }), true),
       ),
     ),
   open: (file: File, fresh: () => LayerId) =>
-    Effect.runPromise(
-      openFile(file, fresh).pipe(
-        Effect.catchTags({
-          FigmaImportError: (error) => report(error.reason),
-          StorageFailure: (error) => report(error.reason),
-          SchemaError: () => report("Invalid Draftroom file"),
-        }),
-      ),
-    ),
+    collab.isCollaborative()
+      ? Effect.runPromise(report(ROOM_FILE_SWITCH_NOTICE))
+      : Effect.runPromise(
+          openFile(file, fresh).pipe(
+            Effect.catchTags({
+              FigmaImportError: (error) => report(error.reason),
+              StorageFailure: (error) => report(error.reason),
+              SchemaError: () => report("Invalid Draftroom file"),
+            }),
+          ),
+        ),
   exportSelection: (scene: Scene, layer: Layer, request: ExportRequest) =>
     Effect.runPromise(
       sendLayer(scene, layer, request).pipe(
@@ -1227,6 +1406,21 @@ export const session = {
         Effect.matchEffect({
           onSuccess: () => report("Downloaded theme CSS"),
           onFailure: (error) => report(error.reason),
+        }),
+      ),
+    ),
+  downloadDesign: (design: DesignFile, suffix = "") =>
+    Effect.runSync(
+      writeDesign(design).pipe(
+        Effect.flatMap((json) =>
+          download(
+            new Blob([json], { type: "application/json" }),
+            design.name + suffix + ".draftroom.json",
+          ),
+        ),
+        Effect.catchTags({
+          StorageFailure: (error) => report(error.reason),
+          SchemaError: () => report("Could not encode document"),
         }),
       ),
     ),

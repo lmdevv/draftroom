@@ -53,7 +53,7 @@ import { ResizeControls, RenderedSize } from "./resize-controls.tsx";
 import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
 import type { SampleTarget } from "./eyedropper.tsx";
-import type { DeepSelection, WheelSettings } from "./preferences.ts";
+import type { DeepSelection, GoogleFontsPreference, WheelSettings } from "./preferences.ts";
 import { GuideControls, type GuideVisibility } from "./guide-controls.tsx";
 import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
@@ -813,6 +813,7 @@ type Details = {
   nudge: NudgeSettings;
   deepSelection: DeepSelection;
   wheel: WheelSettings;
+  googleFonts: GoogleFontsPreference;
   duplicate: () => void;
   remove: () => void;
   setAbsolute: (layer: Layer, mode: PositionMode) => void;
@@ -847,6 +848,7 @@ export function Inspector({
   nudge,
   deepSelection,
   wheel,
+  googleFonts,
   duplicate,
   remove,
   setAbsolute,
@@ -954,6 +956,18 @@ export function Inspector({
               </label>
               <p>Hold Shift to pan horizontally.</p>
               {wheel.warning !== null ? <p role="alert">{wheel.warning}</p> : null}
+            </section>
+            <section>
+              <label className="canvas-option">
+                <input
+                  type="checkbox"
+                  checked={googleFonts.enabled}
+                  onChange={(event) => googleFonts.update(event.currentTarget.checked)}
+                />
+                Allow Google Fonts
+              </label>
+              <p>Load Google Fonts on demand when a family is used or previewed.</p>
+              {googleFonts.warning !== null ? <p role="alert">{googleFonts.warning}</p> : null}
             </section>
             <section>
               <h2>Shortcuts</h2>
@@ -1123,6 +1137,18 @@ export function Inspector({
               </label>
               <p>Hold Shift to pan horizontally.</p>
               {wheel.warning !== null ? <p role="alert">{wheel.warning}</p> : null}
+            </section>
+            <section>
+              <label className="canvas-option">
+                <input
+                  type="checkbox"
+                  checked={googleFonts.enabled}
+                  onChange={(event) => googleFonts.update(event.currentTarget.checked)}
+                />
+                Allow Google Fonts
+              </label>
+              <p>Load Google Fonts on demand when a family is used or previewed.</p>
+              {googleFonts.warning !== null ? <p role="alert">{googleFonts.warning}</p> : null}
             </section>
             <NudgeControls nudge={nudge} />
           </>
@@ -1371,7 +1397,12 @@ export function Inspector({
           swap={swap}
         />
         {layers.length === 1 && kind === "Text" ? (
-          <TypographyControls layer={first} tokens={typographyTokens ?? []} />
+          <TypographyControls
+            layer={first}
+            tokens={typographyTokens ?? []}
+            design={design}
+            googleFontsEnabled={googleFonts.enabled}
+          />
         ) : null}
       </ActiveMode>
       {selection.size === 1 ? (

@@ -630,8 +630,20 @@ Pasted HTML loads `<img>` and inline background images. When a site blocks cross
 
 The desktop host does not serve this image endpoint yet. Mount `createRemoteImageHandler` there when the Electron shell merges.
 
+## Multiplayer editing and live presence
+
+Several people can edit one file through the self-hosted server in `apps/server`. Edits merge per property, work offline and survive closing the tab. Undo reverts only your own changes. Cursors, selections, avatars, follow mode and cursor chat are live and never saved. The [collaboration decision](decisions/0002-collaboration.md) explains the design. [Browser tests](../apps/editor/e2e/collaboration.spec.ts), [server tests](../apps/server/src/server.test.ts) and [merge tests](../packages/core/src/collab.test.ts) cover it.
+
+A room opens only from a link fragment today. The server still writes a full snapshot on its main thread every 50 edits, which can pause large rooms with many images.
+
+## Google Fonts, font menu and text details
+
+The font menu searches the full Google Fonts catalog offline and loads a font only when it is used or previewed. Favourites, fonts in the file and typography tokens are in the same menu. The Text details panel edits variable axes, OpenType features and the underline. Exports embed the fonts they use and name any that could not be loaded. A preference stops all requests to Google. See the [font tests](../apps/editor/e2e/google-fonts.spec.ts) and [token tests](../apps/editor/e2e/typography-tokens.spec.ts).
+
+The desktop app blocks requests to Google Fonts until its content policy allows them. Add `fonts.googleapis.com` and `fonts.gstatic.com` when the Electron branch merges.
+
 ## Next
 
-124 scenarios have a passing product test, 28 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
+130 scenarios have a passing product test, 22 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
 
-Next, merge the multiplayer server once its fixes for lost edits pass review. Comments, sharing and invitations build on it. Fonts, shaders and the Electron shell are in progress on separate branches. The shader branch must render at full resolution and keep the look of old halftone files before it merges.
+Next, build sharing, roles, invitations and comments on the multiplayer server. Shaders, the Electron shell and a set of canvas controls are in progress on separate branches. The shader branch must render at full resolution and keep the look of old halftone files before it merges. The desktop app must not lose unsaved work on quit or reload.

@@ -29,30 +29,40 @@ export const exportLayer = Effect.fn("layer.export")(function* (
 
   switch (options.format) {
     case "svg": {
-      const source = yield* exportSvg(scene, layer);
+      const { svg: source, missingFonts } = yield* exportSvg(scene, layer);
 
       return {
         name: name + "svg",
         blob: new Blob([source], { type: "image/svg+xml;charset=utf-8" }),
+        missingFonts,
       };
     }
 
     case "css": {
       yield* prepareShaderAssets(collectVisibleSubtree(scene, layer));
       const css = layerCss(scene, layer);
+      const missingFonts: readonly string[] = [];
 
-      return { name: name + "css", blob: new Blob([css], { type: "text/css;charset=utf-8" }) };
+      return {
+        name: name + "css",
+        blob: new Blob([css], { type: "text/css;charset=utf-8" }),
+        missingFonts,
+      };
     }
 
     case "html": {
-      const html = yield* exportHtml(scene, layer);
+      const { html, missingFonts } = yield* exportHtml(scene, layer);
 
-      return { name: name + "html", blob: new Blob([html], { type: "text/html;charset=utf-8" }) };
+      return {
+        name: name + "html",
+        blob: new Blob([html], { type: "text/html;charset=utf-8" }),
+        missingFonts,
+      };
     }
 
     case "tailwind":
     case "tsx": {
-      const component = yield* exportComponent(
+      const { code: component, missingFonts } = yield* exportComponent(
         scene,
         layer,
         options.format === "tsx" ? "inline" : "tailwind",
@@ -62,6 +72,7 @@ export const exportLayer = Effect.fn("layer.export")(function* (
       return {
         name: name + "tsx",
         blob: new Blob([component], { type: "text/plain;charset=utf-8" }),
+        missingFonts,
       };
     }
 
@@ -69,9 +80,18 @@ export const exportLayer = Effect.fn("layer.export")(function* (
     case "jpeg":
     case "png":
     case "webp": {
-      const blob = yield* encodeImage(scene, layer, options.format, options.scale);
+      const { blob, missingFonts } = yield* encodeImage(
+        scene,
+        layer,
+        options.format,
+        options.scale,
+      );
 
-      return { name: name + (options.format === "jpeg" ? "jpg" : options.format), blob };
+      return {
+        name: name + (options.format === "jpeg" ? "jpg" : options.format),
+        blob,
+        missingFonts,
+      };
     }
   }
 

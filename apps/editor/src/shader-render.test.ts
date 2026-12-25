@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { defaultShaderFill, patchShaderFill, shaderKinds } from "@draftroom/core";
 import {
+  rememberImage,
   encodePngDataUrl,
   renderShaderPixels,
   shaderCssComment,
@@ -99,4 +100,17 @@ it("sizes surfaces at full DPR/export scale up to 1920x1080x4 pixels and scales 
   expect(capped.height).toBe(2880);
   expect(capped.pixelRatio).toBeCloseTo(2880 / 4000, 6);
   expect(capped.width / capped.pixelRatio).toBeCloseTo(4000, 1);
+});
+
+it("limits cached shader images by total length and by count", () => {
+  const cache = new Map<string, string>();
+
+  for (const key of ["a", "b", "c"]) rememberImage(cache, key, "x".repeat(40), 100);
+  expect([...cache.keys()]).toEqual(["b", "c"]);
+
+  rememberImage(cache, "large", "x".repeat(200), 100);
+  expect([...cache.keys()]).toEqual(["b", "c"]);
+
+  for (let index = 0; index < 80; index += 1) rememberImage(cache, String(index), "x");
+  expect(cache.size).toBe(64);
 });
