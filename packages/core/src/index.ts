@@ -83,6 +83,13 @@ export { encodeStyles, pasteStyles } from "./style-transfer.ts";
 export { pasteAtTargets, type PasteMode } from "./paste-at.ts";
 
 export {
+  selectionColorScope,
+  collectSelectionColors,
+  replaceSelectionColor,
+  type SelectionColorEntry,
+} from "./selection-colors.ts";
+
+export {
   Outline,
   OutlineStyle,
   outlineStyles,

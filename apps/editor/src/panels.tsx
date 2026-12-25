@@ -59,6 +59,7 @@ import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
 import { PaintControls, SampleButton, type PaintMode } from "./paint-controls.tsx";
 import { PageFillControls } from "./page-fill-controls.tsx";
+import { SelectionColorsControls } from "./selection-colors.tsx";
 import { StackControls } from "./stack-controls.tsx";
 import { ActiveMode } from "./token-controls.tsx";
 import { ThemeControls, currentMode } from "./theme-controls.tsx";
@@ -1357,6 +1358,7 @@ export function Inspector({
           selection={selection}
           swap={swap}
         />
+        <SelectionColorsControls scene={scene} roots={layers} colorTokens={colorTokens} />
         {layers.length === 1 && kind === "Text" ? (
           <TypographyControls layer={first} tokens={typographyTokens ?? []} />
         ) : null}
