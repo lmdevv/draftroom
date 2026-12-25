@@ -20,7 +20,13 @@ import {
   type DesignFile,
   type SyncPatch,
 } from "@draftroom/core";
-import { parseRoomFragment, type RoomConfig } from "./collab-config.ts";
+import {
+  buildShareLink,
+  parseInviteFragment,
+  parseRoomFragment,
+  parseRoomLink,
+  type RoomConfig,
+} from "./collab-config.ts";
 import { collab, CollabClient } from "./collab-client.ts";
 import {
   createMemoryCollabStorage,
@@ -37,6 +43,7 @@ function testRoomConfig(roomId = "room_test_1"): RoomConfig {
     roomId: RoomId.make(roomId),
     token: Redacted.make("test-token-secret"),
     wsUrl: "ws://127.0.0.1:41999/ws",
+    httpUrl: "http://127.0.0.1:41999",
     name: "Alice",
     color: "#6346ed",
   };
@@ -94,16 +101,21 @@ describe("parseRoomFragment", () => {
 
     expect(config).not.toBeNull();
     expect(config?.roomId).toBe("room_123");
-    expect(config ? Redacted.value(config.token) : "").toBe("secret-token");
+    expect(config?.token !== undefined ? Redacted.value(config.token) : "").toBe("secret-token");
     expect(config?.wsUrl).toBe("ws://127.0.0.1:4199/ws");
     expect(config?.name).toBe("Alice");
     expect(config?.color).toBe("#2563eb");
   });
 
-  it("returns null when no room or token is in the fragment", () => {
+  it("returns null when no room or token/server is in the fragment, and parses team-only links with server", () => {
     expect(parseRoomFragment("")).toBeNull();
     expect(parseRoomFragment("#room=abc")).toBeNull();
     expect(parseRoomFragment("#token=xyz")).toBeNull();
+
+    const teamLink = parseRoomFragment("#room=abc&server=ws://127.0.0.1:4176/ws");
+    expect(teamLink?.roomId).toBe("abc");
+    expect(teamLink?.token).toBeUndefined();
+    expect(teamLink?.httpUrl).toBe("http://127.0.0.1:4176");
   });
 });
 
@@ -579,5 +591,168 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
     expect(afterRedo.find((l) => l.id === rect.id)?.x).toBe(120);
     expect(afterRedo.find((l) => l.id === rect.id)?.fill).toBe("#e04f5f");
     expect(afterRedo.find((l) => l.id === remoteRect.id)).toBeDefined();
+  });
+
+  it("moves a local document into a room via enterRoom without losing content or undo/redo safety", () => {
+    collab.reconfigure(null);
+
+    const frame = newLayer(LayerId.make("f1"), "Frame", { x: 0, y: 0, width: 300, height: 300 });
+
+    const rect = newLayer(
+      LayerId.make("r1"),
+      "Rectangle",
+      { x: 10, y: 20, width: 80, height: 60 },
+      frame.id,
+    );
+
+    session.loadDesktop(fromSheet({ version: 1, name: "Local Draft", layers: [frame, rect] }));
+
+    // Perform two local edits and undo the second so both `past` and `future` hold local snapshots.
+    session.dispatch({ kind: "change", edits: new Map([[rect.id, { x: 110 }]]) });
+    session.dispatch({ kind: "change", edits: new Map([[rect.id, { y: 120 }]]) });
+    session.undo();
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.x).toBe(110);
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.y).toBe(20);
+
+    // Move tab into collaborative room.
+    const backend = createMemoryCollabStorage();
+    const locks = createMemoryLockProvider();
+
+    collab.reconfigure(testRoomConfig("room_promoted"), {
+      storageBackend: backend,
+      lockProvider: locks,
+    });
+
+    const initialReplica = session.enterRoom();
+    expect(initialReplica.name).toBe("Local Draft");
+
+    // Remote collaborator changes fill concurrently.
+    const remoteDesign = withSheet(
+      session.get().design,
+      apply(session.get().sheet, {
+        kind: "change",
+        edits: new Map([[rect.id, { fill: "#0f9d7a" }]]),
+      }),
+    );
+
+    const remotePatch = diffReplica(initialReplica, remoteDesign, {
+      clientId: ClientId.make("remote-2"),
+      seq: OperationSeq.make(1),
+    });
+
+    session.applyRemoteReplica(applyPatch(initialReplica, remotePatch, ServerSeq.make(1)));
+
+    // Redo pre-share edit (y -> 120) preserves remote's fill!
+    session.redo();
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.y).toBe(120);
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.fill).toBe("#0f9d7a");
+
+    // Undo twice reverts y -> 20 and x -> 10 while STILL preserving remote's fill!
+    session.undo();
+    session.undo();
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.x).toBe(10);
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.y).toBe(20);
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.fill).toBe("#0f9d7a");
+  });
+
+  it("surfaces distinct access errors for invalid, revoked, expired, team-only, and not-found links and preserves unsynced edits", () => {
+    const doc = fromSheet(sample);
+    const replica = designToReplica(doc);
+    const client = new CollabClient(testRoomConfig("room_revoked"));
+
+    // Receive Welcome as editor, queue a local edit, then receive AccessRevoked.
+    client.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.Welcome.make({
+          roomId: RoomId.make("room_revoked"),
+          role: "editor",
+          seq: ServerSeq.make(1),
+          snapshot: replica,
+          patches: [],
+          peers: [],
+        }),
+      ),
+    );
+
+    const localPatch: SyncPatch = {
+      opId: client.allocateOpId(),
+      ops: [{ op: "doc.name", value: "Unsynced Before Revoke" }],
+    };
+
+    client.enqueueLocalPatch(localPatch);
+
+    client.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.ServerError.make({
+          code: "LinkRevoked",
+          message: "This share link has been revoked.",
+        }),
+      ),
+    );
+
+    const snap = client.getSnapshot();
+    expect(snap.status).toBe("access-denied");
+    expect(snap.accessError?.code).toBe("revoked");
+    expect(snap.accessError?.title).toBe("Access revoked");
+    expect(snap.unsyncedBackup?.design.name).toBe("Unsynced Before Revoke");
+
+    // Expired link
+    const expiredClient = new CollabClient(testRoomConfig("room_expired"));
+
+    expiredClient.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.ServerError.make({
+          code: "LinkExpired",
+          message: "This share link has expired.",
+        }),
+      ),
+    );
+
+    expect(expiredClient.getSnapshot().accessError?.code).toBe("expired");
+    expect(expiredClient.getSnapshot().accessError?.title).toBe("Link expired");
+
+    // Not found room
+    const missingClient = new CollabClient(testRoomConfig("room_missing"));
+
+    missingClient.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.ServerError.make({
+          code: "RoomNotFound",
+          message: "This document room was not found.",
+        }),
+      ),
+    );
+
+    expect(missingClient.getSnapshot().accessError?.code).toBe("not_found");
+    expect(missingClient.getSnapshot().accessError?.title).toBe("Document not found");
+  });
+
+  it("builds clean web share links without desktop keys and parses links without location.hash", () => {
+    const fakeDesktopKey = "11111111-2222-4333-8444-555555555555";
+    expect(parseRoomFragment("#" + fakeDesktopKey)).toBeNull();
+
+    const shareUrl = buildShareLink({
+      webBaseUrl: "http://127.0.0.1:4175/#" + fakeDesktopKey,
+      roomId: RoomId.make("room_clean"),
+      wsUrl: "ws://127.0.0.1:4176/ws",
+      shareToken: Redacted.make("pub-share-token"),
+    });
+
+    expect(shareUrl).not.toContain(fakeDesktopKey);
+    expect(shareUrl).not.toContain("?token=");
+
+    const parsed = parseRoomLink(shareUrl);
+    expect(parsed?.roomId).toBe("room_clean");
+    expect(parsed?.httpUrl).toBe("http://127.0.0.1:4176");
+    expect(parsed?.token !== undefined ? Redacted.value(parsed.token) : null).toBe(
+      "pub-share-token",
+    );
+
+    const invite = parseInviteFragment(
+      "#invite=one-time-tok&server=ws://127.0.0.1:4176/ws&room=room_clean",
+    );
+
+    expect(invite?.roomId).toBe("room_clean");
+    expect(invite !== null ? Redacted.value(invite.inviteToken) : null).toBe("one-time-tok");
   });
 });

@@ -131,11 +131,13 @@ h2 svg {
 .collab-status[data-collab-status="syncing"] .collab-dot {
   background: #f59e0b;
 }
-.collab-status[data-collab-status="offline"] {
+.collab-status[data-collab-status="offline"],
+.collab-status[data-collab-status="access-denied"] {
   background: #fef2f2;
   color: #991b1b;
 }
-.collab-status[data-collab-status="offline"] .collab-dot {
+.collab-status[data-collab-status="offline"] .collab-dot,
+.collab-status[data-collab-status="access-denied"] .collab-dot {
   background: #ef4444;
 }
 .collab-backup {

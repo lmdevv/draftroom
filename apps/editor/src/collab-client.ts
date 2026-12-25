@@ -1,6 +1,7 @@
 import { Option, Predicate, Redacted, Schema } from "effect";
 import {
   applyPatch,
+  canEditRole,
   ClientId,
   ClientMessage,
   normalizeReplica,
@@ -16,8 +17,10 @@ import {
   type PatchRejectReason,
   type PeerPresence,
   type PresencePayload,
+  type PrincipalId,
   type Replica,
   type RoomId,
+  type ServerErrorCode,
   type SyncPatch,
 } from "@draftroom/core";
 import { parseRoomFragment, peerColorFor, type RoomConfig } from "./collab-config.ts";
@@ -28,24 +31,44 @@ import {
   type TabLockProvider,
   type TabStorageSession,
 } from "./collab-storage.ts";
+import { desktopKey } from "./desktop-access.ts";
+import { getStoredMemberSession } from "./share-client.ts";
 
 /** Maximum encoded UTF-8 byte length of one `PushPatch` frame (matches the server's 64 MiB limit). */
 const MAX_SYNC_PATCH_BYTES = 64 * 1024 * 1024;
 
 /** Visible multiplayer connection state for the editor header. */
-type CollabStatus = "local" | "synced" | "syncing" | "offline";
+type CollabStatus = "local" | "synced" | "syncing" | "offline" | "access-denied";
 
-/** Captured copy of local unsynced edits when read-only access prevents pushing them. */
+/** Structured terminal access failure surfaced to the editor UI (distinct from generic offline). */
+export interface CollabAccessError {
+  readonly code: "invalid" | "revoked" | "expired" | "team_only" | "not_found" | "rate_limited";
+  readonly title: string;
+  readonly message: string;
+}
+
+/** Resolved primary bearer token and optional secondary share link token for auth handshakes. */
+type ResolvedAuthTokens = {
+  readonly token?: Redacted.Redacted;
+  readonly shareToken?: Redacted.Redacted;
+};
+
+/** Captured copy of local unsynced edits when read-only access or revocation prevents pushing them. */
 interface UnsyncedBackup {
   readonly design: DesignFile;
   readonly reason: string;
 }
 
-/** Public snapshot of the collaboration client's connection metadata. */
+/** Public snapshot of the collaboration client's connection metadata and resolved identity. */
 interface CollabSnapshot {
   readonly status: CollabStatus;
   readonly roomId: RoomId | null;
+  readonly wsUrl: string | null;
+  readonly httpUrl: string | null;
   readonly role: AccessRole;
+  readonly principalId: PrincipalId | null;
+  readonly displayName: string | null;
+  readonly isAnonymous: boolean;
   readonly clientId: ClientId;
   readonly name: string;
   readonly color: string;
@@ -53,6 +76,7 @@ interface CollabSnapshot {
   readonly lastSeq: ServerSeq;
   readonly storageWarning: string | null;
   readonly unsyncedBackup: UnsyncedBackup | null;
+  readonly accessError: CollabAccessError | null;
 }
 
 /** Callbacks supplied by the document session and presence store. */
@@ -117,6 +141,111 @@ function rejectNotice(reason: PatchRejectReason): string {
   return reason satisfies never;
 }
 
+function mapServerErrorToAccessError(
+  code: ServerErrorCode,
+  serverMessage: string,
+): CollabAccessError | null {
+  switch (code) {
+    case "InvalidLink":
+    case "Unauthorized":
+      return {
+        code: "invalid",
+        title: "Invalid link",
+        message:
+          serverMessage.length > 0
+            ? serverMessage
+            : "This share link is invalid or does not grant access to this document.",
+      };
+    case "LinkRevoked":
+    case "AccessRevoked":
+      return {
+        code: "revoked",
+        title: "Access revoked",
+        message:
+          serverMessage.length > 0
+            ? serverMessage
+            : "This access link has been revoked by a team Admin.",
+      };
+    case "LinkExpired":
+      return {
+        code: "expired",
+        title: "Link expired",
+        message:
+          serverMessage.length > 0
+            ? serverMessage
+            : "This access link has expired. Ask a team Admin for a new link.",
+      };
+    case "TeamOnly":
+      return {
+        code: "team_only",
+        title: "Team members only",
+        message:
+          serverMessage.length > 0
+            ? serverMessage
+            : "Only team members can access this document. Accept a team invitation to open it.",
+      };
+    case "RoomNotFound":
+      return {
+        code: "not_found",
+        title: "Document not found",
+        message:
+          serverMessage.length > 0
+            ? serverMessage
+            : "This shared document room was not found or is no longer available.",
+      };
+    case "RateLimited":
+      return {
+        code: "rate_limited",
+        title: "Too many attempts",
+        message:
+          serverMessage.length > 0
+            ? serverMessage
+            : "Too many access attempts. Please wait a moment before trying again.",
+      };
+    case "InvalidMessage":
+    case "InternalError":
+      return null;
+  }
+
+  return code satisfies never;
+}
+
+function fallbackCloseAccessError(closeCode: number): CollabAccessError | null {
+  if (closeCode === 4404) {
+    return {
+      code: "not_found",
+      title: "Document not found",
+      message: "This shared document room was not found or is no longer available.",
+    };
+  }
+
+  if (closeCode === 4403) {
+    return {
+      code: "revoked",
+      title: "Access revoked",
+      message: "You no longer have permission to access this document.",
+    };
+  }
+
+  if (closeCode === 4401) {
+    return {
+      code: "invalid",
+      title: "Invalid or revoked link",
+      message: "This access link is invalid, revoked, or expired.",
+    };
+  }
+
+  if (closeCode === 4429) {
+    return {
+      code: "rate_limited",
+      title: "Too many attempts",
+      message: "Too many access attempts. Please wait a moment before trying again.",
+    };
+  }
+
+  return null;
+}
+
 function createInitialClientId(): ClientId {
   return ClientId.make(crypto.randomUUID());
 }
@@ -126,7 +255,8 @@ function createInitialClientId(): ClientId {
  *
  * Manages per-tab Web Lock identity, IndexedDB offline durability, WebSocket lifecycle,
  * exponential backoff reconnects, pre-send size validation, optimistic rebasing over
- * server-confirmed patches, viewer-downgrade backup capture, and ephemeral presence transport.
+ * server-confirmed patches, viewer-downgrade and revocation backup capture, and ephemeral
+ * presence transport.
  */
 export class CollabClient {
   private config: RoomConfig | null;
@@ -140,8 +270,12 @@ export class CollabClient {
   private pending: SyncPatch[];
   private status: CollabStatus;
   private role: AccessRole = "editor";
+  private principalId: PrincipalId | null = null;
+  private displayName: string | null = null;
+  private isAnonymous = false;
   private storageWarning: string | null = null;
   private unsyncedBackup: UnsyncedBackup | null = null;
+  private accessError: CollabAccessError | null = null;
   private socket: WebSocket | null = null;
   private joined = false;
   private reconnectAttempt = 0;
@@ -173,6 +307,54 @@ export class CollabClient {
     return this.config !== null;
   }
 
+  /** True when this tab is in a collaborative room with read-only (`viewer`) permissions. */
+  isReadOnly(): boolean {
+    return this.config !== null && !canEditRole(this.role);
+  }
+
+  /** Return the currently active `RoomConfig`, if any (keeps tokens wrapped in `Redacted`). */
+  getConfig(): RoomConfig | null {
+    return this.config;
+  }
+
+  /**
+   * Resolve the best active bearer credential and optional secondary share token for HTTP sharing
+   * API calls and WebSocket `Join` handshakes. Prefers a saved member session for the server.
+   */
+  resolveAuthTokens(): ResolvedAuthTokens {
+    if (this.config === null) return {};
+
+    const storedSession = getStoredMemberSession(this.config.httpUrl);
+    const configToken = this.config.token;
+    const configShareToken = this.config.shareToken;
+
+    if (storedSession !== null) {
+      const secondaryShare =
+        configShareToken ??
+        (configToken !== undefined &&
+        Redacted.value(configToken) !== Redacted.value(storedSession.sessionToken)
+          ? configToken
+          : undefined);
+
+      return secondaryShare !== undefined
+        ? { token: storedSession.sessionToken, shareToken: secondaryShare }
+        : { token: storedSession.sessionToken };
+    }
+
+    if (configToken !== undefined) {
+      return configShareToken !== undefined
+        ? { token: configToken, shareToken: configShareToken }
+        : { token: configToken };
+    }
+
+    return configShareToken !== undefined ? { shareToken: configShareToken } : {};
+  }
+
+  /** Register editor session/presence handlers without immediately starting a room socket. */
+  attachHandlers(handlers: CollabHandlers): void {
+    this.handlers = handlers;
+  }
+
   /** Reconfigure this client for a different room or return to standalone mode (clears live sockets/locks). */
   reconfigure(config: RoomConfig | null, options: CollabClientOptions = {}): void {
     this.stop();
@@ -187,10 +369,45 @@ export class CollabClient {
     this.confirmed = null;
     this.pending = [];
     this.role = "editor";
+    this.principalId = null;
+    this.displayName = null;
+    this.isAnonymous = false;
     this.storageWarning = null;
     this.unsyncedBackup = null;
+    this.accessError = null;
     this.status = config === null ? "local" : "syncing";
     this.emit();
+  }
+
+  /**
+   * Single unified entry point to open a collaborative room from a `RoomConfig`.
+   * Works identically from URL fragments, the Share dialog (local -> room upload), accepted
+   * invitations, and the Electron desktop shell without relying on `location.hash`.
+   */
+  async openRoom(
+    config: RoomConfig,
+    options?: {
+      readonly initialReplica?: Replica;
+      readonly handlers?: CollabHandlers;
+      readonly clientOptions?: CollabClientOptions;
+    },
+  ): Promise<void> {
+    const activeHandlers = options?.handlers ?? this.handlers;
+    this.reconfigure(config, options?.clientOptions ?? this.options);
+
+    if (options?.initialReplica !== undefined) {
+      this.confirmed = options.initialReplica;
+    }
+
+    if (activeHandlers !== null) {
+      await this.start(activeHandlers);
+    }
+  }
+
+  /** Leave the active collaborative room cleanly and return to standalone local mode. */
+  leaveRoom(): void {
+    this.reconfigure(null, this.options);
+    this.handlers?.onPeersSnapshot([]);
   }
 
   /**
@@ -228,7 +445,7 @@ export class CollabClient {
   /** Current snapshot for `useSyncExternalStore`. */
   getSnapshot = (): CollabSnapshot => this.snapshotCache;
 
-  /** Subscribe to connection status / role / pending / warning changes. */
+  /** Subscribe to connection status / role / pending / warning / error changes. */
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
 
@@ -319,7 +536,7 @@ export class CollabClient {
     if (this.joined && this.socket !== null && this.socket.readyState === WebSocket.OPEN) {
       this.setStatus("syncing");
       this.sendMessage(ClientMessage.cases.PushPatch.make({ patch }));
-    } else {
+    } else if (this.accessError === null) {
       this.setStatus("offline");
     }
 
@@ -365,7 +582,12 @@ export class CollabClient {
     return {
       status: this.status,
       roomId: this.config?.roomId ?? null,
+      wsUrl: this.config?.wsUrl ?? null,
+      httpUrl: this.config?.httpUrl ?? null,
       role: this.role,
+      principalId: this.principalId,
+      displayName: this.displayName,
+      isAnonymous: this.isAnonymous,
       clientId: this.clientId,
       name: this.name,
       color: this.color,
@@ -373,6 +595,7 @@ export class CollabClient {
       lastSeq: this.lastSeq,
       storageWarning: this.storageWarning,
       unsyncedBackup: this.unsyncedBackup,
+      accessError: this.accessError,
     };
   }
 
@@ -386,6 +609,20 @@ export class CollabClient {
     if (this.status === next && this.snapshotCache.pendingCount === this.pending.length) return;
     this.status = next;
     this.emit();
+  }
+
+  private captureUnsyncedBackupIfNeeded(reason: string): boolean {
+    if (this.pending.length === 0) return false;
+
+    if (this.confirmed !== null) {
+      const unsynced = normalizeReplica(rebasePending(this.confirmed, this.pending));
+      this.unsyncedBackup ??= { design: unsynced, reason };
+    }
+
+    this.pending = [];
+    this.persistTabQueue();
+
+    return true;
   }
 
   private handleStorageResult(result: StorageResult): void {
@@ -447,7 +684,7 @@ export class CollabClient {
   }
 
   private readonly onBrowserOnline = (): void => {
-    if (this.closed || this.config === null) return;
+    if (this.closed || this.config === null || this.accessError !== null) return;
 
     if (this.socket === null || this.socket.readyState === WebSocket.CLOSED) {
       this.reconnectAttempt = 0;
@@ -463,7 +700,8 @@ export class CollabClient {
     this.socket?.close();
     this.socket = null;
     this.handlers?.onPeersSnapshot([]);
-    this.setStatus("offline");
+
+    if (this.accessError === null) this.setStatus("offline");
   };
 
   private connect(): void {
@@ -487,12 +725,14 @@ export class CollabClient {
     ws.addEventListener("open", () => {
       if (this.socket !== ws) return;
       const presence = this.handlers?.getInitialPresence() ?? this.fallbackPresence();
+      const auth = this.resolveAuthTokens();
 
       this.sendMessage(
         ClientMessage.cases.Join.make({
           roomId: config.roomId,
           clientId: this.clientId,
-          token: Redacted.value(config.token),
+          ...(auth.token !== undefined && { token: Redacted.value(auth.token) }),
+          ...(auth.shareToken !== undefined && { shareToken: Redacted.value(auth.shareToken) }),
           lastSeq: this.lastSeq,
           presence,
         }),
@@ -511,10 +751,26 @@ export class CollabClient {
       this.clearTimers();
       this.handlers?.onPeersSnapshot([]);
 
-      if (event.code === 4401 || event.code === 4404) {
-        this.setStatus("offline");
+      const fallbackError = fallbackCloseAccessError(event.code);
 
-        return;
+      if (fallbackError !== null || this.accessError !== null) {
+        this.accessError ??= fallbackError;
+
+        if (this.accessError !== null) {
+          const hadPending = this.captureUnsyncedBackupIfNeeded(
+            this.accessError.message + " Download a copy to keep your unsynced edits.",
+          );
+
+          if (hadPending && this.confirmed !== null) {
+            this.handlers?.onRemoteReplica(this.confirmed, this.accessError.message);
+          }
+
+          this.role = "viewer";
+          this.status = "access-denied";
+          this.emit();
+
+          return;
+        }
       }
 
       this.scheduleReconnect();
@@ -537,7 +793,7 @@ export class CollabClient {
   }
 
   private scheduleReconnect(): void {
-    if (this.closed || this.config === null) return;
+    if (this.closed || this.config === null || this.accessError !== null) return;
     this.setStatus("offline");
     const baseMs = Math.min(5000, 250 * 2 ** this.reconnectAttempt);
     const jitterMs = Math.floor(Math.random() * 150);
@@ -576,10 +832,18 @@ export class CollabClient {
     if (Option.isNone(parsed)) return;
 
     ServerMessage.match(parsed.value, {
-      Welcome: ({ role, seq, snapshot, patches, peers }) => {
+      Welcome: ({ role, principalId, displayName, isAnonymous, seq, snapshot, patches, peers }) => {
         this.joined = true;
         this.reconnectAttempt = 0;
         this.role = role;
+        this.principalId = principalId ?? null;
+        this.displayName = displayName ?? null;
+        this.isAnonymous = isAnonymous ?? false;
+        this.accessError = null;
+
+        if (displayName !== undefined && displayName.length > 0) {
+          this.name = displayName;
+        }
 
         let roomChanged = false;
 
@@ -601,16 +865,11 @@ export class CollabClient {
         let notice: string | undefined;
 
         // If downgraded to viewer while holding unsynced local edits, preserve them for download!
-        if (role === "viewer" && this.pending.length > 0) {
+        if (!canEditRole(role) && this.pending.length > 0) {
           const reason =
             "Read-only access: your offline edits could not be synced. Download a copy to keep them.";
 
-          if (this.confirmed !== null) {
-            const unsynced = normalizeReplica(rebasePending(this.confirmed, this.pending));
-            this.unsyncedBackup = { design: unsynced, reason };
-          }
-
-          this.pending = [];
+          this.captureUnsyncedBackupIfNeeded(reason);
           notice = reason;
         }
 
@@ -642,19 +901,14 @@ export class CollabClient {
         const prevRole = this.role;
         this.role = role;
 
-        if (role === "viewer" && this.pending.length > 0) {
-          if (this.confirmed !== null) {
-            const unsynced = normalizeReplica(rebasePending(this.confirmed, this.pending));
-            this.unsyncedBackup ??= { design: unsynced, reason };
-          }
-
-          this.pending = [];
-          this.persistTabQueue();
+        if (!canEditRole(role) && this.pending.length > 0) {
+          const backupReason = reason + " Download a copy to keep your unsynced edits.";
+          this.captureUnsyncedBackupIfNeeded(backupReason);
 
           if (this.confirmed !== null) {
-            this.handlers?.onRemoteReplica(this.confirmed, reason);
+            this.handlers?.onRemoteReplica(this.confirmed, backupReason);
           } else {
-            this.handlers?.onNotice?.(reason);
+            this.handlers?.onNotice?.(backupReason);
           }
 
           this.status = "synced";
@@ -721,7 +975,29 @@ export class CollabClient {
       PeerLeft: ({ clientId }) => {
         this.handlers?.onPeerLeft(clientId);
       },
-      ServerError: ({ code }) => {
+      ServerError: ({ code, message }) => {
+        const mapped = mapServerErrorToAccessError(code, message);
+
+        if (mapped !== null) {
+          this.accessError = mapped;
+          this.role = "viewer";
+
+          const hadPending = this.captureUnsyncedBackupIfNeeded(
+            mapped.message + " Download a copy to keep your unsynced edits.",
+          );
+
+          if (hadPending && this.confirmed !== null) {
+            this.handlers?.onRemoteReplica(this.confirmed, mapped.message);
+          } else {
+            this.handlers?.onNotice?.(mapped.message);
+          }
+
+          this.status = "access-denied";
+          this.emit();
+
+          return;
+        }
+
         this.setStatus("offline");
 
         // On storage/internal failure, close the socket so we reconnect and replay pending in order.
@@ -736,7 +1012,10 @@ export class CollabClient {
   }
 }
 
-const initialConfig = "window" in globalThis ? parseRoomFragment(window.location.hash) : null;
+const initialConfig =
+  desktopKey === undefined && "window" in globalThis
+    ? parseRoomFragment(window.location.hash)
+    : null;
 
-/** Singleton collaboration client for the active browser tab (inert when no `#room=` is set). */
+/** Singleton collaboration client for the active browser tab (inert when no room is open). */
 export const collab = new CollabClient(initialConfig);
