@@ -43,6 +43,12 @@ import {
 } from "@draftroom/core";
 import { themeCss } from "./theme-css.ts";
 import { importHtml } from "./import-html.ts";
+import {
+  defaultSnapshotViewportWidth,
+  importWebSnapshot,
+  isWebSnapshotMarkup,
+  type SnapshotCaptureOptions,
+} from "./import-snapshot.ts";
 import { placeBranches, targetedCopies } from "./layer-transfer.ts";
 import {
   readClipboardText,
@@ -469,6 +475,39 @@ const placeImages = Effect.fn("document.images")(function* (
   );
 });
 
+function withSnapshotOmissions(next: State, omissions: readonly string[]): State {
+  if (omissions.length === 0 || next.autosave !== "ready") return next;
+
+  return {
+    ...next,
+    message: next.message + " · Web snapshot omitted " + omissions.join(", "),
+  };
+}
+
+const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
+  source: string | File,
+  options: SnapshotCaptureOptions,
+  fresh: () => LayerId,
+) {
+  const target = yield* SubscriptionRef.get(state);
+  const html = source instanceof File ? yield* readFile(source) : source;
+  const imported = yield* importWebSnapshot(html, options, fresh);
+
+  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+    Effect.gen(function* () {
+      if (
+        current.file !== target.file ||
+        current.design.activePageId !== target.design.activePageId
+      )
+        return yield* new StaleDocument();
+      const sheet = yield* commit(current.sheet, { kind: "add", layers: imported.layers });
+      const next = yield* replace(current, sheet);
+
+      return [imported.root, withSnapshotOmissions(next, imported.omissions)] as const;
+    }),
+  );
+});
+
 const paste = Effect.fn("document.paste")(function* (
   source: string | File,
   center: Point,
@@ -476,6 +515,36 @@ const paste = Effect.fn("document.paste")(function* (
 ) {
   const target = yield* SubscriptionRef.get(state);
   const html = source instanceof File ? yield* readFile(source) : source;
+
+  if (isWebSnapshotMarkup(html)) {
+    const fileName = source instanceof File ? source.name.replace(/\.[^.]+$/, "").trim() : "";
+
+    const origin = {
+      x: Math.round(center.x - defaultSnapshotViewportWidth / 2),
+      y: Math.round(center.y - 450),
+    };
+
+    const options: SnapshotCaptureOptions =
+      fileName === ""
+        ? { viewportWidth: defaultSnapshotViewportWidth, origin }
+        : { viewportWidth: defaultSnapshotViewportWidth, origin, name: fileName };
+
+    const imported = yield* importWebSnapshot(html, options, fresh);
+
+    return yield* SubscriptionRef.modifyEffect(state, (current) =>
+      Effect.gen(function* () {
+        if (
+          current.file !== target.file ||
+          current.design.activePageId !== target.design.activePageId
+        )
+          return yield* new StaleDocument();
+        const sheet = yield* commit(current.sheet, { kind: "add", layers: imported.layers });
+        const next = yield* replace(current, sheet);
+
+        return [imported.root, withSnapshotOmissions(next, imported.omissions)] as const;
+      }),
+    );
+  }
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
@@ -860,8 +929,37 @@ export const session = {
         Effect.catchTags({
           StaleDocument: () => report("Page changed. Import the HTML again."),
           HtmlImportError: (error) => report(error.reason),
+          SnapshotImportError: (error) => report(error.reason),
           StorageFailure: (error) => report(error.reason),
           SchemaError: () => report("Invalid HTML layer properties"),
+        }),
+      ),
+    ),
+  importWebSnapshot: (
+    source: string | File,
+    options: SnapshotCaptureOptions,
+    fresh: () => LayerId,
+  ): Promise<
+    { readonly ok: true; readonly root: LayerId } | { readonly ok: false; readonly reason: string }
+  > =>
+    Effect.runPromise(
+      captureSnapshot(source, options, fresh).pipe(
+        Effect.map((root) => ({ ok: true as const, root })),
+        Effect.catchTags({
+          StaleDocument: () => {
+            const reason = "Page changed. Import the web snapshot again.";
+
+            return report(reason).pipe(Effect.as({ ok: false as const, reason }));
+          },
+          SnapshotImportError: (error) =>
+            report(error.reason).pipe(Effect.as({ ok: false as const, reason: error.reason })),
+          StorageFailure: (error) =>
+            report(error.reason).pipe(Effect.as({ ok: false as const, reason: error.reason })),
+          SchemaError: () => {
+            const reason = "Invalid web snapshot layer properties.";
+
+            return report(reason).pipe(Effect.as({ ok: false as const, reason }));
+          },
         }),
       ),
     ),

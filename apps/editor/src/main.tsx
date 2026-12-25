@@ -29,6 +29,7 @@ import {
   FilePlus2,
   ImagePlus,
   FolderOpen,
+  Globe,
   Layers as Stack,
   Maximize,
   ScanSearch,
@@ -104,6 +105,7 @@ import { numericShortcut } from "./numeric-shortcuts.ts";
 import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
 import { DesktopMenu } from "./desktop-menu.tsx";
 import { session, type OpacityEntry } from "./session.ts";
+import { WebSnapshotDialog, type WebSnapshotSubmission } from "./web-snapshot-dialog.tsx";
 
 const initialFolds: FoldState = new Map();
 
@@ -139,6 +141,7 @@ function Editor() {
   const deepSelection = useDeepSelection();
   const wheel = useWheelSettings();
   const [dashboard, setDashboard] = useState(false);
+  const [snapshotDialog, setSnapshotDialog] = useState(false);
   const [direct, setDirect] = useState(false);
   const [selection, setSelection] = useState(new Set<LayerId>());
   const [activity, setActivity] = useState<McpActivity | null>(null);
@@ -602,6 +605,35 @@ function Editor() {
     selectPasted(ids);
   }
 
+  async function importWebSnapshot(submission: WebSnapshotSubmission) {
+    const stage = main.current;
+
+    if (stage === null) return { ok: false as const, reason: "Canvas unavailable." };
+    const x = nextArtboardX(indexScene(session.get().sheet, stage).byId.values());
+
+    const options =
+      submission.name === undefined
+        ? { viewportWidth: submission.viewportWidth, origin: { x, y: 0 } }
+        : {
+            viewportWidth: submission.viewportWidth,
+            origin: { x, y: 0 },
+            name: submission.name,
+          };
+
+    const result = await session.importWebSnapshot(submission.source, options, fresh);
+
+    if (!result.ok) return result;
+    const rootLayer = session.get().sheet.layers.find((layer) => layer.id === result.root);
+
+    if (rootLayer !== undefined) {
+      setSelection(new Set([rootLayer.id]));
+      choose("Select");
+      center(new Set([rootLayer.id]));
+    }
+
+    return { ok: true as const };
+  }
+
   async function addHtml(source: string | File, stage: HTMLElement) {
     const at = toWorld(camera, { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
     const id = await session.importHtml(source, at, fresh);
@@ -618,6 +650,7 @@ function Editor() {
 
     if (
       dashboard ||
+      snapshotDialog ||
       sample !== null ||
       stage === null ||
       hasActiveGesture() ||
@@ -676,7 +709,14 @@ function Editor() {
 
     if (!e.repeat) opacityEntry.current = undefined;
 
-    if (dashboard || sample !== null || e.defaultPrevented || e.isComposing || e.key === "Process")
+    if (
+      dashboard ||
+      snapshotDialog ||
+      sample !== null ||
+      e.defaultPrevented ||
+      e.isComposing ||
+      e.key === "Process"
+    )
       return;
 
     const key = e.key.toLowerCase();
@@ -1083,6 +1123,9 @@ function Editor() {
           close={() => setDashboard(false)}
         />
       )}
+      {snapshotDialog && (
+        <WebSnapshotDialog onImport={importWebSnapshot} close={() => setSnapshotDialog(false)} />
+      )}
       <header>
         {desktop ? (
           <DesktopMenu desktop={desktop} design={design} />
@@ -1123,7 +1166,11 @@ function Editor() {
           design={design}
           file={activeFile}
           busy={() =>
-            dashboard || sample !== null || isEditing(document.activeElement) || hasActiveGesture()
+            dashboard ||
+            snapshotDialog ||
+            sample !== null ||
+            isEditing(document.activeElement) ||
+            hasActiveGesture()
           }
           removeFromSelection={(removed) => setSelection((current) => current.difference(removed))}
           sheet={sheet}
@@ -1207,6 +1254,14 @@ function Editor() {
           onClick={() => images.current?.click()}
         >
           <ImagePlus />
+        </button>
+        <button
+          type="button"
+          title="Import web snapshot"
+          aria-label="Import web snapshot"
+          onClick={() => setSnapshotDialog(true)}
+        >
+          <Globe />
         </button>
         {desktop?.ready === true ? (
           <button
