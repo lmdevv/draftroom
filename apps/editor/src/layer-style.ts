@@ -28,6 +28,8 @@ export function layerStyle(
 ): CSSProperties {
   const free = flowAxis(parent, node) === undefined;
 
+  const backdrop = blur(node.backdropBlur);
+
   const placement: CSSProperties = {
     position: free ? "absolute" : "relative",
     ...sizeStyle(node, parent),
@@ -37,7 +39,8 @@ export function layerStyle(
     transform: "rotate(" + String(node.rotation) + "deg)",
     opacity: node.opacity,
     filter: blur(node.blur),
-    backdropFilter: blur(node.backdropBlur),
+    backdropFilter: backdrop,
+    WebkitBackdropFilter: backdrop,
     mixBlendMode: node.blendMode,
   };
 

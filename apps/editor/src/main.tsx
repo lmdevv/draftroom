@@ -23,9 +23,12 @@ import {
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import {
+  ChevronLeft,
+  ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
   Download,
+  Eye,
   FilePlus2,
   ImagePlus,
   FolderOpen,
@@ -104,8 +107,11 @@ import { numericShortcut } from "./numeric-shortcuts.ts";
 import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
 import { DesktopMenu } from "./desktop-menu.tsx";
 import { session, type OpacityEntry } from "./session.ts";
+import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
 
 const initialFolds: FoldState = new Map();
+
+const emptyLayerIds: ReadonlySet<LayerId> = new Set();
 
 const offsets = new Map([
   ["ArrowUp", { x: 0, y: -1 }],
@@ -138,6 +144,13 @@ function Editor() {
   const nudge = useNudgeSettings();
   const deepSelection = useDeepSelection();
   const wheel = useWheelSettings();
+  const safariBrowser = useMemo(() => isSafariBrowser(navigator.userAgent), []);
+
+  const [viewerMode, setViewerMode] = useState<ViewerMode>(() =>
+    resolveInitialViewerMode(window.location.search, navigator.userAgent),
+  );
+
+  const viewer = viewerMode === "view";
   const [dashboard, setDashboard] = useState(false);
   const [direct, setDirect] = useState(false);
   const [selection, setSelection] = useState(new Set<LayerId>());
@@ -627,6 +640,8 @@ function Editor() {
       return;
 
     if (event.type === "copy" || event.type === "cut") {
+      if (viewer && event.type === "cut") return;
+
       if (members.length === 0 || window.getSelection()?.isCollapsed === false) return;
       event.preventDefault();
       void transfer(event.type);
@@ -634,7 +649,7 @@ function Editor() {
       return;
     }
 
-    if (data === null) return;
+    if (viewer || data === null) return;
     pendingTransfer.current = null;
 
     const source = layerSource(
@@ -692,6 +707,155 @@ function Editor() {
     }
 
     if (desktop?.shortcut(e) === true) return;
+
+    if (viewer) {
+      if (!desktop && command && e.shiftKey && !e.altKey && e.code === "KeyD") {
+        e.preventDefault();
+
+        if (!e.repeat && !hasActiveGesture()) setDashboard(true);
+
+        return;
+      }
+
+      if (!command && !e.altKey && !e.shiftKey && e.code === "KeyI") {
+        e.preventDefault();
+
+        if (!e.repeat) beginSample("clipboard");
+
+        return;
+      }
+
+      if (
+        command &&
+        !e.altKey &&
+        !e.shiftKey &&
+        key === "c" &&
+        members.length > 0 &&
+        window.getSelection()?.isCollapsed !== false
+      ) {
+        e.preventDefault();
+
+        if (!e.repeat) void transfer("copy");
+
+        return;
+      }
+
+      const reserved = navigationShortcut(e);
+      const modifier = key === "alt" || key === "control" || key === "meta" || key === "altgraph";
+
+      if ((reserved || modifier) && !e.repeat && !hasActiveGesture()) {
+        navigateWithKey(e);
+
+        if (key === "alt") setMeasuring(true);
+      }
+
+      if (reserved || (key === "alt" && navigation?.zoomCode != null)) {
+        e.preventDefault();
+
+        return;
+      }
+
+      if (command && !e.altKey && !e.shiftKey && (e.key === "'" || e.code === "Quote")) {
+        e.preventDefault();
+
+        if (!e.repeat) setShowGrid((enabled) => !enabled);
+
+        return;
+      }
+
+      if (!command && !e.altKey && e.shiftKey && e.code === "KeyG") {
+        e.preventDefault();
+
+        if (!e.repeat && !hasActiveGesture()) setShowGuides((shown) => !shown);
+
+        return;
+      }
+
+      const numeric = numericShortcut(e);
+
+      if (numeric !== undefined && numeric.kind === "zoom") {
+        e.preventDefault();
+
+        if (e.repeat || hasActiveGesture()) return;
+
+        if (numeric.target === "actual") zoom(1 / camera.zoom);
+        else center(numeric.target === "selection" ? selection : "page");
+
+        return;
+      }
+
+      const visibility = interfaceShortcut(e);
+
+      if (visibility !== undefined) {
+        e.preventDefault();
+
+        if (!e.repeat) showInterface(changeInterface(interfaceMode, visibility));
+
+        return;
+      }
+
+      if (!command && !e.shiftKey && e.altKey && e.code === "KeyL") {
+        e.preventDefault();
+
+        if (!e.repeat) collapseTree();
+
+        return;
+      }
+
+      const format = copyShortcut(e);
+
+      if (format !== undefined) {
+        if (first === undefined || selection.size !== 1) return;
+        e.preventDefault();
+
+        if (e.repeat || hasActiveGesture()) return;
+        const options: CopyOptions = format === "png" ? { format, scale } : { format };
+        void exportSelection({ destination: "clipboard", ...options });
+
+        return;
+      }
+
+      const arrow = offsets.get(e.key);
+
+      if (arrow !== undefined && !command && !e.altKey) {
+        const amount = e.shiftKey ? nudge.steps.large : nudge.steps.small;
+        setCamera((current) => ({
+          ...current,
+          x: current.x - arrow.x * amount,
+          y: current.y - arrow.y * amount,
+        }));
+        e.preventDefault();
+
+        return;
+      }
+
+      if (key === "+" || key === "=") zoom(1.25);
+      else if (key === "-") zoom(0.8);
+      else if ((command || e.shiftKey) && key === "escape") clear();
+      else if (command) {
+        if (key === "a") setSelection(navigate(tree, selection, e.shiftKey ? "others" : "all"));
+        else if (key === "s") session.download();
+        else return;
+      } else if (key === "escape" || key === "\\" || (key === "enter" && e.shiftKey)) {
+        if (tool !== "Select") clear();
+        else setSelection(navigate(tree, selection, "parent"));
+      } else if (key === "enter" && selection.size > 0 && tool === "Select") {
+        const children = navigate(tree, selection, "children");
+
+        if (children.size > 0) setSelection(children);
+      } else if (key === "tab" && selection.size > 0 && tool === "Select") {
+        const nextSelection = navigate(tree, selection, e.shiftKey ? "previous" : "next");
+
+        if (nextSelection.size === 0) return;
+        setSelection(nextSelection);
+      } else if (key === "v") choose("Select");
+      else if (key === "h") choose("Hand");
+      else return;
+
+      e.preventDefault();
+
+      return;
+    }
 
     if (!desktop && command && e.shiftKey && !e.altKey && e.code === "KeyD") {
       e.preventDefault();
@@ -1073,10 +1237,18 @@ function Editor() {
     };
   }, []);
 
+  const activePageIndex = design.pages.findIndex((item) => item.id === design.activePageId);
+
+  function selectViewerPage(id: PageId) {
+    if (hasActiveGesture()) return;
+    session.viewPage(id);
+  }
+
   return (
     <>
       {dashboard && (
         <Dashboard
+          readOnly={viewer}
           directory={directory}
           design={design}
           warning={autosave === "ready" ? null : message}
@@ -1100,12 +1272,14 @@ function Editor() {
         <input
           className="name"
           aria-label="Document name"
+          readOnly={viewer}
           key={sheet.name}
           defaultValue={sheet.name}
           onKeyDown={(e) => {
             if (e.key === "Enter") e.currentTarget.blur();
           }}
           onBlur={(e) => {
+            if (viewer) return;
             const name = e.currentTarget.value.trim() || "Untitled";
             e.currentTarget.value = name;
 
@@ -1118,49 +1292,60 @@ function Editor() {
               (desktop.dirty ? "Unsaved changes" : desktop.path ? "Saved" : "Local document")
             : message}
         </output>
-        <McpConnection
-          setActivity={setActivity}
-          design={design}
-          file={activeFile}
-          busy={() =>
-            dashboard || sample !== null || isEditing(document.activeElement) || hasActiveGesture()
-          }
-          removeFromSelection={(removed) => setSelection((current) => current.difference(removed))}
-          sheet={sheet}
-          selection={selection}
-          camera={camera}
-          stage={main}
-        />
-        <div className="group">
-          <button
-            title="Undo"
-            aria-label="Undo"
-            disabled={past.length === 0}
-            onClick={() => step(false)}
-          >
-            <Undo2 />
-          </button>
-          <button
-            title="Redo"
-            aria-label="Redo"
-            disabled={future.length === 0}
-            onClick={() => step(true)}
-          >
-            <Redo2 />
-          </button>
-        </div>
-        <button
-          title="New document"
-          aria-label="New document"
-          onClick={() => (desktop ? desktop.command("New") : session.empty())}
-        >
-          <FilePlus2 />
-        </button>
+        {viewer ? null : (
+          <>
+            <McpConnection
+              setActivity={setActivity}
+              design={design}
+              file={activeFile}
+              busy={() =>
+                dashboard ||
+                sample !== null ||
+                isEditing(document.activeElement) ||
+                hasActiveGesture()
+              }
+              removeFromSelection={(removed) =>
+                setSelection((current) => current.difference(removed))
+              }
+              sheet={sheet}
+              selection={selection}
+              camera={camera}
+              stage={main}
+            />
+            <div className="group">
+              <button
+                title="Undo"
+                aria-label="Undo"
+                disabled={past.length === 0}
+                onClick={() => step(false)}
+              >
+                <Undo2 />
+              </button>
+              <button
+                title="Redo"
+                aria-label="Redo"
+                disabled={future.length === 0}
+                onClick={() => step(true)}
+              >
+                <Redo2 />
+              </button>
+            </div>
+            <button
+              title="New document"
+              aria-label="New document"
+              onClick={() => (desktop ? desktop.command("New") : session.empty())}
+            >
+              <FilePlus2 />
+            </button>
+          </>
+        )}
         <button
           title={
             desktop
               ? "Open a .draftroom file"
-              : "Open a Draftroom document, Figma JSON, HTML or image"
+              : viewer
+                ? "Open a Draftroom document"
+                : "Open a Draftroom document, Figma JSON, HTML or image"
           }
           aria-label="Open document"
           onClick={() => (desktop ? desktop.command("Open") : input.current?.click())}
@@ -1172,42 +1357,49 @@ function Editor() {
           aria-label="Open file"
           hidden
           ref={input}
-          accept={".json,.html,.htm,.svg,image/svg+xml," + imageTypes}
+          accept={viewer ? ".json" : ".json,.html,.htm,.svg,image/svg+xml," + imageTypes}
           onChange={(e) => {
             const file = e.currentTarget.files?.[0];
             e.currentTarget.value = "";
 
             if (file === undefined) return;
 
-            if (/\.html?$/i.test(file.name) && main.current !== null)
+            if (!viewer && /\.html?$/i.test(file.name) && main.current !== null)
               void addHtml(file, main.current);
-            else if (file.type.startsWith("image/") || /\.(?:png|webp|jpe?g|svg)$/i.test(file.name))
+            else if (
+              !viewer &&
+              (file.type.startsWith("image/") || /\.(?:png|webp|jpe?g|svg)$/i.test(file.name))
+            )
               void addImages([file]);
             else void session.open(file, fresh);
           }}
         />
-        <input
-          type="file"
-          accept={".svg,image/svg+xml," + imageTypes}
-          multiple
-          hidden
-          ref={images}
-          aria-label="Image files"
-          onChange={(event) => {
-            const files = Array.from(event.currentTarget.files ?? []);
-            event.currentTarget.value = "";
-            void addImages(files);
-          }}
-        />
-        <button
-          type="button"
-          title="Import images (Ctrl or Command + Shift + K)"
-          aria-label="Import images"
-          aria-keyshortcuts="Control+Shift+K Meta+Shift+K"
-          onClick={() => images.current?.click()}
-        >
-          <ImagePlus />
-        </button>
+        {viewer ? null : (
+          <>
+            <input
+              type="file"
+              accept={".svg,image/svg+xml," + imageTypes}
+              multiple
+              hidden
+              ref={images}
+              aria-label="Image files"
+              onChange={(event) => {
+                const files = Array.from(event.currentTarget.files ?? []);
+                event.currentTarget.value = "";
+                void addImages(files);
+              }}
+            />
+            <button
+              type="button"
+              title="Import images (Ctrl or Command + Shift + K)"
+              aria-label="Import images"
+              aria-keyshortcuts="Control+Shift+K Meta+Shift+K"
+              onClick={() => images.current?.click()}
+            >
+              <ImagePlus />
+            </button>
+          </>
+        )}
         {desktop?.ready === true ? (
           <button
             className="download"
@@ -1235,7 +1427,17 @@ function Editor() {
         )}
       </header>
       <aside className="left">
-        <Pages design={design} change={session.pageCommand} />
+        <Pages
+          design={design}
+          readOnly={viewer}
+          change={
+            viewer
+              ? (command) => {
+                  if (command.kind === "select") selectViewerPage(command.id);
+                }
+              : session.pageCommand
+          }
+        />
         <div className="layers-bar">
           <h2>
             <Stack />
@@ -1260,9 +1462,10 @@ function Editor() {
           ) : null}
         </div>
         {sheet.layers.length === 0 ? (
-          <p>Choose a tool and draw on the canvas.</p>
+          <p>{viewer ? "No layers on this page." : "Choose a tool and draw on the canvas."}</p>
         ) : (
           <Layers
+            readOnly={viewer}
             key={design.activePageId}
             folded={folded}
             toggleFold={toggleFold}
@@ -1275,17 +1478,19 @@ function Editor() {
       </aside>
       <main
         ref={main}
+        data-viewer-mode={viewer ? "true" : undefined}
         data-sampling={sample === null ? undefined : true}
         data-interface={
           interfaceMode === "full" || interfaceMode === "minimal" ? interfaceMode : "hidden"
         }
       >
         <Canvas
+          readOnly={viewer}
           working={activity?.file === activeFile ? activity.boards : undefined}
           dropImages={addImages}
           cssHost={cssHost}
           fillIndex={fillIndex}
-          gradientEditing={gradientEditing && sample === null}
+          gradientEditing={!viewer && gradientEditing && sample === null}
           commitCopies={commitCopies}
           key={design.activePageId}
           exportScale={scale}
@@ -1297,12 +1502,12 @@ function Editor() {
             void exportSelection({ destination: "clipboard", ...options });
           }}
           doc={sheet}
-          tool={tool}
+          tool={viewer ? (tool === "Hand" ? "Hand" : "Select") : tool}
           camera={camera}
           temporaryNavigation={temporaryNavigation}
           snapPixels={snapPixels}
           showGuides={showGuides}
-          breakpointPreview={breakpointPreview}
+          breakpointPreview={viewer ? emptyLayerIds : breakpointPreview}
           measuring={measuring}
           deepSelection={deepSelection.enabled || direct}
           wheelOptions={wheel.value}
@@ -1314,73 +1519,194 @@ function Editor() {
         {showGrid && sample === null && camera.zoom >= pixelGridThreshold ? (
           <PixelGrid camera={camera} />
         ) : null}
-        <div className="zoom">
-          <button title="Zoom out" aria-label="Zoom out" onClick={() => zoom(0.8)}>
-            <Minus />
-          </button>
-          <button
-            title="Actual size"
-            aria-label="Actual size"
-            onClick={() => zoom(1 / camera.zoom)}
-          >
-            {Math.round(camera.zoom * 100)}%
-          </button>
-          <button title="Zoom in" aria-label="Zoom in" onClick={() => zoom(1.25)}>
-            <Plus />
-          </button>
-          <button
-            title="Zoom to fit (Shift+1)"
-            aria-label="Zoom to fit"
-            onClick={() => center("page")}
-          >
-            <Maximize />
-          </button>
-          <button
-            title="Snap to pixels (Ctrl or Command + Shift + ')"
-            aria-label="Snap to pixels"
-            aria-pressed={snapPixels}
-            onClick={() => setSnapPixels((enabled) => !enabled)}
-          >
-            <Magnet />
-          </button>
-          {camera.zoom >= pixelGridThreshold ? (
+        {viewer ? (
+          <div className="viewer-bar" data-viewer-mode="true">
+            <output className="viewer-badge">
+              <Eye size={14} aria-hidden="true" />
+              <span>{safariBrowser ? "Safari view-only mode" : "View-only mode"}</span>
+            </output>
+            <div className="viewer-group" aria-label="Page navigation">
+              <button
+                type="button"
+                title="Previous page"
+                aria-label="Previous page"
+                disabled={activePageIndex <= 0}
+                onClick={() => {
+                  const target = design.pages[activePageIndex - 1];
+
+                  if (target !== undefined) selectViewerPage(target.id);
+                }}
+              >
+                <ChevronLeft />
+              </button>
+              <select
+                className="viewer-page-select"
+                aria-label="Active page"
+                value={design.activePageId}
+                onChange={(event) => {
+                  const target = design.pages.find((item) => item.id === event.currentTarget.value);
+
+                  if (target !== undefined) selectViewerPage(target.id);
+                }}
+              >
+                {design.pages.map((item, index) => (
+                  <option key={item.id} value={item.id}>
+                    {item.name} ({index + 1}/{design.pages.length})
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                title="Next page"
+                aria-label="Next page"
+                disabled={activePageIndex < 0 || activePageIndex >= design.pages.length - 1}
+                onClick={() => {
+                  const target = design.pages[activePageIndex + 1];
+
+                  if (target !== undefined) selectViewerPage(target.id);
+                }}
+              >
+                <ChevronRight />
+              </button>
+            </div>
+            <div className="viewer-group" aria-label="Zoom controls">
+              <button
+                type="button"
+                title="Zoom out"
+                aria-label="Zoom out"
+                onClick={() => zoom(0.8)}
+              >
+                <Minus />
+              </button>
+              <button
+                type="button"
+                className="viewer-zoom-readout"
+                title="Actual size"
+                aria-label="Actual size"
+                onClick={() => zoom(1 / camera.zoom)}
+              >
+                {Math.round(camera.zoom * 100)}%
+              </button>
+              <button type="button" title="Zoom in" aria-label="Zoom in" onClick={() => zoom(1.25)}>
+                <Plus />
+              </button>
+              <button
+                type="button"
+                title="Zoom to fit (Shift+1)"
+                aria-label="Zoom to fit"
+                onClick={() => center("page")}
+              >
+                <Maximize />
+              </button>
+              {selection.size > 0 ? (
+                <button
+                  type="button"
+                  title="Zoom to selection (Shift+2)"
+                  aria-label="Zoom to selection"
+                  onClick={() => center(selection)}
+                >
+                  <ScanSearch />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                title={
+                  interfaceMode === "full"
+                    ? "Minimize interface (Shift+.)"
+                    : "Restore panels (Shift+.)"
+                }
+                aria-label={interfaceMode === "full" ? "Minimize interface" : "Restore panels"}
+                aria-keyshortcuts="Shift+. Shift+&#92;"
+                onClick={() => showInterface(changeInterface(interfaceMode, "minimize"))}
+              >
+                {interfaceMode === "full" ? <PanelLeftClose /> : <PanelLeftOpen />}
+              </button>
+            </div>
             <button
-              title="Pixel grid (Ctrl or Command + ')"
-              aria-label="Pixel grid"
-              aria-pressed={showGrid}
-              onClick={() => setShowGrid((enabled) => !enabled)}
+              type="button"
+              className="viewer-edit-button"
+              onClick={() => {
+                setViewerMode("edit");
+                choose("Select");
+              }}
             >
-              <Grid2X2 />
+              Switch to editing
             </button>
-          ) : null}
-          {selection.size > 0 ? (
-            <button
-              title="Zoom to selection (Shift+2)"
-              aria-label="Zoom to selection"
-              onClick={() => center(selection)}
-            >
-              <ScanSearch />
-            </button>
-          ) : null}
-          <button
-            title={
-              interfaceMode === "full" ? "Minimize interface (Shift+.)" : "Restore panels (Shift+.)"
-            }
-            aria-label={interfaceMode === "full" ? "Minimize interface" : "Restore panels"}
-            aria-keyshortcuts="Shift+. Shift+&#92;"
-            onClick={() => showInterface(changeInterface(interfaceMode, "minimize"))}
-          >
-            {interfaceMode === "full" ? <PanelLeftClose /> : <PanelLeftOpen />}
-          </button>
-        </div>
-        <Toolbar tool={temporaryNavigation === "pan" ? "Hand" : tool} choose={choose} />
+          </div>
+        ) : (
+          <>
+            <div className="zoom">
+              <button title="Zoom out" aria-label="Zoom out" onClick={() => zoom(0.8)}>
+                <Minus />
+              </button>
+              <button
+                title="Actual size"
+                aria-label="Actual size"
+                onClick={() => zoom(1 / camera.zoom)}
+              >
+                {Math.round(camera.zoom * 100)}%
+              </button>
+              <button title="Zoom in" aria-label="Zoom in" onClick={() => zoom(1.25)}>
+                <Plus />
+              </button>
+              <button
+                title="Zoom to fit (Shift+1)"
+                aria-label="Zoom to fit"
+                onClick={() => center("page")}
+              >
+                <Maximize />
+              </button>
+              <button
+                title="Snap to pixels (Ctrl or Command + Shift + ')"
+                aria-label="Snap to pixels"
+                aria-pressed={snapPixels}
+                onClick={() => setSnapPixels((enabled) => !enabled)}
+              >
+                <Magnet />
+              </button>
+              {camera.zoom >= pixelGridThreshold ? (
+                <button
+                  title="Pixel grid (Ctrl or Command + ')"
+                  aria-label="Pixel grid"
+                  aria-pressed={showGrid}
+                  onClick={() => setShowGrid((enabled) => !enabled)}
+                >
+                  <Grid2X2 />
+                </button>
+              ) : null}
+              {selection.size > 0 ? (
+                <button
+                  title="Zoom to selection (Shift+2)"
+                  aria-label="Zoom to selection"
+                  onClick={() => center(selection)}
+                >
+                  <ScanSearch />
+                </button>
+              ) : null}
+              <button
+                title={
+                  interfaceMode === "full"
+                    ? "Minimize interface (Shift+.)"
+                    : "Restore panels (Shift+.)"
+                }
+                aria-label={interfaceMode === "full" ? "Minimize interface" : "Restore panels"}
+                aria-keyshortcuts="Shift+. Shift+&#92;"
+                onClick={() => showInterface(changeInterface(interfaceMode, "minimize"))}
+              >
+                {interfaceMode === "full" ? <PanelLeftClose /> : <PanelLeftOpen />}
+              </button>
+            </div>
+            <Toolbar tool={temporaryNavigation === "pan" ? "Hand" : tool} choose={choose} />
+          </>
+        )}
       </main>
       {sample === null ? null : <Eyedropper request={sample} dismiss={() => setSample(null)} />}
-      {tool === "Frame" ? (
+      {!viewer && tool === "Frame" ? (
         <ArtboardPresets create={addArtboard} cancel={() => choose("Select")} />
       ) : (
         <DesktopFonts value={desktop?.families ?? []}>
           <Inspector
+            readOnly={viewer}
             focusLayer={(id) => {
               const current = session.get().design;
 
@@ -1388,8 +1714,11 @@ function Editor() {
                 item.layers.some((node) => node.id === id),
               );
 
-              if (owner && owner.id !== current.activePageId)
-                flushSync(() => session.pageCommand({ kind: "select", id: owner.id }));
+              if (owner && owner.id !== current.activePageId) {
+                if (viewer) flushSync(() => session.viewPage(owner.id));
+                else flushSync(() => session.pageCommand({ kind: "select", id: owner.id }));
+              }
+
               const node = session.get().sheet.layers.find((item) => item.id === id);
 
               if (node) jump(node);

@@ -46,6 +46,25 @@ function blurRadius(value: string) {
   return length === undefined ? undefined : pixels(length);
 }
 
+function inlineStyleValue(element: HTMLElement, property: string): string {
+  const fromCssom = element.style.getPropertyValue(property).trim();
+
+  if (fromCssom !== "") return fromCssom;
+  const raw = element.getAttribute("style");
+
+  if (raw === null) return "";
+
+  for (const part of raw.split(";")) {
+    const colon = part.indexOf(":");
+
+    if (colon < 0) continue;
+
+    if (part.slice(0, colon).trim().toLowerCase() === property) return part.slice(colon + 1).trim();
+  }
+
+  return "";
+}
+
 /** Only empty boxes are ambiguous. A shape hint must never discard children. */
 function emptyKind(element: HTMLElement, hint: string | null, painted: boolean): Layer["kind"] {
   if (hint === "Rectangle" || hint === "Ellipse" || hint === "Frame") return hint;
@@ -321,7 +340,11 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
         : background?.color;
 
     const blur = blurRadius(style.filter);
-    const backdropBlur = blurRadius(style.backdropFilter);
+
+    const backdropFilter =
+      style.backdropFilter || inlineStyleValue(element, "-webkit-backdrop-filter");
+
+    const backdropBlur = blurRadius(backdropFilter);
     const blendMode = blendModes.find((mode) => mode === style.mixBlendMode);
     const paint = clippedPaint ? solid : (backgroundPaint ?? solid);
     const width = pixels(style.width);

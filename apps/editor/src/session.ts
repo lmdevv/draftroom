@@ -316,6 +316,19 @@ function pageCommand(command: PageCommand) {
   );
 }
 
+/** Switch the active page in memory without writing to browser storage or undo history. */
+function viewPage(id: PageId) {
+  Effect.runSync(
+    SubscriptionRef.update(state, (current) => {
+      const design = changePage(current.design, { kind: "select", id });
+
+      if (design === current.design) return current;
+
+      return { ...current, design, sheet: project(design) };
+    }),
+  );
+}
+
 function step(forward: boolean) {
   Effect.runSync(
     SubscriptionRef.updateEffect(state, (current) => {
@@ -803,6 +816,7 @@ export const session = {
   setOpacity: (selection: ReadonlySet<LayerId>, input: OpacityInput) =>
     Effect.runSync(setOpacity(selection, input)),
   pageCommand,
+  viewPage,
   breakpoint: (command: BreakpointCommand): string | null =>
     Effect.runSync(
       SubscriptionRef.modifyEffect(state, (current) =>
