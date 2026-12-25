@@ -56,11 +56,14 @@ import {
   toWorld,
   zoomAt,
   type Camera,
+  type ClientId,
   type Layer,
   type LayerId,
   type LayerOrder,
   type PageId,
   type Patch,
+  type PeerPresence,
+  type Point,
 } from "@draftroom/core";
 import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
 import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
@@ -113,6 +116,14 @@ import { numericShortcut } from "./numeric-shortcuts.ts";
 import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
 import { DesktopMenu } from "./desktop-menu.tsx";
 import { session, type OpacityEntry } from "./session.ts";
+import { collab } from "./collab-client.ts";
+import { presence } from "./presence.ts";
+import {
+  CursorChatInput,
+  followedCamera,
+  PresenceAvatars,
+  PresenceOverlay,
+} from "./presence-ui.tsx";
 import { WebSnapshotDialog, type WebSnapshotSubmission } from "./web-snapshot-dialog.tsx";
 import {
   applyResolvedFigmaImages,
@@ -123,6 +134,12 @@ import { FigmaImagesDialog, type FigmaImagesSubmission } from "./figma-images-di
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
 
 const initialFolds: FoldState = new Map();
+
+const collabStatusLabels = {
+  synced: "Synced",
+  syncing: "Syncing",
+  offline: "Offline",
+} as const;
 
 const emptyLayerIds: ReadonlySet<LayerId> = new Set();
 
@@ -158,6 +175,8 @@ function Editor() {
     directory,
   } = useSyncExternalStore(session.subscribe, session.get);
 
+  const collabState = useSyncExternalStore(collab.subscribe, collab.getSnapshot);
+  const presenceState = useSyncExternalStore(presence.subscribe, presence.getSnapshot);
   const nudge = useNudgeSettings();
   const deepSelection = useDeepSelection();
   const wheel = useWheelSettings();
@@ -168,7 +187,8 @@ function Editor() {
     resolveInitialViewerMode(window.location.search, navigator.userAgent),
   );
 
-  const viewer = viewerMode === "view";
+  const collabViewer = collabState.status !== "local" && collabState.role === "viewer";
+  const viewer = viewerMode === "view" || collabViewer;
   const [dashboard, setDashboard] = useState(false);
   const [snapshotDialog, setSnapshotDialog] = useState(false);
   const [figmaImagesDialog, setFigmaImagesDialog] = useState(false);
@@ -193,7 +213,15 @@ function Editor() {
   const [breakpointPreview, setBreakpointPreview] = useState<ReadonlySet<LayerId>>(() => new Set());
 
   const [snapPixels, setSnapPixels] = useState(true);
-  const [camera, setCamera] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
+  const [camera, setCameraRaw] = useState<Camera>({ x: 0, y: 0, zoom: 1 });
+  const [cursorsHidden, setCursorsHidden] = useState(false);
+  const [followingId, setFollowingId] = useState<ClientId | null>(null);
+
+  const [cursorChat, setCursorChat] = useState<{
+    readonly at: Point;
+    readonly text: string;
+  } | null>(null);
+
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>("full");
   const [navigation, navigateWithKey] = useReducer(navigationKeys, null);
   const [cssHost, setCssHost] = useState<HTMLDivElement | null>(null);
@@ -204,6 +232,38 @@ function Editor() {
   const layerName = useRef<HTMLInputElement>(null);
   const opacityEntry = useRef<OpacityEntry | undefined>(undefined);
   const temporaryNavigation = navigation?.mode ?? null;
+
+  /** Any user-driven camera motion cancels viewport follow mode immediately. */
+  const setCamera: typeof setCameraRaw = useCallback((next) => {
+    setFollowingId(null);
+    setCameraRaw(next);
+  }, []);
+
+  const openCursorChat = useCallback(
+    (at?: Point) => {
+      if (!collab.isCollaborative()) return;
+      const stage = main.current;
+
+      if (stage === null) return;
+      const worldCursor = presence.getLocalCursor();
+
+      const anchor =
+        at ??
+        (worldCursor === null
+          ? { x: stage.clientWidth / 2, y: stage.clientHeight / 2 }
+          : {
+              x: worldCursor.x * camera.zoom + camera.x,
+              y: worldCursor.y * camera.zoom + camera.y,
+            });
+
+      setCursorChat({ at: anchor, text: "" });
+    },
+    [camera.x, camera.y, camera.zoom],
+  );
+
+  const toggleFollow = useCallback((peer: PeerPresence) => {
+    setFollowingId((current) => (current === peer.clientId ? null : peer.clientId));
+  }, []);
 
   function hasActiveGesture() {
     return (
@@ -237,10 +297,14 @@ function Editor() {
       fold({ kind: "reset" });
     } else if (previous.page !== design.activePageId) previous.cameras.set(previous.page, camera);
     views.current = { file: activeFile, page: design.activePageId, cameras: previous.cameras };
-    const saved = previous.cameras.get(design.activePageId);
 
-    if (saved === undefined) center("page");
-    else setCamera(saved);
+    if (followingId === null) {
+      const saved = previous.cameras.get(design.activePageId);
+
+      if (saved === undefined) center("page");
+      else setCameraRaw(saved);
+    }
+
     setBreakpointPreview(new Set());
     clear();
   });
@@ -248,6 +312,114 @@ function Editor() {
   useLayoutEffect(() => {
     restoreView();
   }, [activeFile, design.activePageId]);
+
+  useEffect(() => {
+    if (!collab.isCollaborative()) return undefined;
+
+    void collab.start({
+      onRemoteReplica: (replica, notice) => {
+        session.applyRemoteReplica(replica, notice);
+      },
+      onPeersSnapshot: (peers) => {
+        presence.setRemotePeers(peers);
+        presence.resyncLocalAgent();
+      },
+      onPeerUpdate: (peer) => {
+        presence.upsertRemotePeer(peer);
+      },
+      onPeerLeft: (clientId) => {
+        presence.removeRemotePeer(clientId);
+      },
+      getInitialPresence: () => presence.buildLocalPayload(),
+      onNotice: (notice) => {
+        session.reportNotice(notice);
+      },
+    });
+
+    return () => {
+      collab.stop();
+    };
+  }, []);
+
+  useEffect(() => {
+    const stage = main.current;
+
+    const viewport =
+      stage === null
+        ? undefined
+        : {
+            x: camera.x,
+            y: camera.y,
+            zoom: camera.zoom,
+            width: stage.clientWidth,
+            height: stage.clientHeight,
+          };
+
+    presence.setLocalContext(design.activePageId, [...selection], viewport);
+  }, [design.activePageId, selection, camera]);
+
+  // Follow another collaborator's page and viewport until the local user moves.
+  useEffect(() => {
+    if (followingId === null) return;
+    const target = presenceState.peers.find((peer) => peer.clientId === followingId);
+
+    if (target === undefined) {
+      setFollowingId(null);
+
+      return;
+    }
+
+    if (target.pageId !== design.activePageId) {
+      session.viewPage(target.pageId);
+    }
+
+    const stage = main.current;
+
+    if (target.viewport !== undefined && stage !== null) {
+      setCameraRaw(followedCamera(target.viewport, stage.clientWidth, stage.clientHeight));
+    }
+  }, [followingId, presenceState.peers, design.activePageId]);
+
+  const handleStagePointerMove = useEffectEvent((event: PointerEvent) => {
+    const stage = main.current;
+
+    if (stage === null || !collab.isCollaborative()) return;
+    const rect = stage.getBoundingClientRect();
+
+    presence.setLocalCursor(
+      toWorld(camera, { x: event.clientX - rect.left, y: event.clientY - rect.top }),
+    );
+  });
+
+  const handleStageContextMenu = useEffectEvent((event: MouseEvent) => {
+    const stage = main.current;
+
+    if (stage === null || event.defaultPrevented || !collab.isCollaborative() || hasActiveGesture())
+      return;
+    event.preventDefault();
+    const rect = stage.getBoundingClientRect();
+    openCursorChat({ x: event.clientX - rect.left, y: event.clientY - rect.top });
+  });
+
+  useEffect(() => {
+    const stage = main.current;
+
+    if (stage === null) return undefined;
+
+    function onLeave() {
+      if (collab.isCollaborative()) presence.setLocalCursor(null);
+    }
+
+    stage.addEventListener("pointermove", handleStagePointerMove);
+    stage.addEventListener("pointerleave", onLeave);
+    stage.addEventListener("contextmenu", handleStageContextMenu);
+
+    return () => {
+      stage.removeEventListener("pointermove", handleStagePointerMove);
+      stage.removeEventListener("pointerleave", onLeave);
+      stage.removeEventListener("contextmenu", handleStageContextMenu);
+    };
+  }, []);
 
   function showInterface(next: InterfaceMode) {
     const stage = main.current;
@@ -875,6 +1047,29 @@ function Editor() {
 
     if (desktop?.shortcut(e) === true) return;
 
+    if (!command && !e.altKey && e.shiftKey && e.code === "KeyM") {
+      e.preventDefault();
+
+      if (!e.repeat) setCursorsHidden((hidden) => !hidden);
+
+      return;
+    }
+
+    if (!command && !e.altKey && !e.shiftKey && e.key === "/" && collab.isCollaborative()) {
+      e.preventDefault();
+
+      if (!e.repeat && !hasActiveGesture()) openCursorChat();
+
+      return;
+    }
+
+    if (key === "escape" && followingId !== null) {
+      e.preventDefault();
+      setFollowingId(null);
+
+      return;
+    }
+
     if (viewer) {
       if (!desktop && command && e.shiftKey && !e.altKey && e.code === "KeyD") {
         e.preventDefault();
@@ -1465,12 +1660,37 @@ function Editor() {
             if (name !== sheet.name) session.dispatch({ kind: "rename", name });
           }}
         />
-        <output className="status" data-autosave={autosave}>
+        <output
+          className="status"
+          data-autosave={
+            collabState.storageWarning !== null || collabState.unsyncedBackup !== null
+              ? "failed"
+              : autosave
+          }
+        >
           {desktop
             ? message ||
               (desktop.dirty ? "Unsaved changes" : desktop.path ? "Saved" : "Local document")
-            : message}
+            : message !== ""
+              ? message
+              : (collabState.storageWarning ?? collabState.unsyncedBackup?.reason ?? "")}
         </output>
+        {collabState.unsyncedBackup === null ? null : (
+          <button
+            type="button"
+            className="collab-backup"
+            data-testid="download-unsynced-backup"
+            title={collabState.unsyncedBackup.reason}
+            onClick={() => {
+              const backup = collabState.unsyncedBackup;
+
+              if (backup !== null) session.downloadDesign(backup.design, ".unsynced");
+            }}
+          >
+            <Download />
+            <span>Download unsynced copy</span>
+          </button>
+        )}
         {!viewer && activePendingImages !== null ? (
           <button
             type="button"
@@ -1480,9 +1700,25 @@ function Editor() {
             Fetch Figma images
           </button>
         ) : null}
+        {collabState.status === "local" ? null : (
+          <output
+            className="collab-status"
+            data-collab-status={collabState.status}
+            aria-label={"Collaboration status: " + collabStatusLabels[collabState.status]}
+          >
+            <span className="collab-dot" aria-hidden="true" />
+            <span>{collabStatusLabels[collabState.status]}</span>
+          </output>
+        )}
+        <PresenceAvatars
+          peers={presenceState.peers}
+          followingId={followingId}
+          onToggleFollow={toggleFollow}
+        />
         {viewer ? null : (
           <>
             <McpConnection
+              workingBoards={activity?.file === activeFile ? activity.boards : undefined}
               setActivity={setActivity}
               design={design}
               file={activeFile}
@@ -1723,6 +1959,7 @@ function Editor() {
       <main
         ref={main}
         data-viewer-mode={viewer ? "true" : undefined}
+        data-cursors-hidden={cursorsHidden ? "true" : undefined}
         data-sampling={sample === null ? undefined : true}
         data-interface={
           interfaceMode === "full" || interfaceMode === "minimal" ? interfaceMode : "hidden"
@@ -1763,6 +2000,29 @@ function Editor() {
         {showGrid && sample === null && camera.zoom >= pixelGridThreshold ? (
           <PixelGrid camera={camera} />
         ) : null}
+        <PresenceOverlay
+          peers={presenceState.peers}
+          activePageId={design.activePageId}
+          sheet={sheet}
+          camera={camera}
+          stage={main.current}
+          cursorsHidden={cursorsHidden}
+        />
+        {cursorChat === null ? null : (
+          <CursorChatInput
+            at={cursorChat.at}
+            color={collabState.color}
+            value={cursorChat.text}
+            onChange={(text) => {
+              setCursorChat((current) => (current === null ? null : { ...current, text }));
+              presence.setLocalChat(text);
+            }}
+            onClose={(clearChat) => {
+              if (clearChat) presence.setLocalChat(null);
+              setCursorChat(null);
+            }}
+          />
+        )}
         {viewer ? (
           <div className="viewer-bar" data-viewer-mode="true">
             <output className="viewer-badge">
@@ -1866,16 +2126,18 @@ function Editor() {
                 {interfaceMode === "full" ? <PanelLeftClose /> : <PanelLeftOpen />}
               </button>
             </div>
-            <button
-              type="button"
-              className="viewer-edit-button"
-              onClick={() => {
-                setViewerMode("edit");
-                choose("Select");
-              }}
-            >
-              Switch to editing
-            </button>
+            {collabViewer ? null : (
+              <button
+                type="button"
+                className="viewer-edit-button"
+                onClick={() => {
+                  setViewerMode("edit");
+                  choose("Select");
+                }}
+              >
+                Switch to editing
+              </button>
+            )}
           </div>
         ) : (
           <>

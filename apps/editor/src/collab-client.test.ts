@@ -1,0 +1,583 @@
+import { Redacted, Schema } from "effect";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import {
+  apply,
+  applyPatch,
+  canonicalDesignJson,
+  ClientId,
+  designToReplica,
+  diffReplica,
+  fromSheet,
+  isDesign,
+  LayerId,
+  newLayer,
+  OperationSeq,
+  replicaToDesign,
+  RoomId,
+  ServerMessage,
+  ServerSeq,
+  withSheet,
+  type DesignFile,
+  type SyncPatch,
+} from "@draftroom/core";
+import { parseRoomFragment, type RoomConfig } from "./collab-config.ts";
+import { collab, CollabClient } from "./collab-client.ts";
+import {
+  createMemoryCollabStorage,
+  createMemoryLockProvider,
+  openTabStorage,
+} from "./collab-storage.ts";
+import { sample } from "./sample.ts";
+import { session } from "./session.ts";
+
+const encodeServerMessage = Schema.encodeSync(Schema.fromJsonString(ServerMessage));
+
+function testRoomConfig(roomId = "room_test_1"): RoomConfig {
+  return {
+    roomId: RoomId.make(roomId),
+    token: Redacted.make("test-token-secret"),
+    wsUrl: "ws://127.0.0.1:41999/ws",
+    name: "Alice",
+    color: "#6346ed",
+  };
+}
+
+function twoFrameDesign(): DesignFile {
+  const frameA = newLayer(LayerId.make("f1"), "Frame", { x: 0, y: 0, width: 300, height: 300 });
+  const frameB = newLayer(LayerId.make("f2"), "Frame", { x: 350, y: 0, width: 300, height: 300 });
+
+  const rectA = newLayer(
+    LayerId.make("r1"),
+    "Rectangle",
+    { x: 10, y: 20, width: 80, height: 60 },
+    frameA.id,
+  );
+
+  const rectB = newLayer(
+    LayerId.make("r2"),
+    "Rectangle",
+    { x: 15, y: 25, width: 70, height: 50 },
+    frameB.id,
+  );
+
+  // Valid BFS parent-before-child order (f1, f2, r1, r2), which differs from DFS order (f1, r1, f2, r2).
+  return fromSheet({ version: 1, name: "BFS Valid", layers: [frameA, frameB, rectA, rectB] });
+}
+
+function quietHandlers(): Parameters<CollabClient["start"]>[0] {
+  return {
+    onRemoteReplica: () => undefined,
+    onPeersSnapshot: () => undefined,
+    onPeerUpdate: () => undefined,
+    onPeerLeft: () => undefined,
+    getInitialPresence: () => ({
+      name: "Alice",
+      color: "#6346ed",
+      kind: "user",
+      pageId: session.get().design.activePageId,
+      cursor: null,
+      selection: [],
+    }),
+  };
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  collab.reconfigure(null);
+});
+
+describe("parseRoomFragment", () => {
+  it("parses room, token, server, name, and color from URL fragment", () => {
+    const config = parseRoomFragment(
+      "#room=room_123&token=secret-token&server=ws://127.0.0.1:4199/ws&name=Alice&color=%232563eb",
+    );
+
+    expect(config).not.toBeNull();
+    expect(config?.roomId).toBe("room_123");
+    expect(config ? Redacted.value(config.token) : "").toBe("secret-token");
+    expect(config?.wsUrl).toBe("ws://127.0.0.1:4199/ws");
+    expect(config?.name).toBe("Alice");
+    expect(config?.color).toBe("#2563eb");
+  });
+
+  it("returns null when no room or token is in the fragment", () => {
+    expect(parseRoomFragment("")).toBeNull();
+    expect(parseRoomFragment("#room=abc")).toBeNull();
+    expect(parseRoomFragment("#token=xyz")).toBeNull();
+  });
+});
+
+describe("sample.ts replica round-trip", () => {
+  it("preserves fromSheet(sample) identically across designToReplica and replicaToDesign", () => {
+    const doc = fromSheet(sample);
+    expect(isDesign(doc)).toBe(true);
+    const roundTripped = replicaToDesign(designToReplica(doc), doc.activePageId);
+    expect(isDesign(roundTripped)).toBe(true);
+    expect(canonicalDesignJson(roundTripped)).toBe(canonicalDesignJson(doc));
+    expect(roundTripped).toEqual(doc);
+  });
+});
+
+describe("per-tab Web Lock identity and IndexedDB offline storage", () => {
+  it("gives two live tabs distinct identities and lets a reopened tab adopt a closed tab's offline queue", async () => {
+    const backend = createMemoryCollabStorage();
+    const locks = createMemoryLockProvider();
+    const roomId = RoomId.make("room_multi_tab");
+
+    const tab1 = await openTabStorage(roomId, { backend, locks });
+    const tab2 = await openTabStorage(roomId, { backend, locks });
+
+    // Two concurrent live tabs MUST have distinct clientIds.
+    expect(tab1.clientId).not.toBe(tab2.clientId);
+
+    // Tab 1 queues an offline edit while Tab 2 queues a different edit.
+    const patch1: SyncPatch = {
+      opId: { clientId: tab1.clientId, seq: OperationSeq.make(1) },
+      ops: [{ op: "doc.name", value: "Tab 1 Edit" }],
+    };
+
+    const patch2: SyncPatch = {
+      opId: { clientId: tab2.clientId, seq: OperationSeq.make(1) },
+      ops: [{ op: "doc.name", value: "Tab 2 Edit" }],
+    };
+
+    await tab1.saveTabQueue(2, [patch1]);
+    await tab2.saveTabQueue(2, [patch2]);
+
+    // Neither tab overwrote the other; Tab 1 closes (releasing its lock).
+    tab1.release();
+
+    // A newly opened Tab 3 adopts Tab 1's unlocked identity and pending queue without touching live Tab 2!
+    const tab3 = await openTabStorage(roomId, { backend, locks });
+    expect(tab3.clientId).toBe(tab1.clientId);
+    expect(tab3.nextOpSeq).toBe(2);
+    expect(tab3.pending).toEqual([patch1]);
+
+    tab2.release();
+    tab3.release();
+  });
+
+  it("keeps live tabs apart when the browser has no Web Locks", async () => {
+    vi.stubGlobal("navigator", {});
+    const backend = createMemoryCollabStorage();
+    const roomId = RoomId.make("room_without_locks");
+    const first = await openTabStorage(roomId, { backend });
+    const second = await openTabStorage(roomId, { backend });
+
+    expect(second.clientId).not.toBe(first.clientId);
+    first.release();
+    second.release();
+  });
+
+  it("never serializes the room replica on allocateOpId or enqueueLocalPatch and surfaces storage failures visibly", async () => {
+    let failTabs: string | null = null;
+
+    const backend = createMemoryCollabStorage({
+      failTabSaves: () => failTabs,
+    });
+
+    const locks = createMemoryLockProvider();
+    const notices: string[] = [];
+
+    const client = new CollabClient(testRoomConfig("room_quota"), {
+      storageBackend: backend,
+      lockProvider: locks,
+    });
+
+    await client.start({
+      onRemoteReplica: () => undefined,
+      onPeersSnapshot: () => undefined,
+      onPeerUpdate: () => undefined,
+      onPeerLeft: () => undefined,
+      getInitialPresence: () => ({
+        name: "Alice",
+        color: "#6346ed",
+        kind: "user",
+        pageId: session.get().design.activePageId,
+        cursor: null,
+        selection: [],
+      }),
+      onNotice: (msg) => notices.push(msg),
+    });
+
+    const roomSavesBefore = backend.roomSaveCount();
+
+    // Allocating opIds must NEVER write the room snapshot.
+    const op1 = client.allocateOpId();
+    const op2 = client.allocateOpId();
+    expect(op2.seq).toBe(op1.seq + 1);
+    expect(backend.roomSaveCount()).toBe(roomSavesBefore);
+
+    // Enqueueing a local patch writes ONLY the tab queue, never the confirmed room snapshot.
+    const ok = client.enqueueLocalPatch({
+      opId: op1,
+      ops: [{ op: "doc.name", value: "Offline Edit" }],
+    });
+
+    expect(ok).toBe(true);
+    await Promise.resolve();
+    expect(backend.roomSaveCount()).toBe(roomSavesBefore);
+
+    // Inject quota error on tab persistence -> visible storageWarning & notice!
+    failTabs = "Browser storage quota exceeded";
+
+    client.enqueueLocalPatch({
+      opId: op2,
+      ops: [{ op: "doc.name", value: "Quota Exceeded Edit" }],
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(client.getSnapshot().storageWarning).toContain("Browser storage quota exceeded");
+    expect(notices.some((msg) => msg.includes("Browser storage quota exceeded"))).toBe(true);
+
+    client.stop();
+  });
+
+  it("never reuses an adopted tab's operation numbers after an edit made during hydration", async () => {
+    const backend = createMemoryCollabStorage();
+    const locks = createMemoryLockProvider();
+    const config = testRoomConfig("room_early_edit");
+    const closed = await openTabStorage(config.roomId, { backend, locks });
+    await closed.saveTabQueue(5, []);
+    closed.release();
+
+    const client = new CollabClient(config, { storageBackend: backend, lockProvider: locks });
+    const starting = client.start(quietHandlers());
+
+    const early: SyncPatch = {
+      opId: client.allocateOpId(),
+      ops: [{ op: "doc.name", value: "Early edit" }],
+    };
+
+    expect(client.enqueueLocalPatch(early)).toBe(true);
+    await starting;
+
+    const later: SyncPatch = {
+      opId: client.allocateOpId(),
+      ops: [{ op: "doc.name", value: "Later edit" }],
+    };
+
+    expect(client.enqueueLocalPatch(later)).toBe(true);
+    expect(later.opId).toEqual({ clientId: closed.clientId, seq: OperationSeq.make(5) });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    client.stop();
+
+    const reopened = await openTabStorage(config.roomId, { backend, locks });
+    expect(reopened.clientId).toBe(closed.clientId);
+    expect(reopened.nextOpSeq).toBe(6);
+    expect(reopened.pending).toEqual([early, later]);
+    reopened.release();
+  });
+
+  it("saves an edit made during hydration without waiting for a second edit", async () => {
+    const backend = createMemoryCollabStorage();
+    const locks = createMemoryLockProvider();
+    const config = testRoomConfig("room_only_early_edit");
+    const client = new CollabClient(config, { storageBackend: backend, lockProvider: locks });
+    const starting = client.start(quietHandlers());
+
+    const early: SyncPatch = {
+      opId: client.allocateOpId(),
+      ops: [{ op: "doc.name", value: "Early edit" }],
+    };
+
+    client.enqueueLocalPatch(early);
+    await starting;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    client.stop();
+
+    const reopened = await openTabStorage(config.roomId, { backend, locks });
+    expect(reopened.pending).toEqual([early]);
+    reopened.release();
+  });
+
+  it("does not apply a patch that arrives after a missed one", async () => {
+    const client = new CollabClient(testRoomConfig("room_gap"), {
+      storageBackend: createMemoryCollabStorage(),
+      lockProvider: createMemoryLockProvider(),
+    });
+
+    const names: string[] = [];
+
+    await client.start({
+      ...quietHandlers(),
+      onRemoteReplica: (replica) => names.push(replicaToDesign(replica).name),
+    });
+    client.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.Welcome.make({
+          roomId: RoomId.make("room_gap"),
+          role: "editor",
+          seq: ServerSeq.make(1),
+          snapshot: designToReplica(twoFrameDesign()),
+          patches: [],
+          peers: [],
+        }),
+      ),
+    );
+    client.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.PatchAccepted.make({
+          confirmed: {
+            serverSeq: ServerSeq.make(3),
+            patch: {
+              opId: { clientId: ClientId.make("other"), seq: OperationSeq.make(1) },
+              ops: [{ op: "doc.name", value: "After a gap" }],
+            },
+          },
+        }),
+      ),
+    );
+
+    expect(client.getSnapshot().lastSeq).toBe(1);
+    expect(names).not.toContain("After a gap");
+    client.stop();
+  });
+
+  it("keeps every unsynced edit in the backup when several are rejected", async () => {
+    const client = new CollabClient(testRoomConfig("room_rejections"), {
+      storageBackend: createMemoryCollabStorage(),
+      lockProvider: createMemoryLockProvider(),
+    });
+
+    await client.start(quietHandlers());
+    client.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.Welcome.make({
+          roomId: RoomId.make("room_rejections"),
+          role: "editor",
+          seq: ServerSeq.make(0),
+          snapshot: designToReplica(twoFrameDesign()),
+          patches: [],
+          peers: [],
+        }),
+      ),
+    );
+
+    const patches: SyncPatch[] = [
+      { opId: client.allocateOpId(), ops: [{ op: "doc.name", value: "Kept name" }] },
+      {
+        opId: client.allocateOpId(),
+        ops: [{ op: "layer.set", id: LayerId.make("r1"), set: { field: "x", value: 77 } }],
+      },
+    ];
+
+    for (const patch of patches) client.enqueueLocalPatch(patch);
+
+    for (const { opId } of patches) {
+      client.receiveServerMessage(
+        encodeServerMessage(
+          ServerMessage.cases.PatchRejected.make({ opId, reason: "Unauthorized" }),
+        ),
+      );
+    }
+
+    const backup = client.getSnapshot().unsyncedBackup?.design;
+    expect(backup?.name).toBe("Kept name");
+    expect(backup?.pages[0]?.layers.find((layer) => layer.id === "r1")?.x).toBe(77);
+    client.stop();
+  });
+
+  it("refuses oversized patches before enqueueing and preserves unsynced edits for download on viewer downgrade", async () => {
+    const backend = createMemoryCollabStorage();
+    const locks = createMemoryLockProvider();
+    const notices: string[] = [];
+    const baseDoc = twoFrameDesign();
+    const baseReplica = designToReplica(baseDoc);
+
+    const client = new CollabClient(testRoomConfig("room_limits"), {
+      maxPatchBytes: 256,
+      storageBackend: backend,
+      lockProvider: locks,
+    });
+
+    await client.start({
+      onRemoteReplica: (_replica, notice) => {
+        if (notice !== undefined) notices.push(notice);
+      },
+      onPeersSnapshot: () => undefined,
+      onPeerUpdate: () => undefined,
+      onPeerLeft: () => undefined,
+      getInitialPresence: () => ({
+        name: "Alice",
+        color: "#6346ed",
+        kind: "user",
+        pageId: baseDoc.activePageId,
+        cursor: null,
+        selection: [],
+      }),
+      onNotice: (msg) => notices.push(msg),
+    });
+
+    // Oversized patch is refused cleanly without entering pending.
+    const hugePatch: SyncPatch = {
+      opId: client.allocateOpId(),
+      ops: [{ op: "doc.name", value: "X".repeat(500) }],
+    };
+
+    expect(client.enqueueLocalPatch(hugePatch)).toBe(false);
+    expect(client.getSnapshot().pendingCount).toBe(0);
+    expect(notices.some((msg) => msg.includes("sync limit"))).toBe(true);
+
+    // Normal-sized offline patch is accepted into pending.
+    const smallPatch: SyncPatch = {
+      opId: client.allocateOpId(),
+      ops: [{ op: "doc.name", value: "My Offline Work" }],
+    };
+
+    expect(client.enqueueLocalPatch(smallPatch)).toBe(true);
+    expect(client.getSnapshot().pendingCount).toBe(1);
+
+    // Server welcomes this client with role="viewer" -> pending cleared, unsynced backup offered!
+    client.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.Welcome.make({
+          roomId: RoomId.make("room_limits"),
+          role: "viewer",
+          seq: ServerSeq.make(0),
+          snapshot: baseReplica,
+          patches: [],
+          peers: [],
+        }),
+      ),
+    );
+
+    const snap = client.getSnapshot();
+    expect(snap.role).toBe("viewer");
+    expect(snap.pendingCount).toBe(0);
+    expect(snap.unsyncedBackup).not.toBeNull();
+    expect(snap.unsyncedBackup?.design.name).toBe("My Offline Work");
+    expect(snap.unsyncedBackup?.reason).toContain("Download a copy");
+
+    client.stop();
+  });
+});
+
+describe("standalone snapshot undo vs collaborative register undo and room file-switch guards", () => {
+  it("keeps exact document snapshots on standalone undo without normalizing layer order", () => {
+    collab.reconfigure(null);
+    const bfsDoc = twoFrameDesign();
+    session.loadDesktop(bfsDoc);
+
+    const beforeEdit = session.get().design;
+    expect(beforeEdit.pages[0].layers.map((l) => l.id)).toEqual(["f1", "f2", "r1", "r2"]);
+
+    session.dispatch({ kind: "change", edits: new Map([[LayerId.make("r1"), { x: 180 }]]) });
+    expect(session.get().sheet.layers.find((l) => l.id === "r1")?.x).toBe(180);
+
+    session.undo();
+    const afterUndo = session.get().design;
+    // Exact snapshot preserved (same object identity and exact BFS layer ordering, no normalizeReplica!).
+    expect(afterUndo).toBe(beforeEdit);
+    expect(afterUndo.pages[0].layers.map((l) => l.id)).toEqual(["f1", "f2", "r1", "r2"]);
+
+    session.redo();
+    expect(session.get().sheet.layers.find((l) => l.id === "r1")?.x).toBe(180);
+  });
+
+  it("refuses New, Open, and library file switches inside a collaborative room without discarding room state", async () => {
+    const backend = createMemoryCollabStorage();
+    const locks = createMemoryLockProvider();
+
+    collab.reconfigure(testRoomConfig("room_guard"), {
+      storageBackend: backend,
+      lockProvider: locks,
+    });
+
+    const doc = twoFrameDesign();
+    session.loadDesktop(doc);
+
+    session.empty();
+    expect(session.get().design.name).toBe("BFS Valid");
+    expect(session.get().message).toContain("Leave the collaborative room");
+
+    const file = new File([JSON.stringify(doc)], "other.draftroom.json", {
+      type: "application/json",
+    });
+
+    await session.open(file, () => LayerId.make("fresh"));
+    expect(session.get().design.name).toBe("BFS Valid");
+    expect(session.get().message).toContain("Leave the collaborative room");
+
+    const problem = session.manageFiles(session.get().directory);
+    expect(problem).toContain("Leave the collaborative room");
+    expect(session.get().design.name).toBe("BFS Valid");
+  });
+
+  it("reverts only local edits in a collaborative room without undoing a remote collaborator's concurrent changes", () => {
+    const backend = createMemoryCollabStorage();
+    const locks = createMemoryLockProvider();
+
+    collab.reconfigure(testRoomConfig("room_undo"), {
+      storageBackend: backend,
+      lockProvider: locks,
+    });
+
+    const frame = newLayer(LayerId.make("f1"), "Frame", { x: 0, y: 0, width: 300, height: 300 });
+
+    const rect = newLayer(
+      LayerId.make("r1"),
+      "Rectangle",
+      { x: 10, y: 20, width: 80, height: 60 },
+      frame.id,
+    );
+
+    session.loadDesktop({
+      version: 2,
+      name: "Shared",
+      activePageId: session.get().design.activePageId,
+      pages: [{ id: session.get().design.activePageId, name: "Canvas", layers: [frame, rect] }],
+    });
+
+    // Local user moves r1.x from 10 -> 120
+    session.dispatch({ kind: "change", edits: new Map([[rect.id, { x: 120 }]]) });
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.x).toBe(120);
+
+    // Remote collaborator changes r1.fill and adds r2
+    const currentDesign = session.get().design;
+    const currentReplica = session.get().replica ?? designToReplica(currentDesign);
+
+    const remoteRect = newLayer(
+      LayerId.make("r2"),
+      "Rectangle",
+      { x: 50, y: 50, width: 40, height: 40 },
+      frame.id,
+    );
+
+    const remoteDesign = withSheet(
+      currentDesign,
+      apply(
+        apply(session.get().sheet, {
+          kind: "change",
+          edits: new Map([[rect.id, { fill: "#e04f5f" }]]),
+        }),
+        { kind: "add", layers: [remoteRect] },
+      ),
+    );
+
+    const remotePatch = diffReplica(currentReplica, remoteDesign, {
+      clientId: ClientId.make("remote"),
+      seq: OperationSeq.make(1),
+    });
+
+    const nextRemoteReplica = applyPatch(currentReplica, remotePatch, ServerSeq.make(1));
+    session.applyRemoteReplica(nextRemoteReplica);
+
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.fill).toBe("#e04f5f");
+    expect(session.get().sheet.layers.find((l) => l.id === remoteRect.id)).toBeDefined();
+
+    // Local user hits Undo: r1.x reverts to 10, while remote's fill and r2 survive!
+    session.undo();
+    const afterUndo = session.get().sheet.layers;
+    expect(afterUndo.find((l) => l.id === rect.id)?.x).toBe(10);
+    expect(afterUndo.find((l) => l.id === rect.id)?.fill).toBe("#e04f5f");
+    expect(afterUndo.find((l) => l.id === remoteRect.id)).toBeDefined();
+
+    // Local user hits Redo: r1.x returns to 120, remote's edits still survive!
+    session.redo();
+    const afterRedo = session.get().sheet.layers;
+    expect(afterRedo.find((l) => l.id === rect.id)?.x).toBe(120);
+    expect(afterRedo.find((l) => l.id === rect.id)?.fill).toBe("#e04f5f");
+    expect(afterRedo.find((l) => l.id === remoteRect.id)).toBeDefined();
+  });
+});
