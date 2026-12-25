@@ -1451,7 +1451,7 @@
         "productTest": "apps/editor/e2e/style-transfer.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/support lists Command+Option+C and V. Edition covers native clipboard transfer across files and layer kinds, locked and mixed targets, undo, redo and reload. Compare which properties Paper transfers, especially glyph outlines, text box borders, effects and layout. Effects remain open."
+      "notes": "https://paper.design/docs/support lists Command+Option+C and V. Edition covers native clipboard transfer across files and layer kinds, locked and mixed targets, undo, redo and reload. Compare which properties Paper transfers, especially glyph outlines, text box borders, effects and layout. In Paper on 2026-12-25, a copy carried fill, radius, opacity, blend mode, filters, shadow and border, and left size, position, flex, gap, padding and overflow alone. The tests now expect the same set between boxes and text."
     },
     {
       "id": "styles.color-and-type-tokens",
@@ -2255,7 +2255,7 @@
       "id": "rendering.filters",
       "area": "rendering",
       "title": "Ordered layer and backdrop filters",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Stack several filters on a box or text layer.",
       "acceptanceCriteria": [
         "Blur, brightness, contrast, grayscale, hue rotate, invert, saturation and sepia apply to the layer or its backdrop.",
@@ -2263,10 +2263,10 @@
         "Filters survive export, import, style transfer and reload."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/filters.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. Draftroom has only layer and backdrop blur."
+      "notes": "Older files with layer or backdrop blur open as one filter entry each. The export tests check that filter order changes the PNG. SVG export falls back to HTML inside foreignObject when a filter is visible, so other vector editors may not show it. Blur accepts pixels only. Compare default values, row controls and the order of layer and backdrop entries with Paper."
     },
     {
       "id": "rendering.outline",
