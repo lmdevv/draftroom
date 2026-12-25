@@ -598,8 +598,12 @@ Draftroom now supports Mesh, Grain and Halftone procedural fills as a discrimina
 
 Vector paths now support `vectorEffect: "non-scaling-stroke"`, line cap, line join and fill-rule controls in the inspector, SVG import and JSX export, while resizing vector group containers scales unpinned children proportionally without breaking pinned constraints. Canvas rendering now memoizes unchanged layer branches, culls offscreen root artboards (with offscreen fallback for inactive/culled measurements), coalesces wheel and pointermove bursts on `requestAnimationFrame` and aligns pixel-grid hairlines to `devicePixelRatio`. [Vector unit tests](../apps/editor/src/vector-rendering.test.ts) and [browser tests](../apps/editor/e2e/vector-hi-dpi.spec.ts) verify 800% vector sharpness, non-scaling strokes and 250-layer interaction at DPR 2.
 
+## Native desktop shell, local files, fonts and offline MCP bridge
+
+`apps/desktop` (`@draftroom/desktop`, launched via `pnpm desktop`) now hosts Draftroom offline in a standalone Chromium app window with persisted signed window bounds, context-menu command dispatch, unsaved-close confirmation, atomic `.draftroom` local file open/save/recent-file tracking with external disk-change conflict prompts, native OS local font enumeration and missing-font indicators, and the shared localhost Streamable HTTP MCP bridge with clean shutdown. [Desktop host tests](../apps/desktop/src/host.test.ts) and [browser tests](../apps/editor/e2e/desktop.spec.ts) cover offline editing, font remeasurement, conflict recovery, MCP mutations and unsaved-close handling.
+
 ## Next
 
-Integrate the remaining 5 active worktree branches (`desktop.*`, `text.rich-ranges`, `import.web-snapshot`, `import.generate-*` / `mcp.image-generation`, and `mcp.find-nodes` / `mcp.component-modules` / `mcp.component-links`) and check WebKit/Safari viewing (`documents.safari-viewing`). Team workspaces and collaboration remain outside version one.
+Integrate the remaining 4 Wave 2 workflows (`import.web-snapshot`, `mcp.find-nodes` / `mcp.component-modules` / `mcp.component-links`, plus completing the nearly-finished `text.rich-ranges` and `import.generate-*` / `mcp.image-generation` worktrees on Gemini Neon) and run the full end-to-end verification suite. `documents.safari-viewing` requires a Safari/WebKit environment. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

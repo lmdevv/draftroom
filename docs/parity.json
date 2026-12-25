@@ -2170,7 +2170,7 @@
       "id": "desktop.window-and-menus",
       "area": "desktop",
       "title": "Native desktop window, menus, and OS shortcuts",
-      "status": "open",
+      "status": "implemented",
       "scenario": "The native desktop shell launches cleanly into Draftroom, exposes native OS application menus wired to editor actions, and restores window bounds across restarts.",
       "acceptanceCriteria": [
         "Launching the desktop app opens the editor with zero uncaught renderer or main-process errors.",
@@ -2178,16 +2178,16 @@
         "Closing and reopening the app restores prior window dimensions and handles unsaved-changes confirmation."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "apps/desktop launches an offline Chromium app window via pnpm desktop, persists signed window bounds across restarts, wires context-menu and keyboard commands to the active editor session, and prompts on unsaved close. Unit tests live in apps/desktop/src/host.test.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "desktop.local-files",
       "area": "desktop",
       "title": "Native local filesystem open, save, and watch",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Opening, saving, Save As, recent files, and external file-change detection operate directly on local `.draftroom` files without browser upload/download prompts.",
       "acceptanceCriteria": [
         "Saving writes atomically to the chosen disk path and clears dirty status.",
@@ -2195,16 +2195,16 @@
         "External modifications on disk are detected cleanly with a non-destructive reload/conflict prompt."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Desktop file persistence writes atomically via temp file and rename, maintains persisted recent file paths, detects external disk edits with non-destructive reload/keep conflict prompts, and rejects stale writes. Unit tests live in apps/desktop/src/host.test.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "desktop.local-fonts",
       "area": "desktop",
       "title": "Native OS local font enumeration",
-      "status": "open",
+      "status": "implemented",
       "scenario": "The desktop app discovers locally installed system fonts, exposes them in the typography picker, and renders them with accurate glyph metrics on the canvas.",
       "acceptanceCriteria": [
         "Installed local fonts appear in the font picker without requiring manual web-font imports.",
@@ -2212,16 +2212,16 @@
         "Missing fonts when opening a file on another machine fall back cleanly with a missing-font indicator."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Desktop host enumerates installed system fonts, serves validated font files locally to the editor picker, re-measures text boxes when applied, and shows a missing-font indicator when an opened document references an unavailable local family. Direct Paper comparison remains pending."
     },
     {
       "id": "desktop.offline-and-mcp-bridge",
       "area": "desktop",
       "title": "Offline operation and local MCP bridge",
-      "status": "open",
+      "status": "implemented",
       "scenario": "The desktop app runs core editing and local file persistence fully offline and exposes a local MCP server endpoint that local coding agents can connect to reliably.",
       "acceptanceCriteria": [
         "Creating, editing, saving, and exporting local documents works with network access completely disabled.",
@@ -2229,10 +2229,10 @@
         "Quitting the desktop app shuts down the local MCP listener cleanly without orphaned processes."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "Desktop host serves the built editor fully offline, exposes the shared localhost Streamable HTTP MCP bridge for read and opt-in edits against the open desktop document, and closes sockets and listeners cleanly on exit. Direct Paper comparison remains pending."
     }
   ]
 }
