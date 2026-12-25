@@ -96,9 +96,16 @@ export function CommentOverlay({
     [commentsState.threads, design, activeScene],
   );
 
-  // Track last known world positions so deleting a moved/resized/rotated layer pins at its final place.
+  // Track last known world positions in standalone local files (collaborative rooms compute fallbacks on the server).
   useEffect(() => {
     const cache = lastKnownPositions.current;
+
+    if (commentsState.isCollaborative) {
+      cache.clear();
+
+      return;
+    }
+
     const liveIds = new Set<CommentThreadId>();
 
     for (const { thread, resolved } of resolvedItems) {
@@ -121,7 +128,7 @@ export function CommentOverlay({
     for (const key of cache.keys()) {
       if (!liveIds.has(key)) cache.delete(key);
     }
-  }, [resolvedItems]);
+  }, [commentsState.isCollaborative, resolvedItems]);
 
   const activeItem =
     activeThreadId === null

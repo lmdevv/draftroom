@@ -13,6 +13,8 @@ import {
   CommentThreadId,
   EmailAddress,
   fromSheet,
+  LayerId,
+  newLayer,
   OperationSeq,
   PageId,
   RoomId,
@@ -20,7 +22,9 @@ import {
   ServerSeq,
   type AccessRole,
   type CommentMutation,
+  type DesignFile,
   type PresencePayload,
+  type SyncPatch,
 } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "./server.ts";
 import { openRoomStore } from "./storage.ts";
@@ -193,14 +197,14 @@ async function joinRoom(
   return { client, sync };
 }
 
-async function createTeamMemberRoom(server: CollabServer) {
+async function createTeamMemberRoom(server: CollabServer, design?: DesignFile) {
   const roomId = RoomId.make(
     "team-room-" + String(Date.now()) + "-" + String(Math.random()).slice(2, 8),
   );
 
   const setup = await Effect.runPromise(
     Effect.gen(function* () {
-      yield* server.store.createRoom(roomId);
+      yield* server.store.createRoom(roomId, design);
 
       const owner = yield* server.members.createTeamWithOwner({
         teamName: "Design Team",
@@ -1809,6 +1813,191 @@ describe("Draftroom server comments", () => {
     } finally {
       await rateServer.close();
       await tmp2.remove();
+    }
+  });
+
+  it("rejects client-spoofed UpdateAnchorFallback and computes orphaned pin fallbacks on the server when a layer is deleted", async () => {
+    const tmp = await createTempDb();
+    const server = await startCollabServer({ dbPath: tmp.dbPath, port: 0 });
+
+    try {
+      const pageId = PageId.make("canvas");
+      const cardId = LayerId.make("card-target");
+
+      const design: DesignFile = {
+        version: 2,
+        name: "Fallback Doc",
+        activePageId: pageId,
+        pages: [
+          {
+            id: pageId,
+            name: "Page 1",
+            layers: [
+              {
+                ...newLayer(cardId, "Rectangle", { x: 100, y: 80, width: 120, height: 60 }),
+                name: "Target Card",
+              },
+            ],
+          },
+        ],
+      };
+
+      const team = await createTeamMemberRoom(server, design);
+
+      const { client: alice } = await joinRoom(
+        server,
+        team.roomId,
+        "alice-fb",
+        team.alice.token,
+        "Alice",
+        "#6346ed",
+      );
+
+      const { client: bob } = await joinRoom(
+        server,
+        team.roomId,
+        "bob-fb",
+        team.bob.token,
+        "Bob",
+        "#e04f5f",
+      );
+
+      // 1. Alice anchors a comment at the center (offsetX = 0.5, offsetY = 0.5) of Target Card.
+      const threadId = CommentThreadId.make("fb-thread-1");
+
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-fb",
+            1,
+            CommentAction.cases.CreateThread.make({
+              threadId,
+              messageId: CommentMessageId.make("fb-msg-1"),
+              anchor: {
+                kind: "layer",
+                layerId: cardId,
+                offsetX: 0.5,
+                offsetY: 0.5,
+                fallbackPageId: pageId,
+                fallbackX: 160,
+                fallbackY: 110,
+                layerName: "Target Card",
+              },
+              body: "Pinned to card center",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+      await bob.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      // 2. Viewer Bob tries to spoof the pin's fallback position -> rejected with Unauthorized!
+      bob.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "bob-fb",
+            1,
+            CommentAction.cases.UpdateAnchorFallback.make({
+              threadId,
+              fallbackPageId: pageId,
+              fallbackX: 9999,
+              fallbackY: 9999,
+            }),
+          ),
+        }),
+      );
+
+      const viewerSpoofReject = await bob.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentRejected"),
+      );
+
+      expect(
+        Predicate.isTagged(viewerSpoofReject, "CommentRejected") && viewerSpoofReject.reason,
+      ).toBe("Unauthorized");
+
+      // 3. Even Editor Alice cannot push arbitrary client UpdateAnchorFallback (clients can't fight over it!).
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-fb",
+            2,
+            CommentAction.cases.UpdateAnchorFallback.make({
+              threadId,
+              fallbackPageId: pageId,
+              fallbackX: 7777,
+              fallbackY: 7777,
+            }),
+          ),
+        }),
+      );
+
+      const editorSpoofReject = await alice.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentRejected"),
+      );
+
+      expect(
+        Predicate.isTagged(editorSpoofReject, "CommentRejected") && editorSpoofReject.reason,
+      ).toBe("Unauthorized");
+
+      // 4. Alice moves Target Card to (300, 200) and resizes width to 200 (center = 400, 230).
+      const movePatch: SyncPatch = {
+        opId: { clientId: ClientId.make("alice-fb"), seq: OperationSeq.make(1) },
+        ops: [
+          { op: "layer.set", id: cardId, set: { field: "x", value: 300 } },
+          { op: "layer.set", id: cardId, set: { field: "y", value: 200 } },
+          { op: "layer.set", id: cardId, set: { field: "width", value: 200 } },
+        ],
+      };
+
+      alice.send(ClientMessage.cases.PushPatch.make({ patch: movePatch }));
+      await alice.nextMessage((m) => Predicate.isTagged(m, "PatchAccepted"));
+      await bob.nextMessage((m) => Predicate.isTagged(m, "PatchAccepted"));
+
+      // 5. Alice deletes Target Card -> server computes exact last center (400, 230) and broadcasts ONE UpdateAnchorFallback!
+      const deletePatch: SyncPatch = {
+        opId: { clientId: ClientId.make("alice-fb"), seq: OperationSeq.make(2) },
+        ops: [{ op: "layer.alive", id: cardId, value: false }],
+      };
+
+      alice.send(ClientMessage.cases.PushPatch.make({ patch: deletePatch }));
+      await alice.nextMessage((m) => Predicate.isTagged(m, "PatchAccepted"));
+
+      const fallbackOnAlice = await alice.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentAccepted"),
+      );
+
+      const fallbackOnBob = await bob.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      expect(Predicate.isTagged(fallbackOnAlice, "CommentAccepted")).toBe(true);
+      expect(Predicate.isTagged(fallbackOnBob, "CommentAccepted")).toBe(true);
+
+      if (
+        Predicate.isTagged(fallbackOnAlice, "CommentAccepted") &&
+        Predicate.isTagged(fallbackOnAlice.event.action, "UpdateAnchorFallback")
+      ) {
+        expect(fallbackOnAlice.event.action.fallbackPageId).toBe(pageId);
+        expect(fallbackOnAlice.event.action.fallbackX).toBeCloseTo(400, 5);
+        expect(fallbackOnAlice.event.action.fallbackY).toBeCloseTo(230, 5);
+      } else {
+        throw new Error("Expected server-computed UpdateAnchorFallback event");
+      }
+
+      // Fresh join confirms persisted fallback coordinates in SQLite match (400, 230).
+      const threads = await Effect.runPromise(server.commentStore.listThreads(team.roomId));
+      const anchor = threads[0]?.anchor;
+      expect(anchor?.kind).toBe("layer");
+
+      if (anchor?.kind === "layer") {
+        expect(anchor.fallbackX).toBeCloseTo(400, 5);
+        expect(anchor.fallbackY).toBeCloseTo(230, 5);
+      }
+
+      await Promise.all([alice.close(), bob.close()]);
+    } finally {
+      await server.close();
+      await tmp.remove();
     }
   });
 });

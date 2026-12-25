@@ -27,6 +27,8 @@ import {
   handleCommentsHttpRequest,
   handlePushComment,
   loadRoomCommentsMessage,
+  patchDeletesLayers,
+  reconcileDeletedLayerAnchors,
   syncRoomComments,
   type CommentLimitsOptions,
 } from "./comments-handler.ts";
@@ -843,6 +845,12 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             if (aborted || socket.readyState !== WebSocket.OPEN) return;
           }
 
+          const needsAnchorReconcile = patchDeletesLayers(patch);
+
+          const preReplicaOption = needsAnchorReconcile
+            ? await Effect.runPromise(Effect.option(store.currentReplica(client.roomId)))
+            : Option.none();
+
           const committed = await Effect.runPromise(
             store.commitPatch(client.roomId, patch).pipe(
               Effect.match({
@@ -874,6 +882,22 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             sendJson(socket, accepted);
           } else {
             broadcast(client.roomId, accepted);
+
+            if (Option.isSome(preReplicaOption)) {
+              const postReplicaOption = await Effect.runPromise(
+                Effect.option(store.currentReplica(client.roomId)),
+              );
+
+              if (Option.isSome(postReplicaOption)) {
+                await reconcileDeletedLayerAnchors(
+                  commentStore,
+                  client.roomId,
+                  preReplicaOption.value,
+                  postReplicaOption.value,
+                  (message) => broadcast(client.roomId, message),
+                );
+              }
+            }
           }
         },
         PushComment: async ({ mutation }) => {

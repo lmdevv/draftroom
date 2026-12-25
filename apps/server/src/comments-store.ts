@@ -4,6 +4,7 @@ import {
   applyCommentAction,
   authorizeCommentAction,
   canonicalJson,
+  ClientId,
   CommentAction,
   CommentAnchor,
   CommentAttachmentId,
@@ -24,12 +25,14 @@ import {
   DEFAULT_MAX_ROOM_COMMENT_THREADS,
   isValidCommentAttachmentDataUrl,
   MAX_ATTACHMENT_BYTES,
+  OperationSeq,
   type CommentAttachment,
   type CommentMessage,
   type CommentMutation,
   type CommentNotFoundError,
   type CommentReaction,
   type CommentUnauthorizedError,
+  type PageId,
   type RoomId,
 } from "@draftroom/core";
 import { toAuthorSnapshot, type CommentAuthor } from "./comments-author.ts";
@@ -214,6 +217,13 @@ export interface CommentStore {
     | CommentNotFoundError
     | StorageError
   >;
+  readonly recordServerAnchorFallback: (
+    roomId: RoomId,
+    threadId: CommentThreadId,
+    fallbackPageId: PageId,
+    fallbackX: number,
+    fallbackY: number,
+  ) => Effect.Effect<ConfirmedCommentEvent | null, RoomNotFound | StorageError>;
 }
 
 function sqlEffect<A>(operation: string, fn: () => A): Effect.Effect<A, StorageError> {
@@ -1515,6 +1525,106 @@ export function openCommentStore(
     );
   });
 
+  const serverSystemAuthor: CommentAuthorSnapshot = {
+    id: CommentAuthorId.make("system:server"),
+    name: "Server",
+    color: "#64748b",
+  };
+
+  const recordServerAnchorFallback = Effect.fn("commentStore.recordServerAnchorFallback")(
+    function* (
+      roomId: RoomId,
+      threadId: CommentThreadId,
+      fallbackPageId: PageId,
+      fallbackX: number,
+      fallbackY: number,
+    ) {
+      yield* sqlEffect("beginFallbackTx", () => {
+        db.exec("BEGIN IMMEDIATE");
+      });
+
+      const body = Effect.gen(function* () {
+        yield* requireRoom(roomId);
+        const existingThread = yield* loadSingleThread(roomId, threadId);
+
+        if (existingThread === undefined || existingThread.anchor.kind !== "layer") {
+          return null;
+        }
+
+        if (
+          existingThread.anchor.fallbackPageId === fallbackPageId &&
+          Math.abs(existingThread.anchor.fallbackX - fallbackX) < 0.01 &&
+          Math.abs(existingThread.anchor.fallbackY - fallbackY) < 0.01
+        ) {
+          return null;
+        }
+
+        const nextAnchor: CommentAnchor = {
+          ...existingThread.anchor,
+          fallbackPageId,
+          fallbackX,
+          fallbackY,
+        };
+
+        const anchorJson = yield* decodeStorageSchema(
+          "encodeFallbackAnchor",
+          encodeAnchor(nextAnchor),
+        );
+
+        const currentSeq = yield* currentCommentSeq(roomId);
+        const nextSeq = CommentSeq.make(currentSeq + 1);
+        const now = Date.now();
+
+        const action = CommentAction.cases.UpdateAnchorFallback.make({
+          threadId,
+          fallbackPageId,
+          fallbackX,
+          fallbackY,
+        });
+
+        const opId = {
+          clientId: ClientId.make("server"),
+          seq: OperationSeq.make(nextSeq),
+        };
+
+        const event: ConfirmedCommentEvent = {
+          seq: nextSeq,
+          opId,
+          author: serverSystemAuthor,
+          timestamp: now,
+          action,
+        };
+
+        const encodedEvent = yield* decodeStorageSchema("encodeFallbackEvent", encodeEvent(event));
+
+        yield* sqlEffect("writeServerAnchorFallback", () => {
+          stmtUpdateThreadAnchor.run(anchorJson, roomId, threadId);
+          stmtUpsertRoomMeta.run(roomId, nextSeq, now);
+          stmtInsertEvent.run(roomId, nextSeq, opId.clientId, opId.seq, encodedEvent, now);
+
+          const pruneCutoff = nextSeq - maxEventLogSize;
+
+          if (pruneCutoff > 0) stmtPruneOldEvents.run(roomId, pruneCutoff);
+        });
+
+        return event;
+      });
+
+      return yield* body.pipe(
+        Effect.tap(() =>
+          sqlEffect("commitFallbackTx", () => {
+            db.exec("COMMIT");
+          }),
+        ),
+        Effect.onError(() =>
+          Effect.sync(() => {
+            if (db.isTransaction) db.exec("ROLLBACK");
+          }),
+        ),
+      );
+    },
+  );
+
   return {
     seedThreads: (roomId, threads) => roomStore.exclusive(seedThreads(roomId, threads)),
     loadComments: (roomId, sinceSeq) => roomStore.exclusive(loadComments(roomId, sinceSeq)),
@@ -1523,5 +1633,9 @@ export function openCommentStore(
       roomStore.exclusive(getAttachment(roomId, attachmentId)),
     commitComment: (roomId, author, mutation) =>
       roomStore.exclusive(commitComment(roomId, author, mutation)),
+    recordServerAnchorFallback: (roomId, threadId, fallbackPageId, fallbackX, fallbackY) =>
+      roomStore.exclusive(
+        recordServerAnchorFallback(roomId, threadId, fallbackPageId, fallbackX, fallbackY),
+      ),
   };
 }

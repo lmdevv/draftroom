@@ -5,11 +5,16 @@ import {
   CommentAttachmentId,
   CommentSeq,
   CommentThread,
+  normalizeReplica,
+  resolveCommentAnchor,
   RoomId,
   ServerMessage,
   type CommentMutation,
   type CommentRejectReason,
+  type LayerId,
   type OpId,
+  type Replica,
+  type SyncPatch,
 } from "@draftroom/core";
 import type * as Access from "./access.ts";
 import type { CommentAuthor } from "./comments-author.ts";
@@ -159,6 +164,87 @@ export async function syncRoomComments(
   return true;
 }
 
+/** True when a committed patch tombstones a layer or page that may orphan anchored pins. */
+export function patchDeletesLayers(patch: SyncPatch): boolean {
+  return patch.ops.some((op) => (op.op === "layer.alive" || op.op === "page.alive") && !op.value);
+}
+
+/**
+ * Reconcile any layer-anchored comments whose anchored layer disappeared in `postReplica`,
+ * computing each pin's exact last world coordinates from `preReplica` on the server so clients
+ * cannot spoof or race over fallback coordinates.
+ */
+export async function reconcileDeletedLayerAnchors(
+  commentStore: CommentStore,
+  roomId: RoomId,
+  preReplica: Replica,
+  postReplica: Replica,
+  broadcast: (message: ServerMessage) => void,
+): Promise<void> {
+  const threadsResult = await Effect.runPromise(
+    commentStore.listThreads(roomId).pipe(
+      Effect.match({
+        onFailure: () => null,
+        onSuccess: (threads) => threads,
+      }),
+    ),
+  );
+
+  if (threadsResult === null || threadsResult.length === 0) return;
+
+  const layerThreads = threadsResult.filter((thread) => thread.anchor.kind === "layer");
+
+  if (layerThreads.length === 0) return;
+
+  const preDesign = normalizeReplica(preReplica);
+  const postDesign = normalizeReplica(postReplica);
+  const survivingLayers = new Set<LayerId>();
+
+  for (const page of postDesign.pages) {
+    for (const layer of page.layers) survivingLayers.add(layer.id);
+  }
+
+  const updates: {
+    readonly threadId: CommentThread["id"];
+    readonly pageId: (typeof preDesign.pages)[number]["id"];
+    readonly x: number;
+    readonly y: number;
+  }[] = [];
+
+  for (const thread of layerThreads) {
+    if (thread.anchor.kind !== "layer") continue;
+
+    if (survivingLayers.has(thread.anchor.layerId)) continue;
+
+    const resolvedBefore = resolveCommentAnchor(preDesign.pages, thread.anchor);
+
+    if (resolvedBefore.orphaned) continue;
+
+    updates.push({
+      threadId: thread.id,
+      pageId: resolvedBefore.pageId,
+      x: resolvedBefore.x,
+      y: resolvedBefore.y,
+    });
+  }
+
+  if (updates.length === 0) return;
+
+  const events = await Effect.runPromise(
+    Effect.forEach(updates, (update) =>
+      commentStore
+        .recordServerAnchorFallback(roomId, update.threadId, update.pageId, update.x, update.y)
+        .pipe(Effect.orElseSucceed(() => null)),
+    ),
+  );
+
+  for (const event of events) {
+    if (event !== null) {
+      broadcast(ServerMessage.cases.CommentAccepted.make({ event }));
+    }
+  }
+}
+
 /** Validate, rate-limit, authorize, persist, and broadcast one client comment mutation. */
 export async function handlePushComment(
   commentStore: CommentStore,
@@ -168,6 +254,17 @@ export async function handlePushComment(
   transport: CommentTransport,
   rateLimiter?: SlidingWindowLimiter,
 ): Promise<void> {
+  if (Predicate.isTagged(mutation.action, "UpdateAnchorFallback")) {
+    sendCommentReject(
+      transport,
+      mutation.opId,
+      "Unauthorized",
+      "Anchor fallback positions are computed by the server.",
+    );
+
+    return;
+  }
+
   if (rateLimiter !== undefined) {
     const decision = rateLimiter.consume(roomId + ":" + author.id);
 

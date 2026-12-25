@@ -382,7 +382,14 @@ export function authorizeCommentAction(
     CreateThread: () => Effect.void,
     AddReply: () => Effect.void,
     ToggleReaction: () => Effect.void,
-    UpdateAnchorFallback: () => Effect.void,
+    UpdateAnchorFallback: () =>
+      role === "editor" || role === "admin"
+        ? Effect.void
+        : Effect.fail(
+            new CommentUnauthorizedError({
+              reason: "Only editors and admins can update comment anchor fallbacks",
+            }),
+          ),
     SetThreadStatus: () =>
       role === "editor" || role === "admin"
         ? Effect.void
