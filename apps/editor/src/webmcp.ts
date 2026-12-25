@@ -43,6 +43,25 @@ function browserEntry(entry: Entry) {
         "Get styles and weights for one web font family. Installed fonts are not shared.",
     };
 
+  if (entry.name === "write_jsx_component") {
+    const args = Schema.Struct({
+      name: entry.args.fields.name,
+      html: Schema.NonEmptyString,
+      format: Schema.optionalKey(Schema.Literal("html")),
+      props: entry.args.fields.props,
+      targetPageId: entry.args.fields.targetPageId,
+      componentId: entry.args.fields.componentId,
+    });
+
+    return {
+      name: entry.name,
+      description:
+        "Create or update a main component from static HTML markup and optional prop definitions in one undo step.",
+      args,
+      call: Schema.Struct({ name: entry.call.fields.name, arguments: args }),
+    };
+  }
+
   if (entry.name !== "write_html") return entry;
 
   // JSX is normalized by the local server's native parser before it reaches planEdit.

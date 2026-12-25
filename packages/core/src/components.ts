@@ -5,6 +5,7 @@ import {
   ComponentPropId,
   LayerId,
   VariantId,
+  type ComponentLink,
   type ComponentProp,
   Layer,
   validTree,
@@ -446,7 +447,14 @@ export type ComponentCommand =
   | { kind: "option"; id: LayerId; axis: ComponentPropId; value: string }
   | { kind: "switch"; id: LayerId; frame: LayerId }
   | { kind: "override"; id: LayerId; slot: LayerId; value: SlotOverrides }
-  | { kind: "reset"; id: LayerId; field?: { slot: LayerId; key: keyof SlotOverrides } };
+  | { kind: "reset"; id: LayerId; field?: { slot: LayerId; key: keyof SlotOverrides } }
+  | {
+      kind: "resetSlots";
+      id: LayerId;
+      slots?: readonly LayerId[];
+      keys?: readonly (keyof SlotOverrides)[];
+    }
+  | { kind: "link"; id: LayerId; link: ComponentLink | null };
 
 class ComponentError extends Schema.TaggedError<
   ComponentError,
@@ -515,6 +523,30 @@ function reset(
   return Object.keys(rest).length === 0
     ? Struct.omit(overrides, [slot])
     : { ...overrides, [slot]: rest };
+}
+
+function resetSlots(
+  overrides: Overrides,
+  slots: readonly LayerId[],
+  keys: readonly (keyof SlotOverrides)[] | undefined,
+): Overrides {
+  let next = overrides;
+
+  for (const slot of slots) {
+    const existing = next[slot];
+
+    if (existing === undefined) continue;
+
+    if (keys === undefined) {
+      next = Struct.omit(next, [slot]);
+      continue;
+    }
+
+    const rest = Struct.omit(existing, keys);
+    next = Object.keys(rest).length === 0 ? Struct.omit(next, [slot]) : { ...next, [slot]: rest };
+  }
+
+  return next;
 }
 
 function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefined {
@@ -686,6 +718,44 @@ function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefin
         command.field
           ? { ...node, overrides: reset(node.overrides ?? {}, command.field) }
           : Struct.omit(node, ["overrides", "variantProps"]),
+      );
+    case "resetSlots": {
+      if (!node.instanceOf) return undefined;
+      const main = componentIndex(file.pages)?.mains.get(node.instanceOf);
+      const branch = lookup(node.id);
+
+      if (!main || !branch) return undefined;
+
+      if (command.slots !== undefined) {
+        const valid = new Set<LayerId>([main.id]);
+
+        for (const item of branch) {
+          if (item.sourceNodeId !== undefined) valid.add(item.sourceNodeId);
+        }
+
+        if (command.slots.some((slot) => !valid.has(slot))) return undefined;
+      }
+
+      const current = node.overrides ?? {};
+      const targets = command.slots ?? Struct.keys(current);
+      const next = resetSlots(current, targets, command.keys);
+
+      return revise(
+        file,
+        Object.keys(next).length === 0
+          ? Struct.omit(node, ["overrides"])
+          : { ...node, overrides: next },
+      );
+    }
+
+    case "link":
+      if (!node.componentId) return undefined;
+
+      return revise(
+        file,
+        command.link === null
+          ? Struct.omit(node, ["componentLink"])
+          : { ...node, componentLink: command.link },
       );
     case "detach":
       return node.instanceOf ? detachInstance(file, node.id) : undefined;

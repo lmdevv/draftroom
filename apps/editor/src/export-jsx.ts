@@ -1,8 +1,14 @@
-import { Effect } from "effect";
-import { variantValue, type ComponentProp, type Layer } from "@draftroom/core";
+import { Effect, Predicate } from "effect";
+import { variantValue, type ComponentId, type ComponentProp, type Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { tailwindClass } from "./tailwind.ts";
-import { declarations, standalone } from "./export-html.ts";
+import {
+  declarations,
+  standalone,
+  type LinkedComponentTarget,
+  type LinkedInstance,
+  type LinkedPropValue,
+} from "./export-html.ts";
 import type { CSSProperties } from "react";
 
 const attributes = [
@@ -34,16 +40,98 @@ function literal(value: string | CSSProperties) {
   );
 }
 
-/** Keep the original React style values, including numeric units, before CSS serialization. */
-export function exportJsx(
+type LinkedImport = {
+  readonly importPath: string;
+  readonly exportName: string;
+  readonly isDefault: boolean;
+  readonly localName: string;
+};
+
+const jsxIdentifier = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
+
+class ImportCollector {
+  private readonly byKey = new Map<string, LinkedImport>();
+  private readonly usedNames = new Set<string>();
+
+  register(link: LinkedInstance["link"]): string {
+    const isDefault = link.isDefault === true;
+    const key = link.importPath + "\0" + (isDefault ? "default" : "named") + "\0" + link.exportName;
+    const existing = this.byKey.get(key);
+
+    if (existing !== undefined) return existing.localName;
+    let localName = link.exportName;
+    let suffix = 2;
+
+    while (this.usedNames.has(localName)) {
+      localName = link.exportName + String(suffix);
+      suffix += 1;
+    }
+
+    this.usedNames.add(localName);
+    this.byKey.set(key, {
+      importPath: link.importPath,
+      exportName: link.exportName,
+      isDefault,
+      localName,
+    });
+
+    return localName;
+  }
+
+  entries(): readonly LinkedImport[] {
+    return Array.from(this.byKey.values());
+  }
+
+  lines(): readonly string[] {
+    return Array.from(this.byKey.values(), ({ importPath, exportName, isDefault, localName }) => {
+      if (isDefault) return "import " + localName + " from " + literal(importPath) + ";";
+
+      if (localName === exportName)
+        return "import { " + exportName + " } from " + literal(importPath) + ";";
+
+      return "import { " + exportName + " as " + localName + " } from " + literal(importPath) + ";";
+    });
+  }
+}
+
+function formatLinkedProps(entries: readonly LinkedPropValue[]): string {
+  const parts: string[] = [];
+  const spread: string[] = [];
+
+  for (const { name, value } of entries) {
+    const encoded = Predicate.isBoolean(value) ? String(value) : literal(value);
+
+    if (jsxIdentifier.test(name)) parts.push(name + "={" + encoded + "}");
+    else spread.push(literal(name) + ": " + encoded);
+  }
+
+  if (spread.length > 0) parts.push("{...{" + spread.join(", ") + "}}");
+
+  return parts.join(" ");
+}
+
+function serializeTree(
   root: HTMLElement,
   props: ReadonlyMap<HTMLElement, CSSProperties>,
-  styles: "inline" | "tailwind" = "inline",
-  bindings?: ReadonlyMap<Element, { prop: ComponentProp; hidden: boolean }>,
+  styles: "inline" | "tailwind",
+  bindings: ReadonlyMap<Element, { prop: ComponentProp; hidden: boolean }> | undefined,
+  linked: ReadonlyMap<Element, LinkedInstance> | undefined,
+  collector: ImportCollector,
 ): string {
   function serialize(element: Element, depth: number): string {
-    const tag = element.localName;
     const pad = "  ".repeat(depth);
+    const usage = linked?.get(element);
+
+    if (usage !== undefined) {
+      const localName = collector.register(usage.link);
+      const formatted = formatLinkedProps(usage.props);
+
+      return formatted.length === 0
+        ? pad + "<" + localName + " />"
+        : pad + "<" + localName + " " + formatted + " />";
+    }
+
+    const tag = element.localName;
     const pairs = [];
 
     for (const key of attributes) {
@@ -115,18 +203,62 @@ export function exportJsx(
   return serialize(root, 0);
 }
 
+/** Generated JSX markup together with deduplicated imports for linked component instances. */
+export type ExportedJsx = {
+  readonly jsx: string;
+  readonly imports: readonly LinkedImport[];
+};
+
+/** Serialize JSX along with deduplicated import statements for any linked component instances. */
+export function exportLinkedJsx(
+  root: HTMLElement,
+  props: ReadonlyMap<HTMLElement, CSSProperties>,
+  styles: "inline" | "tailwind" = "inline",
+  bindings?: ReadonlyMap<Element, { prop: ComponentProp; hidden: boolean }>,
+  linked?: ReadonlyMap<Element, LinkedInstance>,
+): ExportedJsx {
+  const collector = new ImportCollector();
+  const body = serializeTree(root, props, styles, bindings, linked, collector);
+  const imports = collector.entries();
+
+  if (imports.length === 0) return { jsx: body, imports };
+
+  return { jsx: collector.lines().join("\n") + "\n\n" + body, imports };
+}
+
+/** Keep the original React style values, including numeric units, before CSS serialization. */
+export function exportJsx(
+  root: HTMLElement,
+  props: ReadonlyMap<HTMLElement, CSSProperties>,
+  styles: "inline" | "tailwind" = "inline",
+  bindings?: ReadonlyMap<Element, { prop: ComponentProp; hidden: boolean }>,
+): string {
+  return exportLinkedJsx(root, props, styles, bindings).jsx;
+}
+
+type ExportComponentOptions = {
+  readonly variants?: readonly { readonly scene: Scene; readonly frame: Layer }[];
+  readonly linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>;
+};
+
 /** A reusable module omits editor IDs and includes the font faces used by this branch. */
 export const exportComponent = Effect.fn("jsx.component")(function* (
   scene: Scene,
   node: Layer,
   styles: "inline" | "tailwind",
+  options: ExportComponentOptions = {},
 ) {
   const definitions = node.componentProps ?? [];
 
-  const variants = node.componentId
-    ? Array.from(scene.byId.values()).filter((layer) => layer.variantOf === node.componentId)
-    : [];
+  const variantEntries: readonly { readonly scene: Scene; readonly frame: Layer }[] =
+    options.variants ??
+    (node.componentId !== undefined
+      ? Array.from(scene.byId.values()).flatMap((layer) =>
+          layer.variantOf === node.componentId ? [{ scene, frame: layer }] : [],
+        )
+      : []);
 
+  const variants = variantEntries.map((entry) => entry.frame);
   const axes = definitions.filter((prop) => prop.kind === "variant");
   const lines: string[] = [];
 
@@ -147,15 +279,26 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
     lines.push("};", "", "export default function DraftroomLayer(props: DraftroomProps = {}) {");
   } else lines.push("export default function DraftroomLayer() {");
   const fonts = new Set<string>();
+  const collector = new ImportCollector();
 
-  for (const frame of [...variants, node]) {
-    const { selected, css, props, bindings } = yield* standalone(scene, frame, "tsx", {
-      definitions,
-    });
+  for (const entry of [...variantEntries, { scene, frame: node }]) {
+    const { frame, scene: frameScene } = entry;
+
+    const renderOptions =
+      options.linkedComponents !== undefined
+        ? { definitions, linkedComponents: options.linkedComponents }
+        : { definitions };
+
+    const { selected, css, props, bindings, linked } = yield* standalone(
+      frameScene,
+      frame,
+      "tsx",
+      renderOptions,
+    );
 
     fonts.add(css.textContent);
 
-    const body = exportJsx(selected, props, styles, bindings)
+    const body = serializeTree(selected, props, styles, bindings, linked, collector)
       .split("\n")
       .map((line) => "      " + line);
 
@@ -182,7 +325,11 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
     );
   }
 
+  const importLines = collector.lines();
+  const header = importLines.length > 0 ? [...importLines, ""] : [];
+
   return [
+    ...header,
     ...lines,
     "}",
     "",

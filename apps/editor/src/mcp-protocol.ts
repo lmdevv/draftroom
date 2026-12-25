@@ -1,6 +1,9 @@
 import { Schema } from "effect";
 import {
   ColorToken,
+  ComponentId,
+  ComponentLink,
+  ComponentPropId,
   NumberVariable,
   TypographyToken,
   ThemeModeId,
@@ -65,17 +68,39 @@ const styleFilter = Schema.Struct({
   Schema.makeFilter((filter) => filter.styleName !== undefined || filter.styleValue !== undefined),
 );
 
+const componentRole = Schema.Literals(["component", "variant", "instance"]);
+
 const search = Schema.Struct({
   pageId: Schema.optionalKey(PageId),
   nodeId: Schema.optionalKey(LayerId),
   name: Schema.optionalKey(Schema.String),
   textValue: Schema.optionalKey(Schema.String),
   filters: Schema.optionalKey(Schema.NonEmptyArray(styleFilter)),
+  componentId: Schema.optionalKey(ComponentId),
+  componentName: Schema.optionalKey(Schema.String),
+  role: Schema.optionalKey(componentRole),
+  tokenId: Schema.optionalKey(Schema.NonEmptyString),
+  tokenName: Schema.optionalKey(Schema.String),
 }).check(
   Schema.makeFilter(
     (query) =>
-      query.name !== undefined || query.textValue !== undefined || query.filters !== undefined,
+      query.name !== undefined ||
+      query.textValue !== undefined ||
+      query.filters !== undefined ||
+      query.componentId !== undefined ||
+      query.componentName !== undefined ||
+      query.role !== undefined ||
+      query.tokenId !== undefined ||
+      query.tokenName !== undefined,
   ),
+);
+
+const jsxComponentQuery = Schema.Struct({
+  componentId: Schema.optionalKey(ComponentId),
+  nodeId: Schema.optionalKey(LayerId),
+  styles: Schema.optionalKey(Schema.Literals(["inline", "tailwind"])),
+}).check(
+  Schema.makeFilter((query) => query.componentId !== undefined || query.nodeId !== undefined),
 );
 
 const tree = Schema.Struct({
@@ -117,7 +142,7 @@ export const tools = [
   ),
   tool(
     "find_nodes",
-    "Search by layer name, textValue or style filters. All conditions must match. Use * for wildcards. nodeId scopes a branch and overrides pageId. Defaults to all pages.",
+    "Search by layer name, textValue, CSS style filters, componentId, componentName, role ('component', 'variant' or 'instance'), tokenId or tokenName. All supplied conditions must match. Use * for wildcards. nodeId scopes a branch and overrides pageId. Defaults to all pages.",
     search,
   ),
   tool("get_selection", "Read selected layers and the viewport in canvas coordinates.", empty),
@@ -148,11 +173,16 @@ export const tools = [
   ),
   tool(
     "get_jsx",
-    "Read React JSX with layer IDs and inline styles (default) or Tailwind CSS classes.",
+    "Read React JSX with layer IDs and inline styles (default) or Tailwind CSS classes. Instances of linked components emit their linked import and component props.",
     Schema.Struct({
       nodeId: LayerId,
       styles: Schema.optionalKey(Schema.Literals(["inline", "tailwind"])),
     }),
+  ),
+  tool(
+    "get_jsx_component",
+    "Read a typed React TSX component module, prop definitions, variants and link metadata for a component by componentId or nodeId (main component, variant or instance).",
+    jsxComponentQuery,
   ),
   tool("get_computed_styles", "Read rendered CSS values and dimensions before camera zoom.", batch),
 ] as const;
@@ -202,6 +232,62 @@ const color = tokenSchemas("color", ColorToken.fields);
 const number = tokenSchemas("number", NumberVariable.fields);
 
 const typography = tokenSchemas("typography", TypographyToken.fields);
+
+const propLabel = Schema.NonEmptyString.check(Schema.makeFilter((value) => value === value.trim()));
+
+const componentPropInput = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("variant"),
+    id: Schema.optionalKey(ComponentPropId),
+    name: propLabel,
+    defaultValue: propLabel,
+  }),
+  Schema.Struct({
+    kind: Schema.Literals(["text", "boolean"]),
+    id: Schema.optionalKey(ComponentPropId),
+    name: propLabel,
+    slot: Schema.optionalKey(LayerId),
+    slotName: Schema.optionalKey(Schema.NonEmptyString),
+  }).check(Schema.makeFilter((prop) => prop.slot !== undefined || prop.slotName !== undefined)),
+]);
+
+const writeJsxComponent = Schema.Struct({
+  name: propLabel,
+  html: Schema.optionalKey(Schema.NonEmptyString),
+  jsx: Schema.optionalKey(Schema.NonEmptyString),
+  format: Schema.optionalKey(Schema.Literals(["html", "jsx"])),
+  props: Schema.optionalKey(Schema.Array(componentPropInput)),
+  targetPageId: Schema.optionalKey(PageId),
+  componentId: Schema.optionalKey(ComponentId),
+}).check(
+  Schema.makeFilter(
+    (args) =>
+      (args.html !== undefined) !== (args.jsx !== undefined) &&
+      !(args.jsx !== undefined && args.format === "html"),
+  ),
+);
+
+const propUpdateValue = Schema.Union([Schema.String, Schema.Boolean]);
+
+const propUpdate = Schema.Struct({
+  nodeId: LayerId,
+  props: Schema.Record(Schema.NonEmptyString, propUpdateValue).check(
+    Schema.makeFilter((record) => Object.keys(record).length > 0),
+  ),
+});
+
+const overrideKey = Schema.Literals(["text", "hidden", "opacity", "fill", "typography"]);
+
+const resetOverrides = Schema.Struct({
+  nodeIds: boundedNodeIds(100),
+  slots: Schema.optionalKey(Schema.NonEmptyArray(LayerId)),
+  keys: Schema.optionalKey(Schema.NonEmptyArray(overrideKey)),
+});
+
+const componentLinkUpdate = Schema.Struct({
+  nodeId: LayerId,
+  link: Schema.NullOr(ComponentLink),
+});
 
 /** These calls are only available on a separate file-scoped edit connection. */
 export const editTools = [
@@ -278,6 +364,26 @@ export const editTools = [
     "move_nodes",
     "Move layers across pages in order. Use before, after, or parentId with an optional clamped index. Use a page rootNodeId for its canvas. A null parent keeps the current page.",
     Schema.Struct({ moves: Schema.NonEmptyArray(move) }),
+  ),
+  tool(
+    "write_jsx_component",
+    "Create or update a main component from static HTML or JSX markup and optional prop definitions in one undo step, propagating updates to all existing instances.",
+    writeJsxComponent,
+  ),
+  tool(
+    "update_props",
+    "Update variant, text and boolean prop values on one or more component instances in one undo step without affecting sibling instances.",
+    Schema.Struct({ updates: Schema.NonEmptyArray(propUpdate) }),
+  ),
+  tool(
+    "reset_overrides",
+    "Reset specified slots, override fields, or all overrides on one or more component instances in one undo step.",
+    resetOverrides,
+  ),
+  tool(
+    "set_component_link",
+    "Associate a main component with a code export importPath and exportName (or pass null to clear it) in one undo step.",
+    componentLinkUpdate,
   ),
   tool("delete_nodes", "Delete editable nodes and their descendants.", batch),
 ] as const;

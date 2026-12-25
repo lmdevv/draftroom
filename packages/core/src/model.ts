@@ -422,6 +422,38 @@ const componentProperty = Schema.Union([
 /** Exposed content and visibility read their defaults from the selected frame. */
 export type ComponentProp = typeof componentProperty.Type;
 
+function hasControlChar(value: string) {
+  for (const char of value) {
+    const code = char.codePointAt(0) ?? 0;
+
+    if (code < 32 || code === 127) return true;
+  }
+
+  return false;
+}
+
+/** Validated code export association attached to a main component frame. */
+export const ComponentLink = Schema.Struct({
+  importPath: Schema.NonEmptyString.check(
+    Schema.isMaxLength(256),
+    Schema.makeFilter(
+      (value) =>
+        value === value.trim() &&
+        !hasControlChar(value) &&
+        !/[\s"'`\\<>]/.test(value) &&
+        !/^(?:javascript|data):/i.test(value),
+    ),
+  ),
+  exportName: Schema.NonEmptyString.check(
+    Schema.isMaxLength(120),
+    Schema.isPattern(/^[A-Z][A-Za-z0-9_$]*$/),
+  ),
+  isDefault: Schema.optionalKey(Schema.Boolean),
+});
+
+/** Code import binding for a main component frame. */
+export type ComponentLink = typeof ComponentLink.Type;
+
 const overrides = Schema.Struct({
   text: Schema.optionalKey(Schema.String),
   hidden: Schema.optionalKey(Schema.Boolean),
@@ -452,6 +484,7 @@ export type SlotOverrides = typeof overrides.Type;
 export const Layer = Schema.Struct({
   componentId: Schema.optionalKey(ComponentId),
   componentProps: Schema.optionalKey(Schema.Array(componentProperty)),
+  componentLink: Schema.optionalKey(ComponentLink),
   variantOf: Schema.optionalKey(ComponentId),
   variantId: Schema.optionalKey(VariantId),
   variantProps: Schema.optionalKey(Schema.Record(ComponentPropId, tokenName)),
@@ -508,6 +541,7 @@ export type Layer = typeof Layer.Type;
 const links = [
   "componentId",
   "componentProps",
+  "componentLink",
   "instanceOf",
   "sourceNodeId",
   "overrides",
@@ -703,7 +737,8 @@ export function validTree(doc: Pick<Sheet, "layers">) {
         layer.variantOf === undefined &&
         layer.instanceOf === undefined) ||
       (layer.overrides !== undefined && layer.instanceOf === undefined) ||
-      (layer.componentProps !== undefined && layer.componentId === undefined)
+      (layer.componentProps !== undefined && layer.componentId === undefined) ||
+      (layer.componentLink !== undefined && layer.componentId === undefined)
     )
       return false;
 

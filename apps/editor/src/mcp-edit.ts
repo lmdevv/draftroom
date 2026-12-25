@@ -19,6 +19,7 @@ import {
 import { editable, indexFile, pageSheet, reject, replaceLayers, type Page } from "./mcp-pages.ts";
 import { nextArtboardX } from "./artboard.ts";
 import { measureSheet } from "./measure-sheet.tsx";
+import { planComponentEdit } from "./mcp-components.ts";
 import { planTokens } from "./mcp-tokens.ts";
 import { reorder } from "./mcp-move.ts";
 import { importHtml } from "./import-html.ts";
@@ -75,7 +76,11 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
         | "arrange_pages"
         | "move_nodes"
         | "create_tokens"
-        | "set_tokens";
+        | "set_tokens"
+        | "write_jsx_component"
+        | "update_props"
+        | "reset_overrides"
+        | "set_component_link";
     }
   >,
   sheet: Sheet,
@@ -205,6 +210,14 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
 ) {
   if (call.name === "create_tokens" || call.name === "set_tokens")
     return yield* planTokens(file, call);
+
+  if (
+    call.name === "write_jsx_component" ||
+    call.name === "update_props" ||
+    call.name === "reset_overrides" ||
+    call.name === "set_component_link"
+  )
+    return yield* planComponentEdit(call, file, stage);
 
   if (call.name === "create_page") {
     const pageId = PageId.make(crypto.randomUUID());

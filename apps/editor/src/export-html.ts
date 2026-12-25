@@ -11,8 +11,12 @@ import {
   resizeArtboardToWidth,
   sortBreakpoints,
   typographyOf,
+  variantValue,
+  type ComponentId,
+  type ComponentLink,
   type ComponentProp,
   type Camera,
+  type DesignFile,
   type Layer,
   type LayerId,
 } from "@draftroom/core";
@@ -228,12 +232,103 @@ function buildResponsiveExport(scene: Scene, source: Layer): ResponsiveExport | 
   return { scene: baseScene, root: baseRoot, targets, css: lines.join("\n") };
 }
 
+/** Main component and its code export association used during linked JSX emission. */
+export type LinkedComponentTarget = {
+  readonly main: Layer;
+  readonly link: ComponentLink;
+};
+
+/** Resolved component prop name and active value for one linked instance. */
+export type LinkedPropValue = {
+  readonly name: string;
+  readonly value: string | boolean;
+};
+
+/** Code link and resolved instance props attached to a rendered placeholder element. */
+export type LinkedInstance = {
+  readonly link: ComponentLink;
+  readonly props: readonly LinkedPropValue[];
+};
+
+/** Index all main components in the file that carry a code export link. */
+export function linkedComponentIndex(
+  file: DesignFile,
+): ReadonlyMap<ComponentId, LinkedComponentTarget> {
+  const index = new Map<ComponentId, LinkedComponentTarget>();
+
+  for (const page of file.pages) {
+    for (const layer of page.layers) {
+      if (layer.componentId !== undefined && layer.componentLink !== undefined) {
+        index.set(layer.componentId, { main: layer, link: layer.componentLink });
+      }
+    }
+  }
+
+  return index;
+}
+
+function findSlotLayer(
+  scene: Scene,
+  instance: Layer,
+  mainId: LayerId,
+  slot: LayerId,
+): Layer | undefined {
+  if (slot === mainId) return instance;
+  const stack: Layer[] = [...(scene.children.get(instance.id) ?? [])];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (current === undefined) break;
+
+    if (current.sourceNodeId === slot) return current;
+    const children = scene.children.get(current.id);
+
+    if (children === undefined) continue;
+
+    for (const child of children) stack.push(child);
+  }
+
+  return undefined;
+}
+
+function resolveInstanceProps(
+  scene: Scene,
+  instance: Layer,
+  main: Layer,
+): readonly LinkedPropValue[] {
+  const result: LinkedPropValue[] = [];
+
+  for (const prop of main.componentProps ?? []) {
+    if (prop.kind === "variant") {
+      result.push({ name: prop.name, value: variantValue(instance, prop) });
+      continue;
+    }
+
+    const slotLayer = findSlotLayer(scene, instance, main.id, prop.slot);
+
+    if (prop.kind === "text") {
+      result.push({
+        name: prop.name,
+        value: slotLayer?.text ?? instance.overrides?.[prop.slot]?.text ?? "",
+      });
+      continue;
+    }
+
+    const hidden = slotLayer?.hidden ?? instance.overrides?.[prop.slot]?.hidden ?? false;
+    result.push({ name: prop.name, value: !hidden });
+  }
+
+  return result;
+}
+
 function render(
   scene: Scene,
   source: Layer | SampleViewport,
   target: Target,
   definitions: readonly ComponentProp[],
   pixelRatio = 1,
+  linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>,
 ) {
   const responsive =
     target === "html" && !("camera" in source) ? buildResponsiveExport(scene, source) : undefined;
@@ -260,6 +355,7 @@ function render(
 
   const props = new Map<HTMLElement, CSSProperties>();
   const bindings = new Map<Element, { prop: ComponentProp; hidden: boolean }>();
+  const linked = new Map<Element, LinkedInstance>();
 
   function binding(layer: Layer, kind: "text" | "boolean") {
     return definitions.find(
@@ -275,6 +371,24 @@ function render(
   }
 
   function branch(node: Layer, parent?: Layer): HTMLElement {
+    if (
+      (target === "jsx" || target === "tsx") &&
+      node.instanceOf !== undefined &&
+      linkedComponents !== undefined
+    ) {
+      const linkedTarget = linkedComponents.get(node.instanceOf);
+
+      if (linkedTarget !== undefined) {
+        const element = doc.createElement("div");
+        linked.set(element, {
+          link: linkedTarget.link,
+          props: resolveInstanceProps(activeScene, node, linkedTarget.main),
+        });
+
+        return element;
+      }
+    }
+
     const text = node.kind === "Text";
     const element = doc.createElement(text ? "p" : parent === undefined ? "main" : "div");
     element.setAttribute("layer-name", node.name);
@@ -447,12 +561,13 @@ function render(
 
   doc.body.append(selected);
 
-  return { doc, styles, selected, props, bindings, responsiveCss: responsive?.css };
+  return { doc, styles, selected, props, bindings, linked, responsiveCss: responsive?.css };
 }
 
 type RenderOptions = {
   readonly definitions?: readonly ComponentProp[];
   readonly pixelRatio?: number;
+  readonly linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>;
 };
 
 /** Render one layer subtree or visible viewport into an isolated HTML document. */
@@ -463,7 +578,15 @@ export function renderBranch(
   options: RenderOptions = {},
 ) {
   return Effect.try({
-    try: () => render(scene, source, target, options.definitions ?? [], options.pixelRatio ?? 1),
+    try: () =>
+      render(
+        scene,
+        source,
+        target,
+        options.definitions ?? [],
+        options.pixelRatio ?? 1,
+        options.linkedComponents,
+      ),
     catch: () => new HtmlFailure({ reason: "Could not render HTML" }),
   });
 }
@@ -475,7 +598,7 @@ export const standalone = Effect.fn("html.standalone")(function* (
   target: "image" | "html" | "tsx",
   options: RenderOptions = {},
 ) {
-  const { doc, styles, selected, props, bindings, responsiveCss } = yield* renderBranch(
+  const { doc, styles, selected, props, bindings, linked, responsiveCss } = yield* renderBranch(
     scene,
     source,
     target,
@@ -502,7 +625,7 @@ export const standalone = Effect.fn("html.standalone")(function* (
   ].join("\n");
   doc.head.append(css);
 
-  return { doc, selected, css, props, bindings };
+  return { doc, selected, css, props, bindings, linked };
 });
 
 export const exportHtml = Effect.fn("html.export")(function* (scene: Scene, root: Layer) {

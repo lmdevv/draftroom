@@ -5,9 +5,11 @@ import {
   LayerId,
   pageList,
   typographyOf,
+  type ComponentId,
   type DesignFile,
   type Layer,
 } from "@draftroom/core";
+import { bindingReader } from "./mcp-bindings.ts";
 import { declarations } from "./export-html.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { typeStyle } from "./typography.ts";
@@ -149,11 +151,17 @@ function matchingStyles(
   return Array.from(found, ([styleName, styleValue]) => ({ styleName, styleValue }));
 }
 
+type SearchContext = {
+  readonly mains: ReadonlyMap<ComponentId, Layer>;
+  readonly readBindings: ReturnType<typeof bindingReader> | undefined;
+};
+
 function searchPage(
   page: Page,
   query: PreparedSearch,
   root: LayerId | undefined,
   includePage: boolean,
+  context: SearchContext,
 ) {
   const byId = new Map(page.layers.map((item) => [item.id, item]));
   const branch = new Set<LayerId>();
@@ -172,6 +180,57 @@ function searchPage(
       (item.kind !== "Text" || !matches(query.textValue, item.text))
     )
       continue;
+
+    const componentRole =
+      item.componentId !== undefined
+        ? "component"
+        : item.variantOf !== undefined
+          ? "variant"
+          : item.instanceOf !== undefined
+            ? "instance"
+            : undefined;
+
+    const componentId = item.componentId ?? item.variantOf ?? item.instanceOf;
+    const main = componentId === undefined ? undefined : context.mains.get(componentId);
+
+    if (query.componentId !== undefined && componentId !== query.componentId) continue;
+
+    if (query.role !== undefined && componentRole !== query.role) continue;
+
+    if (
+      query.componentName !== undefined &&
+      (main === undefined || !matches(query.componentName, main.name))
+    )
+      continue;
+
+    const tokenMatches: Schema.JsonObject[] = [];
+
+    if (context.readBindings !== undefined) {
+      const { bindings } = context.readBindings(item);
+      let idMatched = query.tokenId === undefined;
+      let nameMatched = query.tokenName === undefined;
+
+      for (const [property, binding] of Object.entries(bindings)) {
+        const matchesId = query.tokenId !== undefined && binding.id === query.tokenId;
+        const matchesName = query.tokenName !== undefined && matches(query.tokenName, binding.name);
+
+        if (matchesId) idMatched = true;
+
+        if (matchesName) nameMatched = true;
+
+        if (matchesId || matchesName) {
+          tokenMatches.push({
+            tokenProperty: property,
+            tokenKind: binding.kind,
+            tokenId: binding.id,
+            tokenName: binding.name,
+          });
+        }
+      }
+
+      if (!idMatched || !nameMatched) continue;
+    }
+
     const parent = item.parent === null ? undefined : byId.get(item.parent);
     const styles = query.filters === undefined ? [] : matchingStyles(query.filters, item, parent);
 
@@ -188,8 +247,14 @@ function searchPage(
     }
 
     if (includePage) location.push(page.name);
-    const matched = query.textValue === undefined ? styles : [...styles, { textValue: item.text }];
-    results.push({
+
+    const matched: Schema.JsonObject[] = [...styles];
+
+    if (query.textValue !== undefined) matched.push({ textValue: item.text });
+
+    for (const entry of tokenMatches) matched.push(entry);
+
+    const base = {
       id: item.id,
       name: item.name,
       component: item.kind,
@@ -198,7 +263,18 @@ function searchPage(
       artboardId: top.kind === "Frame" && top.group !== true ? top.id : null,
       location: location.toReversed(),
       matched,
-    });
+    };
+
+    if (componentId !== undefined && componentRole !== undefined) {
+      results.push({
+        ...base,
+        componentId,
+        componentRole,
+        componentName: main?.name ?? item.name,
+      });
+    } else {
+      results.push(base);
+    }
   }
 
   return results;
@@ -223,6 +299,22 @@ export const findNodes = Effect.fn("mcp.findNodes")(function* (file: DesignFile,
 
   if (pages.length === 0) return yield* new SearchScopeNotFound();
 
+  const mains = new Map<ComponentId, Layer>();
+
+  for (const page of file.pages) {
+    for (const layer of page.layers) {
+      if (layer.componentId !== undefined) mains.set(layer.componentId, layer);
+    }
+  }
+
+  const context: SearchContext = {
+    mains,
+    readBindings:
+      query.tokenId !== undefined || query.tokenName !== undefined
+        ? bindingReader(file)
+        : undefined,
+  };
+
   const prepared = { ...query, filters: query.filters?.map(prepareFilter) };
 
   const nodes = pages.flatMap((page) =>
@@ -231,6 +323,7 @@ export const findNodes = Effect.fn("mcp.findNodes")(function* (file: DesignFile,
       prepared,
       pageRoot === undefined ? nodeId : undefined,
       nodeId === undefined && pageId === undefined,
+      context,
     ),
   );
 

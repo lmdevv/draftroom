@@ -1,7 +1,8 @@
 import { assert, it } from "@effect/vitest";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import {
   LayerId,
+  ComponentLink,
   ComponentPropId,
   PageId,
   newLayer,
@@ -358,5 +359,116 @@ it.effect("independent nested overrides survive ancestor edits and freeze when d
     assert.equal(get(edited, resolved.id).fontSize, 33);
     assert.equal(get(edited, resolved.id).text, "Outer");
     assert.equal(get(edited, first, title.id).fontSize, 46);
+  }),
+);
+
+it.effect("validates, persists and clears component links and resets targeted override slots", () =>
+  Effect.gen(function* () {
+    const base = yield* promote;
+
+    const linked = yield* changeComponent(base, {
+      kind: "link",
+      id: card.id,
+      link: { importPath: "@acme/ui/card", exportName: "Card" },
+    });
+
+    assert.deepEqual(get(linked, card.id).componentLink, {
+      importPath: "@acme/ui/card",
+      exportName: "Card",
+    });
+    assert.deepEqual(yield* readDesign(yield* writeDesign(linked)), linked);
+
+    const paired = yield* place(linked, first);
+    assert.isUndefined(get(paired, first).componentLink);
+
+    const overridden = yield* changeComponent(
+      yield* changeComponent(paired, {
+        kind: "override",
+        id: first,
+        slot: title.id,
+        value: { text: "Custom", hidden: true },
+      }),
+      {
+        kind: "override",
+        id: first,
+        slot: card.id,
+        value: { opacity: 0.5 },
+      },
+    );
+
+    const partial = yield* changeComponent(overridden, {
+      kind: "resetSlots",
+      id: first,
+      slots: [title.id],
+      keys: ["text"],
+    });
+
+    assert.equal(get(partial, first, title.id).text, title.text);
+    assert.isTrue(get(partial, first, title.id).hidden);
+    assert.equal(get(partial, first).opacity, 0.5);
+
+    const clearedSlot = yield* changeComponent(partial, {
+      kind: "resetSlots",
+      id: first,
+      slots: [title.id],
+    });
+
+    assert.isFalse(get(clearedSlot, first, title.id).hidden);
+    assert.equal(get(clearedSlot, first).opacity, 0.5);
+
+    assert.isTrue(
+      yield* Effect.isFailure(
+        changeComponent(clearedSlot, {
+          kind: "resetSlots",
+          id: first,
+          slots: [LayerId.make("absent")],
+        }),
+      ),
+    );
+
+    const unlinked = yield* changeComponent(clearedSlot, {
+      kind: "link",
+      id: card.id,
+      link: null,
+    });
+
+    assert.isUndefined(get(unlinked, card.id).componentLink);
+    assert.isTrue(
+      yield* Effect.isFailure(
+        changeComponent(unlinked, {
+          kind: "link",
+          id: first,
+          link: { importPath: "./Card", exportName: "Card" },
+        }),
+      ),
+    );
+
+    assert.isTrue(
+      yield* Effect.isFailure(
+        readDesign(
+          JSON.stringify({
+            ...sheet,
+            layers: [
+              card,
+              title,
+              { ...board, componentLink: { importPath: "./Board", exportName: "Board" } },
+            ],
+          }),
+        ),
+      ),
+    );
+
+    assert.isFalse(Schema.is(ComponentLink)({ importPath: "./card", exportName: "lowercase" }));
+    assert.isFalse(
+      Schema.is(ComponentLink)({ importPath: "javascript:alert(1)", exportName: "X" }),
+    );
+    assert.isFalse(Schema.is(ComponentLink)({ importPath: "./bad path", exportName: "Card" }));
+    assert.isTrue(
+      Schema.is(ComponentLink)({
+        importPath: "@/components/Card.tsx",
+        exportName: "Card",
+        isDefault: true,
+      }),
+    );
   }),
 );

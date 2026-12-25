@@ -142,11 +142,30 @@ function connection(socket: WebSocket, mode: SessionMode) {
 type Tab = ReturnType<typeof connection>;
 
 const prepare = Effect.fn("mcp.prepare")(function* (call: typeof BridgeCall.Type) {
-  if (call.name !== "write_html" || call.arguments.format !== "jsx") return call;
-  const { targetNodeId, mode } = call.arguments;
-  const html = yield* staticJsx(call.arguments.html);
+  if (call.name === "write_html" && call.arguments.format === "jsx") {
+    const { targetNodeId, mode } = call.arguments;
+    const html = yield* staticJsx(call.arguments.html);
 
-  return { name: call.name, arguments: { targetNodeId, mode, html } } as const;
+    return { name: call.name, arguments: { targetNodeId, mode, html } } as const;
+  }
+
+  if (
+    call.name === "write_jsx_component" &&
+    (call.arguments.jsx !== undefined || call.arguments.format === "jsx")
+  ) {
+    const source = call.arguments.jsx ?? call.arguments.html;
+
+    if (source === undefined) return call;
+    const html = yield* staticJsx(source);
+    const { jsx: _jsx, format: _format, ...rest } = call.arguments;
+
+    return {
+      name: call.name,
+      arguments: { ...rest, html, format: "html" as const },
+    } as const;
+  }
+
+  return call;
 });
 
 // The lower-level SDK server accepts JSON schemas generated from the same Effect codecs as the editor.

@@ -162,7 +162,14 @@ export function McpConnection(editor: LiveEditor) {
       }
 
       const batch = yield* planEdit(call, editor.design, stage);
-      const { sheet: next, design } = yield* session.edit(access, editor.design, batch.design);
+      const propagated = "propagated" in batch && batch.propagated;
+
+      const { sheet: next, design } = yield* session.edit(
+        access,
+        editor.design,
+        batch.design,
+        propagated ? { propagated: true } : undefined,
+      );
 
       if (batch.kind !== "pages") {
         setActivity((current) => ({
@@ -175,7 +182,7 @@ export function McpConnection(editor: LiveEditor) {
         }));
       }
 
-      if (batch.kind === "layers" || batch.kind === "move") {
+      if (batch.kind === "layers" || batch.kind === "move" || batch.kind === "component") {
         const remaining = new Set(next.layers.map((item) => item.id));
         const missing = editor.selection.difference(remaining);
 
@@ -193,17 +200,17 @@ export function McpConnection(editor: LiveEditor) {
           });
         });
 
-      if (batch.kind === "tokens") return { data: tokenLists(batch.design) };
+      if (batch.kind === "tokens") return { data: tokenLists(design) };
 
       if (batch.kind === "pages") {
-        const pages = describePages(batch.design);
+        const pages = describePages(design);
 
         return { data: "pageId" in batch ? { pages, pageId: batch.pageId } : { pages } };
       }
 
       // A readback failure cannot turn a committed edit into a rejected batch.
-      const { owners, layers } = indexFile(batch.design);
-      const layout = layoutsFor(batch.design, stage);
+      const { owners, layers } = indexFile(design);
+      const layout = layoutsFor(design, stage);
       const nodes: Schema.JsonObject[] = [];
       let measured = rendered.current === next;
 
@@ -237,6 +244,29 @@ export function McpConnection(editor: LiveEditor) {
       if (batch.kind === "move")
         return { data: { ...data, moves: batch.moves, affectedParents: batch.affectedParents } };
 
+      if (batch.kind === "component")
+        return {
+          data: {
+            ...data,
+            componentId: batch.componentId,
+            nodeId: batch.nodeId,
+            pageId: batch.pageId,
+            name: batch.name,
+            props: [...batch.props],
+            updatedInstances: [...batch.updatedInstances],
+          },
+        };
+
+      if (batch.kind === "componentLink")
+        return {
+          data: {
+            ...data,
+            nodeId: batch.nodeId,
+            componentId: batch.componentId,
+            link: batch.link,
+          },
+        };
+
       return { data };
     });
 
@@ -251,6 +281,8 @@ export function McpConnection(editor: LiveEditor) {
               SearchScopeNotFound: () => ({ code: "SearchScopeNotFound" }),
               NodeHidden: ({ nodeId }) => ({ code: "NodeHidden", nodeId }),
               NodeNotFound: ({ nodeId }) => ({ code: "NodeNotFound", nodeId }),
+              NotAComponent: ({ nodeId }) => ({ code: "NotAComponent", nodeId }),
+              ComponentError: ({ reason }) => ({ code: "InvalidComponent", reason }),
               TimeoutError: () => ({ code: "PdfTimeout" }),
               PdfFailure: () => ({ code: "PdfFailed" }),
               InvalidPdfExport: ({ reason }) => ({ code: reason }),
