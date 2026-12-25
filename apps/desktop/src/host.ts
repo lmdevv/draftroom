@@ -2,7 +2,7 @@ import { createServer, type ServerResponse, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { extname, join } from "node:path";
 import { WebSocket, WebSocketServer } from "ws";
-import { Effect, Redacted, Schema, Predicate } from "effect";
+import { Effect, Option, Redacted, Schema, Predicate } from "effect";
 import { createMcpBridge } from "@draftroom/editor/server/mcp";
 import {
   DesktopEvent,
@@ -13,6 +13,7 @@ import { bytes } from "./disk.ts";
 import { disk, windowState } from "./window-state.ts";
 import { documents } from "./documents.ts";
 import { localFonts } from "./local-fonts.ts";
+import { createRecoveryStore, type RecoveryRecord } from "./recovery.ts";
 import { shellHtml, shellScript } from "./shell-html.ts";
 
 class StartupError extends Schema.TaggedError<StartupError, { readonly brand: unique symbol }>()(
@@ -33,11 +34,35 @@ const types = new Map([
   [".png", "image/png"],
 ]);
 
+/** Live in-memory document snapshot retained across renderer reload and crash recovery. */
+type TabSnapshot = {
+  readonly title: string;
+  readonly path: string;
+  readonly source: string;
+  readonly dirty: boolean;
+  readonly conflict: boolean;
+};
+
 type TabDocumentSession = {
   readonly files: ReturnType<typeof documents>;
   socket: WebSocket | undefined;
   pendingOpen: string | undefined;
+  snapshot: TabSnapshot | undefined;
 };
+
+const decodeClientRequest = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopRequest), {
+  onExcessProperty: "error",
+});
+
+const decodeDocName = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Struct({ name: Schema.String })),
+);
+
+function titleFromSource(source: string, fallback = "Untitled"): string {
+  const parsed = decodeDocName(source);
+
+  return Option.isSome(parsed) && parsed.value.name.length > 0 ? parsed.value.name : fallback;
+}
 
 function respond(res: ServerResponse, path: string | undefined) {
   const type = path === undefined ? undefined : types.get(extname(path).toLowerCase());
@@ -62,8 +87,16 @@ function respond(res: ServerResponse, path: string | undefined) {
   );
 }
 
-function listen(server: Server) {
-  return Effect.callback<string, StartupError>((resume) => {
+type BoundAddress = {
+  readonly address: string;
+  readonly port: number;
+  readonly fallbackFrom: number | undefined;
+};
+
+function listen(server: Server, preferredPort: number) {
+  return Effect.callback<BoundAddress, StartupError>((resume) => {
+    let fallbackFrom: number | undefined;
+
     const fail = () =>
       resume(
         Effect.fail(
@@ -71,14 +104,36 @@ function listen(server: Server) {
         ),
       );
 
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", () => {
+    const onError = (error: NodeJS.ErrnoException) => {
+      if (error.code === "EADDRINUSE" && preferredPort !== 0 && fallbackFrom === undefined) {
+        fallbackFrom = preferredPort;
+        server.listen(0, "127.0.0.1");
+
+        return;
+      }
+
+      server.off("error", onError);
+      server.off("listening", onListening);
+      fail();
+    };
+
+    const onListening = () => {
       const address = server.address();
+      server.off("error", onError);
 
       if (address === null || Predicate.isString(address)) return fail();
-      server.off("error", fail);
-      resume(Effect.succeed("127.0.0.1:" + String(address.port)));
-    });
+      resume(
+        Effect.succeed({
+          address: "127.0.0.1:" + String(address.port),
+          port: address.port,
+          fallbackFrom,
+        }),
+      );
+    };
+
+    server.on("error", onError);
+    server.once("listening", onListening);
+    server.listen(preferredPort, "127.0.0.1");
   });
 }
 
@@ -104,6 +159,7 @@ function createHost(
   index: string,
   settings: Effect.Success<ReturnType<typeof windowState>>,
   catalog: Effect.Success<ReturnType<typeof localFonts>>,
+  recovery: ReturnType<typeof createRecoveryStore>,
 ) {
   const key = Redacted.make(crypto.randomUUID());
   const mcp = createMcpBridge();
@@ -112,6 +168,30 @@ function createHost(
   const sockets = new Set<Duplex>();
   const printDocuments = new Map<string, string>();
   let host = "";
+  let portWarning: string | undefined;
+
+  function persistRecovery(tabId: string, entry: TabDocumentSession) {
+    const snap = entry.snapshot;
+
+    if (snap === undefined || !snap.dirty) {
+      Effect.runFork(recovery.remove(tabId).pipe(Effect.catchTag("DiskError", () => Effect.void)));
+
+      return;
+    }
+
+    const record: RecoveryRecord = {
+      tabId,
+      title: snap.title,
+      path: snap.path,
+      source: snap.source,
+      dirty: snap.dirty,
+      conflict: snap.conflict,
+      diskBaseline: entry.files.diskBaseline(),
+      savedAt: Date.now(),
+    };
+
+    Effect.runFork(recovery.save(record).pipe(Effect.catchTag("DiskError", () => Effect.void)));
+  }
 
   function getOrCreateSession(tabId: string): TabDocumentSession {
     const existing = sessions.get(tabId);
@@ -120,15 +200,74 @@ function createHost(
 
     const entry: TabDocumentSession = {
       files: documents(settings, (message) => {
+        if (DesktopEvent.guards.Opened(message)) {
+          entry.snapshot = {
+            title: titleFromSource(message.source),
+            path: message.path,
+            source: message.source,
+            dirty: false,
+            conflict: false,
+          };
+          persistRecovery(tabId, entry);
+        } else if (DesktopEvent.guards.Saved(message)) {
+          if (entry.snapshot !== undefined) {
+            entry.snapshot = {
+              ...entry.snapshot,
+              path: message.path,
+              dirty: false,
+              conflict: false,
+            };
+          }
+
+          persistRecovery(tabId, entry);
+        } else if (DesktopEvent.guards.Changed(message)) {
+          if (entry.snapshot !== undefined) {
+            entry.snapshot = { ...entry.snapshot, conflict: true };
+            persistRecovery(tabId, entry);
+          }
+        } else if (DesktopEvent.guards.Kept(message)) {
+          if (entry.snapshot !== undefined) {
+            entry.snapshot = { ...entry.snapshot, conflict: false, dirty: true };
+            persistRecovery(tabId, entry);
+          }
+        }
+
         if (entry.socket?.readyState === WebSocket.OPEN) entry.socket.send(JSON.stringify(message));
       }),
       socket: undefined,
       pendingOpen: undefined,
+      snapshot: undefined,
     };
 
     sessions.set(tabId, entry);
 
     return entry;
+  }
+
+  function updateTabSnapshot(tabId: string, snapshot: TabSnapshot) {
+    const entry = getOrCreateSession(tabId);
+    entry.snapshot = snapshot;
+    persistRecovery(tabId, entry);
+  }
+
+  function seedRecoveredTab(tabId: string, record: RecoveryRecord) {
+    const entry = getOrCreateSession(tabId);
+    entry.snapshot = {
+      title: record.title,
+      path: record.path,
+      source: record.source,
+      dirty: record.dirty,
+      conflict: record.conflict,
+    };
+    entry.files.restoreActive(record.path, record.diskBaseline, record.dirty);
+
+    if (record.tabId !== tabId) {
+      Effect.runFork(
+        recovery.remove(record.tabId).pipe(Effect.catchTag("DiskError", () => Effect.void)),
+      );
+    }
+
+    persistRecovery(tabId, entry);
   }
 
   function dispatchToTab(tabId: string, command: typeof DesktopCommand.Type) {
@@ -153,6 +292,7 @@ function createHost(
     sessions.delete(tabId);
     entry.socket?.terminate();
     Effect.runFork(entry.files.close());
+    Effect.runFork(recovery.remove(tabId).pipe(Effect.catchTag("DiskError", () => Effect.void)));
   }
 
   function isTabDirty(tabId: string): boolean {
@@ -286,7 +426,31 @@ function createHost(
       });
       ws.on("message", (data, binary) => {
         if (binary || !Buffer.isBuffer(data)) return ws.terminate();
-        entry.files.receive(data.toString("utf8"));
+        const text = data.toString("utf8");
+        const parsed = decodeClientRequest(text);
+
+        if (Option.isSome(parsed)) {
+          if (DesktopRequest.guards.Snapshot(parsed.value)) {
+            const snap = parsed.value;
+            entry.snapshot = {
+              title: titleFromSource(snap.source),
+              path: snap.path,
+              source: snap.source,
+              dirty: snap.dirty,
+              conflict: snap.conflict,
+            };
+            persistRecovery(tabId, entry);
+
+            return;
+          }
+
+          if (DesktopRequest.guards.Detach(parsed.value)) {
+            entry.snapshot = undefined;
+            persistRecovery(tabId, entry);
+          }
+        }
+
+        entry.files.receive(text);
       });
       ws.send(
         JSON.stringify(
@@ -297,51 +461,86 @@ function createHost(
         ),
       );
 
+      if (portWarning !== undefined) {
+        ws.send(JSON.stringify(DesktopEvent.cases.Warning.make({ message: portWarning })));
+      }
+
       if (entry.pendingOpen !== undefined) {
         const queued = entry.pendingOpen;
         entry.pendingOpen = undefined;
         entry.files.receive(JSON.stringify(DesktopRequest.cases.Open.make({ path: queued })));
+      } else if (entry.snapshot !== undefined) {
+        ws.send(
+          JSON.stringify(
+            DesktopEvent.cases.Restored.make({
+              path: entry.snapshot.path,
+              source: entry.snapshot.source,
+              dirty: entry.snapshot.dirty,
+              conflict: entry.snapshot.conflict,
+              recent: settings.current().recent,
+            }),
+          ),
+        );
+        entry.files.recheck();
       }
     });
   });
 
   return {
-    start: listen(server).pipe(
-      Effect.map((address) => {
-        host = address;
+    start: Effect.gen(function* () {
+      const preferredPort = settings.preferredPort();
+      const bound = yield* listen(server, preferredPort);
+      host = bound.address;
 
-        return {
-          url: Redacted.make("http://" + host + "/#" + Redacted.value(key)),
-          tabUrl: (tabId: string) =>
-            Redacted.make(
-              "http://" + host + "/?tab=" + encodeURIComponent(tabId) + "#" + Redacted.value(key),
-            ),
-          shellUrl: () => Redacted.make("http://" + host + "/shell#" + Redacted.value(key)),
-          origin: "http://" + host,
-          bounds: settings.current().bounds,
-          recent: () => settings.current().recent,
-          onRecentChange: settings.onRecentChange,
-          moveBounds: settings.move,
-          dispatch: (command: typeof DesktopCommand.Type) => dispatchToTab("default", command),
-          dispatchToTab,
-          openFileInTab,
-          disposeTab,
-          isTabDirty,
-          dirty: anyDirty,
-          registerPrintDocument: (html: string) => {
-            const token = crypto.randomUUID();
-            printDocuments.set(token, html);
+      if (bound.fallbackFrom !== undefined) {
+        portWarning =
+          "Port " +
+          String(bound.fallbackFrom) +
+          " is already in use; Draftroom is running on port " +
+          String(bound.port) +
+          " for this session.";
+        process.stderr.write(portWarning + "\n");
+      } else if (settings.current().port === undefined) {
+        yield* settings.setPort(bound.port).pipe(Effect.catchTag("DiskError", () => Effect.void));
+      }
 
-            return {
-              url: "http://" + host + "/print/" + token,
-              dispose: () => {
-                printDocuments.delete(token);
-              },
-            };
-          },
-        };
-      }),
-    ),
+      return {
+        url: Redacted.make("http://" + host + "/#" + Redacted.value(key)),
+        tabUrl: (tabId: string) =>
+          Redacted.make(
+            "http://" + host + "/?tab=" + encodeURIComponent(tabId) + "#" + Redacted.value(key),
+          ),
+        shellUrl: () => Redacted.make("http://" + host + "/shell#" + Redacted.value(key)),
+        origin: "http://" + host,
+        port: bound.port,
+        portWarning,
+        bounds: settings.current().bounds,
+        recent: () => settings.current().recent,
+        onRecentChange: settings.onRecentChange,
+        moveBounds: settings.move,
+        dispatch: (command: typeof DesktopCommand.Type) => dispatchToTab("default", command),
+        dispatchToTab,
+        openFileInTab,
+        updateTabSnapshot,
+        seedRecoveredTab,
+        listRecoveries: recovery.list,
+        clearRecoveries: recovery.clearAll,
+        disposeTab,
+        isTabDirty,
+        dirty: anyDirty,
+        registerPrintDocument: (html: string) => {
+          const token = crypto.randomUUID();
+          printDocuments.set(token, html);
+
+          return {
+            url: "http://" + host + "/print/" + token,
+            dispose: () => {
+              printDocuments.delete(token);
+            },
+          };
+        },
+      };
+    }),
     close: () =>
       Effect.gen(function* () {
         mcp.close();
@@ -375,7 +574,8 @@ export const startDesktop = Effect.fn("desktop.start")(function* (directory: str
     .replace("<head>", '<head><meta name="draftroom-desktop" content="1">');
 
   const fonts = yield* localFonts();
-  const host = createHost(dist, html, settings, fonts);
+  const recovery = createRecoveryStore(directory);
+  const host = createHost(dist, html, settings, fonts, recovery);
   yield* Effect.addFinalizer(host.close);
 
   return yield* host.start;

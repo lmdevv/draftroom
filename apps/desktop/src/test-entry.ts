@@ -9,12 +9,19 @@ type ContextMenuSnapshotItem = {
   readonly enabled: boolean;
 };
 
+type QueuedSaveSelection =
+  | string
+  | (SaveFileSelection & { readonly delayMs?: number })
+  | { readonly path: null; readonly delayMs?: number }
+  | null;
+
 type TestHarness = {
   readonly queueOpen: (path: string | null) => void;
-  readonly queueSave: (selection: string | SaveFileSelection | null) => void;
+  readonly queueSave: (selection: QueuedSaveSelection) => void;
   readonly queueConfirm: (answer: boolean) => void;
   readonly queueUnsavedClose: (choice: UnsavedCloseChoice) => void;
   readonly externalUrls: () => readonly string[];
+  readonly infoDialogs: () => readonly { readonly title: string; readonly message: string }[];
   readonly lastContextMenu: () => readonly ContextMenuSnapshotItem[];
   readonly clickContextMenu: (label: string) => boolean;
 };
@@ -25,13 +32,15 @@ declare global {
 
 const openQueue: (string | null)[] = [];
 
-const saveQueue: (string | SaveFileSelection | null)[] = [];
+const saveQueue: QueuedSaveSelection[] = [];
 
-const confirmQueue: boolean[] = [];
+const confirmQueue: boolean[] = process.env.DRAFTROOM_TEST_CONFIRM_STARTUP === "1" ? [true] : [];
 
 const unsavedCloseQueue: UnsavedCloseChoice[] = [];
 
 const externalUrls: string[] = [];
+
+const infoDialogs: { readonly title: string; readonly message: string }[] = [];
 
 let currentContextMenu: readonly TabContextMenuItem[] = [];
 
@@ -50,6 +59,9 @@ globalThis.draftroomTestHarness = {
   },
   externalUrls() {
     return [...externalUrls];
+  },
+  infoDialogs() {
+    return [...infoDialogs];
   },
   lastContextMenu() {
     return currentContextMenu.flatMap((item) =>
@@ -74,17 +86,27 @@ const dialogs: DialogProvider = {
       return Predicate.isString(next) && next.length > 0 ? Option.some(next) : Option.none();
     }),
   saveFile: () =>
-    Effect.sync(() => {
+    Effect.promise(async () => {
       const next = saveQueue.shift();
 
       if (next === null || next === undefined) return Option.none();
 
       if (Predicate.isString(next)) return Option.some({ path: next, overwrite: true });
 
-      return Option.some(next);
+      if (next.delayMs !== undefined && next.delayMs > 0) {
+        await new Promise((done) => setTimeout(done, next.delayMs));
+      }
+
+      if (next.path === null) return Option.none();
+
+      return Option.some({ path: next.path, overwrite: next.overwrite });
     }),
   confirm: () => Effect.sync(() => confirmQueue.shift() === true),
   confirmUnsavedClose: () => Effect.sync(() => unsavedCloseQueue.shift() ?? "cancel"),
+  showInfo: (_parent, options) =>
+    Effect.sync(() => {
+      infoDialogs.push({ title: options.title, message: options.message });
+    }),
 };
 
 async function boot() {

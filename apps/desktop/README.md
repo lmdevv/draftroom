@@ -14,15 +14,18 @@ This builds `@draftroom/editor` and `@draftroom/desktop` and launches Electron. 
 
 - **macOS and standard Linux**: uses the npm `electron` binary downloaded during `pnpm install`.
 - **NixOS**: the dynamically linked npm Electron binary cannot run as-is. Enter `nix develop` (from [flake.nix](../../flake.nix)), which provides `pkgs.electron`, `pkgs.poppler-utils`, and `pkgs.xvfb-run` and sets `ELECTRON_OVERRIDE_DIST_PATH="${pkgs.electron.dist}"` and `ELECTRON_SKIP_BINARY_DOWNLOAD=1`. You can also set `DRAFTROOM_ELECTRON` to a specific executable path.
-- **Profile directory**: set `DRAFTROOM_PROFILE` to override the default `~/.draftroom` directory storing signed window bounds (`window.json`) and Chromium user data.
+- **Profile directory**: set `DRAFTROOM_PROFILE` to override the default `~/.draftroom` directory storing signed window bounds (`window.json`), crash-recovery snapshots (`recovery/`), and Chromium user data.
+- **Stable loopback port**: defaults to `41790` (persisted in `window.json`, overridable via `DRAFTROOM_PORT`) so preferences and MCP endpoints survive restarts. If the port is occupied, Draftroom falls back to an available loopback port and warns the user without overwriting the saved port.
+- **Single instance and file opening**: acquires a single-instance lock per profile. Second launches focus the running window and open any `.draftroom` paths passed via `argv` or macOS `open-file`.
 
 ## Windows, tabs, menus and shortcuts
 
 Each window hosts a tab strip above independent `WebContentsView` editor sessions. Every tab owns its own document session and MCP target so local MCP clients can continue editing background tabs.
 
 - **Native dialogs**: Open, Save, Save As, overwrite confirmation, external-change conflict resolution (**Reload** / **Keep mine**), and per-tab / per-window unsaved close prompts all use native OS dialogs (backed by an injectable `DialogProvider` interface for automated tests). Save appends `.draftroom` automatically when omitted and writes atomically via temporary file rename.
-- **Native menus**: `File`, `Edit`, `View`, `Window`, and `Help`, including recent documents (up to 12 paths) and `Reopen Closed Tab`.
-- **Tab context menu**: Rename, Reload, Copy Link, Move to New Window, Close, Close Others, Close to the Right. Tabs can also be reordered by dragging.
+- **Native menus**: `File`, `Edit`, `View`, `Window`, and `Help` (in-app Keyboard Shortcuts), including recent documents (up to 12 paths) and `Reopen Closed Tab`.
+- **Tab context menu**: Rename, Reload, Copy Link (disabled for untitled tabs), Move to New Window, Close, Close Others, Close to the Right. Tabs can also be reordered by dragging.
+- **Reload, quit, and crash recovery**: quitting (`CmdOrCtrl+Q` or menu) prompts Save / Don't Save / Cancel per dirty window and aborts cleanly on Cancel; saving waits for the real dialog/write outcome without a timeout. Reloading (`CmdOrCtrl+R`, Force Reload, or tab menu Reload) preserves the document, path, dirty flag, and disk-conflict baseline. Per-tab recovery snapshots persist outside the renderer without overwriting user `.draftroom` files and offer restoration after a renderer crash or unexpected app termination.
 - **Keyboard shortcuts**:
   - `CmdOrCtrl+N` — New File
   - `CmdOrCtrl+T` — New Tab

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   adjacentTabId,
+  ipcShortcutToAction,
   matchShellShortcut,
   nextActiveTabAfterClose,
   pushClosedTab,
@@ -133,5 +134,15 @@ describe("matchShellShortcut", () => {
         "linux",
       ),
     ).toBeUndefined();
+  });
+
+  it("normalizes every IPC shortcut into the shared ShellShortcutAction union", () => {
+    expect(ipcShortcutToAction("new-window")).toEqual({ kind: "new-window" });
+    expect(ipcShortcutToAction("reload")).toEqual({ kind: "reload-or-rename" });
+    expect(ipcShortcutToAction("force-reload")).toEqual({
+      kind: "force-reload-or-paste-replace",
+    });
+    expect(ipcShortcutToAction("tab-9")).toEqual({ kind: "select-tab-digit", digit: 9 });
+    expect(ipcShortcutToAction("reopen-closed-tab")).toEqual({ kind: "reopen-closed-tab" });
   });
 });

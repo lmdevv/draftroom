@@ -29,6 +29,13 @@ extraResources:
 npmRebuild: false
 publish: null
 
+fileAssociations:
+  - ext: draftroom
+    name: Draftroom Document
+    description: Draftroom design document
+    role: Editor
+    mimeType: application/vnd.draftroom+json
+
 linux:
   target:
     - AppImage

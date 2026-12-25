@@ -1,4 +1,4 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -6,7 +6,7 @@ import { expect, test, type ElectronApplication, type Page } from "@playwright/t
 import { LayerId, newLayer, typographyOf } from "@draftroom/core";
 import { PDFDocument } from "pdf-lib";
 import { button, invoke } from "./mcp-client.ts";
-import { launchDesktop } from "./electron-launch.ts";
+import { launchDesktop, spawnSecondaryDesktop } from "./electron-launch.ts";
 import { decodeMcpPdfResponse } from "./pdf-schema.ts";
 import { collectPageImages, extractPdfText, inspectPdfInfo } from "./pdf-verify.ts";
 
@@ -17,14 +17,19 @@ type ContextMenuSnapshotItem = {
   readonly enabled: boolean;
 };
 
+type QueuedSaveSelection =
+  | string
+  | { readonly path: string; readonly overwrite: boolean; readonly delayMs?: number }
+  | { readonly path: null; readonly delayMs?: number }
+  | null;
+
 type TestHarness = {
   readonly queueOpen: (path: string | null) => void;
-  readonly queueSave: (
-    selection: string | { readonly path: string; readonly overwrite: boolean } | null,
-  ) => void;
+  readonly queueSave: (selection: QueuedSaveSelection) => void;
   readonly queueConfirm: (answer: boolean) => void;
   readonly queueUnsavedClose: (choice: "save" | "discard" | "cancel") => void;
   readonly externalUrls: () => readonly string[];
+  readonly infoDialogs: () => readonly { readonly title: string; readonly message: string }[];
   readonly lastContextMenu: () => readonly ContextMenuSnapshotItem[];
   readonly clickContextMenu: (label: string) => boolean;
 };
@@ -39,10 +44,7 @@ async function queueOpen(electronApp: ElectronApplication, path: string | null) 
   }, path);
 }
 
-async function queueSave(
-  electronApp: ElectronApplication,
-  selection: string | { readonly path: string; readonly overwrite: boolean } | null,
-) {
+async function queueSave(electronApp: ElectronApplication, selection: QueuedSaveSelection) {
   await electronApp.evaluate((_electron, nextSelection) => {
     globalThis.draftroomTestHarness?.queueSave(nextSelection);
   }, selection);
@@ -87,7 +89,7 @@ function shellPages(electronApp: ElectronApplication): readonly Page[] {
 }
 
 function editorPages(electronApp: ElectronApplication): readonly Page[] {
-  return electronApp.windows().filter((page) => page.url().includes("?tab="));
+  return electronApp.windows().filter((page) => !page.isClosed() && page.url().includes("?tab="));
 }
 
 async function firstEditorPage(electronApp: ElectronApplication): Promise<Page> {
@@ -438,13 +440,23 @@ test("Tabs, windows, menus, shortcuts, context menu, drag reorder, unsaved close
       await expect(tab2.getByLabel("Draftroom menu")).toBeEnabled();
       expect(await tab2.evaluate(() => "__stayAliveForce" in window)).toBe(false);
 
-      // Open Beta again in Tab 2 after reload, create Tab 3, test drag-to-reorder.
-      await queueOpen(electronApp, fileB);
-      await button(tab2, "Open document").click();
+      // Reload and Force Reload MUST preserve Beta automatically without needing to reopen it!
       await expect(tab2.getByLabel("Document name")).toHaveValue("Beta");
 
       await shell.getByLabel("New tab").click();
       await expect(shell.locator('[role="tab"]')).toHaveCount(3);
+
+      // Copy Link must be disabled for untitled tabs (no draftroom://tab/ scheme).
+      await shell.locator('[role="tab"]').nth(2).click({ button: "right" });
+
+      const untitledCtx = await electronApp.evaluate(
+        () => globalThis.draftroomTestHarness?.lastContextMenu() ?? [],
+      );
+
+      expect(untitledCtx.find((item) => item.label === "Copy Link")).toEqual({
+        label: "Copy Link",
+        enabled: false,
+      });
 
       // Drag tab 0 (Alpha) onto tab 2 (last position) -> order becomes [Beta, Untitled, Alpha].
       await shell.locator('[role="tab"]').nth(0).dragTo(shell.locator('[role="tab"]').nth(2));
@@ -726,6 +738,399 @@ test("Electron prints multi-page vector PDFs with selectable text and exact CSS 
     }
   } finally {
     await electronApp.close();
+  }
+});
+
+test("Quit prompts Save, Discard and Cancel across multiple dirty tabs in two windows", async () => {
+  const info = test.info();
+  const profile = info.outputPath("quit-profile");
+  await mkdir(profile, { recursive: true });
+
+  const fileA = info.outputPath("Alpha.draftroom");
+  const fileB = info.outputPath("Beta.draftroom");
+  const fileC = info.outputPath("Gamma.draftroom");
+  await writeFile(fileA, makeDoc("Alpha", "A1", "Inter Variable"));
+  await writeFile(fileB, makeDoc("Beta", "B1", "Inter Variable"));
+  await writeFile(fileC, makeDoc("Gamma", "C1", "Inter Variable"));
+
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const shell = await firstShellPage(electronApp);
+    const tabA = await firstEditorPage(electronApp);
+    await expect(tabA.getByLabel("Draftroom menu")).toBeEnabled();
+
+    // Open Alpha (Tab 1), Beta (Tab 2), Gamma (Tab 3), edit all three, move Gamma to Window 2.
+    await queueOpen(electronApp, fileA);
+    await button(tabA, "Open document").click();
+    await expect(tabA.getByLabel("Document name")).toHaveValue("Alpha");
+    await tabA.getByLabel("Document name").fill("Alpha Edited");
+    await tabA.getByLabel("Document name").press("Enter");
+    await expect(shell.locator('[role="tab"]').nth(0)).toHaveAttribute("data-dirty", "true");
+
+    await shell.getByLabel("New tab").click();
+    await expect(shell.locator('[role="tab"]')).toHaveCount(2);
+    const tabBId = await shell.locator('[role="tab"]').nth(1).getAttribute("data-tab-id");
+
+    if (tabBId === null) throw new Error("Missing Tab B ID");
+    const tabB = await editorPageForTab(electronApp, tabBId);
+    await expect(tabB.getByLabel("Draftroom menu")).toBeEnabled();
+    await queueOpen(electronApp, fileB);
+    await button(tabB, "Open document").click();
+    await expect(tabB.getByLabel("Document name")).toHaveValue("Beta");
+    await tabB.getByLabel("Document name").fill("Beta Edited");
+    await tabB.getByLabel("Document name").press("Enter");
+    await expect(shell.locator('[role="tab"]').nth(1)).toHaveAttribute("data-dirty", "true");
+
+    await shell.getByLabel("New tab").click();
+    await expect(shell.locator('[role="tab"]')).toHaveCount(3);
+    const tabCId = await shell.locator('[role="tab"]').nth(2).getAttribute("data-tab-id");
+
+    if (tabCId === null) throw new Error("Missing Tab C ID");
+    const tabC = await editorPageForTab(electronApp, tabCId);
+    await expect(tabC.getByLabel("Draftroom menu")).toBeEnabled();
+    await queueOpen(electronApp, fileC);
+    await button(tabC, "Open document").click();
+    await expect(tabC.getByLabel("Document name")).toHaveValue("Gamma");
+    await tabC.getByLabel("Document name").fill("Gamma Edited");
+    await tabC.getByLabel("Document name").press("Enter");
+    await expect(shell.locator('[role="tab"]').nth(2)).toHaveAttribute("data-dirty", "true");
+
+    await shell.locator('[role="tab"]').nth(2).click({ button: "right" });
+    await electronApp.evaluate(() =>
+      globalThis.draftroomTestHarness?.clickContextMenu("Move to New Window"),
+    );
+    await expect.poll(() => shellPages(electronApp).length).toBe(2);
+
+    // 1) Quit + Cancel must NOT exit, and quitting state must reset so app remains editable.
+    let closedEarly = false;
+    electronApp.once("close", () => {
+      closedEarly = true;
+    });
+    await queueUnsavedClose(electronApp, "cancel");
+    await electronApp.evaluate(({ app }) => {
+      setTimeout(() => app.quit(), 20);
+    });
+    await tabA.waitForTimeout(700);
+    expect(closedEarly).toBe(false);
+    expect(shellPages(electronApp).length).toBe(2);
+
+    // App is still usable after Cancel: make another edit on Tab A.
+    await shell.locator('[role="tab"]').nth(0).click();
+    await tabA.getByLabel("Document name").fill("Alpha Edited Again");
+    await tabA.getByLabel("Document name").press("Enter");
+    await expect(tabA.getByLabel("Document name")).toHaveValue("Alpha Edited Again");
+
+    // 2) Quit + Save across both windows saves all 3 files and exits cleanly.
+    const exited = electronApp.waitForEvent("close", { timeout: 10000 });
+    await queueUnsavedClose(electronApp, "save");
+    await queueUnsavedClose(electronApp, "save");
+    await electronApp.evaluate(({ app }) => {
+      setTimeout(() => app.quit(), 20);
+    });
+    await exited;
+
+    expect(await readFile(fileA, "utf8")).toContain('"Alpha Edited Again"');
+    expect(await readFile(fileB, "utf8")).toContain('"Beta Edited"');
+    expect(await readFile(fileC, "utf8")).toContain('"Gamma Edited"');
+  } finally {
+    await electronApp.close().catch(() => undefined);
+  }
+
+  // 3) Quit + Discard across two dirty windows exits cleanly without modifying disk files.
+  const secondApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const shell = await firstShellPage(secondApp);
+    const tab1 = await firstEditorPage(secondApp);
+    await expect(tab1.getByLabel("Draftroom menu")).toBeEnabled();
+
+    await queueOpen(secondApp, fileA);
+    await button(tab1, "Open document").click();
+    await expect(tab1.getByLabel("Document name")).toHaveValue("Alpha Edited Again");
+    await tab1.getByLabel("Document name").fill("Alpha Discarded");
+    await tab1.getByLabel("Document name").press("Enter");
+
+    await shell.getByLabel("New tab").click();
+    await expect(shell.locator('[role="tab"]')).toHaveCount(2);
+    const tab2Id = await shell.locator('[role="tab"]').nth(1).getAttribute("data-tab-id");
+
+    if (tab2Id === null) throw new Error("Missing second tab");
+    const tab2 = await editorPageForTab(secondApp, tab2Id);
+    await expect(tab2.getByLabel("Draftroom menu")).toBeEnabled();
+    await queueOpen(secondApp, fileC);
+    await button(tab2, "Open document").click();
+    await expect(tab2.getByLabel("Document name")).toHaveValue("Gamma Edited");
+    await tab2.getByLabel("Document name").fill("Gamma Discarded");
+    await tab2.getByLabel("Document name").press("Enter");
+
+    await shell.locator('[role="tab"]').nth(1).click({ button: "right" });
+    await secondApp.evaluate(() =>
+      globalThis.draftroomTestHarness?.clickContextMenu("Move to New Window"),
+    );
+    await expect.poll(() => shellPages(secondApp).length).toBe(2);
+
+    const exited = secondApp.waitForEvent("close", { timeout: 10000 });
+    await queueUnsavedClose(secondApp, "discard");
+    await queueUnsavedClose(secondApp, "discard");
+    await secondApp.evaluate(({ app }) => {
+      setTimeout(() => app.quit(), 20);
+    });
+    await exited;
+
+    expect(await readFile(fileA, "utf8")).toContain('"Alpha Edited Again"');
+    expect(await readFile(fileC, "utf8")).toContain('"Gamma Edited"');
+  } finally {
+    await secondApp.close().catch(() => undefined);
+  }
+});
+
+test("Reload, Force Reload, tab menu Reload, renderer crash, app crash recovery and slow Save dialog preserve work", async () => {
+  const info = test.info();
+  const profile = info.outputPath("recovery-profile");
+  await mkdir(profile, { recursive: true });
+
+  const fileA = info.outputPath("Alpha.draftroom");
+  const delayedSaveFile = info.outputPath("Delayed.draftroom");
+  await writeFile(fileA, makeDoc("Alpha", "Alpha Body", "Inter Variable"));
+
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+  const electronPid = electronApp.process().pid;
+
+  try {
+    const shell = await firstShellPage(electronApp);
+    const tab = await firstEditorPage(electronApp);
+    await expect(tab.getByLabel("Draftroom menu")).toBeEnabled();
+
+    await queueOpen(electronApp, fileA);
+    await button(tab, "Open document").click();
+    await expect(tab.getByLabel("Document name")).toHaveValue("Alpha");
+
+    await tab.getByLabel("Document name").fill("Unsaved edit");
+    await tab.getByLabel("Document name").press("Enter");
+    await expect(shell.locator('[role="tab"]').first()).toHaveAttribute("data-dirty", "true");
+
+    // 1) Ctrl+R Reload preserves unsaved edit, path and dirty state.
+    const load1 = tab.waitForEvent("load");
+    await tab.keyboard.press("Control+r");
+    await load1;
+    await expect(tab.getByLabel("Document name")).toHaveValue("Unsaved edit");
+    await expect(shell.locator('[role="tab"]').first()).toHaveAttribute("data-dirty", "true");
+
+    // 2) Ctrl+Shift+R Force Reload preserves unsaved edit, path and dirty state.
+    const load2 = tab.waitForEvent("load");
+    await tab.keyboard.press("Control+Shift+R");
+    await load2;
+    await expect(tab.getByLabel("Document name")).toHaveValue("Unsaved edit");
+    await expect(shell.locator('[role="tab"]').first()).toHaveAttribute("data-dirty", "true");
+
+    // 3) Tab context menu Reload preserves unsaved edit, path and dirty state.
+    const load3 = tab.waitForEvent("load");
+    await shell.locator('[role="tab"]').first().click({ button: "right" });
+    await electronApp.evaluate(() => globalThis.draftroomTestHarness?.clickContextMenu("Reload"));
+    await load3;
+    await expect(tab.getByLabel("Document name")).toHaveValue("Unsaved edit");
+    await expect(shell.locator('[role="tab"]').first()).toHaveAttribute("data-dirty", "true");
+
+    // 4) Disk-conflict baseline survived reload: external disk write still triggers conflict prompt!
+    await writeFile(fileA, makeDoc("External Change", "External", "Inter Variable"));
+    await expect(button(tab, "Keep mine")).toBeVisible();
+    await button(tab, "Keep mine").click();
+    await expect(button(tab, "Keep mine")).toHaveCount(0);
+
+    // 5) Slow Save dialog & Cancel on untitled dirty tab (Finding 6: no arbitrary timer).
+    await shell.getByLabel("New tab").click();
+    await expect(shell.locator('[role="tab"]')).toHaveCount(2);
+    const untitledId = await shell.locator('[role="tab"]').nth(1).getAttribute("data-tab-id");
+
+    if (untitledId === null) throw new Error("Missing untitled tab");
+    const untitledTab = await editorPageForTab(electronApp, untitledId);
+    await expect(untitledTab.getByLabel("Draftroom menu")).toBeEnabled();
+    await untitledTab.getByLabel("Document name").fill("Slow Save Doc");
+    await untitledTab.getByLabel("Document name").press("Enter");
+    await expect(shell.locator('[role="tab"]').nth(1)).toHaveAttribute("data-dirty", "true");
+
+    // Cancelling the Save dialog must immediately cancel closing the tab.
+    await queueUnsavedClose(electronApp, "save");
+    await queueSave(electronApp, { path: null, delayMs: 250 });
+    await shell.locator('[role="tab"]').nth(1).locator(".tab-close").click();
+    await untitledTab.waitForTimeout(450);
+    await expect(shell.locator('[role="tab"]')).toHaveCount(2);
+
+    // Completing a slow Save dialog saves to disk and closes the tab.
+    await queueUnsavedClose(electronApp, "save");
+    await queueSave(electronApp, { path: delayedSaveFile, overwrite: true, delayMs: 600 });
+    await shell.locator('[role="tab"]').nth(1).locator(".tab-close").click();
+    await expect(shell.locator('[role="tab"]')).toHaveCount(1);
+    expect(await readFile(delayedSaveFile, "utf8")).toContain('"Slow Save Doc"');
+
+    // 6) Renderer crash recovery: forcefully crash tab renderer -> confirm restore -> work returns!
+    await expect
+      .poll(async () => (await readdir(resolve(profile, "recovery")).catch(() => [])).length)
+      .toBeGreaterThan(0);
+
+    await queueConfirm(electronApp, true);
+    const crashed = tab.waitForEvent("crash");
+    await electronApp.evaluate(({ webContents }) => {
+      const target = webContents.getAllWebContents().find((wc) => wc.getURL().includes("?tab="));
+      target?.forcefullyCrashRenderer();
+    });
+    await crashed;
+
+    // Wait for Electron's render-process-gone recovery to reload the tab with unsaved work intact.
+    await expect
+      .poll(async () => {
+        const current = editorPages(electronApp)[0];
+
+        if (current === undefined) return "";
+
+        return await current
+          .getByLabel("Document name")
+          .inputValue()
+          .catch(() => "");
+      })
+      .toBe("Unsaved edit");
+    await expect(shell.locator('[role="tab"]').first()).toHaveAttribute("data-dirty", "true");
+
+    // User's original file on disk was NEVER overwritten by recovery snapshots.
+    expect(await readFile(fileA, "utf8")).toContain('"External Change"');
+
+    // 7) App crash (SIGKILL) recovery on next launch without overwriting disk file.
+    if (electronPid !== undefined) process.kill(electronPid, "SIGKILL");
+    await electronApp.waitForEvent("close").catch(() => undefined);
+  } finally {
+    if (electronPid !== undefined) {
+      try {
+        process.kill(electronPid, "SIGKILL");
+      } catch {
+        // Already exited.
+      }
+    }
+  }
+
+  // Relaunch after crash: confirm startup recovery -> restores "Unsaved edit" while disk stays untouched.
+  const recoveredApp = await launchDesktop({
+    profileDir: profile,
+    entry: testEntry,
+    extraEnv: { DRAFTROOM_TEST_CONFIRM_STARTUP: "1" },
+  });
+
+  try {
+    const recoveredShell = await firstShellPage(recoveredApp);
+    const recoveredTab = await firstEditorPage(recoveredApp);
+    await expect(recoveredTab.getByLabel("Draftroom menu")).toBeEnabled();
+    await expect(recoveredTab.getByLabel("Document name")).toHaveValue("Unsaved edit");
+    await expect(recoveredShell.locator('[role="tab"]').first()).toHaveAttribute(
+      "data-dirty",
+      "true",
+    );
+    expect(await readFile(fileA, "utf8")).toContain('"External Change"');
+
+    // Cleanly discard on close so recovery file is cleaned up and app exits cleanly.
+    await queueUnsavedClose(recoveredApp, "discard");
+    const exited = recoveredApp.waitForEvent("close", { timeout: 10000 });
+    await recoveredApp.evaluate(({ app }) => {
+      setTimeout(() => app.quit(), 20);
+    });
+    await exited;
+    expect(await readdir(resolve(profile, "recovery")).catch(() => [])).toEqual([]);
+  } finally {
+    await recoveredApp.close().catch(() => undefined);
+  }
+});
+
+test("Stable port persists preferences across restarts, isolates tabs, enforces single instance and opens argv and open-file documents", async () => {
+  const info = test.info();
+  const profile = info.outputPath("single-instance-profile");
+  await mkdir(profile, { recursive: true });
+
+  const fileA = info.outputPath("LaunchA.draftroom");
+  const fileB = info.outputPath("TabB.draftroom");
+  const fileC = info.outputPath("SecondLaunchC.draftroom");
+  const fileD = info.outputPath("MacOpenD.draftroom");
+  await writeFile(fileA, makeDoc("LaunchA", "A", "Inter Variable"));
+  await writeFile(fileB, makeDoc("TabB", "B", "Inter Variable"));
+  await writeFile(fileC, makeDoc("SecondLaunchC", "C", "Inter Variable"));
+  await writeFile(fileD, makeDoc("MacOpenD", "D", "Inter Variable"));
+
+  const firstApp = await launchDesktop({
+    profileDir: profile,
+    entry: testEntry,
+    extraArgs: [fileA],
+  });
+
+  let firstPort = 0;
+
+  try {
+    const shell = await firstShellPage(firstApp);
+    const tab1 = await firstEditorPage(firstApp);
+    await expect(tab1.getByLabel("Draftroom menu")).toBeEnabled();
+
+    // Launch argv .draftroom opened automatically on startup!
+    await expect(tab1.getByLabel("Document name")).toHaveValue("LaunchA");
+    firstPort = Number(new URL(tab1.url()).port);
+    expect(firstPort).toBeGreaterThanOrEqual(1024);
+    expect(firstPort).not.toBe(29979);
+
+    // Store a preference in localStorage to prove origin/storage persists across restart.
+    await tab1.evaluate(() => {
+      localStorage.setItem("draftroom.test.pref", "kept-across-restart");
+    });
+
+    // Open a second tab on the same stable origin and verify tabs never overwrite each other's documents.
+    await shell.getByLabel("New tab").click();
+    await expect(shell.locator('[role="tab"]')).toHaveCount(2);
+    const tab2Id = await shell.locator('[role="tab"]').nth(1).getAttribute("data-tab-id");
+
+    if (tab2Id === null) throw new Error("Missing tab 2");
+    const tab2 = await editorPageForTab(firstApp, tab2Id);
+    await expect(tab2.getByLabel("Draftroom menu")).toBeEnabled();
+    await queueOpen(firstApp, fileB);
+    await button(tab2, "Open document").click();
+    await expect(tab2.getByLabel("Document name")).toHaveValue("TabB");
+    await expect(tab1.getByLabel("Document name")).toHaveValue("LaunchA");
+
+    // Second launch sharing the SAME profileDir exits immediately and opens SecondLaunchC in the running app!
+    const secondaryCode = await spawnSecondaryDesktop({
+      profileDir: profile,
+      entry: testEntry,
+      extraArgs: [fileC],
+    });
+
+    expect(secondaryCode).toBe(0);
+    await expect(shell.locator('[role="tab"]')).toHaveCount(3);
+    const tab3Id = await shell.locator('[role="tab"]').nth(2).getAttribute("data-tab-id");
+
+    if (tab3Id === null) throw new Error("Missing tab 3 from second-instance");
+    const tab3 = await editorPageForTab(firstApp, tab3Id);
+    await expect(tab3.getByLabel("Document name")).toHaveValue("SecondLaunchC");
+
+    // macOS open-file event opens MacOpenD in a new tab.
+    await firstApp.evaluate(({ app }, targetPath) => {
+      app.emit("open-file", { preventDefault: () => undefined }, targetPath);
+    }, fileD);
+    await expect(shell.locator('[role="tab"]')).toHaveCount(4);
+    const tab4Id = await shell.locator('[role="tab"]').nth(3).getAttribute("data-tab-id");
+
+    if (tab4Id === null) throw new Error("Missing tab 4 from open-file");
+    const tab4 = await editorPageForTab(firstApp, tab4Id);
+    await expect(tab4.getByLabel("Document name")).toHaveValue("MacOpenD");
+  } finally {
+    await firstApp.close();
+  }
+
+  // Restart with the same profile: stable port and localStorage preference must persist!
+  const restarted = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const tab = await firstEditorPage(restarted);
+    await expect(tab.getByLabel("Draftroom menu")).toBeEnabled();
+    expect(Number(new URL(tab.url()).port)).toBe(firstPort);
+    expect(await tab.evaluate(() => localStorage.getItem("draftroom.test.pref"))).toBe(
+      "kept-across-restart",
+    );
+  } finally {
+    await restarted.close();
   }
 });
 

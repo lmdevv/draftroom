@@ -29,6 +29,12 @@ type UnsavedCloseDialogOptions = {
   readonly detail?: string;
 };
 
+type InfoDialogOptions = {
+  readonly title: string;
+  readonly message: string;
+  readonly detail: string;
+};
+
 /** OS file and confirmation dialog surface, injectable so automated tests can supply paths. */
 export type DialogProvider = {
   readonly openFile: (
@@ -47,6 +53,10 @@ export type DialogProvider = {
     parent: BrowserWindow | undefined,
     options: UnsavedCloseDialogOptions,
   ) => Effect.Effect<UnsavedCloseChoice>;
+  readonly showInfo?: (
+    parent: BrowserWindow | undefined,
+    options: InfoDialogOptions,
+  ) => Effect.Effect<void>;
 };
 
 const documentFilters = [{ name: "Draftroom Documents", extensions: ["draftroom"] }];
@@ -181,5 +191,22 @@ export function electronDialogs(): DialogProvider {
         },
         catch: () => "DialogUnavailable" as const,
       }).pipe(Effect.orElseSucceed(() => "cancel" as const)),
+
+    showInfo: (parent, options) =>
+      Effect.tryPromise({
+        try: async () => {
+          const boxOptions = {
+            type: "info" as const,
+            title: options.title,
+            message: options.message,
+            detail: options.detail,
+            buttons: ["OK"],
+          };
+
+          if (parent !== undefined) await dialog.showMessageBox(parent, boxOptions);
+          else await dialog.showMessageBox(boxOptions);
+        },
+        catch: () => "DialogUnavailable" as const,
+      }).pipe(Effect.orElseSucceed(() => undefined)),
   };
 }

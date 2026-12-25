@@ -2,6 +2,7 @@ import { createRequire } from "node:module";
 import { resolve } from "node:path";
 import { _electron as electron, type ElectronApplication } from "@playwright/test";
 import { Option, Schema } from "effect";
+import { spawnElectron } from "../../desktop/src/system.ts";
 
 const decodeBinary = Schema.decodeUnknownOption(Schema.NonEmptyString);
 
@@ -27,6 +28,7 @@ function resolveElectronExecutable(desktopDir: string): string {
 export type LaunchDesktopOptions = {
   readonly profileDir: string;
   readonly entry?: string;
+  readonly extraArgs?: readonly string[];
   readonly extraEnv?: Readonly<Record<string, string>>;
 };
 
@@ -53,7 +55,41 @@ export async function launchDesktop(options: LaunchDesktopOptions): Promise<Elec
 
   return await electron.launch({
     executablePath,
-    args: ["--no-sandbox", "--disable-gpu", entry],
+    args: ["--no-sandbox", "--disable-gpu", entry, ...(options.extraArgs ?? [])],
     env,
+  });
+}
+
+/** Spawn a second Electron process sharing `profileDir` to test single-instance handoff. */
+export function spawnSecondaryDesktop(options: LaunchDesktopOptions): Promise<number> {
+  const desktopDir = resolve(import.meta.dirname, "../../desktop");
+  const executablePath = resolveElectronExecutable(desktopDir);
+  const env: Record<string, string> = {};
+
+  for (const [key, value] of Object.entries(process.env)) {
+    if (key === "ELECTRON_RUN_AS_NODE" || value === undefined) continue;
+    env[key] = value;
+  }
+
+  env.DRAFTROOM_PROFILE = options.profileDir;
+
+  if (options.extraEnv !== undefined) {
+    for (const [key, value] of Object.entries(options.extraEnv)) {
+      env[key] = value;
+    }
+  }
+
+  const entry = options.entry ?? desktopDir;
+
+  return new Promise((done, reject) => {
+    const child = spawnElectron(
+      executablePath,
+      ["--no-sandbox", "--disable-gpu", entry, ...(options.extraArgs ?? [])],
+      env,
+      "ignore",
+    );
+
+    child.once("error", reject);
+    child.once("exit", (code) => done(code ?? 1));
   });
 }

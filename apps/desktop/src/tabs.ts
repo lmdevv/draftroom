@@ -1,3 +1,5 @@
+import type { IpcShellShortcut } from "@draftroom/editor/desktop-protocol";
+
 export type TabCloseScope = "single" | "others" | "right";
 
 export type ClosedTabRecord = {
@@ -125,6 +127,54 @@ export function nextActiveTabAfterClose(
   }
 
   return remaining[0];
+}
+
+/** Normalize a validated IPC shortcut literal into the shared `ShellShortcutAction` union. */
+export function ipcShortcutToAction(shortcut: typeof IpcShellShortcut.Type): ShellShortcutAction {
+  switch (shortcut) {
+    case "new-file":
+      return { kind: "new-file" };
+    case "new-tab":
+      return { kind: "new-tab" };
+    case "close-tab":
+      return { kind: "close-tab" };
+    case "reopen-closed-tab":
+      return { kind: "reopen-closed-tab" };
+    case "next-tab":
+      return { kind: "next-tab" };
+    case "previous-tab":
+      return { kind: "previous-tab" };
+    case "new-window":
+      return { kind: "new-window" };
+    case "close-window":
+      return { kind: "close-window" };
+    case "dashboard":
+      return { kind: "dashboard" };
+    case "reload":
+      return { kind: "reload-or-rename" };
+    case "force-reload":
+      return { kind: "force-reload-or-paste-replace" };
+    case "tab-1":
+      return { kind: "select-tab-digit", digit: 1 };
+    case "tab-2":
+      return { kind: "select-tab-digit", digit: 2 };
+    case "tab-3":
+      return { kind: "select-tab-digit", digit: 3 };
+    case "tab-4":
+      return { kind: "select-tab-digit", digit: 4 };
+    case "tab-5":
+      return { kind: "select-tab-digit", digit: 5 };
+    case "tab-6":
+      return { kind: "select-tab-digit", digit: 6 };
+    case "tab-7":
+      return { kind: "select-tab-digit", digit: 7 };
+    case "tab-8":
+      return { kind: "select-tab-digit", digit: 8 };
+    case "tab-9":
+      return { kind: "select-tab-digit", digit: 9 };
+  }
+
+  return shortcut satisfies never;
 }
 
 const digits = new Map<string, 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9>([

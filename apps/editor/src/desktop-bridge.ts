@@ -170,7 +170,9 @@ function matchRendererShellShortcut(
 export function useDesktop(design: DesignFile, actions: EditorActions) {
   const socket = useRef<WebSocket | null>(null);
   const pending = useRef<DesignFile | null>(null);
+  const saveInFlight = useRef(false);
   const dialogActive = useRef(false);
+  const initialDesign = useRef(design);
   const [saved, setSaved] = useState<DesignFile | null>(desktopKey ? design : null);
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
@@ -180,9 +182,22 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   const [families, setFamilies] = useState<readonly Family[]>([]);
   const dirty = saved !== design;
 
-  function send(message: typeof DesktopRequest.Type) {
-    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message));
-    else setError("Desktop disconnected. Download a copy before closing.");
+  function settleSave(outcome: "saved" | "cancelled" | "failed") {
+    if (!saveInFlight.current) return;
+    saveInFlight.current = false;
+    desktopPreload?.reportSaveResult(outcome);
+  }
+
+  function send(message: typeof DesktopRequest.Type): boolean {
+    if (socket.current?.readyState === WebSocket.OPEN) {
+      socket.current.send(JSON.stringify(message));
+
+      return true;
+    }
+
+    setError("Desktop disconnected. Download a copy before closing.");
+
+    return false;
   }
 
   function command(next: Command) {
@@ -245,12 +260,17 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
     if (Option.isNone(encoded)) {
       setError("Could not encode this document.");
+      settleSave("failed");
 
       return;
     }
 
     pending.current = current;
-    send(request.Save.make({ path: target, source: encoded.value, overwrite }));
+
+    if (!send(request.Save.make({ path: target, source: encoded.value, overwrite }))) {
+      pending.current = null;
+      settleSave("failed");
+    }
   }
 
   async function perform(next: Command) {
@@ -323,6 +343,8 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
       case "Save":
       case "Save As": {
+        saveInFlight.current = true;
+
         if (next === "Save" && path) {
           save(path, false);
           break;
@@ -330,6 +352,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
         if (desktopPreload === undefined) {
           setError("Native file dialogs require the Draftroom desktop app.");
+          settleSave("failed");
           break;
         }
 
@@ -356,6 +379,8 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
             /\.draftroom$/i.test(chosen.path) ? chosen.path : chosen.path + ".draftroom",
             chosen.overwrite,
           );
+        } else {
+          settleSave("cancelled");
         }
 
         break;
@@ -384,8 +409,24 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       Ready: (next) => {
         setFamilies([...new Set(next.fonts.map((font) => font.family))]);
         setRecent(next.recent);
-        send(request.Detach.make({}));
         setReady(true);
+      },
+      Restored: (next) => {
+        const parsed = Effect.runSync(Effect.option(readDesign(next.source)));
+
+        if (Option.isNone(parsed)) {
+          setError("Could not restore tab document.");
+
+          return;
+        }
+
+        pending.current = null;
+        setPath(next.path);
+        setSaved(next.dirty ? null : parsed.value);
+        setRecent(next.recent);
+        setConflict(next.conflict);
+        setError("");
+        session.loadDesktop(parsed.value);
       },
       Command: ({ command: next }) => {
         void perform(next);
@@ -436,18 +477,21 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
           });
 
           if (accepted) save(next.path, true);
+          else settleSave("cancelled");
         };
 
         void askOverwrite();
       },
       Saved: (next) => {
         session.clearMessage();
-        send(request.Dirty.make({ dirty: pending.current !== session.get().design }));
+        const stillDirty = pending.current !== session.get().design;
+        send(request.Dirty.make({ dirty: stillDirty }));
         setSaved(pending.current);
         pending.current = null;
         setPath(next.path);
         setRecent(next.recent);
         setConflict(false);
+        settleSave("saved");
       },
       Changed: (next) => {
         if (next.path === path) setConflict(true);
@@ -455,6 +499,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       SaveConflict: () => {
         pending.current = null;
         setConflict(true);
+        settleSave("failed");
       },
       Warning: (next) => setError(next.message),
       Kept: () => {
@@ -465,6 +510,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       Error: (next) => {
         pending.current = null;
         setError(next.message);
+        settleSave("failed");
       },
     });
   });
@@ -477,6 +523,21 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
   const nativeRename = useEffectEvent((nextName: string) => {
     actions.renameDocument(nextName);
+  });
+
+  const handlePrepareReload = useEffectEvent((requestId: string) => {
+    if (desktopPreload === undefined) return;
+    const current = session.get().design;
+    const encoded = Effect.runSync(Effect.option(writeDesign(current)));
+
+    if (Option.isNone(encoded)) return;
+    desktopPreload.sendSnapshot({
+      requestId,
+      path,
+      source: encoded.value,
+      dirty,
+      conflict,
+    });
   });
 
   useEffect(() => {
@@ -537,9 +598,11 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     window.addEventListener("keydown", captureShellShortcut, true);
     const unsubscribeCommand = desktopPreload?.onCommand(nativeCommand);
     const unsubscribeRename = desktopPreload?.onRenameDocument(nativeRename);
+    const unsubscribePrepareReload = desktopPreload?.onPrepareReload(handlePrepareReload);
 
     return () => {
       window.removeEventListener("keydown", captureShellShortcut, true);
+      unsubscribePrepareReload?.();
       unsubscribeRename?.();
       unsubscribeCommand?.();
       window.removeEventListener("pagehide", bounds);
@@ -573,6 +636,25 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
     return () => window.removeEventListener("beforeunload", protect);
   }, [dirty, ready, design.name, path, actions.hasSelection]);
+
+  useEffect(() => {
+    if (!desktopKey || !ready) return undefined;
+
+    if (design === initialDesign.current && path.length === 0 && !dirty && !conflict) {
+      return undefined;
+    }
+
+    const pushSnapshot = () => {
+      const encoded = Effect.runSync(Effect.option(writeDesign(design)));
+
+      if (Option.isNone(encoded)) return;
+      send(request.Snapshot.make({ path, source: encoded.value, dirty, conflict }));
+    };
+
+    const timer = window.setTimeout(pushSnapshot, 120);
+
+    return () => window.clearTimeout(timer);
+  }, [design, path, dirty, conflict, ready]);
 
   if (!desktopKey) return null;
 

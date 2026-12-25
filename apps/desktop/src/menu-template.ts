@@ -26,7 +26,7 @@ export type AppMenuHandlers = {
   readonly onNextTab: () => void;
   readonly onPreviousTab: () => void;
   readonly onMoveTabToNewWindow: () => void;
-  readonly onOpenDocs: () => void;
+  readonly onShowShortcuts: () => void;
 };
 
 /** Build the native File, Edit, View, Window, and Help menu template. */
@@ -170,8 +170,8 @@ export function buildApplicationMenuTemplate(
       label: "Help",
       submenu: [
         {
-          label: "Draftroom Documentation",
-          click: () => handlers.onOpenDocs(),
+          label: "Keyboard Shortcuts",
+          click: () => handlers.onShowShortcuts(),
         },
       ],
     },
@@ -179,6 +179,7 @@ export function buildApplicationMenuTemplate(
 }
 
 export type TabContextMenuHandlers = {
+  readonly canCopyLink: boolean;
   readonly canCloseOthers: boolean;
   readonly canCloseRight: boolean;
   readonly canMoveToNewWindow: boolean;
@@ -207,7 +208,12 @@ export function buildTabContextMenuItems(
   return [
     { type: "normal", label: "Rename", enabled: true, onClick: handlers.onRename },
     { type: "normal", label: "Reload", enabled: true, onClick: handlers.onReload },
-    { type: "normal", label: "Copy Link", enabled: true, onClick: handlers.onCopyLink },
+    {
+      type: "normal",
+      label: "Copy Link",
+      enabled: handlers.canCopyLink,
+      onClick: handlers.onCopyLink,
+    },
     {
       type: "normal",
       label: "Move to New Window",

@@ -65,7 +65,27 @@ export const desktopIpcChannels = {
   shellStartRename: "desktop:shell-start-rename",
   shellShortcut: "desktop:shortcut",
   printPdf: "desktop:print-pdf",
+  prepareReload: "desktop:prepare-reload",
+  snapshot: "desktop:snapshot",
+  saveResult: "desktop:save-result",
 } as const;
+
+/** Settlement outcome reported by the editor after a Save or Save As attempt. */
+export const IpcSaveOutcome = Schema.Literals(["saved", "cancelled", "failed"]);
+
+/** Validated renderer-to-main save settlement payload. */
+export const IpcSaveResultPayload = Schema.Struct({
+  outcome: IpcSaveOutcome,
+});
+
+/** Validated renderer-to-main document snapshot payload used for reload and crash recovery. */
+export const IpcSnapshotPayload = Schema.Struct({
+  requestId: Schema.optionalKey(Schema.NonEmptyString),
+  path: Schema.String,
+  source: Schema.String,
+  dirty: Schema.Boolean,
+  conflict: Schema.Boolean,
+});
 
 /** Validated shell shortcut action forwarded from renderer or shell keydown. */
 export const IpcShellShortcut = Schema.Literals([
@@ -180,6 +200,9 @@ export type DesktopPreload = {
   readonly onRenameDocument: (listener: (name: string) => void) => () => void;
   readonly sendShortcut: (action: typeof IpcShellShortcut.Type) => void;
   readonly printPdf: (payload: typeof IpcPrintPdfPayload.Type) => Promise<string | null>;
+  readonly onPrepareReload: (listener: (requestId: string) => void) => () => void;
+  readonly sendSnapshot: (payload: typeof IpcSnapshotPayload.Type) => void;
+  readonly reportSaveResult: (outcome: typeof IpcSaveOutcome.Type) => void;
 };
 
 /** Only the launched editor may send file operations. */
@@ -187,6 +210,12 @@ export const DesktopRequest = Schema.TaggedUnion({
   Command: { command: DesktopCommand },
   Bounds: { bounds: WindowBounds },
   Dirty: { dirty: Schema.Boolean },
+  Snapshot: {
+    path: Schema.String,
+    source: Schema.String,
+    dirty: Schema.Boolean,
+    conflict: Schema.Boolean,
+  },
   Detach: {},
   Open: { path: Schema.NonEmptyString },
   Keep: { path: Schema.NonEmptyString },
@@ -196,6 +225,13 @@ export const DesktopRequest = Schema.TaggedUnion({
 /** An acknowledgement only applies to the revision the editor sent. */
 export const DesktopEvent = Schema.TaggedUnion({
   Ready: { recent: Schema.Array(Schema.String), fonts: Schema.Array(DesktopFont) },
+  Restored: {
+    path: Schema.String,
+    source: Schema.String,
+    dirty: Schema.Boolean,
+    conflict: Schema.Boolean,
+    recent: Schema.Array(Schema.String),
+  },
   Command: { command: DesktopCommand },
   Opened: { path: Schema.String, source: Schema.String, recent: Schema.Array(Schema.String) },
   Saved: { path: Schema.String, recent: Schema.Array(Schema.String) },

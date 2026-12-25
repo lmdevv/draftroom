@@ -7,7 +7,9 @@ import {
   type DesktopPreload,
   type IpcConfirmPayload,
   type IpcPrintPdfPayload,
+  type IpcSaveOutcome,
   type IpcShellShortcut,
+  type IpcSnapshotPayload,
   type IpcTabStatePayload,
 } from "@draftroom/editor/desktop-protocol";
 import { Option, Predicate, Schema } from "effect";
@@ -77,6 +79,23 @@ const api: DesktopPreload = {
     const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.printPdf, payload);
 
     return Predicate.isString(result) && result.length > 0 ? result : null;
+  },
+  onPrepareReload: (listener: (requestId: string) => void) => {
+    const handler = (_event: IpcRendererEvent, requestId: string) => {
+      if (Predicate.isString(requestId) && requestId.length > 0) listener(requestId);
+    };
+
+    ipcRenderer.on(desktopIpcChannels.prepareReload, handler);
+
+    return () => {
+      ipcRenderer.off(desktopIpcChannels.prepareReload, handler);
+    };
+  },
+  sendSnapshot: (payload: typeof IpcSnapshotPayload.Type) => {
+    ipcRenderer.send(desktopIpcChannels.snapshot, payload);
+  },
+  reportSaveResult: (outcome: typeof IpcSaveOutcome.Type) => {
+    ipcRenderer.send(desktopIpcChannels.saveResult, { outcome });
   },
 };
 

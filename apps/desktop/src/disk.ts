@@ -52,3 +52,20 @@ export async function fontFiles(root: string): Promise<string[]> {
 export function bytes(path: string): Promise<Buffer> {
   return readFile(path);
 }
+
+/** Delete a file if present without failing when it does not exist. */
+export async function removeFile(path: string): Promise<void> {
+  await rm(path, { force: true });
+}
+
+/** List direct regular file paths inside a directory, returning empty when missing. */
+export async function listFiles(directory: string): Promise<string[]> {
+  try {
+    const entries = await readdir(directory, { withFileTypes: true });
+
+    return entries.flatMap((entry) => (entry.isFile() ? [join(directory, entry.name)] : []));
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return [];
+    throw error;
+  }
+}

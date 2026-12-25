@@ -18,7 +18,7 @@ import {
   IpcShellActionPayload,
   WindowBounds,
   type DesktopCommand,
-  type IpcShellShortcut,
+  type IpcSaveOutcome,
 } from "@draftroom/editor/desktop-protocol";
 import { electronDialogs, type DialogProvider } from "./dialogs.ts";
 import { startDesktop } from "./host.ts";
@@ -28,10 +28,13 @@ import {
   decodeDialogPathPayload,
   decodeOpenExternalPayload,
   decodePrintPdfPayload,
+  decodeSaveResultPayload,
   decodeShellActionPayload,
   decodeShellShortcutPayload,
+  decodeSnapshotPayload,
   decodeTabStatePayload,
   ensureDraftroomExtension,
+  extractDocumentPaths,
   navigationDecision,
 } from "./ipc.ts";
 import { installApplicationMenu } from "./menu.ts";
@@ -40,10 +43,12 @@ import {
   toElectronContextMenuTemplate,
   type TabContextMenuItem,
 } from "./menu-template.ts";
-import { TAB_BAR_HEIGHT } from "./shell-html.ts";
 import { printPdfPages } from "./pdf-print.ts";
+import type { RecoveryRecord } from "./recovery.ts";
+import { TAB_BAR_HEIGHT } from "./shell-html.ts";
 import {
   adjacentTabId,
+  ipcShortcutToAction,
   matchShellShortcut,
   nextActiveTabAfterClose,
   pushClosedTab,
@@ -51,6 +56,7 @@ import {
   tabIdForDigit,
   targetTabIdsForClose,
   type ClosedTabRecord,
+  type ShellShortcutAction,
   type TabCloseScope,
 } from "./tabs.ts";
 
@@ -62,16 +68,18 @@ export type ElectronAppOptions = {
   readonly popupMenu?: (win: BrowserWindow, items: readonly TabContextMenuItem[]) => void;
 };
 
+type SaveOutcome = typeof IpcSaveOutcome.Type;
+
 type TabEntry = {
   readonly id: string;
-  readonly webContentsId: number;
-  readonly view: WebContentsView;
+  webContentsId: number;
+  view: WebContentsView;
   window: DesktopWindow;
   title: string;
   path: string;
   dirty: boolean;
   hasSelection: boolean;
-  readonly dirtyWaiters: Set<(dirty: boolean) => void>;
+  readonly saveWaiters: Set<(outcome: SaveOutcome) => void>;
 };
 
 type DesktopWindow = {
@@ -83,7 +91,20 @@ type DesktopWindow = {
   saveTimer: ReturnType<typeof setTimeout> | undefined;
 };
 
-const docsUrl = "https://github.com/draftroom/draftroom";
+const shortcutsHelpDetail = [
+  "Cmd/Ctrl+N — New File",
+  "Cmd/Ctrl+T — New Tab",
+  "Cmd/Ctrl+W — Close Tab",
+  "Cmd/Ctrl+Shift+T — Reopen Closed Tab",
+  "Ctrl+Tab / Ctrl+Shift+Tab — Next / Previous Tab",
+  "Cmd/Ctrl+Option+Right / Left — Next / Previous Tab",
+  "Cmd/Ctrl+1..8 / Cmd/Ctrl+9 — Switch to Tab / Last Tab",
+  "Cmd/Ctrl+Shift+N — New Window",
+  "Cmd/Ctrl+Shift+W — Close Window",
+  "Cmd/Ctrl+Shift+D — Dashboard",
+  "Cmd/Ctrl+R — Reload (Renames selected layer)",
+  "Cmd/Ctrl+Shift+R — Force Reload (Paste to replace when selected)",
+].join("\n");
 
 function resolveProfileDirectory(override?: string): string {
   const fromEnv = process.env.DRAFTROOM_PROFILE;
@@ -114,10 +135,21 @@ function parseBounds(bounds: Rectangle): typeof WindowBounds.Type | undefined {
   );
 }
 
-function tabLink(tab: TabEntry): string {
-  if (tab.path.length > 0) return pathToFileURL(tab.path).href;
+function tabLink(tab: TabEntry): string | undefined {
+  return tab.path.length > 0 ? pathToFileURL(tab.path).href : undefined;
+}
 
-  return "draftroom://tab/" + tab.id;
+function makeTabView(): WebContentsView {
+  return new WebContentsView({
+    webPreferences: {
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+      webSecurity: true,
+      backgroundThrottling: false,
+      preload: join(import.meta.dirname, "preload.cjs"),
+    },
+  });
 }
 
 /** Boot the multi-tab, multi-window Electron shell around the loopback desktop host. */
@@ -133,8 +165,41 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       Menu.buildFromTemplate(toElectronContextMenuTemplate(items)).popup({ window: win });
     });
 
-  // Keep Chromium profile data inside the Draftroom profile directory.
+  // Keep Chromium profile data and single-instance lock scoped to the Draftroom profile directory.
   app.setPath("userData", join(profileDirectory, "electron"));
+
+  const gotSingleInstanceLock = app.requestSingleInstanceLock();
+
+  if (!gotSingleInstanceLock) {
+    app.exit(0);
+
+    return;
+  }
+
+  const pendingOpenPaths: string[] = [...extractDocumentPaths(process.argv, process.cwd())];
+  let handleExternalOpen: ((paths: readonly string[]) => void) | undefined;
+
+  // Register macOS open-file before app.whenReady so launch-time file opens are captured.
+  app.on("open-file", (event, filePath) => {
+    event.preventDefault();
+
+    if (!/\.draftroom$/i.test(filePath) || filePath.includes("\0")) return;
+
+    if (handleExternalOpen !== undefined) handleExternalOpen([filePath]);
+    else if (!pendingOpenPaths.includes(filePath)) pendingOpenPaths.push(filePath);
+  });
+
+  app.on("second-instance", (_event, argv, workingDirectory) => {
+    const incoming = extractDocumentPaths(argv, workingDirectory);
+
+    if (handleExternalOpen !== undefined) {
+      handleExternalOpen(incoming);
+    } else {
+      for (const filePath of incoming) {
+        if (!pendingOpenPaths.includes(filePath)) pendingOpenPaths.push(filePath);
+      }
+    }
+  });
 
   await app.whenReady();
 
@@ -147,11 +212,12 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
   const windows = new Set<DesktopWindow>();
   const tabsByWebContentsId = new Map<number, TabEntry>();
   const windowsByWebContentsId = new Map<number, DesktopWindow>();
+  const pendingReloadFlushes = new Map<string, () => void>();
   let closedTabs: readonly ClosedTabRecord[] = [];
   let lastFocusedWindow: DesktopWindow | undefined;
   let closed = false;
   let closingHost = false;
-  let quitting = false;
+  let quitState: "idle" | "prompting" | "confirmed" = "idle";
   let pendingBoundsSave: Promise<void> = Promise.resolve();
 
   function queueBoundsSave(next: typeof WindowBounds.Type): Promise<void> {
@@ -169,34 +235,18 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     return pendingBoundsSave;
   }
 
-  app.on("before-quit", (event) => {
-    quitting = true;
+  function focusWindow(dw: DesktopWindow) {
+    if (dw.win.isDestroyed()) return;
 
-    for (const dw of windows) {
-      dw.forceClose = true;
+    if (dw.win.isMinimized()) dw.win.restore();
+    dw.win.show();
+    dw.win.focus();
+  }
 
-      if (dw.saveTimer !== undefined) {
-        clearTimeout(dw.saveTimer);
-        dw.saveTimer = undefined;
-      }
-
-      if (!dw.win.isDestroyed() && !dw.win.isMinimized() && !dw.win.isMaximized()) {
-        const next = parseBounds(dw.win.getBounds());
-
-        if (next !== undefined) void queueBoundsSave(next);
-      }
-    }
-
-    if (!closed && !closingHost) {
-      closingHost = true;
-      event.preventDefault();
-      void pendingBoundsSave
-        .then(() => shutdown())
-        .finally(() => {
-          app.exit(0);
-        });
-    }
-  });
+  function resolveTabSaveWaiters(tab: TabEntry, outcome: SaveOutcome) {
+    for (const resolveWaiter of tab.saveWaiters) resolveWaiter(outcome);
+    tab.saveWaiters.clear();
+  }
 
   function focusedDesktopWindow(): DesktopWindow | undefined {
     const focused = BrowserWindow.getFocusedWindow();
@@ -274,6 +324,42 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     tab.view.webContents.send(desktopIpcChannels.command, command);
   }
 
+  async function flushTabSnapshot(tab: TabEntry): Promise<void> {
+    if (tab.view.webContents.isDestroyed()) return;
+    const requestId = crypto.randomUUID();
+
+    await new Promise<void>((done) => {
+      const timer = setTimeout(() => {
+        pendingReloadFlushes.delete(requestId);
+        done();
+      }, 400);
+
+      pendingReloadFlushes.set(requestId, () => {
+        clearTimeout(timer);
+        pendingReloadFlushes.delete(requestId);
+        done();
+      });
+
+      if (!tab.view.webContents.isDestroyed()) {
+        tab.view.webContents.send(desktopIpcChannels.prepareReload, requestId);
+      } else {
+        clearTimeout(timer);
+        pendingReloadFlushes.delete(requestId);
+        done();
+      }
+    });
+  }
+
+  async function reloadTab(tab: TabEntry, force: boolean): Promise<void> {
+    if (tab.view.webContents.isDestroyed()) return;
+    await flushTabSnapshot(tab);
+
+    if (tab.view.webContents.isDestroyed()) return;
+
+    if (force) tab.view.webContents.reloadIgnoringCache();
+    else tab.view.webContents.reload();
+  }
+
   function handleReload(dw: DesktopWindow | undefined, force: boolean, fromAccelerator: boolean) {
     const tab = activeTabOf(dw);
 
@@ -285,12 +371,11 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       return;
     }
 
-    if (force) tab.view.webContents.reloadIgnoringCache();
-    else tab.view.webContents.reload();
+    void reloadTab(tab, force);
   }
 
-  function runIpcShortcut(dw: DesktopWindow, action: typeof IpcShellShortcut.Type) {
-    switch (action) {
+  function dispatchShellShortcut(dw: DesktopWindow, action: ShellShortcutAction) {
+    switch (action.kind) {
       case "new-file":
         dispatchCommandToTab(activeTabOf(dw), "New");
         break;
@@ -325,6 +410,16 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
         break;
       }
 
+      case "select-tab-digit": {
+        const target = tabIdForDigit(
+          dw.tabs.map((item) => item.id),
+          action.digit,
+        );
+
+        if (target !== undefined) activateTab(dw, target);
+        break;
+      }
+
       case "new-window":
         void createWindow({ offset: true });
         break;
@@ -334,41 +429,12 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       case "dashboard":
         dispatchCommandToTab(activeTabOf(dw), "Dashboard");
         break;
-      case "reload":
+      case "reload-or-rename":
         handleReload(dw, false, true);
         break;
-      case "force-reload":
+      case "force-reload-or-paste-replace":
         handleReload(dw, true, true);
         break;
-      case "tab-1":
-      case "tab-2":
-      case "tab-3":
-      case "tab-4":
-      case "tab-5":
-      case "tab-6":
-      case "tab-7":
-      case "tab-8":
-      case "tab-9": {
-        const digitMap = {
-          "tab-1": 1,
-          "tab-2": 2,
-          "tab-3": 3,
-          "tab-4": 4,
-          "tab-5": 5,
-          "tab-6": 6,
-          "tab-7": 7,
-          "tab-8": 8,
-          "tab-9": 9,
-        } as const;
-
-        const target = tabIdForDigit(
-          dw.tabs.map((item) => item.id),
-          digitMap[action],
-        );
-
-        if (target !== undefined) activateTab(dw, target);
-        break;
-      }
     }
   }
 
@@ -381,101 +447,27 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
 
       if (dw === undefined) return;
       event.preventDefault();
-
-      switch (action.kind) {
-        case "new-file":
-          dispatchCommandToTab(activeTabOf(dw), "New");
-          break;
-        case "new-tab":
-          void createTab(dw);
-          break;
-        case "close-tab":
-          void closeTabs(dw, [dw.activeTabId]);
-          break;
-        case "reopen-closed-tab":
-          void reopenClosedTab(dw);
-          break;
-        case "next-tab": {
-          const next = adjacentTabId(
-            dw.tabs.map((item) => item.id),
-            dw.activeTabId,
-            1,
-          );
-
-          if (next !== undefined) activateTab(dw, next);
-          break;
-        }
-
-        case "previous-tab": {
-          const prev = adjacentTabId(
-            dw.tabs.map((item) => item.id),
-            dw.activeTabId,
-            -1,
-          );
-
-          if (prev !== undefined) activateTab(dw, prev);
-          break;
-        }
-
-        case "select-tab-digit": {
-          const target = tabIdForDigit(
-            dw.tabs.map((item) => item.id),
-            action.digit,
-          );
-
-          if (target !== undefined) activateTab(dw, target);
-          break;
-        }
-
-        case "new-window":
-          void createWindow();
-          break;
-        case "close-window":
-          void requestCloseWindow(dw);
-          break;
-        case "dashboard":
-          dispatchCommandToTab(activeTabOf(dw), "Dashboard");
-          break;
-        case "reload-or-rename":
-          handleReload(dw, false, true);
-          break;
-        case "force-reload-or-paste-replace":
-          handleReload(dw, true, true);
-          break;
-      }
-    });
-  }
-
-  function waitForClean(tab: TabEntry, timeoutMs = 15000): Promise<boolean> {
-    if (!tab.dirty) return Promise.resolve(true);
-
-    return new Promise((done) => {
-      const timer = setTimeout(() => {
-        tab.dirtyWaiters.delete(listener);
-        done(!tab.dirty);
-      }, timeoutMs);
-
-      const listener = (dirty: boolean) => {
-        if (!dirty) {
-          clearTimeout(timer);
-          tab.dirtyWaiters.delete(listener);
-          done(true);
-        }
-      };
-
-      tab.dirtyWaiters.add(listener);
+      dispatchShellShortcut(dw, action);
     });
   }
 
   async function saveTabBeforeClose(tab: TabEntry): Promise<boolean> {
     if (!tab.dirty) return true;
-    const saved = waitForClean(tab);
-    dispatchCommandToTab(tab, "Save");
 
-    return await saved;
+    if (tab.view.webContents.isDestroyed()) return false;
+
+    const settled = new Promise<SaveOutcome>((done) => {
+      tab.saveWaiters.add(done);
+    });
+
+    dispatchCommandToTab(tab, "Save");
+    const outcome = await settled;
+
+    return outcome === "saved";
   }
 
   function destroyTab(tab: TabEntry) {
+    resolveTabSaveWaiters(tab, "failed");
     tabsByWebContentsId.delete(tab.webContentsId);
     host.disposeTab(tab.id);
 
@@ -488,7 +480,11 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     }
   }
 
-  async function closeTabs(dw: DesktopWindow, targetIds: readonly string[]): Promise<boolean> {
+  async function closeTabs(
+    dw: DesktopWindow,
+    targetIds: readonly string[],
+    optionsForClose?: { readonly skipUnsavedPrompt?: boolean },
+  ): Promise<boolean> {
     const targets = targetIds.flatMap((id) => {
       const match = dw.tabs.find((item) => item.id === id);
 
@@ -504,7 +500,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
 
       if (tab === undefined) return true;
 
-      if (tab.dirty) {
+      if (tab.dirty && optionsForClose?.skipUnsavedPrompt !== true) {
         activateTab(dw, tab.id, false);
 
         const choice = await Effect.runPromise(
@@ -556,46 +552,54 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     return true;
   }
 
-  async function requestCloseWindow(dw: DesktopWindow): Promise<boolean> {
-    if (dw.win.isDestroyed() || dw.closingPrompt) return false;
+  async function approveWindowDirtyTabs(dw: DesktopWindow): Promise<boolean> {
+    if (dw.win.isDestroyed()) return true;
     const dirtyTabs = dw.tabs.filter((tab) => tab.dirty);
 
-    if (dirtyTabs.length > 0) {
-      dw.closingPrompt = true;
+    if (dirtyTabs.length === 0) return true;
+    focusWindow(dw);
 
-      try {
-        const message =
-          dirtyTabs.length === 1
-            ? "Do you want to save changes to " + (dirtyTabs[0]?.title ?? "Untitled") + "?"
-            : "Save changes to " + String(dirtyTabs.length) + " modified tabs before closing?";
+    const message =
+      dirtyTabs.length === 1
+        ? "Do you want to save changes to " + (dirtyTabs[0]?.title ?? "Untitled") + "?"
+        : "Save changes to " + String(dirtyTabs.length) + " modified tabs before closing?";
 
-        const choice = await Effect.runPromise(
-          dialogs.confirmUnsavedClose(dw.win, {
-            message,
-            detail: "Your changes will be lost if you close this window without saving.",
-          }),
-        );
+    const choice = await Effect.runPromise(
+      dialogs.confirmUnsavedClose(dw.win, {
+        message,
+        detail: "Your changes will be lost if you close this window without saving.",
+      }),
+    );
 
-        if (choice === "cancel") return false;
+    if (choice === "cancel") return false;
 
-        if (choice === "save") {
-          const saveSequentially = async (index: number): Promise<boolean> => {
-            const tab = dirtyTabs[index];
+    if (choice === "save") {
+      const saveSequentially = async (index: number): Promise<boolean> => {
+        const tab = dirtyTabs[index];
 
-            if (tab === undefined) return true;
-            activateTab(dw, tab.id, false);
-            const didSave = await saveTabBeforeClose(tab);
+        if (tab === undefined) return true;
+        activateTab(dw, tab.id, false);
+        const didSave = await saveTabBeforeClose(tab);
 
-            if (!didSave) return false;
+        if (!didSave) return false;
 
-            return await saveSequentially(index + 1);
-          };
+        return await saveSequentially(index + 1);
+      };
 
-          if (!(await saveSequentially(0))) return false;
-        }
-      } finally {
-        dw.closingPrompt = false;
-      }
+      return await saveSequentially(0);
+    }
+
+    return true;
+  }
+
+  async function requestCloseWindow(dw: DesktopWindow): Promise<boolean> {
+    if (dw.win.isDestroyed() || dw.closingPrompt) return false;
+    dw.closingPrompt = true;
+
+    try {
+      if (!(await approveWindowDirtyTabs(dw))) return false;
+    } finally {
+      dw.closingPrompt = false;
     }
 
     dw.forceClose = true;
@@ -605,41 +609,176 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     return true;
   }
 
+  async function runQuitSequence(): Promise<void> {
+    const openWindows = Array.from(windows);
+
+    const approveSequentially = async (index: number): Promise<boolean> => {
+      const dw = openWindows[index];
+
+      if (dw === undefined) return true;
+
+      if (dw.win.isDestroyed()) return await approveSequentially(index + 1);
+
+      if (dw.saveTimer !== undefined) {
+        clearTimeout(dw.saveTimer);
+        dw.saveTimer = undefined;
+      }
+
+      if (!dw.win.isMinimized() && !dw.win.isMaximized()) {
+        const next = parseBounds(dw.win.getBounds());
+
+        if (next !== undefined) void queueBoundsSave(next);
+      }
+
+      dw.closingPrompt = true;
+
+      try {
+        if (!(await approveWindowDirtyTabs(dw))) return false;
+      } finally {
+        dw.closingPrompt = false;
+      }
+
+      return await approveSequentially(index + 1);
+    };
+
+    const approved = await approveSequentially(0);
+
+    if (!approved) {
+      quitState = "idle";
+
+      return;
+    }
+
+    quitState = "confirmed";
+
+    for (const dw of windows) {
+      dw.forceClose = true;
+
+      for (const tab of dw.tabs) {
+        host.disposeTab(tab.id);
+      }
+    }
+
+    if (!closed && !closingHost) {
+      closingHost = true;
+
+      try {
+        await pendingBoundsSave;
+        await Effect.runPromise(
+          host.clearRecoveries().pipe(Effect.catchTag("DiskError", () => Effect.void)),
+        );
+        await shutdown();
+      } finally {
+        app.exit(0);
+      }
+    }
+  }
+
+  app.on("before-quit", (event) => {
+    if (quitState === "confirmed") return;
+    event.preventDefault();
+
+    if (quitState === "prompting") return;
+    quitState = "prompting";
+    void runQuitSequence();
+  });
+
+  function wireTabView(entry: TabEntry, view: WebContentsView) {
+    attachShortcuts(view.webContents, () => entry.window);
+
+    view.webContents.on("destroyed", () => {
+      resolveTabSaveWaiters(entry, "failed");
+    });
+
+    view.webContents.on("render-process-gone", (_event, details) => {
+      resolveTabSaveWaiters(entry, "failed");
+
+      if (
+        details.reason === "clean-exit" ||
+        quitState === "confirmed" ||
+        closed ||
+        entry.window.win.isDestroyed() ||
+        !entry.window.tabs.includes(entry)
+      ) {
+        return;
+      }
+
+      const handleCrash = async () => {
+        const restore = await Effect.runPromise(
+          dialogs.confirm(entry.window.win, {
+            message: "Tab “" + entry.title + "” stopped unexpectedly.",
+            detail: "Restore your document and reload this tab?",
+            confirmLabel: "Restore Tab",
+            cancelLabel: "Close Tab",
+          }),
+        );
+
+        if (entry.window.win.isDestroyed() || !entry.window.tabs.includes(entry)) return;
+
+        if (!restore) {
+          await closeTabs(entry.window, [entry.id], { skipUnsavedPrompt: true });
+
+          return;
+        }
+
+        const oldView = entry.view;
+        const oldId = entry.webContentsId;
+        tabsByWebContentsId.delete(oldId);
+        entry.window.win.contentView.removeChildView(oldView);
+
+        if (!oldView.webContents.isDestroyed()) {
+          oldView.webContents.close({ waitForBeforeUnload: false });
+        }
+
+        const freshView = makeTabView();
+        entry.view = freshView;
+        entry.webContentsId = freshView.webContents.id;
+        tabsByWebContentsId.set(entry.webContentsId, entry);
+        entry.window.win.contentView.addChildView(freshView);
+        wireTabView(entry, freshView);
+        layoutWindow(entry.window);
+        await freshView.webContents.loadURL(Redacted.value(host.tabUrl(entry.id)));
+
+        if (entry.window.activeTabId === entry.id && !freshView.webContents.isDestroyed()) {
+          freshView.webContents.focus();
+        }
+      };
+
+      void handleCrash();
+    });
+  }
+
   async function createTab(
     dw: DesktopWindow,
-    optionsForTab?: { readonly openPath?: string; readonly activate?: boolean },
+    optionsForTab?: {
+      readonly openPath?: string;
+      readonly recovery?: RecoveryRecord;
+      readonly activate?: boolean;
+    },
   ): Promise<TabEntry> {
-    const tabId = crypto.randomUUID();
-
-    const view = new WebContentsView({
-      webPreferences: {
-        contextIsolation: true,
-        sandbox: true,
-        nodeIntegration: false,
-        webSecurity: true,
-        backgroundThrottling: false,
-        preload: join(import.meta.dirname, "preload.cjs"),
-      },
-    });
+    const tabId = optionsForTab?.recovery?.tabId ?? crypto.randomUUID();
+    const view = makeTabView();
 
     const entry: TabEntry = {
       id: tabId,
       webContentsId: view.webContents.id,
       view,
       window: dw,
-      title: "Untitled",
-      path: "",
-      dirty: false,
+      title: optionsForTab?.recovery?.title ?? "Untitled",
+      path: optionsForTab?.recovery?.path ?? "",
+      dirty: optionsForTab?.recovery?.dirty ?? false,
       hasSelection: false,
-      dirtyWaiters: new Set(),
+      saveWaiters: new Set(),
     };
 
     tabsByWebContentsId.set(entry.webContentsId, entry);
     dw.tabs.push(entry);
     dw.win.contentView.addChildView(view);
-    attachShortcuts(view.webContents, () => entry.window);
+    wireTabView(entry, view);
 
-    if (optionsForTab?.openPath !== undefined && optionsForTab.openPath.length > 0) {
+    if (optionsForTab?.recovery !== undefined) {
+      host.seedRecoveredTab(tabId, optionsForTab.recovery);
+    } else if (optionsForTab?.openPath !== undefined && optionsForTab.openPath.length > 0) {
       host.openFileInTab(tabId, optionsForTab.openPath);
     }
 
@@ -656,6 +795,43 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     }
 
     return entry;
+  }
+
+  async function openPathsInApp(paths: readonly string[]): Promise<void> {
+    const targetWindow = focusedDesktopWindow() ?? (await createWindow());
+
+    focusWindow(targetWindow);
+
+    if (paths.length === 0) return;
+
+    const openSequentially = async (index: number): Promise<void> => {
+      const filePath = paths[index];
+
+      if (filePath === undefined) return;
+      const existing = targetWindow.tabs.find((tab) => tab.path === filePath);
+
+      if (existing !== undefined) {
+        activateTab(targetWindow, existing.id);
+      } else {
+        const active = activeTabOf(targetWindow);
+
+        if (
+          active !== undefined &&
+          targetWindow.tabs.length === 1 &&
+          active.path.length === 0 &&
+          !active.dirty
+        ) {
+          host.openFileInTab(active.id, filePath);
+          activateTab(targetWindow, active.id);
+        } else {
+          await createTab(targetWindow, { openPath: filePath });
+        }
+      }
+
+      await openSequentially(index + 1);
+    };
+
+    await openSequentially(0);
   }
 
   async function reopenClosedTab(dw: DesktopWindow): Promise<void> {
@@ -692,6 +868,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     const ids = dw.tabs.map((item) => item.id);
     const others = targetTabIdsForClose(ids, tab.id, "others");
     const right = targetTabIdsForClose(ids, tab.id, "right");
+    const link = tabLink(tab);
 
     const closeWithScope = (closeScope: TabCloseScope) => {
       const targets = targetTabIdsForClose(
@@ -704,6 +881,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     };
 
     const items = buildTabContextMenuItems({
+      canCopyLink: link !== undefined,
       canCloseOthers: others.length > 0,
       canCloseRight: right.length > 0,
       canMoveToNewWindow: dw.tabs.length > 1,
@@ -713,10 +891,10 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
         }
       },
       onReload: () => {
-        if (!tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
+        void reloadTab(tab, false);
       },
       onCopyLink: () => {
-        void clipboard.writeText(tabLink(tab));
+        if (link !== undefined) void clipboard.writeText(link);
       },
       onMoveToNewWindow: () => {
         void moveTabToNewWindow(dw, tab.id);
@@ -731,7 +909,8 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
 
   async function createWindow(init?: {
     readonly existingTab?: TabEntry;
-    readonly openPath?: string;
+    readonly openPaths?: readonly string[];
+    readonly recoveries?: readonly RecoveryRecord[];
     readonly offset?: boolean;
   }): Promise<DesktopWindow> {
     const baseBounds = host.bounds;
@@ -801,20 +980,21 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
 
       persistBounds();
 
-      if (!dw.forceClose && !quitting && dw.tabs.some((tab) => tab.dirty)) {
+      if (!dw.forceClose && quitState !== "confirmed" && dw.tabs.some((tab) => tab.dirty)) {
         event.preventDefault();
         void requestCloseWindow(dw);
 
         return;
       }
 
-      if (!quitting) {
+      if (quitState !== "confirmed") {
         for (const tab of dw.tabs) destroyTab(tab);
         dw.tabs = [];
       }
     });
     win.on("closed", () => {
       for (const tab of dw.tabs) {
+        resolveTabSaveWaiters(tab, "failed");
         tabsByWebContentsId.delete(tab.webContentsId);
         host.disposeTab(tab.id);
       }
@@ -836,8 +1016,28 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       win.contentView.addChildView(moved.view);
       layoutWindow(dw);
       pushShellState(dw);
+    } else if (init?.recoveries !== undefined && init.recoveries.length > 0) {
+      const openRecoveredSequentially = async (index: number): Promise<void> => {
+        const record = init.recoveries?.[index];
+
+        if (record === undefined) return;
+        await createTab(dw, { recovery: record, activate: index === 0 });
+        await openRecoveredSequentially(index + 1);
+      };
+
+      await openRecoveredSequentially(0);
+    } else if (init?.openPaths !== undefined && init.openPaths.length > 0) {
+      const openSequentially = async (index: number): Promise<void> => {
+        const filePath = init.openPaths?.[index];
+
+        if (filePath === undefined) return;
+        await createTab(dw, { openPath: filePath, activate: index === 0 });
+        await openSequentially(index + 1);
+      };
+
+      await openSequentially(0);
     } else {
-      await createTab(dw, init?.openPath !== undefined ? { openPath: init.openPath } : undefined);
+      await createTab(dw);
     }
 
     return dw;
@@ -863,7 +1063,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
         const dw = focusedDesktopWindow();
 
         if (dw !== undefined) void createTab(dw, { openPath: filePath });
-        else void createWindow({ openPath: filePath });
+        else void createWindow({ openPaths: [filePath] });
       },
       onSave: () => dispatchCommandToTab(activeTabOf(focusedDesktopWindow()), "Save"),
       onSaveAs: () => dispatchCommandToTab(activeTabOf(focusedDesktopWindow()), "Save As"),
@@ -894,36 +1094,30 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       onNextTab: () => {
         const dw = focusedDesktopWindow();
 
-        if (dw === undefined) return;
-
-        const next = adjacentTabId(
-          dw.tabs.map((item) => item.id),
-          dw.activeTabId,
-          1,
-        );
-
-        if (next !== undefined) activateTab(dw, next);
+        if (dw !== undefined) dispatchShellShortcut(dw, { kind: "next-tab" });
       },
       onPreviousTab: () => {
         const dw = focusedDesktopWindow();
 
-        if (dw === undefined) return;
-
-        const prev = adjacentTabId(
-          dw.tabs.map((item) => item.id),
-          dw.activeTabId,
-          -1,
-        );
-
-        if (prev !== undefined) activateTab(dw, prev);
+        if (dw !== undefined) dispatchShellShortcut(dw, { kind: "previous-tab" });
       },
       onMoveTabToNewWindow: () => {
         const dw = focusedDesktopWindow();
 
         if (dw !== undefined) void moveTabToNewWindow(dw, dw.activeTabId);
       },
-      onOpenDocs: () => {
-        void openExternal(docsUrl);
+      onShowShortcuts: () => {
+        const parent = focusedDesktopWindow()?.win;
+
+        if (dialogs.showInfo !== undefined) {
+          Effect.runFork(
+            dialogs.showInfo(parent, {
+              title: "Draftroom Keyboard Shortcuts",
+              message: "Desktop Keyboard Shortcuts",
+              detail: shortcutsHelpDetail,
+            }),
+          );
+        }
       },
     });
   }
@@ -943,6 +1137,8 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     ipcMain.removeAllListeners(desktopIpcChannels.tabState);
     ipcMain.removeAllListeners(desktopIpcChannels.shellAction);
     ipcMain.removeAllListeners(desktopIpcChannels.shellShortcut);
+    ipcMain.removeAllListeners(desktopIpcChannels.snapshot);
+    ipcMain.removeAllListeners(desktopIpcChannels.saveResult);
     await pendingBoundsSave;
     await Effect.runPromise(Scope.close(scope, Exit.void));
   };
@@ -1081,11 +1277,51 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
             tab.path = next.path;
             tab.dirty = next.dirty;
             tab.hasSelection = next.hasSelection;
-
-            for (const waiter of tab.dirtyWaiters) waiter(tab.dirty);
             pushShellState(tab.window);
           }),
         ),
+        Effect.catchTag("SchemaError", () => Effect.void),
+      ),
+    );
+  });
+
+  ipcMain.on(desktopIpcChannels.snapshot, (event, payload: Schema.Json) => {
+    if (navigationDecision(event.sender.getURL(), host.origin) !== "allow") return;
+    const tab = tabsByWebContentsId.get(event.sender.id);
+
+    if (tab === undefined) return;
+
+    Effect.runFork(
+      decodeSnapshotPayload(payload).pipe(
+        Effect.tap((next) =>
+          Effect.sync(() => {
+            host.updateTabSnapshot(tab.id, {
+              title: tab.title,
+              path: next.path,
+              source: next.source,
+              dirty: next.dirty,
+              conflict: next.conflict,
+            });
+
+            if (next.requestId !== undefined) {
+              pendingReloadFlushes.get(next.requestId)?.();
+            }
+          }),
+        ),
+        Effect.catchTag("SchemaError", () => Effect.void),
+      ),
+    );
+  });
+
+  ipcMain.on(desktopIpcChannels.saveResult, (event, payload: Schema.Json) => {
+    if (navigationDecision(event.sender.getURL(), host.origin) !== "allow") return;
+    const tab = tabsByWebContentsId.get(event.sender.id);
+
+    if (tab === undefined) return;
+
+    Effect.runFork(
+      decodeSaveResultPayload(payload).pipe(
+        Effect.tap(({ outcome }) => Effect.sync(() => resolveTabSaveWaiters(tab, outcome))),
         Effect.catchTag("SchemaError", () => Effect.void),
       ),
     );
@@ -1152,7 +1388,9 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
 
     Effect.runFork(
       decodeShellShortcutPayload(payload).pipe(
-        Effect.tap(({ action }) => Effect.sync(() => runIpcShortcut(dw, action))),
+        Effect.tap(({ action }) =>
+          Effect.sync(() => dispatchShellShortcut(dw, ipcShortcutToAction(action))),
+        ),
         Effect.catchTag("SchemaError", () => Effect.void),
       ),
     );
@@ -1163,7 +1401,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
   });
 
   app.on("window-all-closed", () => {
-    app.quit();
+    if (quitState === "idle") app.quit();
   });
 
   app.on("will-quit", (event) => {
@@ -1173,5 +1411,62 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
   });
 
   refreshMenu();
-  await createWindow();
+
+  const emptyRecoveries: readonly RecoveryRecord[] = [];
+
+  const recoveries = await Effect.runPromise(
+    host.listRecoveries().pipe(Effect.orElseSucceed(() => emptyRecoveries)),
+  );
+
+  let restoredRecords: readonly RecoveryRecord[] = [];
+
+  if (recoveries.length > 0) {
+    const firstTitle = recoveries[0]?.title ?? "Untitled";
+
+    const restoreApproved = await Effect.runPromise(
+      dialogs.confirm(undefined, {
+        message: "Restore unsaved work from the previous session?",
+        detail:
+          recoveries.length === 1
+            ? "Found 1 unsaved tab (“" + firstTitle + "”). Your files on disk were not modified."
+            : "Found " +
+              String(recoveries.length) +
+              " unsaved tabs. Your files on disk were not modified.",
+        confirmLabel: "Restore",
+        cancelLabel: "Discard",
+      }),
+    );
+
+    if (restoreApproved) {
+      restoredRecords = recoveries;
+    } else {
+      await Effect.runPromise(
+        host.clearRecoveries().pipe(Effect.catchTag("DiskError", () => Effect.void)),
+      );
+    }
+  }
+
+  const launchPaths = pendingOpenPaths.splice(0);
+
+  if (restoredRecords.length > 0) {
+    const firstWindow = await createWindow({ recoveries: restoredRecords });
+
+    if (launchPaths.length > 0) {
+      const openLaunchSequentially = async (index: number): Promise<void> => {
+        const filePath = launchPaths[index];
+
+        if (filePath === undefined) return;
+        await createTab(firstWindow, { openPath: filePath });
+        await openLaunchSequentially(index + 1);
+      };
+
+      await openLaunchSequentially(0);
+    }
+  } else {
+    await createWindow(launchPaths.length > 0 ? { openPaths: launchPaths } : undefined);
+  }
+
+  handleExternalOpen = (paths) => {
+    void openPathsInApp(paths);
+  };
 }

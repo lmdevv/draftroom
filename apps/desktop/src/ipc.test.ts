@@ -6,9 +6,12 @@ import {
   decodeDialogPathPayload,
   decodeOpenExternalPayload,
   decodePrintPdfPayload,
+  decodeSaveResultPayload,
   decodeShellActionPayload,
+  decodeSnapshotPayload,
   decodeTabStatePayload,
   ensureDraftroomExtension,
+  extractDocumentPaths,
   navigationDecision,
 } from "./ipc.ts";
 import { buildApplicationMenuTemplate, buildTabContextMenuItems } from "./menu-template.ts";
@@ -176,7 +179,45 @@ describe("desktop IPC decoding", () => {
     for (const exit of invalid) expect(Exit.isFailure(exit)).toBe(true);
   });
 
-  it("builds File, Edit, View, Window, Help menus and all tab context menu items", () => {
+  it("validates snapshot and save-result IPC payloads and extracts .draftroom argv paths", async () => {
+    const snap = await Effect.runPromise(
+      decodeSnapshotPayload({
+        requestId: "req-1",
+        path: "/tmp/a.draftroom",
+        source: '{"version":1,"name":"A","layers":[]}',
+        dirty: true,
+        conflict: false,
+      }),
+    );
+
+    expect(snap.dirty).toBe(true);
+    expect(await Effect.runPromise(decodeSaveResultPayload({ outcome: "saved" }))).toEqual({
+      outcome: "saved",
+    });
+    expect(await Effect.runPromise(decodeSaveResultPayload({ outcome: "cancelled" }))).toEqual({
+      outcome: "cancelled",
+    });
+
+    const badSave = await Effect.runPromiseExit(decodeSaveResultPayload({ outcome: "timeout" }));
+    expect(Exit.isFailure(badSave)).toBe(true);
+
+    expect(
+      extractDocumentPaths(
+        [
+          "/usr/bin/electron",
+          "--no-sandbox",
+          "dist/main.mjs",
+          "relative/one.draftroom",
+          "/abs/two.DRAFTROOM",
+          "relative/one.draftroom",
+          "notes.txt",
+        ],
+        "/workspace",
+      ),
+    ).toEqual(["/workspace/relative/one.draftroom", "/abs/two.DRAFTROOM"]);
+  });
+
+  it("builds File, Edit, View, Window, Help menus without invented URLs and disables Copy Link for untitled tabs", () => {
     const appMenu = buildApplicationMenuTemplate({
       isMac: false,
       recent: ["/tmp/a.draftroom"],
@@ -202,12 +243,16 @@ describe("desktop IPC decoding", () => {
       onNextTab: noop,
       onPreviousTab: noop,
       onMoveTabToNewWindow: noop,
-      onOpenDocs: noop,
+      onShowShortcuts: noop,
     });
 
     expect(appMenu.map((item) => item.label)).toEqual(["File", "Edit", "View", "Window", "Help"]);
+    const helpMenu = appMenu.find((item) => item.label === "Help");
+    const helpItems = Array.isArray(helpMenu?.submenu) ? helpMenu.submenu : [];
+    expect(helpItems.map((item) => item.label)).toEqual(["Keyboard Shortcuts"]);
 
-    const tabMenu = buildTabContextMenuItems({
+    const untitledMenu = buildTabContextMenuItems({
+      canCopyLink: false,
       canCloseOthers: true,
       canCloseRight: false,
       canMoveToNewWindow: true,
@@ -220,7 +265,7 @@ describe("desktop IPC decoding", () => {
       onCloseRight: noop,
     });
 
-    expect(tabMenu.flatMap((item) => (item.type === "normal" ? [item.label] : []))).toEqual([
+    expect(untitledMenu.flatMap((item) => (item.type === "normal" ? [item.label] : []))).toEqual([
       "Rename",
       "Reload",
       "Copy Link",
@@ -229,6 +274,32 @@ describe("desktop IPC decoding", () => {
       "Close Others",
       "Close to the Right",
     ]);
+
+    const copyUntitled = untitledMenu.find(
+      (item) => item.type === "normal" && item.label === "Copy Link",
+    );
+
+    expect(copyUntitled).toMatchObject({ type: "normal", label: "Copy Link", enabled: false });
+
+    const savedMenu = buildTabContextMenuItems({
+      canCopyLink: true,
+      canCloseOthers: true,
+      canCloseRight: false,
+      canMoveToNewWindow: true,
+      onRename: noop,
+      onReload: noop,
+      onCopyLink: noop,
+      onMoveToNewWindow: noop,
+      onClose: noop,
+      onCloseOthers: noop,
+      onCloseRight: noop,
+    });
+
+    const copySaved = savedMenu.find(
+      (item) => item.type === "normal" && item.label === "Copy Link",
+    );
+
+    expect(copySaved).toMatchObject({ type: "normal", label: "Copy Link", enabled: true });
   });
 });
 

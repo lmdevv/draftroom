@@ -1,3 +1,4 @@
+import { createServer } from "node:net";
 import { join } from "node:path";
 import { Effect, Exit, Redacted, Schema, Scope } from "effect";
 import { expect, it } from "vitest";
@@ -195,6 +196,77 @@ it("serves offline assets and installed fonts by opaque ID, authorizes MCP and c
   } finally {
     await client.close();
     await app.close();
+    await temp.remove();
+  }
+});
+
+it("binds a stable port across restarts and falls back cleanly with a warning when the port is taken", async () => {
+  const temp = await fixture();
+  const first = await start(temp.root, temp.dist);
+  const stablePort = Number(first.url.port);
+
+  try {
+    expect(stablePort).toBeGreaterThanOrEqual(1024);
+    expect(stablePort).not.toBe(29979);
+  } finally {
+    await first.close();
+  }
+
+  // Restart with the same profile -> must bind the exact same stable port.
+  const second = await start(temp.root, temp.dist);
+
+  try {
+    expect(Number(second.url.port)).toBe(stablePort);
+  } finally {
+    await second.close();
+  }
+
+  // Occupy the stable port -> must fall back to an available port, emit a warning, and keep Host/Origin/token checks intact.
+  const blocker = createServer();
+  await new Promise<void>((done, reject) => {
+    blocker.once("error", reject);
+    blocker.listen(stablePort, "127.0.0.1", () => done());
+  });
+
+  const fallback = await start(temp.root, temp.dist);
+
+  try {
+    const fallbackPort = Number(fallback.url.port);
+    expect(fallbackPort).not.toBe(stablePort);
+    const ws = connect(fallback.url);
+
+    const received = await new Promise<(typeof DesktopEvent.Type)[]>((done) => {
+      const items: (typeof DesktopEvent.Type)[] = [];
+      ws.on("message", (data) => {
+        if (Buffer.isBuffer(data)) items.push(parseEvent(data.toString("utf8")));
+
+        if (items.length >= 2) done(items);
+      });
+    });
+
+    expect(received[0]).toMatchObject({ _tag: "Ready" });
+    const warnMsg = received[1];
+    expect(warnMsg).toMatchObject({ _tag: "Warning" });
+
+    if (warnMsg !== undefined && DesktopEvent.guards.Warning(warnMsg)) {
+      expect(warnMsg.message).toContain(String(stablePort));
+      expect(warnMsg.message).toContain(String(fallbackPort));
+    }
+
+    // Host/Origin/token checks still hold on fallback port.
+    expect((await fetch(new URL("/mcp", fallback.url), { method: "POST" })).status).toBe(401);
+    expect(
+      (
+        await fetch(new URL("/mcp", fallback.url), {
+          method: "POST",
+          headers: { origin: "https://evil.example" },
+        })
+      ).status,
+    ).toBe(403);
+    ws.close();
+  } finally {
+    await fallback.close();
+    await new Promise<void>((done) => blocker.close(() => done()));
     await temp.remove();
   }
 });
