@@ -1,0 +1,83 @@
+# 2. Register-based multiplayer sync, self-hosted server, and live presence
+
+Accepted for multiplayer editing, offline merge, and live presence.
+
+## Context
+
+Draftroom's document model (`DesignFile` v2) is a validated multi-page tree of layers with tokens, theme modes, components, variants, instances, breakpoints, and responsive layout properties. Editing in the single-user editor produces immutable `DesignFile` revisions through `session.ts`, which previously stored full document snapshots in a bounded undo stack.
+
+To support real-time multiplayer, offline merge on reconnect, and live collaborator presence without requiring any hosted service, we need:
+
+1. Deterministic convergence of concurrent edits to a valid `DesignFile`.
+2. Conflict-free survival of disjoint edits and distinct properties on the same layer.
+3. Operation-based local undo that never reverts another collaborator's edits.
+4. A self-hostable sync server with durable persistence and clean extension seams for upcoming comments, sharing roles, invitations, and comment MCP tools.
+5. Ephemeral presence (cursors, selection highlights, avatars, viewport follow, cursor chat, and connected MCP agents) that never pollutes undo history or document storage.
+
+## Decisions
+
+### 1. Register-based shared document (not snapshots)
+
+The shared state of a room is a `Replica`: a collection of last-writer-wins (LWW) registers keyed by stable entity identity.
+
+- **Document metadata**: `name`, `themeMode`.
+- **Pages** (`PageId`): `alive`, `name`, `icon`, `order`.
+- **Dividers** (`DividerId`): `alive`, `order`. Pages and dividers share one fractional-index order space so reordering or inserting an entry updates only the moved entry's order key.
+- **Theme modes** (`ThemeModeId`): `alive`, `name`, `order`.
+- **Tokens** (`ColorTokenId`, `TypographyTokenId`, `NumberVariableId`): `alive`, `name`, `alias`, `value`, `overrides`, `order`.
+- **Layers** (`LayerId`): `alive`, `pageId`, `parent`, `order`, plus one register per top-level `Layer` field.
+- **Per-client state**: `activePageId`, `selection`, and `camera` are never represented in the replica and never synced.
+
+Ordering uses lexicographical base-62 fractional indexing (`order-key.ts`). When diffing sibling or page lists, a longest-increasing-subsequence pass preserves stationary siblings' keys so reordering moves rewrite only the moved entries.
+
+### 2. Total server order and optimistic client rebasing
+
+A `SyncPatch` carries an `OpId` (`clientId` + monotonic `seq`) and an ordered list of register writes/unsets validated by Effect Schema.
+
+- The server assigns every accepted patch a monotonically increasing `ServerSeq`. That total order is the conflict rule across all replicas.
+- Clients apply local patches optimistically onto their local view, persist pending patches locally, and rebase remaining pending patches over each confirmed `ServerSeq` from the server.
+- Resending an `OpId` is idempotent: the server records `(room_id, client_id, op_seq) -> (server_seq, patch digest)` in SQLite, kept across log compaction, and confirms an exact retry without applying it again. It keeps a digest, not a second copy, so embedded images are not stored twice.
+- A client that sees a gap in `ServerSeq` rejoins instead of applying the later patch. A client ahead of a restored server receives a full snapshot.
+
+### 3. Deterministic normalization rules
+
+`normalizeReplica` projects any `Replica` into a `DesignFile` guaranteed to pass `designSchema`:
+
+- **Delete beats concurrent edit**: entity deletion sets `alive = false` (a tombstone). Concurrent field writes update field registers without flipping `alive`, so the entity stays deleted regardless of arrival order.
+- **No lost children**: a layer whose parent frame is tombstoned walks the tombstoned ancestor chain to reattach to the nearest surviving `Frame` on the same page, or to page root (`parent = null`) if none survives. Layers on a deleted page reattach to the first surviving page's root. If all pages are concurrently deleted, a deterministic fallback page (`canvas` / `"Canvas"`) is synthesized.
+- **Cycle prevention**: when a patch sets `parent` on a layer, any parent write that introduces a cycle with the current parent graph is ignored, so of two concurrent moves that would form a cycle, the later one (higher `ServerSeq`) is ignored. `normalizeReplica` also breaks any residual cycle deterministically by `(parentSeq, id)`.
+- **Dangling references**:
+  - Deleted theme modes are stripped from document/layer `themeMode` and token `overrides`.
+  - Deleted token alias targets unlink the alias while preserving cached values; concurrent alias cycles are broken deterministically by ID.
+  - Dangling fill, typography, and number variable bindings detach; surviving bindings synchronize resolved layer values with the active mode.
+  - Deleted component mains detach dependent variants and instances into ordinary layers via `propagateComponents`; concurrent component dependency cycles detach the cycle-closing instance; invalid variant axes or deleted variants fall back cleanly to the main frame.
+- **Unique names**: duplicate case-insensitive names on theme modes, tokens, breakpoints, and component properties receive deterministic numeric suffixes (`" 2"`, `" 3"`, …) ordered by `(order, id)`.
+
+### 4. Operation-based undo in rooms and exact snapshots standalone
+
+Every document edit in `apps/editor/src/session.ts` flows through `record`.
+
+- **Standalone (offline / outside a room)**: `record` stores exact `DesignFile` snapshots in the 100-entry history stack and never runs `diffReplica` or `normalizeReplica`, guaranteeing exact single-user undo fidelity.
+- **Collaborative room**: `record` diffs `current.replica` against the next `DesignFile` to produce a `SyncPatch`, checks the encoded frame against the 64 MiB sync limit before enqueueing, and records per-register before/after deltas. Undo (and redo) builds a new patch that writes back only registers whose current value still equals the value the local edit wrote, never reverting another collaborator's edit. File switches (`New`, `Open`, library switches) are refused inside a room with a clear notice so local files cannot corrupt room sync state.
+
+### 5. Per-tab identity, IndexedDB offline durability, and viewer downgrade safety
+
+- Browser room state is stored in IndexedDB (`draftroom.collab.v2`) in two separate stores: `rooms` (last confirmed replica snapshot) and `tabs` (per-tab `clientId`, `nextOpSeq`, and `pending` queue), so `allocateOpId` and local edits never serialize the full confirmed replica.
+- Each live tab acquires an exclusive Web Lock (`draftroom.collab.tab.<roomId>.<clientId>`). Opening a second tab or duplicating a tab sees the existing lock held and mints a fresh `clientId` and queue. Closing a tab releases its lock so a newly opened tab adopts any orphaned offline queue and replays it on reconnect.
+- Storage failures surface a visible warning banner rather than silently dropping offline edits. If a client with unsynced offline edits reconnects as a `viewer` (or receives `Unauthorized`), the unsynced document is captured before clearing `pending` and offered as a `.draftroom.json` download.
+
+### 6. Self-hostable Node + SQLite server (`apps/server`)
+
+- Built as a standalone workspace package with zero hosted dependencies, using `ws` and Node's built-in `node:sqlite` (`DatabaseSync` in WAL mode with `synchronous = FULL`).
+- Each accepted patch is decoded, applied against the active room's in-memory cached replica (updated only after `COMMIT`, evicted on failure or when the last client leaves), normalized, and validated against `designSchema` invariants before commit. Invalid patches or conflicting payloads submitted under an already-committed `OpId` are rejected with `InvalidPatch`.
+- All rooms share one SQLite connection, so a semaphore keeps other work out of an open transaction.
+- Storage errors (`InternalError`) close the WebSocket with code `1011` and abort queued messages on that socket so later patches cannot overtake the failed one before the client reconnects and replays in order.
+- Per-socket patch rate limits apply back-pressure (pausing the socket and sleeping inside the serial queue) rather than dropping valid edits on burst reconnects.
+- Post-Join payloads allow up to 64 MiB (for embedded raster images), while pre-Join frames are capped at 64 KiB.
+- Periodic log compaction snapshots the normalized replica state into `rooms` and prunes compacted rows from `patches` while preserving `op_dedup` for idempotency.
+- Binds to `127.0.0.1` by default, checks `Origin` on WebSocket upgrade, and never logs room tokens.
+- Authorization is isolated behind an Effect `Access` service with roles `viewer` and `editor`, enforced on every patch on the server from day one, leaving a clean seam for accounts, share links, comments, and invitations.
+
+### 7. Ephemeral presence
+
+Presence messages (`name`, `color`, `kind: "user" | "mcp"`, `pageId`, world-space `cursor`, `selection`, `viewport`, and ephemeral `chat`) travel on a separate message channel, coalesced to ~30 Hz, stored outside `session.ts`, and never touch undo history, dirty state, or persistence. Silent or closed sockets are pruned promptly and broadcast `PeerLeft`.
