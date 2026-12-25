@@ -8,7 +8,13 @@ import { PDFDocument } from "pdf-lib";
 import { button, invoke } from "./mcp-client.ts";
 import { launchDesktop, spawnSecondaryDesktop } from "./electron-launch.ts";
 import { decodeMcpPdfResponse } from "./pdf-schema.ts";
-import { collectPageImages, extractPdfText, inspectPdfInfo } from "./pdf-verify.ts";
+import {
+  collectPageImages,
+  extractPdfText,
+  inspectPdfInfo,
+  measurePngScanline,
+  renderPdfPagePng,
+} from "./pdf-verify.ts";
 
 const testEntry = resolve(import.meta.dirname, "../../desktop/dist/test-entry.mjs");
 
@@ -698,15 +704,55 @@ test("Electron prints multi-page vector PDFs with selectable text and exact CSS 
       },
       {
         ...newLayer(
-          LayerId.make("effects-card"),
-          "Frame",
-          { x: 16, y: 88, width: 268, height: 74 },
+          LayerId.make("effects-accent"),
+          "Rectangle",
+          { x: 18, y: 66, width: 52, height: 8 },
           boardC,
         ),
+        fill: "#ffb703",
+        blendMode: "multiply",
+      },
+      {
+        ...newLayer(
+          LayerId.make("effects-card"),
+          "Frame",
+          { x: 16, y: 78, width: 268, height: 84 },
+          boardC,
+        ),
+        name: "Frosted Card",
         fill: "#f1faee",
         fillOpacity: 0.22,
-        blendMode: "multiply",
-        filters: [{ kind: "blur", target: "backdrop", visible: true, value: 6, unit: "px" }],
+        filters: [{ kind: "blur", target: "backdrop", visible: true, value: 8, unit: "px" }],
+      },
+      {
+        ...newLayer(LayerId.make("board-d"), "Frame", { x: 320, y: 200, width: 260, height: 150 }),
+        name: "Rotated Glass Board",
+        fill: "#1d3557",
+      },
+      {
+        ...newLayer(
+          LayerId.make("rotated-glass"),
+          "Frame",
+          { x: 40, y: 56, width: 160, height: 64 },
+          LayerId.make("board-d"),
+        ),
+        name: "Rotated Glass",
+        fill: "#ffffff",
+        fillOpacity: 0.22,
+        rotation: 12,
+        filters: [{ kind: "blur", target: "backdrop", visible: true, value: 8, unit: "px" }],
+      },
+      {
+        ...newLayer(
+          LayerId.make("text-d"),
+          "Text",
+          { x: 18, y: 18, width: 220, height: 32 },
+          LayerId.make("board-d"),
+        ),
+        fill: "#ffffff",
+        text: "Rotated Backdrop Warning Copy",
+        bold: true,
+        fontSize: 14,
       },
       {
         ...newLayer(
@@ -867,10 +913,12 @@ test("Electron prints multi-page vector PDFs with selectable text and exact CSS 
       expect(Math.abs((size2?.width ?? 0) - 300 * 0.75)).toBeLessThan(1);
       expect(Math.abs((size2?.height ?? 0) - 180 * 0.75)).toBeLessThan(1);
 
-      // No full-page rasterization on pure vector pages.
+      // No full-page rasterization on pure vector pages; Effects Board only rasterizes the backdrop card and CSS layer effects.
       const pageImages = collectPageImages(pdf);
       expect(pageImages[0]).toEqual([]);
       expect(pageImages[1]).toEqual([]);
+      expect(pageImages[2]?.length).toBeGreaterThanOrEqual(1);
+      expect(pageImages[2]?.every((img) => img.width < 300 * 2 && img.height < 180 * 2)).toBe(true);
 
       expect(inspectPdfInfo(outPdf)).toMatch(/Pages:\s+3/);
       const pagesText = extractPdfText(outPdf).split("\f");
@@ -880,9 +928,76 @@ test("Electron prints multi-page vector PDFs with selectable text and exact CSS 
       expect((pagesText[2] ?? "").replaceAll(/\s+/g, " ")).toContain(
         "Ordered Filters Shadows Blend",
       );
+
+      // Verify rendered pixels of Effects Board: the sun edge is sharp above Frosted Card (y=58)
+      // and visibly blurred inside Frosted Card (y=92) while retaining warm sun color.
+      const renderedPage3 = renderPdfPagePng(outPdf, 3, info.outputPath("effects-page3"), 192);
+
+      const page3DataUrl =
+        "data:image/png;base64," + (await readFile(renderedPage3)).toString("base64");
+
+      const sharpSun = await page.evaluate(measurePngScanline, {
+        dataUrl: page3DataUrl,
+        yRatio: 58 / 180,
+        xStartRatio: 160 / 300,
+        xEndRatio: 232 / 300,
+      });
+
+      const blurredSun = await page.evaluate(measurePngScanline, {
+        dataUrl: page3DataUrl,
+        yRatio: 92 / 180,
+        xStartRatio: 160 / 300,
+        xEndRatio: 232 / 300,
+      });
+
+      expect(sharpSun.redSpan).toBeGreaterThan(80);
+      expect(sharpSun.maxStep).toBeGreaterThan(35);
+      expect(blurredSun.redSpan).toBeGreaterThan(40);
+      expect(blurredSun.maxStep).toBeLessThan(sharpSun.maxStep * 0.45);
+
+      // Unsupported backdrop filter (rotation) reports a warning in both MCP result and Inspector status.
+      const warnResponse = await client.callTool({
+        name: "export_combined_pdf",
+        arguments: { nodeIds: ["board-d"], quality: "high" },
+      });
+
+      expect(warnResponse.isError).toBe(false);
+      expect(warnResponse.structuredContent).toMatchObject({
+        mode: "vector",
+        warnings: [
+          expect.stringContaining(
+            "Backdrop filter on “Rotated Glass” could not be flattened for PDF (rotation)",
+          ),
+        ],
+      });
+
+      const warnPdfPath = info.outputPath("electron-rotated-warning.pdf");
+      await writeFile(
+        warnPdfPath,
+        Buffer.from(decodeMcpPdfResponse(warnResponse).content[0].resource.blob, "base64"),
+      );
+      expect(extractPdfText(warnPdfPath).replaceAll(/\s+/g, " ")).toContain(
+        "Rotated Backdrop Warning Copy",
+      );
     } finally {
       await client.close();
     }
+
+    // Inspector Download PDF on the rotated backdrop-filter artboard surfaces the same warning.
+    await button(page, "Rotated Glass Board").click();
+    await page.getByLabel("Export format").selectOption("pdf");
+    await page.getByRole("button", { name: "Download PDF", exact: true }).click();
+    await expect(page.locator("output.status")).toContainText(
+      "Backdrop filter on “Rotated Glass” could not be flattened for PDF (rotation)",
+    );
+
+    const downloadedPdf = resolve(profile, "download-Rotated Glass Board.pdf");
+    await expect
+      .poll(async () => (await readFile(downloadedPdf).catch(() => null))?.length ?? 0)
+      .toBeGreaterThan(200);
+    expect(extractPdfText(downloadedPdf).replaceAll(/\s+/g, " ")).toContain(
+      "Rotated Backdrop Warning Copy",
+    );
   } finally {
     await electronApp.close();
   }

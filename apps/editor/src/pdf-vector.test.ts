@@ -1,10 +1,14 @@
-import { LocalFamily } from "@draftroom/core";
+import { LayerId, LocalFamily, newLayer, type Layer } from "@draftroom/core";
 import { describe, expect, it } from "vitest";
 import { FontId } from "./desktop-protocol.ts";
+import { indexScene } from "./geometry.ts";
 import {
+  backdropWarningText,
+  classifyBackdropLayer,
   hasTransparentPixel,
   pdfQualityPresets,
   printPageStyles,
+  scaleBackdropFilterCss,
   targetRasterSize,
 } from "./pdf-vector.ts";
 
@@ -58,5 +62,90 @@ describe("vector PDF quality and print CSS", () => {
     expect(css).toContain('font-family: "local:Mill Type"');
     expect(css).toContain("font-style: italic; font-weight: 700;");
     expect(css).toContain('url("/fonts/00000000-0000-4000-8000-000000000001")');
+  });
+
+  it("scales pixel blur radii in backdrop-filter CSS while leaving percentage and angle filters intact", () => {
+    expect(scaleBackdropFilterCss("blur(6px) saturate(150%) hue-rotate(30deg)", 2)).toBe(
+      "blur(12px) saturate(150%) hue-rotate(30deg)",
+    );
+    expect(scaleBackdropFilterCss("blur(8px) brightness(110%)", 1.5)).toBe(
+      "blur(12px) brightness(110%)",
+    );
+  });
+
+  it("classifies supported vs unsupported backdrop-filter layers accurately", () => {
+    const rootId = LayerId.make("board");
+    const root = newLayer(rootId, "Frame", { x: 0, y: 0, width: 320, height: 200 });
+
+    const glass: Layer = {
+      ...newLayer(LayerId.make("glass"), "Frame", { x: 20, y: 80, width: 200, height: 80 }, rootId),
+      name: "Glass Card",
+      filters: [{ kind: "blur", target: "backdrop", visible: true, value: 8, unit: "px" }],
+    };
+
+    const rotated: Layer = {
+      ...glass,
+      id: LayerId.make("rotated"),
+      name: "Tilted Glass",
+      rotation: 12,
+    };
+
+    const blended: Layer = {
+      ...glass,
+      id: LayerId.make("blended"),
+      name: "Multiply Glass",
+      blendMode: "multiply",
+    };
+
+    const combined: Layer = {
+      ...glass,
+      id: LayerId.make("combined"),
+      name: "Double Filter",
+      filters: [
+        { kind: "blur", target: "layer", visible: true, value: 2, unit: "px" },
+        { kind: "blur", target: "backdrop", visible: true, value: 8, unit: "px" },
+      ],
+    };
+
+    const nested: Layer = {
+      ...newLayer(
+        LayerId.make("nested"),
+        "Rectangle",
+        { x: 10, y: 10, width: 50, height: 30 },
+        glass.id,
+      ),
+      name: "Nested Glass",
+      filters: [{ kind: "blur", target: "backdrop", visible: true, value: 4, unit: "px" }],
+    };
+
+    const scene = indexScene({
+      version: 1,
+      name: "Backdrop",
+      layers: [root, glass, nested, rotated, blended, combined],
+    });
+
+    expect(classifyBackdropLayer(scene, root, glass)).toEqual({
+      kind: "supported",
+      filterCss: "blur(8px)",
+      blurRadiusPx: 8,
+    });
+    expect(classifyBackdropLayer(scene, root, rotated)).toEqual({
+      kind: "unsupported",
+      reason: "rotation",
+    });
+    expect(classifyBackdropLayer(scene, root, blended)).toEqual({
+      kind: "unsupported",
+      reason: "blend mode",
+    });
+    expect(classifyBackdropLayer(scene, root, combined)).toEqual({
+      kind: "unsupported",
+      reason: "combined layer and backdrop filter",
+    });
+    expect(classifyBackdropLayer(scene, root, nested)).toEqual({
+      kind: "unsupported",
+      reason: "nested backdrop filter",
+    });
+    expect(backdropWarningText("Tilted Glass", "rotation")).toContain("Tilted Glass");
+    expect(backdropWarningText("Tilted Glass", "rotation")).toContain("rotation");
   });
 });

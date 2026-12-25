@@ -4,6 +4,7 @@ import {
   clipboard,
   ipcMain,
   Menu,
+  session,
   shell,
   WebContentsView,
   type Rectangle,
@@ -11,7 +12,7 @@ import {
 } from "electron";
 import { Effect, Exit, Option, Redacted, Schema, Scope } from "effect";
 import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   desktopIpcChannels,
@@ -1492,6 +1493,13 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     event.preventDefault();
     void shutdown().finally(() => app.quit());
   });
+
+  if (options.dialogs !== undefined) {
+    session.defaultSession.on("will-download", (_event, item) => {
+      const safeName = basename(item.getFilename() || "export");
+      item.setSavePath(join(profileDirectory, "download-" + safeName));
+    });
+  }
 
   refreshMenu();
 

@@ -18,6 +18,8 @@ import {
 } from "./pdf-vector.ts";
 import { encodeImage, screenshot, type ImageFormat } from "./raster.ts";
 
+const emptyWarnings: readonly string[] = [];
+
 export type ExportOptions =
   | { readonly format: ImageFormat; readonly scale: ExportSize }
   | { readonly format: "pdf"; readonly quality: PdfQualityValue }
@@ -75,8 +77,10 @@ export const exportLayer = Effect.fn("layer.export")(function* (
     case "pdf": {
       const bounds = exportBounds(layer);
 
-      const base64 = yield* buildPrintablePage(scene, layer, options.quality).pipe(
-        Effect.flatMap((page) => printVectorPdfPages([page])),
+      const printed = yield* buildPrintablePage(scene, layer, options.quality).pipe(
+        Effect.flatMap(({ page, warnings }) =>
+          printVectorPdfPages([page]).pipe(Effect.map((base64) => ({ base64, warnings }))),
+        ),
         Effect.catchTags({
           PrintHostUnavailable: () =>
             screenshot(scene, layer, pdfQualityPresets[options.quality].fallbackScale).pipe(
@@ -89,18 +93,20 @@ export const exportLayer = Effect.fn("layer.export")(function* (
                   },
                 ]),
               ),
+              Effect.map((base64) => ({ base64, warnings: emptyWarnings })),
             ),
           VectorPdfFailure: () => Effect.fail(new PdfFailure()),
         }),
       );
 
-      const decoded = Base64.decode(base64);
+      const decoded = Base64.decode(printed.base64);
 
       if (Result.isFailure(decoded)) return yield* new PdfFailure();
 
       return {
         name: name + "pdf",
         blob: new Blob([new Uint8Array(decoded.success)], { type: "application/pdf" }),
+        warnings: printed.warnings,
       };
     }
 

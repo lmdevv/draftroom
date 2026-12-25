@@ -113,10 +113,15 @@ const sendLayer = Effect.fn("layer.send")(function* (
 ) {
   if (request.destination === "clipboard") return yield* copyLayer(scene, layer, request);
 
-  const { name, blob } = yield* exportLayer(scene, layer, request);
-  yield* download(blob, name);
+  const exported = yield* exportLayer(scene, layer, request);
+  yield* download(exported.blob, exported.name);
+  const warnings = "warnings" in exported ? exported.warnings : undefined;
 
-  return "Downloaded " + name;
+  if (warnings !== undefined && warnings.length > 0) {
+    return "Downloaded " + exported.name + " · " + warnings.join(" ");
+  }
+
+  return "Downloaded " + exported.name;
 });
 
 const initial = desktopKey

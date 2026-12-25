@@ -1,11 +1,22 @@
 import { Effect, Option, Predicate, Schema } from "effect";
-import type { Fill, FillPaint, ImageFill, Layer, LayerId } from "@draftroom/core";
+import {
+  formatFilterCss,
+  type Fill,
+  type FillPaint,
+  type ImageFill,
+  type Layer,
+  type LayerId,
+} from "@draftroom/core";
+import { borderInsets } from "./borders.ts";
 import { currentDesktopFonts, desktopPreload } from "./desktop-access.ts";
 import type { DesktopFont, IpcPrintPdfPage, PdfQuality } from "./desktop-protocol.ts";
 import { standalone } from "./export-html.ts";
 import type { Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { decodePdfEnvelope } from "./pdf.ts";
+import { surfaceSvg } from "./raster.ts";
+
+const emptyWarnings: readonly string[] = [];
 
 /** Quality preset controlling embedded raster image downsampling during vector PDF export. */
 export type PdfQualityValue = typeof PdfQuality.Type;
@@ -325,6 +336,438 @@ const downsampleSceneRasters = Effect.fn("pdf.downsampleRasters")(function* (
   return { scene: nextScene, root: updates.get(root.id) ?? root };
 });
 
+/** Scale pixel lengths in a CSS filter chain (such as `blur(6px)`) for high-DPI canvas baking. */
+export function scaleBackdropFilterCss(filterCss: string, scale: number): string {
+  return filterCss.replaceAll(/blur\((-?\d+(?:\.\d+)?)px\)/g, (_match, raw: string) => {
+    const px = Number.parseFloat(raw);
+    const scaled = Number((px * scale).toFixed(3));
+
+    return "blur(" + String(scaled) + "px)";
+  });
+}
+
+/** Classification result for flattening a layer's CSS `backdrop-filter` into vector PDF output. */
+export type BackdropClassification =
+  | {
+      readonly kind: "supported";
+      readonly filterCss: string;
+      readonly blurRadiusPx: number;
+    }
+  | {
+      readonly kind: "unsupported";
+      readonly reason: string;
+    };
+
+function hasRotation(layer: Layer): boolean {
+  const normalized = ((layer.rotation % 360) + 360) % 360;
+
+  return normalized > 1e-4 && Math.abs(normalized - 360) > 1e-4;
+}
+
+function hasNonNormalBlend(layer: Layer): boolean {
+  return layer.blendMode !== undefined && layer.blendMode !== "normal";
+}
+
+function ancestorsWithinRoot(scene: Scene, root: Layer, layer: Layer): readonly Layer[] {
+  const chain: Layer[] = [];
+  let cursor = layer.parent;
+
+  while (cursor !== null) {
+    const parent = scene.byId.get(cursor);
+
+    if (parent === undefined) break;
+    chain.push(parent);
+
+    if (parent.id === root.id) break;
+    cursor = parent.parent;
+  }
+
+  return chain;
+}
+
+/** Determine whether a layer's CSS `backdrop-filter` can be flattened accurately for PDF printing. */
+export function classifyBackdropLayer(
+  scene: Scene,
+  root: Layer,
+  layer: Layer,
+): BackdropClassification {
+  const filterCss = formatFilterCss(layer.filters, "backdrop");
+
+  if (filterCss === undefined) {
+    return { kind: "unsupported", reason: "no visible backdrop filter" };
+  }
+
+  if (
+    layer.path !== undefined ||
+    (layer.kind !== "Frame" && layer.kind !== "Rectangle" && layer.kind !== "Ellipse")
+  ) {
+    return { kind: "unsupported", reason: "non-rectangular shape" };
+  }
+
+  const ancestors = ancestorsWithinRoot(scene, root, layer);
+
+  if (hasRotation(layer) || ancestors.some(hasRotation)) {
+    return { kind: "unsupported", reason: "rotation" };
+  }
+
+  if (hasNonNormalBlend(layer) || ancestors.some(hasNonNormalBlend)) {
+    return { kind: "unsupported", reason: "blend mode" };
+  }
+
+  if (formatFilterCss(layer.filters, "layer") !== undefined) {
+    return { kind: "unsupported", reason: "combined layer and backdrop filter" };
+  }
+
+  if (ancestors.some((node) => formatFilterCss(node.filters, "backdrop") !== undefined)) {
+    return { kind: "unsupported", reason: "nested backdrop filter" };
+  }
+
+  if (ancestors.some((node) => node.layout !== undefined)) {
+    return { kind: "unsupported", reason: "auto-layout container" };
+  }
+
+  if (
+    ancestors.some((node) => {
+      const offset = scene.scroll.get(node.id);
+
+      return offset !== undefined && (offset.x !== 0 || offset.y !== 0);
+    })
+  ) {
+    return { kind: "unsupported", reason: "scrolled container" };
+  }
+
+  let blurRadiusPx = 0;
+
+  for (const entry of layer.filters ?? []) {
+    if (entry.visible && entry.target === "backdrop" && entry.kind === "blur") {
+      blurRadiusPx = Math.max(blurRadiusPx, entry.value);
+    }
+  }
+
+  return { kind: "supported", filterCss, blurRadiusPx };
+}
+
+/** Human-readable warning emitted when a backdrop filter cannot be flattened accurately into PDF. */
+export function backdropWarningText(layerName: string, reason: string): string {
+  const label = layerName.trim() || "Layer";
+
+  return (
+    "Backdrop filter on “" +
+    label +
+    "” could not be flattened for PDF (" +
+    reason +
+    "); exported without backdrop filter."
+  );
+}
+
+function stripBackdropFilters(layer: Layer): Layer {
+  if (layer.filters === undefined) return layer;
+  const remaining = layer.filters.filter((entry) => entry.target !== "backdrop");
+
+  return { ...layer, filters: remaining };
+}
+
+function replaceLayerInScene(scene: Scene, root: Layer, nextLayer: Layer) {
+  const byId = new Map(scene.byId);
+  byId.set(nextLayer.id, nextLayer);
+  const children = new Map<LayerId | null, readonly Layer[]>();
+
+  for (const [parentId, items] of scene.children) {
+    children.set(
+      parentId,
+      items.map((item) => (item.id === nextLayer.id ? nextLayer : item)),
+    );
+  }
+
+  const nextScene: Scene = { byId, children, scroll: scene.scroll };
+
+  return { scene: nextScene, root: nextLayer.id === root.id ? nextLayer : root };
+}
+
+function layerBoxInExportRoot(scene: Scene, root: Layer, layer: Layer) {
+  const rootBox = exportBounds(root);
+  let x = 0;
+  let y = 0;
+  let current: Layer | undefined = layer;
+
+  while (current !== undefined && current.id !== root.id) {
+    const parent: Layer | undefined =
+      current.parent === null ? undefined : scene.byId.get(current.parent);
+
+    const inset = parent !== undefined ? borderInsets(parent.border) : { left: 0, top: 0 };
+    x += current.x + inset.left;
+    y += current.y + inset.top;
+    current = parent;
+  }
+
+  return {
+    x: x + (root.x - rootBox.x),
+    y: y + (root.y - rootBox.y),
+    width: Math.max(1, layer.width),
+    height: Math.max(1, layer.height),
+    rootWidth: Math.max(1, rootBox.width),
+    rootHeight: Math.max(1, rootBox.height),
+  };
+}
+
+function buildSceneBehindLayer(
+  scene: Scene,
+  root: Layer,
+  orderedSubtree: readonly Layer[],
+  targetIndex: number,
+  ancestors: ReadonlySet<LayerId>,
+) {
+  const allowed = new Set<LayerId>(ancestors);
+  allowed.add(root.id);
+
+  for (let index = 0; index < targetIndex; index++) {
+    const item = orderedSubtree[index];
+
+    if (item !== undefined) allowed.add(item.id);
+  }
+
+  const byId = new Map<LayerId, Layer>();
+  const children = new Map<LayerId | null, readonly Layer[]>();
+
+  for (const [id, item] of scene.byId) {
+    if (allowed.has(id)) byId.set(id, item);
+  }
+
+  for (const [parentId, items] of scene.children) {
+    const kept = items.filter((item) => allowed.has(item.id));
+    children.set(parentId, kept);
+  }
+
+  return {
+    scene: { byId, children, scroll: scene.scroll },
+    root: byId.get(root.id) ?? root,
+  };
+}
+
+const maxBackdropPixels = 8 * 1024 * 1024;
+
+async function bakeBackdropImage(
+  behindScene: Scene,
+  behindRoot: Layer,
+  layerBox: ReturnType<typeof layerBoxInExportRoot>,
+  filterCss: string,
+  blurRadiusPx: number,
+  quality: PdfQualityValue,
+): Promise<ImageFill | undefined> {
+  const desiredScale = pdfQualityPresets[quality].scale;
+  const maxScaleForArea = Math.sqrt(maxBackdropPixels / (layerBox.width * layerBox.height));
+  const scale = Math.max(1, Math.min(desiredScale, maxScaleForArea));
+
+  const outWidth = Math.max(1, Math.round(layerBox.width * scale));
+  const outHeight = Math.max(1, Math.round(layerBox.height * scale));
+  const padCss = Math.ceil(blurRadiusPx * 3);
+
+  const cropX = Math.max(0, Math.floor(layerBox.x - padCss));
+  const cropY = Math.max(0, Math.floor(layerBox.y - padCss));
+
+  const cropRight = Math.min(
+    Math.ceil(layerBox.rootWidth),
+    Math.ceil(layerBox.x + layerBox.width + padCss),
+  );
+
+  const cropBottom = Math.min(
+    Math.ceil(layerBox.rootHeight),
+    Math.ceil(layerBox.y + layerBox.height + padCss),
+  );
+
+  const cropWidth = Math.max(1, cropRight - cropX);
+  const cropHeight = Math.max(1, cropBottom - cropY);
+  const rawWidth = Math.max(1, Math.round(cropWidth * scale));
+  const rawHeight = Math.max(1, Math.round(cropHeight * scale));
+
+  if (rawWidth * rawHeight > maxBackdropPixels) return undefined;
+
+  const rendered = await Effect.runPromise(
+    Effect.option(standalone(behindScene, behindRoot, "image")),
+  );
+
+  if (Option.isNone(rendered)) return undefined;
+
+  try {
+    const svg = surfaceSvg({
+      css: rendered.value.css,
+      selected: rendered.value.selected,
+      width: rawWidth,
+      height: rawHeight,
+      area: { x: cropX, y: cropY, width: cropWidth, height: cropHeight },
+      bounds: { width: layerBox.rootWidth, height: layerBox.rootHeight },
+    });
+
+    const image = new Image();
+    image.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    await image.decode();
+
+    const padPx = Math.ceil(padCss * scale);
+    const padded = document.createElement("canvas");
+    padded.width = rawWidth + padPx * 2;
+    padded.height = rawHeight + padPx * 2;
+    const padCtx = padded.getContext("2d");
+
+    if (padCtx === null) return undefined;
+    padCtx.drawImage(image, padPx, padPx, rawWidth, rawHeight);
+
+    // Clamp artboard edges into the blur margin so Gaussian blur never darkens borders.
+    if (padPx > 0) {
+      padCtx.drawImage(padded, padPx, padPx, rawWidth, 1, padPx, 0, rawWidth, padPx);
+      padCtx.drawImage(
+        padded,
+        padPx,
+        padPx + rawHeight - 1,
+        rawWidth,
+        1,
+        padPx,
+        padPx + rawHeight,
+        rawWidth,
+        padPx,
+      );
+      padCtx.drawImage(padded, padPx, 0, 1, padded.height, 0, 0, padPx, padded.height);
+      padCtx.drawImage(
+        padded,
+        padPx + rawWidth - 1,
+        0,
+        1,
+        padded.height,
+        padPx + rawWidth,
+        0,
+        padPx,
+        padded.height,
+      );
+    }
+
+    const output = document.createElement("canvas");
+    output.width = outWidth;
+    output.height = outHeight;
+    const outCtx = output.getContext("2d");
+
+    if (outCtx === null) return undefined;
+    outCtx.filter = scaleBackdropFilterCss(filterCss, scale);
+    outCtx.drawImage(
+      padded,
+      Math.round((cropX - layerBox.x) * scale) - padPx,
+      Math.round((cropY - layerBox.y) * scale) - padPx,
+    );
+
+    const dataUrl = output.toDataURL("image/png");
+
+    return {
+      kind: "image",
+      src: dataUrl,
+      width: outWidth,
+      height: outHeight,
+      fit: "fill",
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+const flattenBackdropFilters = Effect.fn("pdf.flattenBackdropFilters")(function* (
+  scene: Scene,
+  root: Layer,
+  quality: PdfQualityValue,
+) {
+  const ordered = collectVisibleSubtree(scene, root);
+
+  const backdropTargets = ordered.filter(
+    (layer) => formatFilterCss(layer.filters, "backdrop") !== undefined,
+  );
+
+  if (backdropTargets.length === 0) {
+    return { scene, root, warnings: emptyWarnings };
+  }
+
+  let currentScene = scene;
+  let currentRoot = root;
+  const warnings: string[] = [];
+
+  for (const originalLayer of backdropTargets) {
+    const liveOrdered = collectVisibleSubtree(currentScene, currentRoot);
+    const targetIndex = liveOrdered.findIndex((item) => item.id === originalLayer.id);
+    const liveLayer = targetIndex >= 0 ? liveOrdered[targetIndex] : undefined;
+
+    if (liveLayer === undefined) continue;
+    const decision = classifyBackdropLayer(currentScene, currentRoot, liveLayer);
+
+    if (decision.kind === "unsupported") {
+      warnings.push(backdropWarningText(liveLayer.name, decision.reason));
+
+      const updated = replaceLayerInScene(
+        currentScene,
+        currentRoot,
+        stripBackdropFilters(liveLayer),
+      );
+
+      currentScene = updated.scene;
+      currentRoot = updated.root;
+      continue;
+    }
+
+    const ancestorIds = new Set(
+      ancestorsWithinRoot(currentScene, currentRoot, liveLayer).map((n) => n.id),
+    );
+
+    const behind = buildSceneBehindLayer(
+      currentScene,
+      currentRoot,
+      liveOrdered,
+      targetIndex,
+      ancestorIds,
+    );
+
+    const layerBox = layerBoxInExportRoot(currentScene, currentRoot, liveLayer);
+
+    const baked = yield* Effect.promise(() =>
+      bakeBackdropImage(
+        behind.scene,
+        behind.root,
+        layerBox,
+        decision.filterCss,
+        decision.blurRadiusPx,
+        quality,
+      ),
+    );
+
+    if (baked === undefined) {
+      warnings.push(backdropWarningText(liveLayer.name, "rendering limit"));
+
+      const updated = replaceLayerInScene(
+        currentScene,
+        currentRoot,
+        stripBackdropFilters(liveLayer),
+      );
+
+      currentScene = updated.scene;
+      currentRoot = updated.root;
+      continue;
+    }
+
+    const cleaned = stripBackdropFilters(liveLayer);
+    const existingStack = cleaned.fillStack;
+
+    const withBackdrop: Layer = {
+      ...cleaned,
+      fillStack: {
+        above: existingStack?.above ?? [],
+        below: [
+          ...(existingStack?.below ?? []),
+          { fill: baked, fillEnabled: true, fillOpacity: 1 },
+        ],
+      },
+    };
+
+    const updated = replaceLayerInScene(currentScene, currentRoot, withBackdrop);
+    currentScene = updated.scene;
+    currentRoot = updated.root;
+  }
+
+  return { scene: currentScene, root: currentRoot, warnings };
+});
+
 /** Render one artboard or layer into a standalone printable HTML page sized to its CSS box. */
 export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* (
   scene: Scene,
@@ -335,17 +778,20 @@ export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* 
   const width = Math.max(1, bounds.width);
   const height = Math.max(1, bounds.height);
 
-  const prepared = yield* downsampleSceneRasters(scene, layer, width, quality);
-  const { doc } = yield* standalone(prepared.scene, prepared.root, "html");
+  const downsampled = yield* downsampleSceneRasters(scene, layer, width, quality);
+  const flattened = yield* flattenBackdropFilters(downsampled.scene, downsampled.root, quality);
+  const { doc } = yield* standalone(flattened.scene, flattened.root, "html");
   const printStyle = doc.createElement("style");
   printStyle.textContent = printPageStyles(width, height, currentDesktopFonts());
   doc.head.append(printStyle);
 
-  return {
+  const page = {
     html: "<!doctype html>\n" + doc.documentElement.outerHTML,
     width,
     height,
   } satisfies typeof IpcPrintPdfPage.Type;
+
+  return { page, warnings: flattened.warnings };
 });
 
 /** Print validated HTML pages to vector PDF through Electron IPC or the local dev server host. */

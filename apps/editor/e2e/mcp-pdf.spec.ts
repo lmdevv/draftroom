@@ -16,7 +16,9 @@ import {
   collectPageImages,
   extractPdfText,
   inspectPdfInfo,
+  measurePngScanline,
   readPdfArtifact,
+  renderPdfPagePng,
   writePdfArtifact,
 } from "./pdf-verify.ts";
 
@@ -566,15 +568,60 @@ test("Vector PDF keeps selectable text with ordered filters, shadows, gradients 
           },
           {
             ...newLayer(
-              LayerId.make("effects-glass"),
-              "Frame",
-              { x: 16, y: 100, width: 288, height: 80 },
+              LayerId.make("effects-accent"),
+              "Rectangle",
+              { x: 20, y: 74, width: 64, height: 10 },
               boardId,
             ),
+            fill: "#fca311",
+            blendMode: "multiply",
+          },
+          {
+            ...newLayer(
+              LayerId.make("effects-glass"),
+              "Frame",
+              { x: 16, y: 80, width: 288, height: 100 },
+              boardId,
+            ),
+            name: "Frosted Glass",
+            fill: "#ffffff",
+            fillOpacity: 0.2,
+            filters: [{ kind: "blur", target: "backdrop", visible: true, value: 8, unit: "px" }],
+          },
+          {
+            ...newLayer(LayerId.make("effects-unsupported-board"), "Frame", {
+              x: 360,
+              y: 0,
+              width: 280,
+              height: 160,
+            }),
+            name: "Blend Glass Board",
+            fill: "#14213d",
+          },
+          {
+            ...newLayer(
+              LayerId.make("effects-blend-glass"),
+              "Frame",
+              { x: 24, y: 68, width: 220, height: 68 },
+              LayerId.make("effects-unsupported-board"),
+            ),
+            name: "Multiply Glass",
             fill: "#ffffff",
             fillOpacity: 0.2,
             blendMode: "multiply",
             filters: [{ kind: "blur", target: "backdrop", visible: true, value: 8, unit: "px" }],
+          },
+          {
+            ...newLayer(
+              LayerId.make("effects-unsupported-text"),
+              "Text",
+              { x: 24, y: 20, width: 220, height: 34 },
+              LayerId.make("effects-unsupported-board"),
+            ),
+            fill: "#ffffff",
+            text: "Unsupported Backdrop Selectable",
+            bold: true,
+            fontSize: 15,
           },
           {
             ...newLayer(
@@ -641,7 +688,71 @@ test("Vector PDF keeps selectable text with ordered filters, shadows, gradients 
     const extracted = extractPdfText(outPath).replaceAll(/\s+/g, " ");
     expect(extracted).toContain("Filter Gradient Headline");
     expect(extracted).toContain("Shadow Blend Selectable Copy");
+
+    // Verify rendered PDF pixels: sharp sun above Frosted Glass (y=58), blurred inside (y=94).
+    const renderedPng = renderPdfPagePng(outPath, 1, info.outputPath("effects-pdf-page1"), 192);
+
+    const pngDataUrl =
+      "data:image/png;base64," + (await readPdfArtifact(renderedPng)).toString("base64");
+
+    const sharpRow = await page.evaluate(measurePngScanline, {
+      dataUrl: pngDataUrl,
+      yRatio: 58 / 200,
+      xStartRatio: 180 / 320,
+      xEndRatio: 255 / 320,
+    });
+
+    const blurredRow = await page.evaluate(measurePngScanline, {
+      dataUrl: pngDataUrl,
+      yRatio: 94 / 200,
+      xStartRatio: 180 / 320,
+      xEndRatio: 255 / 320,
+    });
+
+    expect(sharpRow.redSpan).toBeGreaterThan(80);
+    expect(sharpRow.maxStep).toBeGreaterThan(35);
+    expect(blurredRow.redSpan).toBeGreaterThan(40);
+    expect(blurredRow.maxStep).toBeLessThan(sharpRow.maxStep * 0.45);
+
+    // Unsupported backdrop filter (blend mode) reports a warning in MCP result and Inspector status.
+    const warnResponse = await client.callTool({
+      name,
+      arguments: { nodeIds: ["effects-unsupported-board"], quality: "high" },
+    });
+
+    expect(warnResponse.isError).toBe(false);
+    expect(warnResponse.structuredContent).toMatchObject({
+      mode: "vector",
+      warnings: [
+        expect.stringContaining(
+          "Backdrop filter on “Multiply Glass” could not be flattened for PDF (blend mode)",
+        ),
+      ],
+    });
+
+    const warnPdf = info.outputPath("effects-unsupported.pdf");
+    await writePdfArtifact(
+      warnPdf,
+      Buffer.from(readPdf(warnResponse).content[0].resource.blob, "base64"),
+    );
+    expect(extractPdfText(warnPdf).replaceAll(/\s+/g, " ")).toContain(
+      "Unsupported Backdrop Selectable",
+    );
   } finally {
     await client.close();
   }
+
+  await button(page, "Blend Glass Board").click();
+  await page.getByLabel("Export format").selectOption("pdf");
+  const downloadPromise = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download PDF", exact: true }).click();
+  const downloaded = await downloadPromise;
+  const inspectorPdf = info.outputPath("effects-inspector-warning.pdf");
+  await downloaded.saveAs(inspectorPdf);
+  expect(extractPdfText(inspectorPdf).replaceAll(/\s+/g, " ")).toContain(
+    "Unsupported Backdrop Selectable",
+  );
+  await expect(page.locator("output.status")).toContainText(
+    "Backdrop filter on “Multiply Glass” could not be flattened for PDF (blend mode)",
+  );
 });

@@ -22,6 +22,8 @@ const pixelBudget = 32 * 1024 * 1024;
 
 const maxEncodedLength = 90 * 1024 * 1024;
 
+const emptyWarnings: readonly string[] = [];
+
 export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
   file: DesignFile,
   targets: readonly Target[],
@@ -61,7 +63,7 @@ export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
       ),
     ).pipe(
       Effect.flatMap(encodePdf),
-      Effect.map((pdf) => ({ pdf, mode: "raster" as const })),
+      Effect.map((pdf) => ({ pdf, mode: "raster" as const, warnings: emptyWarnings })),
     );
 
   const renderVector = () =>
@@ -70,15 +72,17 @@ export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
         buildPrintablePage(scene, node, quality),
       );
 
-      const [first, ...rest] = printable;
+      const pagesToPrint = printable.map((entry) => entry.page);
+      const warnings = printable.flatMap((entry) => entry.warnings);
+      const [first, ...rest] = pagesToPrint;
 
       if (first === undefined) return yield* new InvalidPdfExport({ reason: "NoArtboards" });
       const pdf = yield* printVectorPdfPages([first, ...rest]);
 
-      return { pdf, mode: "vector" as const };
+      return { pdf, mode: "vector" as const, warnings };
     });
 
-  const { pdf, mode } = yield* renderVector().pipe(
+  const { pdf, mode, warnings } = yield* renderVector().pipe(
     Effect.catchTag("PrintHostUnavailable", renderRaster),
     Effect.catchTags({
       HtmlFailure: () => Effect.fail(new PdfFailure()),
@@ -97,7 +101,10 @@ export const combineArtboards = Effect.fn("mcp.combineArtboards")(function* (
   }));
 
   return {
-    data: { pages, order, scale, quality, mode },
+    data:
+      warnings.length > 0
+        ? { pages, order, scale, quality, mode, warnings: [...warnings] }
+        : { pages, order, scale, quality, mode },
     attachment: { mimeType: "application/pdf" as const, data: pdf },
   };
 });
