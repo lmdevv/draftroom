@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
-import { visibleStroke, type LayerId } from "@draftroom/core";
+import { borderSpace } from "./borders.ts";
+import type { LayerId } from "@draftroom/core";
 import { radiusStyle } from "./corners.ts";
 import { axis, type Scene } from "./geometry.ts";
 import { GradientHandles } from "./gradient-handles.tsx";
@@ -36,7 +37,6 @@ function renderBranch(
     const node = scene.byId.get(child.id);
 
     if (node === undefined || node.hidden) continue;
-    const border = visibleStroke(node.border)?.width ?? 0;
 
     items.push(
       <div
@@ -49,7 +49,7 @@ function renderBranch(
           height: node.height,
           zIndex: node.pins != null && axis(container) !== undefined ? 1 : undefined,
           transform: "rotate(" + String(node.rotation) + "deg)",
-          border: border === 0 ? undefined : String(border) + "px solid transparent",
+          ...borderSpace(node.border),
           borderRadius: hasProjectedDescendant ? radiusStyle(node.radius) : undefined,
         }}
       >

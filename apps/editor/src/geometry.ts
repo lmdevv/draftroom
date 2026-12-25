@@ -1,5 +1,5 @@
+import { borderInsets } from "./borders.ts";
 import {
-  visibleStroke,
   copyLayers,
   descendants,
   type Layer,
@@ -42,17 +42,20 @@ export function flowAxis(parent: Layer | undefined, child: Layer): "row" | "colu
 
 /** Layout guides and CSS gradients both span the area inside the visible border. */
 export function paddingBox(layer: Layer) {
-  const inset = 2 * (visibleStroke(layer.border)?.width ?? 0);
+  const inset = borderInsets(layer.border);
 
-  return { width: Math.max(0, layer.width - inset), height: Math.max(0, layer.height - inset) };
+  return {
+    width: Math.max(0, layer.width - inset.left - inset.right),
+    height: Math.max(0, layer.height - inset.top - inset.bottom),
+  };
 }
 
 /** The content origin starts inside the border and moves opposite to scrolling. */
 export function contentOffset(scene: Scene, layer: Layer): Point {
   const scroll = scene.scroll.get(layer.id);
-  const inset = visibleStroke(layer.border)?.width ?? 0;
+  const inset = borderInsets(layer.border);
 
-  return { x: (scroll?.x ?? 0) - inset, y: (scroll?.y ?? 0) - inset };
+  return { x: (scroll?.x ?? 0) - inset.left, y: (scroll?.y ?? 0) - inset.top };
 }
 
 /** Optional geometry comes from the rendered parent before a gesture changes its tree. */

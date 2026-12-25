@@ -1,3 +1,4 @@
+import { paintedBorder } from "./borders.ts";
 import { Effect, Schema } from "effect";
 import {
   visibleStroke,
@@ -85,7 +86,23 @@ function properties(node: Layer, parent: Layer | undefined) {
 
   const border = visibleStroke(node.border);
 
-  if (border !== undefined) styles.set("border-color", paintColor(border));
+  if (border !== undefined) {
+    if (border.placement === "center" || border.placement === "outside") {
+      styles.delete("border-width");
+      styles.delete("border-style");
+
+      for (const [key, value] of declarations(paintedBorder(border))) styles.set(key, value);
+    }
+
+    styles.set("border-color", paintColor(border));
+
+    if (border.sides) {
+      styles.set("border-top-color", paintColor(border));
+
+      for (const [key, edge] of Object.entries(border.sides))
+        styles.set("border-" + key + "-color", paintColor(edge));
+    }
+  }
 
   return styles;
 }

@@ -1,8 +1,9 @@
+import { borderOverlay } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
 import { typographyOf, type Camera, type Layer } from "@draftroom/core";
 import type { CSSProperties } from "react";
 import type { Scene } from "./geometry.ts";
-import { enclosingBox } from "./hierarchy.ts";
+import { exportBounds } from "./hierarchy.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { textBox, typeStyle } from "./typography.ts";
 
@@ -71,12 +72,27 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
     if (node.locked) element.setAttribute("data-paper-locked", "");
     style(element, { boxSizing: "border-box", ...layerStyle(node, parent) });
 
+    const edge = borderOverlay(node);
+
     if (node.kind === "Frame") {
-      style(element, frameStyle(node));
+      const content = edge ? doc.createElement("div") : element;
+
+      if (content !== element) {
+        content.setAttribute("data-draftroom-contents", "");
+        style(content, {
+          boxSizing: "border-box",
+          position: "relative",
+          borderRadius: "inherit",
+          height: node.heightSizing?.mode === "hug" ? undefined : "100%",
+        });
+        element.append(content);
+      }
+
+      style(content, frameStyle(node));
 
       const scroll = target === "image" ? scene.scroll.get(node.id) : undefined;
 
-      if (target === "image" && node.overflow === "scroll") element.style.overflow = "hidden";
+      if (target === "image" && node.overflow === "scroll") content.style.overflow = "hidden";
 
       for (const child of scene.children.get(node.id) ?? []) {
         if (child.hidden) continue;
@@ -85,7 +101,7 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
         // A detached image has no interactive scrollport. Shift the painted children after flex layout.
         if (scroll !== undefined)
           item.style.translate = String(-scroll.x) + "px " + String(-scroll.y) + "px";
-        element.append(item);
+        content.append(item);
       }
     } else if (text) {
       const type = typographyOf(node);
@@ -103,6 +119,14 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
 
       if (node.text === "" || node.text.endsWith("\n")) copy.setAttribute("data-final-line", "");
       element.append(copy);
+    }
+
+    if (edge) {
+      const line = doc.createElement("span");
+      line.setAttribute("data-draftroom-border", node.border?.placement ?? "inside");
+      line.setAttribute("aria-hidden", "true");
+      style(line, edge);
+      element.append(line);
     }
 
     return element;
@@ -144,7 +168,7 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
     selected.append(camera);
   } else {
     // A selected child has no parent in the download. Preserve its visible size and rotation.
-    const box = enclosingBox([source]);
+    const box = exportBounds(source);
     selected = branch(source);
     style(selected, {
       position: "relative",

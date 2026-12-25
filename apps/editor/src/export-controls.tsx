@@ -5,7 +5,7 @@ import { Download } from "lucide-react";
 import type { Layer } from "@draftroom/core";
 import { imageDimensions, sizeLabel, type ExportSize } from "./export-size.ts";
 import { useRenderedSize } from "./resize-controls.tsx";
-import { enclosingBox } from "./hierarchy.ts";
+import { exportBounds } from "./hierarchy.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import type { ExportOptions, ExportRequest } from "./export-layer.ts";
 
@@ -71,7 +71,7 @@ function ImageSize({
   setScale,
 }: Selection & Pick<ExportControlsProps, "scale" | "setScale">) {
   const { width, height } = useRenderedSize(layer, stage);
-  const bounds = enclosingBox([{ x: 0, y: 0, width, height, rotation: layer.rotation }]);
+  const bounds = exportBounds({ ...layer, x: 0, y: 0, width, height });
   const dimensions = imageDimensions(bounds, scale);
   const preset: Scale = Predicate.isNumber(scale) ? `${scale}` : "custom";
 

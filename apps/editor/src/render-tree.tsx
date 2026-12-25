@@ -1,11 +1,6 @@
+import { borderInsets, borderOverlay } from "./borders.ts";
 import type { ReactNode } from "react";
-import {
-  visibleStroke,
-  typographyOf,
-  type Command,
-  type Layer,
-  type LayerId,
-} from "@draftroom/core";
+import { typographyOf, type Command, type Layer, type LayerId } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { TransformHandles } from "./transform-handles.tsx";
 import { frameStyle, layerStyle } from "./layer-style.ts";
@@ -47,6 +42,7 @@ export function renderTree(
     const frame = node.kind === "Frame";
     const direction = axis(node);
     const style = layerStyle(node, container);
+    const edge = borderOverlay(node);
 
     const paint =
       style.boxShadow === undefined
@@ -103,6 +99,9 @@ export function renderTree(
             {renderTree(scene, node.id, selection, zoom, editor, pending, handles)}
           </div>
         ) : null}
+        {edge ? (
+          <span aria-hidden="true" data-border={node.border?.placement} style={edge} />
+        ) : null}
         {selected ? (
           <SelectionBounds scene={scene} layer={node} zoom={zoom} handles={handles} />
         ) : null}
@@ -123,8 +122,13 @@ export function SelectionBounds({
   zoom: number;
   handles: boolean;
 }) {
+  const inset = borderInsets(layer.border);
+
   return (
-    <span className="bounds" style={{ inset: -(visibleStroke(layer.border)?.width ?? 0) }}>
+    <span
+      className="bounds"
+      style={{ top: -inset.top, right: -inset.right, bottom: -inset.bottom, left: -inset.left }}
+    >
       {handles && !layer.locked ? (
         <TransformHandles scene={scene} layer={layer.id} zoom={zoom} />
       ) : null}

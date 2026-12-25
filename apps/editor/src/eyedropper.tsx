@@ -75,7 +75,14 @@ function Loupe({ image, point, rect }: { image: ImageData; point: Point; rect: D
   );
 }
 
-const prompts = { fill: "Sample fill", stroke: "Sample stroke", clipboard: "Copy hex" };
+const prompts = {
+  fill: "Sample fill",
+  stroke: "Sample stroke",
+  right: "Sample right border",
+  bottom: "Sample bottom border",
+  left: "Sample left border",
+  clipboard: "Copy hex",
+};
 
 export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismiss: () => void }) {
   const { rect, scene, camera, background, target } = request;

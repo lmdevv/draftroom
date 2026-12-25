@@ -1,3 +1,4 @@
+import { borderOverlay } from "./borders.ts";
 import { Predicate, Struct } from "effect";
 import type { CSSProperties } from "react";
 import { typographyOf, typeStyleOf, type Layer } from "@draftroom/core";
@@ -134,7 +135,12 @@ const tokenProperties = new Set([
 export function layerCss(scene: Scene, layer: Layer): string {
   const parent = layer.parent === null ? undefined : scene.byId.get(layer.parent);
 
-  const lines = Array.from(declarations(layerProperties(layer, parent)), ([property, value]) => {
+  const edge = borderOverlay(layer);
+  const properties = layerProperties(layer, parent);
+
+  if (edge) properties.overflow = "visible";
+
+  const lines = Array.from(declarations(properties), ([property, value]) => {
     const css =
       layer.typographyToken !== undefined && tokenProperties.has(property)
         ? "var(--type-" +
@@ -149,5 +155,16 @@ export function layerCss(scene: Scene, layer: Layer): string {
     return "  " + property + ": " + css + ";";
   });
 
-  return [".layer-" + selectorSlug(layer) + " {", ...lines, "}"].join("\n");
+  const selector = ".layer-" + selectorSlug(layer);
+  const rules = [selector + " {", ...lines, "}"];
+
+  if (edge)
+    rules.push(
+      selector + "::after {",
+      '  content: "";',
+      ...Array.from(declarations(edge), ([key, value]) => "  " + key + ": " + value + ";"),
+      "}",
+    );
+
+  return rules.join("\n");
 }

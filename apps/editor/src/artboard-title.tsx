@@ -1,3 +1,4 @@
+import { borderOutsets } from "./borders.ts";
 import { useLayoutEffect, useRef } from "react";
 import type { Layer } from "@draftroom/core";
 import { LayerName } from "./layer-name.tsx";
@@ -64,6 +65,7 @@ export function ArtboardTitle({
         data-selected={selected || undefined}
         title={layer.name}
         style={{
+          bottom: "calc(100% + " + String(borderOutsets(layer.border).top) + "px)",
           transform: "scale(" + String(1 / zoom) + ")",
           maxWidth: editing ? undefined : "min(280px, " + String(zoom * 100) + "%)",
           pointerEvents: layer.locked ? "none" : "auto",

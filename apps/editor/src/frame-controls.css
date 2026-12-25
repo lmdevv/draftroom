@@ -271,3 +271,34 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
 .compositing .field input {
   text-align: right;
 }
+
+.stroke-fields .field:has(input[aria-label="Border opacity"]),
+.border-sides {
+  grid-column: 1 / -1;
+}
+.border-sides {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  padding: 3px;
+  border-radius: 7px;
+  background: var(--soft);
+}
+.border-sides button {
+  padding: 0;
+  font-size: 11px;
+  height: 24px;
+  color: var(--muted);
+  text-transform: capitalize;
+}
+.border-sides button[aria-pressed="true"] {
+  background: white;
+  color: var(--accent);
+  box-shadow: 0 1px 3px #1517331a;
+}
+
+.stroke-fields .frame-select span {
+  font-size: 11px;
+}

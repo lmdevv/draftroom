@@ -233,6 +233,27 @@ const stroke = Schema.Struct({
   enabled: Schema.optionalKey(Schema.Boolean),
 });
 
+export const borderStyles = ["solid", "dashed", "dotted", "double"] as const;
+
+const edge = Schema.Struct({
+  width: spacing,
+  color,
+  opacity: Schema.optionalKey(opacity),
+  style: Schema.optionalKey(Schema.Literals(borderStyles)),
+});
+
+export type BorderEdge = typeof edge.Type;
+
+/** With independent sides the main stroke describes the top edge. Legacy uniform borders remain inside. */
+const border = Schema.Struct({
+  ...edge.fields,
+  enabled: Schema.optionalKey(Schema.Boolean),
+  placement: Schema.optionalKey(Schema.Literals(["inside", "center", "outside"])),
+  sides: Schema.optionalKey(Schema.Struct({ right: edge, bottom: edge, left: edge })),
+});
+
+export type Border = typeof border.Type;
+
 const shadow = Schema.Struct({
   inset: Schema.Boolean,
   visible: Schema.Boolean,
@@ -280,7 +301,7 @@ export const Layer = Schema.Struct({
   fillToken: Schema.optionalKey(ColorTokenId),
   themeMode: Schema.optionalKey(Schema.NullOr(ThemeModeId)),
   numberBindings: Schema.optionalKey(numberBindings),
-  border: Schema.optionalKey(stroke),
+  border: Schema.optionalKey(border),
   textStroke: Schema.optionalKey(stroke),
   shadows: Schema.optionalKey(Schema.Array(shadow)),
   blur: Schema.optionalKey(spacing),

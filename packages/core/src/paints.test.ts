@@ -389,3 +389,45 @@ it("sampling skips unchanged and protected paints, and restores a hidden glyph s
   assert.strictEqual(edits.size, 1);
   assert.deepStrictEqual(edits.get(title.id), { textStroke: { width: 4, color } });
 });
+
+it.effect(
+  "preserves independent sides in files and paint actions and rejects malformed sides",
+  () =>
+    Effect.gen(function* () {
+      const edge = { color: "#ad3e21", width: 5, opacity: 0.5, style: "dotted" } as const;
+
+      const border = {
+        width: 0,
+        color: "#663322",
+        placement: "outside",
+        sides: { right: edge, bottom: edge, left: edge },
+      } as const;
+
+      const tile = make("tile", "Rectangle", { fill: "#123456", border });
+      const source = sheet([tile]);
+      assert.deepEqual(yield* readSheet(yield* writeSheet(source)), source);
+      assert.strictEqual(visibleStroke(border), border);
+      assert.isUndefined(visibleStroke({ ...border, enabled: false }));
+      const side = paintEdits([tile], "left", "#ea321c").get(tile.id)?.border;
+      assert.deepEqual(side?.sides?.left, { ...edge, color: "#ea321c" });
+      assert.deepEqual(side?.sides?.bottom, edge);
+      assert.strictEqual(side?.width, 0);
+      const swapped = swapPaints([tile]).get(tile.id)?.border;
+      assert.strictEqual(swapped?.placement, "outside");
+      assert.deepEqual(swapped?.sides, border.sides);
+
+      for (const bad of [
+        { ...border, placement: "far" },
+        { ...border, style: "wavy" },
+        { ...border, sides: { left: edge } },
+        { ...border, sides: { ...border.sides, left: { ...edge, width: -1 } } },
+        { ...border, sides: { ...border.sides, bottom: { ...edge, opacity: 2 } } },
+        { ...border, sides: { ...border.sides, right: { ...edge, color: "transparent" } } },
+      ])
+        assert.isTrue(
+          yield* Effect.isFailure(
+            readSheet(JSON.stringify({ ...source, layers: [{ ...tile, border: bad }] })),
+          ),
+        );
+    }),
+);

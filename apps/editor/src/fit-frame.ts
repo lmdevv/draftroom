@@ -1,4 +1,5 @@
-import { constrained, visibleStroke, type Layer, type LayerId, type Patch } from "@draftroom/core";
+import { borderInsets } from "./borders.ts";
+import { constrained, type Layer, type LayerId, type Patch } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { enclosingBox } from "./hierarchy.ts";
 import { fixedDimensions } from "./sizing.ts";
@@ -36,9 +37,9 @@ export function fitFrame(scene: Scene, frame: Layer): ReadonlyMap<LayerId, Patch
 
   const measured = scene.byId.get(frame.id) ?? frame;
   const box = enclosingBox(visible);
-  const border = visibleStroke(frame.border)?.width ?? 0;
-  const contentWidth = box.width + 2 * border;
-  const contentHeight = box.height + 2 * border;
+  const border = borderInsets(frame.border);
+  const contentWidth = box.width + border.left + border.right;
+  const contentHeight = box.height + border.top + border.bottom;
   const width = constrained(contentWidth, frame.widthSizing);
   const height = constrained(contentHeight, frame.heightSizing);
 

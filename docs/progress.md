@@ -450,8 +450,16 @@ The [Tern browser tests](../apps/editor/e2e/token-file.spec.ts) download a libra
 
 The [library tests](../packages/core/src/token-file.test.ts) check a subset of the [Design Tokens Format](https://www.designtokens.org/TR/2025.10/format/), including inherited types, forward references, group roots, name collisions and unsupported units. Mode overrides, original IDs, exact names and additional type settings use a Draftroom extension. Aliases follow source edits across pages. Unlinking or deleting a source keeps resolved values. Cycles, inconsistent saved values and zero widths through aliases fail validation. Comparison remains pending.
 
+## Independent border sides and placement
+
+At `8997d93` the Shoal HTML fixture lost all four borders on import. Its 340 × 168 frame now has a 10 px solid top, 4 px dashed right, 6 px double bottom and 8 px dotted left. I inspected the edited right edge at 1440 pixels and the outside placement at 900 pixels. The first narrow view put the title against the top stroke. It now clears the visible paint.
+
+The [browser tests](../apps/editor/e2e/borders.spec.ts) check an individual edit, applying one side to all four, undo, visibility, reload and one-sided borders. The content measures 328 × 152 inside, 334 × 160 centered and 340 × 168 outside. The outside PNG measures 352 × 184 and includes the top and bottom colors. Downloaded CSS paints the left side on a fresh page. Re-imported HTML keeps two editable layers and the correct outside stroke.
+
+[Geometry tests](../apps/editor/src/borders.test.ts) cover fitting, alignment and rotated bounds. [Paint tests](../packages/core/src/paints.test.ts) check side sampling, file round trips and invalid values. Center reserves whole pixels inside. CSS alone needs visible overflow for an outer stroke. HTML and React exports keep the content in a separate container. Comparison remains pending.
+
 ## Next
 
-Add border placement and independent sides across canvas, history and export. Keep CSS Grid and its gap variables, multi-fill editing and image fills open. Team workspaces and collaboration remain outside version one.
+Add image fills, then multiple fills with ordering, visibility and opacity. Keep CSS Grid and its gap variables open. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

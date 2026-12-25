@@ -1,4 +1,4 @@
-import { Predicate } from "effect";
+import { Predicate, Struct } from "effect";
 import type { Patch } from "./index.ts";
 import type { Layer, LayerId } from "./model.ts";
 
@@ -6,7 +6,12 @@ const defaultStroke: NonNullable<Layer["border"]> = { color: "#202124", width: 0
 
 /** Returns the stroke only when it is enabled and has a positive width. */
 export function visibleStroke(stroke: Layer["border"]): Layer["border"] {
-  if (stroke === undefined || stroke.enabled === false || stroke.width <= 0) return undefined;
+  if (
+    stroke === undefined ||
+    stroke.enabled === false ||
+    (stroke.width <= 0 && !Object.values(stroke.sides ?? {}).some((side) => side.width > 0))
+  )
+    return undefined;
 
   return stroke;
 }
@@ -18,7 +23,9 @@ export function strokeOf(layer: Layer): NonNullable<Layer["border"]> {
 
 /** Builds a sparse patch targeting the layer's stroke field without touching text box borders. */
 export function strokePatch(layer: Layer, stroke: NonNullable<Layer["border"]>): Patch {
-  return layer.kind === "Text" ? { textStroke: stroke } : { border: stroke };
+  return layer.kind === "Text"
+    ? { textStroke: Struct.omit(stroke, ["placement", "style", "sides"]) }
+    : { border: stroke };
 }
 
 /**
@@ -48,9 +55,14 @@ export function swapPaints(layers: readonly Layer[]): ReadonlyMap<LayerId, Patch
       continue;
     }
 
-    const width = fillVisible ? (stroke.width > 0 ? stroke.width : 1) : stroke.width;
+    const width = fillVisible && stroke.width === 0 && !stroke.sides ? 1 : stroke.width;
 
-    const base = { color: layer.fill, width, enabled: fillVisible };
+    const base = {
+      ...Struct.omit(stroke, ["opacity"]),
+      color: layer.fill,
+      width,
+      enabled: fillVisible,
+    };
 
     const nextStroke =
       layer.fillOpacity === undefined ? base : { ...base, opacity: layer.fillOpacity };
@@ -71,7 +83,7 @@ export function swapPaints(layers: readonly Layer[]): ReadonlyMap<LayerId, Patch
   return edits;
 }
 
-export type PaintChannel = "fill" | "stroke";
+export type PaintChannel = "fill" | "stroke" | "right" | "bottom" | "left";
 
 /** Set one solid color across editable roots without changing unrelated paint settings. */
 export function paintEdits(
@@ -91,16 +103,34 @@ export function paintEdits(
         layer.fill.toLowerCase() !== color.toLowerCase()
       )
         edits.set(layer.id, { fill: color, fillEnabled: true });
+    } else if (channel !== "stroke") {
+      const border = layer.border;
+
+      if (!border?.sides || layer.kind === "Text") continue;
+      const side = border.sides[channel];
+
+      if (
+        side.color.toLowerCase() !== color.toLowerCase() ||
+        side.width === 0 ||
+        border.enabled === false
+      )
+        edits.set(layer.id, {
+          border: {
+            ...border,
+            enabled: true,
+            sides: { ...border.sides, [channel]: { ...side, color, width: side.width || 1 } },
+          },
+        });
     } else {
       const stroke = strokeOf(layer);
 
-      if (visibleStroke(stroke)?.color.toLowerCase() !== color.toLowerCase()) {
-        const width = stroke.width > 0 ? stroke.width : 1;
+      if (
+        visibleStroke(stroke)?.color.toLowerCase() !== color.toLowerCase() ||
+        stroke.width === 0
+      ) {
+        const width = stroke.width || 1;
 
-        const nextStroke: NonNullable<Layer["border"]> =
-          stroke.opacity === undefined
-            ? { width, color }
-            : { width, color, opacity: stroke.opacity };
+        const nextStroke = { ...Struct.omit(stroke, ["enabled"]), width, color };
 
         edits.set(layer.id, strokePatch(layer, nextStroke));
       }

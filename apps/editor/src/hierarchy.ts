@@ -1,3 +1,4 @@
+import { borderOutsets } from "./borders.ts";
 import {
   movableLayer,
   newLayer,
@@ -91,6 +92,28 @@ export function relocate(
   }
 
   return { kind: "reparent", parent, placements };
+}
+
+/** A raster includes the full outer stroke, rotated about the original layer center. */
+export function exportBounds(node: Layer) {
+  const { top, right, bottom, left } = borderOutsets(node.border);
+
+  if (!(top || right || bottom || left)) return enclosingBox([node]);
+  const angle = (node.rotation * Math.PI) / 180;
+  const dx = (right - left) / 2;
+  const dy = (bottom - top) / 2;
+  const width = node.width + left + right;
+  const height = node.height + top + bottom;
+
+  return enclosingBox([
+    {
+      x: node.x + (node.width - width) / 2 + dx * Math.cos(angle) - dy * Math.sin(angle),
+      y: node.y + (node.height - height) / 2 + dx * Math.sin(angle) + dy * Math.cos(angle),
+      width,
+      height,
+      rotation: node.rotation,
+    },
+  ]);
 }
 
 /** Axis-aligned envelope of rotated rectangles in the same coordinate system. */

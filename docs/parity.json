@@ -1034,7 +1034,24 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Uniform solid borders are editable. See rendering.independent-corners and rendering.gradient-fills. Independent sides, placement, image fills and multiple fills remain open."
+      "notes": "See rendering.border-sides, rendering.independent-corners and rendering.gradient-fills. Image fills and stacked fills remain open."
+    },
+    {
+      "id": "rendering.border-sides",
+      "area": "rendering",
+      "title": "Edit and place independent border sides",
+      "status": "implemented",
+      "scenario": "Import a frame with different strokes on each edge, change one edge, position the border and export the result.",
+      "acceptanceCriteria": [
+        "Edit each edge’s width, color, opacity and style. Apply the selected side to all sides and undo without losing the original edges.",
+        "Inside, center and outside placement keep the layer dimensions stable while the content area and exported bounds reflect the visible stroke.",
+        "Preserve one-sided and mixed borders through reload and HTML re-import. Include outside paint in the PNG."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/borders.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "Shoal covers solid, double, dashed and dotted borders. apps/editor/src/borders.test.ts checks alignment, fitting and rotated export bounds. packages/core/src/paints.test.ts checks saved values and malformed input. CSS alone uses visible overflow for center and outside. Compare defaults, odd widths, corner joins and behavior under zoom with a permitted reference."
     },
     {
       "id": "rendering.gradient-fills",

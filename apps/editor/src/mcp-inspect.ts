@@ -37,6 +37,8 @@ class NodeHidden extends Schema.TaggedError<NodeHidden, { readonly brand: unique
 function renderedStyles(element: HTMLElement | undefined) {
   if (element === undefined) return null;
   const box = getComputedStyle(element);
+  const overlay = element.querySelector(":scope > [data-border]");
+  const stroke = overlay ? getComputedStyle(overlay) : box;
   const content = element.querySelector(":scope > .contents, :scope > .copy");
   const inner = content === null ? box : getComputedStyle(content);
 
@@ -52,7 +54,12 @@ function renderedStyles(element: HTMLElement | undefined) {
     backgroundColor: box.backgroundColor,
     backgroundImage: box.backgroundImage,
     backgroundClip: box.backgroundClip,
-    border: box.border,
+    border: stroke.border,
+    borderTop: stroke.borderTop,
+    borderRight: stroke.borderRight,
+    borderBottom: stroke.borderBottom,
+    borderLeft: stroke.borderLeft,
+    borderPlacement: overlay?.getAttribute("data-border") ?? "inside",
     borderRadius: box.borderRadius,
     transform: box.transform,
     color: inner.color,

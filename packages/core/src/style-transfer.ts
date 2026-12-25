@@ -24,6 +24,7 @@ const styleSchema = Schema.Union([
   Schema.Struct({
     kind: Schema.Literal("Text"),
     ...paint,
+    stroke: Layer.fields.textStroke,
     ...Struct.pick(Layer.fields, textFields),
   }),
   Schema.Struct({
@@ -69,7 +70,14 @@ function applyStyle(layer: Layer, style: LayerStyle): Layer {
 
   if (layer.kind === "Text") {
     const glyphs = Struct.omit(base, ["textStroke"]);
-    const next = style.stroke === undefined ? glyphs : { ...glyphs, textStroke: style.stroke };
+
+    const next =
+      style.stroke === undefined
+        ? glyphs
+        : {
+            ...glyphs,
+            textStroke: Struct.pick(style.stroke, ["width", "color", "opacity", "enabled"]),
+          };
 
     return style.kind === "Text"
       ? { ...Struct.omit(next, textFields), ...Struct.pick(style, textFields) }

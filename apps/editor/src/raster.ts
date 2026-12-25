@@ -4,7 +4,7 @@ import { standalone, type SampleViewport } from "./export-html.ts";
 import type { Scene } from "./geometry.ts";
 import { encodeAvif } from "./avif.ts";
 import { imageDimensions, type RasterSize, type ExportSize } from "./export-size.ts";
-import { enclosingBox } from "./hierarchy.ts";
+import { exportBounds } from "./hierarchy.ts";
 
 class RasterFailure extends Schema.TaggedError<RasterFailure, { readonly brand: unique symbol }>()(
   "RasterFailure",
@@ -129,7 +129,7 @@ const raster = Effect.fn("raster.render")(function* (
   format: ImageFormat,
   region?: Box,
 ) {
-  const bounds = enclosingBox([node]);
+  const bounds = exportBounds(node);
   const area = region ?? { ...bounds, x: 0, y: 0 };
   const { width, height } = imageDimensions(area, scale);
 

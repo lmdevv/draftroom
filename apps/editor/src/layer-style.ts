@@ -1,3 +1,4 @@
+import { borderStyle } from "./borders.ts";
 import type { CSSProperties } from "react";
 import { Predicate } from "effect";
 import { visibleStroke, type Layer } from "@draftroom/core";
@@ -14,7 +15,7 @@ function blur(value: number | undefined) {
 /** Keep positioning, paint and layout consistent between the stage and standalone HTML. */
 export function layerStyle(node: Layer, parent: Layer | undefined): CSSProperties {
   const free = flowAxis(parent, node) === undefined;
-  const border = visibleStroke(node.border);
+
   const glyphs = visibleStroke(node.textStroke);
   const text = node.kind === "Text";
   const fill = node.fillEnabled === false || node.group === true ? undefined : node.fill;
@@ -40,8 +41,7 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
     backdropFilter: blur(node.backdropBlur),
     mixBlendMode: node.blendMode,
     boxShadow: shadowCss(node.shadows),
-    border:
-      border === undefined ? undefined : String(border.width) + "px solid " + paintColor(border),
+    ...borderStyle(node.border),
     color: text ? (solid ?? "transparent") : undefined,
     backgroundImage: gradient,
     backgroundClip: text && gradient !== undefined ? "text" : undefined,

@@ -1,3 +1,4 @@
+import { importBorder } from "./import-border.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
   blendModes,
@@ -9,7 +10,7 @@ import {
   type LayerId,
   type Point,
 } from "@draftroom/core";
-import { importColor, importStroke, importShadows } from "./import-paint.ts";
+import { importColor, importShadows } from "./import-paint.ts";
 import { importGradient } from "./import-gradient.ts";
 import { parseRadius } from "./corners.ts";
 import { importedType, textProperties, type ImportedType } from "./import-type.ts";
@@ -284,7 +285,29 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
       return undefined;
     }
 
-    const children = childrenOf(element);
+    const overlay = element.lastElementChild;
+    const placement = overlay?.getAttribute("data-draftroom-border");
+
+    const edge =
+      overlay instanceof HTMLSpanElement &&
+      !overlay.hasChildNodes() &&
+      (placement === "center" || placement === "outside")
+        ? overlay
+        : undefined;
+
+    edge?.remove();
+    const wrapper = element.firstElementChild;
+
+    const content =
+      edge &&
+      wrapper instanceof HTMLDivElement &&
+      wrapper.hasAttribute("data-draftroom-contents") &&
+      element.childNodes.length === 1
+        ? wrapper
+        : element;
+
+    const layoutStyle = content.style;
+    const children = childrenOf(content);
     const input = element instanceof HTMLInputElement;
 
     if (style.fontWeight === "" && (tagName === "STRONG" || tagName === "B"))
@@ -307,14 +330,14 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     const paint = gradientText ? solid : (gradient ?? solid);
     const width = pixels(style.width);
     const height = pixels(style.height);
-    const borderWidth = style.borderStyle === "solid" ? pixels(style.borderWidth) : undefined;
+    const imported = importBorder(edge?.style ?? style, current);
 
-    const outline =
-      borderWidth === undefined
-        ? undefined
-        : importStroke(borderWidth, importColor(style.borderColor) ?? current);
+    const outline: Layer["border"] =
+      imported.border && edge && (placement === "center" || placement === "outside")
+        ? { ...imported.border, placement }
+        : imported.border;
 
-    const flex = style.display === "flex" || style.display === "inline-flex";
+    const flex = layoutStyle.display === "flex" || layoutStyle.display === "inline-flex";
 
     const flatten =
       !input &&
@@ -346,7 +369,7 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
         : "Frame";
 
     const frame = kind === "Frame";
-    const layout = layoutOf(style, children);
+    const layout = layoutOf(layoutStyle, children);
     const intrinsic = plain || (frame && !empty && layout.direction !== "free");
     const w = width ?? (plain ? 160 : 100);
     const h = height ?? (plain ? Math.ceil(type.fontSize * 1.2) : 100);
@@ -408,7 +431,7 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
       !supportedRadius ||
       (gradient === undefined && !["", "none", "initial"].includes(style.backgroundImage)) ||
       (gradient !== undefined && (solid !== undefined || gradientText !== plain)) ||
-      (style.borderStyle !== "" && style.borderStyle !== "none" && outline === undefined) ||
+      imported.skipped ||
       (style.padding !== "" && pixels(style.padding) === undefined) ||
       (style.transform !== "" && style.transform !== "none" && rotation === undefined) ||
       style.flexWrap === "wrap-reverse" ||
@@ -445,9 +468,9 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
       fillEnabled: paint !== undefined,
       fill: paint ?? base.fill,
       overflow:
-        style.overflow === "hidden"
+        layoutStyle.overflow === "hidden"
           ? "hidden"
-          : ["scroll", "auto"].includes(style.overflow)
+          : ["scroll", "auto"].includes(layoutStyle.overflow)
             ? "scroll"
             : "visible",
     };

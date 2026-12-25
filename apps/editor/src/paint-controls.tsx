@@ -1,7 +1,10 @@
-import { Predicate } from "effect";
-import { ArrowLeftRight, Eye, EyeOff, Pipette } from "lucide-react";
+import { useState } from "react";
+import { Predicate, Struct } from "effect";
+import { ArrowLeftRight, Eye, EyeOff, Pipette, PanelsTopLeft } from "lucide-react";
 import {
   blendModes,
+  borderStyles,
+  type BorderEdge,
   ColorTokenId,
   paintEdits,
   type PaintChannel,
@@ -96,9 +99,6 @@ export function PaintControls({
   const single = layers.length === 1 && first.group !== true;
   const text = first.kind === "Text";
   const fill = first.fillEnabled !== false;
-  const stroke = strokeOf(first);
-  const enabled = visibleStroke(stroke) !== undefined;
-  const width = stroke.width > 0 ? stroke.width : 1;
   const editable = layers.some((layer) => layer.group !== true);
 
   function setColor(channel: PaintChannel, color: string) {
@@ -233,49 +233,7 @@ export function PaintControls({
         ) : null}
       </section>
       {single ? (
-        <section>
-          <div className="fill-head">
-            <h2>{text ? "Text stroke" : "Border"}</h2>
-            <SampleButton
-              name={text ? "Sample text stroke" : "Sample border"}
-              sample={() => sample("stroke")}
-            />
-            <PaintToggle
-              name={text ? "text stroke" : "border"}
-              enabled={enabled}
-              toggle={() =>
-                update(first.id, strokePatch(first, { ...stroke, width, enabled: !enabled }))
-              }
-            />
-          </div>
-          <div className="fields paint-fields stroke-fields">
-            <label className={enabled ? "field" : "field fill-off"}>
-              <input
-                type="color"
-                aria-label={text ? "Text stroke color" : "Border color"}
-                value={stroke.color}
-                onChange={(e) => setColor("stroke", e.currentTarget.value)}
-              />
-              {stroke.color.slice(1).toUpperCase()}
-            </label>
-            <NumberField
-              label={text ? "Text stroke width" : "Border width"}
-              value={stroke.width}
-              onCommit={(next) =>
-                update(first.id, strokePatch(first, { ...stroke, enabled: true, width: next }))
-              }
-            />
-            <NumberField
-              label={text ? "Text stroke opacity" : "Border opacity"}
-              caption="Opacity %"
-              value={(stroke.opacity ?? 1) * 100}
-              max={100}
-              onCommit={(value) =>
-                update(first.id, strokePatch(first, { ...stroke, opacity: value / 100 }))
-              }
-            />
-          </div>
-        </section>
+        <StrokeEditor key={first.id} first={first} sample={sample} setColor={setColor} />
       ) : null}
       {single ? (
         <section className="compositing">
@@ -304,5 +262,146 @@ export function PaintControls({
       ) : null}
       {single ? <ShadowControls layer={first} /> : null}
     </>
+  );
+}
+
+const sides = ["top", "right", "bottom", "left"] as const;
+
+const lineStyles = borderStyles.map((value) => ({
+  value,
+  label: value.charAt(0).toUpperCase() + value.slice(1),
+}));
+
+const placements = [
+  { value: "inside", label: "Inside" },
+  { value: "center", label: "Center" },
+  { value: "outside", label: "Outside" },
+] as const;
+
+function StrokeEditor({
+  first,
+  sample,
+  setColor,
+}: {
+  first: Layer;
+  sample: (channel: PaintChannel) => void;
+  setColor: (channel: PaintChannel, color: string) => void;
+}) {
+  const [side, setSide] = useState<(typeof sides)[number]>("top");
+  const text = first.kind === "Text";
+  const stroke = strokeOf(first);
+  const enabled = visibleStroke(stroke) !== undefined;
+
+  const width =
+    stroke.width > 0 || (stroke.sides && visibleStroke({ ...stroke, enabled: true }))
+      ? stroke.width
+      : 1;
+
+  const channel = stroke.sides && side !== "top" ? side : "stroke";
+  const edge = stroke.sides && side !== "top" ? stroke.sides[side] : stroke;
+
+  function change(patch: Partial<BorderEdge>) {
+    const shown = patch.width === undefined ? {} : { enabled: true };
+
+    const next =
+      stroke.sides && side !== "top"
+        ? { ...stroke, ...shown, sides: { ...stroke.sides, [side]: { ...edge, ...patch } } }
+        : { ...stroke, ...shown, ...patch };
+
+    update(first.id, strokePatch(first, next));
+  }
+
+  return (
+    <section>
+      <div className="fill-head">
+        <h2>{text ? "Text stroke" : "Border"}</h2>
+        <SampleButton
+          name={text ? "Sample text stroke" : "Sample border"}
+          sample={() => sample(channel)}
+        />
+        {!text ? (
+          <button
+            type="button"
+            className="fill-toggle"
+            title={stroke.sides ? "Apply this side to all borders" : "Edit each border separately"}
+            aria-label="Independent borders"
+            aria-pressed={stroke.sides !== undefined}
+            onClick={() => {
+              const primary = Struct.pick(edge, ["width", "color", "style", "opacity"]);
+
+              const border = stroke.sides
+                ? { ...Struct.pick(stroke, ["enabled", "placement"]), ...primary }
+                : { ...stroke, sides: { right: primary, bottom: primary, left: primary } };
+
+              setSide("top");
+              update(first.id, { border });
+            }}
+          >
+            <PanelsTopLeft aria-hidden="true" />
+          </button>
+        ) : null}
+        <PaintToggle
+          name={text ? "text stroke" : "border"}
+          enabled={enabled}
+          toggle={() =>
+            update(first.id, strokePatch(first, { ...stroke, width, enabled: !enabled }))
+          }
+        />
+      </div>
+      <div className="fields paint-fields stroke-fields">
+        {stroke.sides ? (
+          <fieldset className="border-sides" aria-label="Border side">
+            {sides.map((value) => (
+              <button
+                key={value}
+                type="button"
+                aria-pressed={side === value}
+                aria-label={"Edit " + value + " border"}
+                onClick={() => setSide(value)}
+              >
+                {value}
+              </button>
+            ))}
+          </fieldset>
+        ) : null}
+        <label className={enabled ? "field" : "field fill-off"}>
+          <input
+            type="color"
+            aria-label={text ? "Text stroke color" : "Border color"}
+            value={edge.color}
+            onChange={(e) => setColor(channel, e.currentTarget.value)}
+          />
+          {edge.color.slice(1).toUpperCase()}
+        </label>
+        <NumberField
+          label={text ? "Text stroke width" : "Border width"}
+          value={edge.width}
+          onCommit={(next) => change({ width: next })}
+        />
+        <NumberField
+          label={text ? "Text stroke opacity" : "Border opacity"}
+          caption="Opacity %"
+          value={(edge.opacity ?? 1) * 100}
+          max={100}
+          onCommit={(value) => change({ opacity: value / 100 })}
+        />
+        {!text ? (
+          <>
+            <SelectField
+              label="Border style"
+              options={lineStyles}
+              value={edge.style ?? "solid"}
+              onChange={(style) => change({ style })}
+            />
+            <SelectField
+              label="Border placement"
+              options={placements}
+              value={stroke.placement ?? "inside"}
+              onChange={(placement) => update(first.id, { border: { ...stroke, placement } })}
+            />
+          </>
+        ) : null}
+      </div>
+    </section>
   );
 }
