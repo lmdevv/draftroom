@@ -9,6 +9,10 @@
     "packages/core": {
       "project": ["src/**/*.ts"]
     },
+    "apps/server": {
+      "project": ["src/**/*.ts"],
+      "entry": ["src/index.ts", "src/cli.ts"]
+    },
     "apps/desktop": {
       "project": ["src/**/*.ts"],
       "entry": ["extension/menu.js"]

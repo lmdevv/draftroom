@@ -1,0 +1,522 @@
+import { createHash, randomBytes } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { Effect, Redacted, Schema } from "effect";
+import {
+  AccessRole,
+  applyPatch,
+  designToReplica,
+  fromSheet,
+  isDesign,
+  normalizeReplica,
+  Replica,
+  RoomId,
+  ServerSeq,
+  SyncPatch,
+  type ConfirmedPatch,
+  type DesignFile,
+} from "@draftroom/core";
+
+/** Recoverable SQLite persistence failure in the collaboration server. */
+export class StorageError extends Schema.TaggedError<
+  StorageError,
+  { readonly brand: unique symbol }
+>()("StorageError", {
+  operation: Schema.String,
+  reason: Schema.String,
+}) {}
+
+/** Returned when a client joins or mutates a room that does not exist. */
+export class RoomNotFound extends Schema.TaggedError<
+  RoomNotFound,
+  { readonly brand: unique symbol }
+>()("RoomNotFound", {
+  roomId: RoomId,
+}) {}
+
+/** Returned when a client submits a semantically or structurally invalid patch. */
+export class InvalidPatchError extends Schema.TaggedError<
+  InvalidPatchError,
+  { readonly brand: unique symbol }
+>()("InvalidPatchError", {
+  reason: Schema.String,
+}) {}
+
+const ReplicaJson = Schema.fromJsonString(Replica);
+
+const SyncPatchJson = Schema.fromJsonString(SyncPatch);
+
+const encodeReplica = Schema.encodeEffect(ReplicaJson);
+
+const decodeReplica = Schema.decodeEffect(ReplicaJson, { onExcessProperty: "error" });
+
+const encodePatch = Schema.encodeEffect(SyncPatchJson);
+
+const decodePatch = Schema.decodeEffect(SyncPatchJson, { onExcessProperty: "error" });
+
+const RoomRow = Schema.Struct({
+  room_id: Schema.String,
+  snapshot_seq: Schema.Int,
+  snapshot_json: Schema.String,
+});
+
+const PatchRow = Schema.Struct({
+  server_seq: Schema.Int,
+  patch_json: Schema.String,
+});
+
+const DedupRow = Schema.Struct({
+  server_seq: Schema.Int,
+  patch_json: Schema.String,
+});
+
+const TokenRow = Schema.Struct({
+  room_id: Schema.String,
+  role: AccessRole,
+  principal_id: Schema.NullOr(Schema.String),
+});
+
+const CountRow = Schema.Struct({
+  count: Schema.Int,
+});
+
+const decodeRoomRow = Schema.decodeUnknownEffect(RoomRow);
+
+const decodePatchRow = Schema.decodeUnknownEffect(PatchRow);
+
+const decodeDedupRow = Schema.decodeUnknownEffect(DedupRow);
+
+const decodeTokenRow = Schema.decodeUnknownEffect(TokenRow);
+
+const decodeCountRow = Schema.decodeUnknownEffect(CountRow);
+
+export type TokenRecord = {
+  readonly roomId: RoomId;
+  readonly role: AccessRole;
+  readonly principalId?: string;
+};
+
+export type LoadedRoom = {
+  readonly roomId: RoomId;
+  readonly seq: ServerSeq;
+  readonly snapshot: Replica | null;
+  readonly patches: readonly ConfirmedPatch[];
+};
+
+export type CommitResult = {
+  readonly deduplicated: boolean;
+  readonly confirmed: ConfirmedPatch;
+  readonly compacted: boolean;
+};
+
+export type RoomStoreOptions = {
+  readonly dbPath: string;
+  readonly compactionThreshold?: number;
+};
+
+function hashToken(token: Redacted.Redacted): string {
+  return createHash("sha256").update(Redacted.value(token), "utf8").digest("hex");
+}
+
+function defaultDesign(): DesignFile {
+  return fromSheet({ version: 1, name: "Untitled", layers: [] });
+}
+
+function validatePatchTargets(replica: Replica, patch: SyncPatch): string | undefined {
+  const knownLayers = new Set<string>(Object.keys(replica.layers));
+
+  for (const op of patch.ops) {
+    if (op.op === "layer.create") {
+      knownLayers.add(op.id);
+      continue;
+    }
+
+    if (
+      (op.op === "layer.set" ||
+        op.op === "layer.unset" ||
+        op.op === "layer.parent" ||
+        op.op === "layer.order" ||
+        op.op === "layer.pageId") &&
+      !knownLayers.has(op.id)
+    ) {
+      return "Unknown layer target: " + op.id;
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Cohesive SQLite persistence capability for rooms, patch logs, idempotent op deduplication,
+ * and hashed room access tokens.
+ */
+export interface RoomStore {
+  /** Direct SQLite handle exposed only as an extension seam for sibling server modules. */
+  readonly database: DatabaseSync;
+  readonly createRoom: (
+    roomId: RoomId,
+    initialDesign?: DesignFile,
+  ) => Effect.Effect<void, StorageError>;
+  readonly loadRoom: (
+    roomId: RoomId,
+    sinceSeq: ServerSeq,
+  ) => Effect.Effect<LoadedRoom, RoomNotFound | StorageError>;
+  readonly currentReplica: (roomId: RoomId) => Effect.Effect<Replica, RoomNotFound | StorageError>;
+  readonly commitPatch: (
+    roomId: RoomId,
+    patch: SyncPatch,
+  ) => Effect.Effect<CommitResult, RoomNotFound | InvalidPatchError | StorageError>;
+  readonly storeToken: (input: {
+    readonly roomId: RoomId;
+    readonly role: AccessRole;
+    readonly principalId?: string;
+  }) => Effect.Effect<Redacted.Redacted, StorageError>;
+  readonly lookupToken: (
+    token: Redacted.Redacted,
+  ) => Effect.Effect<TokenRecord | undefined, StorageError>;
+  readonly deleteToken: (token: Redacted.Redacted) => Effect.Effect<void, StorageError>;
+  readonly close: () => void;
+}
+
+function sqlEffect<A>(operation: string, fn: () => A): Effect.Effect<A, StorageError> {
+  return Effect.try({
+    try: fn,
+    catch: (error) =>
+      new StorageError({
+        operation,
+        reason: error instanceof Error ? error.message : "SQLite error",
+      }),
+  });
+}
+
+function decodeStorageSchema<A>(
+  operation: string,
+  effect: Effect.Effect<A, Schema.SchemaError>,
+): Effect.Effect<A, StorageError> {
+  return effect.pipe(
+    Effect.mapError((error) => new StorageError({ operation, reason: error.message })),
+  );
+}
+
+/** Open or initialize a durable WAL-mode SQLite store for collaboration rooms. */
+export function openRoomStore(options: RoomStoreOptions): RoomStore {
+  const compactionThreshold = Math.max(1, options.compactionThreshold ?? 50);
+  const db = new DatabaseSync(options.dbPath);
+
+  db.exec(`
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = FULL;
+    PRAGMA foreign_keys = ON;
+    PRAGMA busy_timeout = 5000;
+
+    CREATE TABLE IF NOT EXISTS rooms (
+      room_id TEXT PRIMARY KEY,
+      snapshot_seq INTEGER NOT NULL,
+      snapshot_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS patches (
+      room_id TEXT NOT NULL,
+      server_seq INTEGER NOT NULL,
+      client_id TEXT NOT NULL,
+      op_seq INTEGER NOT NULL,
+      patch_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (room_id, server_seq),
+      UNIQUE (room_id, client_id, op_seq),
+      FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS op_dedup (
+      room_id TEXT NOT NULL,
+      client_id TEXT NOT NULL,
+      op_seq INTEGER NOT NULL,
+      server_seq INTEGER NOT NULL,
+      patch_json TEXT NOT NULL,
+      PRIMARY KEY (room_id, client_id, op_seq),
+      FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS room_tokens (
+      token_hash TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL,
+      role TEXT NOT NULL CHECK (role IN ('viewer', 'editor')),
+      principal_id TEXT,
+      created_at INTEGER NOT NULL,
+      FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
+    );
+  `);
+
+  const stmtInsertRoom = db.prepare(
+    "INSERT INTO rooms (room_id, snapshot_seq, snapshot_json, created_at, updated_at) VALUES (?, 0, ?, ?, ?)",
+  );
+
+  const stmtSelectRoom = db.prepare(
+    "SELECT room_id, snapshot_seq, snapshot_json FROM rooms WHERE room_id = ?",
+  );
+
+  const stmtSelectPatchesAfter = db.prepare(
+    "SELECT server_seq, patch_json FROM patches WHERE room_id = ? AND server_seq > ? ORDER BY server_seq ASC",
+  );
+
+  const stmtSelectDedup = db.prepare(
+    "SELECT server_seq, patch_json FROM op_dedup WHERE room_id = ? AND client_id = ? AND op_seq = ?",
+  );
+
+  const stmtInsertPatch = db.prepare(
+    "INSERT INTO patches (room_id, server_seq, client_id, op_seq, patch_json, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+  );
+
+  const stmtInsertDedup = db.prepare(
+    "INSERT INTO op_dedup (room_id, client_id, op_seq, server_seq, patch_json) VALUES (?, ?, ?, ?, ?)",
+  );
+
+  const stmtCountPatches = db.prepare("SELECT COUNT(*) AS count FROM patches WHERE room_id = ?");
+
+  const stmtUpdateSnapshot = db.prepare(
+    "UPDATE rooms SET snapshot_seq = ?, snapshot_json = ?, updated_at = ? WHERE room_id = ?",
+  );
+
+  const stmtDeleteCompactedPatches = db.prepare(
+    "DELETE FROM patches WHERE room_id = ? AND server_seq <= ?",
+  );
+
+  const stmtInsertToken = db.prepare(
+    "INSERT INTO room_tokens (token_hash, room_id, role, principal_id, created_at) VALUES (?, ?, ?, ?, ?)",
+  );
+
+  const stmtSelectToken = db.prepare(
+    "SELECT room_id, role, principal_id FROM room_tokens WHERE token_hash = ?",
+  );
+
+  const stmtDeleteToken = db.prepare("DELETE FROM room_tokens WHERE token_hash = ?");
+
+  const loadFullState = Effect.fn("roomStore.loadFullState")(function* (roomId: RoomId) {
+    const rawRoom = yield* sqlEffect("selectRoom", () => stmtSelectRoom.get(roomId));
+
+    if (rawRoom === undefined) return yield* new RoomNotFound({ roomId });
+    const room = yield* decodeStorageSchema("decodeRoom", decodeRoomRow(rawRoom));
+    const snapshot = yield* decodeStorageSchema("decodeReplica", decodeReplica(room.snapshot_json));
+
+    const rawPatches = yield* sqlEffect("selectPatches", () =>
+      stmtSelectPatchesAfter.all(roomId, room.snapshot_seq),
+    );
+
+    let replica = snapshot;
+    let currentSeq = ServerSeq.make(room.snapshot_seq);
+    const patches: ConfirmedPatch[] = [];
+
+    for (const rawRow of rawPatches) {
+      const row = yield* decodeStorageSchema("decodePatchRow", decodePatchRow(rawRow));
+      const patch = yield* decodeStorageSchema("decodePatch", decodePatch(row.patch_json));
+      const seq = ServerSeq.make(row.server_seq);
+      replica = applyPatch(replica, patch, seq);
+      currentSeq = seq;
+      patches.push({ serverSeq: seq, patch });
+    }
+
+    return {
+      snapshotSeq: ServerSeq.make(room.snapshot_seq),
+      snapshot,
+      replica,
+      currentSeq,
+      patches,
+    };
+  });
+
+  const createRoom = Effect.fn("roomStore.createRoom")(function* (
+    roomId: RoomId,
+    initialDesign?: DesignFile,
+  ) {
+    const replica = designToReplica(initialDesign ?? defaultDesign());
+    const encoded = yield* decodeStorageSchema("encodeReplica", encodeReplica(replica));
+    const now = Date.now();
+    yield* sqlEffect("createRoom", () => {
+      stmtInsertRoom.run(roomId, encoded, now, now);
+    });
+  });
+
+  const loadRoom = Effect.fn("roomStore.loadRoom")(function* (roomId: RoomId, sinceSeq: ServerSeq) {
+    const state = yield* loadFullState(roomId);
+
+    if (sinceSeq > 0 && sinceSeq >= state.snapshotSeq) {
+      const missed = state.patches.filter((entry) => entry.serverSeq > sinceSeq);
+
+      return {
+        roomId,
+        seq: state.currentSeq,
+        snapshot: null,
+        patches: missed,
+      };
+    }
+
+    return {
+      roomId,
+      seq: state.currentSeq,
+      snapshot: state.snapshot,
+      patches: state.patches,
+    };
+  });
+
+  const currentReplica = Effect.fn("roomStore.currentReplica")(function* (roomId: RoomId) {
+    const state = yield* loadFullState(roomId);
+
+    return state.replica;
+  });
+
+  const commitPatch = Effect.fn("roomStore.commitPatch")(function* (
+    roomId: RoomId,
+    patch: SyncPatch,
+  ) {
+    yield* sqlEffect("beginTransaction", () => {
+      db.exec("BEGIN IMMEDIATE");
+    });
+
+    const body = Effect.gen(function* () {
+      const existingRaw = yield* sqlEffect("selectDedup", () =>
+        stmtSelectDedup.get(roomId, patch.opId.clientId, patch.opId.seq),
+      );
+
+      if (existingRaw !== undefined) {
+        const dedup = yield* decodeStorageSchema("decodeDedup", decodeDedupRow(existingRaw));
+
+        const existingPatch = yield* decodeStorageSchema(
+          "decodeDedupPatch",
+          decodePatch(dedup.patch_json),
+        );
+
+        const confirmed: ConfirmedPatch = {
+          serverSeq: ServerSeq.make(dedup.server_seq),
+          patch: existingPatch,
+        };
+
+        return { deduplicated: true, confirmed, compacted: false };
+      }
+
+      const state = yield* loadFullState(roomId);
+      const targetError = validatePatchTargets(state.replica, patch);
+
+      if (targetError !== undefined) {
+        return yield* new InvalidPatchError({ reason: targetError });
+      }
+
+      const nextSeq = ServerSeq.make(state.currentSeq + 1);
+      const nextReplica = applyPatch(state.replica, patch, nextSeq);
+      const normalized = normalizeReplica(nextReplica);
+
+      if (!isDesign(normalized)) {
+        return yield* new InvalidPatchError({
+          reason: "Normalized document failed schema validation",
+        });
+      }
+
+      const encodedPatch = yield* decodeStorageSchema("encodePatch", encodePatch(patch));
+      const now = Date.now();
+
+      yield* sqlEffect("insertPatch", () => {
+        stmtInsertPatch.run(
+          roomId,
+          nextSeq,
+          patch.opId.clientId,
+          patch.opId.seq,
+          encodedPatch,
+          now,
+        );
+        stmtInsertDedup.run(roomId, patch.opId.clientId, patch.opId.seq, nextSeq, encodedPatch);
+      });
+
+      const countRaw = yield* sqlEffect("countPatches", () => stmtCountPatches.get(roomId));
+      const countRow = yield* decodeStorageSchema("decodeCount", decodeCountRow(countRaw));
+      let compacted = false;
+
+      if (countRow.count >= compactionThreshold) {
+        const encodedSnapshot = yield* decodeStorageSchema(
+          "encodeCompactedReplica",
+          encodeReplica(nextReplica),
+        );
+
+        yield* sqlEffect("compactRoom", () => {
+          stmtUpdateSnapshot.run(nextSeq, encodedSnapshot, now, roomId);
+          stmtDeleteCompactedPatches.run(roomId, nextSeq);
+        });
+        compacted = true;
+      }
+
+      const confirmed: ConfirmedPatch = { serverSeq: nextSeq, patch };
+
+      return { deduplicated: false, confirmed, compacted };
+    });
+
+    return yield* body.pipe(
+      Effect.tap(() =>
+        sqlEffect("commitTransaction", () => {
+          db.exec("COMMIT");
+        }),
+      ),
+      Effect.onError(() =>
+        Effect.sync(() => {
+          if (db.isTransaction) db.exec("ROLLBACK");
+        }),
+      ),
+    );
+  });
+
+  const storeToken = Effect.fn("roomStore.storeToken")(function* (input: {
+    readonly roomId: RoomId;
+    readonly role: AccessRole;
+    readonly principalId?: string;
+  }) {
+    const raw = Redacted.make(randomBytes(32).toString("base64url"));
+    const digest = hashToken(raw);
+    const now = Date.now();
+
+    yield* sqlEffect("insertToken", () => {
+      stmtInsertToken.run(digest, input.roomId, input.role, input.principalId ?? null, now);
+    });
+
+    return raw;
+  });
+
+  const lookupToken = Effect.fn("roomStore.lookupToken")(function* (token: Redacted.Redacted) {
+    const digest = hashToken(token);
+    const raw = yield* sqlEffect("selectToken", () => stmtSelectToken.get(digest));
+
+    if (raw === undefined) return undefined;
+    const row = yield* decodeStorageSchema("decodeToken", decodeTokenRow(raw));
+
+    const roomId = yield* decodeStorageSchema(
+      "decodeTokenRoomId",
+      Schema.decodeEffect(RoomId)(row.room_id),
+    );
+
+    const record: TokenRecord =
+      row.principal_id === null
+        ? { roomId, role: row.role }
+        : { roomId, role: row.role, principalId: row.principal_id };
+
+    return record;
+  });
+
+  const deleteToken = Effect.fn("roomStore.deleteToken")(function* (token: Redacted.Redacted) {
+    const digest = hashToken(token);
+
+    yield* sqlEffect("deleteToken", () => {
+      stmtDeleteToken.run(digest);
+    });
+  });
+
+  return {
+    database: db,
+    createRoom,
+    loadRoom,
+    currentReplica,
+    commitPatch,
+    storeToken,
+    lookupToken,
+    deleteToken,
+    close: () => {
+      db.close();
+    },
+  };
+}
