@@ -336,9 +336,8 @@ function webLockProvider(): TabLockProvider {
   return {
     tryAcquire: (lockName) => {
       if (!("navigator" in globalThis) || !("locks" in globalThis.navigator)) {
-        return Promise.resolve(() => {
-          // Non-browser runtime without Web Locks API.
-        });
+        // Without locks a saved identity may belong to a live tab, so never adopt one.
+        return Promise.resolve(null);
       }
 
       const locks = globalThis.navigator.locks;

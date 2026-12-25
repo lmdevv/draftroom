@@ -1,5 +1,5 @@
 import { Redacted, Schema } from "effect";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   apply,
   applyPatch,
@@ -82,6 +82,7 @@ function quietHandlers(): Parameters<CollabClient["start"]>[0] {
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   collab.reconfigure(null);
 });
 
@@ -154,6 +155,18 @@ describe("per-tab Web Lock identity and IndexedDB offline storage", () => {
 
     tab2.release();
     tab3.release();
+  });
+
+  it("keeps live tabs apart when the browser has no Web Locks", async () => {
+    vi.stubGlobal("navigator", {});
+    const backend = createMemoryCollabStorage();
+    const roomId = RoomId.make("room_without_locks");
+    const first = await openTabStorage(roomId, { backend });
+    const second = await openTabStorage(roomId, { backend });
+
+    expect(second.clientId).not.toBe(first.clientId);
+    first.release();
+    second.release();
   });
 
   it("never serializes the room replica on allocateOpId or enqueueLocalPatch and surfaces storage failures visibly", async () => {
