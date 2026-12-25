@@ -31,6 +31,7 @@ export const VectorPath = Schema.Struct({
   fillRule: Schema.optionalKey(Schema.Literals(["evenodd", "nonzero"])),
   lineCap: Schema.optionalKey(Schema.Literals(["butt", "round", "square"])),
   lineJoin: Schema.optionalKey(Schema.Literals(["round", "bevel", "miter"])),
+  vectorEffect: Schema.optionalKey(Schema.Literals(["none", "non-scaling-stroke"])),
 }).check(Schema.makeFilter(validContour));
 
 export type VectorPath = typeof VectorPath.Type;

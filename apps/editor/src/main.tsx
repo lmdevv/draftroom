@@ -10,9 +10,11 @@ import "@fontsource-variable/jetbrains-mono/wght-italic.css";
 import "./style.css";
 
 import {
+  useCallback,
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useReducer,
   useRef,
   useState,
@@ -256,14 +258,17 @@ function Editor() {
     choose("Select");
   }
 
-  function select(layer: Layer, extend: boolean) {
-    const next = new Set(extend ? selection : []);
+  const select = useCallback((layer: Layer, extend: boolean) => {
+    setSelection((current) => {
+      const next = new Set(extend ? current : []);
 
-    if (next.has(layer.id)) next.delete(layer.id);
-    else next.add(layer.id);
-    setSelection(next);
+      if (next.has(layer.id)) next.delete(layer.id);
+      else next.add(layer.id);
+
+      return next;
+    });
     choose("Select");
-  }
+  }, []);
 
   function jump(layer: Layer) {
     if (hasActiveGesture() || sample !== null) return;
@@ -310,19 +315,25 @@ function Editor() {
     return new Set(members.map((layer) => layer.id));
   }
 
-  function reparent(id: LayerId, parent: LayerId | null) {
-    const scene = indexScene(sheet, main.current ?? undefined);
-    const command = relocate(scene, id, parent, { x: 0, y: 0 });
+  const reparent = useCallback(
+    (id: LayerId, parent: LayerId | null) => {
+      const scene = indexScene(sheet, main.current ?? undefined);
+      const command = relocate(scene, id, parent, { x: 0, y: 0 });
 
-    if (command === null) return;
-    session.dispatch(command);
-    choose("Select");
-    setSelection(new Set([id]));
-  }
+      if (command === null) return;
+      session.dispatch(command);
+      choose("Select");
+      setSelection(new Set([id]));
+    },
+    [sheet],
+  );
 
-  const tree = indexScene(sheet);
+  const tree = useMemo(() => indexScene(sheet), [sheet]);
   const page = design.activePageId;
-  const folded = folds.get(page) ?? new Set<LayerId>();
+  const emptyFolds = useMemo(() => new Set<LayerId>(), []);
+  const folded = folds.get(page) ?? emptyFolds;
+
+  const toggleFold = useCallback((id: LayerId) => fold({ kind: "toggle", page, id }), [page]);
   const allClosed = tree.children.keys().every((id) => id === null || folded.has(id));
 
   function collapseTree() {
@@ -1221,7 +1232,7 @@ function Editor() {
           <Layers
             key={design.activePageId}
             folded={folded}
-            toggleFold={(id) => fold({ kind: "toggle", page, id })}
+            toggleFold={toggleFold}
             scene={tree}
             selected={selection}
             select={select}

@@ -69,12 +69,13 @@ const offscreen = Effect.fn("sheet.offscreen")(function* (sheet: Sheet) {
   return host;
 });
 
-/** Read the active canvas in place or mount an inert copy of an inactive page for this request. */
+/** Read the active canvas in place or mount an inert copy when inactive or partially culled. */
 export const measureSheet = Effect.fn("sheet.measure")(function* (
   sheet: Sheet,
   stage: HTMLElement | undefined,
 ) {
-  const container = stage ?? (yield* offscreen(sheet));
+  const live = stage !== undefined && stage.querySelector("[data-culled]") === null;
+  const container = live ? stage : yield* offscreen(sheet);
 
   return yield* Effect.try({
     try: (): MeasuredSheet => {

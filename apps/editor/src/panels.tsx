@@ -3,7 +3,15 @@ import { ComponentControls } from "./component-controls.tsx";
 import { GridControls, GridCellControls } from "./grid-controls.tsx";
 import "./frame-controls.css";
 import "./layer-tree.css";
-import { useId, useState, type DragEvent, type ReactNode, type RefObject, type Ref } from "react";
+import {
+  memo,
+  useId,
+  useState,
+  type DragEvent,
+  type ReactNode,
+  type RefObject,
+  type Ref,
+} from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -115,7 +123,14 @@ type LayerProps = {
 type Drop = { id: LayerId | null; edge: "inside" | "above" | "below" };
 
 /** Drag state is local to the tree. External transfers cannot move document layers. */
-export function Layers({ scene, selected, select, reparent, folded, toggleFold }: LayerProps) {
+export const Layers = memo(function Layers({
+  scene,
+  selected,
+  select,
+  reparent,
+  folded,
+  toggleFold,
+}: LayerProps) {
   const containsSelection = foldedSelection(scene, selected, folded);
   const [dragging, setDragging] = useState<LayerId | null>(null);
   const [target, setTarget] = useState<Drop | undefined>(undefined);
@@ -312,7 +327,7 @@ export function Layers({ scene, selected, select, reparent, folded, toggleFold }
       ) : null}
     </>
   );
-}
+});
 
 type FrameLayout = NonNullable<Layer["layout"]>;
 

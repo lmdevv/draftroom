@@ -20,6 +20,7 @@ const attributes = [
   "stroke-opacity",
   "stroke-linecap",
   "stroke-linejoin",
+  "vector-effect",
   "id",
   "layer-name",
   "data-paper-locked",
@@ -52,7 +53,7 @@ export function exportJsx(
       if (value !== null)
         pairs.push(
           key.replace(
-            /^(stroke|fill)-([a-z])/,
+            /^(stroke|fill|vector)-([a-z])/,
             (_match, prop: string, letter: string) => prop + letter.toUpperCase(),
           ) +
             "={" +

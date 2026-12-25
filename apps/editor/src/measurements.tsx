@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 import { LayerId, type Box, type Camera, type Sheet } from "@draftroom/core";
 import type { GuideFrame } from "./smart-guides.ts";
 import { distances, type Measurement } from "./distances.ts";
@@ -67,67 +67,84 @@ export function HoverFeedback({
 }) {
   const description = useId();
   const svg = useRef<SVGSVGElement>(null);
+  const highlighted = useRef<HTMLElement | undefined>(undefined);
   const [comparison, show] = useState<Comparison | null>(null);
+
+  const clear = useEffectEvent(() => {
+    highlighted.current?.removeAttribute("data-hovered");
+    highlighted.current = undefined;
+    show(null);
+  });
+
+  const highlight = useEffectEvent((stage: HTMLElement, element: Element | undefined) => {
+    const hovered = element === undefined ? null : canvasLayer(element);
+    const id = hovered?.dataset.id;
+
+    const layer =
+      id === undefined
+        ? undefined
+        : pointerTarget(scene, LayerId.make(id), selection, deep ? "deep" : "shallow");
+
+    if (layer === undefined || outlines.has(layer.id)) {
+      clear();
+
+      return;
+    }
+
+    const target =
+      hovered?.closest<HTMLElement>('[data-id="' + CSS.escape(layer.id) + '"]') ?? undefined;
+
+    if (target !== highlighted.current) {
+      highlighted.current?.removeAttribute("data-hovered");
+      target?.setAttribute("data-hovered", "");
+      highlighted.current = target;
+    }
+
+    show(measuring ? compare(doc, stage, outlines, layer.id) : null);
+  });
+
+  const refresh = useEffectEvent((stage: HTMLElement) => {
+    const hovered = stage.querySelectorAll("[data-id]:hover, [data-artboard]:hover");
+    highlight(stage, hovered[hovered.length - 1]);
+  });
 
   useLayoutEffect(() => {
     const stage = svg.current?.parentElement;
 
     if (!stage) return undefined;
-    let highlighted: HTMLElement | undefined;
-
-    const clear = () => {
-      highlighted?.removeAttribute("data-hovered");
-      highlighted = undefined;
-      show(null);
-    };
-
-    const highlight = (element: Element | undefined) => {
-      const hovered = element === undefined ? null : canvasLayer(element);
-      const id = hovered?.dataset.id;
-
-      const layer =
-        id === undefined
-          ? undefined
-          : pointerTarget(scene, LayerId.make(id), selection, deep ? "deep" : "shallow");
-
-      if (layer === undefined || outlines.has(layer.id)) {
-        clear();
-
-        return;
-      }
-
-      const target =
-        hovered?.closest<HTMLElement>('[data-id="' + CSS.escape(layer.id) + '"]') ?? undefined;
-
-      if (target !== highlighted) {
-        highlighted?.removeAttribute("data-hovered");
-        target?.setAttribute("data-hovered", "");
-        highlighted = target;
-      }
-
-      show(measuring ? compare(doc, stage, outlines, layer.id) : null);
-    };
 
     const enter = (event: PointerEvent) =>
-      highlight(event.target instanceof Element ? event.target : undefined);
+      highlight(stage, event.target instanceof Element ? event.target : undefined);
 
-    const refresh = () => {
-      const hovered = stage.querySelectorAll("[data-id]:hover, [data-artboard]:hover");
-      highlight(hovered[hovered.length - 1]);
-    };
+    const onScroll = () => refresh(stage);
 
-    refresh();
     stage.addEventListener("pointerover", enter);
     stage.addEventListener("pointerleave", clear);
-    stage.addEventListener("scroll", refresh, true);
+    stage.addEventListener("scroll", onScroll, true);
 
     return () => {
-      highlighted?.removeAttribute("data-hovered");
+      highlighted.current?.removeAttribute("data-hovered");
+      highlighted.current = undefined;
       stage.removeEventListener("pointerover", enter);
       stage.removeEventListener("pointerleave", clear);
-      stage.removeEventListener("scroll", refresh, true);
+      stage.removeEventListener("scroll", onScroll, true);
     };
-  }, [camera, doc, scene, selection, outlines, deep, measuring]);
+  }, []);
+
+  useLayoutEffect(() => {
+    const stage = svg.current?.parentElement;
+
+    if (!stage) return;
+    refresh(stage);
+  }, [doc, scene, selection, outlines, deep, measuring]);
+
+  useLayoutEffect(() => {
+    if (!measuring) return;
+    const stage = svg.current?.parentElement;
+
+    if (!stage) return;
+    refresh(stage);
+  }, [camera, measuring]);
 
   return (
     <svg
