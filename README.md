@@ -366,6 +366,27 @@ The Draftroom editor refuses to send credentials or open WebSocket connections o
 
 Out of the box, the server **does not send real email**. Invitations are delivered to a local file mail sink that writes one `0600` JSON file per recipient into `MAIL_SINK_DIR` (including the one-time `#invite=...` URL). To deliver real email in production, start the server programmatically with `startCollabServer({ ..., mailSender })` and provide your own `MailSenderInterface` implementation (for example backed by SMTP or a transactional mail API).
 
+## Desktop app
+
+Run the Electron desktop shell against a local build:
+
+```sh
+pnpm desktop
+```
+
+Desktop tabs edit local `.draftroom` files with native open/save dialogs, file-change conflict detection, system fonts, multi-tab windows, vector PDF export, crash recovery, and local MCP.
+
+### Sharing and multiplayer in the desktop app
+
+Click **Share** in any desktop tab to upload the open document to a collaboration server, join from a pasted `#room=...` link, or accept a pasted `#invite=...` invitation link with the same dialogs as the web build.
+
+- **Explicit server approval and exact CSP**: The desktop host validates and normalizes every server URL (`https://` anywhere, or `http://` only for loopback hosts) and prompts with a native confirmation dialog the first time you connect to a server. Only tabs using an approved server add that server's exact HTTP and WebSocket origins to `connect-src` (no wildcards); tabs without a room keep the baseline offline policy unchanged.
+- **Lossless reload**: Because CSP is fixed when a page loads, activating a server reloads that tab while keeping the open document, unsaved edits, pre-share undo history, and pasted link in memory (never placing credentials in URLs).
+- **Approved server management**: Remembered servers are stored in `<profile>/window.json` and can be removed from the **Approved collaboration servers** list in the Share dialog, which immediately revokes that server's CSP allowance on open tabs.
+- **Room tab files and restart**: Entering a room detaches any previously opened `.draftroom` file so remote edits never silently overwrite local files on disk. Use **Save copy** (`Save` / `Save As`) to export a standalone `.draftroom` snapshot without binding the room to disk. Quitting and reopening the app restores open room tabs and replays offline edits saved in IndexedDB. Two desktop tabs, or a desktop tab and a browser, can collaborate in the same room with separate identities, and local MCP works in room tabs just like in local tabs.
+
+See [ADR 0004](docs/decisions/0004-desktop-collaboration.md) for the full desktop collaboration design.
+
 ## Verify a change
 
 ```sh
