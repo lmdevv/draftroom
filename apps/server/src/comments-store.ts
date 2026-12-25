@@ -11,6 +11,7 @@ import {
   CommentAuthorId,
   CommentAuthorSnapshot,
   CommentInvalidError,
+  CommentLimitExceededError,
   CommentMessageId,
   CommentReactionEmoji,
   CommentSeq,
@@ -18,6 +19,9 @@ import {
   CommentThread,
   CommentThreadId,
   ConfirmedCommentEvent,
+  DEFAULT_MAX_ROOM_COMMENT_ATTACHMENT_BYTES,
+  DEFAULT_MAX_ROOM_COMMENT_MESSAGES,
+  DEFAULT_MAX_ROOM_COMMENT_THREADS,
   isValidCommentAttachmentDataUrl,
   MAX_ATTACHMENT_BYTES,
   type CommentAttachment,
@@ -149,6 +153,9 @@ const decodeCommentDedupRow = Schema.decodeUnknownEffect(CommentDedupRow);
 /** Optional configuration overrides for the SQLite comment store. */
 export interface CommentStoreOptions {
   readonly maxEventLogSize?: number;
+  readonly maxThreadsPerRoom?: number;
+  readonly maxMessagesPerRoom?: number;
+  readonly maxAttachmentBytesPerRoom?: number;
 }
 
 /** Decoded binary image attachment fetched lazily over an authorized HTTP request. */
@@ -179,7 +186,10 @@ export interface CommentStore {
   readonly seedThreads: (
     roomId: RoomId,
     threads: readonly CommentThread[],
-  ) => Effect.Effect<void, RoomNotFound | CommentInvalidError | StorageError>;
+  ) => Effect.Effect<
+    void,
+    RoomNotFound | CommentInvalidError | CommentLimitExceededError | StorageError
+  >;
   readonly loadComments: (
     roomId: RoomId,
     sinceSeq: CommentSeq,
@@ -200,6 +210,7 @@ export interface CommentStore {
     | RoomNotFound
     | CommentUnauthorizedError
     | CommentInvalidError
+    | CommentLimitExceededError
     | CommentNotFoundError
     | StorageError
   >;
@@ -313,6 +324,22 @@ export function openCommentStore(
   options: CommentStoreOptions = {},
 ): CommentStore {
   const maxEventLogSize = Math.max(1, options.maxEventLogSize ?? DEFAULT_MAX_EVENT_LOG_SIZE);
+
+  const maxThreadsPerRoom = Math.max(
+    1,
+    options.maxThreadsPerRoom ?? DEFAULT_MAX_ROOM_COMMENT_THREADS,
+  );
+
+  const maxMessagesPerRoom = Math.max(
+    1,
+    options.maxMessagesPerRoom ?? DEFAULT_MAX_ROOM_COMMENT_MESSAGES,
+  );
+
+  const maxAttachmentBytesPerRoom = Math.max(
+    1,
+    options.maxAttachmentBytesPerRoom ?? DEFAULT_MAX_ROOM_COMMENT_ATTACHMENT_BYTES,
+  );
+
   const db = roomStore.database;
 
   db.exec(`
@@ -433,6 +460,18 @@ export function openCommentStore(
   const stmtCountRoomThreads = db.prepare(
     "SELECT COUNT(*) AS count FROM comment_threads WHERE room_id = ?",
   );
+
+  const stmtCountRoomMessages = db.prepare(
+    "SELECT COUNT(*) AS count FROM comment_messages WHERE room_id = ?",
+  );
+
+  const stmtSumRoomAttachmentBytes = db.prepare(
+    "SELECT COALESCE(SUM(byte_length), 0) AS total FROM comment_attachments WHERE room_id = ?",
+  );
+
+  const decodeIntCount = Schema.decodeUnknownEffect(Schema.Struct({ count: Schema.Int }));
+
+  const decodeIntTotal = Schema.decodeUnknownEffect(Schema.Struct({ total: Schema.Int }));
 
   const stmtInsertThread = db.prepare(
     `INSERT INTO comment_threads
@@ -958,12 +997,28 @@ export function openCommentStore(
 
       const countRow = yield* decodeStorageSchema(
         "decodeRoomThreadCount",
-        Schema.decodeUnknownEffect(Schema.Struct({ count: Schema.Int }))(countRaw),
+        decodeIntCount(countRaw),
       );
 
       if (countRow.count > 0 || existingSeq > 0) {
         return yield* new CommentInvalidError({
           reason: "Cannot seed comments into a room that already has comment history",
+        });
+      }
+
+      if (threads.length > maxThreadsPerRoom) {
+        return yield* new CommentLimitExceededError({
+          reason: "This room allows up to " + String(maxThreadsPerRoom) + " comment threads.",
+        });
+      }
+
+      let seedMessageCount = 0;
+
+      for (const thread of threads) seedMessageCount += thread.messages.length;
+
+      if (seedMessageCount > maxMessagesPerRoom) {
+        return yield* new CommentLimitExceededError({
+          reason: "This room allows up to " + String(maxMessagesPerRoom) + " comment messages.",
         });
       }
 
@@ -975,6 +1030,24 @@ export function openCommentStore(
 
       for (const thread of threads) {
         yield* insertThreadRowsTx(roomId, thread);
+      }
+
+      const seededAttRaw = yield* sqlEffect("sumSeededAttachments", () =>
+        stmtSumRoomAttachmentBytes.get(roomId),
+      );
+
+      const seededAtt = yield* decodeStorageSchema(
+        "decodeSeededAttTotal",
+        decodeIntTotal(seededAttRaw),
+      );
+
+      if (seededAtt.total > maxAttachmentBytesPerRoom) {
+        return yield* new CommentLimitExceededError({
+          reason:
+            "Seeded comments exceed this room's attachment storage limit (" +
+            String(maxAttachmentBytesPerRoom) +
+            " bytes).",
+        });
       }
 
       return undefined;
@@ -1144,13 +1217,80 @@ export function openCommentStore(
 
       // Decode any uploaded attachments to binary BLOBs and strip dataUrl for wire/event storage.
       const decodedAttachments: DecodedAttachmentBinary[] = [];
+      let addedAttachmentBytes = 0;
 
       if (
         Predicate.isTagged(mutation.action, "CreateThread") ||
         Predicate.isTagged(mutation.action, "AddReply")
       ) {
         for (const att of mutation.action.attachments) {
-          decodedAttachments.push(yield* decodeAttachmentToBinary(att));
+          const decoded = yield* decodeAttachmentToBinary(att);
+          decodedAttachments.push(decoded);
+          addedAttachmentBytes += decoded.byteLength;
+        }
+      }
+
+      // Enforce per-room thread, message, and attachment storage limits before mutating.
+      if (Predicate.isTagged(mutation.action, "CreateThread")) {
+        const threadCountRaw = yield* sqlEffect("countRoomThreads", () =>
+          stmtCountRoomThreads.get(roomId),
+        );
+
+        const threadCount = yield* decodeStorageSchema(
+          "decodeThreadCount",
+          decodeIntCount(threadCountRaw),
+        );
+
+        if (threadCount.count >= maxThreadsPerRoom) {
+          return yield* new CommentLimitExceededError({
+            reason:
+              "This room has reached the limit of " +
+              String(maxThreadsPerRoom) +
+              " comment threads.",
+          });
+        }
+      }
+
+      if (
+        Predicate.isTagged(mutation.action, "CreateThread") ||
+        Predicate.isTagged(mutation.action, "AddReply")
+      ) {
+        const msgCountRaw = yield* sqlEffect("countRoomMessages", () =>
+          stmtCountRoomMessages.get(roomId),
+        );
+
+        const msgCount = yield* decodeStorageSchema(
+          "decodeMessageCount",
+          decodeIntCount(msgCountRaw),
+        );
+
+        if (msgCount.count >= maxMessagesPerRoom) {
+          return yield* new CommentLimitExceededError({
+            reason:
+              "This room has reached the limit of " +
+              String(maxMessagesPerRoom) +
+              " comment messages.",
+          });
+        }
+
+        if (addedAttachmentBytes > 0) {
+          const attTotalRaw = yield* sqlEffect("sumRoomAttachments", () =>
+            stmtSumRoomAttachmentBytes.get(roomId),
+          );
+
+          const attTotal = yield* decodeStorageSchema(
+            "decodeAttachmentTotal",
+            decodeIntTotal(attTotalRaw),
+          );
+
+          if (attTotal.total + addedAttachmentBytes > maxAttachmentBytesPerRoom) {
+            return yield* new CommentLimitExceededError({
+              reason:
+                "This room has reached its comment attachment storage limit (" +
+                String(Math.max(1, Math.round(maxAttachmentBytesPerRoom / (1024 * 1024)))) +
+                " MiB).",
+            });
+          }
         }
       }
 

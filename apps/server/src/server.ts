@@ -23,10 +23,12 @@ import {
 import * as Access from "./access.ts";
 import { resolveCommentAuthor } from "./comments-author.ts";
 import {
+  createCommentRateLimiter,
   handleCommentsHttpRequest,
   handlePushComment,
   loadRoomCommentsMessage,
   syncRoomComments,
+  type CommentLimitsOptions,
 } from "./comments-handler.ts";
 import { openCommentStore, type CommentStore } from "./comments-store.ts";
 import { defaultMailSinkDir } from "./file-io.ts";
@@ -85,6 +87,7 @@ export interface CollabServerOptions {
   readonly maxPresencePerSecond?: number;
   readonly compactionThreshold?: number;
   readonly commentEventLogLimit?: number;
+  readonly commentLimits?: CommentLimitsOptions;
   readonly heartbeatIntervalMs?: number;
   readonly peerTimeoutMs?: number;
   readonly handshakeTimeoutMs?: number;
@@ -344,9 +347,19 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     ...(options.commentEventLogLimit !== undefined && {
       maxEventLogSize: options.commentEventLogLimit,
     }),
+    ...(options.commentLimits?.maxThreadsPerRoom !== undefined && {
+      maxThreadsPerRoom: options.commentLimits.maxThreadsPerRoom,
+    }),
+    ...(options.commentLimits?.maxMessagesPerRoom !== undefined && {
+      maxMessagesPerRoom: options.commentLimits.maxMessagesPerRoom,
+    }),
+    ...(options.commentLimits?.maxAttachmentBytesPerRoom !== undefined && {
+      maxAttachmentBytesPerRoom: options.commentLimits.maxAttachmentBytesPerRoom,
+    }),
   });
 
   const clock = options.now ?? (() => Date.now());
+  const commentLimiter = createCommentRateLimiter(options.commentLimits, clock);
   const memberStore = openMembersStore(store, clock);
   const invitations = openInvitationStore(store, memberStore, clock);
   const mailSinkDir = options.mailSinkDir ?? defaultMailSinkDir(options.dbPath);
@@ -866,24 +879,6 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
         PushComment: async ({ mutation }) => {
           if (isClientClosed(client)) return;
 
-          const delayMs = reservePatchDelayMs(client.patchBucket, maxPatchesPerSecond, Date.now());
-
-          if (delayMs > 0) {
-            client.backpressureActive = true;
-            socket.pause();
-
-            try {
-              await sleepMs(delayMs);
-            } finally {
-              client.backpressureActive = false;
-              client.lastSeenAt = Date.now();
-
-              if (socket.readyState === WebSocket.OPEN) socket.resume();
-            }
-
-            if (isClientClosed(client)) return;
-          }
-
           // Re-verify live membership and role from the Access service before committing.
           const liveAuth = await Effect.runPromise(
             access
@@ -945,14 +940,21 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             presenceColor: client.presence.color,
           });
 
-          await handlePushComment(commentStore, client.roomId, author, mutation, {
-            send: (message) => sendJson(socket, message),
-            broadcast: (message) => broadcast(client.roomId, message),
-            failInternal: (reason) => {
-              aborted = true;
-              sendServerError(socket, "InternalError", reason, 1011);
+          await handlePushComment(
+            commentStore,
+            client.roomId,
+            author,
+            mutation,
+            {
+              send: (message) => sendJson(socket, message),
+              broadcast: (message) => broadcast(client.roomId, message),
+              failInternal: (reason) => {
+                aborted = true;
+                sendServerError(socket, "InternalError", reason, 1011);
+              },
             },
-          });
+            commentLimiter,
+          );
         },
         SyncComments: async ({ lastCommentSeq }) => {
           if (client.revoked || aborted || socket.readyState !== WebSocket.OPEN) return;

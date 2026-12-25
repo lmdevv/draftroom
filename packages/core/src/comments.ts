@@ -16,6 +16,24 @@ export const MAX_ATTACHMENT_NAME_LENGTH = 160;
 /** Maximum length for an emoji reaction token. */
 export const MAX_REACTION_EMOJI_LENGTH = 16;
 
+/** Default per-room limit on comment threads on a collaboration server. */
+export const DEFAULT_MAX_ROOM_COMMENT_THREADS = 500;
+
+/** Default per-room limit on total comment messages across all threads. */
+export const DEFAULT_MAX_ROOM_COMMENT_MESSAGES = 5000;
+
+/** Default per-room limit on total decoded attachment bytes (50 MiB). */
+export const DEFAULT_MAX_ROOM_COMMENT_ATTACHMENT_BYTES = 50 * 1024 * 1024;
+
+/** Default per-local-file limit on comment threads (sized for browser storage). */
+export const DEFAULT_MAX_LOCAL_COMMENT_THREADS = 100;
+
+/** Default per-local-file limit on comment messages (sized for browser storage). */
+export const DEFAULT_MAX_LOCAL_COMMENT_MESSAGES = 500;
+
+/** Default per-local-file limit on total attachment bytes (2 MiB, sized for browser storage). */
+export const DEFAULT_MAX_LOCAL_COMMENT_ATTACHMENT_BYTES = 2 * 1024 * 1024;
+
 /** Quick-pick reaction emojis offered in the comment thread UI. */
 export const DEFAULT_COMMENT_REACTIONS = ["👍", "❤️", "👀", "🎉", "🔥", "✅"] as const;
 
@@ -249,6 +267,7 @@ export const CommentRejectReason = Schema.Literals([
   "NotFound",
   "RateLimited",
   "PayloadTooLarge",
+  "LimitExceeded",
 ]);
 
 export type CommentRejectReason = typeof CommentRejectReason.Type;
@@ -320,6 +339,14 @@ export class CommentUnauthorizedError extends Schema.TaggedError<
   CommentUnauthorizedError,
   { readonly brand: unique symbol }
 >()("CommentUnauthorizedError", {
+  reason: Schema.String,
+}) {}
+
+/** Returned when a room or local file reaches a configured thread, message, or attachment limit. */
+export class CommentLimitExceededError extends Schema.TaggedError<
+  CommentLimitExceededError,
+  { readonly brand: unique symbol }
+>()("CommentLimitExceededError", {
   reason: Schema.String,
 }) {}
 

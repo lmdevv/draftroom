@@ -218,6 +218,20 @@ export function CommentOverlay({
         />
       )}
 
+      {commentsState.notice === null ? null : (
+        <div className="comment-toast comment-notice" data-testid="comment-notice" role="alert">
+          <span>{commentsState.notice}</span>
+          <button
+            type="button"
+            className="comment-toast-undo"
+            aria-label="Dismiss comment error"
+            onClick={() => commentStore.clearNotice()}
+          >
+            ×
+          </button>
+        </div>
+      )}
+
       {resolvedToast === null ? null : (
         <output className="comment-toast" data-testid="comment-resolved-toast" aria-live="polite">
           <span>Comment resolved</span>

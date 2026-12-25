@@ -1,4 +1,4 @@
-import { Effect, Option, Schema } from "effect";
+import { Effect, Option, Predicate, Schema } from "effect";
 import {
   applyCommentAction,
   authorizeCommentAction,
@@ -8,6 +8,10 @@ import {
   CommentMessageId,
   CommentSeq,
   CommentThreadId,
+  decodedBase64Bytes,
+  DEFAULT_MAX_LOCAL_COMMENT_ATTACHMENT_BYTES,
+  DEFAULT_MAX_LOCAL_COMMENT_MESSAGES,
+  DEFAULT_MAX_LOCAL_COMMENT_THREADS,
   OperationSeq,
   RoomId,
   type AccessRole,
@@ -68,10 +72,18 @@ export type SetThreadStatusResult =
   | { readonly ok: true; readonly previousStatus: CommentStatus }
   | { readonly ok: false; readonly reason: string };
 
-/** Optional test overrides for storage and locks. */
+/** Configurable local-file comment limits (sized for browser storage). */
+interface LocalCommentLimits {
+  readonly maxThreads?: number;
+  readonly maxMessages?: number;
+  readonly maxAttachmentBytes?: number;
+}
+
+/** Optional test overrides for storage, locks, and local limits. */
 export interface CommentStoreOptions {
   readonly storageBackend?: CommentStorageBackend;
   readonly lockProvider?: TabLockProvider;
+  readonly localLimits?: LocalCommentLimits;
 }
 
 const LOCAL_AUTHOR_ID = CommentAuthorId.make("local-author");
@@ -84,6 +96,17 @@ function sameOpId(a: OpId, b: OpId): boolean {
   return a.clientId === b.clientId && a.seq === b.seq;
 }
 
+function attachmentByteLength(attachment: CommentAttachment): number {
+  if (attachment.byteLength !== undefined) return attachment.byteLength;
+
+  if (attachment.dataUrl === undefined) return 0;
+  const comma = attachment.dataUrl.indexOf(",");
+
+  if (comma < 0) return 0;
+
+  return decodedBase64Bytes(attachment.dataUrl.slice(comma + 1));
+}
+
 function rejectMessage(reason: CommentRejectReason): string {
   switch (reason) {
     case "Unauthorized":
@@ -93,9 +116,11 @@ function rejectMessage(reason: CommentRejectReason): string {
     case "NotFound":
       return "Comment thread or message no longer exists.";
     case "RateLimited":
-      return "Too many comment updates; please try again.";
+      return "You are commenting too quickly. Please wait a moment and try again.";
     case "PayloadTooLarge":
       return "Comment attachment is too large to sync.";
+    case "LimitExceeded":
+      return "This document has reached its comment storage limit.";
   }
 
   return reason satisfies never;
@@ -348,7 +373,8 @@ export class CommentStore {
       getLastCommentSeq: () => this.lastCommentSeq,
       onCommentsSync: (payload) => this.handleCommentsSync(payload),
       onCommentAccepted: (event) => this.handleCommentAccepted(event),
-      onCommentRejected: (opId, reason) => this.handleCommentRejected(opId, reason),
+      onCommentRejected: (opId, reason, message) =>
+        this.handleCommentRejected(opId, reason, message),
     });
 
     const storage = await openCommentTabStorage(snap.roomId, {
@@ -673,6 +699,17 @@ export class CommentStore {
       return authResult;
     }
 
+    if (this.collabClient === null) {
+      const localLimitError = this.checkLocalLimits(action);
+
+      if (localLimitError !== null) {
+        this.notice = localLimitError;
+        this.emit();
+
+        return { ok: false, reason: localLimitError };
+      }
+    }
+
     const author = this.localAuthorSnapshot();
     const now = Date.now();
 
@@ -796,8 +833,64 @@ export class CommentStore {
     this.emit();
   }
 
-  private handleCommentRejected(opId: OpId, reason: CommentRejectReason): void {
-    const message = rejectMessage(reason);
+  private checkLocalLimits(action: CommentAction): string | null {
+    const maxThreads = this.options.localLimits?.maxThreads ?? DEFAULT_MAX_LOCAL_COMMENT_THREADS;
+
+    const maxMessages = this.options.localLimits?.maxMessages ?? DEFAULT_MAX_LOCAL_COMMENT_MESSAGES;
+
+    const maxAttachmentBytes =
+      this.options.localLimits?.maxAttachmentBytes ?? DEFAULT_MAX_LOCAL_COMMENT_ATTACHMENT_BYTES;
+
+    if (Predicate.isTagged(action, "CreateThread") && this.threads.length >= maxThreads) {
+      return (
+        "Local file reached the limit of " +
+        String(maxThreads) +
+        " comment threads. Share to a collaboration server for higher limits."
+      );
+    }
+
+    if (Predicate.isTagged(action, "CreateThread") || Predicate.isTagged(action, "AddReply")) {
+      let totalMessages = 0;
+      let totalAttachmentBytes = 0;
+
+      for (const thread of this.threads) {
+        totalMessages += thread.messages.length;
+
+        for (const msg of thread.messages) {
+          for (const att of msg.attachments) totalAttachmentBytes += attachmentByteLength(att);
+        }
+      }
+
+      if (totalMessages >= maxMessages) {
+        return (
+          "Local file reached the limit of " +
+          String(maxMessages) +
+          " comment messages. Share to a collaboration server for higher limits."
+        );
+      }
+
+      let addedBytes = 0;
+
+      for (const att of action.attachments) addedBytes += attachmentByteLength(att);
+
+      if (addedBytes > 0 && totalAttachmentBytes + addedBytes > maxAttachmentBytes) {
+        return "Local file reached its comment attachment storage limit. Remove old attachments or share to a collaboration server.";
+      }
+    }
+
+    return null;
+  }
+
+  private handleCommentRejected(
+    opId: OpId,
+    reason: CommentRejectReason,
+    serverMessage?: string,
+  ): void {
+    const message =
+      serverMessage !== undefined && serverMessage.length > 0
+        ? serverMessage
+        : rejectMessage(reason);
+
     this.pending = this.pending.filter((item) => !sameOpId(item.opId, opId));
     this.notice = message;
     this.recomputeThreads();

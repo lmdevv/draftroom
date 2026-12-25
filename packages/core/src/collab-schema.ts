@@ -818,6 +818,7 @@ export const ServerMessage = Schema.TaggedUnion({
   CommentRejected: {
     opId: OpId,
     reason: CommentRejectReason,
+    message: Schema.optionalKey(Schema.String),
   },
   PresenceSnapshot: {
     peers: Schema.Array(PeerPresence),

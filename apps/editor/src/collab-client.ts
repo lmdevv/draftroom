@@ -97,7 +97,7 @@ export interface CollabCommentHooks {
     readonly ackedOpId?: OpId;
   }) => void;
   readonly onCommentAccepted: (event: ConfirmedCommentEvent) => void;
-  readonly onCommentRejected: (opId: OpId, reason: CommentRejectReason) => void;
+  readonly onCommentRejected: (opId: OpId, reason: CommentRejectReason, message?: string) => void;
 }
 
 /** Callbacks supplied by the document session and presence store. */
@@ -1025,8 +1025,8 @@ export class CollabClient {
       CommentAccepted: ({ event }) => {
         this.commentHooks?.onCommentAccepted(event);
       },
-      CommentRejected: ({ opId, reason }) => {
-        this.commentHooks?.onCommentRejected(opId, reason);
+      CommentRejected: ({ opId, reason, message }) => {
+        this.commentHooks?.onCommentRejected(opId, reason, message);
       },
       PresenceSnapshot: ({ peers }) => {
         this.handlers?.onPeersSnapshot(peers);

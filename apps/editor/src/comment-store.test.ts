@@ -4,6 +4,7 @@ import { Predicate, Redacted, Schema } from "effect";
 import {
   ClientId,
   CommentAction,
+  CommentAttachmentId,
   CommentAuthorId,
   CommentMessageId,
   CommentSeq,
@@ -272,6 +273,68 @@ describe("CommentStore", () => {
     // Switching to another local file isolates threads cleanly.
     store.loadOpenedFileComments(fileB, []);
     expect(store.getSnapshot().threads).toHaveLength(0);
+  });
+
+  it("enforces local file limits on threads, messages, and attachment bytes with clear messages", () => {
+    const store = new CommentStore({
+      localLimits: {
+        maxThreads: 2,
+        maxMessages: 3,
+        maxAttachmentBytes: 150,
+      },
+    });
+
+    store.loadOpenedFileComments(FileId.make("local-limits"), []);
+
+    const validPng =
+      "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+    const t1 = store.createThread({
+      anchor: pageAnchor,
+      body: "Thread 1",
+      attachments: [
+        {
+          id: CommentAttachmentId.make("loc-att-1"),
+          name: "tiny.png",
+          mimeType: "image/png",
+          dataUrl: validPng,
+        },
+      ],
+    });
+
+    expect(t1.ok).toBe(true);
+
+    if (!t1.ok) return;
+
+    const t2 = store.createThread({ anchor: pageAnchor, body: "Thread 2", attachments: [] });
+    expect(t2.ok).toBe(true);
+
+    // 3rd thread exceeds maxThreads (2).
+    const t3 = store.createThread({ anchor: pageAnchor, body: "Thread 3", attachments: [] });
+    expect(t3.ok).toBe(false);
+    expect(store.getSnapshot().notice).toContain("limit");
+
+    // Attachment exceeding remaining byte budget is rejected.
+    const bigPng = Buffer.alloc(128, 0x33);
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]).copy(bigPng, 0);
+
+    const bigReply = store.addReply(t1.threadId, "Too big", [
+      {
+        id: CommentAttachmentId.make("loc-att-2"),
+        name: "big.png",
+        mimeType: "image/png",
+        dataUrl: "data:image/png;base64," + bigPng.toString("base64"),
+      },
+    ]);
+
+    expect(bigReply.ok).toBe(false);
+    expect(store.getSnapshot().notice).toContain("storage");
+
+    // 3rd message succeeds, 4th exceeds maxMessages (3).
+    expect(store.addReply(t1.threadId, "Reply 3", []).ok).toBe(true);
+    const overMsg = store.addReply(t1.threadId, "Reply 4", []);
+    expect(overMsg.ok).toBe(false);
+    expect(store.getSnapshot().notice).toContain("limit");
   });
 
   it("promotes a local design and its comment threads to a shared room via POST /api/rooms + comments/seed", async () => {

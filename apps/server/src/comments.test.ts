@@ -1535,4 +1535,280 @@ describe("Draftroom server comments", () => {
       await tmp.remove();
     }
   });
+
+  it("enforces per-room thread, message, attachment-byte limits and a stricter dedicated comment rate limit", async () => {
+    const tmp = await createTempDb();
+
+    const server = await startCollabServer({
+      dbPath: tmp.dbPath,
+      port: 0,
+      commentLimits: {
+        maxThreadsPerRoom: 2,
+        maxMessagesPerRoom: 3,
+        maxAttachmentBytesPerRoom: 150,
+        maxCommentsPerWindow: 20,
+        commentWindowMs: 60_000,
+      },
+    });
+
+    try {
+      const team = await createTeamMemberRoom(server);
+
+      const { client: alice } = await joinRoom(
+        server,
+        team.roomId,
+        "alice-limits",
+        team.alice.token,
+        "Alice",
+        "#6346ed",
+      );
+
+      // Thread 1 (1 thread, 1 message, ~68 bytes PNG).
+      const t1 = CommentThreadId.make("lim-t1");
+
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-limits",
+            1,
+            CommentAction.cases.CreateThread.make({
+              threadId: t1,
+              messageId: CommentMessageId.make("lim-m1"),
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 10, y: 10 },
+              body: "First thread",
+              attachments: [
+                {
+                  id: CommentAttachmentId.make("lim-att-1"),
+                  name: "small1.png",
+                  mimeType: "image/png",
+                  dataUrl: VALID_PNG_DATA_URL,
+                },
+              ],
+            }),
+          ),
+        }),
+      );
+
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      // Thread 2 (2 threads, 2 messages).
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-limits",
+            2,
+            CommentAction.cases.CreateThread.make({
+              threadId: CommentThreadId.make("lim-t2"),
+              messageId: CommentMessageId.make("lim-m2"),
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 20, y: 20 },
+              body: "Second thread",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      // Thread 3 exceeds maxThreadsPerRoom (2) -> rejected with LimitExceeded and clear message!
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-limits",
+            3,
+            CommentAction.cases.CreateThread.make({
+              threadId: CommentThreadId.make("lim-t3"),
+              messageId: CommentMessageId.make("lim-m3"),
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 30, y: 30 },
+              body: "Third thread",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      const threadLimitReject = await alice.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentRejected"),
+      );
+
+      expect(
+        Predicate.isTagged(threadLimitReject, "CommentRejected") && threadLimitReject.reason,
+      ).toBe("LimitExceeded");
+
+      expect(
+        Predicate.isTagged(threadLimitReject, "CommentRejected") && threadLimitReject.message,
+      ).toContain("thread");
+
+      // Reply with oversized attachment (~128 bytes + existing ~68 > 150 byte room cap) -> rejected with LimitExceeded!
+      const bigPng = Buffer.alloc(128, 0x22);
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]).copy(bigPng, 0);
+
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-limits",
+            4,
+            CommentAction.cases.AddReply.make({
+              threadId: t1,
+              messageId: CommentMessageId.make("lim-m-att"),
+              body: "Too much attachment storage",
+              attachments: [
+                {
+                  id: CommentAttachmentId.make("lim-att-2"),
+                  name: "big.png",
+                  mimeType: "image/png",
+                  dataUrl: "data:image/png;base64," + bigPng.toString("base64"),
+                },
+              ],
+            }),
+          ),
+        }),
+      );
+
+      const attLimitReject = await alice.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentRejected"),
+      );
+
+      expect(Predicate.isTagged(attLimitReject, "CommentRejected") && attLimitReject.reason).toBe(
+        "LimitExceeded",
+      );
+
+      // Reply #3 succeeds (3 messages total), Reply #4 exceeds maxMessagesPerRoom (3)!
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-limits",
+            5,
+            CommentAction.cases.AddReply.make({
+              threadId: t1,
+              messageId: CommentMessageId.make("lim-m-ok"),
+              body: "Third message overall",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      await alice.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"));
+
+      alice.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "alice-limits",
+            6,
+            CommentAction.cases.AddReply.make({
+              threadId: t1,
+              messageId: CommentMessageId.make("lim-m-over"),
+              body: "Fourth message overall",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      const msgLimitReject = await alice.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentRejected"),
+      );
+
+      expect(Predicate.isTagged(msgLimitReject, "CommentRejected") && msgLimitReject.reason).toBe(
+        "LimitExceeded",
+      );
+
+      await alice.close();
+    } finally {
+      await server.close();
+      await tmp.remove();
+    }
+
+    // Separate, stricter comment rate limit (3 comments per window, distinct from 60/s patch limit).
+    const tmp2 = await createTempDb();
+
+    const rateServer = await startCollabServer({
+      dbPath: tmp2.dbPath,
+      port: 0,
+      commentLimits: {
+        maxCommentsPerWindow: 3,
+        commentWindowMs: 60_000,
+      },
+    });
+
+    try {
+      const team2 = await createTeamMemberRoom(rateServer);
+
+      const { client: aliceTab1 } = await joinRoom(
+        rateServer,
+        team2.roomId,
+        "rate-tab-1",
+        team2.alice.token,
+        "Alice",
+        "#6346ed",
+      );
+
+      const { client: aliceTab2 } = await joinRoom(
+        rateServer,
+        team2.roomId,
+        "rate-tab-2",
+        team2.alice.token,
+        "Alice",
+        "#6346ed",
+      );
+
+      // 3 comments from tab 1 succeed.
+      for (let i = 1; i <= 3; i += 1) {
+        aliceTab1.send(
+          ClientMessage.cases.PushComment.make({
+            mutation: makeMutation(
+              "rate-tab-1",
+              i,
+              CommentAction.cases.CreateThread.make({
+                threadId: CommentThreadId.make("rate-t" + String(i)),
+                messageId: CommentMessageId.make("rate-m" + String(i)),
+                anchor: { kind: "page", pageId: PageId.make("canvas"), x: i * 10, y: 10 },
+                body: "Note " + String(i),
+                attachments: [],
+              }),
+            ),
+          }),
+        );
+      }
+
+      await Promise.all(
+        [1, 2, 3].map(() => aliceTab1.nextMessage((m) => Predicate.isTagged(m, "CommentAccepted"))),
+      );
+
+      // 4th comment from Alice's SECOND tab is still rate-limited (keyed by room + principalId)!
+      aliceTab2.send(
+        ClientMessage.cases.PushComment.make({
+          mutation: makeMutation(
+            "rate-tab-2",
+            1,
+            CommentAction.cases.CreateThread.make({
+              threadId: CommentThreadId.make("rate-t4"),
+              messageId: CommentMessageId.make("rate-m4"),
+              anchor: { kind: "page", pageId: PageId.make("canvas"), x: 40, y: 10 },
+              body: "Over rate limit",
+              attachments: [],
+            }),
+          ),
+        }),
+      );
+
+      const rateReject = await aliceTab2.nextMessage((m) =>
+        Predicate.isTagged(m, "CommentRejected"),
+      );
+
+      expect(Predicate.isTagged(rateReject, "CommentRejected") && rateReject.reason).toBe(
+        "RateLimited",
+      );
+
+      expect(Predicate.isTagged(rateReject, "CommentRejected") && rateReject.message).toContain(
+        "wait",
+      );
+
+      await Promise.all([aliceTab1.close(), aliceTab2.close()]);
+    } finally {
+      await rateServer.close();
+      await tmp2.remove();
+    }
+  });
 });

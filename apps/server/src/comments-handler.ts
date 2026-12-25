@@ -14,7 +14,29 @@ import {
 import type * as Access from "./access.ts";
 import type { CommentAuthor } from "./comments-author.ts";
 import type { CommentStore } from "./comments-store.ts";
+import { createRateLimiter, type SlidingWindowLimiter } from "./rate-limit.ts";
 import type { StorageError } from "./storage.ts";
+
+/** Per-room comment limits and dedicated comment rate-limit options. */
+export interface CommentLimitsOptions {
+  readonly maxThreadsPerRoom?: number;
+  readonly maxMessagesPerRoom?: number;
+  readonly maxAttachmentBytesPerRoom?: number;
+  readonly maxCommentsPerWindow?: number;
+  readonly commentWindowMs?: number;
+}
+
+/** Create the dedicated, stricter sliding-window rate limiter for comment mutations. */
+export function createCommentRateLimiter(
+  options?: CommentLimitsOptions,
+  now?: () => number,
+): SlidingWindowLimiter {
+  return createRateLimiter({
+    windowMs: options?.commentWindowMs ?? 10_000,
+    maxRequests: options?.maxCommentsPerWindow ?? 15,
+    ...(now !== undefined && { now }),
+  });
+}
 
 /** Transport callbacks supplied by `server.ts` so comment protocol logic stays decoupled. */
 export interface CommentTransport {
@@ -73,8 +95,15 @@ function sendCommentReject(
   transport: CommentTransport,
   opId: OpId,
   reason: CommentRejectReason,
+  message?: string,
 ): void {
-  transport.send(ServerMessage.cases.CommentRejected.make({ opId, reason }));
+  transport.send(
+    ServerMessage.cases.CommentRejected.make({
+      opId,
+      reason,
+      ...(message !== undefined && { message }),
+    }),
+  );
 }
 
 /** Load room comments before sending `Welcome` so `Join` never yields after `Welcome`. */
@@ -130,14 +159,30 @@ export async function syncRoomComments(
   return true;
 }
 
-/** Validate, authorize, persist, and broadcast one client comment mutation. */
+/** Validate, rate-limit, authorize, persist, and broadcast one client comment mutation. */
 export async function handlePushComment(
   commentStore: CommentStore,
   roomId: RoomId,
   author: CommentAuthor,
   mutation: CommentMutation,
   transport: CommentTransport,
+  rateLimiter?: SlidingWindowLimiter,
 ): Promise<void> {
+  if (rateLimiter !== undefined) {
+    const decision = rateLimiter.consume(roomId + ":" + author.id);
+
+    if (!decision.allowed) {
+      sendCommentReject(
+        transport,
+        mutation.opId,
+        "RateLimited",
+        "You are commenting too quickly. Please wait a few seconds and try again.",
+      );
+
+      return;
+    }
+  }
+
   const outcome = await Effect.runPromise(
     commentStore.commitComment(roomId, author, mutation).pipe(
       Effect.match({
@@ -150,9 +195,14 @@ export async function handlePushComment(
   if (!outcome.ok) {
     Match.value(outcome.error).pipe(
       Match.tagsExhaustive({
-        CommentUnauthorizedError: () => sendCommentReject(transport, mutation.opId, "Unauthorized"),
-        CommentInvalidError: () => sendCommentReject(transport, mutation.opId, "InvalidComment"),
-        CommentNotFoundError: () => sendCommentReject(transport, mutation.opId, "NotFound"),
+        CommentUnauthorizedError: (err) =>
+          sendCommentReject(transport, mutation.opId, "Unauthorized", err.reason),
+        CommentInvalidError: (err) =>
+          sendCommentReject(transport, mutation.opId, "InvalidComment", err.reason),
+        CommentLimitExceededError: (err) =>
+          sendCommentReject(transport, mutation.opId, "LimitExceeded", err.reason),
+        CommentNotFoundError: (err) =>
+          sendCommentReject(transport, mutation.opId, "NotFound", err.reason),
         RoomNotFound: () => sendCommentReject(transport, mutation.opId, "NotFound"),
         StorageError: () => transport.failInternal("Could not persist comment"),
       }),
@@ -397,6 +447,8 @@ export async function handleCommentsHttpRequest(
         RoomNotFound: () => sendJson(res, 404, { error: "RoomNotFound" }),
         CommentInvalidError: (err) =>
           sendJson(res, 400, { error: "InvalidCommentsPayload", message: err.reason }),
+        CommentLimitExceededError: (err) =>
+          sendJson(res, 400, { error: "LimitExceeded", message: err.reason }),
         StorageError: () => sendJson(res, 500, { error: "InternalError" }),
       }),
     );
