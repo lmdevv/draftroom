@@ -138,6 +138,16 @@ h2 svg {
 .collab-status[data-collab-status="offline"] .collab-dot {
   background: #ef4444;
 }
+.collab-backup {
+  background: #9a4006;
+  color: white;
+  padding-inline: 10px;
+  margin-right: 4px;
+  font-size: 11px;
+}
+.collab-backup:hover:not(:disabled) {
+  background: #773000;
+}
 .group {
   padding-right: 10px;
   border-right: 1px solid var(--line);

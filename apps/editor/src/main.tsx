@@ -303,7 +303,7 @@ function Editor() {
   useEffect(() => {
     if (!collab.isCollaborative()) return undefined;
 
-    collab.start({
+    void collab.start({
       onRemoteReplica: (replica, notice) => {
         session.applyRemoteReplica(replica, notice);
       },
@@ -318,6 +318,9 @@ function Editor() {
         presence.removeRemotePeer(clientId);
       },
       getInitialPresence: () => presence.buildLocalPayload(),
+      onNotice: (notice) => {
+        session.reportNotice(notice);
+      },
     });
 
     return () => {
@@ -1528,12 +1531,37 @@ function Editor() {
             if (name !== sheet.name) session.dispatch({ kind: "rename", name });
           }}
         />
-        <output className="status" data-autosave={autosave}>
+        <output
+          className="status"
+          data-autosave={
+            collabState.storageWarning !== null || collabState.unsyncedBackup !== null
+              ? "failed"
+              : autosave
+          }
+        >
           {desktop
             ? message ||
               (desktop.dirty ? "Unsaved changes" : desktop.path ? "Saved" : "Local document")
-            : message}
+            : message !== ""
+              ? message
+              : (collabState.storageWarning ?? collabState.unsyncedBackup?.reason ?? "")}
         </output>
+        {collabState.unsyncedBackup === null ? null : (
+          <button
+            type="button"
+            className="collab-backup"
+            data-testid="download-unsynced-backup"
+            title={collabState.unsyncedBackup.reason}
+            onClick={() => {
+              const backup = collabState.unsyncedBackup;
+
+              if (backup !== null) session.downloadDesign(backup.design, ".unsynced");
+            }}
+          >
+            <Download />
+            <span>Download unsynced copy</span>
+          </button>
+        )}
         {collabState.status === "local" ? null : (
           <output
             className="collab-status"

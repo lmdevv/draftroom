@@ -3,7 +3,7 @@ import { figmaJson, figmaPayload, importFigma } from "./import-figma.ts";
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
-import { Array as Arr, Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
+import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
   type ComponentCommand,
   changeComponent,
@@ -32,7 +32,6 @@ import {
   reconcileTokens,
   changeTypographyToken,
   fromSheet,
-  isDesign,
   readDesign,
   withSheet,
   writeDesign,
@@ -77,90 +76,23 @@ import { FileId, changeFile, firstFile, type Directory, type FileEntry } from ".
 import { StorageFailure, loadFiles, saveFiles } from "./local-files.ts";
 import { collab } from "./collab-client.ts";
 
+const ROOM_FILE_SWITCH_NOTICE =
+  "Leave the collaborative room before opening, creating, or switching files.";
+
 type HistoryEntry =
+  | {
+      readonly kind: "snapshot";
+      readonly design: DesignFile;
+      readonly fileId: FileId;
+      readonly returnPage: PageId;
+    }
   | {
       readonly kind: "patch";
       readonly fileId: FileId;
       readonly returnPage: PageId;
       readonly beforePage: PageId;
       readonly deltas: readonly RegisterDelta[];
-      readonly preservedOrder: ReadonlyMap<PageId, readonly LayerId[]>;
-    }
-  | {
-      readonly kind: "fileSwitch";
-      readonly design: DesignFile;
-      readonly fileId: FileId;
-      readonly returnPage: PageId;
     };
-
-function capturePageLayerOrder(design: DesignFile): ReadonlyMap<PageId, readonly LayerId[]> {
-  return new Map(design.pages.map((page) => [page.id, page.layers.map((layer) => layer.id)]));
-}
-
-function restorePreservedLayerOrder(
-  normalized: DesignFile,
-  previous: DesignFile,
-  preservedOrder: ReadonlyMap<PageId, readonly LayerId[]>,
-  touchedLayers: boolean,
-): DesignFile {
-  const prevByPage = new Map(previous.pages.map((page) => [page.id, page.layers]));
-
-  const pages = Arr.map(normalized.pages, (page) => {
-    // Keep exact array identity when an undo/redo did not touch any layer registers (e.g. page icons/dividers).
-    if (!touchedLayers) {
-      const prevLayers = prevByPage.get(page.id);
-
-      if (prevLayers !== undefined && prevLayers.length === page.layers.length) {
-        return { ...page, layers: prevLayers };
-      }
-    }
-
-    const desired = preservedOrder.get(page.id);
-
-    if (desired === undefined || desired.length !== page.layers.length) return page;
-    const byId = new Map(page.layers.map((layer) => [layer.id, layer]));
-    const reordered: Layer[] = [];
-
-    for (const id of desired) {
-      const item = byId.get(id);
-
-      if (item === undefined) return page;
-      reordered.push(item);
-    }
-
-    // Preserve the exact original non-DFS topological order only if sibling order per parent still matches.
-    const sibNormalized = new Map<LayerId | null, LayerId[]>();
-    const sibReordered = new Map<LayerId | null, LayerId[]>();
-
-    for (const item of page.layers) {
-      const list = sibNormalized.get(item.parent) ?? [];
-      list.push(item.id);
-      sibNormalized.set(item.parent, list);
-    }
-
-    for (const item of reordered) {
-      const list = sibReordered.get(item.parent) ?? [];
-      list.push(item.id);
-      sibReordered.set(item.parent, list);
-    }
-
-    for (const [parent, ids] of sibNormalized.entries()) {
-      const other = sibReordered.get(parent);
-
-      if (other === undefined || other.length !== ids.length) return page;
-
-      for (let i = 0; i < ids.length; i++) {
-        if (ids[i] !== other[i]) return page;
-      }
-    }
-
-    return { ...page, layers: reordered };
-  });
-
-  const candidate: DesignFile = { ...normalized, pages };
-
-  return isDesign(candidate) ? candidate : normalized;
-}
 
 function project(design: DesignFile): Sheet {
   return { version: 1, name: design.name, layers: activePage(design).layers };
@@ -170,7 +102,7 @@ type State = {
   readonly file: symbol;
   readonly directory: Directory;
   readonly design: DesignFile;
-  readonly replica: Replica;
+  readonly replica: Replica | null;
   readonly sheet: Sheet;
   readonly message: string;
   readonly autosave: "ready" | "paused" | "failed";
@@ -205,16 +137,11 @@ const sendLayer = Effect.fn("layer.send")(function* (
   return "Downloaded " + name;
 });
 
-const hydratedCollab = !desktopKey && collab.isCollaborative() ? collab.hydratedReplica() : null;
-
 const initial = desktopKey
   ? { design: fromSheet(sample), directory: firstFile(), readable: true, message: "" }
   : collab.isCollaborative()
     ? {
-        design:
-          hydratedCollab !== null
-            ? normalizeReplica(hydratedCollab)
-            : fromSheet({ version: 1, name: "Connecting…", layers: [] }),
+        design: fromSheet({ version: 1, name: "Connecting…", layers: [] }),
         directory: firstFile(),
         readable: true,
         message: "",
@@ -239,7 +166,7 @@ const state = Effect.runSync(
   SubscriptionRef.make<State>({
     file: Symbol(),
     design: initial.design,
-    replica: hydratedCollab ?? designToReplica(initial.design),
+    replica: collab.isCollaborative() ? designToReplica(initial.design) : null,
     directory: initial.directory,
     sheet: project(initial.design),
     message: initial.message,
@@ -279,15 +206,19 @@ function switchTo(current: State, target: FileEntry) {
     file: Symbol(),
     directory: changeFile(current.directory, current.design, target),
     design: target.design,
-    replica: designToReplica(target.design),
+    replica: null,
     sheet: project(target.design),
   };
 }
 
-function record(current: State, design: DesignFile, fileChange = false, syncFrom?: Replica) {
+function record(current: State, design: DesignFile, fileChange = false, syncFrom?: Replica | null) {
   if (fileChange) {
+    if (collab.isCollaborative()) {
+      return Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE });
+    }
+
     const entry: HistoryEntry = {
-      kind: "fileSwitch",
+      kind: "snapshot",
       design: current.design,
       fileId: current.directory.current.id,
       returnPage: design.activePageId,
@@ -304,16 +235,45 @@ function record(current: State, design: DesignFile, fileChange = false, syncFrom
     );
   }
 
-  const patch = diffReplica(current.replica, design, collab.allocateOpId());
-  const deltas = captureUndoEntry(current.replica, patch);
-  const nextReplica = applyPatch(current.replica, patch);
+  // Outside a collaborative room, keep exact document snapshots without running diffReplica or normalizeReplica.
+  if (!collab.isCollaborative()) {
+    const entry: HistoryEntry = {
+      kind: "snapshot",
+      design: current.design,
+      fileId: current.directory.current.id,
+      returnPage: design.activePageId,
+    };
 
-  if (collab.isCollaborative()) {
-    const outgoing =
-      syncFrom === undefined ? patch : diffReplica(syncFrom, design, collab.allocateOpId());
-
-    if (outgoing.ops.length > 0) collab.enqueueLocalPatch(outgoing);
+    return persist(
+      {
+        ...current,
+        design,
+        replica: null,
+        sheet: project(design),
+        past: [...current.past.slice(-99), entry],
+        future: [],
+      },
+      current,
+    );
   }
+
+  const baseReplica = current.replica ?? designToReplica(current.design);
+  const patch = diffReplica(baseReplica, design, collab.allocateOpId());
+
+  const outgoing = syncFrom == null ? patch : diffReplica(syncFrom, design, collab.allocateOpId());
+
+  if (outgoing.ops.length > 0) {
+    const sizeCheck = collab.checkPatchSize(outgoing);
+
+    if (!sizeCheck.ok) {
+      return Effect.succeed({ ...current, message: sizeCheck.message });
+    }
+  }
+
+  const deltas = captureUndoEntry(baseReplica, patch);
+  const nextReplica = applyPatch(baseReplica, patch);
+
+  if (outgoing.ops.length > 0) collab.enqueueLocalPatch(outgoing);
 
   const entry: HistoryEntry = {
     kind: "patch",
@@ -321,7 +281,6 @@ function record(current: State, design: DesignFile, fileChange = false, syncFrom
     returnPage: design.activePageId,
     beforePage: current.design.activePageId,
     deltas,
-    preservedOrder: capturePageLayerOrder(current.design),
   };
 
   return persist(
@@ -337,7 +296,7 @@ function record(current: State, design: DesignFile, fileChange = false, syncFrom
   );
 }
 
-function replace(current: State, sheet: Sheet, syncFrom?: Replica) {
+function replace(current: State, sheet: Sheet, syncFrom?: Replica | null) {
   const next = withSheet(current.design, sheet);
 
   return next === current.design
@@ -398,7 +357,8 @@ const setOpacity = Effect.fn("document.setOpacity")(function* (
         after = yield* replace(before, sheet, pair !== undefined ? current.replica : undefined);
       } else if (before !== current) {
         if (collab.isCollaborative()) {
-          const revertPatch = diffReplica(current.replica, before.design, collab.allocateOpId());
+          const base = current.replica ?? designToReplica(current.design);
+          const revertPatch = diffReplica(base, before.design, collab.allocateOpId());
 
           if (revertPatch.ops.length > 0) collab.enqueueLocalPatch(revertPatch);
         }
@@ -486,15 +446,18 @@ function step(forward: boolean) {
 
       if (entry === undefined) return Effect.succeed(current);
 
-      if (entry.kind === "fileSwitch") {
+      if (entry.kind === "snapshot") {
         const previous: HistoryEntry = {
-          kind: "fileSwitch",
+          kind: "snapshot",
           design: changePage(current.design, { kind: "select", id: entry.returnPage }),
           fileId: current.directory.current.id,
           returnPage: entry.design.activePageId,
         };
 
-        const target = current.directory.files.find((file) => file.id === entry.fileId);
+        const target =
+          entry.fileId === current.directory.current.id
+            ? undefined
+            : current.directory.files.find((file) => file.id === entry.fileId);
 
         return persist(
           {
@@ -503,7 +466,7 @@ function step(forward: boolean) {
               ? switchTo(current, { ...target, design: entry.design })
               : {
                   design: entry.design,
-                  replica: designToReplica(entry.design),
+                  replica: null,
                   sheet: project(entry.design),
                 }),
             past: forward ? [...current.past, previous] : from.slice(0, -1),
@@ -513,23 +476,18 @@ function step(forward: boolean) {
         );
       }
 
-      const { patch, inverse } = buildUndoPatch(
-        current.replica,
-        entry.deltas,
-        collab.allocateOpId(),
-      );
+      const baseReplica = current.replica ?? designToReplica(current.design);
+      const { patch, inverse } = buildUndoPatch(baseReplica, entry.deltas, collab.allocateOpId());
 
-      const nextReplica = applyPatch(current.replica, patch);
-      const touchedLayers = patch.ops.some((op) => op.op.startsWith("layer."));
+      if (collab.isCollaborative() && patch.ops.length > 0) {
+        const sizeCheck = collab.checkPatchSize(patch);
 
-      const nextDesign = restorePreservedLayerOrder(
-        normalizeReplica(nextReplica, entry.beforePage),
-        current.design,
-        entry.preservedOrder,
-        touchedLayers,
-      );
+        if (!sizeCheck.ok) return Effect.succeed({ ...current, message: sizeCheck.message });
+        collab.enqueueLocalPatch(patch);
+      }
 
-      if (collab.isCollaborative() && patch.ops.length > 0) collab.enqueueLocalPatch(patch);
+      const nextReplica = applyPatch(baseReplica, patch);
+      const nextDesign = normalizeReplica(nextReplica, entry.beforePage);
 
       const flipped: HistoryEntry = {
         kind: "patch",
@@ -537,7 +495,6 @@ function step(forward: boolean) {
         returnPage: entry.beforePage,
         beforePage: entry.returnPage,
         deltas: inverse,
-        preservedOrder: capturePageLayerOrder(current.design),
       };
 
       return persist(
@@ -977,6 +934,9 @@ function libraryHistory(current: State, directory: Directory) {
 const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCall) {
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
+      if (collab.isCollaborative() && call.name !== "list_files")
+        return yield* new LibraryFailure({ code: "LibraryUnavailable" });
+
       if (current.autosave !== "ready")
         return yield* new LibraryFailure({ code: "LibraryUnavailable" });
       const plan = yield* planLibrary(call, current.directory, current.design);
@@ -1000,13 +960,14 @@ const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCa
 
 export const session = {
   clearMessage: () => Effect.runSync(report("")),
+  reportNotice: (message: string) => Effect.runSync(report(message)),
   /** Opening a disk document starts a new history and revokes the old editing capability. */
   loadDesktop: (design: DesignFile) =>
     Effect.runSync(
       SubscriptionRef.update(state, (current) => ({
         ...current,
         design,
-        replica: designToReplica(design),
+        replica: collab.isCollaborative() ? designToReplica(design) : null,
         sheet: project(design),
         file: Symbol(),
         past: [],
@@ -1197,6 +1158,13 @@ export const session = {
   manageFiles: (directory: Directory, target?: FileEntry) =>
     Effect.runSync(
       SubscriptionRef.modifyEffect(state, (current) => {
+        if (collab.isCollaborative()) {
+          return Effect.succeed([
+            ROOM_FILE_SWITCH_NOTICE,
+            { ...current, message: ROOM_FILE_SWITCH_NOTICE },
+          ] as const);
+        }
+
         if (current.autosave !== "ready")
           return Effect.succeed([current.message, current] as const);
         const next = { ...current, directory };
@@ -1214,19 +1182,23 @@ export const session = {
   empty: () =>
     Effect.runSync(
       SubscriptionRef.updateEffect(state, (current) =>
-        record(current, fromSheet({ version: 1, name: "Untitled", layers: [] }), true),
+        collab.isCollaborative()
+          ? Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE })
+          : record(current, fromSheet({ version: 1, name: "Untitled", layers: [] }), true),
       ),
     ),
   open: (file: File, fresh: () => LayerId) =>
-    Effect.runPromise(
-      openFile(file, fresh).pipe(
-        Effect.catchTags({
-          FigmaImportError: (error) => report(error.reason),
-          StorageFailure: (error) => report(error.reason),
-          SchemaError: () => report("Invalid Draftroom file"),
-        }),
-      ),
-    ),
+    collab.isCollaborative()
+      ? Effect.runPromise(report(ROOM_FILE_SWITCH_NOTICE))
+      : Effect.runPromise(
+          openFile(file, fresh).pipe(
+            Effect.catchTags({
+              FigmaImportError: (error) => report(error.reason),
+              StorageFailure: (error) => report(error.reason),
+              SchemaError: () => report("Invalid Draftroom file"),
+            }),
+          ),
+        ),
   exportSelection: (scene: Scene, layer: Layer, request: ExportRequest) =>
     Effect.runPromise(
       sendLayer(scene, layer, request).pipe(
@@ -1295,6 +1267,21 @@ export const session = {
         Effect.matchEffect({
           onSuccess: () => report("Downloaded theme CSS"),
           onFailure: (error) => report(error.reason),
+        }),
+      ),
+    ),
+  downloadDesign: (design: DesignFile, suffix = "") =>
+    Effect.runSync(
+      writeDesign(design).pipe(
+        Effect.flatMap((json) =>
+          download(
+            new Blob([json], { type: "application/json" }),
+            design.name + suffix + ".draftroom.json",
+          ),
+        ),
+        Effect.catchTags({
+          StorageFailure: (error) => report(error.reason),
+          SchemaError: () => report("Could not encode document"),
         }),
       ),
     ),

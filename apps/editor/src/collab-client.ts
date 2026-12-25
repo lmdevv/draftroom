@@ -3,6 +3,7 @@ import {
   applyPatch,
   ClientId,
   ClientMessage,
+  normalizeReplica,
   OperationSeq,
   PageId,
   rebasePending,
@@ -10,6 +11,7 @@ import {
   ServerSeq,
   type AccessRole,
   type ConfirmedPatch,
+  type DesignFile,
   type OpId,
   type PatchRejectReason,
   type PeerPresence,
@@ -19,10 +21,25 @@ import {
   type SyncPatch,
 } from "@draftroom/core";
 import { parseRoomFragment, peerColorFor, type RoomConfig } from "./collab-config.ts";
-import { loadCollabState, saveCollabState } from "./collab-storage.ts";
+import {
+  openTabStorage,
+  type CollabStorageBackend,
+  type StorageResult,
+  type TabLockProvider,
+  type TabStorageSession,
+} from "./collab-storage.ts";
+
+/** Maximum encoded UTF-8 byte length of one `PushPatch` frame (matches the server's 64 MiB limit). */
+const MAX_SYNC_PATCH_BYTES = 64 * 1024 * 1024;
 
 /** Visible multiplayer connection state for the editor header. */
 type CollabStatus = "local" | "synced" | "syncing" | "offline";
+
+/** Captured copy of local unsynced edits when read-only access prevents pushing them. */
+interface UnsyncedBackup {
+  readonly design: DesignFile;
+  readonly reason: string;
+}
 
 /** Public snapshot of the collaboration client's connection metadata. */
 interface CollabSnapshot {
@@ -34,6 +51,8 @@ interface CollabSnapshot {
   readonly color: string;
   readonly pendingCount: number;
   readonly lastSeq: ServerSeq;
+  readonly storageWarning: string | null;
+  readonly unsyncedBackup: UnsyncedBackup | null;
 }
 
 /** Callbacks supplied by the document session and presence store. */
@@ -43,7 +62,25 @@ interface CollabHandlers {
   readonly onPeerUpdate: (peer: PeerPresence) => void;
   readonly onPeerLeft: (clientId: ClientId) => void;
   readonly getInitialPresence: () => PresencePayload;
+  readonly onNotice?: (message: string) => void;
 }
+
+/** Optional overrides for testing storage failures, lock contention, or custom size limits. */
+interface CollabClientOptions {
+  readonly maxPatchBytes?: number;
+  readonly storageBackend?: CollabStorageBackend;
+  readonly lockProvider?: TabLockProvider;
+}
+
+/** Result of pre-flight checking an encoded `PushPatch` against the sync payload limit. */
+type PatchSizeCheck =
+  | { readonly ok: true; readonly bytes: number }
+  | {
+      readonly ok: false;
+      readonly bytes: number;
+      readonly maxBytes: number;
+      readonly message: string;
+    };
 
 const encodeClientMessage = Schema.encodeSync(Schema.fromJsonString(ClientMessage));
 
@@ -51,14 +88,24 @@ const decodeServerMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Ser
   onExcessProperty: "error",
 });
 
+const utf8Encoder = new TextEncoder();
+
 function sameOpId(a: OpId, b: OpId): boolean {
   return a.clientId === b.clientId && a.seq === b.seq;
+}
+
+function formatByteLimit(bytes: number): string {
+  const mib = bytes / (1024 * 1024);
+
+  if (mib >= 1) return String(Math.round(mib)) + " MiB";
+
+  return String(Math.round(bytes / 1024)) + " KiB";
 }
 
 function rejectNotice(reason: PatchRejectReason): string {
   switch (reason) {
     case "Unauthorized":
-      return "Read-only access: edit reverted";
+      return "Read-only access: your edit could not be synced. Download a copy to keep it.";
     case "InvalidPatch":
       return "Edit could not be synced and was reverted";
     case "RateLimited":
@@ -77,54 +124,47 @@ function createInitialClientId(): ClientId {
 /**
  * Stateful browser multiplayer sync controller.
  *
- * Manages WebSocket lifecycle, exponential backoff reconnects, offline patch persistence,
- * optimistic rebasing over server-confirmed patches, and ephemeral presence transport.
+ * Manages per-tab Web Lock identity, IndexedDB offline durability, WebSocket lifecycle,
+ * exponential backoff reconnects, pre-send size validation, optimistic rebasing over
+ * server-confirmed patches, viewer-downgrade backup capture, and ephemeral presence transport.
  */
-class CollabClient {
-  private readonly config: RoomConfig | null;
-  private readonly clientId: ClientId;
-  private readonly name: string;
-  private readonly color: string;
+export class CollabClient {
+  private config: RoomConfig | null;
+  private options: CollabClientOptions;
+  private clientId: ClientId;
+  private name: string;
+  private color: string;
   private nextOpSeq: number;
   private lastSeq: ServerSeq;
   private confirmed: Replica | null;
   private pending: SyncPatch[];
   private status: CollabStatus;
   private role: AccessRole = "editor";
+  private storageWarning: string | null = null;
+  private unsyncedBackup: UnsyncedBackup | null = null;
   private socket: WebSocket | null = null;
   private joined = false;
   private reconnectAttempt = 0;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private closed = false;
+  private startGeneration = 0;
+  private tabStorage: TabStorageSession | null = null;
   private handlers: CollabHandlers | null = null;
   private readonly listeners = new Set<() => void>();
   private snapshotCache: CollabSnapshot;
 
-  constructor(config: RoomConfig | null) {
+  constructor(config: RoomConfig | null, options: CollabClientOptions = {}) {
     this.config = config;
-
-    if (config === null) {
-      this.clientId = createInitialClientId();
-      this.name = "Editor";
-      this.color = peerColorFor(this.clientId);
-      this.nextOpSeq = 1;
-      this.lastSeq = ServerSeq.make(0);
-      this.confirmed = null;
-      this.pending = [];
-      this.status = "local";
-    } else {
-      const saved = loadCollabState(config.roomId);
-      this.clientId = saved?.clientId ?? createInitialClientId();
-      this.name = config.name;
-      this.color = config.color;
-      this.nextOpSeq = saved?.nextOpSeq ?? 1;
-      this.lastSeq = saved?.lastSeq ?? ServerSeq.make(0);
-      this.confirmed = saved?.confirmed ?? null;
-      this.pending = saved !== null ? [...saved.pending] : [];
-      this.status = "syncing";
-    }
-
+    this.options = options;
+    this.clientId = createInitialClientId();
+    this.name = config?.name ?? "Editor";
+    this.color = config?.color ?? peerColorFor(this.clientId);
+    this.nextOpSeq = 1;
+    this.lastSeq = ServerSeq.make(0);
+    this.confirmed = null;
+    this.pending = [];
+    this.status = config === null ? "local" : "syncing";
     this.snapshotCache = this.buildSnapshot();
   }
 
@@ -133,26 +173,62 @@ class CollabClient {
     return this.config !== null;
   }
 
-  /** Allocate the next unique local `OpId` for a document mutation. */
+  /** Reconfigure this client for a different room or return to standalone mode (clears live sockets/locks). */
+  reconfigure(config: RoomConfig | null, options: CollabClientOptions = {}): void {
+    this.stop();
+    this.closed = false;
+    this.config = config;
+    this.options = options;
+    this.clientId = createInitialClientId();
+    this.name = config?.name ?? "Editor";
+    this.color = config?.color ?? peerColorFor(this.clientId);
+    this.nextOpSeq = 1;
+    this.lastSeq = ServerSeq.make(0);
+    this.confirmed = null;
+    this.pending = [];
+    this.role = "editor";
+    this.storageWarning = null;
+    this.unsyncedBackup = null;
+    this.status = config === null ? "local" : "syncing";
+    this.emit();
+  }
+
+  /**
+   * Allocate the next unique local `OpId` for a document mutation.
+   * Never serializes the confirmed replica.
+   */
   allocateOpId(): OpId {
     const opId: OpId = { clientId: this.clientId, seq: OperationSeq.make(this.nextOpSeq) };
     this.nextOpSeq += 1;
-    this.persistState();
 
     return opId;
   }
 
-  /** Returns any hydrated local replica (confirmed + pending rebased) before the first `Welcome`. */
-  hydratedReplica(): Replica | null {
-    if (this.confirmed === null) return null;
+  /** Check whether an encoded `PushPatch` fits within the server's post-Join payload limit. */
+  checkPatchSize(patch: SyncPatch): PatchSizeCheck {
+    const maxBytes = this.options.maxPatchBytes ?? MAX_SYNC_PATCH_BYTES;
+    const encoded = encodeClientMessage(ClientMessage.cases.PushPatch.make({ patch }));
+    const bytes = utf8Encoder.encode(encoded).byteLength;
 
-    return rebasePending(this.confirmed, this.pending);
+    if (bytes > maxBytes) {
+      return {
+        ok: false,
+        bytes,
+        maxBytes,
+        message:
+          "Edit exceeds the " +
+          formatByteLimit(maxBytes) +
+          " sync limit and was not sent. Other edits will keep syncing.",
+      };
+    }
+
+    return { ok: true, bytes };
   }
 
   /** Current snapshot for `useSyncExternalStore`. */
   getSnapshot = (): CollabSnapshot => this.snapshotCache;
 
-  /** Subscribe to connection status / role / pending count changes. */
+  /** Subscribe to connection status / role / pending / warning changes. */
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
 
@@ -161,25 +237,87 @@ class CollabClient {
     };
   };
 
-  /** Attach session/presence handlers and open the WebSocket when a room is configured. */
-  start(handlers: CollabHandlers): void {
+  /** Dismiss the unsynced backup banner after the user downloads or acknowledges it. */
+  clearUnsyncedBackup(): void {
+    if (this.unsyncedBackup === null) return;
+    this.unsyncedBackup = null;
+    this.emit();
+  }
+
+  /**
+   * Attach session/presence handlers, acquire this tab's exclusive Web Lock identity from
+   * IndexedDB (adopting any closed tab's offline queue), and open the WebSocket.
+   */
+  async start(handlers: CollabHandlers): Promise<void> {
     this.handlers = handlers;
+    this.closed = false;
 
     if (this.config === null) return;
+
+    const config = this.config;
+    const generation = ++this.startGeneration;
 
     if ("window" in globalThis) {
       window.addEventListener("online", this.onBrowserOnline);
       window.addEventListener("offline", this.onBrowserOffline);
     }
 
+    const tabSession = await openTabStorage(config.roomId, {
+      ...(this.options.storageBackend !== undefined && { backend: this.options.storageBackend }),
+      ...(this.options.lockProvider !== undefined && { locks: this.options.lockProvider }),
+    });
+
+    if (generation !== this.startGeneration) {
+      tabSession.release();
+
+      return;
+    }
+
+    this.tabStorage = tabSession;
+    const hadEarlyLocalEdits = this.pending.length > 0;
+
+    if (!hadEarlyLocalEdits) {
+      this.clientId = tabSession.clientId;
+      this.nextOpSeq = tabSession.nextOpSeq;
+      this.pending = [...tabSession.pending];
+    } else if (tabSession.pending.length > 0) {
+      // Preserve early edits made during hydration while adopting any closed tab's pending queue.
+      this.pending = [...tabSession.pending, ...this.pending];
+      this.persistTabQueue();
+    }
+
+    if (tabSession.confirmed !== null && this.confirmed === null) {
+      this.confirmed = tabSession.confirmed;
+      this.lastSeq = tabSession.lastSeq;
+      const effective = rebasePending(this.confirmed, this.pending);
+      handlers.onRemoteReplica(effective);
+    }
+
+    if (tabSession.initialSaveError !== null) {
+      this.reportStorageFailure(tabSession.initialSaveError);
+    }
+
+    this.emit();
     this.connect();
   }
 
-  /** Enqueue a newly committed local patch for optimistic sync and offline durability. */
-  enqueueLocalPatch(patch: SyncPatch): void {
-    if (this.config === null || patch.ops.length === 0) return;
+  /**
+   * Enqueue a newly committed local patch for optimistic sync and IndexedDB durability.
+   * Returns `false` (without enqueueing) if the patch exceeds the maximum payload size.
+   */
+  enqueueLocalPatch(patch: SyncPatch): boolean {
+    if (this.config === null || patch.ops.length === 0) return true;
+
+    const sizeCheck = this.checkPatchSize(patch);
+
+    if (!sizeCheck.ok) {
+      this.handlers?.onNotice?.(sizeCheck.message);
+
+      return false;
+    }
+
     this.pending.push(patch);
-    this.persistState();
+    this.persistTabQueue();
 
     if (this.joined && this.socket !== null && this.socket.readyState === WebSocket.OPEN) {
       this.setStatus("syncing");
@@ -187,6 +325,8 @@ class CollabClient {
     } else {
       this.setStatus("offline");
     }
+
+    return true;
   }
 
   /** Send a coalesced ephemeral presence payload when joined to a room. */
@@ -201,9 +341,10 @@ class CollabClient {
     this.sendMessage(ClientMessage.cases.AgentPresence.make({ agentId, presence }));
   }
 
-  /** Close the WebSocket and cancel reconnect timers. */
+  /** Close the WebSocket, cancel reconnect timers, and release this tab's exclusive Web Lock. */
   stop(): void {
     this.closed = true;
+    this.startGeneration += 1;
     this.clearTimers();
 
     if ("window" in globalThis) {
@@ -214,6 +355,13 @@ class CollabClient {
     this.socket?.close();
     this.socket = null;
     this.joined = false;
+    this.tabStorage?.release();
+    this.tabStorage = null;
+  }
+
+  /** Process one raw server frame (also exposed for deterministic unit testing). */
+  receiveServerMessage(raw: string): void {
+    this.handleRawMessage(raw);
   }
 
   private buildSnapshot(): CollabSnapshot {
@@ -226,6 +374,8 @@ class CollabClient {
       color: this.color,
       pendingCount: this.pending.length,
       lastSeq: this.lastSeq,
+      storageWarning: this.storageWarning,
+      unsyncedBackup: this.unsyncedBackup,
     };
   }
 
@@ -241,17 +391,50 @@ class CollabClient {
     this.emit();
   }
 
-  private persistState(): void {
-    if (this.config === null) return;
+  private handleStorageResult(result: StorageResult): void {
+    if (result.ok) {
+      if (this.storageWarning !== null) {
+        this.storageWarning = null;
+        this.emit();
+      }
 
-    saveCollabState(this.config.roomId, {
-      version: 1,
-      clientId: this.clientId,
-      nextOpSeq: this.nextOpSeq,
-      lastSeq: this.lastSeq,
-      confirmed: this.confirmed,
-      pending: this.pending,
-    });
+      return;
+    }
+
+    this.reportStorageFailure(result.reason);
+  }
+
+  private reportStorageFailure(reason: string): void {
+    const warning =
+      "Could not save offline edits (" + reason + "). Download a copy before closing.";
+
+    this.storageWarning = warning;
+    this.emit();
+    this.handlers?.onNotice?.(warning);
+  }
+
+  private persistTabQueue(): void {
+    if (this.config === null || this.tabStorage === null) return;
+    const storage = this.tabStorage;
+    const seq = this.nextOpSeq;
+    const pendingCopy = [...this.pending];
+
+    void (async () => {
+      const result = await storage.saveTabQueue(seq, pendingCopy);
+      this.handleStorageResult(result);
+    })();
+  }
+
+  private persistRoomSnapshot(): void {
+    if (this.config === null || this.tabStorage === null) return;
+    const storage = this.tabStorage;
+    const seq = this.lastSeq;
+    const confirmed = this.confirmed;
+
+    void (async () => {
+      const result = await storage.saveRoomSnapshot(seq, confirmed);
+      this.handleStorageResult(result);
+    })();
   }
 
   private clearTimers(): void {
@@ -374,15 +557,20 @@ class CollabClient {
     this.socket.send(encodeClientMessage(message));
   }
 
-  private applyConfirmedPatch(confirmed: ConfirmedPatch): void {
-    if (this.confirmed === null) return;
+  private applyConfirmedPatch(confirmed: ConfirmedPatch): boolean {
+    if (this.confirmed === null) return false;
+    let changed = false;
 
     if (confirmed.serverSeq > this.lastSeq) {
       this.confirmed = applyPatch(this.confirmed, confirmed.patch, confirmed.serverSeq);
       this.lastSeq = confirmed.serverSeq;
+      changed = true;
     }
 
+    const beforeLen = this.pending.length;
     this.pending = this.pending.filter((item) => !sameOpId(item.opId, confirmed.patch.opId));
+
+    return changed || this.pending.length !== beforeLen;
   }
 
   private handleRawMessage(raw: string): void {
@@ -396,25 +584,47 @@ class CollabClient {
         this.reconnectAttempt = 0;
         this.role = role;
 
+        let roomChanged = false;
+
         if (snapshot !== null) {
           this.confirmed = snapshot;
           this.lastSeq = ServerSeq.make(0);
+          roomChanged = true;
         }
 
-        for (const item of patches) this.applyConfirmedPatch(item);
+        for (const item of patches) {
+          if (this.applyConfirmedPatch(item)) roomChanged = true;
+        }
 
-        if (seq > this.lastSeq) this.lastSeq = seq;
+        if (seq > this.lastSeq) {
+          this.lastSeq = seq;
+          roomChanged = true;
+        }
 
-        // If viewer role, drop any local pending edits that cannot be sent.
+        let notice: string | undefined;
+
+        // If downgraded to viewer while holding unsynced local edits, preserve them for download!
         if (role === "viewer" && this.pending.length > 0) {
+          const reason =
+            "Read-only access: your offline edits could not be synced. Download a copy to keep them.";
+
+          if (this.confirmed !== null) {
+            const unsynced = normalizeReplica(rebasePending(this.confirmed, this.pending));
+            this.unsyncedBackup = { design: unsynced, reason };
+          }
+
           this.pending = [];
+          notice = reason;
         }
 
-        this.persistState();
+        if (roomChanged) this.persistRoomSnapshot();
+        this.persistTabQueue();
 
         if (this.confirmed !== null) {
           const effective = rebasePending(this.confirmed, this.pending);
-          this.handlers?.onRemoteReplica(effective);
+          this.handlers?.onRemoteReplica(effective, notice);
+        } else if (notice !== undefined) {
+          this.handlers?.onNotice?.(notice);
         }
 
         this.handlers?.onPeersSnapshot(peers);
@@ -432,8 +642,12 @@ class CollabClient {
         this.emit();
       },
       PatchAccepted: ({ confirmed }) => {
-        this.applyConfirmedPatch(confirmed);
-        this.persistState();
+        const prevPendingLen = this.pending.length;
+        const roomChanged = this.applyConfirmedPatch(confirmed);
+
+        if (roomChanged) this.persistRoomSnapshot();
+
+        if (this.pending.length !== prevPendingLen) this.persistTabQueue();
 
         if (this.confirmed !== null) {
           const effective = rebasePending(this.confirmed, this.pending);
@@ -444,12 +658,20 @@ class CollabClient {
         this.emit();
       },
       PatchRejected: ({ opId, reason }) => {
+        const notice = rejectNotice(reason);
+
+        if (reason === "Unauthorized" && this.confirmed !== null && this.pending.length > 0) {
+          const unsynced = normalizeReplica(rebasePending(this.confirmed, this.pending));
+          this.unsyncedBackup = { design: unsynced, reason: notice };
+          this.role = "viewer";
+        }
+
         this.pending = this.pending.filter((item) => !sameOpId(item.opId, opId));
-        this.persistState();
+        this.persistTabQueue();
 
         if (this.confirmed !== null) {
           const effective = rebasePending(this.confirmed, this.pending);
-          this.handlers?.onRemoteReplica(effective, rejectNotice(reason));
+          this.handlers?.onRemoteReplica(effective, notice);
         }
 
         this.status = this.pending.length === 0 ? "synced" : "syncing";
@@ -464,8 +686,13 @@ class CollabClient {
       PeerLeft: ({ clientId }) => {
         this.handlers?.onPeerLeft(clientId);
       },
-      ServerError: () => {
+      ServerError: ({ code }) => {
         this.setStatus("offline");
+
+        // On storage/internal failure, close the socket so we reconnect and replay pending in order.
+        if (code === "InternalError") {
+          this.socket?.close();
+        }
       },
       Pong: () => {
         // Heartbeat acknowledged.

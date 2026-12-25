@@ -52,21 +52,30 @@ A `SyncPatch` carries an `OpId` (`clientId` + monotonic `seq`) and an ordered li
   - Deleted component mains detach dependent variants and instances into ordinary layers via `propagateComponents`; concurrent component dependency cycles detach the cycle-closing instance; invalid variant axes or deleted variants fall back cleanly to the main frame.
 - **Unique names**: duplicate case-insensitive names on theme modes, tokens, breakpoints, and component properties receive deterministic numeric suffixes (`" 2"`, `" 3"`, …) ordered by `(order, id)`.
 
-### 4. Operation-based undo
+### 4. Operation-based undo in rooms and exact snapshots standalone
 
-Every document edit in `apps/editor/src/session.ts` flows through `record`, which diffs `current.replica` against the next `DesignFile` to produce a `SyncPatch` and records the before/after value of each touched register in the undo stack (bounded to 100 entries, one entry per committed gesture).
+Every document edit in `apps/editor/src/session.ts` flows through `record`.
 
-Undo (and redo) builds a new patch that writes back only registers whose current value in the live replica still equals the value the local edit wrote. Remote collaborators' edits to other registers—or newer edits to the same register—are never reverted. Standalone file switches (`open`, `empty`) retain their local file-switch undo entry when not in a collaborative room.
+- **Standalone (offline / outside a room)**: `record` stores exact `DesignFile` snapshots in the 100-entry history stack and never runs `diffReplica` or `normalizeReplica`, guaranteeing exact single-user undo fidelity.
+- **Collaborative room**: `record` diffs `current.replica` against the next `DesignFile` to produce a `SyncPatch`, checks the encoded frame against the 64 MiB sync limit before enqueueing, and records per-register before/after deltas. Undo (and redo) builds a new patch that writes back only registers whose current value still equals the value the local edit wrote, never reverting another collaborator's edit. File switches (`New`, `Open`, library switches) are refused inside a room with a clear notice so local files cannot corrupt room sync state.
 
-### 5. Self-hostable Node + SQLite server (`apps/server`)
+### 5. Per-tab identity, IndexedDB offline durability, and viewer downgrade safety
+
+- Browser room state is stored in IndexedDB (`draftroom.collab.v2`) in two separate stores: `rooms` (last confirmed replica snapshot) and `tabs` (per-tab `clientId`, `nextOpSeq`, and `pending` queue), so `allocateOpId` and local edits never serialize the full confirmed replica.
+- Each live tab acquires an exclusive Web Lock (`draftroom.collab.tab.<roomId>.<clientId>`). Opening a second tab or duplicating a tab sees the existing lock held and mints a fresh `clientId` and queue. Closing a tab releases its lock so a newly opened tab adopts any orphaned offline queue and replays it on reconnect.
+- Storage failures surface a visible warning banner rather than silently dropping offline edits. If a client with unsynced offline edits reconnects as a `viewer` (or receives `Unauthorized`), the unsynced document is captured before clearing `pending` and offered as a `.draftroom.json` download.
+
+### 6. Self-hostable Node + SQLite server (`apps/server`)
 
 - Built as a standalone workspace package with zero hosted dependencies, using `ws` and Node's built-in `node:sqlite` (`DatabaseSync` in WAL mode with `synchronous = FULL`).
-- Each accepted patch is decoded, applied, normalized, and validated against `designSchema` inside a SQLite transaction before commit. Invalid patches are rejected with a typed `PatchRejectReason`, and the client drops and rebases.
+- Each accepted patch is decoded, applied against the active room's in-memory cached replica (updated only after `COMMIT`, evicted on failure or when the last client leaves), normalized, and validated against `designSchema` invariants before commit. Invalid patches or conflicting payloads submitted under an already-committed `OpId` are rejected with `InvalidPatch`.
+- Storage errors (`InternalError`) close the WebSocket with code `1011` and abort queued messages on that socket so later patches cannot overtake the failed one before the client reconnects and replays in order.
+- Per-socket patch rate limits apply back-pressure (pausing the socket and sleeping inside the serial queue) rather than dropping valid edits on burst reconnects.
+- Post-Join payloads allow up to 64 MiB (for embedded raster images), while pre-Join frames are capped at 64 KiB.
 - Periodic log compaction snapshots the normalized replica state into `rooms` and prunes compacted rows from `patches` while preserving `op_dedup` for idempotency.
-- Crash between commit and broadcast is safe: on reconnect, clients send `lastSeq` and receive any missed confirmed patches, and resending unacknowledged pending patches hits `op_dedup`.
-- Binds to `127.0.0.1` by default, checks `Origin` on WebSocket upgrade, caps payload size and per-client message rates, and never logs room tokens.
+- Binds to `127.0.0.1` by default, checks `Origin` on WebSocket upgrade, and never logs room tokens.
 - Authorization is isolated behind an Effect `Access` service with roles `viewer` and `editor`, enforced on every patch on the server from day one, leaving a clean seam for accounts, share links, comments, and invitations.
 
-### 6. Ephemeral presence
+### 7. Ephemeral presence
 
 Presence messages (`name`, `color`, `kind: "user" | "mcp"`, `pageId`, world-space `cursor`, `selection`, `viewport`, and ephemeral `chat`) travel on a separate message channel, coalesced to ~30 Hz, stored outside `session.ts`, and never touch undo history, dirty state, or persistence. Silent or closed sockets are pruned promptly and broadcast `PeerLeft`.
