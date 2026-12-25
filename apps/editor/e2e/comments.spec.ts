@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { Effect, Redacted, Schema } from "effect";
 import {
   EmailAddress,
@@ -12,8 +12,14 @@ import {
   type DesignFile,
 } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
-import { createE2eDb, readE2eText } from "./collab-fixture.ts";
+import { createE2eDb, mirrorE2eShot, readE2eText } from "./collab-fixture.ts";
 import { enable, invoke } from "./mcp-client.ts";
+
+async function captureCommentShot(page: Page, info: TestInfo, name: string): Promise<void> {
+  const dest = info.outputPath(name);
+  await page.screenshot({ path: dest });
+  await mirrorE2eShot(dest, name);
+}
 
 // Valid 1x1 blue PNG for attachment upload tests.
 const VALID_PNG_BYTES = Buffer.from(
@@ -270,7 +276,7 @@ test.describe("canvas comments and comment MCP tools", () => {
       await attButtonB.click();
       const lightboxB = pageB.getByTestId("comment-lightbox");
       await expect(lightboxB).toBeVisible();
-      await pageB.screenshot({ path: info.outputPath("comments-lightbox.png") });
+      await captureCommentShot(pageB, info, "comments-lightbox.png");
       await pageB.keyboard.press("Escape");
       await expect(lightboxB).toBeHidden();
 
@@ -293,7 +299,7 @@ test.describe("canvas comments and comment MCP tools", () => {
       const popoverA = pageA.getByTestId("comment-thread-popover");
       await expect(popoverA).toContainText("Adjusted to 16px grid");
       await expect(popoverA).toContainText("👍");
-      await pageA.screenshot({ path: info.outputPath("comments-pins-and-thread.png") });
+      await captureCommentShot(pageA, info, "comments-pins-and-thread.png");
 
       // Alice resolves -> popover closes, pin hides, "Comment resolved" toast with Undo appears.
       await popoverA.getByRole("button", { name: "Resolve comment" }).click();
@@ -471,7 +477,7 @@ test.describe("canvas comments and comment MCP tools", () => {
       await expect(
         pageA.locator('[data-comment-pin][data-comment-status="resolved"]'),
       ).toBeVisible();
-      await pageA.screenshot({ path: info.outputPath("comments-panel.png") });
+      await captureCommentShot(pageA, info, "comments-panel.png");
 
       // Search filter.
       await panel.getByLabel("Search comments").fill("Beta");
@@ -872,7 +878,7 @@ test.describe("canvas comments and comment MCP tools", () => {
 
       // 1. Shortcut isolation in editor mode: S opens shader menu without activating Comment; Escape + C activates Comment without opening shader menu.
       await pageEditor.keyboard.press("s");
-      const shaderDialog = pageEditor.getByRole("dialog", { name: "Shaders" });
+      const shaderDialog = pageEditor.getByRole("dialog", { name: "Shader library" });
       await expect(shaderDialog).toBeVisible();
       await expect(pageEditor.locator("main")).not.toHaveAttribute("data-comment-tool", "true");
 
@@ -889,7 +895,7 @@ test.describe("canvas comments and comment MCP tools", () => {
 
       // 2. Shortcut isolation in viewer mode: S never opens shader menu; C activates Comment for team viewer.
       await pageViewer.keyboard.press("s");
-      await expect(pageViewer.getByRole("dialog", { name: "Shaders" })).toHaveCount(0);
+      await expect(pageViewer.getByRole("dialog", { name: "Shader library" })).toHaveCount(0);
       await pageViewer.keyboard.press("c");
       await expect(pageViewer.locator("main")).toHaveAttribute("data-comment-tool", "true");
 
