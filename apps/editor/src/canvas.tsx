@@ -48,6 +48,8 @@ import { transformSelection, type TransformHandle } from "./handle-motion.ts";
 import { TransformHandles, handleAt } from "./transform-handles.tsx";
 import { selectionBounds, visibleRootIds, visibleWorldBounds } from "./viewport.ts";
 import { gradientDrag } from "./gradient-handles.tsx";
+import { flexLayoutOf, type SpacingHandleKind } from "./spacing-handles.ts";
+import { spacingDrag } from "./spacing-handles.tsx";
 import { SelectionProjection } from "./selection-projection.tsx";
 import { visibleGuide } from "./layout-guides.ts";
 import { guideSession, type GuideFrame } from "./smart-guides.ts";
@@ -72,6 +74,7 @@ export function fresh() {
 
 type Gesture =
   | { kind: "gradient"; drag: NonNullable<ReturnType<typeof gradientDrag>> }
+  | { kind: "spacing"; drag: NonNullable<ReturnType<typeof spacingDrag>> }
   | {
       kind: "pan";
       start: Point;
@@ -145,7 +148,7 @@ type View = {
 };
 
 function movement(
-  gesture: Exclude<Gesture, { kind: "pan" | "marquee" | "gradient" }>,
+  gesture: Exclude<Gesture, { kind: "pan" | "marquee" | "gradient" | "spacing" }>,
   end: Point,
   shift: boolean,
   alt: boolean,
@@ -360,6 +363,7 @@ export function Canvas({
     motion: Command | CopyDrop;
     guides: GuideFrame | null;
     gradient?: { snapped: boolean; value: string | undefined };
+    spacing?: { readonly kind: SpacingHandleKind; readonly value: string };
   } | null>(null);
 
   useLayoutEffect(() => {
@@ -467,12 +471,26 @@ export function Canvas({
     outlines.size === 1 &&
     (gesture === null || gesture.kind === "gradient");
 
+  const [singleOutlineId] = outlines;
+
+  const showSpacing =
+    !readOnly &&
+    !editingPaint &&
+    !pen.active &&
+    editing === null &&
+    tool === "Select" &&
+    outlines.size === 1 &&
+    singleOutlineId !== undefined &&
+    (gesture === null || gesture.kind === "spacing") &&
+    flexLayoutOf(active.byId.get(singleOutlineId)) !== undefined;
+
   const projected = useMemo(() => {
     const result = new Set<LayerId>();
 
     for (const id of outlines) {
       if (
         editingPaint ||
+        showSpacing ||
         ancestry(active, id).some(
           (layer) =>
             layer.opacity < 1 ||
@@ -484,7 +502,7 @@ export function Canvas({
     }
 
     return result;
-  }, [active, editingPaint, outlines]);
+  }, [active, editingPaint, outlines, showSpacing]);
 
   const treeSelection = useMemo(
     () => (projected.size === 0 ? outlines : outlines.difference(projected)),
@@ -804,6 +822,19 @@ export function Canvas({
       }
     }
 
+    if (showSpacing) {
+      const id = outlines.values().next().value;
+      const layer = id === undefined ? undefined : scene.byId.get(id);
+      const dragSpacing = layer === undefined ? undefined : spacingDrag(scene, layer, target, at);
+
+      if (dragSpacing !== undefined) {
+        e.preventDefault();
+        start({ kind: "spacing", drag: dragSpacing });
+
+        return;
+      }
+    }
+
     if (handle !== undefined && tool === "Select" && outlines.size > 0) {
       start({
         kind: "transform",
@@ -950,6 +981,8 @@ export function Canvas({
     const end = toWorld(camera, location(e));
 
     if (current.kind === "gradient") return current.drag(end, e.shiftKey, e.ctrlKey || e.metaKey);
+
+    if (current.kind === "spacing") return current.drag(end, e.altKey, e.shiftKey);
     const raw = planMotion(current, e, end);
 
     if (raw === null) return null;
@@ -974,7 +1007,7 @@ export function Canvas({
   }
 
   function planMotion(
-    current: Exclude<Gesture, { kind: "pan" | "marquee" | "gradient" }>,
+    current: Exclude<Gesture, { kind: "pan" | "marquee" | "gradient" | "spacing" }>,
     e: DragPointer,
     end: Point,
   ) {
@@ -1288,7 +1321,12 @@ export function Canvas({
 
           if (target === null || !e.currentTarget.contains(target)) return;
 
-          if (pen.doubleClick(target) || target.closest(".gradient-handles")) return;
+          if (
+            pen.doubleClick(target) ||
+            target.closest(".gradient-handles") ||
+            target.closest(".spacing-handles")
+          )
+            return;
           const handle = handleAt(target);
 
           if (handle !== undefined) {
@@ -1392,6 +1430,8 @@ export function Canvas({
             <SelectionOverlay
               readOnly={readOnly}
               gradientIndex={editingPaint ? fillIndex : undefined}
+              showSpacing={showSpacing}
+              spacingActive={drop?.spacing?.kind}
               doc={previewDoc}
               selected={projected}
               guided={guided}
@@ -1403,6 +1443,11 @@ export function Canvas({
         {pen.hint !== null ? <div className="pen-hint">{pen.hint}</div> : null}
         {drop?.gradient?.value !== undefined ? (
           <output className="gradient-reading">{drop.gradient.value}</output>
+        ) : null}
+        {drop?.spacing?.value !== undefined ? (
+          <output className="spacing-reading" data-testid="spacing-reading">
+            {drop.spacing.value}
+          </output>
         ) : null}
         {drop?.guides ? <SnapFeedback guides={drop.guides} camera={camera} /> : null}
         {gesture === null &&
@@ -1482,6 +1527,8 @@ function LiveCss({
 function SelectionOverlay({
   readOnly,
   gradientIndex,
+  showSpacing,
+  spacingActive,
   guided,
   doc,
   outlines,
@@ -1492,6 +1539,8 @@ function SelectionOverlay({
   doc: Sheet;
   selected: ReadonlySet<LayerId>;
   gradientIndex: number | undefined;
+  showSpacing: boolean;
+  spacingActive: SpacingHandleKind | undefined;
   guided: ReadonlySet<LayerId>;
   outlines: ReadonlySet<LayerId>;
   zoom: number;
@@ -1533,9 +1582,11 @@ function SelectionOverlay({
               ? "none"
               : gradientIndex !== undefined
                 ? { gradientIndex }
-                : outlines.size === 1
-                  ? "transform"
-                  : "none"
+                : showSpacing
+                  ? { spacingActive }
+                  : outlines.size === 1
+                    ? "transform"
+                    : "none"
           }
         />
       )}

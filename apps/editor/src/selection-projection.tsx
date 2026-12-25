@@ -1,3 +1,4 @@
+import { Predicate } from "effect";
 import { paintLayer } from "./fill-stack.ts";
 import type { ReactNode } from "react";
 import { borderSpace } from "./borders.ts";
@@ -7,8 +8,14 @@ import { axis, type Scene } from "./geometry.ts";
 import { GradientHandles } from "./gradient-handles.tsx";
 import { LayoutGuides } from "./guide-overlay.tsx";
 import { SelectionBounds } from "./render-tree.tsx";
+import { SpacingHandles } from "./spacing-handles.tsx";
+import type { SpacingHandleKind } from "./spacing-handles.ts";
 
-type Handles = "transform" | { gradientIndex: number } | "none";
+type Handles =
+  | "transform"
+  | { readonly gradientIndex: number }
+  | { readonly spacingActive: SpacingHandleKind | undefined }
+  | "none";
 
 function renderBranch(
   scene: Scene,
@@ -73,10 +80,21 @@ function renderBranch(
               scene={scene}
               layer={node}
               zoom={zoom}
-              handles={handles === "transform"}
+              handles={
+                handles === "transform" ||
+                (!Predicate.isString(handles) && "spacingActive" in handles)
+              }
             />
-            {handles !== "none" && handles !== "transform" ? (
+            {!Predicate.isString(handles) && "gradientIndex" in handles ? (
               <GradientHandles layer={paintLayer(node, handles.gradientIndex)} zoom={zoom} />
+            ) : null}
+            {!Predicate.isString(handles) && "spacingActive" in handles ? (
+              <SpacingHandles
+                scene={scene}
+                layer={node}
+                zoom={zoom}
+                activeKind={handles.spacingActive}
+              />
             ) : null}
           </>
         ) : null}
