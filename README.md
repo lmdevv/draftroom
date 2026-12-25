@@ -318,6 +318,54 @@ Moves run in order. Use another page’s `rootNodeId` as the parent to move a br
 
 Set width, height, left, top, border radius and font size with numbers or pixel strings. For corners, use one to four pixel values in `borderRadius` or individual properties such as `borderTopLeftRadius`. Mixing the shorthand with a corner property rejects the update. Colors use six-digit hex. Use `color` for text and `backgroundColor` for shapes and frames. Opacity ranges from 0 to 1. Weight accepts integers from 1 to 1000, normal or bold. Style keys accept camelCase and kebab-case. The reply lists changed nodes with parent-relative geometry and removed IDs. If the editor cannot measure every changed layer, the reply reports `measured: false` and falls back to stored geometry for those layers. The edit still succeeded. Read the layer again to refresh its dimensions.
 
+## Self-host the collaboration server
+
+Draftroom includes a self-hosted multiplayer server (`apps/server`) backed by SQLite and WebSockets for sharing, team roles (`Admin`, `Editor`, `Viewer`), and one-time email invitations.
+
+### Start locally
+
+```sh
+pnpm --filter @draftroom/server start
+```
+
+By default the server listens on `http://127.0.0.1:4176` (`ws://127.0.0.1:4176/ws`) and stores rooms, teams, members, hashed credentials, and invitations in `./draftroom-collab.sqlite`.
+
+### Server admin credential
+
+Creating a new shared room (`POST /api/rooms`) requires either a server admin credential or an existing team Admin's session token.
+
+- On the first start against an empty database (when `ADMIN_TOKEN` is unset), the server generates a 256-bit random admin credential, stores only its SHA-256 hash in SQLite, and writes the raw token to `<DB_PATH>.admin-token` (default `./draftroom-collab.sqlite.admin-token`) with file mode `0600`.
+- The raw credential is never printed to logs. Paste the contents of that file into the Share dialog's **Server admin credential** field when creating your first team room.
+- For local-only development on loopback, you can optionally set `ALLOW_LOOPBACK_CREATE=1` to allow room creation from loopback without pasting the admin token.
+
+### Environment variables
+
+| Variable                | Default                        | Description                                                                                                                  |
+| ----------------------- | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| `HOST`                  | `127.0.0.1`                    | Interface to bind (`127.0.0.1` is recommended when running behind a local reverse proxy).                                    |
+| `PORT`                  | `4176`                         | TCP port for HTTP and WebSocket traffic (`/ws` and `/collab`).                                                               |
+| `DB_PATH`               | `./draftroom-collab.sqlite`    | Path to the SQLite database file.                                                                                            |
+| `PUBLIC_URL`            | Bound listen URL               | Public external `https://` (or `http://` for loopback) URL embedded in share and invitation links.                           |
+| `ALLOWED_ORIGINS`       | Loopback origins only          | Comma-separated list of allowed browser origins for CORS, WebSocket upgrades, and invitation links.                          |
+| `TRUST_PROXY`           | `0` (disabled)                 | Set to `1` only behind a trusted reverse proxy so failure rate limiting reads the leftmost client IP from `X-Forwarded-For`. |
+| `ADMIN_TOKEN`           | Auto-generated                 | Pre-configured server admin credential (hashed into SQLite; skips writing `<DB_PATH>.admin-token`).                          |
+| `ADMIN_TOKEN_PATH`      | `<DB_PATH>.admin-token`        | Custom `0600` file path for the first-start generated admin credential.                                                      |
+| `ALLOW_LOOPBACK_CREATE` | `0` (disabled)                 | Set to `1` to allow unauthenticated `POST /api/rooms` strictly from loopback clients when bound to loopback.                 |
+| `MAIL_SINK_DIR`         | `<dirname(DB_PATH)>/mail-sink` | Directory where the default local file mail sink writes outgoing invitation JSON files (`0600`).                             |
+
+### Running behind an HTTPS reverse proxy
+
+The Draftroom editor refuses to send credentials or open WebSocket connections over plain `http://` or `ws://` for any non-loopback host. For remote deployments, terminate TLS at a reverse proxy (such as Caddy or Nginx) in front of the collaboration server:
+
+1. Bind Draftroom's server to loopback (`HOST=127.0.0.1 PORT=4176`) and proxy HTTPS requests and WebSocket upgrades (`Upgrade` / `Connection` headers on `/ws`) from your reverse proxy to `http://127.0.0.1:4176`.
+2. Set `PUBLIC_URL=https://collab.example.com` so invitation and share links point to `wss://collab.example.com/ws` instead of the internal bind address. Invitations are refused if the server still points at a wildcard bind address (`0.0.0.0` / `::`) or a loopback address for a non-loopback editor origin.
+3. Set `ALLOWED_ORIGINS=https://design.example.com` to the exact origin(s) serving the Draftroom editor.
+4. Set `TRUST_PROXY=1` only when your reverse proxy strips untrusted incoming `X-Forwarded-For` headers and sets the real client IP.
+
+### Invitation mail delivery
+
+Out of the box, the server **does not send real email**. Invitations are delivered to a local file mail sink that writes one `0600` JSON file per recipient into `MAIL_SINK_DIR` (including the one-time `#invite=...` URL). To deliver real email in production, start the server programmatically with `startCollabServer({ ..., mailSender })` and provide your own `MailSenderInterface` implementation (for example backed by SMTP or a transactional mail API).
+
 ## Verify a change
 
 ```sh
