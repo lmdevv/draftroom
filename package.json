@@ -16,7 +16,7 @@
     "knip": "knip",
     "check": "pnpm parity && pnpm typecheck && pnpm lint && pnpm fmt:check && pnpm test && pnpm knip && pnpm build && pnpm test:e2e && tsc --project apps/editor/tsconfig.exports.json",
     "parity": "node scripts/check-parity.ts",
-    "desktop": "pnpm --filter @draftroom/editor build && pnpm --filter @draftroom/desktop start"
+    "desktop": "pnpm --filter @draftroom/editor build && pnpm --filter @draftroom/desktop build && pnpm --filter @draftroom/desktop start"
   },
   "devDependencies": {
     "@effect/platform-node": "4.0.3",

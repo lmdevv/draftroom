@@ -12,7 +12,11 @@ export async function fontconfig(): Promise<string> {
   return result.stdout;
 }
 
-/** An isolated Chromium profile keeps the app in its own child process. */
-export function launch(binary: string, args: readonly string[]): ChildProcess {
-  return spawn(binary, args, { stdio: "ignore" });
+/** Spawn Electron with inherited stdio and a sanitized environment. */
+export function spawnElectron(
+  binary: string,
+  args: readonly string[],
+  env: NodeJS.ProcessEnv,
+): ChildProcess {
+  return spawn(binary, args, { stdio: "inherit", env });
 }

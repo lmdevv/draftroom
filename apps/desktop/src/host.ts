@@ -176,7 +176,9 @@ function createHost(
 
         return {
           url: Redacted.make("http://" + host + "/#" + Redacted.value(key)),
+          origin: "http://" + host,
           bounds: settings.current().bounds,
+          moveBounds: settings.move,
           dispatch: files.dispatch,
           dirty: files.dirty,
         };

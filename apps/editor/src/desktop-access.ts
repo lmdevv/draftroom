@@ -1,4 +1,11 @@
 import { Redacted, Schema } from "effect";
+import type { DesktopPreload } from "./desktop-protocol.ts";
+
+declare global {
+  interface Window {
+    readonly draftroomDesktop?: DesktopPreload;
+  }
+}
 
 const validKey = Schema.is(Schema.String.check(Schema.isUUID()));
 
@@ -11,3 +18,7 @@ export const desktopKey =
   validKey(location.hash.slice(1))
     ? Redacted.make(location.hash.slice(1))
     : undefined;
+
+/** Typed preload bridge present only inside the Electron desktop shell. */
+export const desktopPreload: DesktopPreload | undefined =
+  desktopKey !== undefined && "window" in globalThis ? window.draftroomDesktop : undefined;

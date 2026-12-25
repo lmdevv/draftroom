@@ -7,7 +7,7 @@ import {
   type DesignFile,
   type LocalFamily,
 } from "@draftroom/core";
-import { desktopKey } from "./desktop-access.ts";
+import { desktopKey, desktopPreload } from "./desktop-access.ts";
 import {
   DesktopEvent,
   DesktopRequest,
@@ -241,9 +241,8 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     });
   });
 
-  const nativeCommand = useEffectEvent((event: Event) => {
-    if (!(event instanceof CustomEvent)) return;
-    const item = Schema.decodeUnknownOption(DesktopCommand)(event.detail);
+  const nativeCommand = useEffectEvent((detail: string) => {
+    const item = Schema.decodeUnknownOption(DesktopCommand)(detail);
 
     if (Option.isSome(item)) command(item.value);
   });
@@ -296,10 +295,10 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     ws.addEventListener("close", disconnected);
     const timer = window.setInterval(bounds, 500);
     window.addEventListener("pagehide", bounds);
-    document.addEventListener("draftroom-command", nativeCommand);
+    const unsubscribeCommand = desktopPreload?.onCommand(nativeCommand);
 
     return () => {
-      document.removeEventListener("draftroom-command", nativeCommand);
+      unsubscribeCommand?.();
       window.removeEventListener("pagehide", bounds);
       window.clearInterval(timer);
       unregister();
@@ -314,7 +313,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     if (ready) send(request.Dirty.make({ dirty }));
     document.title = (dirty ? "• " : "") + design.name + " — Draftroom";
 
-    if (!dirty) return undefined;
+    if (!dirty || desktopPreload !== undefined) return undefined;
 
     function protect(event: BeforeUnloadEvent) {
       event.preventDefault();

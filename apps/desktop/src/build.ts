@@ -1,0 +1,51 @@
+import { builtinModules } from "node:module";
+import { resolve } from "node:path";
+import { build } from "vite";
+
+const root = resolve(import.meta.dirname, "..");
+
+const outDir = resolve(root, "dist");
+
+const nodeExternal = [
+  ...builtinModules,
+  ...builtinModules.map((name) => "node:" + name),
+  "electron",
+  "oxc-parser",
+  "bufferutil",
+  "utf-8-validate",
+];
+
+async function bundleEntry(
+  entry: string,
+  fileName: string,
+  format: "es" | "cjs",
+  emptyOutDir: boolean,
+) {
+  await build({
+    configFile: false,
+    logLevel: "warn",
+    ssr: { noExternal: true },
+    build: {
+      ssr: resolve(root, entry),
+      outDir,
+      emptyOutDir,
+      target: "node22",
+      minify: false,
+      sourcemap: false,
+      rollupOptions: {
+        external: nodeExternal,
+        output: {
+          format,
+          entryFileNames: fileName,
+          codeSplitting: false,
+        },
+      },
+    },
+  });
+}
+
+await bundleEntry("src/electron-main.ts", "main.mjs", "es", true);
+
+await bundleEntry("src/electron-app.ts", "app.mjs", "es", false);
+
+await bundleEntry("src/preload.ts", "preload.cjs", "cjs", false);

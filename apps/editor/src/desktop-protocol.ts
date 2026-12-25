@@ -33,6 +33,30 @@ export const DesktopCommand = Schema.Literals([
   "Zoom Reset",
 ]);
 
+/** IPC channels shared between the Electron preload bridge and main process. */
+export const desktopIpcChannels = {
+  command: "desktop:command",
+  openExternal: "desktop:open-external",
+} as const;
+
+/** Validated renderer-to-main command dispatch payload. */
+export const IpcCommandPayload = Schema.Struct({
+  command: DesktopCommand,
+});
+
+/** Validated renderer-to-main external link payload. */
+export const IpcOpenExternalPayload = Schema.Struct({
+  url: Schema.NonEmptyString,
+});
+
+/** Minimal preload bridge exposed to the sandboxed Electron renderer. */
+export type DesktopPreload = {
+  readonly platform: string;
+  readonly sendCommand: (command: typeof DesktopCommand.Type) => Promise<void>;
+  readonly onCommand: (listener: (command: string) => void) => () => void;
+  readonly openExternal: (url: string) => Promise<boolean>;
+};
+
 /** Only the launched editor may send file operations. */
 export const DesktopRequest = Schema.TaggedUnion({
   Command: { command: DesktopCommand },

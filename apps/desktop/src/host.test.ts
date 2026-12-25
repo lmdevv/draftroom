@@ -6,7 +6,6 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { DesktopEvent, DesktopRequest } from "@draftroom/editor/desktop-protocol";
 import { startDesktop } from "./host.ts";
-import { windowArguments } from "./launcher.ts";
 import { atomicWrite, readText } from "./disk.ts";
 import { fixture } from "./host-fixture.ts";
 
@@ -106,10 +105,6 @@ it("restores signed bounds and recent paths, updates files by rename and rejects
 
   try {
     expect(next.host.bounds).toEqual(bounds);
-    const args = windowArguments(next.host.url, temp.root, next.host.bounds);
-    expect(args).toContain("--window-position=-1230,120");
-    expect(args).toContain("--window-size=1200,850");
-    expect(args.some((arg) => arg.startsWith("--app=http://127.0.0.1:"))).toBe(true);
     const ws = connect(next.url);
     expect(parseEvent(await message(ws))).toMatchObject({ recent: [path] });
     expect(
