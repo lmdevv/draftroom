@@ -606,8 +606,16 @@ Vector paths now support `vectorEffect: "non-scaling-stroke"`, line cap, line jo
 
 `find_nodes` now supports multi-page component (`componentId`, `componentName` wildcards, `component` / `variant` / `instance` roles) and token (`tokenId`, `tokenName` across color, typography and number variables) filters alongside existing page, branch, name, text and CSS filters. Draftroom MCP also adds `get_jsx_component`, `write_jsx_component`, `update_props`, `reset_overrides` and `set_component_link` with validated `ComponentLink` persistence on main components, single-step undo, sibling-isolated override updates and linked import codegen in `get_jsx` that reverts to inline markup on unlink without shifting canvas pixels. [MCP component unit tests](../apps/editor/src/mcp-components.test.ts) and [browser tests](../apps/editor/e2e/mcp-components.spec.ts) verify all three workflows.
 
+## Sandboxed web page snapshot capture
+
+Draftroom now imports stylesheet-backed HTML snapshots into editable native layers via the **Import web snapshot** dialog or HTML paste/file-open. The [snapshot importer](../apps/editor/src/import-snapshot.ts) strips scripts, event handlers, iframes and external subresources under a strict CSP, measures computed styles and bounds inside a script-blocked offscreen iframe at desktop (1440), laptop (1280), tablet (768), mobile (390) or custom widths, and commits native frames, flex/grid layouts, typography, paints, borders, shadows, images and SVGs in one undoable step. [Snapshot unit tests](../apps/editor/src/import-snapshot.test.ts) and [browser tests](../apps/editor/e2e/web-snapshot.spec.ts) verify desktop and responsive mobile `@media` capture, editing, reload, undo and script/network blocking.
+
+## Offline SVG, image, animated GIF and MCP artwork generation
+
+The header **Generate** panel (`apps/editor/src/generate-panel.tsx`) and edit-enabled MCP tools now generate deterministic offline raster PNG artwork (including prompt-driven edits to a selected image fill), editable native SVG `Path` layers with live pen anchors, and multi-frame LZW-encoded animated GIF artwork with playback controls, aspect ratio/style/motion selectors, cancellation, error recovery and single-step undo. Read-only MCP sessions reject generation requests cleanly. [Artwork generation unit tests](../apps/editor/src/generate-art.test.ts) (including an independent LZW GIF decoder) and [browser tests](../apps/editor/e2e/generate.spec.ts) verify all four workflows.
+
 ## Next
 
-Integrate the remaining 4 parallel workstreams (`import.web-snapshot`, `text.rich-ranges`, `import.generate-*` / `mcp.image-generation` and `documents.safari-viewing`) and run the full end-to-end verification suite. Team workspaces and collaboration remain outside version one.
+Integrate the remaining 2 parallel workstreams (`text.rich-ranges` and `documents.safari-viewing`) and run the full end-to-end verification suite across `main`. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

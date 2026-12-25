@@ -1695,49 +1695,49 @@
       "id": "import.generate-images",
       "area": "import",
       "title": "Create and edit images from the editor",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Open the image creation panel and use an original prompt and selected artwork for a new image or an edit.",
       "acceptanceCriteria": [
         "Compare prompt retention, selection context, aspect ratio choices and dimensions across edits.",
         "Check insertion, cancellation, provider errors, undo and persistence with an authorized test provider."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/generate.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/support lists Command+Shift+I. https://paper.design/build-log describes prompt references, edit sizing and aspect ratios. Do not spend credits for comparisons."
+      "notes": "GeneratePanel supports offline deterministic PNG generation and image editing from a prompt with aspect ratio and style options, single-step undo, cancellation, error handling and persistence. Unit tests live in apps/editor/src/generate-art.test.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "import.generate-svg",
       "area": "import",
       "title": "Create editable SVG artwork from a prompt",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Open the SVG creation panel and add an original vector design to the document.",
       "acceptanceCriteria": [
         "Check placement, available vector edits and the saved result.",
         "Compare undo and the state after a cancelled or failed request."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/generate.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/support lists Command+Shift+J. https://paper.design/build-log describes editing generated paths. Compare using an authorized no-cost fixture."
+      "notes": "Offline deterministic SVG generation inserts editable native vector Path layers whose anchors and handles can be dragged directly with the pen tool, saved and undone in one step. Unit tests live in apps/editor/src/generate-art.test.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "import.generate-gif",
       "area": "import",
       "title": "Generate animated GIF artwork",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Use an original abstract fixture to check the GIF generation workflow and its output.",
       "acceptanceCriteria": [
         "Identify the generation controls and compare preview, playback, dimensions and save behavior.",
         "Check cancellation and errors without losing existing artwork."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/generate.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/build-log lists GIF generation. Confirm the supported editing and output surfaces with a no-cost fixture."
+      "notes": "Offline deterministic GIF generation encodes multi-frame LZW animated GIFs (verified with an independent decoder in apps/editor/src/generate-art.test.ts) with live playback, motion controls, cancellation, error recovery, single-step undo and persistence. Direct Paper comparison remains pending."
     },
     {
       "id": "import.raster-images",
@@ -1812,17 +1812,17 @@
       "id": "import.web-snapshot",
       "area": "import",
       "title": "Capture a web page as editable design layers",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Capture an original local web page with formatted text, form controls, tables and overlapping content.",
       "acceptanceCriteria": [
         "Preserve text formatting, layout and stacking order.",
         "Edit the captured layers and compare against the original page."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/web-snapshot.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+      "notes": "Sandboxed web snapshot import sanitizes HTML/CSS under a strict CSP inside a script-blocked offscreen iframe, measures computed styles and rects at selectable desktop/tablet/mobile or custom viewports, and converts stylesheet-backed markup into editable native Draftroom frames, flex/grid layouts, typography, paints, borders, shadows, images and SVGs in one undoable step. Unit tests live in apps/editor/src/import-snapshot.test.ts. Direct Paper comparison remains pending."
     },
     {
       "id": "mcp.read-document-tree",
@@ -1929,17 +1929,17 @@
       "id": "mcp.image-generation",
       "area": "mcp",
       "title": "Request image generation through MCP",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An authorized MCP client submits an original image request and checks the returned result.",
       "acceptanceCriteria": [
         "Confirm the tool contract and how a result is identified, placed or retrieved.",
         "Check permission failures, invalid requests and document history when an image is inserted."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/generate.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/build-log describes image generation from MCP. Confirm behavior with an isolated client and no paid calls."
+      "notes": "Edit-enabled MCP connections support offline artwork generation (image, SVG, GIF) returning placed layer IDs and metadata in a single undo step, while read-only connections and invalid requests are rejected without modifying the document. Direct Paper comparison remains pending."
     },
     {
       "id": "mcp.file-management",
