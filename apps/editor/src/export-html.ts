@@ -4,9 +4,17 @@ import { hasStack, stackMetadata } from "./stack-style.ts";
 import { imageMetadata } from "./image-fill.ts";
 import { borderOverlay } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
-import { typographyOf, type Camera, type Layer } from "@draftroom/core";
+import {
+  isBreakpointArtboard,
+  resizeArtboardToWidth,
+  sortBreakpoints,
+  typographyOf,
+  type Camera,
+  type Layer,
+  type LayerId,
+} from "@draftroom/core";
 import type { CSSProperties } from "react";
-import type { Scene } from "./geometry.ts";
+import { indexScene, type Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { textBox, typeStyle } from "./typography.ts";
@@ -61,7 +69,168 @@ export type SampleViewport = {
   readonly background: string;
 };
 
+function formatPx(value: number): string {
+  return String(Number(value.toFixed(2))) + "px";
+}
+
+function safeComment(label: string): string {
+  return label.replaceAll("*/", "* /").replaceAll(/[\r\n]+/g, " ");
+}
+
+function collectVisibleSubtree(scene: Scene, root: Layer): Layer[] {
+  const result: Layer[] = [];
+  const stack: Layer[] = [root];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (current === undefined) break;
+    result.push(current);
+    const children = scene.children.get(current.id);
+
+    if (children === undefined) continue;
+
+    for (let index = children.length - 1; index >= 0; index--) {
+      const child = children[index];
+
+      if (child !== undefined && !child.hidden) stack.push(child);
+    }
+  }
+
+  return result;
+}
+
+type ResponsiveExport = {
+  readonly scene: Scene;
+  readonly root: Layer;
+  readonly targets: ReadonlyMap<
+    LayerId,
+    { readonly token: string; readonly varyX: boolean; readonly varyWidth: boolean }
+  >;
+  readonly css: string;
+};
+
+function buildResponsiveExport(scene: Scene, source: Layer): ResponsiveExport | undefined {
+  if (
+    !isBreakpointArtboard(source) ||
+    source.breakpoints === undefined ||
+    source.breakpoints.length === 0
+  )
+    return undefined;
+
+  const descending = sortBreakpoints(source.breakpoints).toReversed();
+  const widest = descending[0]?.width ?? source.width;
+  const baseWidth = Math.max(source.width, widest);
+  const subtree = collectVisibleSubtree(scene, source);
+
+  const baseSheet = resizeArtboardToWidth(
+    { version: 1, name: source.name, layers: subtree },
+    source.id,
+    baseWidth,
+  );
+
+  const baseScene = indexScene(baseSheet);
+  const baseRoot = baseScene.byId.get(source.id) ?? source;
+  const baseById = new Map(baseSheet.layers.map((item) => [item.id, item]));
+
+  const variantSheets = descending.map((breakpoint) => ({
+    breakpoint,
+    byId: new Map(
+      resizeArtboardToWidth(baseSheet, source.id, breakpoint.width).layers.map((item) => [
+        item.id,
+        item,
+      ]),
+    ),
+  }));
+
+  const targets = new Map<
+    LayerId,
+    { readonly token: string; readonly varyX: boolean; readonly varyWidth: boolean }
+  >();
+
+  let targetIndex = 0;
+
+  for (const item of baseSheet.layers.slice(1)) {
+    if (item.pins == null) continue;
+    let varyX = false;
+    let varyWidth = false;
+
+    for (const variant of variantSheets) {
+      const next = variant.byId.get(item.id);
+
+      if (next === undefined) continue;
+
+      if (next.x !== item.x) varyX = true;
+
+      if (next.width !== item.width) varyWidth = true;
+    }
+
+    if (varyX || varyWidth) {
+      targets.set(item.id, { token: "bp-" + String(targetIndex++), varyX, varyWidth });
+    }
+  }
+
+  const lines: string[] = [
+    ".draftroom-artboard {",
+    "  width: " + formatPx(baseWidth) + ";",
+    "  max-width: 100%;",
+    "}",
+  ];
+
+  for (const [id, target] of targets) {
+    const base = baseById.get(id);
+
+    if (base === undefined) continue;
+    const decls: string[] = [];
+
+    if (target.varyX) decls.push("  left: " + formatPx(base.x) + ";");
+
+    if (target.varyWidth) decls.push("  width: " + formatPx(base.width) + ";");
+    lines.push('[data-bp-target="' + target.token + '"] {', ...decls, "}");
+  }
+
+  for (const { breakpoint, byId } of variantSheets) {
+    const width = formatPx(breakpoint.width);
+
+    const inner: string[] = [
+      "  .draftroom-artboard {",
+      "    width: " + width + ";",
+      "    max-width: 100%;",
+      "  }",
+    ];
+
+    for (const [id, target] of targets) {
+      const next = byId.get(id);
+
+      if (next === undefined) continue;
+      const decls: string[] = [];
+
+      if (target.varyX) decls.push("    left: " + formatPx(next.x) + ";");
+
+      if (target.varyWidth) decls.push("    width: " + formatPx(next.width) + ";");
+
+      if (decls.length > 0) {
+        inner.push('  [data-bp-target="' + target.token + '"] {', ...decls, "  }");
+      }
+    }
+
+    lines.push(
+      "/* Breakpoint: " + safeComment(breakpoint.label) + " (" + width + ") */",
+      "@media (max-width: " + width + ") {",
+      ...inner,
+      "}",
+    );
+  }
+
+  return { scene: baseScene, root: baseRoot, targets, css: lines.join("\n") };
+}
+
 function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
+  const responsive =
+    target === "html" && !("camera" in source) ? buildResponsiveExport(scene, source) : undefined;
+
+  const activeScene = responsive?.scene ?? scene;
+
   const doc = document.implementation.createHTMLDocument(
     "camera" in source ? "Viewport" : source.name,
   );
@@ -69,6 +238,14 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
   const charset = doc.createElement("meta");
   charset.setAttribute("charset", "utf-8");
   doc.head.prepend(charset);
+
+  if (responsive !== undefined) {
+    const viewport = doc.createElement("meta");
+    viewport.setAttribute("name", "viewport");
+    viewport.setAttribute("content", "width=device-width, initial-scale=1");
+    doc.head.append(viewport);
+  }
+
   doc.body.style.margin = "0";
   const styles = new Set<FaceLoader>();
 
@@ -101,7 +278,18 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
     if (target === "jsx") element.id = node.id;
 
     if (node.locked) element.setAttribute("data-paper-locked", "");
-    style(element, { boxSizing: "border-box", ...layerStyle(node, parent) });
+    const baseLayerStyle = layerStyle(node, parent);
+    const bpTarget = responsive?.targets.get(node.id);
+
+    if (bpTarget !== undefined) {
+      element.setAttribute("data-bp-target", bpTarget.token);
+
+      if (bpTarget.varyX) baseLayerStyle.left = undefined;
+
+      if (bpTarget.varyWidth) baseLayerStyle.width = undefined;
+    }
+
+    style(element, { boxSizing: "border-box", ...baseLayerStyle });
 
     const edge = borderOverlay(node);
 
@@ -122,11 +310,11 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
 
       style(content, frameStyle(node));
 
-      const scroll = target === "image" ? scene.scroll.get(node.id) : undefined;
+      const scroll = target === "image" ? activeScene.scroll.get(node.id) : undefined;
 
       if (target === "image" && node.overflow === "scroll") content.style.overflow = "hidden";
 
-      for (const child of scene.children.get(node.id) ?? []) {
+      for (const child of activeScene.children.get(node.id) ?? []) {
         if (child.hidden) continue;
         const item = branch(child, node);
 
@@ -195,12 +383,23 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
         ")",
     });
 
-    for (const root of scene.children.get(null) ?? []) {
+    for (const root of activeScene.children.get(null) ?? []) {
       if (root.hidden) continue;
       camera.append(branch(root));
     }
 
     selected.append(camera);
+  } else if (responsive !== undefined) {
+    const box = exportBounds(responsive.root);
+    selected = branch(responsive.root);
+    selected.classList.add("draftroom-artboard");
+    selected.style.removeProperty("width");
+    style(selected, {
+      position: "relative",
+      left: responsive.root.x - box.x,
+      top: responsive.root.y - box.y,
+      height: responsive.root.height,
+    });
   } else {
     // A selected child has no parent in the download. Preserve its visible size and rotation.
     const box = exportBounds(source);
@@ -216,7 +415,7 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
 
   doc.body.append(selected);
 
-  return { doc, styles, selected, props };
+  return { doc, styles, selected, props, responsiveCss: responsive?.css };
 }
 
 /** Render one layer subtree or visible viewport into an isolated HTML document. */
@@ -233,7 +432,12 @@ export const standalone = Effect.fn("html.standalone")(function* (
   source: Layer | SampleViewport,
   target: "image" | "html" | "tsx",
 ) {
-  const { doc, styles, selected, props } = yield* renderBranch(scene, source, target);
+  const { doc, styles, selected, props, responsiveCss } = yield* renderBranch(
+    scene,
+    source,
+    target,
+  );
+
   const css = doc.createElement("style");
 
   const fonts = yield* Effect.forEach(
@@ -248,6 +452,7 @@ export const standalone = Effect.fn("html.standalone")(function* (
 
   css.textContent = [
     '[data-final-line]::after { content: "\\200b" }',
+    ...(responsiveCss !== undefined ? [responsiveCss] : []),
     ...new Set(fonts.map((font) => font.license)),
     ...fonts.map((font) => font.css),
   ].join("\n");

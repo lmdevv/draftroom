@@ -2,7 +2,14 @@ import { hasStack, stackStyle } from "./stack-style.ts";
 import { borderOverlay } from "./borders.ts";
 import { Predicate, Struct } from "effect";
 import type { CSSProperties } from "react";
-import { typographyOf, typeStyleOf, type Layer } from "@draftroom/core";
+import {
+  isBreakpointArtboard,
+  resizeArtboardToWidth,
+  sortBreakpoints,
+  typographyOf,
+  typeStyleOf,
+  type Layer,
+} from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { declarations } from "./export-html.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
@@ -16,6 +23,107 @@ function selectorSlug(layer: Layer): string {
     .match(/[\p{L}\p{N}]+/gu);
 
   return runs === null ? layer.kind.toLowerCase() : runs.join("-");
+}
+
+function formatPx(value: number): string {
+  return String(Number(value.toFixed(2))) + "px";
+}
+
+function safeComment(label: string): string {
+  return label.replaceAll("*/", "* /").replaceAll(/[\r\n]+/g, " ");
+}
+
+function collectVisibleSubtree(scene: Scene, root: Layer): Layer[] {
+  const result: Layer[] = [];
+  const stack: Layer[] = [root];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (current === undefined) break;
+    result.push(current);
+    const children = scene.children.get(current.id);
+
+    if (children === undefined) continue;
+
+    for (let index = children.length - 1; index >= 0; index--) {
+      const child = children[index];
+
+      if (child !== undefined && !child.hidden) stack.push(child);
+    }
+  }
+
+  return result;
+}
+
+function breakpointMediaRules(scene: Scene, layer: Layer, rootSelector: string): string[] {
+  if (
+    !isBreakpointArtboard(layer) ||
+    layer.breakpoints === undefined ||
+    layer.breakpoints.length === 0
+  )
+    return [];
+
+  const subtree = collectVisibleSubtree(scene, layer);
+  const baseById = new Map(subtree.map((item) => [item.id, item]));
+  const slugCounts = new Map<string, number>();
+
+  for (const item of subtree.slice(1)) {
+    const slug = selectorSlug(item);
+    slugCounts.set(slug, (slugCounts.get(slug) ?? 0) + 1);
+  }
+
+  const blocks: string[] = [];
+
+  for (const breakpoint of sortBreakpoints(layer.breakpoints).toReversed()) {
+    const resized = resizeArtboardToWidth(
+      { version: 1, name: layer.name, layers: subtree },
+      layer.id,
+      breakpoint.width,
+    );
+
+    const width = formatPx(breakpoint.width);
+
+    const inner: string[] = [
+      "  " + rootSelector + " {",
+      "    width: " + width + ";",
+      "    max-width: 100%;",
+      "  }",
+    ];
+
+    for (const item of resized.layers.slice(1)) {
+      if (item.pins == null) continue;
+      const base = baseById.get(item.id);
+
+      if (base === undefined) continue;
+      const slug = selectorSlug(item);
+
+      if (slugCounts.get(slug) !== 1) continue;
+      const changes: string[] = [];
+
+      if (item.x !== base.x) changes.push("    left: " + formatPx(item.x) + ";");
+
+      if (item.width !== base.width) changes.push("    width: " + formatPx(item.width) + ";");
+
+      if (changes.length > 0) {
+        inner.push("  " + rootSelector + " .layer-" + slug + " {", ...changes, "  }");
+      }
+    }
+
+    blocks.push(
+      "/* Breakpoint: " +
+        safeComment(breakpoint.label) +
+        " (" +
+        width +
+        ") */\n@media (max-width: " +
+        width +
+        ") {\n" +
+        inner.join("\n") +
+        "\n}",
+    );
+  }
+
+  return blocks;
 }
 
 function layerProperties(layer: Layer, parent: Layer | undefined): CSSProperties {
@@ -148,6 +256,11 @@ export function layerCss(scene: Scene, layer: Layer): string {
   const edge = borderOverlay(layer);
   const properties = layerProperties(layer, parent);
 
+  const hasBreakpoints =
+    isBreakpointArtboard(layer) && layer.breakpoints !== undefined && layer.breakpoints.length > 0;
+
+  if (hasBreakpoints && properties.maxWidth === undefined) properties.maxWidth = "100%";
+
   if (edge) properties.overflow = "visible";
 
   const lines = Array.from(declarations(properties), ([property, value]) => {
@@ -175,6 +288,10 @@ export function layerCss(scene: Scene, layer: Layer): string {
       ...Array.from(declarations(edge), ([key, value]) => "  " + key + ": " + value + ";"),
       "}",
     );
+
+  const media = breakpointMediaRules(scene, layer, selector);
+
+  if (media.length > 0) rules.push("", ...media);
 
   return rules.join("\n");
 }

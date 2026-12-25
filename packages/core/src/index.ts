@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Effect, Schema, Struct } from "effect";
 import { updateLayers } from "./resize.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
 import { documentSchema, editableRoots, type Sheet, type Layer, type LayerId } from "./model.ts";
@@ -10,6 +10,27 @@ export { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 export { constrained } from "./resize.ts";
 
 export { importTokens, exportTokens } from "./token-file.ts";
+
+export {
+  Breakpoint,
+  BreakpointId,
+  BreakpointError,
+  defaultBreakpointPresets,
+  isBreakpointArtboard,
+  activeBreakpointOf,
+  sortBreakpoints,
+  validLayerBreakpoints,
+  validDocumentBreakpoints,
+  resizeArtboardToWidth,
+  addBreakpoint,
+  updateBreakpoint,
+  removeBreakpoint,
+  selectBreakpoint,
+  changeBreakpoint,
+  type BreakpointInput,
+  type BreakpointPatch,
+  type BreakpointCommand,
+} from "./breakpoints.ts";
 
 export { changeTheme, type ThemeCommand } from "./themes.ts";
 
@@ -193,8 +214,10 @@ function applyPlacement(
       ? null
       : (layer.pins ?? (inStack ? ({ horizontal: "start", vertical: "start" } as const) : null));
 
+  const base = parent === null ? layer : Struct.omit(layer, ["breakpoints", "activeBreakpoint"]);
+
   let next: Layer = {
-    ...layer,
+    ...base,
     parent,
     x: placement.x,
     y: placement.y,
@@ -280,7 +303,8 @@ function wrap(doc: Sheet, command: Extract<Command, { kind: "wrap" }>): Sheet {
 
     if (pose !== undefined) {
       at = rest.length;
-      const child = { ...layer, ...pose, parent: frame.id };
+      const base = Struct.omit(layer, ["breakpoints", "activeBreakpoint"]);
+      const child = { ...base, ...pose, parent: frame.id };
       moved.push(flex ? { ...child, pins: null } : child);
     } else if (tree.has(layer.id)) moved.push(layer);
     else rest.push(layer);

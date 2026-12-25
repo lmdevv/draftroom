@@ -1,3 +1,4 @@
+import { Struct } from "effect";
 import type { Layer, LayerId } from "./model.ts";
 import type { DesignFile } from "./pages.ts";
 
@@ -24,8 +25,14 @@ export function copyLayers(
 
     if (parent === undefined) {
       roots.push(id);
-      const { pins: _pins, ...rest } = layer;
-      layers.push({ ...rest, ...place(layer), id });
+      const placed = place(layer);
+
+      const base =
+        placed.parent === null
+          ? Struct.omit(layer, ["pins"])
+          : Struct.omit(layer, ["pins", "breakpoints", "activeBreakpoint"]);
+
+      layers.push({ ...base, ...placed, id });
     } else {
       layers.push({ ...layer, id, parent });
     }

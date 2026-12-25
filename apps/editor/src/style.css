@@ -389,6 +389,10 @@ main[data-interface="hidden"] {
   font-weight: 500;
   cursor: grab;
 }
+.caption:has(.caption-breakpoint) {
+  display: inline-flex;
+  align-items: center;
+}
 .caption-activity {
   display: inline-block;
   margin-right: 5px;
