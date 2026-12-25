@@ -32,3 +32,10 @@ The React best practices, performance optimization and debugging guides under `.
 ## Inter Variable
 
 The editor uses [Inter](https://github.com/rsms/inter) from `@fontsource-variable/inter`. HTML downloads that embed Inter include the package’s copyright notice and SIL Open Font License 1.1 in the stylesheet.
+
+## Google Brotli (RFC 7932 static dictionary)
+
+- **Source:** https://github.com/google/brotli (IETF RFC 7932 Appendix A)
+- **License:** MIT
+- **Copyright:** Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors
+- **Scope:** `apps/editor/src/brotli-dict.ts` embeds the 122,784-byte RFC 7932 Appendix A static dictionary (deflate-raw compressed) and Section 8 static transform table for client-side WOFF2 decompression when `DecompressionStream("brotli")` is unavailable. `apps/editor/src/brotli-decode.ts` was written from scratch directly from RFC 7932 and was not adapted from existing code.

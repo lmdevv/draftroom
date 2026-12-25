@@ -228,7 +228,7 @@ export const embedGoogleFaces = Effect.fn("googleFonts.embedExport")(function* (
 
     for (const face of freshFaces) emittedUrls.add(face.url);
 
-    const license = googleLicenseComment(displayFamily, entry?.license ?? "OFL");
+    const license = entry !== undefined ? googleLicenseComment(displayFamily, entry.license) : "";
 
     const rules = freshFaces.map((face) => {
       const { mime, format } = detectFontFormat(face.bytes);

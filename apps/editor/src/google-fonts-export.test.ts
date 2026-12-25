@@ -199,4 +199,34 @@ describe("Google Fonts export privacy", () => {
       expect(disabledResult).toEqual({ fonts: [], missing: ["Lora", "Ubuntu"] });
     });
   });
+
+  it("omits license comments when exporting a family absent from the catalog", async () => {
+    const faceBytes = Uint8Array.from([0x77, 0x4f, 0x46, 0x32, 0x01, 0x02]);
+    const base = "http://127.0.0.1:4323";
+
+    globalThis.fetch = async (input) => {
+      const url = input instanceof URL ? input.href : input instanceof Request ? input.url : input;
+
+      if (url.includes("/css2?")) {
+        return new Response(
+          `@font-face { font-family: 'Uncatalogued Specimen'; font-style: normal; font-weight: 400; src: url(${base}/uncatalogued.woff2) format('woff2'); unicode-range: U+0000-00FF; }`,
+          { status: 200, headers: { "content-type": "text/css" } },
+        );
+      }
+
+      return new Response(faceBytes, { status: 200 });
+    };
+
+    const faces = new Map<string, GoogleExportFace>([
+      [
+        "uncatalogued specimen|normal|400",
+        { family: "Uncatalogued Specimen", style: "normal", weight: 400, text: "Hello" },
+      ],
+    ]);
+
+    const result = await Effect.runPromise(embedGoogleFaces(faces, { baseUrl: base }));
+    expect(result.missing).toEqual([]);
+    expect(result.fonts).toHaveLength(1);
+    expect(result.fonts[0]?.license).toBe("");
+  });
 });
