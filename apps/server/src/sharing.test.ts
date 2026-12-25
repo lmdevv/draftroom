@@ -1419,4 +1419,218 @@ describe("sharing, roles, invitations, and security enforcement", () => {
 
     assert.strictEqual(guestUpdatePresence.peer.isGuest, true);
   });
+
+  it("refuses live duplicate clientId from another principal and supersedes stale socket for same authenticated member", async () => {
+    const decodeProbe = Schema.decodeUnknownSync(
+      Schema.Struct({ principalId: Schema.NullOr(Schema.String) }),
+    );
+
+    const { server } = await spawn({
+      onHttpRequest: (req, res, ctx) => {
+        const parsedUrl = new URL(req.url ?? "/", "http://127.0.0.1");
+
+        if (parsedUrl.pathname === "/test/identity") {
+          const rId = parsedUrl.searchParams.get("roomId");
+          const cId = parsedUrl.searchParams.get("clientId");
+
+          const identity =
+            rId !== null && cId !== null
+              ? ctx.getConnectionIdentity(RoomId.make(rId), ClientId.make(cId))
+              : undefined;
+
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ principalId: identity?.principalId ?? null }));
+
+          return true;
+        }
+
+        return false;
+      },
+    });
+
+    async function probeIdentity(roomId: RoomId, clientId: ClientId): Promise<string | null> {
+      const resp = await fetch(
+        server.url +
+          "/test/identity?roomId=" +
+          encodeURIComponent(roomId) +
+          "&clientId=" +
+          encodeURIComponent(clientId),
+      );
+
+      assert.strictEqual(resp.status, 200);
+
+      return decodeProbe(await resp.json()).principalId;
+    }
+
+    const doc = starterDesign();
+    const pageId = doc.pages[0].id;
+    const room = await createSharedRoom(server, doc, "anyone");
+
+    // Invite Bob as Editor.
+    await fetch(server.url + "/api/rooms/" + room.roomId + "/invitations", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({
+        recipients: [{ email: "bob-cid@example.test", displayName: "Bob", role: "editor" }],
+      }),
+    });
+
+    const sent = await Effect.runPromise(server.mailSender.readSent);
+    const bobInviteToken = extractInviteTokenFromUrl(sent[0]?.inviteUrl ?? "");
+
+    const acceptResp = await fetch(server.url + "/api/invitations/accept", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        Authorization: "Bearer " + bobInviteToken,
+      },
+    });
+
+    const bob = decodeAcceptInvite(await acceptResp.json());
+
+    // 1. Alice joins with clientId "shared-tab".
+    const aliceSock1 = connect(server.wsUrl);
+    await aliceSock1.open();
+
+    aliceSock1.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("shared-tab"),
+        token: room.sessionToken,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Alice Admin", pageId),
+      }),
+    );
+
+    await aliceSock1.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Alice1 Welcome",
+    );
+
+    const aliceId = await probeIdentity(room.roomId, ClientId.make("shared-tab"));
+    assert.strictEqual(aliceId, room.member.principalId);
+
+    // 2. Guest attempts to hijack Alice's live clientId -> refused with 4409.
+    const hijackGuest = connect(server.wsUrl);
+    await hijackGuest.open();
+
+    hijackGuest.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("shared-tab"),
+        token: room.shareLink.token,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Guest", pageId),
+      }),
+    );
+
+    const hijackMsg = await hijackGuest.next();
+
+    if (!Predicate.isTagged(hijackMsg, "ServerError")) {
+      assert.fail("Duplicate clientId from guest must be rejected with ServerError");
+    }
+
+    assert.strictEqual(hijackMsg.code, "Unauthorized");
+    const hijackClose = await hijackGuest.waitClose();
+    assert.strictEqual(hijackClose.code, 4409);
+
+    // 3. Another team member (Bob) attempts to hijack Alice's live clientId -> refused with 4409.
+    const hijackBob = connect(server.wsUrl);
+    await hijackBob.open();
+
+    hijackBob.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("shared-tab"),
+        token: bob.sessionToken,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Bob", pageId),
+      }),
+    );
+
+    const bobHijackMsg = await hijackBob.next();
+
+    if (!Predicate.isTagged(bobHijackMsg, "ServerError")) {
+      assert.fail("Duplicate clientId from another member must be rejected with ServerError");
+    }
+
+    assert.strictEqual(bobHijackMsg.code, "Unauthorized");
+    const bobHijackClose = await hijackBob.waitClose();
+    assert.strictEqual(bobHijackClose.code, 4409);
+
+    // 4. Two anonymous guests cannot share a live clientId.
+    const guest1 = connect(server.wsUrl);
+    await guest1.open();
+
+    guest1.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("guest-tab"),
+        token: room.shareLink.token,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Guest One", pageId),
+      }),
+    );
+
+    await guest1.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Guest1 Welcome",
+    );
+
+    const guest2 = connect(server.wsUrl);
+    await guest2.open();
+
+    guest2.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("guest-tab"),
+        token: room.shareLink.token,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Guest Two", pageId),
+      }),
+    );
+
+    const guest2Msg = await guest2.next();
+
+    if (!Predicate.isTagged(guest2Msg, "ServerError")) {
+      assert.fail("Anonymous guest duplicate clientId must be rejected with ServerError");
+    }
+
+    assert.strictEqual(guest2Msg.code, "Unauthorized");
+    const guest2Close = await guest2.waitClose();
+    assert.strictEqual(guest2Close.code, 4409);
+
+    // 5. Same authenticated member (Alice) reconnecting with the same clientId supersedes the stale socket cleanly.
+    const aliceSock2 = connect(server.wsUrl);
+    await aliceSock2.open();
+
+    aliceSock2.send(
+      ClientMessage.cases.Join.make({
+        roomId: room.roomId,
+        clientId: ClientId.make("shared-tab"),
+        token: room.sessionToken,
+        lastSeq: ServerSeq.make(0),
+        presence: makePresence("Alice Admin", pageId),
+      }),
+    );
+
+    await aliceSock2.nextWhere(
+      (msg): msg is Extract<ServerMessage, { readonly _tag: "Welcome" }> =>
+        Predicate.isTagged(msg, "Welcome"),
+      "Alice2 Welcome",
+    );
+
+    const oldAliceClose = await aliceSock1.waitClose();
+    assert.strictEqual(oldAliceClose.code, 4000);
+    assert.strictEqual(
+      await probeIdentity(room.roomId, ClientId.make("shared-tab")),
+      room.member.principalId,
+    );
+  });
 });

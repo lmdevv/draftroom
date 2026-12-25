@@ -466,6 +466,60 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     sendServerError(client.socket, "LinkExpired", message, 4401);
   }
 
+  function findClientsById(roomId: RoomId, clientId: ClientId): RoomClient[] {
+    const connected = rooms.get(roomId);
+
+    if (connected === undefined) return [];
+    const matches: RoomClient[] = [];
+
+    for (const member of connected) {
+      if (member.clientId === clientId && !member.revoked) matches.push(member);
+    }
+
+    return matches;
+  }
+
+  function canSupersedeClient(
+    existing: RoomClient,
+    incoming: {
+      readonly identity: Access.ConnectionIdentity;
+      readonly authSource: Access.AuthSource;
+    },
+  ): boolean {
+    if (existing.authSource.kind === "member" && incoming.authSource.kind === "member") {
+      return existing.identity.principalId === incoming.identity.principalId;
+    }
+
+    if (existing.authSource.kind === "roomToken" && incoming.authSource.kind === "roomToken") {
+      return (
+        existing.authSource.tokenHash === incoming.authSource.tokenHash &&
+        existing.identity.principalId === incoming.identity.principalId
+      );
+    }
+
+    return false;
+  }
+
+  function supersedeClient(existing: RoomClient): void {
+    existing.revoked = true;
+    const members = rooms.get(existing.roomId);
+    members?.delete(existing);
+
+    for (const agentId of existing.agents.keys()) {
+      broadcast(
+        existing.roomId,
+        ServerMessage.cases.PeerLeft.make({ clientId: agentId }),
+        existing,
+      );
+    }
+
+    existing.agents.clear();
+
+    if (existing.socket.readyState === WebSocket.OPEN) {
+      existing.socket.close(4000, "Superseded");
+    }
+  }
+
   function getConnectionIdentity(
     roomId: RoomId,
     clientId: ClientId,
@@ -475,7 +529,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     if (membersSet === undefined) return undefined;
 
     for (const member of membersSet) {
-      if (!member.pendingJoin && member.clientId === clientId) return member.identity;
+      if (!member.pendingJoin && !member.revoked && member.clientId === clientId) {
+        return member.identity;
+      }
     }
 
     return undefined;
@@ -680,6 +736,26 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               return;
             }
 
+            const preExistingConflicts = findClientsById(roomId, clientId).filter(
+              (existing) =>
+                !canSupersedeClient(existing, {
+                  identity: grantResult.grant,
+                  authSource: grantResult.grant.authSource,
+                }),
+            );
+
+            if (preExistingConflicts.length > 0) {
+              aborted = true;
+              sendServerError(
+                socket,
+                "Unauthorized",
+                "Client ID is already in use by another collaborator.",
+                4409,
+              );
+
+              return;
+            }
+
             if (options.onBeforeLoadRoom !== undefined) {
               await options.onBeforeLoadRoom(roomId);
             }
@@ -724,6 +800,23 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               isAnonymous: grant.isAnonymous,
               ...(grant.email !== undefined && { email: grant.email }),
             };
+
+            const postLoadConflicts = findClientsById(roomId, clientId).filter(
+              (existing) =>
+                !canSupersedeClient(existing, { identity, authSource: grant.authSource }),
+            );
+
+            if (postLoadConflicts.length > 0) {
+              aborted = true;
+              sendServerError(
+                socket,
+                "Unauthorized",
+                "Client ID is already in use by another collaborator.",
+                4409,
+              );
+
+              return;
+            }
 
             const peerPresence = toPeerPresence(clientId, presence, {
               identity,
@@ -822,6 +915,34 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
               return;
             }
+
+            const existingSameId = findClientsById(roomId, clientId).filter(
+              (other) => other !== client,
+            );
+
+            if (
+              existingSameId.some(
+                (other) =>
+                  !canSupersedeClient(other, {
+                    identity: client.identity,
+                    authSource: client.authSource,
+                  }),
+              )
+            ) {
+              removeClient(client);
+              activeClient = null;
+              aborted = true;
+              sendServerError(
+                socket,
+                "Unauthorized",
+                "Client ID is already in use by another collaborator.",
+                4409,
+              );
+
+              return;
+            }
+
+            for (const stale of existingSameId) supersedeClient(stale);
 
             client.pendingJoin = false;
             const peers = listPeers(roomId, client);
@@ -960,6 +1081,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
         },
         AgentPresence: async ({ agentId, presence }) => {
           if (!consumeRate(client.presenceBucket, maxPresencePerSecond, Date.now())) return;
+
+          if (findClientsById(client.roomId, agentId).length > 0) return;
 
           if (presence === null) {
             if (client.agents.delete(agentId)) {
