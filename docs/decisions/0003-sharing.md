@@ -99,3 +99,23 @@ Every document mutation is authorized on the server against the live connection'
 - Pasted recipient lists (commas, semicolons, newlines, and `Name <email>` forms) are parsed by a pure tokenizer in `@draftroom/core`, classifying valid unique entries, duplicate entries (in-batch, existing member, or pending invitation), and malformed entries before sending.
 - Server-side invitation creation deduplicates inside a `BEGIN IMMEDIATE` transaction so an address never receives duplicate active invitations even under concurrent requests.
 - Outgoing invitation messages flow through an Effect `MailSender` service whose default implementation writes `0o600` JSON files to a local mail sink directory instead of sending real email.
+
+### 6. Electron desktop shell compatibility and exact CSP allowances
+
+In the Electron desktop app (`apps/desktop/src/host.ts` and `apps/editor/src/desktop-access.ts`), `location.hash` carries the loopback `desktopKey` UUID. Therefore:
+
+1. **Single `RoomConfig` entry point**: `collab.openRoom(config, options)` (and `parseRoomLink(urlOrHash)`) is the single entry point for entering a collaborative room from a browser URL fragment, the Share dialog, an accepted invitation, or the Electron desktop shell. When `desktopKey !== undefined`, the editor neither parses `location.hash` as a room link nor mutates `location.hash` via `history.replaceState`.
+2. **Clean web share links**: `buildShareLink({ webBaseUrl, roomId, wsUrl, shareToken? })` always strips any existing fragment/query from `webBaseUrl` and constructs an ordinary web URL (`<origin><pathname>#room=<roomId>&server=<wsUrl>[&token=<shareToken>]`) that never includes `desktopKey`.
+3. **Exact `connect-src` CSP entries for a chosen collaboration server (no wildcards)**:
+   `apps/desktop/src/host.ts` currently serves:
+   ```text
+   connect-src 'self' blob: data: ws://<desktopHost>
+   ```
+   When the user chooses a collaboration server origin `S` (parsed via `new URL(S)` and restricted to `http:` or `https:`):
+   - Derive the exact HTTP origin `httpOrigin = parsed.origin` (e.g. `http://127.0.0.1:4176` or `https://collab.example.test:8443`) for `fetch()` calls to `/api/server-info`, `/api/rooms`, `/api/rooms/:roomId/sharing`, `/api/rooms/:roomId/members/:memberId`, `/api/rooms/:roomId/invitations`, `/api/rooms/:roomId/invitations/:invitationId`, `/api/invitations/inspect`, `/api/invitations/accept`, and `/api/sessions/logout`.
+   - Derive the exact WebSocket origin `wsOrigin = (parsed.protocol === "https:" ? "wss://" : "ws://") + parsed.host` (e.g. `ws://127.0.0.1:4176` or `wss://collab.example.test:8443`) for the `/ws` multiplayer socket.
+   - Append only those two exact origins to `connect-src` in `apps/desktop/src/host.ts` (never `*`, `http:`, `https:`, `ws:`, or `wss:`):
+     ```text
+     connect-src 'self' blob: data: ws://<desktopHost> <httpOrigin> <wsOrigin>
+     ```
+   - On the server side, loopback desktop origins (`http://127.0.0.1:<port>`) are already allowed by `loopbackOriginPattern` when connecting to a local server; remote servers must include the exact desktop origin in `ALLOWED_ORIGINS`.
