@@ -2,17 +2,22 @@ import { Redacted } from "effect";
 import { describe, expect, it } from "vitest";
 import {
   applyPatch,
+  canonicalDesignJson,
   ClientId,
   designToReplica,
   diffReplica,
+  fromSheet,
+  isDesign,
   LayerId,
   newLayer,
   OperationSeq,
+  replicaToDesign,
   ServerSeq,
   withSheet,
   apply,
 } from "@draftroom/core";
 import { parseRoomFragment } from "./collab-config.ts";
+import { sample } from "./sample.ts";
 import { session } from "./session.ts";
 
 describe("parseRoomFragment", () => {
@@ -33,6 +38,17 @@ describe("parseRoomFragment", () => {
     expect(parseRoomFragment("")).toBeNull();
     expect(parseRoomFragment("#room=abc")).toBeNull();
     expect(parseRoomFragment("#token=xyz")).toBeNull();
+  });
+});
+
+describe("sample.ts replica round-trip", () => {
+  it("preserves fromSheet(sample) identically across designToReplica and replicaToDesign", () => {
+    const doc = fromSheet(sample);
+    expect(isDesign(doc)).toBe(true);
+    const roundTripped = replicaToDesign(designToReplica(doc), doc.activePageId);
+    expect(isDesign(roundTripped)).toBe(true);
+    expect(canonicalDesignJson(roundTripped)).toBe(canonicalDesignJson(doc));
+    expect(roundTripped).toEqual(doc);
   });
 });
 

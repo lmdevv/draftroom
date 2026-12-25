@@ -38,6 +38,7 @@ import {
 import { PageId, pageList, type DesignFile, type DividerId } from "./pages.ts";
 import { validTextRuns } from "./rich-text.ts";
 import {
+  allLayerFields,
   LayerFieldSet,
   NumberVariableRecord,
   optionalLayerFields,
@@ -93,14 +94,343 @@ export function canonicalDesignJson(design: DesignFile): string {
 
 const equalLayerFieldSet = Schema.toEquivalence(LayerFieldSet);
 
-const equalColorValue = Schema.toEquivalence(
-  Schema.Struct({
-    value: Schema.String,
-    overrides: Schema.optionalKey(
-      Schema.Array(Schema.Struct({ modeId: Schema.String, value: Schema.String })),
-    ),
-  }),
+const equalColorValue = (a: ColorToken["value"], b: ColorToken["value"]): boolean => a === b;
+
+const equalColorOverrides = Schema.toEquivalence(
+  Schema.Array(Schema.Struct({ modeId: Schema.String, value: Schema.String })),
 );
+
+const equalTypographyValue = Schema.toEquivalence(TypographyTokenRecord.fields.value);
+
+const equalTypographyOverrides = Schema.toEquivalence(
+  TypographyTokenRecord.fields.overrides.schema,
+);
+
+const equalNumberValue = (a: NumberVariable["value"], b: NumberVariable["value"]): boolean =>
+  a === b;
+
+const equalNumberOverrides = Schema.toEquivalence(NumberVariableRecord.fields.overrides.schema);
+
+type TokenOverride<Value> = { readonly modeId: ThemeModeId; readonly value: Value };
+
+type GenericTokenRecord<Id extends string, Value> = Token<Id, Value> & {
+  readonly alive: boolean;
+  readonly order: OrderKey;
+};
+
+type TokenFamilyOps<Id extends string, Value> = {
+  readonly equalValue: (a: Value, b: Value) => boolean;
+  readonly equalOverrides: (
+    a: readonly TokenOverride<Value>[] | undefined,
+    b: readonly TokenOverride<Value>[] | undefined,
+  ) => boolean;
+  readonly create: (item: Token<Id, Value>, order: OrderKey) => PatchOp;
+  readonly alive: (id: Id, value: boolean) => PatchOp;
+  readonly name: (id: Id, value: string) => PatchOp;
+  readonly alias: (id: Id, value: Id | null) => PatchOp;
+  readonly value: (id: Id, value: Value) => PatchOp;
+  readonly overrides: (id: Id, value: readonly TokenOverride<Value>[] | null) => PatchOp;
+  readonly order: (id: Id, value: OrderKey) => PatchOp;
+};
+
+function equalOptionalArray<T>(
+  eq: (a: readonly T[], b: readonly T[]) => boolean,
+): (a: readonly T[] | undefined, b: readonly T[] | undefined) => boolean {
+  return (a, b) => {
+    if (a === undefined && b === undefined) return true;
+
+    if (a === undefined || b === undefined) return false;
+
+    return eq(a, b);
+  };
+}
+
+const colorTokenOps: TokenFamilyOps<ColorTokenId, ColorToken["value"]> = {
+  equalValue: equalColorValue,
+  equalOverrides: equalOptionalArray(equalColorOverrides),
+  create: (item, order) => ({
+    op: "colorToken.create",
+    id: item.id,
+    name: item.name,
+    ...(item.alias !== undefined && { alias: item.alias }),
+    value: item.value,
+    ...(item.overrides !== undefined && { overrides: item.overrides }),
+    order,
+  }),
+  alive: (id, value) => ({ op: "colorToken.alive", id, value }),
+  name: (id, value) => ({ op: "colorToken.name", id, value }),
+  alias: (id, value) => ({ op: "colorToken.alias", id, value }),
+  value: (id, value) => ({ op: "colorToken.value", id, value }),
+  overrides: (id, value) => ({ op: "colorToken.overrides", id, value }),
+  order: (id, value) => ({ op: "colorToken.order", id, value }),
+};
+
+const typographyTokenOps: TokenFamilyOps<TypographyTokenId, TypographyToken["value"]> = {
+  equalValue: equalTypographyValue,
+  equalOverrides: equalOptionalArray(equalTypographyOverrides),
+  create: (item, order) => ({
+    op: "typographyToken.create",
+    id: item.id,
+    name: item.name,
+    ...(item.alias !== undefined && { alias: item.alias }),
+    value: item.value,
+    ...(item.overrides !== undefined && { overrides: item.overrides }),
+    order,
+  }),
+  alive: (id, value) => ({ op: "typographyToken.alive", id, value }),
+  name: (id, value) => ({ op: "typographyToken.name", id, value }),
+  alias: (id, value) => ({ op: "typographyToken.alias", id, value }),
+  value: (id, value) => ({ op: "typographyToken.value", id, value }),
+  overrides: (id, value) => ({ op: "typographyToken.overrides", id, value }),
+  order: (id, value) => ({ op: "typographyToken.order", id, value }),
+};
+
+const numberVariableOps: TokenFamilyOps<NumberVariableId, NumberVariable["value"]> = {
+  equalValue: equalNumberValue,
+  equalOverrides: equalOptionalArray(equalNumberOverrides),
+  create: (item, order) => ({
+    op: "numberVariable.create",
+    id: item.id,
+    name: item.name,
+    ...(item.alias !== undefined && { alias: item.alias }),
+    value: item.value,
+    ...(item.overrides !== undefined && { overrides: item.overrides }),
+    order,
+  }),
+  alive: (id, value) => ({ op: "numberVariable.alive", id, value }),
+  name: (id, value) => ({ op: "numberVariable.name", id, value }),
+  alias: (id, value) => ({ op: "numberVariable.alias", id, value }),
+  value: (id, value) => ({ op: "numberVariable.value", id, value }),
+  overrides: (id, value) => ({ op: "numberVariable.overrides", id, value }),
+  order: (id, value) => ({ op: "numberVariable.order", id, value }),
+};
+
+function populateTokenRecords<Id extends string, Value>(
+  items: readonly Token<Id, Value>[] | undefined,
+  target: Record<Id, GenericTokenRecord<Id, Value>>,
+): void {
+  const list = items ?? [];
+  const keys = initialOrderKeys(list.length);
+
+  for (const [idx, item] of list.entries()) {
+    const order = keys[idx];
+
+    if (order !== undefined) target[item.id] = { ...item, alive: true, order };
+  }
+}
+
+function diffTokenFamily<Id extends string, Value>(
+  before: Readonly<Record<Id, GenericTokenRecord<Id, Value>>>,
+  after: readonly Token<Id, Value>[] | undefined,
+  spec: TokenFamilyOps<Id, Value>,
+  ops: PatchOp[],
+): void {
+  const nextList = after ?? [];
+  const existingOrders = new Map<Id, OrderKey>();
+
+  for (const record of Object.values<GenericTokenRecord<Id, Value>>(before)) {
+    if (record.alive) existingOrders.set(record.id, record.order);
+  }
+
+  const planned = planOrderKeys(
+    nextList.map((item) => item.id),
+    existingOrders,
+  );
+
+  const seen = new Set<Id>();
+
+  for (const item of nextList) {
+    seen.add(item.id);
+    const order = planned.get(item.id);
+
+    if (order === undefined) continue;
+    const prev = before[item.id];
+
+    if (prev === undefined) {
+      ops.push(spec.create(item, order));
+      continue;
+    }
+
+    if (!prev.alive) ops.push(spec.alive(item.id, true));
+
+    if (prev.name !== item.name) ops.push(spec.name(item.id, item.name));
+
+    if ((prev.alias ?? null) !== (item.alias ?? null))
+      ops.push(spec.alias(item.id, item.alias ?? null));
+
+    if (!spec.equalValue(prev.value, item.value)) ops.push(spec.value(item.id, item.value));
+
+    if (!spec.equalOverrides(prev.overrides, item.overrides))
+      ops.push(spec.overrides(item.id, item.overrides ?? null));
+
+    if (prev.order !== order) ops.push(spec.order(item.id, order));
+  }
+
+  for (const prev of Object.values<GenericTokenRecord<Id, Value>>(before)) {
+    if (prev.alive && !seen.has(prev.id)) ops.push(spec.alive(prev.id, false));
+  }
+}
+
+type TokenFieldPatch<Id extends string, Value> =
+  | {
+      readonly kind: "create";
+      readonly id: Id;
+      readonly name: string;
+      readonly alias?: Id;
+      readonly value: Value;
+      readonly overrides?: readonly TokenOverride<Value>[];
+      readonly order: OrderKey;
+    }
+  | { readonly kind: "alive"; readonly id: Id; readonly value: boolean }
+  | { readonly kind: "name"; readonly id: Id; readonly value: string }
+  | { readonly kind: "alias"; readonly id: Id; readonly value: Id | null }
+  | { readonly kind: "value"; readonly id: Id; readonly value: Value }
+  | {
+      readonly kind: "overrides";
+      readonly id: Id;
+      readonly value: readonly TokenOverride<Value>[] | null;
+    }
+  | { readonly kind: "order"; readonly id: Id; readonly value: OrderKey };
+
+function applyTokenMutation<Id extends string, Value>(
+  records: Record<Id, GenericTokenRecord<Id, Value>>,
+  mutation: TokenFieldPatch<Id, Value>,
+): void {
+  if (mutation.kind === "create") {
+    records[mutation.id] = {
+      id: mutation.id,
+      alive: true,
+      name: mutation.name,
+      ...(mutation.alias !== undefined && { alias: mutation.alias }),
+      value: mutation.value,
+      ...(mutation.overrides !== undefined && { overrides: mutation.overrides }),
+      order: mutation.order,
+    };
+
+    return;
+  }
+
+  const cur = records[mutation.id];
+
+  if (cur === undefined) return;
+
+  switch (mutation.kind) {
+    case "alive":
+      records[mutation.id] = { ...cur, alive: mutation.value };
+      break;
+    case "name":
+      records[mutation.id] = { ...cur, name: mutation.value };
+      break;
+    case "alias":
+      records[mutation.id] =
+        mutation.value === null
+          ? {
+              id: cur.id,
+              alive: cur.alive,
+              name: cur.name,
+              value: cur.value,
+              order: cur.order,
+              ...(cur.overrides !== undefined && { overrides: cur.overrides }),
+            }
+          : { ...cur, alias: mutation.value };
+      break;
+    case "value":
+      records[mutation.id] = { ...cur, value: mutation.value };
+      break;
+    case "overrides":
+      records[mutation.id] =
+        mutation.value === null
+          ? {
+              id: cur.id,
+              alive: cur.alive,
+              name: cur.name,
+              value: cur.value,
+              order: cur.order,
+              ...(cur.alias !== undefined && { alias: cur.alias }),
+            }
+          : { ...cur, overrides: mutation.value };
+      break;
+    case "order":
+      records[mutation.id] = { ...cur, order: mutation.value };
+      break;
+  }
+}
+
+type TokenOpDispatch =
+  | {
+      readonly family: "colorToken";
+      readonly mutation: TokenFieldPatch<ColorTokenId, ColorToken["value"]>;
+    }
+  | {
+      readonly family: "typographyToken";
+      readonly mutation: TokenFieldPatch<TypographyTokenId, TypographyToken["value"]>;
+    }
+  | {
+      readonly family: "numberVariable";
+      readonly mutation: TokenFieldPatch<NumberVariableId, NumberVariable["value"]>;
+    };
+
+type TokenPatchOp = Extract<
+  PatchOp,
+  {
+    readonly op: `colorToken.${string}` | `typographyToken.${string}` | `numberVariable.${string}`;
+  }
+>;
+
+function extractTokenOp(op: TokenPatchOp): TokenOpDispatch {
+  switch (op.op) {
+    case "colorToken.create":
+      return { family: "colorToken", mutation: { ...op, kind: "create" } };
+    case "colorToken.alive":
+      return { family: "colorToken", mutation: { kind: "alive", id: op.id, value: op.value } };
+    case "colorToken.name":
+      return { family: "colorToken", mutation: { kind: "name", id: op.id, value: op.value } };
+    case "colorToken.alias":
+      return { family: "colorToken", mutation: { kind: "alias", id: op.id, value: op.value } };
+    case "colorToken.value":
+      return { family: "colorToken", mutation: { kind: "value", id: op.id, value: op.value } };
+    case "colorToken.overrides":
+      return { family: "colorToken", mutation: { kind: "overrides", id: op.id, value: op.value } };
+    case "colorToken.order":
+      return { family: "colorToken", mutation: { kind: "order", id: op.id, value: op.value } };
+    case "typographyToken.create":
+      return { family: "typographyToken", mutation: { ...op, kind: "create" } };
+    case "typographyToken.alive":
+      return { family: "typographyToken", mutation: { kind: "alive", id: op.id, value: op.value } };
+    case "typographyToken.name":
+      return { family: "typographyToken", mutation: { kind: "name", id: op.id, value: op.value } };
+    case "typographyToken.alias":
+      return { family: "typographyToken", mutation: { kind: "alias", id: op.id, value: op.value } };
+    case "typographyToken.value":
+      return { family: "typographyToken", mutation: { kind: "value", id: op.id, value: op.value } };
+    case "typographyToken.overrides":
+      return {
+        family: "typographyToken",
+        mutation: { kind: "overrides", id: op.id, value: op.value },
+      };
+    case "typographyToken.order":
+      return { family: "typographyToken", mutation: { kind: "order", id: op.id, value: op.value } };
+    case "numberVariable.create":
+      return { family: "numberVariable", mutation: { ...op, kind: "create" } };
+    case "numberVariable.alive":
+      return { family: "numberVariable", mutation: { kind: "alive", id: op.id, value: op.value } };
+    case "numberVariable.name":
+      return { family: "numberVariable", mutation: { kind: "name", id: op.id, value: op.value } };
+    case "numberVariable.alias":
+      return { family: "numberVariable", mutation: { kind: "alias", id: op.id, value: op.value } };
+    case "numberVariable.value":
+      return { family: "numberVariable", mutation: { kind: "value", id: op.id, value: op.value } };
+    case "numberVariable.overrides":
+      return {
+        family: "numberVariable",
+        mutation: { kind: "overrides", id: op.id, value: op.value },
+      };
+    case "numberVariable.order":
+      return { family: "numberVariable", mutation: { kind: "order", id: op.id, value: op.value } };
+  }
+
+  return op satisfies never;
+}
 
 function stableCompare(a: string, b: string): number {
   if (a < b) return -1;
@@ -297,34 +627,13 @@ export function designToReplica(design: DesignFile): Replica {
   }
 
   const colorTokens: Record<ColorTokenId, ColorTokenRecord> = {};
-  const colorList = design.colorTokens ?? [];
-  const colorKeys = initialOrderKeys(colorList.length);
-
-  for (const [idx, token] of colorList.entries()) {
-    const order = colorKeys[idx];
-
-    if (order !== undefined) colorTokens[token.id] = { ...token, alive: true, order };
-  }
+  populateTokenRecords(design.colorTokens, colorTokens);
 
   const typographyTokens: Record<TypographyTokenId, TypographyTokenRecord> = {};
-  const typeList = design.typographyTokens ?? [];
-  const typeKeys = initialOrderKeys(typeList.length);
-
-  for (const [idx, token] of typeList.entries()) {
-    const order = typeKeys[idx];
-
-    if (order !== undefined) typographyTokens[token.id] = { ...token, alive: true, order };
-  }
+  populateTokenRecords(design.typographyTokens, typographyTokens);
 
   const numberVariables: Record<NumberVariableId, NumberVariableRecord> = {};
-  const numList = design.numberVariables ?? [];
-  const numKeys = initialOrderKeys(numList.length);
-
-  for (const [idx, variable] of numList.entries()) {
-    const order = numKeys[idx];
-
-    if (order !== undefined) numberVariables[variable.id] = { ...variable, alive: true, order };
-  }
+  populateTokenRecords(design.numberVariables, numberVariables);
 
   const base: Replica = {
     version: 1,
@@ -341,126 +650,110 @@ export function designToReplica(design: DesignFile): Replica {
   return design.themeMode === undefined ? base : { ...base, themeMode: design.themeMode };
 }
 
+type LayerFieldReaders = {
+  readonly [K in keyof LayerFieldsRecord]-?: (
+    fields: LayerFieldsRecord,
+  ) => Extract<LayerFieldSet, { readonly field: K }> | undefined;
+};
+
+/**
+ * Compile-time exhaustive reader table for every top-level `Layer` field (excluding `id`/`parent`).
+ * Adding a field to `Layer` without adding an entry here fails `tsc`.
+ */
+const layerFieldReaders: LayerFieldReaders = {
+  kind: (f) => ({ field: "kind", value: f.kind }),
+  name: (f) => ({ field: "name", value: f.name }),
+  x: (f) => ({ field: "x", value: f.x }),
+  y: (f) => ({ field: "y", value: f.y }),
+  width: (f) => ({ field: "width", value: f.width }),
+  height: (f) => ({ field: "height", value: f.height }),
+  rotation: (f) => ({ field: "rotation", value: f.rotation }),
+  fill: (f) => ({ field: "fill", value: f.fill }),
+  opacity: (f) => ({ field: "opacity", value: f.opacity }),
+  radius: (f) => ({ field: "radius", value: f.radius }),
+  text: (f) => ({ field: "text", value: f.text }),
+  fontSize: (f) => ({ field: "fontSize", value: f.fontSize }),
+  bold: (f) => ({ field: "bold", value: f.bold }),
+  hidden: (f) => ({ field: "hidden", value: f.hidden }),
+  locked: (f) => ({ field: "locked", value: f.locked }),
+  componentId: (f) =>
+    f.componentId === undefined ? undefined : { field: "componentId", value: f.componentId },
+  componentProps: (f) =>
+    f.componentProps === undefined
+      ? undefined
+      : { field: "componentProps", value: f.componentProps },
+  componentLink: (f) =>
+    f.componentLink === undefined ? undefined : { field: "componentLink", value: f.componentLink },
+  variantOf: (f) =>
+    f.variantOf === undefined ? undefined : { field: "variantOf", value: f.variantOf },
+  variantId: (f) =>
+    f.variantId === undefined ? undefined : { field: "variantId", value: f.variantId },
+  variantProps: (f) =>
+    f.variantProps === undefined ? undefined : { field: "variantProps", value: f.variantProps },
+  slotId: (f) => (f.slotId === undefined ? undefined : { field: "slotId", value: f.slotId }),
+  instanceOf: (f) =>
+    f.instanceOf === undefined ? undefined : { field: "instanceOf", value: f.instanceOf },
+  sourceNodeId: (f) =>
+    f.sourceNodeId === undefined ? undefined : { field: "sourceNodeId", value: f.sourceNodeId },
+  overrides: (f) =>
+    f.overrides === undefined ? undefined : { field: "overrides", value: f.overrides },
+  widthSizing: (f) =>
+    f.widthSizing === undefined ? undefined : { field: "widthSizing", value: f.widthSizing },
+  heightSizing: (f) =>
+    f.heightSizing === undefined ? undefined : { field: "heightSizing", value: f.heightSizing },
+  fillStack: (f) =>
+    f.fillStack === undefined ? undefined : { field: "fillStack", value: f.fillStack },
+  fillEnabled: (f) =>
+    f.fillEnabled === undefined ? undefined : { field: "fillEnabled", value: f.fillEnabled },
+  fillOpacity: (f) =>
+    f.fillOpacity === undefined ? undefined : { field: "fillOpacity", value: f.fillOpacity },
+  fillToken: (f) =>
+    f.fillToken === undefined ? undefined : { field: "fillToken", value: f.fillToken },
+  themeMode: (f) =>
+    f.themeMode === undefined ? undefined : { field: "themeMode", value: f.themeMode },
+  numberBindings: (f) =>
+    f.numberBindings === undefined
+      ? undefined
+      : { field: "numberBindings", value: f.numberBindings },
+  border: (f) => (f.border === undefined ? undefined : { field: "border", value: f.border }),
+  textStroke: (f) =>
+    f.textStroke === undefined ? undefined : { field: "textStroke", value: f.textStroke },
+  shadows: (f) => (f.shadows === undefined ? undefined : { field: "shadows", value: f.shadows }),
+  blur: (f) => (f.blur === undefined ? undefined : { field: "blur", value: f.blur }),
+  backdropBlur: (f) =>
+    f.backdropBlur === undefined ? undefined : { field: "backdropBlur", value: f.backdropBlur },
+  blendMode: (f) =>
+    f.blendMode === undefined ? undefined : { field: "blendMode", value: f.blendMode },
+  group: (f) => (f.group === undefined ? undefined : { field: "group", value: f.group }),
+  pins: (f) => (f.pins === undefined ? undefined : { field: "pins", value: f.pins }),
+  layout: (f) => (f.layout === undefined ? undefined : { field: "layout", value: f.layout }),
+  gridCell: (f) =>
+    f.gridCell === undefined ? undefined : { field: "gridCell", value: f.gridCell },
+  layoutGuides: (f) =>
+    f.layoutGuides === undefined ? undefined : { field: "layoutGuides", value: f.layoutGuides },
+  breakpoints: (f) =>
+    f.breakpoints === undefined ? undefined : { field: "breakpoints", value: f.breakpoints },
+  activeBreakpoint: (f) =>
+    f.activeBreakpoint === undefined
+      ? undefined
+      : { field: "activeBreakpoint", value: f.activeBreakpoint },
+  overflow: (f) =>
+    f.overflow === undefined ? undefined : { field: "overflow", value: f.overflow },
+  path: (f) => (f.path === undefined ? undefined : { field: "path", value: f.path }),
+  runs: (f) => (f.runs === undefined ? undefined : { field: "runs", value: f.runs }),
+  typography: (f) =>
+    f.typography === undefined ? undefined : { field: "typography", value: f.typography },
+  typographyToken: (f) =>
+    f.typographyToken === undefined
+      ? undefined
+      : { field: "typographyToken", value: f.typographyToken },
+};
+
 function readLayerField(
   fields: LayerFieldsRecord,
   field: LayerFieldSet["field"],
 ): LayerFieldSet | undefined {
-  switch (field) {
-    case "kind":
-      return { field, value: fields.kind };
-    case "name":
-      return { field, value: fields.name };
-    case "x":
-      return { field, value: fields.x };
-    case "y":
-      return { field, value: fields.y };
-    case "width":
-      return { field, value: fields.width };
-    case "height":
-      return { field, value: fields.height };
-    case "rotation":
-      return { field, value: fields.rotation };
-    case "fill":
-      return { field, value: fields.fill };
-    case "opacity":
-      return { field, value: fields.opacity };
-    case "radius":
-      return { field, value: fields.radius };
-    case "text":
-      return { field, value: fields.text };
-    case "fontSize":
-      return { field, value: fields.fontSize };
-    case "bold":
-      return { field, value: fields.bold };
-    case "hidden":
-      return { field, value: fields.hidden };
-    case "locked":
-      return { field, value: fields.locked };
-    case "componentId":
-      return fields.componentId === undefined ? undefined : { field, value: fields.componentId };
-    case "componentProps":
-      return fields.componentProps === undefined
-        ? undefined
-        : { field, value: fields.componentProps };
-    case "componentLink":
-      return fields.componentLink === undefined
-        ? undefined
-        : { field, value: fields.componentLink };
-    case "variantOf":
-      return fields.variantOf === undefined ? undefined : { field, value: fields.variantOf };
-    case "variantId":
-      return fields.variantId === undefined ? undefined : { field, value: fields.variantId };
-    case "variantProps":
-      return fields.variantProps === undefined ? undefined : { field, value: fields.variantProps };
-    case "slotId":
-      return fields.slotId === undefined ? undefined : { field, value: fields.slotId };
-    case "instanceOf":
-      return fields.instanceOf === undefined ? undefined : { field, value: fields.instanceOf };
-    case "sourceNodeId":
-      return fields.sourceNodeId === undefined ? undefined : { field, value: fields.sourceNodeId };
-    case "overrides":
-      return fields.overrides === undefined ? undefined : { field, value: fields.overrides };
-    case "widthSizing":
-      return fields.widthSizing === undefined ? undefined : { field, value: fields.widthSizing };
-    case "heightSizing":
-      return fields.heightSizing === undefined ? undefined : { field, value: fields.heightSizing };
-    case "fillStack":
-      return fields.fillStack === undefined ? undefined : { field, value: fields.fillStack };
-    case "fillEnabled":
-      return fields.fillEnabled === undefined ? undefined : { field, value: fields.fillEnabled };
-    case "fillOpacity":
-      return fields.fillOpacity === undefined ? undefined : { field, value: fields.fillOpacity };
-    case "fillToken":
-      return fields.fillToken === undefined ? undefined : { field, value: fields.fillToken };
-    case "themeMode":
-      return fields.themeMode === undefined ? undefined : { field, value: fields.themeMode };
-    case "numberBindings":
-      return fields.numberBindings === undefined
-        ? undefined
-        : { field, value: fields.numberBindings };
-    case "border":
-      return fields.border === undefined ? undefined : { field, value: fields.border };
-    case "textStroke":
-      return fields.textStroke === undefined ? undefined : { field, value: fields.textStroke };
-    case "shadows":
-      return fields.shadows === undefined ? undefined : { field, value: fields.shadows };
-    case "blur":
-      return fields.blur === undefined ? undefined : { field, value: fields.blur };
-    case "backdropBlur":
-      return fields.backdropBlur === undefined ? undefined : { field, value: fields.backdropBlur };
-    case "blendMode":
-      return fields.blendMode === undefined ? undefined : { field, value: fields.blendMode };
-    case "group":
-      return fields.group === undefined ? undefined : { field, value: fields.group };
-    case "pins":
-      return fields.pins === undefined ? undefined : { field, value: fields.pins };
-    case "layout":
-      return fields.layout === undefined ? undefined : { field, value: fields.layout };
-    case "gridCell":
-      return fields.gridCell === undefined ? undefined : { field, value: fields.gridCell };
-    case "layoutGuides":
-      return fields.layoutGuides === undefined ? undefined : { field, value: fields.layoutGuides };
-    case "breakpoints":
-      return fields.breakpoints === undefined ? undefined : { field, value: fields.breakpoints };
-    case "activeBreakpoint":
-      return fields.activeBreakpoint === undefined
-        ? undefined
-        : { field, value: fields.activeBreakpoint };
-    case "overflow":
-      return fields.overflow === undefined ? undefined : { field, value: fields.overflow };
-    case "path":
-      return fields.path === undefined ? undefined : { field, value: fields.path };
-    case "runs":
-      return fields.runs === undefined ? undefined : { field, value: fields.runs };
-    case "typography":
-      return fields.typography === undefined ? undefined : { field, value: fields.typography };
-    case "typographyToken":
-      return fields.typographyToken === undefined
-        ? undefined
-        : { field, value: fields.typographyToken };
-  }
-
-  return field satisfies never;
+  return layerFieldReaders[field](fields);
 }
 
 function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFieldsRecord {
@@ -576,44 +869,11 @@ function unsetLayerField(fields: LayerFieldsRecord, field: OptionalLayerField): 
   return Struct.omit(fields, [field]);
 }
 
-const allLayerFieldNames: readonly LayerFieldSet["field"][] = [
-  "kind",
-  "name",
-  "x",
-  "y",
-  "width",
-  "height",
-  "rotation",
-  "fill",
-  "opacity",
-  "radius",
-  "text",
-  "fontSize",
-  "bold",
-  "hidden",
-  "locked",
-  ...optionalLayerFields,
-];
-
 const optionalLayerFieldSet: ReadonlySet<string> = new Set(optionalLayerFields);
 
 function isOptionalLayerField(field: LayerFieldSet["field"]): field is OptionalLayerField {
   return optionalLayerFieldSet.has(field);
 }
-
-const equalTypographyValue = Schema.toEquivalence(
-  Schema.Struct({
-    value: TypographyTokenRecord.fields.value,
-    overrides: TypographyTokenRecord.fields.overrides,
-  }),
-);
-
-const equalNumberValue = Schema.toEquivalence(
-  Schema.Struct({
-    value: NumberVariableRecord.fields.value,
-    overrides: NumberVariableRecord.fields.overrides,
-  }),
-);
 
 /**
  * Compute a minimal `SyncPatch` transforming `before` into `after`, preserving existing
@@ -739,200 +999,10 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
       ops.push({ op: "themeMode.alive", id: prev.id, value: false });
   }
 
-  // Color tokens
-  const nextColors = after.colorTokens ?? [];
-  const existingColorOrders = new Map<ColorTokenId, OrderKey>();
-
-  for (const token of Object.values(before.colorTokens)) {
-    if (token.alive) existingColorOrders.set(token.id, token.order);
-  }
-
-  const plannedColors = planOrderKeys(
-    nextColors.map((t) => t.id),
-    existingColorOrders,
-  );
-
-  const seenColors = new Set<ColorTokenId>();
-
-  for (const token of nextColors) {
-    seenColors.add(token.id);
-    const order = plannedColors.get(token.id);
-
-    if (order === undefined) continue;
-    const prev = before.colorTokens[token.id];
-
-    if (prev === undefined) {
-      ops.push({
-        op: "colorToken.create",
-        id: token.id,
-        name: token.name,
-        ...(token.alias !== undefined && { alias: token.alias }),
-        value: token.value,
-        ...(token.overrides !== undefined && { overrides: token.overrides }),
-        order,
-      });
-    } else {
-      if (!prev.alive) ops.push({ op: "colorToken.alive", id: token.id, value: true });
-
-      if (prev.name !== token.name)
-        ops.push({ op: "colorToken.name", id: token.id, value: token.name });
-
-      if ((prev.alias ?? null) !== (token.alias ?? null))
-        ops.push({ op: "colorToken.alias", id: token.id, value: token.alias ?? null });
-
-      if (prev.value !== token.value)
-        ops.push({ op: "colorToken.value", id: token.id, value: token.value });
-
-      if (
-        !equalColorValue(
-          { value: "", ...(prev.overrides !== undefined && { overrides: prev.overrides }) },
-          { value: "", ...(token.overrides !== undefined && { overrides: token.overrides }) },
-        )
-      )
-        ops.push({ op: "colorToken.overrides", id: token.id, value: token.overrides ?? null });
-
-      if (prev.order !== order) ops.push({ op: "colorToken.order", id: token.id, value: order });
-    }
-  }
-
-  for (const prev of Object.values(before.colorTokens)) {
-    if (prev.alive && !seenColors.has(prev.id))
-      ops.push({ op: "colorToken.alive", id: prev.id, value: false });
-  }
-
-  // Typography tokens
-  const nextTypes = after.typographyTokens ?? [];
-  const existingTypeOrders = new Map<TypographyTokenId, OrderKey>();
-
-  for (const token of Object.values(before.typographyTokens)) {
-    if (token.alive) existingTypeOrders.set(token.id, token.order);
-  }
-
-  const plannedTypes = planOrderKeys(
-    nextTypes.map((t) => t.id),
-    existingTypeOrders,
-  );
-
-  const seenTypes = new Set<TypographyTokenId>();
-
-  for (const token of nextTypes) {
-    seenTypes.add(token.id);
-    const order = plannedTypes.get(token.id);
-
-    if (order === undefined) continue;
-    const prev = before.typographyTokens[token.id];
-
-    if (prev === undefined) {
-      ops.push({
-        op: "typographyToken.create",
-        id: token.id,
-        name: token.name,
-        ...(token.alias !== undefined && { alias: token.alias }),
-        value: token.value,
-        ...(token.overrides !== undefined && { overrides: token.overrides }),
-        order,
-      });
-    } else {
-      if (!prev.alive) ops.push({ op: "typographyToken.alive", id: token.id, value: true });
-
-      if (prev.name !== token.name)
-        ops.push({ op: "typographyToken.name", id: token.id, value: token.name });
-
-      if ((prev.alias ?? null) !== (token.alias ?? null))
-        ops.push({ op: "typographyToken.alias", id: token.id, value: token.alias ?? null });
-
-      if (!equalTypographyValue({ value: prev.value }, { value: token.value }))
-        ops.push({ op: "typographyToken.value", id: token.id, value: token.value });
-
-      if (
-        !equalTypographyValue(
-          {
-            value: token.value,
-            ...(prev.overrides !== undefined && { overrides: prev.overrides }),
-          },
-          {
-            value: token.value,
-            ...(token.overrides !== undefined && { overrides: token.overrides }),
-          },
-        )
-      )
-        ops.push({ op: "typographyToken.overrides", id: token.id, value: token.overrides ?? null });
-
-      if (prev.order !== order)
-        ops.push({ op: "typographyToken.order", id: token.id, value: order });
-    }
-  }
-
-  for (const prev of Object.values(before.typographyTokens)) {
-    if (prev.alive && !seenTypes.has(prev.id))
-      ops.push({ op: "typographyToken.alive", id: prev.id, value: false });
-  }
-
-  // Number variables
-  const nextNums = after.numberVariables ?? [];
-  const existingNumOrders = new Map<NumberVariableId, OrderKey>();
-
-  for (const variable of Object.values(before.numberVariables)) {
-    if (variable.alive) existingNumOrders.set(variable.id, variable.order);
-  }
-
-  const plannedNums = planOrderKeys(
-    nextNums.map((v) => v.id),
-    existingNumOrders,
-  );
-
-  const seenNums = new Set<NumberVariableId>();
-
-  for (const variable of nextNums) {
-    seenNums.add(variable.id);
-    const order = plannedNums.get(variable.id);
-
-    if (order === undefined) continue;
-    const prev = before.numberVariables[variable.id];
-
-    if (prev === undefined) {
-      ops.push({
-        op: "numberVariable.create",
-        id: variable.id,
-        name: variable.name,
-        ...(variable.alias !== undefined && { alias: variable.alias }),
-        value: variable.value,
-        ...(variable.overrides !== undefined && { overrides: variable.overrides }),
-        order,
-      });
-    } else {
-      if (!prev.alive) ops.push({ op: "numberVariable.alive", id: variable.id, value: true });
-
-      if (prev.name !== variable.name)
-        ops.push({ op: "numberVariable.name", id: variable.id, value: variable.name });
-
-      if ((prev.alias ?? null) !== (variable.alias ?? null))
-        ops.push({ op: "numberVariable.alias", id: variable.id, value: variable.alias ?? null });
-
-      if (prev.value !== variable.value)
-        ops.push({ op: "numberVariable.value", id: variable.id, value: variable.value });
-
-      if (
-        !equalNumberValue(
-          { value: 0, ...(prev.overrides !== undefined && { overrides: prev.overrides }) },
-          { value: 0, ...(variable.overrides !== undefined && { overrides: variable.overrides }) },
-        )
-      )
-        ops.push({
-          op: "numberVariable.overrides",
-          id: variable.id,
-          value: variable.overrides ?? null,
-        });
-
-      if (prev.order !== order)
-        ops.push({ op: "numberVariable.order", id: variable.id, value: order });
-    }
-  }
-
-  for (const prev of Object.values(before.numberVariables)) {
-    if (prev.alive && !seenNums.has(prev.id))
-      ops.push({ op: "numberVariable.alive", id: prev.id, value: false });
-  }
+  // Tokens (shared generic path across color tokens, typography tokens, and number variables)
+  diffTokenFamily(before.colorTokens, after.colorTokens, colorTokenOps, ops);
+  diffTokenFamily(before.typographyTokens, after.typographyTokens, typographyTokenOps, ops);
+  diffTokenFamily(before.numberVariables, after.numberVariables, numberVariableOps, ops);
 
   // Layers (grouped by pageId and parent for minimal sibling order-key updates)
   const seenLayers = new Set<LayerId>();
@@ -990,7 +1060,7 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
 
         if (prev.order !== order) ops.push({ op: "layer.order", id: layer.id, value: order });
 
-        for (const field of allLayerFieldNames) {
+        for (const field of allLayerFields) {
           const prevVal = readLayerField(prev.fields, field);
           const nextVal = readLayerField(nextFields, field);
 
@@ -1162,185 +1232,32 @@ export function applyPatch(
       }
 
       case "colorToken.create":
-        colorTokens[op.id] = {
-          id: op.id,
-          alive: true,
-          name: op.name,
-          ...(op.alias !== undefined && { alias: op.alias }),
-          value: op.value,
-          ...(op.overrides !== undefined && { overrides: op.overrides }),
-          order: op.order,
-        };
-        break;
-      case "colorToken.alive": {
-        const cur = colorTokens[op.id];
-
-        if (cur !== undefined) colorTokens[op.id] = { ...cur, alive: op.value };
-        break;
-      }
-
-      case "colorToken.name": {
-        const cur = colorTokens[op.id];
-
-        if (cur !== undefined) colorTokens[op.id] = { ...cur, name: op.value };
-        break;
-      }
-
-      case "colorToken.alias": {
-        const cur = colorTokens[op.id];
-
-        if (cur !== undefined) {
-          colorTokens[op.id] =
-            op.value === null ? Struct.omit(cur, ["alias"]) : { ...cur, alias: op.value };
-        }
-
-        break;
-      }
-
-      case "colorToken.value": {
-        const cur = colorTokens[op.id];
-
-        if (cur !== undefined) colorTokens[op.id] = { ...cur, value: op.value };
-        break;
-      }
-
-      case "colorToken.overrides": {
-        const cur = colorTokens[op.id];
-
-        if (cur !== undefined) {
-          colorTokens[op.id] =
-            op.value === null ? Struct.omit(cur, ["overrides"]) : { ...cur, overrides: op.value };
-        }
-
-        break;
-      }
-
-      case "colorToken.order": {
-        const cur = colorTokens[op.id];
-
-        if (cur !== undefined) colorTokens[op.id] = { ...cur, order: op.value };
-        break;
-      }
-
+      case "colorToken.alive":
+      case "colorToken.name":
+      case "colorToken.alias":
+      case "colorToken.value":
+      case "colorToken.overrides":
+      case "colorToken.order":
       case "typographyToken.create":
-        typographyTokens[op.id] = {
-          id: op.id,
-          alive: true,
-          name: op.name,
-          ...(op.alias !== undefined && { alias: op.alias }),
-          value: op.value,
-          ...(op.overrides !== undefined && { overrides: op.overrides }),
-          order: op.order,
-        };
-        break;
-      case "typographyToken.alive": {
-        const cur = typographyTokens[op.id];
-
-        if (cur !== undefined) typographyTokens[op.id] = { ...cur, alive: op.value };
-        break;
-      }
-
-      case "typographyToken.name": {
-        const cur = typographyTokens[op.id];
-
-        if (cur !== undefined) typographyTokens[op.id] = { ...cur, name: op.value };
-        break;
-      }
-
-      case "typographyToken.alias": {
-        const cur = typographyTokens[op.id];
-
-        if (cur !== undefined) {
-          typographyTokens[op.id] =
-            op.value === null ? Struct.omit(cur, ["alias"]) : { ...cur, alias: op.value };
-        }
-
-        break;
-      }
-
-      case "typographyToken.value": {
-        const cur = typographyTokens[op.id];
-
-        if (cur !== undefined) typographyTokens[op.id] = { ...cur, value: op.value };
-        break;
-      }
-
-      case "typographyToken.overrides": {
-        const cur = typographyTokens[op.id];
-
-        if (cur !== undefined) {
-          typographyTokens[op.id] =
-            op.value === null ? Struct.omit(cur, ["overrides"]) : { ...cur, overrides: op.value };
-        }
-
-        break;
-      }
-
-      case "typographyToken.order": {
-        const cur = typographyTokens[op.id];
-
-        if (cur !== undefined) typographyTokens[op.id] = { ...cur, order: op.value };
-        break;
-      }
-
+      case "typographyToken.alive":
+      case "typographyToken.name":
+      case "typographyToken.alias":
+      case "typographyToken.value":
+      case "typographyToken.overrides":
+      case "typographyToken.order":
       case "numberVariable.create":
-        numberVariables[op.id] = {
-          id: op.id,
-          alive: true,
-          name: op.name,
-          ...(op.alias !== undefined && { alias: op.alias }),
-          value: op.value,
-          ...(op.overrides !== undefined && { overrides: op.overrides }),
-          order: op.order,
-        };
-        break;
-      case "numberVariable.alive": {
-        const cur = numberVariables[op.id];
-
-        if (cur !== undefined) numberVariables[op.id] = { ...cur, alive: op.value };
-        break;
-      }
-
-      case "numberVariable.name": {
-        const cur = numberVariables[op.id];
-
-        if (cur !== undefined) numberVariables[op.id] = { ...cur, name: op.value };
-        break;
-      }
-
-      case "numberVariable.alias": {
-        const cur = numberVariables[op.id];
-
-        if (cur !== undefined) {
-          numberVariables[op.id] =
-            op.value === null ? Struct.omit(cur, ["alias"]) : { ...cur, alias: op.value };
-        }
-
-        break;
-      }
-
-      case "numberVariable.value": {
-        const cur = numberVariables[op.id];
-
-        if (cur !== undefined) numberVariables[op.id] = { ...cur, value: op.value };
-        break;
-      }
-
-      case "numberVariable.overrides": {
-        const cur = numberVariables[op.id];
-
-        if (cur !== undefined) {
-          numberVariables[op.id] =
-            op.value === null ? Struct.omit(cur, ["overrides"]) : { ...cur, overrides: op.value };
-        }
-
-        break;
-      }
-
+      case "numberVariable.alive":
+      case "numberVariable.name":
+      case "numberVariable.alias":
+      case "numberVariable.value":
+      case "numberVariable.overrides":
       case "numberVariable.order": {
-        const cur = numberVariables[op.id];
+        const tokenOp = extractTokenOp(op);
 
-        if (cur !== undefined) numberVariables[op.id] = { ...cur, order: op.value };
+        if (tokenOp.family === "colorToken") applyTokenMutation(colorTokens, tokenOp.mutation);
+        else if (tokenOp.family === "typographyToken")
+          applyTokenMutation(typographyTokens, tokenOp.mutation);
+        else applyTokenMutation(numberVariables, tokenOp.mutation);
         break;
       }
 
@@ -2417,6 +2334,36 @@ export function replicaToDesign(replica: Replica, preferredActivePageId?: PageId
   return normalizeReplica(replica, preferredActivePageId);
 }
 
+/** Generic per-register undo delta shared across all three token families. */
+type TokenRegisterDelta<Id extends string, Value> =
+  | {
+      readonly field: "alive";
+      readonly id: Id;
+      readonly expected: boolean;
+      readonly restore: boolean;
+      readonly snapshot?: GenericTokenRecord<Id, Value>;
+    }
+  | { readonly field: "name"; readonly id: Id; readonly expected: string; readonly restore: string }
+  | {
+      readonly field: "alias";
+      readonly id: Id;
+      readonly expected: Id | null;
+      readonly restore: Id | null;
+    }
+  | { readonly field: "value"; readonly id: Id; readonly expected: Value; readonly restore: Value }
+  | {
+      readonly field: "overrides";
+      readonly id: Id;
+      readonly expected: readonly TokenOverride<Value>[] | null;
+      readonly restore: readonly TokenOverride<Value>[] | null;
+    }
+  | {
+      readonly field: "order";
+      readonly id: Id;
+      readonly expected: OrderKey;
+      readonly restore: OrderKey;
+    };
+
 /** Single-register before/after entry used for operation-based undo and redo. */
 export type RegisterDelta =
   | { readonly kind: "doc.name"; readonly expected: string; readonly restore: string }
@@ -2483,115 +2430,16 @@ export type RegisterDelta =
       readonly restore: OrderKey;
     }
   | {
-      readonly kind: "colorToken.alive";
-      readonly id: ColorTokenId;
-      readonly expected: boolean;
-      readonly restore: boolean;
-      readonly snapshot?: ColorTokenRecord;
+      readonly kind: "colorToken";
+      readonly delta: TokenRegisterDelta<ColorTokenId, ColorToken["value"]>;
     }
   | {
-      readonly kind: "colorToken.name";
-      readonly id: ColorTokenId;
-      readonly expected: string;
-      readonly restore: string;
+      readonly kind: "typographyToken";
+      readonly delta: TokenRegisterDelta<TypographyTokenId, TypographyToken["value"]>;
     }
   | {
-      readonly kind: "colorToken.alias";
-      readonly id: ColorTokenId;
-      readonly expected: ColorTokenId | null;
-      readonly restore: ColorTokenId | null;
-    }
-  | {
-      readonly kind: "colorToken.value";
-      readonly id: ColorTokenId;
-      readonly expected: ColorToken["value"];
-      readonly restore: ColorToken["value"];
-    }
-  | {
-      readonly kind: "colorToken.overrides";
-      readonly id: ColorTokenId;
-      readonly expected: NonNullable<ColorToken["overrides"]> | null;
-      readonly restore: NonNullable<ColorToken["overrides"]> | null;
-    }
-  | {
-      readonly kind: "colorToken.order";
-      readonly id: ColorTokenId;
-      readonly expected: OrderKey;
-      readonly restore: OrderKey;
-    }
-  | {
-      readonly kind: "typographyToken.alive";
-      readonly id: TypographyTokenId;
-      readonly expected: boolean;
-      readonly restore: boolean;
-      readonly snapshot?: TypographyTokenRecord;
-    }
-  | {
-      readonly kind: "typographyToken.name";
-      readonly id: TypographyTokenId;
-      readonly expected: string;
-      readonly restore: string;
-    }
-  | {
-      readonly kind: "typographyToken.alias";
-      readonly id: TypographyTokenId;
-      readonly expected: TypographyTokenId | null;
-      readonly restore: TypographyTokenId | null;
-    }
-  | {
-      readonly kind: "typographyToken.value";
-      readonly id: TypographyTokenId;
-      readonly expected: TypographyToken["value"];
-      readonly restore: TypographyToken["value"];
-    }
-  | {
-      readonly kind: "typographyToken.overrides";
-      readonly id: TypographyTokenId;
-      readonly expected: NonNullable<TypographyToken["overrides"]> | null;
-      readonly restore: NonNullable<TypographyToken["overrides"]> | null;
-    }
-  | {
-      readonly kind: "typographyToken.order";
-      readonly id: TypographyTokenId;
-      readonly expected: OrderKey;
-      readonly restore: OrderKey;
-    }
-  | {
-      readonly kind: "numberVariable.alive";
-      readonly id: NumberVariableId;
-      readonly expected: boolean;
-      readonly restore: boolean;
-      readonly snapshot?: NumberVariableRecord;
-    }
-  | {
-      readonly kind: "numberVariable.name";
-      readonly id: NumberVariableId;
-      readonly expected: string;
-      readonly restore: string;
-    }
-  | {
-      readonly kind: "numberVariable.alias";
-      readonly id: NumberVariableId;
-      readonly expected: NumberVariableId | null;
-      readonly restore: NumberVariableId | null;
-    }
-  | {
-      readonly kind: "numberVariable.value";
-      readonly id: NumberVariableId;
-      readonly expected: NumberVariable["value"];
-      readonly restore: NumberVariable["value"];
-    }
-  | {
-      readonly kind: "numberVariable.overrides";
-      readonly id: NumberVariableId;
-      readonly expected: NonNullable<NumberVariable["overrides"]> | null;
-      readonly restore: NonNullable<NumberVariable["overrides"]> | null;
-    }
-  | {
-      readonly kind: "numberVariable.order";
-      readonly id: NumberVariableId;
-      readonly expected: OrderKey;
-      readonly restore: OrderKey;
+      readonly kind: "numberVariable";
+      readonly delta: TokenRegisterDelta<NumberVariableId, NumberVariable["value"]>;
     }
   | {
       readonly kind: "layer.alive";
@@ -2625,6 +2473,66 @@ export type RegisterDelta =
       readonly expected: LayerFieldSet | null;
       readonly restore: LayerFieldSet | null;
     };
+
+function captureTokenUndoDelta<Id extends string, Value>(
+  records: Readonly<Partial<Record<Id, GenericTokenRecord<Id, Value>>>>,
+  mutation: NoInfer<TokenFieldPatch<Id, Value>>,
+): TokenRegisterDelta<Id, Value> | undefined {
+  if (mutation.kind === "create") {
+    return {
+      field: "alive",
+      id: mutation.id,
+      expected: true,
+      restore: false,
+      snapshot: {
+        id: mutation.id,
+        alive: true,
+        name: mutation.name,
+        ...(mutation.alias !== undefined && { alias: mutation.alias }),
+        value: mutation.value,
+        ...(mutation.overrides !== undefined && { overrides: mutation.overrides }),
+        order: mutation.order,
+      },
+    };
+  }
+
+  const cur = records[mutation.id];
+
+  if (cur === undefined) return undefined;
+
+  switch (mutation.kind) {
+    case "alive":
+      return {
+        field: "alive",
+        id: mutation.id,
+        expected: mutation.value,
+        restore: cur.alive,
+        snapshot: cur,
+      };
+    case "name":
+      return { field: "name", id: mutation.id, expected: mutation.value, restore: cur.name };
+    case "alias":
+      return {
+        field: "alias",
+        id: mutation.id,
+        expected: mutation.value,
+        restore: cur.alias ?? null,
+      };
+    case "value":
+      return { field: "value", id: mutation.id, expected: mutation.value, restore: cur.value };
+    case "overrides":
+      return {
+        field: "overrides",
+        id: mutation.id,
+        expected: mutation.value,
+        restore: cur.overrides ?? null,
+      };
+    case "order":
+      return { field: "order", id: mutation.id, expected: mutation.value, restore: cur.order };
+  }
+
+  return mutation satisfies never;
+}
 
 /**
  * Capture the per-register undo deltas for a local `SyncPatch` applied to `before`.
@@ -2785,322 +2693,40 @@ export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly Re
       }
 
       case "colorToken.create":
-        deltas.push({
-          kind: "colorToken.alive",
-          id: op.id,
-          expected: true,
-          restore: false,
-          snapshot: {
-            id: op.id,
-            alive: true,
-            name: op.name,
-            ...(op.alias !== undefined && { alias: op.alias }),
-            value: op.value,
-            ...(op.overrides !== undefined && { overrides: op.overrides }),
-            order: op.order,
-          },
-        });
-        break;
-      case "colorToken.alive": {
-        const cur = before.colorTokens[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "colorToken.alive",
-            id: op.id,
-            expected: op.value,
-            restore: cur.alive,
-            snapshot: cur,
-          });
-        }
-
-        break;
-      }
-
-      case "colorToken.name": {
-        const cur = before.colorTokens[op.id];
-
-        if (cur !== undefined)
-          deltas.push({
-            kind: "colorToken.name",
-            id: op.id,
-            expected: op.value,
-            restore: cur.name,
-          });
-        break;
-      }
-
-      case "colorToken.alias": {
-        const cur = before.colorTokens[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "colorToken.alias",
-            id: op.id,
-            expected: op.value,
-            restore: cur.alias ?? null,
-          });
-        }
-
-        break;
-      }
-
-      case "colorToken.value": {
-        const cur = before.colorTokens[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "colorToken.value",
-            id: op.id,
-            expected: op.value,
-            restore: cur.value,
-          });
-        }
-
-        break;
-      }
-
-      case "colorToken.overrides": {
-        const cur = before.colorTokens[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "colorToken.overrides",
-            id: op.id,
-            expected: op.value,
-            restore: cur.overrides ?? null,
-          });
-        }
-
-        break;
-      }
-
-      case "colorToken.order": {
-        const cur = before.colorTokens[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "colorToken.order",
-            id: op.id,
-            expected: op.value,
-            restore: cur.order,
-          });
-        }
-
-        break;
-      }
-
+      case "colorToken.alive":
+      case "colorToken.name":
+      case "colorToken.alias":
+      case "colorToken.value":
+      case "colorToken.overrides":
+      case "colorToken.order":
       case "typographyToken.create":
-        deltas.push({
-          kind: "typographyToken.alive",
-          id: op.id,
-          expected: true,
-          restore: false,
-          snapshot: {
-            id: op.id,
-            alive: true,
-            name: op.name,
-            ...(op.alias !== undefined && { alias: op.alias }),
-            value: op.value,
-            ...(op.overrides !== undefined && { overrides: op.overrides }),
-            order: op.order,
-          },
-        });
-        break;
-      case "typographyToken.alive": {
-        const cur = before.typographyTokens[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "typographyToken.alive",
-            id: op.id,
-            expected: op.value,
-            restore: cur.alive,
-            snapshot: cur,
-          });
-        }
-
-        break;
-      }
-
-      case "typographyToken.name": {
-        const cur = before.typographyTokens[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "typographyToken.name",
-            id: op.id,
-            expected: op.value,
-            restore: cur.name,
-          });
-        }
-
-        break;
-      }
-
-      case "typographyToken.alias": {
-        const cur = before.typographyTokens[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "typographyToken.alias",
-            id: op.id,
-            expected: op.value,
-            restore: cur.alias ?? null,
-          });
-        }
-
-        break;
-      }
-
-      case "typographyToken.value": {
-        const cur = before.typographyTokens[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "typographyToken.value",
-            id: op.id,
-            expected: op.value,
-            restore: cur.value,
-          });
-        }
-
-        break;
-      }
-
-      case "typographyToken.overrides": {
-        const cur = before.typographyTokens[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "typographyToken.overrides",
-            id: op.id,
-            expected: op.value,
-            restore: cur.overrides ?? null,
-          });
-        }
-
-        break;
-      }
-
-      case "typographyToken.order": {
-        const cur = before.typographyTokens[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "typographyToken.order",
-            id: op.id,
-            expected: op.value,
-            restore: cur.order,
-          });
-        }
-
-        break;
-      }
-
+      case "typographyToken.alive":
+      case "typographyToken.name":
+      case "typographyToken.alias":
+      case "typographyToken.value":
+      case "typographyToken.overrides":
+      case "typographyToken.order":
       case "numberVariable.create":
-        deltas.push({
-          kind: "numberVariable.alive",
-          id: op.id,
-          expected: true,
-          restore: false,
-          snapshot: {
-            id: op.id,
-            alive: true,
-            name: op.name,
-            ...(op.alias !== undefined && { alias: op.alias }),
-            value: op.value,
-            ...(op.overrides !== undefined && { overrides: op.overrides }),
-            order: op.order,
-          },
-        });
-        break;
-      case "numberVariable.alive": {
-        const cur = before.numberVariables[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "numberVariable.alive",
-            id: op.id,
-            expected: op.value,
-            restore: cur.alive,
-            snapshot: cur,
-          });
-        }
-
-        break;
-      }
-
-      case "numberVariable.name": {
-        const cur = before.numberVariables[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "numberVariable.name",
-            id: op.id,
-            expected: op.value,
-            restore: cur.name,
-          });
-        }
-
-        break;
-      }
-
-      case "numberVariable.alias": {
-        const cur = before.numberVariables[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "numberVariable.alias",
-            id: op.id,
-            expected: op.value,
-            restore: cur.alias ?? null,
-          });
-        }
-
-        break;
-      }
-
-      case "numberVariable.value": {
-        const cur = before.numberVariables[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "numberVariable.value",
-            id: op.id,
-            expected: op.value,
-            restore: cur.value,
-          });
-        }
-
-        break;
-      }
-
-      case "numberVariable.overrides": {
-        const cur = before.numberVariables[op.id];
-
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "numberVariable.overrides",
-            id: op.id,
-            expected: op.value,
-            restore: cur.overrides ?? null,
-          });
-        }
-
-        break;
-      }
-
+      case "numberVariable.alive":
+      case "numberVariable.name":
+      case "numberVariable.alias":
+      case "numberVariable.value":
+      case "numberVariable.overrides":
       case "numberVariable.order": {
-        const cur = before.numberVariables[op.id];
+        const tokenOp = extractTokenOp(op);
 
-        if (cur !== undefined) {
-          deltas.push({
-            kind: "numberVariable.order",
-            id: op.id,
-            expected: op.value,
-            restore: cur.order,
-          });
+        if (tokenOp.family === "colorToken") {
+          const delta = captureTokenUndoDelta(before.colorTokens, tokenOp.mutation);
+
+          if (delta !== undefined) deltas.push({ kind: "colorToken", delta });
+        } else if (tokenOp.family === "typographyToken") {
+          const delta = captureTokenUndoDelta(before.typographyTokens, tokenOp.mutation);
+
+          if (delta !== undefined) deltas.push({ kind: "typographyToken", delta });
+        } else {
+          const delta = captureTokenUndoDelta(before.numberVariables, tokenOp.mutation);
+
+          if (delta !== undefined) deltas.push({ kind: "numberVariable", delta });
         }
 
         break;
@@ -3205,6 +2831,79 @@ export type UndoPatchResult = {
   readonly patch: SyncPatch;
   readonly inverse: readonly RegisterDelta[];
 };
+
+function buildTokenUndoDelta<Id extends string, Value>(
+  records: Readonly<Partial<Record<Id, GenericTokenRecord<Id, Value>>>>,
+  delta: TokenRegisterDelta<Id, Value>,
+  spec: TokenFamilyOps<Id, Value>,
+  ops: PatchOp[],
+): TokenRegisterDelta<Id, Value> | undefined {
+  const cur = records[delta.id];
+
+  switch (delta.field) {
+    case "alive": {
+      const curAlive = cur?.alive ?? false;
+
+      if (curAlive !== delta.expected) return undefined;
+
+      if (delta.restore && cur === undefined && delta.snapshot !== undefined) {
+        ops.push(spec.create(delta.snapshot, delta.snapshot.order));
+      } else {
+        ops.push(spec.alive(delta.id, delta.restore));
+      }
+
+      return {
+        field: "alive",
+        id: delta.id,
+        expected: delta.restore,
+        restore: delta.expected,
+        ...(cur !== undefined
+          ? { snapshot: cur }
+          : delta.snapshot !== undefined
+            ? { snapshot: delta.snapshot }
+            : {}),
+      };
+    }
+
+    case "name":
+      if (cur === undefined || cur.name !== delta.expected) return undefined;
+      ops.push(spec.name(delta.id, delta.restore));
+
+      return { field: "name", id: delta.id, expected: delta.restore, restore: delta.expected };
+
+    case "alias":
+      if (cur === undefined || (cur.alias ?? null) !== delta.expected) return undefined;
+      ops.push(spec.alias(delta.id, delta.restore));
+
+      return { field: "alias", id: delta.id, expected: delta.restore, restore: delta.expected };
+
+    case "value":
+      if (cur === undefined || !spec.equalValue(cur.value, delta.expected)) return undefined;
+      ops.push(spec.value(delta.id, delta.restore));
+
+      return { field: "value", id: delta.id, expected: delta.restore, restore: delta.expected };
+
+    case "overrides":
+      if (cur === undefined || !spec.equalOverrides(cur.overrides, delta.expected ?? undefined))
+        return undefined;
+      ops.push(spec.overrides(delta.id, delta.restore));
+
+      return {
+        field: "overrides",
+        id: delta.id,
+        expected: delta.restore,
+        restore: delta.expected,
+      };
+
+    case "order":
+      if (cur === undefined || cur.order !== delta.expected) return undefined;
+      ops.push(spec.order(delta.id, delta.restore));
+
+      return { field: "order", id: delta.id, expected: delta.restore, restore: delta.expected };
+  }
+
+  return delta satisfies never;
+}
 
 /**
  * Build an undo/redo `SyncPatch` that writes back ONLY registers whose current value in
@@ -3436,372 +3135,34 @@ export function buildUndoPatch(
         break;
       }
 
-      case "colorToken.alive": {
-        const cur = current.colorTokens[delta.id];
-        const curAlive = cur?.alive ?? false;
+      case "colorToken": {
+        const inv = buildTokenUndoDelta(current.colorTokens, delta.delta, colorTokenOps, ops);
 
-        if (curAlive === delta.expected) {
-          if (delta.restore && cur === undefined && delta.snapshot !== undefined) {
-            const snap = delta.snapshot;
-            ops.push({
-              op: "colorToken.create",
-              id: snap.id,
-              name: snap.name,
-              ...(snap.alias !== undefined && { alias: snap.alias }),
-              value: snap.value,
-              ...(snap.overrides !== undefined && { overrides: snap.overrides }),
-              order: snap.order,
-            });
-          } else {
-            ops.push({ op: "colorToken.alive", id: delta.id, value: delta.restore });
-          }
-
-          inverse.push({
-            kind: "colorToken.alive",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-            ...(cur !== undefined
-              ? { snapshot: cur }
-              : delta.snapshot !== undefined
-                ? { snapshot: delta.snapshot }
-                : {}),
-          });
-        }
-
+        if (inv !== undefined) inverse.push({ kind: "colorToken", delta: inv });
         break;
       }
 
-      case "colorToken.name": {
-        const cur = current.colorTokens[delta.id];
+      case "typographyToken": {
+        const inv = buildTokenUndoDelta(
+          current.typographyTokens,
+          delta.delta,
+          typographyTokenOps,
+          ops,
+        );
 
-        if (cur !== undefined && cur.name === delta.expected) {
-          ops.push({ op: "colorToken.name", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "colorToken.name",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
+        if (inv !== undefined) inverse.push({ kind: "typographyToken", delta: inv });
         break;
       }
 
-      case "colorToken.alias": {
-        const cur = current.colorTokens[delta.id];
+      case "numberVariable": {
+        const inv = buildTokenUndoDelta(
+          current.numberVariables,
+          delta.delta,
+          numberVariableOps,
+          ops,
+        );
 
-        if (cur !== undefined && (cur.alias ?? null) === delta.expected) {
-          ops.push({ op: "colorToken.alias", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "colorToken.alias",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
-        break;
-      }
-
-      case "colorToken.value": {
-        const cur = current.colorTokens[delta.id];
-
-        if (cur !== undefined && cur.value === delta.expected) {
-          ops.push({ op: "colorToken.value", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "colorToken.value",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
-        break;
-      }
-
-      case "colorToken.overrides": {
-        const cur = current.colorTokens[delta.id];
-
-        if (
-          cur !== undefined &&
-          equalColorValue(
-            { value: "", ...(cur.overrides !== undefined && { overrides: cur.overrides }) },
-            { value: "", ...(delta.expected !== null && { overrides: delta.expected }) },
-          )
-        ) {
-          ops.push({ op: "colorToken.overrides", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "colorToken.overrides",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
-        break;
-      }
-
-      case "colorToken.order": {
-        const cur = current.colorTokens[delta.id];
-
-        if (cur !== undefined && cur.order === delta.expected) {
-          ops.push({ op: "colorToken.order", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "colorToken.order",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
-        break;
-      }
-
-      case "typographyToken.alive": {
-        const cur = current.typographyTokens[delta.id];
-        const curAlive = cur?.alive ?? false;
-
-        if (curAlive === delta.expected) {
-          if (delta.restore && cur === undefined && delta.snapshot !== undefined) {
-            const snap = delta.snapshot;
-            ops.push({
-              op: "typographyToken.create",
-              id: snap.id,
-              name: snap.name,
-              ...(snap.alias !== undefined && { alias: snap.alias }),
-              value: snap.value,
-              ...(snap.overrides !== undefined && { overrides: snap.overrides }),
-              order: snap.order,
-            });
-          } else {
-            ops.push({ op: "typographyToken.alive", id: delta.id, value: delta.restore });
-          }
-
-          inverse.push({
-            kind: "typographyToken.alive",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-            ...(cur !== undefined
-              ? { snapshot: cur }
-              : delta.snapshot !== undefined
-                ? { snapshot: delta.snapshot }
-                : {}),
-          });
-        }
-
-        break;
-      }
-
-      case "typographyToken.name": {
-        const cur = current.typographyTokens[delta.id];
-
-        if (cur !== undefined && cur.name === delta.expected) {
-          ops.push({ op: "typographyToken.name", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "typographyToken.name",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
-        break;
-      }
-
-      case "typographyToken.alias": {
-        const cur = current.typographyTokens[delta.id];
-
-        if (cur !== undefined && (cur.alias ?? null) === delta.expected) {
-          ops.push({ op: "typographyToken.alias", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "typographyToken.alias",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
-        break;
-      }
-
-      case "typographyToken.value": {
-        const cur = current.typographyTokens[delta.id];
-
-        if (
-          cur !== undefined &&
-          equalTypographyValue({ value: cur.value }, { value: delta.expected })
-        ) {
-          ops.push({ op: "typographyToken.value", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "typographyToken.value",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
-        break;
-      }
-
-      case "typographyToken.overrides": {
-        const cur = current.typographyTokens[delta.id];
-
-        if (
-          cur !== undefined &&
-          equalTypographyValue(
-            { value: cur.value, ...(cur.overrides !== undefined && { overrides: cur.overrides }) },
-            { value: cur.value, ...(delta.expected !== null && { overrides: delta.expected }) },
-          )
-        ) {
-          ops.push({ op: "typographyToken.overrides", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "typographyToken.overrides",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
-        break;
-      }
-
-      case "typographyToken.order": {
-        const cur = current.typographyTokens[delta.id];
-
-        if (cur !== undefined && cur.order === delta.expected) {
-          ops.push({ op: "typographyToken.order", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "typographyToken.order",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
-        break;
-      }
-
-      case "numberVariable.alive": {
-        const cur = current.numberVariables[delta.id];
-        const curAlive = cur?.alive ?? false;
-
-        if (curAlive === delta.expected) {
-          if (delta.restore && cur === undefined && delta.snapshot !== undefined) {
-            const snap = delta.snapshot;
-            ops.push({
-              op: "numberVariable.create",
-              id: snap.id,
-              name: snap.name,
-              ...(snap.alias !== undefined && { alias: snap.alias }),
-              value: snap.value,
-              ...(snap.overrides !== undefined && { overrides: snap.overrides }),
-              order: snap.order,
-            });
-          } else {
-            ops.push({ op: "numberVariable.alive", id: delta.id, value: delta.restore });
-          }
-
-          inverse.push({
-            kind: "numberVariable.alive",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-            ...(cur !== undefined
-              ? { snapshot: cur }
-              : delta.snapshot !== undefined
-                ? { snapshot: delta.snapshot }
-                : {}),
-          });
-        }
-
-        break;
-      }
-
-      case "numberVariable.name": {
-        const cur = current.numberVariables[delta.id];
-
-        if (cur !== undefined && cur.name === delta.expected) {
-          ops.push({ op: "numberVariable.name", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "numberVariable.name",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
-        break;
-      }
-
-      case "numberVariable.alias": {
-        const cur = current.numberVariables[delta.id];
-
-        if (cur !== undefined && (cur.alias ?? null) === delta.expected) {
-          ops.push({ op: "numberVariable.alias", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "numberVariable.alias",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
-        break;
-      }
-
-      case "numberVariable.value": {
-        const cur = current.numberVariables[delta.id];
-
-        if (cur !== undefined && cur.value === delta.expected) {
-          ops.push({ op: "numberVariable.value", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "numberVariable.value",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
-        break;
-      }
-
-      case "numberVariable.overrides": {
-        const cur = current.numberVariables[delta.id];
-
-        if (
-          cur !== undefined &&
-          equalNumberValue(
-            { value: 0, ...(cur.overrides !== undefined && { overrides: cur.overrides }) },
-            { value: 0, ...(delta.expected !== null && { overrides: delta.expected }) },
-          )
-        ) {
-          ops.push({ op: "numberVariable.overrides", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "numberVariable.overrides",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
-        break;
-      }
-
-      case "numberVariable.order": {
-        const cur = current.numberVariables[delta.id];
-
-        if (cur !== undefined && cur.order === delta.expected) {
-          ops.push({ op: "numberVariable.order", id: delta.id, value: delta.restore });
-          inverse.push({
-            kind: "numberVariable.order",
-            id: delta.id,
-            expected: delta.restore,
-            restore: delta.expected,
-          });
-        }
-
+        if (inv !== undefined) inverse.push({ kind: "numberVariable", delta: inv });
         break;
       }
 

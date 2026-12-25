@@ -245,6 +245,55 @@ export const LayerFieldsRecord = Schema.Struct(layerBodyFields);
 
 export type LayerFieldsRecord = typeof LayerFieldsRecord.Type;
 
+type OptionalKeysOf<T> = {
+  [K in keyof T]-?: Omit<T, K> extends T ? K : never;
+}[keyof T];
+
+type RequiredKeysOf<T> = Exclude<keyof T, OptionalKeysOf<T>>;
+
+type ExactEqual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
+
+type ExpectedLayerFieldSet = {
+  [K in keyof LayerFieldsRecord]-?: {
+    readonly field: K;
+    readonly value: Exclude<LayerFieldsRecord[K], undefined>;
+  };
+}[keyof LayerFieldsRecord];
+
+type RequireAllTrue<T extends Record<string, true>> = T;
+
+type LayerFieldSchemaProof = RequireAllTrue<{
+  readonly optionalFieldsMatchModel: ExactEqual<
+    OptionalLayerField,
+    OptionalKeysOf<LayerFieldsRecord>
+  >;
+  readonly requiredFieldsMatchModel: ExactEqual<
+    RequiredLayerField,
+    RequiredKeysOf<LayerFieldsRecord>
+  >;
+  readonly layerFieldSetMatchesModel: ExactEqual<LayerFieldSet, ExpectedLayerFieldSet>;
+}>;
+
+function verifiedLayerFieldList<const T extends readonly (keyof LayerFieldsRecord)[]>(
+  _proof: LayerFieldSchemaProof,
+  fields: T,
+): T {
+  return fields;
+}
+
+/**
+ * Every top-level `Layer` field (excluding `id` and `parent`), compile-time verified to stay in
+ * lockstep with `Layer`, `optionalLayerFields`, `requiredLayerFields`, and `LayerFieldSet`.
+ */
+export const allLayerFields = verifiedLayerFieldList(
+  {
+    optionalFieldsMatchModel: true,
+    requiredFieldsMatchModel: true,
+    layerFieldSetMatchesModel: true,
+  },
+  [...requiredLayerFields, ...optionalLayerFields],
+);
+
 /** One atomic LWW register write or entity lifecycle mutation in a `SyncPatch`. */
 export const PatchOp = Schema.Union([
   // Document metadata registers

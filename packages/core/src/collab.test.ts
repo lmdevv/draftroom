@@ -3,17 +3,21 @@ import { Effect, Schema } from "effect";
 import {
   apply,
   applyPatch,
+  BreakpointId,
   buildUndoPatch,
   canonicalDesignJson,
   captureUndoEntry,
+  changeBreakpoint,
   changeColorToken,
   changeComponent,
   changeNumberVariable,
   changePage,
   changeTheme,
+  changeTypographyToken,
   ClientId,
   ColorTokenId,
   compareOrderKeys,
+  ComponentPropId,
   designToReplica,
   diffDesigns,
   diffReplica,
@@ -31,9 +35,12 @@ import {
   PageId,
   rebasePending,
   replicaToDesign,
+  SafeUrl,
   ServerSeq,
+  styleRange,
   SyncPatch,
   ThemeModeId,
+  TypographyTokenId,
   withSheet,
   type ConfirmedPatch,
   type DesignFile,
@@ -955,3 +962,340 @@ it("diffDesigns convenience wrapper round-trips cleanly", () => {
   const merged = normalizeReplica(applyPatch(designToReplica(before), patch, ServerSeq.make(1)));
   assert.strictEqual(canonicalDesignJson(merged), canonicalDesignJson(after));
 });
+
+const ValidDocSeed = Schema.Struct({
+  extraPages: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })),
+  includeDivider: Schema.Boolean,
+  activePagePick: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })),
+  themeCount: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })),
+  activeThemePick: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 2 })),
+  useColorAlias: Schema.Boolean,
+  useTypographyToken: Schema.Boolean,
+  useNumberBindings: Schema.Boolean,
+  includeComponents: Schema.Boolean,
+  includeVariant: Schema.Boolean,
+  includeInstanceOverride: Schema.Boolean,
+  includeBreakpoints: Schema.Boolean,
+  activateBreakpoint: Schema.Boolean,
+  includeRichText: Schema.Boolean,
+  includePathAndEffects: Schema.Boolean,
+  accentIndex: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })),
+});
+
+type ValidDocSeed = typeof ValidDocSeed.Type;
+
+function buildValidDocument(seed: ValidDocSeed): DesignFile {
+  const mainFrameId = LayerId.make("artboard-main");
+  const cardTextId = LayerId.make("card-title");
+  const cardBadgeId = LayerId.make("card-badge");
+  const extraFrameId = LayerId.make("artboard-extra");
+  const accent = palette[seed.accentIndex % palette.length] ?? "#6346ed";
+
+  const mainFrame = {
+    ...newLayer(mainFrameId, "Frame", { x: 0, y: 0, width: 420, height: 320 }),
+    name: "Card",
+    fill: "#ffffff",
+    radius: 12,
+    ...(seed.includePathAndEffects && {
+      blur: 2,
+      backdropBlur: 4,
+      blendMode: "multiply" as const,
+      shadows: [
+        {
+          inset: false,
+          visible: true,
+          x: 0,
+          y: 4,
+          blur: 12,
+          spread: 0,
+          color: "#000000",
+          opacity: 0.15,
+        },
+      ],
+      border: { color: "#d4d4d8", width: 1, placement: "inside" as const },
+    }),
+  };
+
+  const titleText = "Hello Draftroom Multiplayer";
+
+  const runs = seed.includeRichText
+    ? styleRange(titleText, styleRange(titleText, [], 0, 5, { bold: true, color: accent }), 6, 15, {
+        italic: true,
+        decoration: "underline",
+        href: SafeUrl.make("https://draftroom.dev"),
+      })
+    : undefined;
+
+  const cardText = {
+    ...newLayer(cardTextId, "Text", { x: 24, y: 24, width: 260, height: 42 }, mainFrameId),
+    name: "Title",
+    text: titleText,
+    fontSize: 20,
+    ...(runs !== undefined && { runs }),
+  };
+
+  const cardBadge = {
+    ...newLayer(cardBadgeId, "Rectangle", { x: 24, y: 84, width: 96, height: 32 }, mainFrameId),
+    name: "Badge",
+    fill: accent,
+    radius: 8,
+  };
+
+  const baseLayers = [mainFrame, cardText, cardBadge];
+
+  if (seed.includePathAndEffects) {
+    baseLayers.push(
+      newLayer(
+        LayerId.make("vector-icon"),
+        "Path",
+        { x: 140, y: 84, width: 48, height: 48 },
+        mainFrameId,
+      ),
+    );
+  }
+
+  baseLayers.push(newLayer(extraFrameId, "Frame", { x: 500, y: 0, width: 375, height: 640 }));
+
+  let doc = fromSheet({ version: 1, name: "Generated Valid Doc", layers: baseLayers });
+
+  // Pages & dividers
+  const pageIds: PageId[] = [doc.pages[0].id];
+
+  for (let i = 0; i < seed.extraPages; i++) {
+    const pid = PageId.make("page-" + String(i + 2));
+    doc = changePage(doc, { kind: "add", id: pid, name: "Page " + String(i + 2) });
+    pageIds.push(pid);
+  }
+
+  if (seed.includeDivider && pageIds.length > 1) {
+    const afterPage = pageIds[0];
+
+    if (afterPage !== undefined) {
+      doc = changePage(doc, {
+        kind: "insertDivider",
+        id: DividerId.make("div-main"),
+        after: afterPage,
+      });
+    }
+  }
+
+  // Return to first page while authoring layers/tokens/components.
+  const primaryPage = pageIds[0];
+
+  if (primaryPage !== undefined) doc = changePage(doc, { kind: "select", id: primaryPage });
+
+  // Theme modes
+  const darkId = ThemeModeId.make("mode-dark");
+  const hcId = ThemeModeId.make("mode-hc");
+
+  if (seed.themeCount >= 1) {
+    doc = Effect.runSync(changeTheme(doc, { kind: "create", id: darkId, name: "Dark" }));
+  }
+
+  if (seed.themeCount >= 2) {
+    doc = Effect.runSync(changeTheme(doc, { kind: "create", id: hcId, name: "High Contrast" }));
+  }
+
+  if (seed.themeCount >= 1 && seed.activeThemePick === 1) {
+    doc = Effect.runSync(changeTheme(doc, { kind: "document", mode: darkId }));
+  } else if (seed.themeCount >= 2 && seed.activeThemePick === 2) {
+    doc = Effect.runSync(changeTheme(doc, { kind: "document", mode: hcId }));
+  }
+
+  // Color tokens (+ optional alias + mode override)
+  const brandId = ColorTokenId.make("tok-brand");
+  const surfaceId = ColorTokenId.make("tok-surface");
+
+  doc = Effect.runSync(
+    changeColorToken(doc, { kind: "define", id: brandId, name: "Brand", value: accent }),
+  );
+
+  if (seed.themeCount >= 1) {
+    doc = Effect.runSync(
+      changeColorToken(doc, {
+        kind: "edit",
+        id: brandId,
+        name: "Brand",
+        modeId: darkId,
+        value: "#1f2937",
+      }),
+    );
+  }
+
+  if (seed.useColorAlias) {
+    doc = Effect.runSync(
+      changeColorToken(doc, {
+        kind: "define",
+        id: surfaceId,
+        name: "Surface",
+        value: accent,
+      }),
+    );
+    doc = Effect.runSync(
+      changeColorToken(doc, {
+        kind: "alias",
+        id: surfaceId,
+        name: "Surface",
+        target: brandId,
+      }),
+    );
+    doc = Effect.runSync(
+      changeColorToken(doc, { kind: "bind", id: surfaceId, layerId: cardBadgeId }),
+    );
+  } else {
+    doc = Effect.runSync(
+      changeColorToken(doc, { kind: "bind", id: brandId, layerId: cardBadgeId }),
+    );
+  }
+
+  // Typography tokens
+  if (seed.useTypographyToken) {
+    const headingId = TypographyTokenId.make("tok-heading");
+    doc = Effect.runSync(
+      changeTypographyToken(doc, {
+        kind: "define",
+        id: headingId,
+        name: "Heading",
+        value: {
+          fontSize: 22,
+          typography: {
+            family: "Inter Variable",
+            weight: 700,
+            italic: false,
+            lineHeight: "1.2",
+            letterSpacing: "-2%",
+            align: "left",
+            transform: "none",
+            decoration: "none",
+            overflow: "visible",
+            lines: 2,
+          },
+        },
+      }),
+    );
+    doc = Effect.runSync(
+      changeTypographyToken(doc, { kind: "bind", id: headingId, layerId: cardTextId }),
+    );
+  }
+
+  // Number variables
+  if (seed.useNumberBindings) {
+    const radiusVar = NumberVariableId.make("num-radius");
+    doc = Effect.runSync(
+      changeNumberVariable(doc, {
+        kind: "define",
+        id: radiusVar,
+        name: "Card Radius",
+        value: 16,
+      }),
+    );
+    doc = Effect.runSync(
+      changeNumberVariable(doc, {
+        kind: "bind",
+        id: radiusVar,
+        layerId: cardBadgeId,
+        property: "radius",
+      }),
+    );
+  }
+
+  // Breakpoints on the extra artboard
+  if (seed.includeBreakpoints) {
+    const mobileBp = BreakpointId.make("bp-mobile");
+    const desktopBp = BreakpointId.make("bp-desktop");
+
+    let sheet = { version: 1 as const, name: doc.name, layers: doc.pages[0].layers };
+    sheet = Effect.runSync(
+      changeBreakpoint(sheet, {
+        kind: "add",
+        artboardId: extraFrameId,
+        breakpoint: { id: mobileBp, label: "Mobile", width: 375 },
+        activate: seed.activateBreakpoint,
+      }),
+    );
+    sheet = Effect.runSync(
+      changeBreakpoint(sheet, {
+        kind: "add",
+        artboardId: extraFrameId,
+        breakpoint: { id: desktopBp, label: "Desktop", width: 1280 },
+      }),
+    );
+    doc = withSheet(doc, sheet);
+  }
+
+  // Components, variants, and instances
+  if (seed.includeComponents) {
+    doc = Effect.runSync(changeComponent(doc, { kind: "promote", id: mainFrameId }));
+    doc = Effect.runSync(
+      changeComponent(doc, {
+        kind: "property",
+        id: mainFrameId,
+        property: {
+          kind: "text",
+          id: ComponentPropId.make("prop-title"),
+          name: "Heading",
+          slot: cardTextId,
+        },
+      }),
+    );
+
+    const variantFrameId = LayerId.make("card-variant-compact");
+
+    if (seed.includeVariant) {
+      doc = Effect.runSync(
+        changeComponent(doc, {
+          kind: "variant",
+          id: variantFrameId,
+          source: mainFrameId,
+          axis: "Density",
+          option: "Compact",
+          defaultValue: "Regular",
+        }),
+      );
+    }
+
+    const instId = LayerId.make("card-instance-1");
+    doc = Effect.runSync(
+      changeComponent(doc, {
+        kind: "instantiate",
+        id: instId,
+        source: seed.includeVariant ? variantFrameId : mainFrameId,
+        parent: null,
+        x: 960,
+        y: 0,
+      }),
+    );
+
+    if (seed.includeInstanceOverride) {
+      doc = Effect.runSync(
+        changeComponent(doc, {
+          kind: "override",
+          id: instId,
+          slot: cardTextId,
+          value: { text: "Overridden Instance Title" },
+        }),
+      );
+    }
+  }
+
+  // Pick final active page
+  const chosenPage = pageIds[seed.activePagePick % pageIds.length];
+
+  if (chosenPage !== undefined) doc = changePage(doc, { kind: "select", id: chosenPage });
+
+  return doc;
+}
+
+it.prop(
+  "replicaToDesign(designToReplica(doc)) equals doc for any valid document with components, variants, breakpoints, tokens, themes, and rich text",
+  [ValidDocSeed],
+  ([seed]) => {
+    const doc = buildValidDocument(seed);
+    assert.isTrue(isDesign(doc));
+
+    const roundTripped = replicaToDesign(designToReplica(doc), doc.activePageId);
+    assert.isTrue(isDesign(roundTripped));
+    assert.strictEqual(canonicalDesignJson(roundTripped), canonicalDesignJson(doc));
+    assert.deepEqual(roundTripped, doc);
+  },
+);
