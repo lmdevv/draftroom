@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  blurFilter,
   BreakpointId,
   defaultShaderFill,
   LayerId,
@@ -106,8 +107,7 @@ it("exports paint, borders and compositing independently of layer opacity", () =
     fill: "#1e293b",
     fillOpacity: 0.6,
     radius: { topLeft: 4, topRight: 8, bottomRight: 12, bottomLeft: 16 },
-    blur: 2,
-    backdropBlur: 12,
+    filters: [blurFilter(2, "layer"), blurFilter(12, "backdrop")],
     blendMode: "multiply",
     border: { width: 1.5, color: "#94a3b8", opacity: 0.5, enabled: true },
   });

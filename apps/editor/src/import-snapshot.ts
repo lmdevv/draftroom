@@ -7,6 +7,7 @@ import {
   borderStyles,
   colorSpaceOf,
   isTypeMetric,
+  migrateLegacyBlur,
   newLayer,
   type Border,
   type BorderEdge,
@@ -1767,10 +1768,12 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         } else addOmission(omissions, "unsupported grid placement");
       }
 
-      if (blur !== undefined && blur > 0) layer = { ...layer, blur: cleanNumber(blur) };
+      const filters = migrateLegacyBlur(
+        blur !== undefined && blur > 0 ? cleanNumber(blur) : undefined,
+        backdropBlur !== undefined && backdropBlur > 0 ? cleanNumber(backdropBlur) : undefined,
+      );
 
-      if (backdropBlur !== undefined && backdropBlur > 0)
-        layer = { ...layer, backdropBlur: cleanNumber(backdropBlur) };
+      if (filters !== undefined) layer = { ...layer, filters };
 
       if (blendMode !== undefined && blendMode !== "normal") layer = { ...layer, blendMode };
 

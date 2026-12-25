@@ -8,10 +8,13 @@ import { Predicate, Struct } from "effect";
 import { Plus, ArrowLeftRight, Eye, EyeOff, Pipette, PanelsTopLeft } from "lucide-react";
 import {
   blendModes,
+  blurFilter,
   borderStyles,
   isShaderFill,
   type BorderEdge,
+  type FilterTarget,
   type ImageFill,
+  type LayerFilter,
   type ShaderKind,
   ColorTokenId,
   paintEdits,
@@ -56,6 +59,24 @@ const blends = blendModes.map((value) => ({
   value,
   label: value.charAt(0).toUpperCase() + value.slice(1).replaceAll("-", " "),
 }));
+
+function blurAmount(filters: readonly LayerFilter[] | undefined, target: FilterTarget): number {
+  const entry = filters?.find(
+    (item) => item.visible && item.target === target && item.kind === "blur",
+  );
+
+  return entry?.value ?? 0;
+}
+
+function replaceBlur(
+  filters: readonly LayerFilter[] | undefined,
+  target: FilterTarget,
+  value: number,
+): readonly LayerFilter[] {
+  const rest = (filters ?? []).filter((item) => !(item.target === target && item.kind === "blur"));
+
+  return value > 0 ? [...rest, blurFilter(value, target, true)] : rest;
+}
 
 export function SampleButton({ name, sample }: { name: string; sample: () => void }) {
   return (
@@ -339,13 +360,17 @@ export function PaintControls({
             <NumberField
               label="Layer blur"
               caption="Blur"
-              value={first.blur ?? 0}
-              onCommit={(blur) => update(first.id, { blur })}
+              value={blurAmount(first.filters, "layer")}
+              onCommit={(value) =>
+                update(first.id, { filters: replaceBlur(first.filters, "layer", value) })
+              }
             />
             <NumberField
               label="Backdrop blur"
-              value={first.backdropBlur ?? 0}
-              onCommit={(backdropBlur) => update(first.id, { backdropBlur })}
+              value={blurAmount(first.filters, "backdrop")}
+              onCommit={(value) =>
+                update(first.id, { filters: replaceBlur(first.filters, "backdrop", value) })
+              }
             />
           </div>
         </section>

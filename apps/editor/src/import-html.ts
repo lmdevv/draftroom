@@ -16,6 +16,7 @@ import {
   colorSpaceOf,
   copyLayers,
   indexBranches,
+  migrateLegacyBlur,
   newLayer,
   type DesignFile,
   type Layer,
@@ -452,9 +453,9 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
 
     if (shader !== undefined) common = { ...common, fillOpacity: shader.opacity };
 
-    if (blur !== undefined && blur > 0) common = { ...common, blur };
+    const filters = migrateLegacyBlur(blur, backdropBlur);
 
-    if (backdropBlur !== undefined && backdropBlur > 0) common = { ...common, backdropBlur };
+    if (filters !== undefined) common = { ...common, filters };
 
     if (blendMode !== undefined && blendMode !== "normal") common = { ...common, blendMode };
 
