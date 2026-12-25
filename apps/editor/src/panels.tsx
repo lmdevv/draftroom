@@ -6,6 +6,8 @@ import "./layer-tree.css";
 import {
   memo,
   useId,
+  useLayoutEffect,
+  useRef,
   useState,
   type DragEvent,
   type ReactNode,
@@ -25,6 +27,7 @@ import {
   Frame,
   Group,
   Hand,
+  Link2,
   Lock,
   LockOpen,
   MousePointer2,
@@ -150,6 +153,7 @@ type LayerProps = {
   selected: ReadonlySet<LayerId>;
   select: (layer: Layer, extend: boolean) => void;
   reparent: (id: LayerId, parent: LayerId | null) => void;
+  onCopyLink?: (layerId: LayerId) => void;
 };
 
 type Drop = { id: LayerId | null; edge: "inside" | "above" | "below" };
@@ -163,10 +167,32 @@ export const Layers = memo(function Layers({
   reparent,
   folded,
   toggleFold,
+  onCopyLink,
 }: LayerProps) {
   const containsSelection = foldedSelection(scene, selected, folded);
   const [dragging, setDragging] = useState<LayerId | null>(null);
   const [target, setTarget] = useState<Drop | undefined>(undefined);
+
+  const [layerMenu, setLayerMenu] = useState<{
+    readonly layerId: LayerId;
+    readonly x: number;
+    readonly y: number;
+  } | null>(null);
+
+  const layerMenuRef = useRef<HTMLDialogElement>(null);
+
+  useLayoutEffect(() => {
+    const menu = layerMenuRef.current;
+
+    if (layerMenu === null || menu === null) return;
+
+    if (!menu.matches(":popover-open")) menu.showPopover();
+    menu.style.left =
+      String(Math.max(0, Math.min(layerMenu.x, window.innerWidth - menu.offsetWidth))) + "px";
+    menu.style.top =
+      String(Math.max(0, Math.min(layerMenu.y, window.innerHeight - menu.offsetHeight))) + "px";
+    menu.querySelector("button")?.focus();
+  }, [layerMenu]);
 
   function endDrag() {
     setDragging(null);
@@ -292,6 +318,12 @@ export const Layers = memo(function Layers({
                 data-dragging={isDragging ? "true" : undefined}
                 data-drop-target={isDropTarget ? "true" : undefined}
                 onClick={(e) => select(layer, e.shiftKey)}
+                onContextMenu={(event) => {
+                  if (onCopyLink === undefined) return;
+                  event.preventDefault();
+                  select(layer, false);
+                  setLayerMenu({ layerId: layer.id, x: event.clientX, y: event.clientY });
+                }}
                 onDragStart={(e) => {
                   if (readOnly || blockedBranch) {
                     e.preventDefault();
@@ -361,6 +393,38 @@ export const Layers = memo(function Layers({
         >
           Move to canvas
         </div>
+      ) : null}
+      {layerMenu !== null && onCopyLink !== undefined ? (
+        <dialog
+          ref={layerMenuRef}
+          className="layer-tree-menu"
+          popover="auto"
+          aria-label="Layer actions"
+          onToggle={(event) => {
+            if (event.newState === "closed") setLayerMenu(null);
+          }}
+        >
+          <button
+            type="button"
+            className="layer-tree-menu-item"
+            onKeyDown={(event) => {
+              event.stopPropagation();
+
+              if (event.key === "Escape") {
+                event.preventDefault();
+                layerMenuRef.current?.hidePopover();
+              }
+            }}
+            onClick={() => {
+              const targetId = layerMenu.layerId;
+              layerMenuRef.current?.hidePopover();
+              onCopyLink(targetId);
+            }}
+          >
+            <Link2 size={14} aria-hidden="true" />
+            Copy link
+          </button>
+        </dialog>
       ) : null}
     </>
   );

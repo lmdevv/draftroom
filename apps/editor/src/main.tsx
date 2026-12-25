@@ -138,6 +138,7 @@ import {
 } from "./figma-images.ts";
 import { FigmaImagesDialog, type FigmaImagesSubmission } from "./figma-images-dialog.tsx";
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
+import { useDeepLink } from "./use-deep-link.ts";
 
 const initialFolds: FoldState = new Map();
 
@@ -1092,6 +1093,17 @@ function Editor() {
     busy: () => sample !== null || hasActiveGesture(),
   });
 
+  const { copyPageLink, copyLayerLink } = useDeepLink({
+    design,
+    directory,
+    collabStatus: collabState.status,
+    collabRoomId: collabState.roomId,
+    desktopReady: desktop === null ? null : desktop.ready,
+    onExpandPage: (pageId) => fold({ kind: "expand", page: pageId }),
+    onSelect: setSelection,
+    onCenter: center,
+  });
+
   const pageFonts = usePageGoogleFonts(sheet, {
     enabled: googleFonts.enabled,
     desktopFamilies: desktop?.families ?? noDesktopFamilies,
@@ -1997,6 +2009,7 @@ function Editor() {
         <Pages
           design={design}
           readOnly={viewer}
+          onCopyLink={copyPageLink}
           change={
             viewer
               ? (command) => {
@@ -2040,6 +2053,7 @@ function Editor() {
             selected={selection}
             select={select}
             reparent={reparent}
+            onCopyLink={copyLayerLink}
           />
         )}
       </aside>
@@ -2083,6 +2097,7 @@ function Editor() {
           selection={selection}
           setSelection={setSelection}
           setCamera={setCamera}
+          copyLayerLink={copyLayerLink}
           choose={choose}
         />
         {showGrid && sample === null && camera.zoom >= pixelGridThreshold ? (
