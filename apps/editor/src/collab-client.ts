@@ -10,6 +10,12 @@ import {
   ServerMessage,
   ServerSeq,
   type AccessRole,
+  type CommentAuthorId,
+  type CommentMutation,
+  type CommentRejectReason,
+  type CommentSeq,
+  type CommentThread,
+  type ConfirmedCommentEvent,
   type ConfirmedPatch,
   type DesignFile,
   type OpId,
@@ -53,6 +59,19 @@ interface CollabSnapshot {
   readonly lastSeq: ServerSeq;
   readonly storageWarning: string | null;
   readonly unsyncedBackup: UnsyncedBackup | null;
+}
+
+/** Callbacks supplied by the comment store to share the room WebSocket transport. */
+export interface CollabCommentHooks {
+  readonly getLastCommentSeq: () => CommentSeq;
+  readonly onCommentsSync: (payload: {
+    readonly selfAuthorId: CommentAuthorId;
+    readonly commentSeq: CommentSeq;
+    readonly threads: readonly CommentThread[] | null;
+    readonly events: readonly ConfirmedCommentEvent[];
+  }) => void;
+  readonly onCommentAccepted: (event: ConfirmedCommentEvent) => void;
+  readonly onCommentRejected: (opId: OpId, reason: CommentRejectReason) => void;
 }
 
 /** Callbacks supplied by the document session and presence store. */
@@ -151,6 +170,7 @@ export class CollabClient {
   private startGeneration = 0;
   private tabStorage: TabStorageSession | null = null;
   private handlers: CollabHandlers | null = null;
+  private commentHooks: CollabCommentHooks | null = null;
   private readonly listeners = new Set<() => void>();
   private snapshotCache: CollabSnapshot;
 
@@ -326,6 +346,28 @@ export class CollabClient {
     return true;
   }
 
+  /** Attach or detach comment-channel transport hooks sharing this room's WebSocket. */
+  setCommentHooks(hooks: CollabCommentHooks | null): void {
+    this.commentHooks = hooks;
+  }
+
+  /** Send an idempotent comment mutation if the room socket is currently joined. */
+  sendCommentMutation(mutation: CommentMutation): boolean {
+    if (!this.joined || this.socket === null || this.socket.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+
+    this.sendMessage(ClientMessage.cases.PushComment.make({ mutation }));
+
+    return true;
+  }
+
+  /** Request incremental or full comment catch-up from `lastCommentSeq`. */
+  requestCommentSync(lastCommentSeq: CommentSeq): void {
+    if (!this.joined || this.socket === null || this.socket.readyState !== WebSocket.OPEN) return;
+    this.sendMessage(ClientMessage.cases.SyncComments.make({ lastCommentSeq }));
+  }
+
   /** Send a coalesced ephemeral presence payload when joined to a room. */
   sendPresence(presence: PresencePayload): void {
     if (!this.joined || this.socket === null || this.socket.readyState !== WebSocket.OPEN) return;
@@ -487,6 +529,7 @@ export class CollabClient {
     ws.addEventListener("open", () => {
       if (this.socket !== ws) return;
       const presence = this.handlers?.getInitialPresence() ?? this.fallbackPresence();
+      const lastCommentSeq = this.commentHooks?.getLastCommentSeq();
 
       this.sendMessage(
         ClientMessage.cases.Join.make({
@@ -494,6 +537,7 @@ export class CollabClient {
           clientId: this.clientId,
           token: Redacted.value(config.token),
           lastSeq: this.lastSeq,
+          ...(lastCommentSeq !== undefined && { lastCommentSeq }),
           presence,
         }),
       );
@@ -683,6 +727,15 @@ export class CollabClient {
 
         this.status = this.pending.length === 0 ? "synced" : "syncing";
         this.emit();
+      },
+      CommentsSync: ({ selfAuthorId, commentSeq, threads, events }) => {
+        this.commentHooks?.onCommentsSync({ selfAuthorId, commentSeq, threads, events });
+      },
+      CommentAccepted: ({ event }) => {
+        this.commentHooks?.onCommentAccepted(event);
+      },
+      CommentRejected: ({ opId, reason }) => {
+        this.commentHooks?.onCommentRejected(opId, reason);
       },
       PresenceSnapshot: ({ peers }) => {
         this.handlers?.onPeersSnapshot(peers);

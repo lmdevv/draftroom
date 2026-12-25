@@ -16,13 +16,13 @@ import {
   TypographyToken,
   validTypographyToken,
   Layer,
+  PageId,
   type LayerId,
   type Sheet,
 } from "./model.ts";
+import { CommentThread } from "./comments.ts";
 
-export const PageId = Schema.NonEmptyString.pipe(Schema.brand("PageId"));
-
-export type PageId = typeof PageId.Type;
+export { PageId };
 
 export const DividerId = Schema.NonEmptyString.pipe(Schema.brand("DividerId"));
 
@@ -276,18 +276,59 @@ const legacyDocument = storedDocumentSchema.check(
   Schema.makeFilter((doc) => !doc.layers.some(hasBinding) && validComponents([doc])),
 );
 
-const decode = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Union([legacyDocument, design])),
+const storedDesign = Schema.Struct({
+  ...design.fields,
+  comments: Schema.optionalKey(Schema.Array(CommentThread)),
+}).check(Schema.makeFilter(validDesignInvariants));
+
+const decodeWithComments = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Union([legacyDocument, storedDesign])),
   { onExcessProperty: "error" },
 );
 
-export const readDesign = Effect.fn("design.read")(function* (encoded: string) {
-  const file = yield* decode(encoded);
+const encodeWithComments = Schema.encodeEffect(Schema.fromJsonString(storedDesign));
 
-  return file.version === 1 ? fromSheet(file) : file;
+/** Decoded document plus any sidecar comment threads saved in a `.draftroom.json` file. */
+export type DesignWithComments = {
+  readonly design: DesignFile;
+  readonly comments: readonly CommentThread[];
+};
+
+/** Decode a v1 or v2 Draftroom file along with any validated local comment threads. */
+export const readDesignWithComments = Effect.fn("design.readWithComments")(function* (
+  encoded: string,
+): Effect.fn.Return<DesignWithComments, Schema.SchemaError> {
+  const file = yield* decodeWithComments(encoded);
+
+  if (file.version === 1) {
+    return { design: fromSheet(file), comments: [] };
+  }
+
+  const { comments, ...designOnly } = file;
+
+  return { design: designOnly, comments: comments ?? [] };
+});
+
+export const readDesign = Effect.fn("design.read")(function* (encoded: string) {
+  const { design: file } = yield* readDesignWithComments(encoded);
+
+  return file;
 });
 
 export const writeDesign = Schema.encodeEffect(Schema.fromJsonString(design));
+
+/**
+ * Serialize a design file together with optional local comment threads.
+ * Omits `comments` when empty so files without comments stay byte-identical to `writeDesign`.
+ */
+export const writeDesignWithComments = Effect.fn("design.writeWithComments")(function* (
+  file: DesignFile,
+  comments: readonly CommentThread[],
+) {
+  if (comments.length === 0) return yield* writeDesign(file);
+
+  return yield* encodeWithComments({ ...file, comments });
+});
 
 /** Validation guarantees that the active page belongs to this file. */
 export function activePage(file: DesignFile) {
