@@ -1,7 +1,9 @@
+import { imageTypes } from "./import-image.ts";
+import { isGradient } from "./gradients.ts";
 import "@fontsource-variable/inter/index.css";
 import "@fontsource-variable/inter/wght-italic.css";
 import "./style.css";
-import { Predicate } from "effect";
+
 import {
   useEffect,
   useEffectEvent,
@@ -18,6 +20,7 @@ import {
   ChevronsUpDown,
   Download,
   FilePlus2,
+  ImagePlus,
   FolderOpen,
   Layers as Stack,
   Maximize,
@@ -141,6 +144,7 @@ function Editor() {
   const [scale, setScale] = useState<ExportSize>(2);
   const main = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const images = useRef<HTMLInputElement>(null);
   const layerName = useRef<HTMLInputElement>(null);
   const opacityEntry = useRef<OpacityEntry | undefined>(undefined);
   const temporaryNavigation = navigation?.mode ?? null;
@@ -328,7 +332,7 @@ function Editor() {
   const hasGradient =
     selection.size === 1 &&
     first !== undefined &&
-    !Predicate.isString(first.fill) &&
+    isGradient(first.fill) &&
     first.fillEnabled !== false;
 
   const gradientEditing = hasGradient && selection === gradientSelection && tool === "Select";
@@ -531,6 +535,15 @@ function Editor() {
     commitCopies({ command: { kind: "add", layers }, roots, sources: members });
   }
 
+  async function addImages(files: readonly File[], point?: { x: number; y: number }) {
+    const stage = main.current;
+
+    if (!stage || !files.length || hasActiveGesture() || sample !== null) return;
+    const at = toWorld(camera, point ?? { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
+    const ids = await session.importImages(files, { kind: "add", at, fresh });
+    selectPasted(ids);
+  }
+
   async function addHtml(source: string | File, stage: HTMLElement) {
     const at = toWorld(camera, { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
     const id = await session.importHtml(source, at, fresh);
@@ -566,6 +579,13 @@ function Editor() {
     pendingTransfer.current = null;
     const source = layerSource(data.getData("text/plain"), data.getData("text/html"));
 
+    if (source.format !== "native" && data.files.length > 0) {
+      event.preventDefault();
+      void addImages(Array.from(data.files));
+
+      return;
+    }
+
     if (source.format === "unsupported") return;
     event.preventDefault();
 
@@ -596,6 +616,14 @@ function Editor() {
 
     const key = e.key.toLowerCase();
     const command = e.ctrlKey || e.metaKey;
+
+    if (command && e.shiftKey && !e.altKey && e.code === "KeyK") {
+      e.preventDefault();
+
+      if (!e.repeat && !hasActiveGesture()) images.current?.click();
+
+      return;
+    }
 
     if (!command && !e.altKey && !e.shiftKey && e.code === "KeyI") {
       e.preventDefault();
@@ -1030,7 +1058,7 @@ function Editor() {
           <FilePlus2 />
         </button>
         <button
-          title="Open a Draftroom document or import HTML"
+          title="Open a Draftroom document, HTML or image"
           aria-label="Open document"
           onClick={() => input.current?.click()}
         >
@@ -1041,7 +1069,7 @@ function Editor() {
           aria-label="Open file"
           hidden
           ref={input}
-          accept=".json,.html,.htm"
+          accept={".json,.html,.htm," + imageTypes}
           onChange={(e) => {
             const file = e.currentTarget.files?.[0];
             e.currentTarget.value = "";
@@ -1050,9 +1078,33 @@ function Editor() {
 
             if (/\.html?$/i.test(file.name) && main.current !== null)
               void addHtml(file, main.current);
+            else if (file.type.startsWith("image/") || /\.(?:png|webp|jpe?g)$/i.test(file.name))
+              void addImages([file]);
             else void session.open(file);
           }}
         />
+        <input
+          type="file"
+          accept={imageTypes}
+          multiple
+          hidden
+          ref={images}
+          aria-label="Image files"
+          onChange={(event) => {
+            const files = Array.from(event.currentTarget.files ?? []);
+            event.currentTarget.value = "";
+            void addImages(files);
+          }}
+        />
+        <button
+          type="button"
+          title="Import images (Ctrl or Command + Shift + K)"
+          aria-label="Import images"
+          aria-keyshortcuts="Control+Shift+K Meta+Shift+K"
+          onClick={() => images.current?.click()}
+        >
+          <ImagePlus />
+        </button>
         <button
           className="download"
           data-autosave={autosave}
@@ -1115,6 +1167,7 @@ function Editor() {
         }
       >
         <Canvas
+          dropImages={addImages}
           cssHost={cssHost}
           gradientEditing={gradientEditing && sample === null}
           commitCopies={commitCopies}

@@ -128,7 +128,37 @@ const gradient = Schema.Union([
   }),
 ]);
 
-const fill = Schema.Union([color, gradient]);
+const pixelCount = Schema.Int.check(Schema.isGreaterThan(0));
+
+/** Only embedded raster data may reach CSS, downloaded markup or a shared style. */
+const rasterSource = Schema.String.check(
+  Schema.makeFilter((src) => {
+    const prefix =
+      /^data:image\/(?:png;base64,iVBORw0KGgo|jpeg;base64,\/9j\/|webp;base64,UklGR)/.test(src);
+
+    if (!prefix) return false;
+    const payload = src.slice(src.indexOf(",") + 1);
+
+    return payload.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(payload);
+  }),
+);
+
+/** The crop records the painted image rectangle relative to the visible layer. */
+export const ImageFill = Schema.Struct({
+  kind: Schema.Literal("image"),
+  src: rasterSource,
+  width: pixelCount,
+  height: pixelCount,
+  fit: Schema.Literals(["cover", "contain", "fill"]),
+  crop: Schema.optionalKey(
+    Schema.Struct({ x: Schema.Finite, y: Schema.Finite, width: dimension, height: dimension }),
+  ),
+});
+
+/** Portable paint containing the original raster, intrinsic size and optional crop. */
+export type ImageFill = typeof ImageFill.Type;
+
+const fill = Schema.Union([color, gradient, ImageFill]);
 
 const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 

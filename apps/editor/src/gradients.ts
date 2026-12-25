@@ -2,7 +2,13 @@ import { Predicate } from "effect";
 import type { Layer } from "@draftroom/core";
 import { paintColor } from "./paint-css.ts";
 
-export type Gradient = Exclude<Layer["fill"], string>;
+/** Only stop-based paints can be edited with the gradient handles. */
+export type Gradient = Exclude<Layer["fill"], string | { kind: "image" }>;
+
+/** Narrow a layer paint before reading gradient geometry or stops. */
+export function isGradient(fill: Layer["fill"]): fill is Gradient {
+  return !Predicate.isString(fill) && fill.kind !== "image";
+}
 
 export type ColorStop = Gradient["stops"][number];
 
@@ -40,6 +46,7 @@ function initialStops(color: string): Gradient["stops"] {
 
 /** Keep shared geometry and stops when the user changes the fill type. */
 export function changeFill(fill: Layer["fill"], kind: Gradient["kind"] | "solid"): Layer["fill"] {
+  if (!Predicate.isString(fill) && fill.kind === "image") return changeFill("#9d9bff", kind);
   const solid = Predicate.isString(fill);
 
   if (kind === "solid") return solid ? fill : (fill.stops[0]?.color ?? "#000000");

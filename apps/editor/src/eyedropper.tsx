@@ -1,5 +1,5 @@
 import "./eyedropper.css";
-import { Effect, Fiber, Predicate } from "effect";
+import { Effect, Fiber } from "effect";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Pipette } from "lucide-react";
 import {
@@ -13,7 +13,7 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
-import { addStop } from "./gradients.ts";
+import { isGradient, addStop } from "./gradients.ts";
 import { sampleSurface } from "./raster.ts";
 import { session } from "./session.ts";
 
@@ -132,8 +132,7 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
-  const canAdd =
-    target === "fill" && request.layers.some((layer) => !Predicate.isString(layer.fill));
+  const canAdd = target === "fill" && request.layers.some((layer) => isGradient(layer.fill));
 
   function pick(at: Point, shift: boolean) {
     if (image === undefined) return;
@@ -154,7 +153,7 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
       const edits = new Map<LayerId, Patch>();
 
       for (const { id, fill } of request.layers) {
-        if (!Predicate.isString(fill))
+        if (isGradient(fill))
           edits.set(id, {
             fill: { ...fill, stops: addStop(fill.stops, color) },
             fillEnabled: true,

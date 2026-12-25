@@ -1,3 +1,5 @@
+import { cropImage } from "./image-fill.ts";
+import { Predicate } from "effect";
 import { type Layer, type LayerId, type Patch, type Point, type Box } from "@draftroom/core";
 import { insideParent, flowAxis, type Scene } from "./geometry.ts";
 import { relativePose } from "./hierarchy.ts";
@@ -18,7 +20,12 @@ const directions = {
 
 export type TransformHandle = keyof typeof directions | "rotate";
 
-type Options = { pixels: ReturnType<typeof pixelSnapping>; shift: boolean; centered: boolean };
+type Options = {
+  pixels: ReturnType<typeof pixelSnapping>;
+  shift: boolean;
+  centered: boolean;
+  crop?: boolean;
+};
 
 function center(box: Box) {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -89,13 +96,27 @@ function resizeOne(
 
   if (scale === 1 && proportional) return undefined;
 
-  if (flowAxis(parent, item) !== undefined) return patch;
-
   const w = ((patch.width ?? item.width) - item.width) / 2;
   const h = ((patch.height ?? item.height) - item.height) / 2;
+  const fill = item.fill;
+
+  const resizedPatch =
+    options.crop === true && !Predicate.isString(fill) && fill.kind === "image"
+      ? {
+          ...patch,
+          fill: cropImage(
+            fill,
+            item,
+            { width: patch.width ?? item.width, height: patch.height ?? item.height },
+            { x: options.centered ? -w : (u - 1) * w, y: options.centered ? -h : (v - 1) * h },
+          ),
+        }
+      : patch;
+
+  if (flowAxis(parent, item) !== undefined) return resizedPatch;
   const local = options.centered ? { x: 0, y: 0 } : turn({ x: u * w, y: v * h }, item.rotation);
 
-  return { ...patch, x: item.x + local.x - w, y: item.y + local.y - h };
+  return { ...resizedPatch, x: item.x + local.x - w, y: item.y + local.y - h };
 }
 
 /** Project a single immutable pointer gesture to editable root patches. */

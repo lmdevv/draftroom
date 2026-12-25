@@ -1,10 +1,12 @@
-import { useState } from "react";
+import { imageTypes } from "./import-image.ts";
+import { useRef, useState } from "react";
 import { Predicate, Struct } from "effect";
 import { ArrowLeftRight, Eye, EyeOff, Pipette, PanelsTopLeft } from "lucide-react";
 import {
   blendModes,
   borderStyles,
   type BorderEdge,
+  type ImageFill,
   ColorTokenId,
   paintEdits,
   type PaintChannel,
@@ -18,7 +20,7 @@ import {
 import { TokenControls } from "./token-controls.tsx";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
-import { changeFill, gradientCss, type Gradient } from "./gradients.ts";
+import { changeFill, gradientCss, isGradient, type Gradient } from "./gradients.ts";
 import {
   OpacityInput,
   NumberField,
@@ -30,8 +32,9 @@ import {
 import { styleCommands, styleKeys, type StyleAction } from "./layer-transfer.ts";
 import { session } from "./session.ts";
 
-const fills: readonly Choice<Gradient["kind"] | "solid">[] = [
+const fills: readonly Choice<Gradient["kind"] | "solid" | "image">[] = [
   { value: "solid", label: "Solid" },
+  { value: "image", label: "Image" },
   { value: "linear", label: "Linear gradient" },
   { value: "radial", label: "Radial gradient" },
   { value: "conic", label: "Conic gradient" },
@@ -93,6 +96,7 @@ export function PaintControls({
   swap: () => void;
   sample: (channel: PaintChannel) => void;
 }) {
+  const picker = useRef<HTMLInputElement>(null);
   const first = layers[0];
 
   if (first === undefined) return null;
@@ -136,15 +140,31 @@ export function PaintControls({
             />
           ) : null}
         </div>
+        {single ? (
+          <input
+            type="file"
+            hidden
+            accept={imageTypes}
+            ref={picker}
+            aria-label="Image fill file"
+            onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+
+              if (file) void session.importImages([file], { kind: "replace", id: first.id });
+            }}
+          />
+        ) : null}
         <div className={single ? "fields paint-fields" : undefined}>
           {single ? (
             <SelectField
               label="Fill type"
               value={Predicate.isString(first.fill) ? "solid" : first.fill.kind}
               options={fills}
-              onChange={(kind) =>
-                update(first.id, { fill: changeFill(first.fill, kind), fillEnabled: true })
-              }
+              onChange={(kind) => {
+                if (kind === "image") picker.current?.click();
+                else update(first.id, { fill: changeFill(first.fill, kind), fillEnabled: true });
+              }}
             />
           ) : null}
           {single ? (
@@ -158,6 +178,17 @@ export function PaintControls({
                 />
                 {first.fill.slice(1).toUpperCase()}
               </label>
+            ) : first.fill.kind === "image" ? (
+              <button
+                type="button"
+                className="image-preview"
+                onClick={() => picker.current?.click()}
+                aria-label="Replace image"
+                title="Replace image"
+              >
+                <img src={first.fill.src} alt="" />
+                Replace
+              </button>
             ) : (
               <div className={fill ? "gradient-swatch" : "gradient-swatch fill-off"}>
                 <div style={{ backgroundImage: gradientCss(first.fill, first.fillOpacity) }} />
@@ -175,7 +206,10 @@ export function PaintControls({
           ) : (
             <OpacityInput layers={layers} selection={selection} />
           )}
-          {single && !Predicate.isString(first.fill) ? (
+          {single && !Predicate.isString(first.fill) && first.fill.kind === "image" ? (
+            <ImageSettings fill={first.fill} id={first.id} />
+          ) : null}
+          {single && isGradient(first.fill) ? (
             <>
               <button
                 className="edit-gradient"
@@ -403,5 +437,34 @@ function StrokeEditor({
         ) : null}
       </div>
     </section>
+  );
+}
+
+const fitOptions: readonly Choice<ImageFill["fit"]>[] = [
+  { value: "cover", label: "Cover" },
+  { value: "contain", label: "Contain" },
+  { value: "fill", label: "Fill" },
+];
+
+function ImageSettings({ fill, id }: { fill: ImageFill; id: LayerId }) {
+  function fitImage(fit: ImageFill["fit"]) {
+    update(id, { fill: { ...Struct.omit(fill, ["crop"]), fit } });
+  }
+
+  return (
+    <>
+      <SelectField label="Image fit" value={fill.fit} options={fitOptions} onChange={fitImage} />
+      <div className="image-details">
+        <span>
+          {fill.width} × {fill.height} px
+        </span>
+        {fill.crop ? (
+          <button type="button" onClick={() => fitImage(fill.fit)}>
+            Reset crop
+          </button>
+        ) : null}
+        <small>Hold Ctrl or ⌘ and drag a resize handle to crop.</small>
+      </div>
+    </>
   );
 }

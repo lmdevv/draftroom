@@ -1,3 +1,4 @@
+import { importImagePaint } from "./image-fill.ts";
 import { importBorder } from "./import-border.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
@@ -320,14 +321,15 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
       type.paint.color.kind === "solid" ? type.paint.color : { color: type.fill, opacity: 0 };
 
     const shadows = importShadows(style.boxShadow, current);
-    const gradient = importGradient(style.backgroundImage);
-    const gradientText = gradient !== undefined && style.backgroundClip === "text";
+    const image = importImagePaint(element);
+    const backgroundPaint = image?.fill ?? importGradient(style.backgroundImage);
+    const clippedPaint = backgroundPaint !== undefined && style.backgroundClip === "text";
     const background = importColor(style.backgroundColor);
     const solid = background?.opacity === 0 ? undefined : background?.color;
     const blur = blurRadius(style.filter);
     const backdropBlur = blurRadius(style.backdropFilter);
     const blendMode = blendModes.find((mode) => mode === style.mixBlendMode);
-    const paint = gradientText ? solid : (gradient ?? solid);
+    const paint = clippedPaint ? solid : (backgroundPaint ?? solid);
     const width = pixels(style.width);
     const height = pixels(style.height);
     const imported = importBorder(edge?.style ?? style, current);
@@ -404,12 +406,14 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
     };
 
     if (
-      gradient === undefined &&
+      backgroundPaint === undefined &&
       background !== undefined &&
       background.opacity > 0 &&
       background.opacity < 1
     )
       common = { ...common, fillOpacity: background.opacity };
+
+    if (image !== undefined) common = { ...common, fillOpacity: image.opacity };
 
     if (blur !== undefined && blur > 0) common = { ...common, blur };
 
@@ -429,8 +433,8 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
       (blendMode === undefined && !["", "initial"].includes(style.mixBlendMode)) ||
       shadows === undefined ||
       !supportedRadius ||
-      (gradient === undefined && !["", "none", "initial"].includes(style.backgroundImage)) ||
-      (gradient !== undefined && (solid !== undefined || gradientText !== plain)) ||
+      (backgroundPaint === undefined && !["", "none", "initial"].includes(style.backgroundImage)) ||
+      (backgroundPaint !== undefined && (solid !== undefined || clippedPaint !== plain)) ||
       imported.skipped ||
       (style.padding !== "" && pixels(style.padding) === undefined) ||
       (style.transform !== "" && style.transform !== "none" && rotation === undefined) ||
@@ -451,7 +455,11 @@ function parse(source: string, center: Point, fresh: () => LayerId, file: Design
 
       const raw = inlineText(element, preserve);
       const label = { ...common, ...textProperties(textType), text: preserve ? raw : raw.trim() };
-      layers.push(gradientText ? { ...label, fill: gradient, fillEnabled: true } : label);
+      layers.push(
+        clippedPaint
+          ? { ...label, fill: backgroundPaint, fillEnabled: true, fillOpacity: image?.opacity ?? 1 }
+          : label,
+      );
 
       return undefined;
     }

@@ -1,7 +1,6 @@
-import { Predicate } from "effect";
 import type { Layer, Point, Command } from "@draftroom/core";
 import { paddingBox, insideParent, localPoint, type Scene } from "./geometry.ts";
-import type { Gradient } from "./gradients.ts";
+import { isGradient, type Gradient } from "./gradients.ts";
 import { dragGradient, gradientTrack, type GradientHandle } from "./gradient-motion.ts";
 import "./gradient-handles.css";
 
@@ -41,7 +40,7 @@ export function gradientDrag(
   const handle = handleAt(target);
   const fill = layer.fill;
 
-  if (!handle || Predicate.isString(fill) || layer.fillEnabled === false) return undefined;
+  if (!handle || !isGradient(fill) || layer.fillEnabled === false) return undefined;
   const { width, height } = paddingBox(layer);
   const track = gradientTrack(fill, width, height, zoom);
   const origin = handle.kind === "stop" ? track.stops[handle.index] : track[handle.kind];
@@ -90,7 +89,7 @@ function separateStops(track: ReturnType<typeof gradientTrack>, zoom: number) {
 export function GradientHandles({ layer, zoom }: { layer: Layer; zoom: number }) {
   const { fill } = layer;
 
-  if (Predicate.isString(fill) || layer.fillEnabled === false) return null;
+  if (!isGradient(fill) || layer.fillEnabled === false) return null;
   const { width, height } = paddingBox(layer);
   const track = gradientTrack(fill, width, height, zoom);
   const { start, end, center, angle } = track;

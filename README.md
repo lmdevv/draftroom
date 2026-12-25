@@ -107,6 +107,10 @@ Styles carry fill, stroke, opacity, shadows, blur and blending across layer type
 
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides and flex layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 
+Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+Shift+K to choose files. Each image starts at its natural size. To use an existing layer, set **Fill type** to **Image**. **Replace** keeps the layer size and fit mode.
+
+**Cover** fills the layer and trims overflow. **Contain** shows the whole image. **Fill** stretches it to the layer bounds. Hold Ctrl or Command while dragging a resize handle to crop. **Reset crop** fits the original image into the current bounds. Draftroom embeds the image in your document. If large files exceed browser storage, use **Download a copy** before leaving.
+
 Select a frame or rectangle and use **Radius** for all corners. Turn on **Independent corners** to edit them in their canvas positions. Turn it off to apply the top left value everywhere. **Pill corners** sets 9999 px and the browser limits the curves to fit the box. Undo restores the previous radii.
 
 Select a frame or shape to change its border width, color, opacity and style. Choose **Independent borders** and select Top, Right, Bottom or Left to edit one edge. A width of zero hides that side. Click **Independent borders** again to apply the selected side to all four edges. The eye hides or shows the entire border. The eyedropper targets the selected edge. Paint swaps and pasting a shape’s stroke onto text use the top edge. **Text stroke** outlines the letters and leaves an imported box border alone.

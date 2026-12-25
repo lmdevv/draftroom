@@ -1,6 +1,8 @@
+import { readImage } from "./import-image.ts";
 import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
   commit,
+  newLayer,
   encodeLayers,
   encodeStyles,
   pasteStyles,
@@ -338,6 +340,79 @@ const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
   );
 });
 
+type ImageTarget =
+  | { kind: "add"; at: Point; fresh: () => LayerId }
+  | { kind: "replace"; id: LayerId };
+
+/** Decode the batch before writing. A delayed file read must never land on a different revision. */
+const placeImages = Effect.fn("document.images")(function* (
+  files: readonly File[],
+  target: ImageTarget,
+) {
+  const before = yield* SubscriptionRef.get(state);
+
+  const images = yield* Effect.forEach(files, (file) =>
+    readImage(file).pipe(
+      Effect.map((fill) => ({ fill, name: file.name.replace(/\.[^.]+$/, "") || "Image" })),
+    ),
+  );
+
+  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+    Effect.gen(function* () {
+      if (current.design !== before.design || current.file !== before.file)
+        return yield* new StaleDocument();
+      const first = images[0];
+
+      if (!first) return [[], current] as const;
+      let command: Command;
+      let ids: readonly LayerId[];
+
+      if (target.kind === "replace") {
+        const [layer] = editableRoots(current.sheet.layers, new Set([target.id]));
+
+        if (!layer || layer.group === true || images.length !== 1)
+          return yield* new StaleDocument();
+        const existing = layer.fill;
+
+        const fit =
+          !Predicate.isString(existing) && existing.kind === "image"
+            ? existing.fit
+            : first.fill.fit;
+
+        ids = [layer.id];
+        command = {
+          kind: "change",
+          edits: new Map([[layer.id, { fill: { ...first.fill, fit }, fillEnabled: true }]]),
+        };
+      } else {
+        let left = target.at.x - first.fill.width / 2;
+        const layers: Layer[] = [];
+
+        for (const { fill, name } of images) {
+          const { width, height } = fill;
+
+          const layer = newLayer(target.fresh(), "Rectangle", {
+            x: left,
+            y: target.at.y - height / 2,
+            width,
+            height,
+          });
+
+          layers.push({ ...layer, name, fill });
+          left += width + 24;
+        }
+
+        ids = layers.map((layer) => layer.id);
+        command = { kind: "add", layers };
+      }
+
+      const next = yield* commit(current.sheet, command);
+
+      return [ids, yield* replace(current, next)] as const;
+    }),
+  );
+});
+
 const paste = Effect.fn("document.paste")(function* (
   source: string | File,
   center: Point,
@@ -560,6 +635,17 @@ export const session = {
       Effect.runFork(Fiber.interrupt(fiber));
     };
   },
+  /** Insert a batch or replace a fill, returning the affected layer IDs after one commit. */
+  importImages: (files: readonly File[], target: ImageTarget) =>
+    Effect.runPromise(
+      placeImages(files, target).pipe(
+        Effect.catchTags({
+          StaleDocument: () => report("Document changed. Import the image again."),
+          ImageFailure: (error) => report(error.reason),
+          SchemaError: () => report("Invalid image. No layers changed."),
+        }),
+      ),
+    ),
   importHtml: (source: string | File, center: Point, fresh: () => LayerId) =>
     Effect.runPromise(
       paste(source, center, fresh).pipe(

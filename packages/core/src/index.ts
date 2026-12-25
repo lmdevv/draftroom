@@ -33,6 +33,7 @@ export {
   type BorderEdge,
   type Border,
   blendModes,
+  ImageFill,
   ThemeMode,
   ThemeModeId,
   layerModes,

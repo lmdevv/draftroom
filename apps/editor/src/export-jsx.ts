@@ -34,7 +34,12 @@ export function exportJsx(
     const properties = props.get(element) ?? {};
 
     if (styles === "tailwind") {
-      const classes = Array.from(declarations(properties), ([name, value]) =>
+      const { backgroundImage, ...rest } = properties;
+      const embedded = backgroundImage?.startsWith('url("data:image/') === true;
+
+      if (embedded) pairs.push("style={" + literal({ backgroundImage }) + "}");
+
+      const classes = Array.from(declarations(embedded ? rest : properties), ([name, value]) =>
         tailwindClass(name, value),
       );
 

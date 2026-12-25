@@ -1034,7 +1034,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "See rendering.border-sides, rendering.independent-corners and rendering.gradient-fills. Image fills and stacked fills remain open."
+      "notes": "See rendering.border-sides, rendering.independent-corners, rendering.gradient-fills and import.raster-images. Stacked fills remain open."
     },
     {
       "id": "rendering.border-sides",
@@ -1743,7 +1743,7 @@
       "id": "import.raster-images",
       "area": "import",
       "title": "Import PNG, JPEG, and WebP raster images",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Dragging, dropping, or pasting raster images creates image-filled layers with preserved natural aspect ratios and durable asset references across save and reload.",
       "acceptanceCriteria": [
         "Dropping an image creates a layer sized to the image's natural aspect ratio and renders it immediately.",
@@ -1753,10 +1753,10 @@
         "Saving and reloading the document preserves imported image assets without broken links."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/images.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/support documents the image upload shortcut."
+      "notes": "https://paper.design/docs/support documents the image upload shortcut. Kite checks drop placement, paste, picker cancellation, three fit modes, cropping, undo, reload, file and HTML round trips and exported pixels in Chromium. Comparison pending."
     },
     {
       "id": "import.html-css-paste",

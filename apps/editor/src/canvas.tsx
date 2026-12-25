@@ -105,6 +105,7 @@ type Gesture =
     ));
 
 type View = {
+  dropImages: (files: readonly File[], point: Point) => Promise<void>;
   cssHost: HTMLDivElement | null;
   gradientEditing: boolean;
   doc: Sheet;
@@ -181,6 +182,7 @@ function movement(
   end: Point,
   shift: boolean,
   alt: boolean,
+  crop = false,
 ): Command | null {
   const { scene, pixels } = gesture;
 
@@ -204,6 +206,7 @@ function movement(
       pixels,
       shift,
       centered: alt,
+      crop,
     });
 
     return changes.size === 0 ? null : { kind: "change", edits: changes };
@@ -303,6 +306,7 @@ function wheelInput(event: WheelEvent, stage: HTMLElement): WheelInput {
 }
 
 export function Canvas({
+  dropImages,
   cssHost,
   gradientEditing,
   doc,
@@ -782,7 +786,7 @@ export function Canvas({
       }
     }
 
-    return movement(current, end, e.shiftKey, e.altKey);
+    return movement(current, end, e.shiftKey, e.altKey, e.ctrlKey || e.metaKey);
   }
 
   function move(e: PointerEvent<HTMLDivElement>) {
@@ -857,6 +861,21 @@ export function Canvas({
           if (selectedLayer === undefined) return;
           event.preventDefault();
           setPicker({ kind: "copy", styles: selectedLayer.group !== true, ...point });
+        }}
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes("Files")) {
+            event.preventDefault();
+            event.dataTransfer.dropEffect = "copy";
+          }
+        }}
+        onDrop={(event) => {
+          if (!event.dataTransfer.files.length) return;
+          event.preventDefault();
+          const rect = event.currentTarget.getBoundingClientRect();
+          void dropImages(Array.from(event.dataTransfer.files), {
+            x: event.clientX - rect.left,
+            y: event.clientY - rect.top,
+          });
         }}
         ref={stage}
         className="stage"

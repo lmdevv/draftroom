@@ -458,8 +458,14 @@ The [browser tests](../apps/editor/e2e/borders.spec.ts) check an individual edit
 
 [Geometry tests](../apps/editor/src/borders.test.ts) cover fitting, alignment and rotated bounds. [Paint tests](../packages/core/src/paints.test.ts) check side sampling, file round trips and invalid values. Center reserves whole pixels inside. CSS alone needs visible overflow for an outer stroke. HTML and React exports keep the content in a separate container. Comparison remains pending.
 
+## Raster image fills
+
+Kite is an original 240 × 144 two-color raster with a cream circle. The [browser tests](../apps/editor/e2e/images.spec.ts) drop PNG, paste JPEG and choose WebP. They check cancellation, a corrupt batch, a delayed decode after changing documents, replacing a solid fill and undo. A 60 px trim from the left leaves the circle at x = 60 in a 180 × 144 export. PNG samples match after reload and reopening both a downloaded document and exported HTML. Contain leaves transparent space above the image. Fill stretches to the edge.
+
+[Geometry tests](../apps/editor/src/image-fill.test.ts) check repeated crops, expansion and ordinary resizing. [Document tests](../packages/core/src/images.test.ts) cover style and layer transfers and reject malformed or external sources. The editor decodes every file before committing a batch. The shared paint renderer keeps crop and fill opacity separate from borders and children. Embedded bytes make downloads self-contained but can exceed the browser autosave quota. Use Download a copy if saving fails. Direct comparison remains pending.
+
 ## Next
 
-Add image fills, then multiple fills with ordering, visibility and opacity. Keep CSS Grid and its gap variables open. Team workspaces and collaboration remain outside version one.
+Add multiple fills with ordering, visibility and opacity. Keep CSS Grid and its gap variables open. Team workspaces and collaboration remain outside version one.
 
 Direct comparison needs a permitted reference source. [Section 4 of Paper’s terms](https://paper.design/legal/tos) restricts benchmarking and using the service to create a competitor. No isolated workspace has been approved either. Keep independent browser checks separate from direct comparisons.

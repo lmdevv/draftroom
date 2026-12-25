@@ -1,9 +1,10 @@
+import { imageStyle } from "./image-fill.ts";
 import { borderStyle } from "./borders.ts";
 import type { CSSProperties } from "react";
 import { Predicate } from "effect";
 import { visibleStroke, type Layer } from "@draftroom/core";
 import { paintColor, shadowCss } from "./paint-css.ts";
-import { gradientCss } from "./gradients.ts";
+import { gradientCss, isGradient } from "./gradients.ts";
 import { radiusStyle } from "./corners.ts";
 import { axis, flowAxis } from "./geometry.ts";
 import { sizeStyle } from "./sizing.ts";
@@ -21,9 +22,10 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
   const fill = node.fillEnabled === false || node.group === true ? undefined : node.fill;
 
   const gradient =
-    fill !== undefined && !Predicate.isString(fill)
-      ? gradientCss(fill, node.fillOpacity)
-      : undefined;
+    fill !== undefined && isGradient(fill) ? gradientCss(fill, node.fillOpacity) : undefined;
+
+  const image =
+    fill !== undefined && !Predicate.isString(fill) && fill.kind === "image" ? fill : undefined;
 
   const solid = Predicate.isString(fill)
     ? paintColor({ color: fill, opacity: node.fillOpacity ?? 1 })
@@ -44,7 +46,8 @@ export function layerStyle(node: Layer, parent: Layer | undefined): CSSPropertie
     ...borderStyle(node.border),
     color: text ? (solid ?? "transparent") : undefined,
     backgroundImage: gradient,
-    backgroundClip: text && gradient !== undefined ? "text" : undefined,
+    ...(image && imageStyle(image, node.fillOpacity)),
+    backgroundClip: text && (image || gradient !== undefined) ? "text" : undefined,
     paintOrder: glyphs === undefined ? undefined : "stroke",
     WebkitTextStrokeWidth: glyphs === undefined ? undefined : String(glyphs.width) + "px",
     WebkitTextStrokeColor: glyphs ? paintColor(glyphs) : undefined,

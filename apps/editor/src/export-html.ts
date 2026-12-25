@@ -1,3 +1,4 @@
+import { imageMetadata } from "./image-fill.ts";
 import { borderOverlay } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
 import { typographyOf, type Camera, type Layer } from "@draftroom/core";
@@ -65,7 +66,16 @@ function render(scene: Scene, source: Layer | SampleViewport, target: Target) {
     const element = doc.createElement(text ? "p" : parent === undefined ? "main" : "div");
     element.setAttribute("layer-name", node.name);
 
-    if (target === "html") element.setAttribute("data-draftroom-kind", node.kind);
+    if (target === "html") {
+      element.setAttribute("data-draftroom-kind", node.kind);
+
+      if (
+        node.fillEnabled !== false &&
+        !Predicate.isString(node.fill) &&
+        node.fill.kind === "image"
+      )
+        element.setAttribute("data-draftroom-image", imageMetadata(node.fill, node.fillOpacity));
+    }
 
     if (target === "jsx") element.id = node.id;
 

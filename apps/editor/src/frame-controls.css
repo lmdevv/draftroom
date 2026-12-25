@@ -302,3 +302,40 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
 .stroke-fields .frame-select span {
   font-size: 11px;
 }
+
+.paint-fields .image-preview {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  min-width: 0;
+  gap: 5px;
+  font-size: 11px;
+  background: var(--soft);
+  height: 33px;
+  padding: 0 6px;
+}
+.image-preview img {
+  width: 24px;
+  height: 23px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+.image-details {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.image-details button {
+  margin-left: auto;
+  color: var(--accent);
+  font-size: 11px;
+}
+.image-details small {
+  flex: 0 0 100%;
+  font-size: 11px;
+  line-height: 1.45;
+}
