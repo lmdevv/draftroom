@@ -1,12 +1,20 @@
-import { createContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  createContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Effect, Option, Redacted, Schema } from "effect";
 import {
   fromSheet,
-  readDesign,
-  writeDesign,
+  readDesignWithComments,
+  writeDesignWithComments,
   type DesignFile,
   type LocalFamily,
 } from "@draftroom/core";
+import { commentStore } from "./comment-store.ts";
 import { desktopKey, desktopPreload, setDesktopFonts } from "./desktop-access.ts";
 import {
   DesktopEvent,
@@ -181,7 +189,9 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   const [ready, setReady] = useState(false);
   const [recent, setRecent] = useState<readonly string[]>([]);
   const [families, setFamilies] = useState<readonly Family[]>([]);
-  const dirty = saved !== design;
+  const pendingComments = useRef(commentStore.getThreadsForExport());
+  const comments = useSyncExternalStore(commentStore.subscribe, commentStore.getSnapshot);
+  const dirty = saved !== design || comments.unsaved;
 
   function settleSave(outcome: typeof IpcSaveOutcome.Type) {
     if (!saveInFlight.current) return;
@@ -257,7 +267,10 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
   function save(target: string, overwrite: boolean) {
     const current = session.get().design;
-    const encoded = Effect.runSync(Effect.option(writeDesign(current)));
+
+    const encoded = Effect.runSync(
+      Effect.option(writeDesignWithComments(current, commentStore.getThreadsForExport())),
+    );
 
     if (Option.isNone(encoded)) {
       setError("Could not encode this document.");
@@ -267,6 +280,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     }
 
     pending.current = current;
+    pendingComments.current = commentStore.getThreadsForExport();
 
     if (!send(request.Save.make({ path: target, source: encoded.value, overwrite }))) {
       pending.current = null;
@@ -374,6 +388,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         setConflict(false);
         setSaved(blank);
         session.loadDesktop(blank);
+        commentStore.loadOpenedFileComments(session.get().directory.current.id, []);
         break;
       }
 
@@ -428,7 +443,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         setReady(true);
       },
       Restored: (next) => {
-        const parsed = Effect.runSync(Effect.option(readDesign(next.source)));
+        const parsed = Effect.runSync(Effect.option(readDesignWithComments(next.source)));
 
         if (Option.isNone(parsed)) {
           setError("Could not restore tab document.");
@@ -438,11 +453,15 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
         pending.current = null;
         setPath(next.path);
-        setSaved(next.dirty ? null : parsed.value);
+        setSaved(next.dirty ? null : parsed.value.design);
         setRecent(next.recent);
         setConflict(next.conflict);
         setError("");
-        session.loadDesktop(parsed.value);
+        session.loadDesktop(parsed.value.design);
+        commentStore.loadOpenedFileComments(
+          session.get().directory.current.id,
+          parsed.value.comments,
+        );
       },
       Command: ({ command: next }) => {
         void perform(next);
@@ -450,7 +469,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       Opened: (next) => {
         const expected = pending.current;
         pending.current = null;
-        const parsed = Effect.runSync(Effect.option(readDesign(next.source)));
+        const parsed = Effect.runSync(Effect.option(readDesignWithComments(next.source)));
 
         const applyOpen = async () => {
           if (Option.isNone(parsed)) {
@@ -472,11 +491,15 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
           }
 
           setPath(next.path);
-          setSaved(parsed.value);
+          setSaved(parsed.value.design);
           setRecent(next.recent);
           setConflict(false);
           setError("");
-          session.loadDesktop(parsed.value);
+          session.loadDesktop(parsed.value.design);
+          commentStore.loadOpenedFileComments(
+            session.get().directory.current.id,
+            parsed.value.comments,
+          );
         };
 
         void applyOpen();
@@ -504,7 +527,11 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       },
       Saved: (next) => {
         session.clearMessage();
-        const stillDirty = pending.current !== session.get().design;
+        commentStore.markSaved(pendingComments.current);
+
+        const stillDirty =
+          pending.current !== session.get().design || commentStore.getSnapshot().unsaved;
+
         send(request.Dirty.make({ dirty: stillDirty }));
         setSaved(pending.current);
         pending.current = null;
@@ -548,7 +575,10 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   const handlePrepareReload = useEffectEvent((requestId: string) => {
     if (desktopPreload === undefined) return;
     const current = session.get().design;
-    const encoded = Effect.runSync(Effect.option(writeDesign(current)));
+
+    const encoded = Effect.runSync(
+      Effect.option(writeDesignWithComments(current, commentStore.getThreadsForExport())),
+    );
 
     if (Option.isNone(encoded)) return;
     desktopPreload.sendSnapshot({
@@ -666,7 +696,9 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     }
 
     const pushSnapshot = () => {
-      const encoded = Effect.runSync(Effect.option(writeDesign(design)));
+      const encoded = Effect.runSync(
+        Effect.option(writeDesignWithComments(design, commentStore.getThreadsForExport())),
+      );
 
       if (Option.isNone(encoded)) return;
       send(request.Snapshot.make({ path, source: encoded.value, dirty, conflict }));
@@ -675,7 +707,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     const timer = window.setTimeout(pushSnapshot, 120);
 
     return () => window.clearTimeout(timer);
-  }, [design, path, dirty, conflict, ready]);
+  }, [design, comments.threads, path, dirty, conflict, ready]);
 
   if (!desktopKey) return null;
 

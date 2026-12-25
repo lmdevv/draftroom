@@ -37,9 +37,10 @@ import {
   reconcileTokens,
   changeTypographyToken,
   fromSheet,
-  readDesign,
+  readDesignWithComments,
   withSheet,
   writeDesign,
+  writeDesignWithComments,
   importTokens,
   exportTokens,
   type BreakpointCommand,
@@ -81,6 +82,7 @@ import { sample } from "./sample.ts";
 import { FileId, changeFile, firstFile, type Directory, type FileEntry } from "./file-directory.ts";
 import { StorageFailure, loadFiles, saveFiles } from "./local-files.ts";
 import { collab } from "./collab-client.ts";
+import { commentStore } from "./comment-store.ts";
 
 const ROOM_FILE_SWITCH_NOTICE =
   "Leave the collaborative room before opening, creating, or switching files.";
@@ -843,18 +845,24 @@ const openFile = Effect.fn("document.open")(function* (file: File, fresh: () => 
   const source = yield* readFile(file);
 
   const imported = figmaJson(source)
-    ? yield* importFigma(source, fresh)
+    ? { ...(yield* importFigma(source, fresh)), comments: [] as const }
     : {
-        design: yield* readDesign(source),
+        ...(yield* readDesignWithComments(source)),
         omissions: [],
         missingImages: noMissingImages,
       };
 
-  yield* SubscriptionRef.updateEffect(state, (current) =>
+  const nextFileId = yield* SubscriptionRef.modifyEffect(state, (current) =>
     record(current, imported.design, true).pipe(
-      Effect.map((next) => withOmissions(next, imported.omissions)),
+      Effect.map((next) => {
+        const final = withOmissions(next, imported.omissions);
+
+        return [final.directory.current.id, final] as const;
+      }),
     ),
   );
+
+  commentStore.loadOpenedFileComments(nextFileId, imported.comments);
 
   return imported.missingImages;
 });
@@ -1433,14 +1441,19 @@ export const session = {
     ),
   undo: () => step(false),
   redo: () => step(true),
-  empty: () =>
-    Effect.runSync(
-      SubscriptionRef.updateEffect(state, (current) =>
+  empty: () => {
+    const nextFileId = Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
         collab.isCollaborative()
-          ? Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE })
-          : record(current, fromSheet({ version: 1, name: "Untitled", layers: [] }), true),
+          ? Effect.succeed([null, { ...current, message: ROOM_FILE_SWITCH_NOTICE }] as const)
+          : record(current, fromSheet({ version: 1, name: "Untitled", layers: [] }), true).pipe(
+              Effect.map((next) => [next.directory.current.id, next] as const),
+            ),
       ),
-    ),
+    );
+
+    if (nextFileId !== null) commentStore.loadOpenedFileComments(nextFileId, []);
+  },
   open: (file: File, fresh: () => LayerId) =>
     collab.isCollaborative()
       ? Effect.runPromise(report(ROOM_FILE_SWITCH_NOTICE))
@@ -1546,16 +1559,29 @@ export const session = {
         }),
       ),
     ),
-  download: () =>
-    Effect.runSync(
-      SubscriptionRef.get(state).pipe(
-        Effect.flatMap(({ design }) =>
-          writeDesign(design).pipe(
+  download: () => {
+    const { design } = Effect.runSync(SubscriptionRef.get(state));
+
+    // Comments in a room refer to images on the server. Load them before writing the copy.
+    void Effect.runPromise(
+      Effect.promise(() => commentStore.loadThreadsForExport()).pipe(
+        Effect.flatMap(({ threads, missingImages }) =>
+          writeDesignWithComments(design, threads).pipe(
             Effect.flatMap((json) =>
               download(
                 new Blob([json], { type: "application/json" }),
                 design.name + ".draftroom.json",
               ),
+            ),
+            Effect.tap(() =>
+              missingImages === 0
+                ? Effect.void
+                : report(
+                    "Downloaded, but " +
+                      String(missingImages) +
+                      (missingImages === 1 ? " comment image" : " comment images") +
+                      " could not be loaded from the server",
+                  ),
             ),
           ),
         ),
@@ -1564,5 +1590,6 @@ export const session = {
           SchemaError: () => report("Could not encode document"),
         }),
       ),
-    ),
+    );
+  },
 };

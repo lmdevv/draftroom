@@ -14,6 +14,14 @@ import {
 import { PageFill } from "./page-fill.ts";
 import { DividerId, PageIcon, PageId, PageName, type DesignFile } from "./pages.ts";
 import { OrderKey } from "./order-key.ts";
+import {
+  CommentAction,
+  CommentAuthorId,
+  CommentAuthorSnapshot,
+  CommentRejectReason,
+  CommentSeq,
+  CommentThread,
+} from "./comments.ts";
 
 /** Stable identifier for a collaborating browser tab or MCP client. */
 export const ClientId = Schema.NonEmptyString.check(Schema.isMaxLength(128)).pipe(
@@ -745,6 +753,25 @@ export const ServerErrorCode = Schema.Literals([
 
 export type ServerErrorCode = typeof ServerErrorCode.Type;
 
+/** A client-authored idempotent comment mutation queued offline or sent live. */
+export const CommentMutation = Schema.Struct({
+  opId: OpId,
+  action: CommentAction,
+});
+
+export type CommentMutation = typeof CommentMutation.Type;
+
+/** A comment mutation confirmed and assigned a monotonic room `CommentSeq` by the server. */
+export const ConfirmedCommentEvent = Schema.Struct({
+  seq: CommentSeq,
+  opId: OpId,
+  author: CommentAuthorSnapshot,
+  timestamp: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  action: CommentAction,
+});
+
+export type ConfirmedCommentEvent = typeof ConfirmedCommentEvent.Type;
+
 /** Messages sent from a browser or MCP client to the collaboration server. */
 export const ClientMessage = Schema.TaggedUnion({
   Join: {
@@ -753,10 +780,17 @@ export const ClientMessage = Schema.TaggedUnion({
     token: Schema.optionalKey(Schema.NonEmptyString),
     shareToken: Schema.optionalKey(Schema.NonEmptyString),
     lastSeq: ServerSeq,
+    lastCommentSeq: Schema.optionalKey(CommentSeq),
     presence: PresencePayload,
   },
   PushPatch: {
     patch: SyncPatch,
+  },
+  PushComment: {
+    mutation: CommentMutation,
+  },
+  SyncComments: {
+    lastCommentSeq: CommentSeq,
   },
   PresenceUpdate: {
     presence: PresencePayload,
@@ -795,6 +829,22 @@ export const ServerMessage = Schema.TaggedUnion({
   PatchRejected: {
     opId: OpId,
     reason: PatchRejectReason,
+  },
+  CommentsSync: {
+    selfAuthorId: CommentAuthorId,
+    canComment: Schema.optionalKey(Schema.Boolean),
+    commentSeq: CommentSeq,
+    threads: Schema.NullOr(Schema.Array(CommentThread)),
+    events: Schema.Array(ConfirmedCommentEvent),
+    ackedOpId: Schema.optionalKey(OpId),
+  },
+  CommentAccepted: {
+    event: ConfirmedCommentEvent,
+  },
+  CommentRejected: {
+    opId: OpId,
+    reason: CommentRejectReason,
+    message: Schema.optionalKey(Schema.String),
   },
   PresenceSnapshot: {
     peers: Schema.Array(PeerPresence),

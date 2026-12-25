@@ -8,6 +8,10 @@ import { Outline } from "./outline.ts";
 import { isShaderKind, ShaderFill } from "./shaders.ts";
 import { Typography, typographyOf } from "./typography.ts";
 
+export const PageId = Schema.NonEmptyString.pipe(Schema.brand("PageId"));
+
+export type PageId = typeof PageId.Type;
+
 export const LayerId = Schema.NonEmptyString.pipe(Schema.brand("LayerId"));
 
 export type LayerId = typeof LayerId.Type;

@@ -10,6 +10,9 @@ import {
   ShareLinkId,
   TeamId,
   type DesignFile,
+  type CommentMessage,
+  type CommentThread,
+  mapThreadMessages,
 } from "@draftroom/core";
 import { INSECURE_SERVER_MESSAGE, isAllowedServerTransport } from "./collab-config.ts";
 
@@ -465,6 +468,47 @@ export async function createSharedRoom(input: {
       member: result.data.member,
     },
   };
+}
+
+const SeedCommentsResponseSchema = Schema.Struct({ ok: Schema.Boolean, seeded: Schema.Int });
+
+/** Leave out images this copy doesn't have, because the server refuses comments that lack them. */
+function withoutMissingImages(message: CommentMessage): CommentMessage {
+  const attachments = message.attachments.filter((item) => item.dataUrl !== undefined);
+
+  if (attachments.length === message.attachments.length) return message;
+  const empty = attachments.length === 0 && message.body.trim().length === 0;
+
+  return { ...message, attachments, ...(empty && { body: "(image not available)" }) };
+}
+
+/** Upload a local file's comments to the room just created from it. */
+export function uploadLocalComments(input: {
+  readonly httpUrl: string;
+  readonly roomId: RoomId;
+  readonly token: Redacted.Redacted | undefined;
+  readonly threads: readonly CommentThread[];
+  readonly authorColor: string;
+}) {
+  const threads = input.threads.map((thread) => mapThreadMessages(thread, withoutMissingImages));
+
+  return requestJson(
+    serverOriginKey(input.httpUrl) +
+      "/api/rooms/" +
+      encodeURIComponent(input.roomId) +
+      "/comments/seed",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(input.token !== undefined && {
+          Authorization: "Bearer " + Redacted.value(input.token),
+        }),
+      },
+      body: JSON.stringify({ threads, authorColor: input.authorColor }),
+    },
+    SeedCommentsResponseSchema,
+  );
 }
 
 /** Fetch current room sharing settings, team members, and (for admins) pending invitations. */

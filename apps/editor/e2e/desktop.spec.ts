@@ -304,6 +304,22 @@ test("Electron desktop opens, saves, watches conflicts, loads local fonts and se
     await button(page, "Reload").click();
     await expect(name).toHaveValue("Revised");
 
+    // Comments are saved in the file, so a new one is unsaved work.
+    await expect(status).toHaveText("Saved");
+    await page.keyboard.press("Escape");
+    await page.getByTestId("canvas").click({ position: { x: 12, y: 200 } });
+    await page.keyboard.press("c");
+    await page.getByTestId("canvas").click({ position: { x: 60, y: 260 } });
+    const composer = page.getByTestId("comment-composer");
+    await composer.getByLabel("New comment").fill("Check the sign");
+    await composer.getByRole("button", { name: "Post", exact: true }).click();
+    await expect(status).toHaveText("Unsaved changes");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+s");
+    await expect(status).toHaveText("Saved");
+    expect(await readFile(copy, "utf8")).toContain("Check the sign");
+    await page.keyboard.press("v");
+
     // New document, then reopen from recents.
     await menu.selectOption("New");
     await expect(name).toHaveValue("Untitled");

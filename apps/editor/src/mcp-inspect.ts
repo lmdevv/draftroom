@@ -24,6 +24,9 @@ import { findNodes, SearchScopeNotFound } from "./mcp-search.ts";
 import { describeShaders } from "./mcp-shaders.ts";
 import { pdfPageLimit, type ReadCall } from "./mcp-protocol.ts";
 import { inspectPage, treeReader } from "./mcp-tree.ts";
+import { getCommentThread, listCommentThreads } from "./mcp-comments.ts";
+import { commentStore } from "./comment-store.ts";
+import { indexScene } from "./geometry.ts";
 
 export type Inspection = {
   localFonts: readonly LocalFace[] | null;
@@ -139,6 +142,28 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
   if (call.name === "list_shaders") return { data: describeShaders(call.arguments) };
 
   if (call.name === "find_nodes") return yield* findNodes(design, call.arguments);
+
+  if (call.name === "list_comment_threads") {
+    return {
+      data: listCommentThreads(
+        design,
+        commentStore.getSnapshot().threads,
+        call.arguments,
+        indexScene(view.sheet, stage),
+      ),
+    };
+  }
+
+  if (call.name === "get_comment_thread") {
+    return {
+      data: yield* getCommentThread(
+        design,
+        commentStore.getSnapshot().threads,
+        call.arguments,
+        indexScene(view.sheet, stage),
+      ),
+    };
+  }
 
   const identity = { name: design.name, version: design.version };
 
