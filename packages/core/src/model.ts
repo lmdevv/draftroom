@@ -356,8 +356,71 @@ const layout = Schema.Union([
   }),
 ]);
 
+/** Identity shared by a main frame, its variants and all its instances. */
+export const ComponentId = Schema.NonEmptyString.pipe(Schema.brand("ComponentId"));
+
+/** File-scoped component identity. */
+export type ComponentId = typeof ComponentId.Type;
+
+/** Stable identity of one alternate frame within a set. */
+export const VariantId = Schema.NonEmptyString.pipe(Schema.brand("VariantId"));
+
+/** Renaming an option preserves this identity. */
+export type VariantId = typeof VariantId.Type;
+
+/** Stable property key independent of the display name. */
+export const ComponentPropId = Schema.NonEmptyString.pipe(Schema.brand("ComponentPropId"));
+
+/** Property identity within a component set. */
+export type ComponentPropId = typeof ComponentPropId.Type;
+
+const propertyFields = { id: ComponentPropId, name: tokenName };
+
+const componentProperty = Schema.Union([
+  Schema.Struct({ ...propertyFields, kind: Schema.Literal("variant"), defaultValue: tokenName }),
+  Schema.Struct({ ...propertyFields, kind: Schema.Literals(["text", "boolean"]), slot: LayerId }),
+]);
+
+/** Exposed content and visibility read their defaults from the selected frame. */
+export type ComponentProp = typeof componentProperty.Type;
+
+const overrides = Schema.Struct({
+  text: Schema.optionalKey(Schema.String),
+  hidden: Schema.optionalKey(Schema.Boolean),
+  opacity: Schema.optionalKey(opacity),
+  fill: Schema.optionalKey(
+    Schema.Struct({
+      fill,
+      fillEnabled: Schema.optionalKey(Schema.Boolean),
+      fillOpacity: Schema.optionalKey(opacity),
+      fillStack: Schema.optionalKey(fillStack),
+      fillToken: Schema.optionalKey(ColorTokenId),
+    }),
+  ),
+  typography: Schema.optionalKey(
+    Schema.Struct({
+      fontSize: dimension,
+      bold: Schema.Boolean,
+      typography: Schema.optionalKey(Typography),
+      typographyToken: Schema.optionalKey(TypographyTokenId),
+    }),
+  ),
+});
+
+/** Only explicit edits mask values inherited from a source slot. */
+export type SlotOverrides = typeof overrides.Type;
+
 /** Freeform layer coordinates are retained while a parent arranges its children in flow. */
 export const Layer = Schema.Struct({
+  componentId: Schema.optionalKey(ComponentId),
+  componentProps: Schema.optionalKey(Schema.Array(componentProperty)),
+  variantOf: Schema.optionalKey(ComponentId),
+  variantId: Schema.optionalKey(VariantId),
+  variantProps: Schema.optionalKey(Schema.Record(ComponentPropId, tokenName)),
+  slotId: Schema.optionalKey(LayerId),
+  instanceOf: Schema.optionalKey(ComponentId),
+  sourceNodeId: Schema.optionalKey(LayerId),
+  overrides: Schema.optionalKey(Schema.Record(LayerId, overrides)),
   widthSizing: Schema.optionalKey(sizing),
   heightSizing: Schema.optionalKey(sizing),
   fillStack: Schema.optionalKey(fillStack),
@@ -401,6 +464,23 @@ export const Layer = Schema.Struct({
 });
 
 export type Layer = typeof Layer.Type;
+
+const links = [
+  "componentId",
+  "componentProps",
+  "instanceOf",
+  "sourceNodeId",
+  "overrides",
+  "variantId",
+  "variantOf",
+  "variantProps",
+  "slotId",
+] as const;
+
+/** Strip component ownership while preserving all resolved visual fields. */
+export function ordinaryLayer(layer: Layer): Layer {
+  return Struct.omit(layer, links);
+}
 
 /** Frames inherit from their parent. Explicit null opts out of any enclosing mode. */
 export function layerModes(
@@ -545,6 +625,23 @@ export function validTree(doc: Pick<Sheet, "layers">) {
 
   for (const layer of doc.layers) {
     if (ids.has(layer.id) || (layer.parent !== null && !frames.has(layer.parent))) return false;
+
+    const roles = [layer.componentId, layer.variantOf, layer.instanceOf].filter(
+      (id) => id !== undefined,
+    );
+
+    if (
+      roles.length > 1 ||
+      (roles.length > 0 &&
+        (layer.kind !== "Frame" || layer.group === true || layer.sourceNodeId !== undefined)) ||
+      (layer.variantOf === undefined) !== (layer.variantId === undefined) ||
+      (layer.variantProps !== undefined &&
+        layer.variantOf === undefined &&
+        layer.instanceOf === undefined) ||
+      (layer.overrides !== undefined && layer.instanceOf === undefined) ||
+      (layer.componentProps !== undefined && layer.componentId === undefined)
+    )
+      return false;
 
     if ((layer.kind === "Path") !== (layer.path !== undefined)) return false;
 

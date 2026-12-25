@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { Layer } from "@draftroom/core";
+import { variantValue, type ComponentProp, type Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { tailwindClass } from "./tailwind.ts";
 import { declarations, standalone } from "./export-html.ts";
@@ -38,6 +38,7 @@ export function exportJsx(
   root: HTMLElement,
   props: ReadonlyMap<HTMLElement, CSSProperties>,
   styles: "inline" | "tailwind" = "inline",
+  bindings?: ReadonlyMap<Element, { prop: ComponentProp; hidden: boolean }>,
 ): string {
   function serialize(element: Element, depth: number): string {
     const tag = element.localName;
@@ -79,11 +80,33 @@ export function exportJsx(
 
     if (children.length === 0) {
       const content = element.textContent;
+      const binding = bindings?.get(element);
+
+      if (binding?.prop.kind === "text")
+        return (
+          opening +
+          ">{props[" +
+          literal(binding.prop.name) +
+          "] ?? " +
+          literal(content) +
+          "}" +
+          closing
+        );
 
       return content === "" ? opening + " />" : opening + ">{" + literal(content) + "}" + closing;
     }
 
-    const body = children.map((child) => serialize(child, depth + 1));
+    const body = children.map((child) => {
+      const binding = bindings?.get(child);
+
+      if (binding?.prop.kind !== "boolean") return serialize(child, depth + 1);
+
+      const condition = "props[" + literal(binding.prop.name) + "] ?? " + String(!binding.hidden);
+
+      return [pad + "  {(" + condition + ") && (", serialize(child, depth + 2), pad + "  )}"].join(
+        "\n",
+      );
+    });
 
     return [opening + ">", ...body, pad + closing].join("\n");
   }
@@ -97,23 +120,69 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
   node: Layer,
   styles: "inline" | "tailwind",
 ) {
-  const { selected, css, props } = yield* standalone(scene, node, "tsx");
+  const definitions = node.componentProps ?? [];
 
-  const body = exportJsx(selected, props, styles)
-    .split("\n")
-    .map((line) => "      " + line);
+  const variants = node.componentId
+    ? Array.from(scene.byId.values()).filter((layer) => layer.variantOf === node.componentId)
+    : [];
+
+  const axes = definitions.filter((prop) => prop.kind === "variant");
+  const lines: string[] = [];
+
+  if (definitions.length > 0) {
+    lines.push("export type DraftroomProps = {");
+
+    for (const prop of definitions) {
+      const type =
+        prop.kind === "variant"
+          ? Array.from(
+              new Set([node, ...variants].map((frame) => literal(variantValue(frame, prop)))),
+            ).join(" | ")
+          : { boolean: "boolean", text: "string" }[prop.kind];
+
+      lines.push("  " + literal(prop.name) + "?: " + type + ";");
+    }
+
+    lines.push("};", "", "export default function DraftroomLayer(props: DraftroomProps = {}) {");
+  } else lines.push("export default function DraftroomLayer() {");
+  const fonts = new Set<string>();
+
+  for (const frame of [...variants, node]) {
+    const { selected, css, props, bindings } = yield* standalone(scene, frame, "tsx", definitions);
+    fonts.add(css.textContent);
+
+    const body = exportJsx(selected, props, styles, bindings)
+      .split("\n")
+      .map((line) => "      " + line);
+
+    const condition = axes
+      .map(
+        (axis) =>
+          "(props[" +
+          literal(axis.name) +
+          "] ?? " +
+          literal(axis.defaultValue) +
+          ") === " +
+          literal(variantValue(frame, axis)),
+      )
+      .join(" && ");
+
+    const guard = frame === node ? "" : "if (" + condition + ") ";
+    lines.push(
+      "  " + guard + "return (",
+      "    <>",
+      "      <style>{styles}</style>",
+      ...body,
+      "    </>",
+      "  );",
+    );
+  }
 
   return [
-    "export default function DraftroomLayer() {",
-    "  return (",
-    "    <>",
-    "      <style>{styles}</style>",
-    ...body,
-    "    </>",
-    "  );",
+    ...lines,
     "}",
     "",
-    "const styles = " + literal(css.textContent) + ";",
+    "const styles = " + literal(Array.from(fonts).join("\n")) + ";",
     "",
   ].join("\n");
 });

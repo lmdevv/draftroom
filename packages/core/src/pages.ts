@@ -1,3 +1,4 @@
+import { validComponents, propagateComponents } from "./components.ts";
 import { validAliases } from "./aliases.ts";
 import { Array as Arr, Effect, Predicate, Schema, Struct } from "effect";
 import {
@@ -158,7 +159,7 @@ export const design = Schema.Struct({
         }
       }
 
-      if (!ids.has(activePageId)) return false;
+      if (!ids.has(activePageId) || !validComponents(pages)) return false;
       let last = -1;
 
       for (const { id, index } of dividers) {
@@ -221,7 +222,7 @@ export function fromSheet(sheet: Sheet): DesignFile {
 }
 
 const legacyDocument = documentSchema.check(
-  Schema.makeFilter((doc) => !doc.layers.some(hasBinding)),
+  Schema.makeFilter((doc) => !doc.layers.some(hasBinding) && validComponents([doc])),
 );
 
 const decode = Schema.decodeUnknownEffect(
@@ -242,13 +243,13 @@ export function activePage(file: DesignFile) {
   return file.pages.find((item) => item.id === file.activePageId) ?? file.pages[0];
 }
 
-/** Layer commands operate on a single page, leaving other page trees shared with history. */
+/** Publish one page edit and its dependent instances together in the same revision. */
 export function withSheet(file: DesignFile, sheet: Sheet): DesignFile {
   const pages = Arr.map(file.pages, (item) =>
     item.id === file.activePageId ? { ...item, layers: sheet.layers } : item,
   );
 
-  return { ...file, name: sheet.name, pages };
+  return propagateComponents({ ...file, name: sheet.name, pages }, file);
 }
 
 type Page = typeof page.Type;
@@ -469,12 +470,15 @@ export function changePage(file: DesignFile, command: PageCommand): DesignFile {
           list.slice(index).find((entry) => entry.type === "page") ??
           list.findLast((entry) => entry.type === "page");
 
-        if (neighbor !== undefined) return rebuild(file, list, neighbor.id);
+        if (neighbor !== undefined)
+          return propagateComponents(rebuild(file, list, neighbor.id), file);
       }
 
       break;
     }
   }
 
-  return rebuild(file, list);
+  const next = rebuild(file, list);
+
+  return command.kind === "delete" ? propagateComponents(next, file) : next;
 }

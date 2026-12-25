@@ -1329,6 +1329,16 @@ function Editor() {
         <ArtboardPresets create={addArtboard} cancel={() => choose("Select")} />
       ) : (
         <Inspector
+          focusLayer={(id) => {
+            const current = session.get().design;
+            const owner = current.pages.find((item) => item.layers.some((node) => node.id === id));
+
+            if (owner && owner.id !== current.activePageId)
+              flushSync(() => session.pageCommand({ kind: "select", id: owner.id }));
+            const node = session.get().sheet.layers.find((item) => item.id === id);
+
+            if (node) jump(node);
+          }}
           design={design}
           cssHostRef={setCssHost}
           paintMode={{

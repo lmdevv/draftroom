@@ -3,6 +3,9 @@ import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
 import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
+  type ComponentCommand,
+  changeComponent,
+  propagateComponents,
   commit,
   newLayer,
   encodeLayers,
@@ -184,7 +187,11 @@ function record(current: State, design: DesignFile, fileChange = false) {
 }
 
 function replace(current: State, sheet: Sheet) {
-  return record(current, reconcileTokens(withSheet(current.design, sheet), current.design));
+  const next = withSheet(current.design, sheet);
+
+  return next === current.design
+    ? Effect.succeed({ ...current, message: "Edit the main component to change its structure." })
+    : record(current, reconcileTokens(next, current.design));
 }
 
 /** A second digit can replace the first only while its exact revision is current. */
@@ -256,19 +263,30 @@ const setOpacity = Effect.fn("document.setOpacity")(function* (
   );
 });
 
-function tokenAction<Action, Failure extends { readonly reason: string }>(
-  change: (design: DesignFile, command: Action) => Effect.Effect<DesignFile, Failure>,
-) {
+function designAction<
+  Action extends { readonly kind: string },
+  Failure extends { readonly reason: string },
+>(change: (design: DesignFile, command: Action) => Effect.Effect<DesignFile, Failure>) {
   return (command: Action) => {
     return Effect.runSync(
       SubscriptionRef.modifyEffect(state, (current) =>
         change(current.design, command).pipe(
           Effect.matchEffect({
             onFailure: ({ reason }) => Effect.succeed([reason, current] as const),
-            onSuccess: (design) =>
-              (design === current.design ? Effect.succeed(current) : record(current, design)).pipe(
-                Effect.map((next) => [undefined, next] as const),
-              ),
+            onSuccess: (design) => {
+              if (design === current.design) return Effect.succeed([undefined, current] as const);
+
+              // Binding a token edits a single slot. Global token edits already update every use.
+              const linked =
+                "layerId" in command || "frameId" in command
+                  ? propagateComponents(design, current.design)
+                  : design;
+
+              return record(
+                current,
+                linked === design ? design : reconcileTokens(linked, design),
+              ).pipe(Effect.map((next) => [undefined, next] as const));
+            },
           }),
         ),
       ),
@@ -484,7 +502,9 @@ const edit = Effect.fn("document.edit")(function* (
       if (current.file !== file || current.design !== before) return yield* new StaleDocument();
 
       const next =
-        design === before ? current : yield* record(current, reconcileTokens(design, before));
+        design === before
+          ? current
+          : yield* record(current, reconcileTokens(propagateComponents(design, before), before));
 
       return [{ sheet: next.sheet, design: next.design }, next] as const;
     }),
@@ -700,10 +720,13 @@ export const session = {
   setOpacity: (selection: ReadonlySet<LayerId>, input: OpacityInput) =>
     Effect.runSync(setOpacity(selection, input)),
   pageCommand,
-  numberVariable: tokenAction(changeNumberVariable),
-  theme: tokenAction(changeTheme),
-  colorToken: tokenAction(changeColorToken),
-  typographyToken: tokenAction(changeTypographyToken),
+  component: designAction((design, command: ComponentCommand) =>
+    changeComponent(design, command).pipe(Effect.map((next) => reconcileTokens(next, design))),
+  ),
+  numberVariable: designAction(changeNumberVariable),
+  theme: designAction(changeTheme),
+  colorToken: designAction(changeColorToken),
+  typographyToken: designAction(changeTypographyToken),
   get: () => Effect.runSync(SubscriptionRef.get(state)),
   subscribe: (listener: () => void) => {
     const fiber = Effect.runFork(
