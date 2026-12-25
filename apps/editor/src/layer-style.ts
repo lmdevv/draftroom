@@ -4,7 +4,7 @@ import { shaderStyle } from "./shader-render.ts";
 import { borderStyle } from "./borders.ts";
 import type { CSSProperties } from "react";
 import { Predicate } from "effect";
-import { isShaderFill, visibleStroke, type Layer } from "@draftroom/core";
+import { formatFilterCss, isShaderFill, visibleStroke, type Layer } from "@draftroom/core";
 import { paintColor, shadowCss } from "./paint-css.ts";
 import { gradientCss, isGradient } from "./gradients.ts";
 import { radiusStyle } from "./corners.ts";
@@ -16,10 +16,6 @@ type LayerStyleOptions = {
   readonly pixelRatio?: number;
 };
 
-function blur(value: number | undefined) {
-  return value === undefined || value === 0 ? undefined : "blur(" + String(value) + "px)";
-}
-
 /** Keep positioning, paint and layout consistent between the stage and standalone HTML. */
 export function layerStyle(
   node: Layer,
@@ -28,7 +24,7 @@ export function layerStyle(
 ): CSSProperties {
   const free = flowAxis(parent, node) === undefined;
 
-  const backdrop = blur(node.backdropBlur);
+  const backdrop = formatFilterCss(node.filters, "backdrop");
 
   const placement: CSSProperties = {
     position: free ? "absolute" : "relative",
@@ -38,7 +34,7 @@ export function layerStyle(
     top: free ? node.y : undefined,
     transform: "rotate(" + String(node.rotation) + "deg)",
     opacity: node.opacity,
-    filter: blur(node.blur),
+    filter: formatFilterCss(node.filters, "layer"),
     backdropFilter: backdrop,
     WebkitBackdropFilter: backdrop,
     mixBlendMode: node.blendMode,

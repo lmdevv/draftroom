@@ -1,6 +1,8 @@
 import { Array as Arr, Effect, Option, Schema } from "effect";
 import {
+  blurFilter,
   designSchema,
+  type LayerFilter,
   type LayerId,
   newLayer,
   PageId,
@@ -541,6 +543,48 @@ function poseOf(
   };
 }
 
+const figmaBlurEffect = Schema.Struct({
+  type: Schema.Literals(["LAYER_BLUR", "BACKGROUND_BLUR"]),
+  radius: Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0)),
+  visible: flag,
+  blurType: string,
+});
+
+const decodeBlurEffect = Schema.decodeUnknownOption(figmaBlurEffect);
+
+function importEffects(
+  effects: readonly unknown[] | undefined,
+  omitted: Omissions,
+): readonly LayerFilter[] | undefined {
+  if (effects === undefined || effects.length === 0) return undefined;
+  const filters: LayerFilter[] = [];
+
+  for (const raw of effects) {
+    const parsed = decodeBlurEffect(raw);
+
+    if (
+      Option.isNone(parsed) ||
+      (parsed.value.blurType !== undefined && parsed.value.blurType !== "NORMAL")
+    ) {
+      omitted.add("effects");
+      continue;
+    }
+
+    // Figma stores blur radius as 2x the CSS Gaussian stdDeviation.
+    const radius = Number((parsed.value.radius / 2).toFixed(4));
+
+    filters.push(
+      blurFilter(
+        radius,
+        parsed.value.type === "BACKGROUND_BLUR" ? "backdrop" : "layer",
+        parsed.value.visible !== false,
+      ),
+    );
+  }
+
+  return filters.length > 0 ? filters : undefined;
+}
+
 const pageLayers = Effect.fn("figma.layers")(function* (
   roots: readonly Node[],
   fresh: () => LayerId,
@@ -575,7 +619,7 @@ const pageLayers = Effect.fn("figma.layers")(function* (
       if (width === undefined || height === undefined || width <= 0 || height <= 0)
         return yield* invalid();
 
-      if ((input.effects?.length ?? 0) > 0) omitted.add("effects");
+      const filters = importEffects(input.effects, omitted);
 
       if (input.isMask === true) omitted.add("masks");
 
@@ -597,7 +641,7 @@ const pageLayers = Effect.fn("figma.layers")(function* (
           (input.constraints !== undefined &&
             (parent.layer.layout?.direction ?? "free") === "free"));
 
-      const properties: Layer = {
+      let properties: Layer = {
         ...base,
         name: input.name ?? kind,
         hidden: input.visible === false,
@@ -613,6 +657,8 @@ const pageLayers = Effect.fn("figma.layers")(function* (
             }
           : null,
       };
+
+      if (filters !== undefined) properties = { ...properties, filters };
 
       const converted = convert(input, properties, omitted);
 

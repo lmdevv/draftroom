@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LayerId, newLayer, type Layer } from "@draftroom/core";
+import { blurFilter, LayerId, newLayer, type Layer } from "@draftroom/core";
 import { indexScene } from "./geometry.ts";
 import { layerCss } from "./layer-css.ts";
 import { layerStyle } from "./layer-style.ts";
@@ -84,7 +84,7 @@ describe("WebKit backdrop filter compatibility", () => {
     const glass: Layer = {
       ...newLayer(LayerId.make("glass"), "Frame", { x: 20, y: 30, width: 240, height: 120 }),
       name: "Glass",
-      backdropBlur: 14,
+      filters: [blurFilter(14, "backdrop")],
     };
 
     const style = layerStyle(glass, undefined);
@@ -95,7 +95,7 @@ describe("WebKit backdrop filter compatibility", () => {
     expect(css).toContain("backdrop-filter: blur(14px);");
     expect(css).toContain("-webkit-backdrop-filter: blur(14px);");
 
-    const plain = layerStyle({ ...glass, backdropBlur: 0 }, undefined);
+    const plain = layerStyle({ ...glass, filters: [] }, undefined);
     expect(plain.backdropFilter).toBeUndefined();
     expect(plain.WebkitBackdropFilter).toBeUndefined();
   });

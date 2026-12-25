@@ -1,7 +1,14 @@
 import { Effect, Schema, Struct } from "effect";
 import { updateLayers } from "./resize.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
-import { documentSchema, editableRoots, type Sheet, type Layer, type LayerId } from "./model.ts";
+import {
+  documentSchema,
+  editableRoots,
+  storedDocumentSchema,
+  type Sheet,
+  type Layer,
+  type LayerId,
+} from "./model.ts";
 
 import { applyTextEdit } from "./rich-text.ts";
 
@@ -96,6 +103,25 @@ export {
   shaderSeedBounds,
   shaderSpeedBounds,
 } from "./shaders.ts";
+
+export {
+  LayerFilter,
+  FilterKind,
+  FilterTarget,
+  filterKinds,
+  filterTargets,
+  filterSpecs,
+  defaultFilter,
+  blurFilter,
+  migrateLegacyBlur,
+  hasVisibleFilters,
+  totalLayerBlur,
+  formatFilterCss,
+  parseFilterCss,
+  type FilterSpec,
+  type FilterUnit,
+  type ParsedFilterCss,
+} from "./filters.ts";
 
 export {
   ComponentId,
@@ -220,7 +246,7 @@ export type Command =
   | { readonly kind: "rename"; readonly name: string }
   | { readonly kind: "order"; readonly ids: ReadonlySet<LayerId>; readonly direction: LayerOrder };
 
-export const readSheet = Schema.decodeUnknownEffect(Schema.fromJsonString(documentSchema));
+export const readSheet = Schema.decodeUnknownEffect(Schema.fromJsonString(storedDocumentSchema));
 
 export const writeSheet = Schema.encodeEffect(Schema.fromJsonString(documentSchema));
 

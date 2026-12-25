@@ -548,3 +548,184 @@ test("a protected branch and a group cannot provide styles or change the clipboa
   await button(page, "Undo").click();
   await expect(button(page, "FORMA")).toBeVisible();
 });
+
+test("transfers dashed border, shadow, filters, opacity and blend across box-to-box, box-to-text and text-to-box without geometry or flex layout", async ({
+  page,
+}) => {
+  const boxFilters = [
+    {
+      kind: "blur" as const,
+      target: "layer" as const,
+      visible: true,
+      value: 4,
+      unit: "px" as const,
+    },
+    {
+      kind: "contrast" as const,
+      target: "layer" as const,
+      visible: true,
+      value: 120,
+      unit: "%" as const,
+    },
+  ];
+
+  const boxShadows = [
+    {
+      x: 0,
+      y: 6,
+      blur: 14,
+      spread: 0,
+      inset: false,
+      visible: true,
+      color: "#102030",
+      opacity: 0.35,
+    },
+  ];
+
+  const sourceBox: Layer = {
+    ...newLayer(LayerId.make("src-box"), "Frame", { x: 20, y: 20, width: 280, height: 180 }),
+    name: "Studio",
+    fill: "#f88a54",
+    border: { width: 4, style: "dashed", color: "#124541", enabled: true },
+    radius: 18,
+    shadows: boxShadows,
+    filters: boxFilters,
+    opacity: 0.8,
+    blendMode: "multiply",
+    layout: { direction: "column", gap: 12, padding: 10, align: "start", justify: "start" },
+    overflow: "hidden",
+  };
+
+  const targetBox: Layer = {
+    ...newLayer(LayerId.make("dst-box"), "Frame", { x: 340, y: 40, width: 160, height: 90 }),
+    name: "Card",
+    fill: "#ffffff",
+    radius: 4,
+    layout: { direction: "row", gap: 6, padding: 16, align: "center", justify: "space-between" },
+    overflow: "visible",
+  };
+
+  const targetText: Layer = {
+    ...newLayer(LayerId.make("dst-text"), "Text", { x: 340, y: 160, width: 190, height: 50 }),
+    name: "Label",
+    text: "Keep words",
+    fill: "#22222a",
+    fontSize: 24,
+    bold: false,
+    border: { width: 1, color: "#cccccc", enabled: true },
+  };
+
+  const textFilters = [
+    {
+      kind: "hue-rotate" as const,
+      target: "layer" as const,
+      visible: true,
+      value: 60,
+      unit: "deg" as const,
+    },
+  ];
+
+  const sourceText: Layer = {
+    ...newLayer(LayerId.make("src-text"), "Text", { x: 20, y: 230, width: 240, height: 60 }),
+    name: "Quote",
+    text: "Source",
+    fill: "#184f45",
+    opacity: 0.85,
+    blendMode: "screen",
+    filters: textFilters,
+    shadows: boxShadows,
+    textStroke: { width: 2, color: "#e6b85c", enabled: true },
+    fontSize: 36,
+    bold: true,
+  };
+
+  await open(page, [sourceBox, targetBox, targetText, sourceText]);
+  const initial = await saved(page);
+
+  // Box -> Box
+  await copy(page, "Studio");
+  await button(page, "Card").click();
+  await page.keyboard.press(pasteKey);
+  await expect(status(page)).toHaveText("Pasted styles");
+
+  const cardNode = node(page, "dst-box");
+  await expect(cardNode).toHaveCSS("background-color", "rgb(248, 138, 84)");
+  await expect(cardNode).toHaveCSS("border-top-width", "4px");
+  await expect(cardNode).toHaveCSS("border-top-style", "dashed");
+  await expect(cardNode).toHaveCSS("border-top-color", "rgb(18, 69, 65)");
+  await expect(cardNode).toHaveCSS("border-radius", "18px");
+  await expect(cardNode).toHaveCSS("opacity", "0.8");
+  await expect(cardNode).toHaveCSS("mix-blend-mode", "multiply");
+  await expect(cardNode).toHaveCSS("filter", "blur(4px) contrast(1.2)");
+  await expect(cardNode).toHaveCSS("width", "160px");
+  await expect(cardNode).toHaveCSS("height", "90px");
+  await expect(cardNode).toHaveCSS("left", "340px");
+  await expect(cardNode).toHaveCSS("top", "40px");
+  await expect(cardNode.locator(":scope > .contents")).toHaveCSS("flex-direction", "row");
+  await expect(cardNode.locator(":scope > .contents")).toHaveCSS("gap", "6px");
+  await expect(cardNode.locator(":scope > .contents")).toHaveCSS("padding", "16px");
+  await expect(cardNode.locator(":scope > .contents")).toHaveCSS("overflow", "visible");
+
+  expect((await layers(page))[1]).toEqual({
+    ...targetBox,
+    fill: sourceBox.fill,
+    border: sourceBox.border,
+    radius: 18,
+    shadows: boxShadows,
+    filters: boxFilters,
+    opacity: 0.8,
+    blendMode: "multiply",
+  });
+
+  // Box -> Text
+  await button(page, "Label").click();
+  await page.keyboard.press(pasteKey);
+  await expect(status(page)).toHaveText("Pasted styles");
+  const labelNode = node(page, "dst-text");
+  await expect(labelNode).toHaveText("Keep words");
+  await expect(labelNode).toHaveCSS("color", "rgb(248, 138, 84)");
+  await expect(labelNode).toHaveCSS("opacity", "0.8");
+  await expect(labelNode).toHaveCSS("mix-blend-mode", "multiply");
+  await expect(labelNode).toHaveCSS("filter", "blur(4px) contrast(1.2)");
+  await expect(labelNode).toHaveCSS("-webkit-text-stroke-width", "4px");
+  await expect(labelNode).toHaveCSS("font-size", "24px");
+
+  expect((await layers(page))[2]).toEqual({
+    ...targetText,
+    fill: sourceBox.fill,
+    opacity: 0.8,
+    blendMode: "multiply",
+    filters: boxFilters,
+    shadows: boxShadows,
+    textStroke: { width: 4, color: "#124541", enabled: true },
+  });
+
+  // Undo back to initial state (two pastes -> two undos)
+  await button(page, "Undo").click();
+  await button(page, "Undo").click();
+  expect(await saved(page)).toBe(initial);
+
+  // Text -> Box
+  await copy(page, "Quote");
+  await button(page, "Card").click();
+  await page.keyboard.press(pasteKey);
+  await expect(status(page)).toHaveText("Pasted styles");
+  await expect(cardNode).toHaveCSS("background-color", "rgb(24, 79, 69)");
+  await expect(cardNode).toHaveCSS("opacity", "0.85");
+  await expect(cardNode).toHaveCSS("mix-blend-mode", "screen");
+  await expect(cardNode).toHaveCSS("filter", "hue-rotate(60deg)");
+  await expect(cardNode).toHaveCSS("border-top-width", "2px");
+  await expect(cardNode).toHaveCSS("border-radius", "4px");
+  await expect(cardNode).toHaveCSS("width", "160px");
+  await expect(cardNode.locator(":scope > .contents")).toHaveCSS("flex-direction", "row");
+
+  expect((await layers(page))[1]).toEqual({
+    ...targetBox,
+    fill: sourceText.fill,
+    opacity: 0.85,
+    blendMode: "screen",
+    filters: textFilters,
+    shadows: boxShadows,
+    border: sourceText.textStroke,
+  });
+});
