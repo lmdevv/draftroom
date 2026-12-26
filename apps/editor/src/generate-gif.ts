@@ -99,13 +99,16 @@ export function generateGif(input: Artwork): string {
       disc(cx, cy, unit * 0.16, 2);
 
       for (let i = 0; i < count; i++) {
+        // A distinct lead satellite breaks rotational symmetry even for two-frame loops.
+        const scale = i === 0 ? 1.35 : 0.85;
+
         for (let j = 10; j >= 0; j--) {
           const angle = t + (turn * i) / count - j * 0.045;
           disc(
             cx + Math.cos(angle) * unit * 0.388,
             cy + Math.sin(angle) * unit * 0.388,
-            unit * (0.058 - 0.004 * j),
-            j === 0 ? 2 : 3 + Math.floor(j / 3),
+            unit * scale * (0.058 - 0.004 * j),
+            j === 0 ? (i === 0 ? 2 : 1) : 3 + Math.floor(j / 3),
           );
         }
       }

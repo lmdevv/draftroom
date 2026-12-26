@@ -140,6 +140,20 @@ it.each(["orbit", "ripple", "tide"] as const)(
   },
 );
 
+it("keeps motion visible when the orbit has as many satellites as frames", () => {
+  const request = { ...art, prompt: "Violet orbit", frames: 6 };
+  const src = generateGif(request);
+
+  const decoded = frames(
+    Buffer.from(src.slice(src.indexOf(",") + 1), "base64"),
+    request.width,
+    request.height,
+    request.delay,
+  );
+
+  expect(new Set(decoded.map((frame) => frame.toString("base64"))).size).toBe(request.frames);
+});
+
 it("round trips generated GIF paint through the saved document schema", () => {
   const result = Effect.runSync(
     prepareArtwork({ ...art, format: "gif" }, () => LayerId.make("loop")),
