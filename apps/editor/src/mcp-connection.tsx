@@ -8,7 +8,7 @@ import {
   type SetStateAction,
 } from "react";
 import { Effect, Redacted, Schema, Option, Match } from "effect";
-import type { LayerId } from "@draftroom/core";
+import { findLostEdit, lostEditReason, settleEdit, type LayerId } from "@draftroom/core";
 import {
   EditCall,
   FileCall,
@@ -25,7 +25,7 @@ import { tokenLists } from "./mcp-bindings.ts";
 import { planEdit } from "./mcp-edit.ts";
 import { finishWorking, workingAfterEdit } from "./mcp-activity.ts";
 import { requestLocalFaces, type FontAccess } from "./mcp-local-fonts.ts";
-import { indexFile, layoutsFor } from "./mcp-pages.ts";
+import { indexFile, layoutsFor, reject } from "./mcp-pages.ts";
 import { desktopKey } from "./desktop-access.ts";
 import { collab } from "./collab-client.ts";
 import { session } from "./session.ts";
@@ -269,6 +269,13 @@ export function McpConnection(editor: LiveEditor) {
 
         const batch = yield* planEdit(call, editor.design, stage);
         const propagated = "propagated" in batch && batch.propagated;
+
+        if (batch.kind === "layers" || batch.kind === "move") {
+          const settled = settleEdit(editor.design, batch.design, false);
+
+          if (findLostEdit(editor.design, batch.design, settled, batch) !== undefined)
+            return yield* reject(lostEditReason);
+        }
 
         const { sheet: next, design } = yield* session.edit(
           grantFile,

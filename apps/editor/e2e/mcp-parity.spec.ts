@@ -436,6 +436,14 @@ const edits: readonly Call[] = [
   ["arrange_pages", { order: ["nope"] }],
   ["reset_overrides", { nodeIds: ["one"], slots: ["nope"] }],
   ["update_props", { updates: [{ nodeId: "one", props: { Size: "Huge" } }] }],
+  // An instance cannot store these, so both refuse instead of reporting success.
+  move({ nodeId: "one/ctitle", parentId: null }),
+  move({ nodeId: "one/ctitle", before: "one/cdot" }),
+  move({ nodeId: "rect", parentId: "one" }),
+  style("one/ctitle", { cursor: "text" }),
+  ["rename_nodes", { updates: [{ nodeId: "one/ctitle", name: "Mine" }] }],
+  ["delete_nodes", { nodeIds: ["one/ctitle"] }],
+  text("one/ctitle", "Longer text that needs a wider box"),
   // Tokens and removal
   ["create_tokens", { tokens: [{ kind: "color", name: "Accent", value: "#ff8800" }] }],
   ["set_tokens", { updates: [{ kind: "color", id: "brand", value: "#0a0b0c" }] }],
