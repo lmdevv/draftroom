@@ -1,6 +1,6 @@
 import { Schema } from "effect";
 import { Color } from "./color.ts";
-import type { ImportedColor } from "./css-color.ts";
+import type { ParsedCssColor } from "./color-input.ts";
 import { paintColor } from "./paint-css.ts";
 
 /** Supported CSS outline styles. */
@@ -75,7 +75,7 @@ export function outlineCss(outline: Outline | undefined) {
 /** Parse an outline shorthand token list (e.g. `"2px dashed #e11d48"` or `"none"`). */
 export function parseOutlineShorthand(
   raw: string,
-  parseColorValue: (value: string) => ImportedColor | undefined,
+  parseColorValue: (value: string) => ParsedCssColor | undefined,
 ): Outline | null | undefined {
   const trimmed = raw.trim();
 
@@ -103,7 +103,7 @@ export function parseOutlineShorthand(
 
   let lineWidth: number | undefined;
   let style: Outline["style"];
-  let color: ImportedColor | undefined;
+  let color: ParsedCssColor | undefined;
 
   for (const token of tokens) {
     const lower = token.toLowerCase();

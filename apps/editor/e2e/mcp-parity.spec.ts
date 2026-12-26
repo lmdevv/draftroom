@@ -54,6 +54,17 @@ const decodeCall = Schema.decodeUnknownEffect(ToolCall, { onExcessProperty: "err
 
 const isEditCall = Schema.is(EditCall);
 
+/** Threads live outside the document, so the server answers these tools elsewhere. */
+const isCommentCall = Schema.is(
+  Schema.Struct({
+    name: Schema.Literals([
+      "list_comment_threads",
+      "get_comment_thread",
+      "set_comment_thread_status",
+    ]),
+  }),
+);
+
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.JsonObject));
 
 const id = (name: string) => LayerId.make(name);
@@ -226,6 +237,8 @@ const parityDesign = Effect.gen(function* () {
 const callServer = Effect.fnUntraced(
   function* (design: DesignFile, name: string, args: Schema.JsonObject) {
     const call = yield* decodeCall({ name, arguments: args });
+
+    if (isCommentCall(call)) throw new Error("Comment tools do not edit the document");
     const replica = designToReplica(design);
     const current = normalizeReplica(replica, design.activePageId);
 
@@ -379,7 +392,21 @@ const edits: readonly Call[] = [
   style("rect", { borderRadius: 0, filter: "none", transform: "none", opacity: "1" }),
   style("title", { textDecoration: "underline", textUnderlineOffset: "3px" }),
   style("title", { textUnderlineOffset: "auto", fontFeatureSettings: "'liga' off" }),
+  style("title", { color: "oklch(70% 0.25 145deg)", "text-shadow": "0 1px 2px #000" }),
+  style("rect", { outline: "2px solid hsl(120 100% 50% / 25%)", backgroundColor: "#ABCDEF" }),
+  style("rect", { cursor: "Pointer", WebkitFontSmoothing: "antialiased", columnCount: 2 }),
+  style("rect", { cursor: "", "text-rendering": "OPTIMIZESPEED" }),
+  style("one", { userSelect: "none" }),
+  ["get_node_info", { nodeIds: ["rect"] }],
+  ...["cursor", "text*", "userSelect", "-webkit-font-smoothing", "column-count"].map((styleName) =>
+    find({ styleName }),
+  ),
+  find({ styleValue: "oklch(0.7 0.25 145)" }),
   // Rejected without a change
+  style("rect", { cursor: "url(x)" }),
+  style("rect", { wordSpacing: "" }),
+  style("rect", { cursor: "text", Cursor: "text" }),
+  style("title", { color: "oklch(70% 0.25 145 / 50%)" }),
   style("rect", { outline: "+2px solid" }),
   style("rect", { outline: "2px none" }),
   style("rect", { backgroundColor: "red" }),

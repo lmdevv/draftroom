@@ -1,4 +1,4 @@
-import { parseCssColor, type ImportedColor, type Layer } from "@draftroom/core";
+import { parseCssColor, type Layer, type ParsedCssColor } from "@draftroom/core";
 
 // CSS declarations are already parsed. Normalize their colors with the browser’s CSS parser.
 let colorContext: OffscreenCanvasRenderingContext2D | null = null;
@@ -10,16 +10,14 @@ const firstProbe = "#010203";
 const secondProbe = "#040506";
 
 /** Preserve the authored color space and channel values when normalizing translucent CSS paints. */
-export function importColor(value: string): ImportedColor | undefined {
+export function importColor(value: string): ParsedCssColor | undefined {
   const parsed = parseCssColor(value);
 
   if (parsed !== undefined) return parsed;
-
   const trimmed = value.trim();
-  const lower = trimmed.toLowerCase();
 
-  // Canvas would resolve the first to black and map the second into the sRGB gamut.
-  if (lower === "currentcolor" || lower.startsWith("color(display-p3 ")) return undefined;
+  // Canvas would resolve currentcolor to black.
+  if (trimmed === "" || trimmed.toLowerCase() === "currentcolor") return undefined;
 
   if (!("OffscreenCanvas" in globalThis)) return undefined;
 
@@ -101,7 +99,7 @@ export function importShadows(
 
   for (const part of parts) {
     const match =
-      /^(?:([a-z]+|(?:rgba?|color)\([^)]+\)) )?(-?[\d.]+)px (-?[\d.]+)px(?: ([\d.]+)px(?: (-?[\d.]+)px)?)?( inset)?$/i.exec(
+      /^(?:(#[0-9a-f]{3,8}|[a-z]+|(?:rgba?|hsla?|oklch|oklab|lch|lab|color)\([^)]+\)) )?(-?[\d.]+)px (-?[\d.]+)px(?: ([\d.]+)px(?: (-?[\d.]+)px)?)?( inset)?$/i.exec(
         part,
       );
 

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile, stat, readdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile, stat, readdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -17,4 +17,19 @@ export async function fixture() {
     inode: async (path: string) => (await stat(path)).ino,
     entries: () => readdir(root),
   };
+}
+
+/** Create a temporary test directory with a custom prefix (including spaces when testing quoting). */
+export function tempDir(prefix: string): Promise<string> {
+  return mkdtemp(join(tmpdir(), prefix));
+}
+
+/** Recursively remove a temporary test directory. */
+export function removeTree(path: string): Promise<void> {
+  return rm(path, { recursive: true, force: true });
+}
+
+/** Create a symbolic link inside a temporary test directory. */
+export function makeSymlink(target: string, linkPath: string): Promise<void> {
+  return symlink(target, linkPath);
 }

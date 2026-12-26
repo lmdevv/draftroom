@@ -5,6 +5,7 @@ import { hasStack, imageStyle, stackStyle, type ShaderSurface } from "./fill-css
 import { formatFilterCss } from "./filters.ts";
 import { cssDeclarations } from "./css-declarations.ts";
 import { isShaderFill, type Layer } from "./model.ts";
+import { otherStyleCssProperties } from "./other-style-css.ts";
 import { outlineCss } from "./outline.ts";
 import { gradientCss, isGradient, paintColor, shadowCss } from "./paint-css.ts";
 import { visibleStroke } from "./paints.ts";
@@ -56,22 +57,26 @@ function sizeStyle(layer: Layer, parent: Layer | undefined) {
   };
 }
 
-/**
- * Keep positioning, paint and layout consistent between the stage and standalone HTML.
- *
- * @param liveShader - Leave out a shader fill that a mounted component paints by itself.
- */
+type LayerStyleOptions = {
+  /** Leave out a shader fill that a mounted component paints by itself. */
+  readonly liveShader?: boolean;
+  /** Withhold extra CSS that would interfere with editing on the live canvas. */
+  readonly canvas?: boolean;
+};
+
+/** Keep positioning, paint and layout consistent between the stage and standalone HTML. */
 export function layerStyle(
   node: Layer,
   parent: Layer | undefined,
   shader: ShaderSurface,
-  liveShader = false,
+  options: LayerStyleOptions = {},
 ) {
   const free = flowAxis(parent, node) === undefined;
 
   const backdrop = formatFilterCss(node.filters, "backdrop");
 
   const placement = {
+    ...otherStyleCssProperties(node.otherStyles, options.canvas === true),
     position: free ? ("absolute" as const) : ("relative" as const),
     ...sizeStyle(node, parent),
     zIndex: node.pins != null && axis(parent) !== undefined ? 1 : undefined,
@@ -99,7 +104,7 @@ export function layerStyle(
     fill !== undefined && !Predicate.isString(fill) && fill.kind === "image" ? fill : undefined;
 
   const raster =
-    fill !== undefined && isShaderFill(fill) && (text || !liveShader)
+    fill !== undefined && isShaderFill(fill) && (text || options.liveShader !== true)
       ? shader(fill, { width: node.width, height: node.height }, node.fillOpacity ?? 1)
       : undefined;
 

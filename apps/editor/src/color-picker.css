@@ -25,6 +25,14 @@
 .color-picker .hex-field input:not([type="color"]) {
   text-transform: uppercase;
 }
+.wide-panel {
+  display: grid;
+  gap: 5px;
+}
+.color-picker .css-color-field input {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 .p3-channels {
   display: grid;
   align-items: center;

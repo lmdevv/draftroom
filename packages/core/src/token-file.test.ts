@@ -245,6 +245,9 @@ it.effect(
       const p3 = yield* importBlue({ colorSpace: "display-p3", components: [1, 0.123456, 0] });
       assert.strictEqual(p3.colorTokens?.at(-1)?.value, "color(display-p3 1 0.123456 0)");
       assert.deepEqual(yield* importTokens(base, yield* exportTokens(p3)), p3);
+      const wideOklch = yield* importBlue({ colorSpace: "oklch", components: [0.7, 0.25, 145] });
+      assert.strictEqual(wideOklch.colorTokens?.at(-1)?.value, "oklch(0.7 0.25 145)");
+      assert.deepEqual(yield* importTokens(base, yield* exportTokens(wideOklch)), wideOklch);
       const color = yield* importBlue(blue);
       assert.strictEqual(color.colorTokens?.at(-1)?.value, blue.hex);
       assert.deepEqual(yield* importTokens(base, yield* exportTokens(color)), color);

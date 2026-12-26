@@ -1,10 +1,15 @@
 import { Effect, Option, Predicate, Schema, Struct } from "effect";
 import { Color } from "./color.ts";
 import { expandedCorners, parseRadius } from "./corners.ts";
-import type { ImportedColor } from "./css-color.ts";
+import { parseOpaqueCssColor, type ParsedCssColor } from "./color-input.ts";
 import { blurFilter, parseFilterCss, type FilterTarget, type LayerFilter } from "./filters.ts";
 import type { Patch } from "./index.ts";
 import type { Layer } from "./model.ts";
+import {
+  normalizeOtherStyleProperty,
+  OtherStyles,
+  parseOtherStyleDeclaration,
+} from "./other-styles.ts";
 import { outlineOf, outlineStyles, parseOutlineShorthand, type Outline } from "./outline.ts";
 import { fixedDimensions } from "./resize.ts";
 import { parseLayerTransformCss } from "./transforms.ts";
@@ -142,6 +147,8 @@ const decimalPattern = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
 const isColor = Schema.is(Color);
 
+const isOtherStyles = Schema.is(OtherStyles);
+
 const isLocalFamily = Schema.is(LocalFamily);
 
 const decodeAxes = Schema.decodeUnknownOption(FontAxes);
@@ -189,9 +196,11 @@ function parsePaint(value: StyleValue): string | undefined {
   if (Predicate.isNumber(value)) return undefined;
   const trimmed = value.trim();
 
-  if (!isColor(trimmed)) return undefined;
+  if (isColor(trimmed)) return trimmed.startsWith("#") ? trimmed.toLowerCase() : trimmed;
 
-  return trimmed.toLowerCase();
+  if (/^(?:oklch|oklab|lch|lab)\(/i.test(trimmed)) return parseOpaqueCssColor(trimmed);
+
+  return undefined;
 }
 
 function parseFontFamily(value: StyleValue): Typography["family"] | undefined {
@@ -546,12 +555,13 @@ function parseFilterUpdate(
 export function stylePatch(
   layer: Layer,
   styles: Readonly<Record<string, StyleValue>>,
-  parseColor: (value: string) => ImportedColor | undefined,
+  parseColor: (value: string) => ParsedCssColor | undefined,
 ): Effect.Effect<Patch, InvalidStyle> {
   const seen = new Set<StyleProperty>();
   const corners = new Set<Corner | "all">();
   const filterTargetsSeen = new Set<FilterTarget>();
   const outlinePropsSeen = new Set<OutlineProperty>();
+  const otherPropsSeen = new Set<string>();
   const patch: Patch = {};
 
   for (const [property, raw] of Object.entries(styles)) {
@@ -659,7 +669,45 @@ export function stylePatch(
 
     const key = styleProperties.get(property);
 
-    if (key === undefined || seen.has(key)) return Effect.fail(new InvalidStyle({ property }));
+    if (key === undefined) {
+      if (layer.group === true) return Effect.fail(new InvalidStyle({ property }));
+      const normalized = normalizeOtherStyleProperty(property);
+
+      if (normalized === undefined || otherPropsSeen.has(normalized))
+        return Effect.fail(new InvalidStyle({ property }));
+
+      if (Predicate.isString(raw) && raw.trim() === "") {
+        const current = patch.otherStyles ?? layer.otherStyles;
+
+        if (current === undefined || !(normalized in current))
+          return Effect.fail(new InvalidStyle({ property }));
+        const next: Record<string, string> = {};
+
+        for (const [k, v] of Object.entries(current)) {
+          if (k !== normalized) next[k] = v;
+        }
+
+        Object.assign(patch, { otherStyles: next });
+        otherPropsSeen.add(normalized);
+        continue;
+      }
+
+      const parsed = parseOtherStyleDeclaration(property, raw);
+
+      if (parsed === undefined) return Effect.fail(new InvalidStyle({ property }));
+
+      const next = {
+        ...(patch.otherStyles ?? layer.otherStyles),
+        [parsed.property]: parsed.value,
+      };
+
+      if (!isOtherStyles(next)) return Effect.fail(new InvalidStyle({ property }));
+      Object.assign(patch, { otherStyles: next });
+      otherPropsSeen.add(parsed.property);
+      continue;
+    }
+
+    if (seen.has(key)) return Effect.fail(new InvalidStyle({ property }));
     const change = propertyPatch({ ...layer, ...patch }, key, raw);
 
     if (change === undefined) return Effect.fail(new InvalidStyle({ property }));
@@ -671,7 +719,8 @@ export function stylePatch(
     seen.size === 0 &&
     corners.size === 0 &&
     filterTargetsSeen.size === 0 &&
-    outlinePropsSeen.size === 0
+    outlinePropsSeen.size === 0 &&
+    otherPropsSeen.size === 0
   )
     return Effect.fail(new InvalidStyle({ property: "styles" }));
 

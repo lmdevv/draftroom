@@ -13,10 +13,16 @@ import {
   canEditRole,
   canonicalJson,
   ClientId,
+  CommentAction,
+  CommentAuthorId,
+  CommentThreadNotFound,
   describeMcpToolSpec,
   diffReplica,
   EditCall,
   editTools,
+  getCommentThread,
+  listCommentThreads,
+  UNTRUSTED_COMMENT_NOTICE,
   mcpInstructions,
   mcpServerInfo,
   normalizeReplica,
@@ -29,6 +35,12 @@ import {
   tools,
   type AccessRole,
   type AgentCredentialId,
+  type CommentInvalidError,
+  type CommentLimitExceededError,
+  type CommentNotFoundError,
+  type CommentStatus,
+  type CommentThreadId,
+  type CommentUnauthorizedError,
   type ConfirmedPatch,
   type LayerId,
   type MemberId,
@@ -41,9 +53,11 @@ import {
   type AgentCredentialRole,
   type AgentCredentialsStore,
 } from "./agent-credentials.ts";
+import { patchDeletesLayers, reconcileDeletedLayerAnchors } from "./comments-handler.ts";
+import type { CommentStore } from "./comments-store.ts";
 import { executeServerReadTool, planServerEditTool } from "./mcp-tools.ts";
 import { clientAddress, type SlidingWindowLimiter } from "./rate-limit.ts";
-import type { RoomStore } from "./storage.ts";
+import type { RoomNotFound, RoomStore, StorageError } from "./storage.ts";
 
 const DEFAULT_MAX_MCP_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -52,6 +66,8 @@ const DEFAULT_MAX_MCP_SESSIONS = 64;
 const DEFAULT_MAX_SESSIONS_PER_CREDENTIAL = 4;
 
 const DEFAULT_IDLE_TIMEOUT_MS = 30 * 60 * 1000;
+
+const AGENT_COLOR = "#10b981";
 
 const FORBIDDEN_QUERY_CREDENTIAL_PARAMS = new Set([
   "token",
@@ -98,9 +114,43 @@ const decodeStoredToolResult = Schema.decodeUnknownOption(StoredToolResultSchema
 
 const encodeStoredToolResult = Schema.encodeSync(StoredToolResultSchema);
 
+type CommentToolError =
+  | CommentThreadNotFound
+  | CommentNotFoundError
+  | CommentInvalidError
+  | CommentLimitExceededError
+  | CommentUnauthorizedError
+  | RoomNotFound
+  | StorageError;
+
+function commentFailure(error: CommentToolError) {
+  return Match.value(error).pipe(
+    Match.tagsExhaustive({
+      CommentThreadNotFound: ({ threadId }) =>
+        toolResult(true, { code: "CommentThreadNotFound", threadId }),
+      CommentNotFoundError: ({ reason }) =>
+        toolResult(true, { code: "CommentStatusDenied", reason }),
+      CommentInvalidError: ({ reason }) =>
+        toolResult(true, { code: "CommentStatusDenied", reason }),
+      CommentLimitExceededError: ({ reason }) =>
+        toolResult(true, { code: "CommentStatusDenied", reason }),
+      CommentUnauthorizedError: ({ reason }) =>
+        toolResult(true, { code: "CommentStatusDenied", reason }),
+      RoomNotFound: () =>
+        toolResult(true, {
+          code: "Unauthorized",
+          message: "Invalid or unauthorized agent credential.",
+        }),
+      StorageError: () =>
+        toolResult(true, { code: "InternalError", message: "Could not read or save comments." }),
+    }),
+  );
+}
+
 /** Dependencies wired from `server.ts` into the remote Streamable HTTP MCP handler. */
 export interface McpHttpContext {
   readonly store: RoomStore;
+  readonly commentStore: CommentStore;
   readonly agentCredentials: AgentCredentialsStore;
   readonly authLimiter: SlidingWindowLimiter;
   readonly publicUrl: string;
@@ -286,7 +336,7 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
     ctx.setRemoteAgentPresence(session.roomId, session.agentClientId, {
       clientId: session.agentClientId,
       name: session.agentName,
-      color: "#10b981",
+      color: AGENT_COLOR,
       kind: "mcp",
       pageId: session.activePageId,
       cursor: null,
@@ -357,6 +407,59 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
       ),
     );
   }
+
+  /** Resolve or reopen one thread as the agent, so people can see who did it. */
+  const setThreadStatus = Effect.fn("mcp.server.setThreadStatus")(function* (
+    grant: AgentAuthGrant,
+    args: { readonly threadId: CommentThreadId; readonly status: CommentStatus },
+  ) {
+    const existing = (yield* ctx.commentStore.listThreads(grant.roomId)).find(
+      (thread) => thread.id === args.threadId,
+    );
+
+    if (existing === undefined) {
+      return yield* new CommentThreadNotFound({ threadId: args.threadId });
+    }
+
+    const reply = (status: CommentStatus, updatedAt: number, resolvedAt: number | null) => ({
+      untrustedUserContent: true,
+      contentNotice: UNTRUSTED_COMMENT_NOTICE,
+      threadId: args.threadId,
+      status,
+      previousStatus: existing.status,
+      updatedAt,
+      resolvedAt,
+    });
+
+    if (existing.status === args.status) {
+      return reply(existing.status, existing.updatedAt, existing.resolvedAt ?? null);
+    }
+
+    const seq = yield* ctx.agentCredentials.allocateOpSeq(grant.credentialId);
+
+    const { event } = yield* ctx.commentStore.commitComment(
+      grant.roomId,
+      {
+        id: CommentAuthorId.make("agent:" + grant.credentialId),
+        name: grant.name,
+        color: AGENT_COLOR,
+        role: grant.role,
+        canComment: true,
+      },
+      {
+        opId: { clientId: ClientId.make("mcp:" + grant.credentialId), seq },
+        action: CommentAction.cases.SetThreadStatus.make(args),
+      },
+    );
+
+    if (event !== null) {
+      ctx.broadcastRoomMessage(grant.roomId, ServerMessage.cases.CommentAccepted.make({ event }));
+    }
+
+    const updatedAt = event?.timestamp ?? existing.updatedAt;
+
+    return reply(args.status, updatedAt, args.status === "resolved" ? updatedAt : null);
+  });
 
   function attachHandlers(session: ActiveMcpSession): void {
     session.server.setRequestHandler(ListToolsRequestSchema, async () => {
@@ -448,6 +551,36 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
         }
 
         return toolResult(true, { code: "InvalidArguments" });
+      }
+
+      if (decoded.name === "list_comment_threads" || decoded.name === "get_comment_thread") {
+        return await Effect.runPromise(
+          Effect.gen(function* () {
+            const replica = yield* ctx.store.currentReplica(authResult.roomId);
+            const design = normalizeReplica(replica);
+            const threads = yield* ctx.commentStore.listThreads(authResult.roomId);
+
+            return decoded.name === "list_comment_threads"
+              ? listCommentThreads(design, threads, decoded.arguments)
+              : yield* getCommentThread(design, threads, decoded.arguments);
+          }).pipe(
+            Effect.match({
+              onFailure: commentFailure,
+              onSuccess: (data) => toolResult(false, data),
+            }),
+          ),
+        );
+      }
+
+      if (decoded.name === "set_comment_thread_status") {
+        return await Effect.runPromise(
+          setThreadStatus(authResult, decoded.arguments).pipe(
+            Effect.match({
+              onFailure: commentFailure,
+              onSuccess: (data) => toolResult(false, data),
+            }),
+          ),
+        );
       }
 
       if (!isEditCall(decoded)) {
@@ -568,18 +701,21 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
             const patch = diffReplica(replica, plan.design, { clientId: opClientId, seq: opSeq });
 
             if (patch.ops.length > 0) {
-              const committed = yield* ctx.store.commitPatch(authResult.roomId, patch);
-
-              yield* ctx.agentCredentials.recordIdempotency({
-                roomId: authResult.roomId,
-                credentialId: authResult.credentialId,
-                idempotencyKey,
-                requestDigest,
-                opClientId,
-                opSeq,
-                serverSeq: committed.confirmed.serverSeq,
-                responseJson: encodeStoredToolResult({ isError: false, data: plan.data }),
-              });
+              const committed = yield* ctx.store.commitPatch(
+                authResult.roomId,
+                patch,
+                (confirmed) =>
+                  ctx.agentCredentials.recordIdempotency({
+                    roomId: authResult.roomId,
+                    credentialId: authResult.credentialId,
+                    idempotencyKey,
+                    requestDigest,
+                    opClientId,
+                    opSeq,
+                    serverSeq: confirmed.serverSeq,
+                    responseJson: encodeStoredToolResult({ isError: false, data: plan.data }),
+                  }),
+              );
 
               ctx.onAfterCommitBeforeBroadcast?.(committed.confirmed);
 
@@ -588,6 +724,21 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
                   authResult.roomId,
                   ServerMessage.cases.PatchAccepted.make({ confirmed: committed.confirmed }),
                 );
+
+                // Comments pinned to a deleted layer keep their last place on the page.
+                if (patchDeletesLayers(patch)) {
+                  const after = yield* ctx.store.currentReplica(authResult.roomId);
+
+                  yield* Effect.promise(() =>
+                    reconcileDeletedLayerAnchors(
+                      ctx.commentStore,
+                      authResult.roomId,
+                      replica,
+                      after,
+                      (message) => ctx.broadcastRoomMessage(authResult.roomId, message),
+                    ),
+                  );
+                }
               }
             }
 

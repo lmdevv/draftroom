@@ -121,6 +121,13 @@ export class RemoteInvalidStyle extends Schema.TaggedError<
   property: Schema.String,
 }) {}
 
+type DesignReadCall = Exclude<
+  ReadCall,
+  { readonly name: "list_comment_threads" | "get_comment_thread" }
+>;
+
+type DesignEditCall = Exclude<EditCall, { readonly name: "set_comment_thread_status" }>;
+
 /** Pure result of executing a read-only MCP tool on the server. */
 export type ServerReadResult = {
   readonly data: Schema.JsonObject;
@@ -707,7 +714,7 @@ const describeFontFamily = Effect.fnUntraced(function* (family: string) {
  * Browser-only tools fail explicitly with `BrowserRequired` instead of guessing rendered geometry.
  */
 export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
-  call: ReadCall,
+  call: DesignReadCall,
   design: DesignFile,
 ): Effect.fn.Return<
   ServerReadResult,
@@ -1632,7 +1639,7 @@ function needsLayoutMeasurementForReparent(
  * Returns a pure `DesignFile` diff to commit through the collaboration server's patch pipeline.
  */
 export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
-  call: EditCall,
+  call: DesignEditCall,
   file: DesignFile,
 ): Effect.fn.Return<
   ServerEditPlan,

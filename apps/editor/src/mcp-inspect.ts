@@ -4,6 +4,7 @@ import {
   type ComponentId,
   type DesignFile,
   type Layer,
+  type OtherStyles,
   toWorld,
   typographyOf,
   variantValue,
@@ -11,6 +12,8 @@ import {
   type Sheet,
   type PageId,
   type Camera,
+  getCommentThread,
+  listCommentThreads,
 } from "@draftroom/core";
 import { tokenLists } from "./mcp-bindings.ts";
 import { loadGoogleFontCatalog } from "./google-fonts-catalog.ts";
@@ -24,6 +27,9 @@ import { findNodes, SearchScopeNotFound } from "./mcp-search.ts";
 import { describeShaders } from "./mcp-shaders.ts";
 import { pdfPageLimit, type ReadCall } from "./mcp-protocol.ts";
 import { inspectPage, treeReader } from "./mcp-tree.ts";
+import { sceneOverrideForPage } from "./comment-geometry.ts";
+import { commentStore } from "./comment-store.ts";
+import { indexScene } from "./geometry.ts";
 
 export type Inspection = {
   localFonts: readonly LocalFace[] | null;
@@ -49,7 +55,7 @@ class NotAComponent extends Schema.TaggedError<NotAComponent, { readonly brand: 
   { nodeId: Schema.String },
 ) {}
 
-function renderedStyles(element: HTMLElement | undefined) {
+function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherStyles) {
   if (element === undefined) return null;
   const box = getComputedStyle(element);
   const overlay = element.querySelector(":scope > [data-border]");
@@ -116,6 +122,7 @@ function renderedStyles(element: HTMLElement | undefined) {
     textDecorationThickness: inner.textDecorationThickness,
     textUnderlineOffset: inner.textUnderlineOffset,
     textDecorationStyle: inner.textDecorationStyle,
+    ...(otherStyles !== undefined && { otherStyles }),
   };
 }
 
@@ -139,6 +146,28 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
   if (call.name === "list_shaders") return { data: describeShaders(call.arguments) };
 
   if (call.name === "find_nodes") return yield* findNodes(design, call.arguments);
+
+  if (call.name === "list_comment_threads") {
+    return {
+      data: listCommentThreads(
+        design,
+        commentStore.getSnapshot().threads,
+        call.arguments,
+        sceneOverrideForPage(design.activePageId, indexScene(view.sheet, stage)),
+      ),
+    };
+  }
+
+  if (call.name === "get_comment_thread") {
+    return {
+      data: yield* getCommentThread(
+        design,
+        commentStore.getSnapshot().threads,
+        call.arguments,
+        sceneOverrideForPage(design.activePageId, indexScene(view.sheet, stage)),
+      ),
+    };
+  }
 
   const identity = { name: design.name, version: design.version };
 
@@ -428,7 +457,11 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
     const tree = yield* inspectSource(source.id);
 
     if (reader === undefined) {
-      nodes.push({ id, pageId: source.id, styles: renderedStyles(tree.elements.get(id)) });
+      nodes.push({
+        id,
+        pageId: source.id,
+        styles: renderedStyles(tree.elements.get(id), layers.get(id)?.otherStyles),
+      });
     } else {
       nodes.push(reader.read(tree, layers.get(id) ?? { kind: "Page", id, name: source.name }));
     }

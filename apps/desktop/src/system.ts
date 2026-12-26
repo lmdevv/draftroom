@@ -21,3 +21,21 @@ export function spawnElectron(
 ): ChildProcess {
   return spawn(binary, args, { stdio, env });
 }
+
+/** Resolve the `node` executable on the current PATH when running inside Electron. */
+export async function locateNodeBinary(): Promise<string | undefined> {
+  const lookup = process.platform === "win32" ? "where" : "which";
+
+  try {
+    const { stdout } = await run(lookup, ["node"], { timeout: 2000 });
+
+    const first = stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find((line) => line.length > 0);
+
+    return first;
+  } catch {
+    return undefined;
+  }
+}

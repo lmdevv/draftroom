@@ -96,10 +96,9 @@ const decodeRead = Schema.decodeUnknownEffect(ReadCall);
 
 /** Edit the document and return what the room stores and later serves. */
 const edit = Effect.fnUntraced(function* (design: DesignFile, name: string, args: Schema.Json) {
-  const plan = yield* planServerEditTool(
-    yield* decodeEdit({ name, arguments: args }),
-    normalizeReplica(designToReplica(design)),
-  );
+  const call = yield* decodeEdit({ name, arguments: args });
+  assert(call.name !== "set_comment_thread_status");
+  const plan = yield* planServerEditTool(call, normalizeReplica(designToReplica(design)));
 
   assert(plan.kind === "commit");
   const replica = designToReplica(design);
@@ -131,6 +130,7 @@ const attempt = (name: string, args: Schema.Json) =>
 
 const read = Effect.fnUntraced(function* (name: string, args: Schema.Json) {
   const call = yield* decodeRead({ name, arguments: args });
+  assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
 
   return yield* executeServerReadTool(call, yield* fixture);
 });
@@ -205,10 +205,10 @@ describe("remote calls that need a browser", () => {
   it("says so instead of guessing", async () => {
     const results = await Promise.all([
       attempt("move_nodes", { moves: [{ nodeId: "board", parentId: "flow" }] }),
-      attempt("update_styles", style("board", { outline: "1px solid hsl(0 100% 50%)" })),
+      attempt("update_styles", style("board", { outline: "1px solid hwb(0 0% 0%)" })),
       attempt("set_text_content", { updates: [{ nodeId: "label", html: "&NotEqualTilde;" }] }),
       failure(search({ styleName: "backgroundImage" })),
-      failure(search({ styleValue: "oklch(60% 0.15 50)" })),
+      failure(search({ styleValue: "hwb(0 0% 0%)" })),
       failure(read("get_font_family_info", { family: "Roboto" })),
     ]);
 

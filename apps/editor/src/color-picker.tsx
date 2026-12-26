@@ -1,13 +1,17 @@
 import { useId, useState, type ReactElement } from "react";
-import { Schema } from "effect";
 import {
-  Color,
   colorSpaceOf,
   displayP3,
+  isOutOfDisplayP3Gamut,
   isOutOfSrgbGamut,
+  oklch,
   parseColor,
+  parseOpaqueCssColor,
   toDisplayP3,
+  toOklch,
   toSrgbHex,
+  type Color,
+  type ColorSpace,
 } from "@draftroom/core";
 import "./color-picker.css";
 
@@ -18,7 +22,15 @@ type Props = {
   readonly enabled?: boolean;
 };
 
-const isColor = Schema.is(Color);
+function commitCssText(raw: string, value: Color, onCommit: (value: Color) => void): boolean {
+  const parsed = parseOpaqueCssColor(raw, { allowBareHex: true });
+
+  if (parsed === undefined) return false;
+
+  if (parsed.toLowerCase() !== value.toLowerCase()) onCommit(parsed);
+
+  return true;
+}
 
 function Hex({ label, value, onCommit }: Props) {
   return (
@@ -54,17 +66,45 @@ function Hex({ label, value, onCommit }: Props) {
         }}
         onBlur={(event) => {
           const input = event.currentTarget;
-          const next = "#" + input.value.trim().replace(/^#/, "").toLowerCase();
 
-          if (isColor(next) && next !== value.toLowerCase()) onCommit(next);
-          else input.value = value;
+          if (!commitCssText(input.value, value, onCommit)) input.value = value;
         }}
       />
     </div>
   );
 }
 
-const channels = ["R", "G", "B"] as const;
+function CssColorInput({ label, value, onCommit }: Props) {
+  return (
+    <div className="field css-color-field">
+      <input
+        aria-label={label + " CSS"}
+        defaultValue={value}
+        spellCheck={false}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            event.stopPropagation();
+            event.currentTarget.value = value;
+            event.currentTarget.blur();
+          }
+
+          if (event.key === "Enter") {
+            event.preventDefault();
+            event.currentTarget.blur();
+          }
+        }}
+        onBlur={(event) => {
+          const input = event.currentTarget;
+
+          if (!commitCssText(input.value, value, onCommit)) input.value = value;
+        }}
+      />
+    </div>
+  );
+}
+
+const p3Channels = ["R", "G", "B"] as const;
 
 function P3Channels({ label, value, onCommit }: Props) {
   const initial = parseColor(value).components;
@@ -76,65 +116,192 @@ function P3Channels({ label, value, onCommit }: Props) {
   const outside = isOutOfSrgbGamut(preview);
 
   return (
-    <div
-      className="p3-channels"
-      onBlur={(event) => {
-        if (event.currentTarget.contains(event.relatedTarget)) return;
+    <div className="wide-panel">
+      <div
+        className="p3-channels"
+        onBlur={(event) => {
+          if (event.currentTarget.contains(event.relatedTarget)) return;
 
-        if (valid && components.some((v, i) => v !== initial[i]) && preview !== value)
-          onCommit(preview);
-        else setDraft(original);
-      }}
-    >
-      <span className="p3-chip" style={{ backgroundColor: preview }} title={preview} />
-      {channels.map((channel) => (
-        <label key={channel} className="field">
-          <span>{channel}</span>
-          <input
-            type="number"
-            min={0}
-            max={1}
-            step="any"
-            aria-label={label + " " + channel}
-            value={draft[channel]}
-            onChange={(event) => setDraft({ ...draft, [channel]: event.currentTarget.value })}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                event.stopPropagation();
-                setDraft(original);
-              }
+          if (valid && components.some((v, i) => v !== initial[i]) && preview !== value)
+            onCommit(preview);
+          else setDraft(original);
+        }}
+      >
+        <span className="p3-chip" style={{ backgroundColor: preview }} title={preview} />
+        {p3Channels.map((channel) => (
+          <label key={channel} className="field">
+            <span>{channel}</span>
+            <input
+              type="number"
+              min={0}
+              max={1}
+              step="any"
+              aria-label={label + " " + channel}
+              value={draft[channel]}
+              onChange={(event) => setDraft({ ...draft, [channel]: event.currentTarget.value })}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setDraft(original);
+                }
 
-              if (event.key === "Enter") {
-                event.preventDefault();
-                event.currentTarget.blur();
-              }
-            }}
-          />
-        </label>
-      ))}
-      <output className="gamut-badge" data-warning={!valid || outside}>
-        {!valid ? "Use values from 0 to 1" : outside ? "Outside sRGB" : "Within sRGB"}
-      </output>
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              }}
+            />
+          </label>
+        ))}
+        <output className="gamut-badge" data-warning={!valid || outside}>
+          {!valid ? "Use values from 0 to 1" : outside ? "Outside sRGB" : "Within sRGB"}
+        </output>
+      </div>
+      <CssColorInput label={label} value={value} onCommit={onCommit} />
     </div>
   );
+}
+
+const oklchChannelSpecs = [
+  { key: "L", min: 0, max: 1 },
+  { key: "C", min: 0, max: 1 },
+  { key: "H", min: 0, max: 360 },
+] as const;
+
+function oklchGamutStatus(color: Color, valid: boolean) {
+  if (!valid) return { text: "Use L 0–1, C 0–1, H 0–360", warning: true };
+
+  if (isOutOfDisplayP3Gamut(color)) return { text: "Outside Display P3", warning: true };
+
+  if (isOutOfSrgbGamut(color)) return { text: "Outside sRGB", warning: true };
+
+  return { text: "Within sRGB", warning: false };
+}
+
+function OklchChannels({ label, value, onCommit }: Props) {
+  const initial = parseColor(value).components;
+  const original = { L: String(initial[0]), C: String(initial[1]), H: String(initial[2]) };
+  const [draft, setDraft] = useState(original);
+  const l = Number(draft.L);
+  const c = Number(draft.C);
+  const h = Number(draft.H);
+
+  const valid =
+    !Object.values(draft).includes("") &&
+    Number.isFinite(l) &&
+    Number.isFinite(c) &&
+    Number.isFinite(h) &&
+    l >= 0 &&
+    l <= 1 &&
+    c >= 0 &&
+    c <= 1 &&
+    h >= 0 &&
+    h <= 360;
+
+  const preview = valid ? oklch([l, c, h]) : value;
+  const gamut = oklchGamutStatus(preview, valid);
+
+  return (
+    <div className="wide-panel">
+      <div
+        className="p3-channels"
+        onBlur={(event) => {
+          if (event.currentTarget.contains(event.relatedTarget)) return;
+
+          const components = [l, c, h] as const;
+
+          if (valid && components.some((v, i) => v !== initial[i]) && preview !== value)
+            onCommit(preview);
+          else setDraft(original);
+        }}
+      >
+        <span className="p3-chip" style={{ backgroundColor: preview }} title={preview} />
+        {oklchChannelSpecs.map((spec) => (
+          <label key={spec.key} className="field">
+            <span>{spec.key}</span>
+            <input
+              type="number"
+              min={spec.min}
+              max={spec.max}
+              step="any"
+              aria-label={label + " " + spec.key}
+              value={draft[spec.key]}
+              onChange={(event) => setDraft({ ...draft, [spec.key]: event.currentTarget.value })}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  setDraft(original);
+                }
+
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  event.currentTarget.blur();
+                }
+              }}
+            />
+          </label>
+        ))}
+        <output className="gamut-badge" data-warning={gamut.warning}>
+          {gamut.text}
+        </output>
+      </div>
+      <CssColorInput label={label} value={value} onCommit={onCommit} />
+    </div>
+  );
+}
+
+const spaces: readonly { readonly id: ColorSpace; readonly label: string }[] = [
+  { id: "srgb", label: "sRGB" },
+  { id: "display-p3", label: "Display P3" },
+  { id: "oklch", label: "OKLCH" },
+];
+
+function convertSpace(value: Color, target: ColorSpace): Color {
+  if (target === "srgb") return toSrgbHex(value);
+
+  return target === "display-p3" ? toDisplayP3(value) : toOklch(value);
+}
+
+function spaceTitle(value: Color, target: ColorSpace, name: string): string {
+  if (target === "srgb" && isOutOfSrgbGamut(value))
+    return "Convert to sRGB and clip out-of-gamut channels";
+
+  if (target === "display-p3" && isOutOfDisplayP3Gamut(value))
+    return "Convert to Display P3 and clip out-of-gamut channels";
+
+  return "Convert to " + name;
+}
+
+function renderChannels(space: ColorSpace, props: Props): ReactElement {
+  switch (space) {
+    case "srgb":
+      return <Hex {...props} />;
+    case "display-p3":
+      return <P3Channels {...props} />;
+    case "oklch":
+      return <OklchChannels {...props} />;
+  }
+
+  return space satisfies never;
 }
 
 /** Derive the active space from the paint on selection, undo, reload and token changes. */
 export function ColorPicker(props: Props): ReactElement {
   const { value, label, onCommit, enabled = true } = props;
   const id = useId();
-  const srgb = colorSpaceOf(value) === "srgb";
+  const activeSpace = colorSpaceOf(value);
 
   return (
     <div className={enabled ? "color-picker" : "color-picker fill-off"}>
       <div role="tablist" aria-label={label + " space"}>
-        {["sRGB", "Display P3"].map((space) => {
-          const selected = (space === "sRGB") === srgb;
+        {spaces.map((space) => {
+          const selected = space.id === activeSpace;
 
           return (
             <button
-              key={space}
+              key={space.id}
               type="button"
               role="tab"
               aria-selected={selected}
@@ -148,26 +315,29 @@ export function ColorPicker(props: Props): ReactElement {
                 event.preventDefault();
                 event.stopPropagation();
                 const button = event.currentTarget;
-                const other = button.nextElementSibling ?? button.previousElementSibling;
 
-                if (other instanceof HTMLButtonElement) other.focus();
+                const buttons = Array.from(
+                  button.parentElement?.querySelectorAll<HTMLButtonElement>('[role="tab"]') ?? [],
+                );
+
+                const index = buttons.indexOf(button);
+
+                if (index < 0 || buttons.length === 0) return;
+                const delta = event.key === "ArrowRight" ? 1 : -1;
+                buttons[(index + delta + buttons.length) % buttons.length]?.focus();
               }}
-              title={
-                space === "sRGB" && isOutOfSrgbGamut(value)
-                  ? "Convert to sRGB and clip out-of-gamut channels"
-                  : "Convert to " + space
-              }
+              title={spaceTitle(value, space.id, space.label)}
               onClick={() => {
-                if (!selected) onCommit(srgb ? toDisplayP3(value) : toSrgbHex(value));
+                if (!selected) onCommit(convertSpace(value, space.id));
               }}
             >
-              {space}
+              {space.label}
             </button>
           );
         })}
       </div>
       <div id={id} role="tabpanel" aria-label={label + " channels"} key={value}>
-        {srgb ? <Hex {...props} /> : <P3Channels {...props} />}
+        {renderChannels(activeSpace, props)}
       </div>
     </div>
   );

@@ -7,6 +7,7 @@ export { frameStyle } from "@draftroom/core";
 type LayerStyleOptions = {
   readonly liveShader?: boolean;
   readonly pixelRatio?: number;
+  readonly canvas?: boolean;
 };
 
 /** Saved layer CSS with shader fills rasterized by this browser. */
@@ -15,5 +16,5 @@ export function layerStyle(
   parent: Layer | undefined,
   options: LayerStyleOptions = {},
 ): CSSProperties {
-  return layerCss(node, parent, shaderSurface(options.pixelRatio), options.liveShader);
+  return layerCss(node, parent, shaderSurface(options.pixelRatio), options);
 }

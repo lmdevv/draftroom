@@ -372,9 +372,30 @@ The collaboration server serves MCP over Streamable HTTP at `<PUBLIC_URL>/mcp` (
 
 1. **Create an agent token from the Share dialog**: Open a shared document as an **Editor** or **Admin**, open **Share**, and scroll to **Remote MCP agents**. Enter a name, pick a role (`Viewer` or `Editor`, capped at your own role), optionally pick an expiry, and choose **Create token**. Copy the token immediately—it is shown once, stored hashed in SQLite, and listed with its last-used timestamp.
 2. **Connect your MCP client**: Point your Streamable HTTP MCP client at `<PUBLIC_URL>/mcp` and send `Authorization: Bearer <token>` (credentials in URL query parameters are rejected). Open editors see remote agent edits live as one undoable server patch per tool call and show the agent in presence until its session ends.
-3. **Or sign in with OAuth 2.1 + PKCE**: Clients supporting the MCP authorization spec can point directly at `<PUBLIC_URL>/mcp`. The server advertises `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, supports public dynamic client registration (`/oauth/register`) with exact `https://` or loopback `http://` redirect matching, requires PKCE `S256`, and displays a consent page naming the client, document, and role. Approved OAuth grants appear in the Share dialog's **Remote MCP agents** list alongside manually created tokens.
+3. **Or sign in with OAuth 2.1 + PKCE**: Clients supporting the MCP authorization spec can point directly at `<PUBLIC_URL>/mcp`. The server advertises `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, supports public dynamic client registration (`/oauth/register`) with exact `https://` or loopback `http://` redirect matching, requires PKCE `S256`, and displays a consent page naming the client, document, role, and where access is sent. To sign in there, choose **Get sign-in code** under **Remote MCP agents** in the Share dialog. Approved OAuth grants appear in the Share dialog's **Remote MCP agents** list alongside manually created tokens.
 4. **Revoke access immediately**: Click **Revoke** beside any token in the Share dialog (or remove / downgrade the member who created it). Open MCP SSE streams close immediately, the agent leaves presence, and its next call is rejected.
-5. **Browser-only tools**: Pure document inspection and editing tools (pages, artboards, layers, styles, text, tokens, shaders, component overrides/links) run directly on the server with `measured: false`. Tools that require a browser renderer, layout engine, DOM parser, or per-tab UI state (`get_screenshot`, `get_computed_styles`, `get_selection`, `export_combined_pdf`, `get_jsx`, `get_jsx_component`, `write_html`, `write_jsx_component`, `generate_image`) return a clear `BrowserRequired` error instead of guessing rendered geometry. See [ADR 0004](docs/decisions/0004-remote-mcp.md) for the complete tool split.
+5. **Browser-only tools**: Pure document inspection and editing tools (pages, artboards, layers, styles, text, tokens, shaders, component overrides/links) run directly on the server with `measured: false`. Tools that require a browser renderer, layout engine, DOM parser, or per-tab UI state (`get_screenshot`, `get_computed_styles`, `get_selection`, `export_combined_pdf`, `get_jsx`, `get_jsx_component`, `write_html`, `write_jsx_component`, `generate_image`) return a clear `BrowserRequired` error instead of guessing rendered geometry. See [ADR 0007](docs/decisions/0007-remote-mcp.md) for the complete tool split.
+
+## Desktop app
+
+Run the Electron desktop shell against a local build:
+
+```sh
+pnpm desktop
+```
+
+Desktop tabs edit local `.draftroom` files with native open/save dialogs, file-change conflict detection, system fonts, multi-tab windows, vector PDF export, crash recovery, and local MCP.
+
+### Sharing and multiplayer in the desktop app
+
+Click **Share** in any desktop tab to upload the open document to a collaboration server, join from a pasted `#room=...` link, or accept a pasted `#invite=...` invitation link with the same dialogs as the web build.
+
+- **Explicit server approval and exact CSP**: The desktop host validates and normalizes every server URL (`https://` anywhere, or `http://` only for loopback hosts) and prompts with a native confirmation dialog the first time you connect to a server. Only tabs using an approved server add that server's exact HTTP and WebSocket origins to `connect-src` (no wildcards); tabs without a room keep the baseline offline policy unchanged.
+- **Lossless reload**: Because CSP is fixed when a page loads, activating a server reloads that tab while keeping the open document, unsaved edits, pre-share undo history, and pasted link in memory (never placing credentials in URLs).
+- **Approved server management**: Remembered servers are stored in `<profile>/window.json` and can be removed from the **Approved collaboration servers** list in the Share dialog, which immediately revokes that server's CSP allowance on open tabs.
+- **Room tab files and restart**: Entering a room detaches any previously opened `.draftroom` file so remote edits never silently overwrite local files on disk. Use **Save copy** (`Save` / `Save As`) to export a standalone `.draftroom` snapshot without binding the room to disk. Quitting and reopening the app restores open room tabs and replays offline edits saved in IndexedDB. Two desktop tabs, or a desktop tab and a browser, can collaborate in the same room with separate identities, and local MCP works in room tabs just like in local tabs.
+
+See [ADR 0006](docs/decisions/0006-desktop-collaboration.md) for the full desktop collaboration design.
 
 ## Verify a change
 

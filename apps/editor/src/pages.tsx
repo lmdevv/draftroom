@@ -14,6 +14,7 @@ import {
   ArrowUp,
   Ellipsis,
   Files,
+  Link2,
   Pencil,
   Plus,
   RotateCcw,
@@ -35,6 +36,7 @@ import { PAGE_ICON_OPTIONS, PageGlyph } from "./page-icons.tsx";
 type PagesProps = {
   readonly design: DesignFile;
   readonly change: (command: PageCommand) => void;
+  readonly onCopyLink?: (pageId: PageId) => void;
   readonly readOnly?: boolean;
 };
 
@@ -50,7 +52,7 @@ function handleButtonKeyDown(event: ReactKeyboardEvent<HTMLButtonElement>) {
  * Compact page list above Layers in the left sidebar for adding, switching,
  * renaming, styling, dividing, reordering, and deleting document pages.
  */
-export function Pages({ design, change, readOnly = false }: PagesProps): ReactElement {
+export function Pages({ design, change, onCopyLink, readOnly = false }: PagesProps): ReactElement {
   const headingId = useId();
   const menuId = useId();
   const iconHeadingId = useId();
@@ -282,6 +284,13 @@ export function Pages({ design, change, readOnly = false }: PagesProps): ReactEl
     });
   }
 
+  function handleCopyLink(restoreFocus: boolean) {
+    if (activePage === undefined || onCopyLink === undefined) return;
+
+    closeMenu(restoreFocus);
+    onCopyLink(activePage.id);
+  }
+
   function handleSelectIcon(icon: PageIcon, restoreFocus: boolean) {
     if (activePage === undefined) return;
 
@@ -489,6 +498,20 @@ export function Pages({ design, change, readOnly = false }: PagesProps): ReactEl
             <SeparatorHorizontal aria-hidden="true" />
             Add divider
           </button>
+          {onCopyLink !== undefined ? (
+            <button
+              type="button"
+              className="pages-menu-item"
+              disabled={activePage === undefined}
+              onKeyDown={handleMenuButtonKeyDown}
+              onClick={(event) => {
+                handleCopyLink(event.detail === 0);
+              }}
+            >
+              <Link2 aria-hidden="true" />
+              Copy link
+            </button>
+          ) : null}
           <hr className="pages-menu-divider" aria-hidden="true" />
           <fieldset className="pages-icon-picker" aria-labelledby={iconHeadingId}>
             <div className="pages-icon-header">
