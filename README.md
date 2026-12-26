@@ -39,7 +39,7 @@ Hold Space and drag to pan. Hold Z and click to zoom in at the pointer. Add Alt 
 
 Press Shift with period or backslash to minimize the interface. The header, drawing tools and zoom controls stay visible. The button at the end of the zoom controls restores the panels. Press Ctrl or Command with period to hide all controls, then use the same shortcut to return to the previous view.
 
-Scroll to pan. Hold Shift to pan horizontally or Ctrl or Command to zoom at the pointer. Clear the selection and check **Scroll to zoom** to use vertical scrolling for zoom instead. **Invert wheel zoom** reverses that direction. Both settings stay in this browser. Pinch zoom keeps its direction, and scrolling over a scrollable frame still moves its contents.
+Scroll to pan. Hold Shift to pan horizontally or Ctrl or Command to zoom at the pointer. Clear the selection and check **Scroll to zoom** to use vertical scrolling for zoom instead. **Invert wheel zoom** reverses that direction. Both settings stay in this browser and are also in the zoom menu, beside the zoom percentage. Pinch zoom keeps its direction, and scrolling over a scrollable frame still moves its contents.
 
 Shift+1 fits the drawing. Shift+2 or **Zoom to selection** frames the selected layers. Ctrl or Command with 0 restores 100% zoom.
 
@@ -48,6 +48,10 @@ At 600% zoom and above, **Pixel grid** shows individual document pixels. Toggle 
 Drag or resize artwork near a sibling or its parent to align edges and centers. Pink lines show the alignment. Matching distance labels appear when you repeat a gap or center a layer between two others. Hold Ctrl or Command during the drag to bypass smart guides. Release it to resume snapping without moving the pointer. Alt or Option copies can use their originals as spacing references.
 
 Select a frame and click **+** beside **Layout guides** to add columns, rows or a square grid. Change the margins, gutters, count or cell size, then set the tint and hex color. The frame saves each set and its visibility. **Shift+G** toggles all guides for the current view. Visible guides snap free-positioned children as you move or resize them. Hold Ctrl or Command to bypass snapping. Guides stay out of artwork exports.
+
+The zoom menu also holds **Zoom centers selection**, which keeps the selected layers in the middle while you zoom with buttons or keys, and **Right-click to pan**. With that on, drag with the right button to pan and click without dragging to open the menu. Click the logo for the main menu, where **Reduce agent animations** stops the pulse beside a connecting agent. The system’s reduced motion setting does the same.
+
+Press Ctrl or Command with Shift and `?` for a list of every shortcut. Search by name or key. The canvas stays usable while the list is open.
 
 **Snap to pixels** works at any zoom. Press Ctrl or Command with Shift and the apostrophe key to toggle it independently of the grid. Turn it off to draw, move and resize in fractions of a pixel. The setting applies to the next gesture and resets to on when you reload. You can always enter fractional values in the inspector.
 
@@ -105,9 +109,9 @@ Use **+** beside **Pages** to add a page. Double-click a page name to rename it.
 
 Switching pages clears the selection and restores the last pan and zoom for that page during this session.
 
-Use Ctrl or Command with **C**, **X**, **V** or **D** to copy, cut, paste or duplicate selected layers. You can also right-click a selected layer to copy or cut it. Select a different frame to paste inside it, or clear the selection to paste at the center of the view. Each paste creates independent layers with fresh IDs.
+Use Ctrl or Command with **C**, **X**, **V** or **D** to copy, cut, paste or duplicate selected layers. Right-click a layer on the canvas or in **Layers** for these and other commands, or press Shift+F10. An unselected layer is selected first, and a multiple selection stays selected. Select a different frame to paste inside it, or clear the selection to paste at the center of the view. Each paste creates independent layers with fresh IDs.
 
-Use Ctrl or Command with **Shift+V** to paste on top or **Shift+R** to replace. You can also right-click a single selected layer for either command. Each selected branch gets its own copy. A locked or hidden child blocks the entire replacement. Undo reverses all the copies together.
+Use Ctrl or Command with **Shift+V** to paste on top or **Shift+R** to replace. Both commands are also in the right-click menu. Each selected branch gets its own copy. A locked or hidden child blocks the entire replacement. Undo reverses all the copies together.
 
 The clipboard contains Draftroom text data for the whole branch, including hidden and locked children. You can paste into another Draftroom file. If the browser denies clipboard access or the selection changes during a cut, the source stays in place.
 
@@ -139,7 +143,9 @@ To reuse a solid fill or text color, select the layer and click **Create color t
 
 Choose **Detach** from the token list to keep the current color on just that layer. Picking another raw color also breaks its link. Deleting a token keeps the last color on every linked layer. Draftroom JSON preserves the links. **Copy CSS** includes a stable custom property with a fallback color, so the rule works before you define the variable.
 
-Use **+** beside **Theme** on an empty selection to create a document mode. On a frame the same action assigns the new mode to that frame. Choose **Inherit** to follow the nearest enclosing frame or the document. Choose **Base** to use the original token values even inside a themed frame.
+The left panel has three tabs: **Design** for pages and layers, **Components** and **Theme**. Switch with Alt or Option and 1, 2 or 3. An empty **Theme** tab offers a small starter set of tokens. In small windows, open the tabs from **Left panel** in the zoom menu.
+
+In the **Theme** tab, use **+** beside **Theme** on an empty selection to create a document mode. On a frame the same action assigns the new mode to that frame. Choose **Inherit** to follow the nearest enclosing frame or the document. Choose **Base** to use the original token values even inside a themed frame.
 
 With a mode active, the pencil beside a linked color, number or type style edits its value for that mode across pages. **Reset to Base** removes that override. Names and token deletion apply across modes. Use the pencil beside **Theme** to rename or delete the active mode. Deleting a mode returns its frames to inheritance.
 
@@ -169,15 +175,17 @@ Press Shift+X or click Swap fill and stroke to exchange solid colors and visibil
 
 Select a single editable layer and scroll to **Export** in the inspector. Choose PNG, WebP or AVIF for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, or enter a width or height in pixels. The other dimension follows the aspect ratio of the rotated artwork. Export starts at 2× and ignores canvas zoom. AVIF uses a local WebAssembly encoder that loads on demand.
 
+Press Ctrl/Command+Shift+E to repeat the last download of each selected layer, or to open **Export** when a layer has none yet. This browser remembers the settings, not the document. Ctrl/Command+Alt/Option+R starts a video of an animated layer. With text selected it aligns the text right.
+
 Choose **SVG** to export a shape, group or artboard. Draftroom writes native paths, linear and radial gradients, solid strokes and rectangular clips for supported vector artwork. Reopening the SVG creates editable paths. A shape’s fill and stroke can become separate paths. Keep the Draftroom file to preserve the original layer types and layout.
 
 For text, bitmap fills, stacked paints, conic gradients and CSS effects, Draftroom embeds the selection as HTML in the SVG. These files need a viewer that supports `foreignObject` and cannot be reopened as editable vectors.
 
-Select one layer and expand **Inspect CSS** to see its rule change while you edit or drag it. Use **Copy** beside the heading or right-click the selection and choose **CSS**. To save the rule, choose **CSS** under **Export** on an editable layer. Locked layers still allow inspection and copying. If clipboard access fails, select the rule and press Ctrl/Command+C.
+Select one layer and expand **Inspect CSS** to see its rule change while you edit or drag it. Use **Copy** beside the heading or right-click the selection and choose **Copy as**, then **Copy as CSS**. To save the rule, choose **CSS** under **Export** on an editable layer. Locked layers still allow inspection and copying. If clipboard access fails, select the rule and press Ctrl/Command+C.
 
 Apply the class from the rule to your own markup. A top-level layer starts in normal page flow. Children keep their positioning and sizing within the parent, so copy the parent rule too. Rules use your project's fonts. Rename duplicate classes when combining layers with similar names.
 
-Right-click the selected layer on the canvas or use **Copy as** in the inspector. **PNG** or Ctrl/Command+Shift+C copies an image at the last export size. **React** or Alt/Option+R copies JSX with inline styles. **Tailwind** or Alt/Option+T copies JSX with static utility classes. Both snippets use fonts from your project. If the browser denies clipboard access, use the download button.
+Right-click a layer and open **Copy as**, or use **Copy as** in the inspector. **PNG** or Ctrl/Command+Shift+C copies an image at the last export size, and puts several selected layers in one image. **React** or Alt/Option+R copies JSX with inline styles. **Tailwind** or Alt/Option+T copies JSX with static utility classes. Both snippets use fonts from your project. If the browser denies clipboard access, use the download button.
 
 Choose **Copy as → Clone tag** to reuse a layer on any page of the same file. Paste the tag on the canvas, include it in an HTML file, or pass it to MCP `write_html`. For example, this snippet uses the starter poster’s title twice.
 
@@ -198,7 +206,7 @@ To export a web page, select one editable layer and choose Export HTML in the in
 
 ### Personal files
 
-Click the Draftroom logo or press **Ctrl/Command + Shift + D** to open **My files**. Search across folders, or select files using the checkboxes to duplicate or move them. Choose **Move** and then **New destination** to create a folder for the selection. On a card with several artboards, use the menu beside the page count to select its cover.
+Choose **My files** in the main menu, or press **Ctrl/Command + Shift + D**. Search across folders, or select files using the checkboxes to duplicate or move them. Choose **Move** and then **New destination** to create a folder for the selection. On a card with several artboards, use the menu beside the page count to select its cover.
 
 New documents and imported Draftroom JSON files keep the previous design in this browser. Undo and redo can cross those changes during the same session. Opening a different file from the dashboard starts a fresh history. Copies have independent content and cover settings. Folders and covers stay in this browser when you download a design.
 
