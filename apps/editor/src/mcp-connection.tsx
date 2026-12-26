@@ -7,7 +7,7 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { Effect, Redacted, Schema, Option, Match } from "effect";
+import { Effect, Redacted, Schema, Option, Match, Predicate } from "effect";
 import { findLostEdit, lostEditReason, settleEdit, type LayerId } from "@draftroom/core";
 import {
   EditCall,
@@ -276,26 +276,40 @@ export function McpConnection(editor: LiveEditor) {
 
         const lifetime = grantLifetime.current;
         const paid = yield* requestPaidArtwork(call, editor.design, stage);
-        // Paid artwork can take minutes. Plan on the file as it is now, not as it was before.
-        const before = paid === undefined ? editor : session.get();
-        const batch = yield* planEdit(call, before.design, stage, paid);
 
-        if (grantLifetime.current !== lifetime || collab.isReadOnly()) return yield* new ReadOnly();
-        const propagated = "propagated" in batch && batch.propagated;
+        const plan = Effect.gen(function* () {
+          // Paid artwork can take minutes. Plan on the file as it is now, not as it was before.
+          const before = paid === undefined ? editor : session.get();
+          const batch = yield* planEdit(call, before.design, stage, paid);
 
-        if (batch.kind === "layers" || batch.kind === "move") {
-          const settled = settleEdit(before.design, batch.design, false);
+          if (grantLifetime.current !== lifetime || collab.isReadOnly())
+            return yield* new ReadOnly();
+          const propagated = "propagated" in batch && batch.propagated;
 
-          if (findLostEdit(before.design, batch.design, settled, batch) !== undefined)
-            return yield* reject(lostEditReason);
-        }
+          if (batch.kind === "layers" || batch.kind === "move") {
+            const settled = settleEdit(before.design, batch.design, false);
 
-        const { sheet: next, design } = yield* session.edit(
-          grantFile,
-          before.design,
-          batch.design,
-          propagated ? { propagated: true } : undefined,
-        );
+            if (findLostEdit(before.design, batch.design, settled, batch) !== undefined)
+              return yield* reject(lostEditReason);
+          }
+
+          const { sheet: next, design } = yield* session.edit(
+            grantFile,
+            before.design,
+            batch.design,
+            propagated ? { propagated: true } : undefined,
+          );
+
+          return { before, batch, next, design };
+        });
+
+        // Another edit can land while this one waits for its turn. Paid artwork is then planned again.
+        const { before, batch, next, design } = yield* paid === undefined
+          ? plan
+          : Effect.retry(plan, {
+              while: (error) =>
+                Predicate.isTagged(error, "StaleDocument") && session.get().file === grantFile,
+            });
 
         if (batch.kind !== "pages") {
           setActivity((current) => ({
@@ -365,7 +379,12 @@ export function McpConnection(editor: LiveEditor) {
           });
         }
 
-        const data = { nodes, removed: [...batch.removed], measured };
+        const data = {
+          nodes,
+          removed: [...batch.removed],
+          measured,
+          ...("note" in batch && Predicate.isString(batch.note) && { note: batch.note }),
+        };
 
         if (batch.kind === "move")
           return { data: { ...data, moves: batch.moves, affectedParents: batch.affectedParents } };

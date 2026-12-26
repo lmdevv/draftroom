@@ -21,11 +21,16 @@ import { ImageColors, imageColors } from "./image-colors.tsx";
 import { canVectorize, extractImageRaster } from "./vectorize.ts";
 import { VectorizeDialog } from "./vectorize-dialog.tsx";
 import type { GenerateHandle } from "./generate-panel.tsx";
-import type { ImageTarget, Preview } from "./generate-image.ts";
+import {
+  displacedReason,
+  unchangedImage,
+  type ImageTarget,
+  type Preview,
+} from "./generate-image.ts";
 import { nextArtboardX } from "./artboard.ts";
 import { session } from "./session.ts";
 import { collab } from "./collab-client.ts";
-import { paintLayer, paintPatch } from "./fill-stack.ts";
+import { paintPatch } from "./fill-stack.ts";
 
 type Props = {
   readonly ref: Ref<GenerateHandle>;
@@ -65,22 +70,19 @@ function place(previews: readonly Preview[], focus: Props["focus"]) {
 }
 
 /** Swap the image the request was made for. Returns false when it changed or was deleted meanwhile. */
-function replaceImage({ layer, index, image }: ImageTarget, fill: ImageFill): boolean {
-  const current = session.get().sheet.layers.find((item) => item.id === layer.id);
+function replaceImage(target: ImageTarget, fill: ImageFill): boolean {
+  const current = unchangedImage(session.get().sheet.layers, target);
 
   if (current === undefined) return false;
-  const paint = paintLayer(current, index).fill;
+  const { layer, index, image } = current;
 
-  if (Predicate.isString(paint) || paint.kind !== "image" || paint.src !== image.src) return false;
-
-  const patch = paintPatch(current, index, {
-    fill: { ...paint, src: fill.src, width: fill.width, height: fill.height },
+  const patch = paintPatch(layer, index, {
+    fill: { ...image, src: fill.src, width: fill.width, height: fill.height },
   });
 
-  const { sheet } = session.get();
   session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
 
-  return session.get().sheet !== sheet;
+  return unchangedImage(session.get().sheet.layers, { ...current, image: fill }) !== undefined;
 }
 
 /** Only the explicit submit gesture may issue paid requests. Pending results never enter history. */
@@ -244,9 +246,16 @@ export function ArtworkBar({
       ({ previews, failures }) => {
         const cut = removing ? previews[0]?.fill : undefined;
 
+        const notes = failures.map(({ model, reason }) => modelNames[model] + " — " + reason);
+
         if (cut && target && replaceImage(target, cut)) setTool("create");
-        else place(previews, focus);
-        setError(failures.map(({ model, reason }) => modelNames[model] + " — " + reason).join(" "));
+        else {
+          place(previews, focus);
+
+          if (cut) notes.push(displacedReason);
+        }
+
+        setError(notes.join(" "));
       },
     );
   }

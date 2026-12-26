@@ -1,5 +1,6 @@
 import { Context, Effect, Predicate, Schema } from "effect";
 import {
+  editableRoots,
   ImageFill,
   newLayer,
   type LayerId,
@@ -12,7 +13,7 @@ import { Artwork } from "./artwork.ts";
 import { generateSvg } from "./generate-svg.ts";
 import { generateGif } from "./generate-gif.ts";
 import { importSvg } from "./import-svg.ts";
-import { paintPatch } from "./fill-stack.ts";
+import { paintLayer, paintPatch } from "./fill-stack.ts";
 
 /** A failed preview leaves document and selection untouched. */
 export class ArtworkFailure extends Schema.TaggedError<
@@ -163,6 +164,28 @@ export type ImageTarget = {
   readonly index: number;
   readonly image: ImageFill;
 };
+
+/**
+ * Find the image that a request was made for, as it is now. Returns undefined when it was replaced,
+ * locked, hidden or deleted meanwhile, because the result must then not take its place.
+ */
+export function unchangedImage(
+  layers: readonly Layer[],
+  { layer: { id }, index, image }: ImageTarget,
+): ImageTarget | undefined {
+  const [layer] = editableRoots(layers, new Set([id]));
+
+  if (layer === undefined) return undefined;
+  const { fill } = paintLayer(layer, index);
+
+  return !Predicate.isString(fill) && fill.kind === "image" && fill.src === image.src
+    ? { layer, index, image: fill }
+    : undefined;
+}
+
+/** Tell a user or an agent why paid artwork is not where they asked for it. */
+export const displacedReason =
+  "The original layer changed or was removed meanwhile, so the artwork was added as a new layer.";
 
 type ArtworkEdit = { readonly command: Command; readonly changed: readonly LayerId[] };
 
