@@ -146,6 +146,47 @@ test.describe("multiplayer collaboration and live presence", () => {
     }
   });
 
+  test("a shared inspector edit and undo preserve another editor's field on the same layer", async ({
+    page,
+    browser,
+  }) => {
+    const room = await server.createRoom({ design: starterDoc() });
+    const token = Redacted.value(room.editorToken);
+    const peer = await browser.newPage();
+
+    try {
+      await Promise.all([
+        page.goto(roomUrl(server.wsUrl, room.roomId, token, "Alice", "#6346ed")),
+        peer.goto(roomUrl(server.wsUrl, room.roomId, token, "Bob", "#e04f5f")),
+      ]);
+      await Promise.all([waitSynced(page), waitSynced(peer)]);
+      await page.getByRole("button", { name: "Card A", exact: true }).click();
+      await page
+        .getByRole("button", { name: "Card B", exact: true })
+        .click({ modifiers: ["Shift"] });
+      await peer.getByRole("button", { name: "Card B", exact: true }).click();
+      const x = page.getByLabel("x", { exact: true });
+      const height = peer.getByLabel("height", { exact: true });
+      await Promise.all([x.fill("72"), height.fill("148")]);
+      await Promise.all([x.press("Enter"), height.press("Enter")]);
+      const a = peer.locator('[data-id="rect-a"]');
+      const b = peer.locator('[data-id="rect-b"]');
+      await expect(a).toHaveCSS("left", "72px");
+      await expect(b).toHaveCSS("left", "72px");
+      await expect(page.locator('[data-id="rect-b"]')).toHaveCSS("height", "148px");
+      await page.getByRole("button", { name: "Undo", exact: true }).click();
+      await expect(a).toHaveCSS("left", "40px");
+      await expect(b).toHaveCSS("left", "240px");
+      await expect(b).toHaveCSS("height", "148px");
+      await page.getByLabel("Shape", { exact: true }).selectOption("Ellipse");
+      await expect(a).toHaveCSS("border-radius", "50%");
+      await expect(b).toHaveCSS("border-radius", "50%");
+      await expect(b).toHaveCSS("height", "148px");
+    } finally {
+      await peer.close();
+    }
+  });
+
   test("merges offline edits on reconnect and isolates local undo from remote edits", async ({
     browser,
   }) => {

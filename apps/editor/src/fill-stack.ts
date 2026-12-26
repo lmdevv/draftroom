@@ -1,5 +1,5 @@
 import { orderedFills, primaryIndex, type Layer, type Patch } from "@draftroom/core";
-import { Struct } from "effect";
+import { Equal, Struct } from "effect";
 
 export { orderedFills, primaryIndex } from "@draftroom/core";
 
@@ -72,19 +72,42 @@ export function changeStack(layer: Layer, action: Action) {
   return { index, patch: position < 0 ? { ...rows[anchor], fillStack } : { fillStack } };
 }
 
-/** Existing multi-selection commands use each layer's primary paint. Only a single selection can target a row. */
+/** A row can be edited together only when the stacks and primary positions agree. */
+export function commonFills(layers: readonly Layer[]) {
+  const first = layers[0];
+
+  if (!first) return false;
+  const rows = orderedFills(first);
+  const primary = primaryIndex(first);
+
+  return layers.every(
+    (layer) =>
+      layer === first ||
+      (primaryIndex(layer) === primary && Equal.equals(orderedFills(layer), rows)),
+  );
+}
+
+/** For mixed stacks, eyedropper and swap still address each layer's own primary paint. */
+export function paintRow(layers: readonly Layer[], index: number) {
+  return commonFills(layers.filter((layer) => layer.group !== true)) ? index : undefined;
+}
+
 export function paintEditsAt(
   layers: readonly Layer[],
   index: number | undefined,
   edit: (targets: readonly Layer[]) => ReadonlyMap<Layer["id"], Patch>,
 ) {
-  const [layer] = layers;
-
-  if (!layer || layers.length !== 1 || index === undefined || index === primaryIndex(layer))
+  if (index === undefined || layers.every((layer) => index === primaryIndex(layer)))
     return edit(layers);
-  const patch = edit([paintLayer(layer, index)]).get(layer.id);
 
-  return patch
-    ? new Map([[layer.id, paintPatch(layer, index, patch)]])
-    : new Map<Layer["id"], Patch>();
+  const patches = edit(layers.map((layer) => paintLayer(layer, index)));
+  const changes = new Map<Layer["id"], Patch>();
+
+  for (const layer of layers) {
+    const patch = patches.get(layer.id);
+
+    if (patch) changes.set(layer.id, paintPatch(layer, index, patch));
+  }
+
+  return changes;
 }

@@ -1,4 +1,4 @@
-import { paintEditsAt, paintLayer } from "./fill-stack.ts";
+import { paintEditsAt, paintRow, paintLayer } from "./fill-stack.ts";
 import "./eyedropper.css";
 import { Effect, Fiber } from "effect";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
@@ -135,7 +135,7 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
-  const index = request.layers.length === 1 && target === "fill" ? request.fillIndex : undefined;
+  const index = target === "fill" ? paintRow(request.layers, request.fillIndex) : undefined;
 
   const canAdd =
     target === "fill" && request.layers.some((layer) => isGradient(paintLayer(layer, index).fill));

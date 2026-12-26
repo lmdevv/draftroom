@@ -869,3 +869,62 @@ test("HTML export embeds only used faces with catalog license and MCP reads/writ
     await server.close();
   }
 });
+
+test("dragging a mixed optical size keeps the difference between the selected layers", async ({
+  page,
+}) => {
+  const server = await startFakeGoogleServer();
+
+  try {
+    await blockRealGoogle(page);
+    await page.goto("/?googleFontsBase=" + encodeURIComponent(server.baseUrl));
+    const family = googleFamilyOf("Fraunces");
+
+    if (family === undefined) throw new Error("Expected GoogleFamily");
+
+    const specimen = (opsz: number) => ({
+      ...headline,
+      id: LayerId.make("size-" + String(opsz)),
+      name: "Size " + String(opsz),
+      typography: {
+        ...typographyOf(headline),
+        family,
+        opticalSizing: "none" as const,
+        axes: { opsz },
+      },
+    });
+
+    const sheet: Sheet = {
+      version: 1,
+      name: "Mixed axes",
+      layers: [card, specimen(20), specimen(29)],
+    };
+
+    await page.getByLabel("Open file").setInputFiles({
+      name: "axes.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(sheet)),
+    });
+    await button(page, "Size 20").click();
+    await button(page, "Size 29").click({ modifiers: ["Shift"] });
+    const slider = page.getByRole("slider", { name: "Optical Size" });
+    await expect(slider).toHaveAccessibleDescription("Mixed");
+    await slider.scrollIntoViewIfNeeded();
+    const box = await bounds(slider);
+    await page.mouse.move(box.x + box.width * 0.3, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.5, box.y + box.height / 2, { steps: 5 });
+    await page.mouse.up();
+    const first = page.locator('[data-id="size-20"] .copy');
+    const second = page.locator('[data-id="size-29"] .copy');
+    const changed = Number(await slider.inputValue());
+    expect(changed).toBeGreaterThan(20);
+    await expect(first).toHaveCSS("font-variation-settings", '"opsz" ' + String(changed));
+    await expect(second).toHaveCSS("font-variation-settings", '"opsz" ' + String(changed + 9));
+    await button(page, "Undo").click();
+    await expect(first).toHaveCSS("font-variation-settings", '"opsz" 20');
+    await expect(second).toHaveCSS("font-variation-settings", '"opsz" 29');
+  } finally {
+    await server.close();
+  }
+});

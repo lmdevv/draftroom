@@ -1,4 +1,6 @@
 import type { Layer, LayerId, Patch } from "@draftroom/core";
+import type { KeyboardEvent } from "react";
+import { editLayers, shared } from "./inspector-selection.ts";
 import { session } from "./session.ts";
 
 type Metric = "x" | "y" | "width" | "height" | "rotation" | "fontSize";
@@ -19,7 +21,7 @@ export function SelectField<T extends string>({
   onChange,
 }: {
   label: string;
-  value: T;
+  value: T | undefined;
   options: readonly Choice<T>[];
   shortcut?: string;
   onChange: (next: T) => void;
@@ -30,14 +32,19 @@ export function SelectField<T extends string>({
       <select
         aria-label={label}
         aria-keyshortcuts={shortcut}
-        title={shortcut}
-        value={value}
+        title={value === undefined ? "Mixed" : shortcut}
+        value={value ?? ""}
         onChange={(e) => {
           const picked = options.find((option) => option.value === e.currentTarget.value);
 
           if (picked !== undefined && picked.value !== value) onChange(picked.value);
         }}
       >
+        {value === undefined ? (
+          <option disabled value="">
+            –
+          </option>
+        ) : null}
         {options.map((option) => (
           <option key={option.value} value={option.value}>
             {option.label}
@@ -48,19 +55,49 @@ export function SelectField<T extends string>({
   );
 }
 
+/** A number input silently drops a leading plus on blur. Mixed fields reject relative edits. */
+function finishNumber(e: KeyboardEvent<HTMLInputElement>, displayed: number | "") {
+  const input = e.currentTarget;
+
+  if (displayed === "" && e.key === "+" && input.value === "") {
+    input.setCustomValidity("Enter an absolute value");
+  }
+
+  if (e.key === "Backspace" || e.key === "Delete") input.setCustomValidity("");
+
+  if (e.key === "Escape") input.value = String(displayed);
+
+  if (e.key === "Enter" || e.key === "Escape") input.blur();
+}
+
+function readNumber(input: HTMLInputElement, displayed: number | "") {
+  const next = input.valueAsNumber;
+
+  if (!Number.isFinite(next) || next === displayed || (displayed === "" && !input.validity.valid)) {
+    input.setCustomValidity("");
+    input.value = String(displayed);
+
+    return undefined;
+  }
+
+  return next;
+}
+
 /** Commit a numeric property when editing finishes. */
 export function MetricInput({
   label,
   field,
-  layer,
+  layers,
 }: {
   label: string;
   field: Metric;
-  layer: Layer;
+  layers: readonly Layer[];
 }) {
-  const value = layer[field];
+  const value = shared(layers, (layer) => layer[field]);
+
+  if (layers.length === 0) return null;
   const geometry = field === "x" || field === "y" || field === "width" || field === "height";
-  const displayed = Number(value.toFixed(geometry ? 6 : 2));
+  const displayed = value === undefined ? "" : Number(value.toFixed(geometry ? 6 : 2));
 
   return (
     <label className="field">
@@ -68,20 +105,21 @@ export function MetricInput({
       <input
         type="number"
         aria-label={field}
-        key={value}
-        step={geometry ? "any" : 1}
+        key={value ?? "mixed"}
+        title={value === undefined ? "Mixed" : undefined}
+        placeholder={value === undefined ? "–" : undefined}
+        step={geometry || value === undefined ? "any" : 1}
+        min={
+          value === undefined && (field === "width" || field === "height" || field === "fontSize")
+            ? 1
+            : undefined
+        }
         defaultValue={displayed}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-        }}
+        onKeyDown={(e) => finishNumber(e, displayed)}
         onBlur={(e) => {
-          const next = e.currentTarget.valueAsNumber;
+          const next = readNumber(e.currentTarget, displayed);
 
-          if (!Number.isFinite(next) || next === displayed) {
-            e.currentTarget.value = String(displayed);
-
-            return;
-          }
+          if (next === undefined) return;
 
           const result =
             field === "width" || field === "height" || field === "fontSize"
@@ -90,7 +128,7 @@ export function MetricInput({
 
           e.currentTarget.value = String(result);
 
-          if (result !== layer[field]) update(layer.id, { [field]: result });
+          editLayers(layers, () => ({ [field]: result }));
         }}
       />
     </label>
@@ -105,9 +143,8 @@ export function OpacityInput({
   layers: readonly Layer[];
   selection: ReadonlySet<LayerId>;
 }) {
-  const opacity = layers[0]?.opacity;
-  const shared = opacity !== undefined && layers.every((layer) => layer.opacity === opacity);
-  const displayed = shared ? Number((opacity * 100).toFixed(2)) : "";
+  const opacity = shared(layers, (layer) => layer.opacity);
+  const displayed = opacity !== undefined ? Number((opacity * 100).toFixed(2)) : "";
 
   return (
     <label className="field" title="Layer opacity (0–9)">
@@ -115,25 +152,18 @@ export function OpacityInput({
       <input
         type="number"
         aria-label="opacity"
-        placeholder="Mixed"
+        placeholder={opacity === undefined ? "–" : undefined}
+        title={opacity === undefined ? "Mixed" : undefined}
         key={displayed}
         defaultValue={displayed}
         min={0}
         max={100}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") e.currentTarget.value = String(displayed);
-
-          if (e.key === "Enter" || e.key === "Escape") e.currentTarget.blur();
-        }}
+        step={opacity === undefined ? "any" : 1}
+        onKeyDown={(e) => finishNumber(e, displayed)}
         onBlur={(e) => {
-          const next = e.currentTarget.valueAsNumber;
+          const next = readNumber(e.currentTarget, displayed);
 
-          if (!Number.isFinite(next) || next === displayed) {
-            e.currentTarget.value = String(displayed);
-
-            return;
-          }
-
+          if (next === undefined) return;
           const percent = Math.max(0, Math.min(100, next));
           e.currentTarget.value = String(percent);
           session.setOpacity(selection, { kind: "value", opacity: percent / 100 });
@@ -177,19 +207,11 @@ export function NumberField({
         title={value === undefined ? "Mixed" : undefined}
         placeholder={value === undefined ? "–" : undefined}
         defaultValue={formatted}
-        onKeyDown={(e) => {
-          if (e.key === "Escape") e.currentTarget.value = String(formatted);
-
-          if (e.key === "Escape" || e.key === "Enter") e.currentTarget.blur();
-        }}
+        onKeyDown={(e) => finishNumber(e, formatted)}
         onBlur={(e) => {
-          const next = e.currentTarget.valueAsNumber;
+          const next = readNumber(e.currentTarget, formatted);
 
-          if (!Number.isFinite(next) || next === formatted) {
-            e.currentTarget.value = String(formatted);
-
-            return;
-          }
+          if (next === undefined) return;
 
           const result = Math.min(
             max ?? Infinity,

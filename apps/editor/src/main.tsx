@@ -1,4 +1,4 @@
-import { paintEditsAt, paintLayer, primaryIndex, orderedFills } from "./fill-stack.ts";
+import { paintEditsAt, paintRow, paintLayer, primaryIndex, orderedFills } from "./fill-stack.ts";
 import { Effect, Predicate, Result } from "effect";
 import { type GenerateHandle, GeneratePanel } from "./generate-panel.tsx";
 import {
@@ -135,7 +135,7 @@ import { McpConnection, type McpActivity } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
 import type { VideoExportOptions } from "./export-video.ts";
 import { layerSource, type CopyOptions, type LayerSource } from "./copy-layer.ts";
-import type { ExportSize } from "./export-size.ts";
+import { useExportSettings } from "./export-settings.ts";
 import { copyShortcut } from "./export-controls.tsx";
 import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
 import { changeInterface, interfaceShortcut, type InterfaceMode } from "./interface-mode.ts";
@@ -342,7 +342,6 @@ function Editor() {
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>("full");
   const [navigation, navigateWithKey] = useReducer(navigationKeys, null);
   const [cssHost, setCssHost] = useState<HTMLDivElement | null>(null);
-  const [scale, setScale] = useState<ExportSize>(2);
   const main = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const images = useRef<HTMLInputElement>(null);
@@ -835,20 +834,28 @@ function Editor() {
     restoredSelection.current = kept;
   }
 
-  function setAbsolute(layer: Layer, mode: "flow" | "absolute") {
-    const measured = indexScene(sheet, main.current ?? undefined).byId.get(layer.id) ?? layer;
+  function setAbsolute(layers: readonly Layer[], mode: "flow" | "absolute") {
+    const scene = indexScene(sheet, main.current ?? undefined);
+    const edits = new Map<LayerId, Patch>();
 
-    const patch: Patch =
-      mode === "flow"
-        ? { pins: null }
-        : {
-            ...freezeFill(measured),
-            pins: { horizontal: "start", vertical: "start" },
-            x: measured.x,
-            y: measured.y,
-          };
+    for (const layer of layers) {
+      if ((layer.pins == null) === (mode === "flow")) continue;
+      const measured = scene.byId.get(layer.id) ?? layer;
 
-    session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
+      const patch: Patch =
+        mode === "flow"
+          ? { pins: null }
+          : {
+              ...freezeFill(measured),
+              pins: { horizontal: "start", vertical: "start" },
+              x: measured.x,
+              y: measured.y,
+            };
+
+      edits.set(layer.id, patch);
+    }
+
+    if (edits.size > 0) session.dispatch({ kind: "change", edits });
   }
 
   function selected() {
@@ -882,8 +889,10 @@ function Editor() {
   }
 
   const members = editableRoots(sheet.layers, selection);
+  const exportSettings = useExportSettings(activeFile, members);
+  const { scale } = exportSettings.settings;
 
-  function beginSample(target: SampleTarget) {
+  function beginSample(target: SampleTarget, layers: readonly Layer[] = members) {
     const stage = main.current;
 
     if (
@@ -891,7 +900,7 @@ function Editor() {
       hasActiveGesture() ||
       temporaryNavigation !== null ||
       document.querySelector("dialog[open], :popover-open") !== null ||
-      (target !== "clipboard" && !members.some((layer) => layer.group !== true))
+      (target !== "clipboard" && !layers.some((layer) => layer.group !== true))
     )
       return;
     const surface = stage.querySelector(".stage");
@@ -899,7 +908,7 @@ function Editor() {
     if (surface === null) return;
     setSample({
       sheet,
-      layers: members,
+      layers,
       fillIndex,
       target,
       camera,
@@ -911,12 +920,13 @@ function Editor() {
 
   const first = members[0];
 
-  const fillIndex =
-    first && selection.size === 1
-      ? paintFocus?.selection === selection && orderedFills(first)[paintFocus.index]
-        ? paintFocus.index
-        : primaryIndex(first)
-      : 0;
+  const firstSurface = members.find((item) => item.group !== true);
+
+  const fillIndex = firstSurface
+    ? paintFocus?.selection === selection && orderedFills(firstSurface)[paintFocus.index]
+      ? paintFocus.index
+      : primaryIndex(firstSurface)
+    : 0;
 
   const activePaint = first && paintLayer(first, fillIndex);
 
@@ -1003,7 +1013,7 @@ function Editor() {
 
     if (command === "toggle-absolute") {
       if (axis(parent) !== undefined)
-        setAbsolute(first, flowAxis(parent, first) === undefined ? "flow" : "absolute");
+        setAbsolute([first], flowAxis(parent, first) === undefined ? "flow" : "absolute");
     } else if (command === "create-component") {
       const plain = first.kind === "Frame" && first.group !== true;
 
@@ -1018,7 +1028,7 @@ function Editor() {
 
   function swapSelectionPaints() {
     if (hasActiveGesture()) return;
-    const edits = paintEditsAt(members, fillIndex, swapPaints);
+    const edits = paintEditsAt(members, paintRow(members, fillIndex), swapPaints);
 
     if (edits.size > 0) session.dispatch({ kind: "change", edits });
   }
@@ -1057,29 +1067,29 @@ function Editor() {
   const canRemoveLayout = selection.size === 1 && axis(first) !== undefined;
 
   function exportSelection(request: ExportRequest) {
-    if (selection.size !== 1) return Promise.resolve();
+    if (selection.size !== 1 && request.destination === "clipboard") return Promise.resolve();
 
     // CSS keeps the authored flex and sizing constraints, even for a protected layer.
-    if (request.format === "css") {
+    if (request.format === "css" && selection.size === 1) {
       const [id] = selection;
       const layer = id === undefined ? undefined : tree.byId.get(id);
 
       if (!layer || hasActiveGesture()) return Promise.resolve();
 
-      return session.exportSelection(tree, layer, request);
+      return session.exportSelection(tree, [layer], request);
     }
 
-    if (first === undefined) return Promise.resolve();
-    const scene = indexScene(sheet, main.current ?? undefined);
+    const scene = request.format === "css" ? tree : indexScene(sheet, main.current ?? undefined);
 
-    return session.exportSelection(scene, scene.byId.get(first.id) ?? first, request);
+    return session.exportSelection(scene, members, request);
   }
 
   function exportVideoSelection(options: VideoExportOptions) {
-    if (selection.size !== 1 || first === undefined) return Promise.resolve();
-    const scene = indexScene(sheet, main.current ?? undefined);
-
-    return session.exportVideoSelection(scene, scene.byId.get(first.id) ?? first, options);
+    return session.exportVideoSelection(
+      indexScene(sheet, main.current ?? undefined),
+      members,
+      options,
+    );
   }
 
   function wrap(mode: "frame" | "flex" | "group") {
@@ -2970,8 +2980,7 @@ function Editor() {
             }}
             swap={swapSelectionPaints}
             exportControls={{
-              scale,
-              setScale,
+              ...exportSettings,
               onExport: exportSelection,
               onExportVideo: exportVideoSelection,
             }}

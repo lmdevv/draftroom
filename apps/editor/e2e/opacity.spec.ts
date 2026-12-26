@@ -117,7 +117,8 @@ test("multi-selection edits skip protected layers and target each selected subtr
   await setKeyTime(page, 10_000);
   await page.keyboard.type("25");
   await button(page, "Orbit 2").click({ modifiers: ["Shift"] });
-  await expect(field(page)).toHaveAttribute("placeholder", "Mixed");
+  await expect(field(page)).toHaveAttribute("placeholder", "–");
+  await expect(field(page)).toHaveAccessibleDescription("Mixed");
   await page.keyboard.type("65");
   await expect(field(page)).toHaveValue("65");
   const ring = page.locator('[data-id="ring1"]');

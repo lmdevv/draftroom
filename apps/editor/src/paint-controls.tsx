@@ -1,9 +1,11 @@
+import { editLayers, shared } from "./inspector-selection.ts";
+import { ReplaceMixed, SharedColor } from "./mixed-controls.tsx";
 import { ColorPicker } from "./color-picker.tsx";
 import { FillRows } from "./fill-rows.tsx";
-import { changeStack, paintLayer, paintPatch, primaryIndex } from "./fill-stack.ts";
+import { changeStack, commonFills, paintLayer, paintPatch, primaryIndex } from "./fill-stack.ts";
 import { hasStack } from "./stack-style.ts";
 import { imageTypes } from "./import-image.ts";
-import { useRef, useState } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { Predicate, Struct } from "effect";
 import { Plus, ArrowLeftRight, Eye, EyeOff, Pipette, PanelsTopLeft } from "lucide-react";
 import {
@@ -33,13 +35,7 @@ import { GradientControls } from "./gradient-controls.tsx";
 import { ShaderControls } from "./shader-controls.tsx";
 import { shaderStyle } from "./shader-render.ts";
 import { changeFill, gradientCss, isGradient, type Gradient } from "./gradients.ts";
-import {
-  OpacityInput,
-  NumberField,
-  update,
-  SelectField,
-  type Choice,
-} from "./inspector-fields.tsx";
+import { OpacityInput, NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 
 import { styleCommands, styleKeys, type StyleAction } from "./layer-transfer.ts";
 import { session } from "./session.ts";
@@ -74,7 +70,7 @@ function PaintToggle({
   toggle,
 }: {
   name: string;
-  enabled: boolean;
+  enabled: boolean | undefined;
   toggle: () => void;
 }) {
   return (
@@ -82,11 +78,11 @@ function PaintToggle({
       type="button"
       className="fill-toggle"
       aria-label={"Show " + name}
-      aria-pressed={enabled}
-      title={(enabled ? "Hide " : "Show ") + name}
+      aria-pressed={enabled ?? "mixed"}
+      title={(enabled === true ? "Hide " : "Show ") + name}
       onClick={toggle}
     >
-      {enabled ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
+      {enabled === true ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
     </button>
   );
 }
@@ -99,8 +95,15 @@ export type PaintMode = {
   readonly toggle: () => void;
 };
 
+function applyColor(targets: readonly Layer[], channel: PaintChannel, color: string) {
+  const edits = paintEdits(targets, channel, color);
+
+  if (edits.size > 0) session.dispatch({ kind: "change", edits });
+}
+
 /** A shared swap command applies to each selected layer's own paints. */
 export function PaintControls({
+  visibility,
   colorTokens,
   paintMode,
   styles,
@@ -113,13 +116,14 @@ export function PaintControls({
   hasChildren,
   inFlow,
 }: {
+  visibility: ReactNode;
   colorTokens: DesignFile["colorTokens"];
   paintMode: PaintMode;
   styles: (action: StyleAction) => void;
   layers: readonly Layer[];
   selection: ReadonlySet<LayerId>;
   swap: () => void;
-  sample: (channel: PaintChannel) => void;
+  sample: (channel: PaintChannel, layers?: readonly Layer[]) => void;
   focusLayer: (id: LayerId) => void;
   /** The first layer with the size it has on the canvas. */
   rendered: Layer | undefined;
@@ -128,42 +132,51 @@ export function PaintControls({
 }) {
   const picker = useRef<HTMLInputElement>(null);
   const [vectorizing, setVectorizing] = useState(false);
-  const layer = layers[0];
+  const surfaces = layers.filter((layer) => layer.group !== true);
+  const layer = surfaces[0] ?? layers[0];
 
   if (!layer) return null;
+  const editable = surfaces.length > 0;
+  const single = layers.length === 1 && editable;
+  const primary = paintMode.index === primaryIndex(layer);
   const first = paintLayer(layer, paintMode.index);
   const stacked = hasStack(layer);
-  const primary = paintMode.index === primaryIndex(layer);
+  const fill = first.fillEnabled !== false;
+  const text = surfaces.every((item) => item.kind === "Text");
+
+  const common = commonFills(surfaces);
+
+  const shadows = shared(surfaces, (item) => item.shadows ?? []);
+  const filters = shared(surfaces, (item) => item.filters ?? []);
 
   const edit = (patch: Partial<FillPaint>) =>
-    update(first.id, paintPatch(layer, paintMode.index, patch));
+    editLayers(surfaces, (item) => paintPatch(item, paintMode.index, patch));
 
   const add = () => {
     const change = changeStack(layer, { kind: "add" });
 
     if (!change) return;
-    update(first.id, change.patch);
+    editLayers(surfaces, () => change.patch);
     paintMode.select(change.index);
   };
 
-  const single = layers.length === 1 && first.group !== true;
-  const text = first.kind === "Text";
-  const fill = first.fillEnabled !== false;
-  const editable = layers.some((item) => item.group !== true);
-
-  function setColor(channel: PaintChannel, color: string) {
-    const edits = paintEdits(layers, channel, color);
-
-    if (edits.size > 0) session.dispatch({ kind: "change", edits });
-  }
+  const replaceFills = () => {
+    editLayers(surfaces, () => ({
+      fill: layer.fill,
+      fillOpacity: layer.fillOpacity ?? 1,
+      fillEnabled: layer.fillEnabled ?? true,
+      fillStack: layer.fillStack ?? { above: [], below: [] },
+    }));
+    paintMode.select(primaryIndex(layer));
+  };
 
   return (
     <>
-      <section>
-        <div className="fill-head">
-          <h2>{single ? (text ? "Color" : "Fill") : "Opacity"}</h2>
-          {editable ? <SampleButton name="Sample fill" sample={() => sample("fill")} /> : null}
-          {editable ? (
+      {editable ? (
+        <section>
+          <div className="fill-head">
+            <h2>{text ? "Color" : "Fill"}</h2>
+            <SampleButton name="Sample fill" sample={() => sample("fill")} />
             <button
               type="button"
               className="fill-toggle"
@@ -171,7 +184,7 @@ export function PaintControls({
               aria-keyshortcuts="Shift+X"
               title="Swap fill and stroke (Shift+X)"
               disabled={
-                single
+                common
                   ? !Predicate.isString(first.fill)
                   : !layers.some((item) => item.group !== true && Predicate.isString(item.fill))
               }
@@ -179,167 +192,168 @@ export function PaintControls({
             >
               <ArrowLeftRight aria-hidden="true" />
             </button>
-          ) : null}
-          {single ? (
-            <button
-              type="button"
-              className="fill-toggle"
-              aria-label="Add fill"
-              title="Add fill"
-              onClick={add}
-            >
-              <Plus />
-            </button>
-          ) : null}
-          {single && !stacked ? (
-            <PaintToggle
-              name="fill"
-              enabled={fill}
-              toggle={() => update(first.id, { fillEnabled: !fill })}
+            {common ? (
+              <button
+                type="button"
+                className="fill-toggle"
+                aria-label="Add fill"
+                title="Add fill"
+                onClick={add}
+              >
+                <Plus />
+              </button>
+            ) : null}
+            {common && !stacked ? (
+              <PaintToggle name="fill" enabled={fill} toggle={() => edit({ fillEnabled: !fill })} />
+            ) : null}
+          </div>
+          {common && stacked ? (
+            <FillRows
+              layers={surfaces}
+              layer={layer}
+              index={paintMode.index}
+              select={paintMode.select}
             />
           ) : null}
-        </div>
-        {single && stacked ? (
-          <FillRows layer={layer} index={paintMode.index} select={paintMode.select} />
-        ) : null}
-        {single ? (
-          <input
-            type="file"
-            hidden
-            accept={imageTypes}
-            ref={picker}
-            aria-label="Image fill file"
-            onChange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = "";
+          {common ? (
+            <input
+              type="file"
+              hidden
+              accept={imageTypes}
+              ref={picker}
+              aria-label="Image fill file"
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
 
-              if (file)
-                void session.importImages([file], {
-                  kind: "replace",
-                  id: first.id,
-                  index: paintMode.index,
-                });
-            }}
-          />
-        ) : null}
-        <div className={single ? "fields paint-fields" : undefined}>
-          {single ? (
-            <SelectField
-              label="Fill type"
-              value={Predicate.isString(first.fill) ? "solid" : first.fill.kind}
-              options={fills}
-              onChange={(kind) => {
-                if (kind === "image") picker.current?.click();
-                else edit({ fill: changeFill(first.fill, kind), fillEnabled: true });
+                if (file)
+                  void session.importImages([file], {
+                    kind: "replace",
+                    ids: surfaces.map((item) => item.id),
+                    index: paintMode.index,
+                  });
               }}
             />
           ) : null}
-          {single ? (
-            Predicate.isString(first.fill) ? (
-              <ColorPicker
-                label="Fill"
-                enabled={fill}
-                value={first.fill}
-                onCommit={(color) => edit({ fill: color, fillEnabled: true })}
+          <div className={common ? "fields paint-fields" : undefined}>
+            {common ? (
+              <SelectField
+                label="Fill type"
+                value={Predicate.isString(first.fill) ? "solid" : first.fill.kind}
+                options={fills}
+                onChange={(kind) => {
+                  if (kind === "image") picker.current?.click();
+                  else edit({ fill: changeFill(first.fill, kind), fillEnabled: true });
+                }}
               />
-            ) : first.fill.kind === "image" ? (
-              <button
-                type="button"
-                className="image-preview"
-                onClick={() => picker.current?.click()}
-                aria-label="Replace image"
-                title="Replace image"
-              >
-                <img src={first.fill.src} alt="" />
-                Replace
-              </button>
-            ) : isShaderFill(first.fill) ? (
-              <div className={fill ? "gradient-swatch" : "gradient-swatch fill-off"}>
-                <div style={shaderStyle(first.fill, 64, 32, first.fillOpacity ?? 1)} />
-              </div>
-            ) : (
-              <div className={fill ? "gradient-swatch" : "gradient-swatch fill-off"}>
-                <div style={{ backgroundImage: gradientCss(first.fill, first.fillOpacity) }} />
-              </div>
-            )
-          ) : null}
-          {single ? (
-            <NumberField
-              label="Fill opacity"
-              caption="Fill %"
-              value={(first.fillOpacity ?? 1) * 100}
-              max={100}
-              onCommit={(value) => edit({ fillOpacity: value / 100 })}
-            />
-          ) : (
-            <OpacityInput layers={layers} selection={selection} />
-          )}
-          {single && !Predicate.isString(first.fill) && first.fill.kind === "image" ? (
-            <>
-              <ImageSettings
-                fill={first.fill}
-                edit={edit}
-                vectorizable={canVectorize(layer, hasChildren)}
-                onVectorize={() => setVectorizing(true)}
-              />
-              {vectorizing ? (
-                <VectorizeDialog
-                  layer={rendered ?? layer}
-                  fill={first.fill}
-                  inFlow={inFlow}
-                  fresh={() => LayerId.make(crypto.randomUUID())}
-                  onCommit={async (built) => {
-                    const createdId = await session.vectorizeLayer(layer.id, built);
-
-                    if (createdId !== undefined) focusLayer(createdId);
-                  }}
-                  onClose={() => setVectorizing(false)}
+            ) : null}
+            {common ? (
+              Predicate.isString(first.fill) ? (
+                <ColorPicker
+                  label="Fill"
+                  enabled={fill}
+                  value={first.fill}
+                  onCommit={(color) => edit({ fill: color, fillEnabled: true })}
                 />
-              ) : null}
-            </>
-          ) : null}
-          {single && isShaderFill(first.fill) ? (
-            <ShaderControls
-              shader={first.fill}
-              apply={(shader) => edit({ fill: shader, fillEnabled: true })}
+              ) : first.fill.kind === "image" ? (
+                <button
+                  type="button"
+                  className="image-preview"
+                  onClick={() => picker.current?.click()}
+                  aria-label="Replace image"
+                  title="Replace image"
+                >
+                  <img src={first.fill.src} alt="" />
+                  Replace
+                </button>
+              ) : isShaderFill(first.fill) ? (
+                <div className={fill ? "gradient-swatch" : "gradient-swatch fill-off"}>
+                  <div style={shaderStyle(first.fill, 64, 32, first.fillOpacity ?? 1)} />
+                </div>
+              ) : (
+                <div className={fill ? "gradient-swatch" : "gradient-swatch fill-off"}>
+                  <div style={{ backgroundImage: gradientCss(first.fill, first.fillOpacity) }} />
+                </div>
+              )
+            ) : null}
+            {common ? (
+              <NumberField
+                label="Fill opacity"
+                caption="Fill %"
+                value={(first.fillOpacity ?? 1) * 100}
+                max={100}
+                onCommit={(value) => edit({ fillOpacity: value / 100 })}
+              />
+            ) : (
+              <ReplaceMixed name="fills" source={layer.name} replace={replaceFills} />
+            )}
+            {common && !Predicate.isString(first.fill) && first.fill.kind === "image" ? (
+              <>
+                <ImageSettings
+                  fill={first.fill}
+                  edit={edit}
+                  vectorizable={single && canVectorize(layer, hasChildren)}
+                  onVectorize={() => setVectorizing(true)}
+                />
+                {vectorizing ? (
+                  <VectorizeDialog
+                    layer={rendered ?? layer}
+                    fill={first.fill}
+                    inFlow={inFlow}
+                    fresh={() => LayerId.make(crypto.randomUUID())}
+                    onCommit={async (built) => {
+                      const createdId = await session.vectorizeLayer(layer.id, built);
+
+                      if (createdId !== undefined) focusLayer(createdId);
+                    }}
+                    onClose={() => setVectorizing(false)}
+                  />
+                ) : null}
+              </>
+            ) : null}
+            {common && isShaderFill(first.fill) ? (
+              <ShaderControls
+                shader={first.fill}
+                apply={(shader) => edit({ fill: shader, fillEnabled: true })}
+              />
+            ) : null}
+            {common && isGradient(first.fill) ? (
+              <>
+                {single ? (
+                  <button
+                    className="edit-gradient"
+                    type="button"
+                    aria-pressed={paintMode.active}
+                    aria-label="Edit gradient on canvas"
+                    aria-keyshortcuts="G"
+                    disabled={!fill}
+                    onClick={paintMode.toggle}
+                  >
+                    {paintMode.active ? "Done editing" : "Edit on canvas"}
+                    <kbd>G</kbd>
+                  </button>
+                ) : null}
+                <GradientControls
+                  gradient={first.fill}
+                  apply={(gradient) => edit({ fill: gradient, fillEnabled: true })}
+                />
+              </>
+            ) : null}
+          </div>
+          {single && primary && Predicate.isString(first.fill) ? (
+            <TokenControls<ColorTokenId, string>
+              key={JSON.stringify([first.id, first.fillToken])}
+              layerId={first.id}
+              binding={first.fillToken}
+              kind="color"
+              tokens={colorTokens ?? []}
+              identify={(id) => ColorTokenId.make(id)}
+              dispatch={session.colorToken}
+              renderFields={(value, change) => (
+                <ColorPicker label="Token" value={value} onCommit={change} />
+              )}
             />
           ) : null}
-          {single && isGradient(first.fill) ? (
-            <>
-              <button
-                className="edit-gradient"
-                type="button"
-                aria-pressed={paintMode.active}
-                aria-label="Edit gradient on canvas"
-                aria-keyshortcuts="G"
-                disabled={!fill}
-                onClick={paintMode.toggle}
-              >
-                {paintMode.active ? "Done editing" : "Edit on canvas"}
-                <kbd>G</kbd>
-              </button>
-              <GradientControls
-                gradient={first.fill}
-                apply={(gradient) => edit({ fill: gradient, fillEnabled: true })}
-              />
-            </>
-          ) : null}
-        </div>
-        {single && primary && Predicate.isString(first.fill) ? (
-          <TokenControls<ColorTokenId, string>
-            key={JSON.stringify([first.id, first.fillToken])}
-            layerId={first.id}
-            binding={first.fillToken}
-            kind="color"
-            tokens={colorTokens ?? []}
-            identify={(id) => ColorTokenId.make(id)}
-            dispatch={session.colorToken}
-            renderFields={(value, change) => (
-              <ColorPicker label="Token" value={value} onCommit={change} />
-            )}
-          />
-        ) : null}
-        {editable ? (
           <div className="wrap-actions">
             {styleCommands.map(({ action, label, key }) => (
               <button
@@ -354,35 +368,77 @@ export function PaintControls({
               </button>
             ))}
           </div>
-        ) : null}
-      </section>
-      {single ? (
-        <StrokeEditor key={first.id} first={first} sample={sample} setColor={setColor} />
-      ) : null}
-      {single ? (
-        <OutlineControls
-          key={"outline-" + first.id}
-          layer={first}
-          sample={sample}
-          setColor={setColor}
-        />
-      ) : null}
-      {single ? (
-        <section className="compositing">
-          <h2>Layer effects</h2>
-          <div className="fields">
-            <SelectField
-              label="Blend mode"
-              options={blends}
-              value={first.blendMode ?? "normal"}
-              onChange={(blendMode) => update(first.id, { blendMode })}
-            />
-            <OpacityInput layers={layers} selection={selection} />
-          </div>
         </section>
       ) : null}
-      {single ? <FilterControls layer={first} /> : null}
-      {single ? <ShadowControls layer={first} /> : null}
+      {(["Border", "Stroke", "Text stroke"] as const).map((label) => {
+        const targets = surfaces.filter((item) => {
+          if (item.kind === "Text") return label === "Text stroke";
+
+          if (item.kind === "Path") return label === "Stroke";
+
+          return label === "Border";
+        });
+
+        const target = targets[0];
+
+        return target === undefined ? null : (
+          <StrokeEditor
+            key={label}
+            first={target}
+            layers={targets}
+            sample={(channel) => sample(channel, targets)}
+            setColor={(channel, color) => applyColor(targets, channel, color)}
+          />
+        );
+      })}
+      {editable ? (
+        <OutlineControls
+          layers={surfaces}
+          sample={sample}
+          setColor={(channel, color) => applyColor(surfaces, channel, color)}
+        />
+      ) : null}
+      <section className="compositing">
+        <h2>Layer effects</h2>
+        <div className="fields">
+          <SelectField
+            label="Blend mode"
+            options={blends}
+            value={shared(layers, (item) => item.blendMode ?? "normal")}
+            onChange={(blendMode) => editLayers(layers, () => ({ blendMode }))}
+          />
+          {visibility}
+          <OpacityInput layers={layers} selection={selection} />
+        </div>
+      </section>
+      {editable ? (
+        filters === undefined ? (
+          <section>
+            <h2>Filters</h2>
+            <ReplaceMixed
+              name="filters"
+              source={layer.name}
+              replace={() => editLayers(surfaces, () => ({ filters: layer.filters ?? [] }))}
+            />
+          </section>
+        ) : (
+          <FilterControls layers={surfaces} filters={filters} />
+        )
+      ) : null}
+      {editable ? (
+        shadows === undefined ? (
+          <section>
+            <h2>Shadows</h2>
+            <ReplaceMixed
+              name="shadows"
+              source={layer.name}
+              replace={() => editLayers(surfaces, () => ({ shadows: layer.shadows ?? [] }))}
+            />
+          </section>
+        ) : (
+          <ShadowControls layers={surfaces} shadows={shadows} />
+        )
+      ) : null}
     </>
   );
 }
@@ -423,10 +479,12 @@ const strokeScalingOptions = [
 ] as const;
 
 function StrokeEditor({
+  layers,
   first,
   sample,
   setColor,
 }: {
+  layers: readonly Layer[];
   first: Layer;
   sample: (channel: PaintChannel) => void;
   setColor: (channel: PaintChannel, color: string) => void;
@@ -434,26 +492,32 @@ function StrokeEditor({
   const [side, setSide] = useState<(typeof sides)[number]>("top");
   const path = first.kind === "Path";
   const text = first.kind === "Text";
-  const stroke = strokeOf(first);
-  const enabled = visibleStroke(stroke) !== undefined;
+  const independent = shared(layers, (layer) => strokeOf(layer).sides !== undefined);
+  const enabled = shared(layers, (layer) => visibleStroke(strokeOf(layer)) !== undefined);
+  const channel = independent === true && side !== "top" ? side : "stroke";
 
-  const width =
-    stroke.width > 0 || (stroke.sides && visibleStroke({ ...stroke, enabled: true }))
-      ? stroke.width
-      : 1;
+  function edgeOf(layer: Layer) {
+    const stroke = strokeOf(layer);
 
-  const channel = stroke.sides && side !== "top" ? side : "stroke";
-  const edge = stroke.sides && side !== "top" ? stroke.sides[side] : stroke;
+    return stroke.sides && side !== "top" && independent === true ? stroke.sides[side] : stroke;
+  }
 
   function change(patch: Partial<BorderEdge>) {
-    const shown = patch.width === undefined ? {} : { enabled: true };
+    editLayers(layers, (layer) => {
+      const stroke = strokeOf(layer);
+      const shown = patch.width === undefined ? {} : { enabled: true };
 
-    const next =
-      stroke.sides && side !== "top"
-        ? { ...stroke, ...shown, sides: { ...stroke.sides, [side]: { ...edge, ...patch } } }
-        : { ...stroke, ...shown, ...patch };
+      const next =
+        stroke.sides && side !== "top" && independent === true
+          ? {
+              ...stroke,
+              ...shown,
+              sides: { ...stroke.sides, [side]: { ...edgeOf(layer), ...patch } },
+            }
+          : { ...stroke, ...shown, ...patch };
 
-    update(first.id, strokePatch(first, next));
+      return strokePatch(layer, next);
+    });
   }
 
   return (
@@ -468,18 +532,30 @@ function StrokeEditor({
           <button
             type="button"
             className="fill-toggle"
-            title={stroke.sides ? "Apply this side to all borders" : "Edit each border separately"}
+            title={
+              independent === true
+                ? "Apply this side to all borders"
+                : "Edit each border separately"
+            }
             aria-label="Independent borders"
-            aria-pressed={stroke.sides !== undefined}
+            aria-pressed={independent ?? "mixed"}
             onClick={() => {
-              const primary = Struct.pick(edge, ["width", "color", "style", "opacity"]);
-
-              const border = stroke.sides
-                ? { ...Struct.pick(stroke, ["enabled", "placement"]), ...primary }
-                : { ...stroke, sides: { right: primary, bottom: primary, left: primary } };
-
               setSide("top");
-              update(first.id, { border });
+              editLayers(layers, (layer) => {
+                const stroke = strokeOf(layer);
+                const primary = Struct.pick(edgeOf(layer), ["width", "color", "style", "opacity"]);
+
+                if (independent === true)
+                  return {
+                    border: { ...Struct.pick(stroke, ["enabled", "placement"]), ...primary },
+                  };
+
+                if (stroke.sides) return {};
+
+                return {
+                  border: { ...stroke, sides: { right: primary, bottom: primary, left: primary } },
+                };
+              });
             }}
           >
             <PanelsTopLeft aria-hidden="true" />
@@ -489,12 +565,21 @@ function StrokeEditor({
           name={text ? "text stroke" : path ? "stroke" : "border"}
           enabled={enabled}
           toggle={() =>
-            update(first.id, strokePatch(first, { ...stroke, width, enabled: !enabled }))
+            editLayers(layers, (layer) => {
+              const stroke = strokeOf(layer);
+
+              const width =
+                stroke.width > 0 || (stroke.sides && visibleStroke({ ...stroke, enabled: true }))
+                  ? stroke.width
+                  : 1;
+
+              return strokePatch(layer, { ...stroke, width, enabled: enabled !== true });
+            })
           }
         />
       </div>
       <div className="fields paint-fields stroke-fields">
-        {stroke.sides ? (
+        {independent === true ? (
           <fieldset className="border-sides" aria-label="Border side">
             {sides.map((value) => (
               <button
@@ -509,21 +594,21 @@ function StrokeEditor({
             ))}
           </fieldset>
         ) : null}
-        <ColorPicker
-          enabled={enabled}
+        <SharedColor
+          enabled={enabled !== false}
           label={text ? "Text stroke" : path ? "Stroke" : "Border"}
-          value={edge.color}
+          value={shared(layers, (layer) => edgeOf(layer).color)}
           onCommit={(color) => setColor(channel, color)}
         />
         <NumberField
           label={text ? "Text stroke width" : path ? "Stroke width" : "Border width"}
-          value={edge.width}
+          value={shared(layers, (layer) => edgeOf(layer).width)}
           onCommit={(next) => change({ width: next })}
         />
         <NumberField
           label={text ? "Text stroke opacity" : path ? "Stroke opacity" : "Border opacity"}
           caption="α %"
-          value={(edge.opacity ?? 1) * 100}
+          value={shared(layers, (layer) => (edgeOf(layer).opacity ?? 1) * 100)}
           max={100}
           onCommit={(value) => change({ opacity: value / 100 })}
         />
@@ -532,44 +617,49 @@ function StrokeEditor({
             <SelectField
               label="Line cap"
               options={lineCaps}
-              value={first.path.lineCap ?? "round"}
-              onChange={(lineCap) => {
-                if (first.path !== undefined)
-                  update(first.id, { path: { ...first.path, lineCap } });
-              }}
+              value={shared(layers, (layer) => layer.path?.lineCap ?? "round")}
+              onChange={(lineCap) =>
+                editLayers(layers, (layer) =>
+                  layer.path ? { path: { ...layer.path, lineCap } } : {},
+                )
+              }
             />
             <SelectField
               label="Line join"
               options={lineJoins}
-              value={first.path.lineJoin ?? "round"}
-              onChange={(lineJoin) => {
-                if (first.path !== undefined)
-                  update(first.id, { path: { ...first.path, lineJoin } });
-              }}
+              value={shared(layers, (layer) => layer.path?.lineJoin ?? "round")}
+              onChange={(lineJoin) =>
+                editLayers(layers, (layer) =>
+                  layer.path ? { path: { ...layer.path, lineJoin } } : {},
+                )
+              }
             />
             <SelectField
               label="Fill rule"
               options={fillRules}
-              value={first.path.fillRule ?? "nonzero"}
-              onChange={(fillRule) => {
-                if (first.path !== undefined)
-                  update(first.id, { path: { ...first.path, fillRule } });
-              }}
+              value={shared(layers, (layer) => layer.path?.fillRule ?? "nonzero")}
+              onChange={(fillRule) =>
+                editLayers(layers, (layer) =>
+                  layer.path ? { path: { ...layer.path, fillRule } } : {},
+                )
+              }
             />
             <SelectField
               label="Stroke scaling"
               options={strokeScalingOptions}
-              value={first.path.vectorEffect ?? "none"}
-              onChange={(vectorEffect) => {
-                if (first.path === undefined) return;
-
-                const nextPath =
-                  vectorEffect === "non-scaling-stroke"
-                    ? { ...first.path, vectorEffect }
-                    : Struct.omit(first.path, ["vectorEffect"]);
-
-                update(first.id, { path: nextPath });
-              }}
+              value={shared(layers, (layer) => layer.path?.vectorEffect ?? "none")}
+              onChange={(vectorEffect) =>
+                editLayers(layers, (layer) =>
+                  layer.path
+                    ? {
+                        path:
+                          vectorEffect === "none"
+                            ? Struct.omit(layer.path, ["vectorEffect"])
+                            : { ...layer.path, vectorEffect },
+                      }
+                    : {},
+                )
+              }
             />
           </>
         ) : null}
@@ -578,14 +668,16 @@ function StrokeEditor({
             <SelectField
               label="Border style"
               options={lineStyles}
-              value={edge.style ?? "solid"}
+              value={shared(layers, (layer) => edgeOf(layer).style ?? "solid")}
               onChange={(style) => change({ style })}
             />
             <SelectField
               label="Border placement"
               options={placements}
-              value={stroke.placement ?? "inside"}
-              onChange={(placement) => update(first.id, { border: { ...stroke, placement } })}
+              value={shared(layers, (layer) => strokeOf(layer).placement ?? "inside")}
+              onChange={(placement) =>
+                editLayers(layers, (layer) => ({ border: { ...strokeOf(layer), placement } }))
+              }
             />
           </>
         ) : null}

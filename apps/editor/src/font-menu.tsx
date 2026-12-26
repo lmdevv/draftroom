@@ -27,7 +27,7 @@ import { cssFontFamily } from "./typography.ts";
 import "./font-menu.css";
 
 type FontMenuProps = {
-  readonly value: Typography["family"];
+  readonly value: Typography["family"] | undefined;
   readonly tokens?: readonly TypographyToken[];
   readonly activeTokenId?: TypographyTokenId;
   readonly onSelectToken?: (id: TypographyTokenId) => void;
@@ -69,8 +69,10 @@ export function FontMenu({
   const [position, setPosition] = useState({ left: 0, top: 0 });
 
   const localSet = useMemo(() => new Set<string>(localFamilies), [localFamilies]);
-  const isMissingLocal = value.startsWith("local:") && !localSet.has(value);
-  const displayLabel = fontFamilyLabel(value) + (isMissingLocal ? " · Missing" : "");
+  const isMissingLocal = value?.startsWith("local:") === true && !localSet.has(value);
+
+  const displayLabel =
+    value === undefined ? "–" : fontFamilyLabel(value) + (isMissingLocal ? " · Missing" : "");
 
   const rows = useMemo(
     () =>
@@ -308,6 +310,7 @@ export function FontMenu({
         aria-haspopup="dialog"
         aria-expanded={open}
         data-value={value}
+        title={value === undefined ? "Mixed" : undefined}
         onClick={() => (open ? setOpen(false) : openMenu())}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown" || event.key === "Enter" || event.key === " ") {

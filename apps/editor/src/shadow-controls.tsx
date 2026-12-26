@@ -1,7 +1,8 @@
 import { ColorPicker } from "./color-picker.tsx";
 import type { Layer } from "@draftroom/core";
 import { ArrowUp, ArrowDown, Eye, EyeOff, Minus, Plus } from "lucide-react";
-import { NumberField, update } from "./inspector-fields.tsx";
+import { editLayers } from "./inspector-selection.ts";
+import { NumberField } from "./inspector-fields.tsx";
 
 type Shadow = NonNullable<Layer["shadows"]>[number];
 
@@ -24,9 +25,14 @@ const metrics = [
 ] as const;
 
 /** Edit the stack in CSS paint order. Hidden entries retain all their settings. */
-export function ShadowControls({ layer }: { layer: Layer }) {
-  const shadows = layer.shadows ?? [];
-  const save = (next: readonly Shadow[]) => update(layer.id, { shadows: next });
+export function ShadowControls({
+  layers,
+  shadows,
+}: {
+  layers: readonly Layer[];
+  shadows: NonNullable<Layer["shadows"]>;
+}) {
+  const save = (next: readonly Shadow[]) => editLayers(layers, () => ({ shadows: next }));
 
   return (
     <section className="shadow-controls">
