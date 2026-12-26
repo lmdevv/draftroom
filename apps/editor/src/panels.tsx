@@ -1429,12 +1429,6 @@ export function Inspector({
                 <SizeLimits id={id} widthSizing={widthSizing} heightSizing={heightSizing} />
                 <MetricInput label="°" field="rotation" layer={first} />
                 <TransformControls scene={scene} members={layers} />
-                {kind === "Path" ||
-                kind === "Ellipse" ||
-                kind === "Text" ||
-                first.group === true ? null : (
-                  <CornerControls layer={first} />
-                )}
                 {parent !== undefined && !inFlow ? (
                   <>
                     <SelectField
@@ -1472,6 +1466,7 @@ export function Inspector({
             <TransformControls scene={scene} members={layers} />
           </section>
         )}
+        <CornerControls layers={layers} />
         <PaintControls
           colorTokens={colorTokens}
           paintMode={paintMode}

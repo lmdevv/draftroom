@@ -246,15 +246,14 @@ export type NumberProperty = keyof typeof numberBindings.fields;
 
 export const numberProperties: readonly NumberProperty[] = Struct.keys(numberBindings.fields);
 
-const radius = Schema.Union([
-  spacing,
-  Schema.Struct({
-    topLeft: spacing,
-    topRight: spacing,
-    bottomRight: spacing,
-    bottomLeft: spacing,
-  }),
-]);
+const corners = Schema.Struct({
+  topLeft: spacing,
+  topRight: spacing,
+  bottomRight: spacing,
+  bottomLeft: spacing,
+});
+
+const radius = Schema.Union([spacing, corners]);
 
 const guideStyle = {
   visible: Schema.Boolean,
@@ -541,6 +540,8 @@ const layerFields = {
   fill: Fill,
   opacity,
   radius,
+  // Ellipses use a scalar radius. Keep independent corners dormant until switched back.
+  rectangleCorners: Schema.optionalKey(corners),
   text: Schema.String,
   runs: Schema.optionalKey(Schema.Array(TextRun)),
   typography: Schema.optionalKey(Typography),

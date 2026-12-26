@@ -159,10 +159,10 @@ export function NumberField({
   min?: number;
   max?: number;
   integer?: boolean;
-  value: number;
+  value: number | undefined;
   onCommit: (next: number) => void;
 }) {
-  const formatted = Number(value.toFixed(2));
+  const formatted = value === undefined ? "" : Number(value.toFixed(2));
 
   return (
     <label className="field">
@@ -173,7 +173,9 @@ export function NumberField({
         max={max}
         step={integer ? 1 : "any"}
         aria-label={label}
-        key={value}
+        key={value ?? "mixed"}
+        title={value === undefined ? "Mixed" : undefined}
+        placeholder={value === undefined ? "–" : undefined}
         defaultValue={formatted}
         onKeyDown={(e) => {
           if (e.key === "Escape") e.currentTarget.value = String(formatted);
