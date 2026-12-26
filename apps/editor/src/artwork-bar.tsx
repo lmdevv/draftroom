@@ -15,7 +15,7 @@ import { flowAxis, type ImageFill, type Layer, type LayerId, type Sheet } from "
 import { ArtworkSettings } from "./artwork-settings.tsx";
 import { choices, modelNames } from "./artwork-models.ts";
 import { connection, liveBatch } from "./live-artwork.ts";
-import { Ratio, cutout, type Connection } from "./openrouter-protocol.ts";
+import { Ratio, cutout, sharedRatios, type Connection } from "./openrouter-protocol.ts";
 import { selectionReference, originalReference } from "./artwork-reference.ts";
 import { ImageColors, imageColors } from "./image-colors.tsx";
 import { canVectorize, extractImageRaster } from "./vectorize.ts";
@@ -105,13 +105,18 @@ export function ArtworkBar({
   const [canConfigure, setCanConfigure] = useState(false);
   const [prompts, setPrompts] = useState({ image: "", svg: "" });
   const [selected, setSelected] = useState({ image: 0, svg: 0 });
-  const [ratio, setRatio] = useState<typeof Ratio.Type>("1:1");
+  const [ratio, setRatio] = useState<Ratio>("1:1");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
   const prompt = useRef<HTMLInputElement>(null);
   const choice = choices[mode][selected[mode]] ?? choices[mode][0];
   const connected = state !== undefined && state.storage !== "none";
+
+  const ratios = connected ? sharedRatios(state, choice.models) : Ratio.literals;
+
+  // Keep the user's ratio for the next model that supports it.
+  const chosenRatio = ratios.includes(ratio) ? ratio : ratios[0];
 
   const active = target !== undefined || !Predicate.isString(tool) ? tool : "create";
 
@@ -240,7 +245,12 @@ export function ArtworkBar({
     perform(
       input.pipe(
         Effect.flatMap((reference) =>
-          liveBatch(removing ? [cutout] : choice.models, parameters, { ratio, reference }, fresh),
+          liveBatch(
+            removing ? [cutout] : choice.models,
+            parameters,
+            { ratio: removing ? undefined : chosenRatio, reference },
+            fresh,
+          ),
         ),
       ),
       ({ previews, failures }) => {
@@ -433,15 +443,18 @@ export function ArtworkBar({
                         </select>
                         <select
                           aria-label="Artwork aspect ratio"
-                          disabled={pending}
-                          value={ratio}
+                          disabled={pending || chosenRatio === undefined}
+                          value={chosenRatio ?? ""}
                           onChange={(event) => {
                             const next = event.currentTarget.value;
 
                             if (Schema.is(Ratio)(next)) setRatio(next);
                           }}
                         >
-                          {Ratio.literals.map((value) => (
+                          {chosenRatio === undefined ? (
+                            <option value="">Model default</option>
+                          ) : null}
+                          {ratios.map((value) => (
                             <option key={value}>{value}</option>
                           ))}
                         </select>

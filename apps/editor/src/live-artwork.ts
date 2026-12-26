@@ -9,6 +9,7 @@ import {
   fitsArtwork,
   cutout,
   type Generation,
+  type Ratio,
 } from "./openrouter-protocol.ts";
 import { desktopKey } from "./desktop-access.ts";
 import { defaults, type Artwork } from "./artwork.ts";
@@ -16,6 +17,7 @@ import { defaults, type Artwork } from "./artwork.ts";
 /** Stable public errors shared across the host and the editor. */
 export const problems = {
   invalid: "Check the prompt, model and reference image.",
+  ratio: "This model does not support the chosen aspect ratio. Choose another ratio or model.",
   unavailable: "This model is unavailable. Choose another model.",
   missing: "Connect an OpenRouter key first.",
   unauthorized: "OpenRouter rejected this key. Check your settings.",
@@ -122,7 +124,8 @@ const liveSource = Effect.fn("artwork.liveSource")(function* (request: Generatio
 
 type LiveInput = {
   readonly model: Generation["model"];
-  readonly ratio: Generation["ratio"];
+  /** Leave undefined to accept the model's own shape. */
+  readonly ratio?: Ratio | undefined;
   readonly reference?: { readonly url: string; readonly text: string } | undefined;
 };
 
@@ -141,7 +144,7 @@ export function liveArtwork(
 
   const request: Generation = {
     model,
-    ratio,
+    ...(ratio !== undefined && { ratio }),
     prompt: model === cutout ? "" : prompt,
     format: input.format,
     ...(reference !== undefined && { reference: reference.url }),

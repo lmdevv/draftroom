@@ -438,7 +438,7 @@ const setShaderFill = Schema.Struct({
 export const editTools = [
   tool(
     "generate_image",
-    "Generate artwork from a prompt. Defaults to offline 512 × 512 PNG. An optional OpenRouter model ID requests paid generation with user confirmation and a configured host key. Live models use the nearest supported aspect ratio and return their own dimensions. Use svg for editable paths or gif for a loop. Omit targetNodeId to add beside the active page’s layers, target a frame to insert a child, or target an image to replace its raster fill in place. If the target changed or was removed while a live model ran, the result is added as a new layer and note says so. Returns affected nodes.",
+    "Generate artwork from a prompt. Defaults to offline 512 × 512 PNG. An optional OpenRouter model ID requests paid generation with user confirmation and a configured host key. Live models round width and height to the nearest of 1:1, 3:2, 4:3, 16:9, 2:3, 3:4 and 9:16, refuse a ratio they do not support before charging, and return their own dimensions. Use svg for editable paths or gif for a loop. Omit targetNodeId to add beside the active page’s layers, target a frame to insert a child, or target an image to replace its raster fill in place. If the target changed or was removed while a live model ran, the result is added as a new layer and note says so. Returns affected nodes.",
     Schema.Struct({
       prompt: artworkFields.prompt,
       model: Schema.optionalKey(Schema.NonEmptyString.check(Schema.isMaxLength(128))),

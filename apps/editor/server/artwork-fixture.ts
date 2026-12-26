@@ -40,6 +40,9 @@ async function listen(handle: (req: IncomingMessage, res: ServerResponse) => voi
   };
 }
 
+/** Publishes no aspect ratios, so it always picks its own shape. */
+export const ratioless = "black-forest-labs/flux.2-pro";
+
 /** Two loopback HTTP servers exercise the real handler without sending credentials externally. */
 export async function artworkFixture(
   reply: (body: typeof call.Type, res: ServerResponse) => void,
@@ -65,7 +68,7 @@ export async function artworkFixture(
                 id,
                 supported_parameters: {
                   aspect_ratio:
-                    id === cutout
+                    id === cutout || id === ratioless
                       ? undefined
                       : { type: "enum", values: id === imagePack[2] ? ["1:1"] : Ratio.literals },
                   output_format:

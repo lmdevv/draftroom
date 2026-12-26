@@ -3,7 +3,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { LayerId, newLayer } from "@draftroom/core";
 import { Redacted, Schema } from "effect";
-import { artworkFixture } from "../server/artwork-fixture.ts";
+import { artworkFixture, ratioless } from "../server/artwork-fixture.ts";
 import { DesktopEvent } from "../src/desktop-protocol.ts";
 import { imagePack, cutout } from "../src/openrouter-protocol.ts";
 import { generateGif } from "../src/generate-gif.ts";
@@ -660,6 +660,58 @@ test("switching pages does not discard paid artwork", async ({ page, provider })
       note: expect.stringContaining("added as a new layer"),
     });
     await expect(roots(page)).toHaveCount(1);
+  } finally {
+    await client.close();
+  }
+});
+
+test("only shapes that every chosen model supports can be paid for", async ({ page, provider }) => {
+  await connect(page, provider.secret);
+  const ratio = page.getByLabel("Artwork aspect ratio");
+  const offered = ratio.locator("option");
+
+  await model(page).selectOption({ label: "GPT Image Flare" });
+  await ratio.selectOption("16:9");
+  await model(page).selectOption({ label: "Compare 4 models" });
+  await expect(offered).toHaveText(["1:1"]);
+  await expect(ratio).toHaveValue("1:1");
+  await model(page).selectOption({ label: "FLUX.2 Pro" });
+  await expect(offered).toHaveText(["Model default"]);
+  await generate(page, "shore");
+  await expect(roots(page)).toHaveCount(1);
+  expect(provider.requests[0]).not.toHaveProperty("aspect_ratio");
+  await model(page).selectOption({ label: "GPT Image Flare" });
+  await expect(ratio).toHaveValue("16:9");
+  await button(page, "Close artwork bar").click();
+  const { client } = await enable(page, true);
+  let asked = 0;
+  page.on("dialog", (dialog) => {
+    asked++;
+    void dialog.accept();
+  });
+
+  try {
+    await page.keyboard.press("Escape");
+
+    const refusals = await Promise.all(
+      [imagePack[2], ratioless].map((id) =>
+        client.callTool({
+          name: "generate_image",
+          arguments: { prompt: "live", model: id, width: 1600, height: 900 },
+        }),
+      ),
+    );
+
+    expect(refusals.map((refused) => refused.isError)).toEqual([true, true]);
+    expect(JSON.stringify(refusals[0]?.structuredContent)).toContain("does not support 16:9");
+    expect(JSON.stringify(refusals[1]?.structuredContent)).toContain("chooses its own shape");
+    expect(asked).toBe(0);
+    expect(provider.requests).toHaveLength(1);
+    await invoke(client, "generate_image", { prompt: "live", model: ratioless });
+    await invoke(client, "generate_image", { prompt: "live", model: imagePack[2] });
+    expect(asked).toBe(2);
+    expect(provider.requests[1]).not.toHaveProperty("aspect_ratio");
+    expect(provider.requests[2]?.aspect_ratio).toBe("1:1");
   } finally {
     await client.close();
   }

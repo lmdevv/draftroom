@@ -90,7 +90,7 @@ function problem(code: Code) {
 function errorStatus(code: Code) {
   if (code === "large") return 413;
 
-  return code === "invalid" ? 400 : 502;
+  return code === "invalid" || code === "ratio" ? 400 : 502;
 }
 
 function classify(status: number): Code {
@@ -223,6 +223,12 @@ function available(list: Catalog, model: Model, format: Generation["format"]) {
   return format === "png" || supported.output_format?.values.includes(format) === true;
 }
 
+function supportedRatios(list: Catalog, model: Model) {
+  const values = list.get(model)?.aspect_ratio?.values;
+
+  return Ratio.literals.filter((ratio) => values?.includes(ratio) === true);
+}
+
 const generate = Effect.fn("artwork.generate")(function* (
   request: Generation,
   list: Catalog,
@@ -237,6 +243,12 @@ const generate = Effect.fn("artwork.generate")(function* (
 
   if (model === cutout ? reference === undefined || prompt !== "" : prompt.trim() === "")
     return yield* problem("invalid");
+
+  const aspect = model === cutout ? undefined : ratio;
+
+  // Leaving the ratio out would bill the user for a shape they did not ask for.
+  if (aspect !== undefined && !supportedRatios(list, model).includes(aspect))
+    return yield* problem("ratio");
 
   if (reference !== undefined) {
     const size = referenceSize(reference);
@@ -257,10 +269,7 @@ const generate = Effect.fn("artwork.generate")(function* (
     model,
     response_format: "b64_json",
     prompt: model === cutout ? undefined : prompt,
-    aspect_ratio:
-      model !== cutout && supported.aspect_ratio?.values.includes(ratio) === true
-        ? ratio
-        : undefined,
+    aspect_ratio: aspect,
     output_format: supported.output_format?.values.includes(format) === true ? format : undefined,
     input_references:
       reference !== undefined ? [{ type: "image_url", image_url: { url: reference } }] : undefined,
@@ -428,6 +437,9 @@ export function createArtworkHandler(
       storage: state.storage,
       available: Model.literals.filter((model) =>
         available(list, model, model.endsWith("-vector") ? "svg" : "png"),
+      ),
+      ratios: Object.fromEntries(
+        Model.literals.map((model) => [model, supportedRatios(list, model)]),
       ),
       gif: available(list, imagePack[0], "gif"),
     };

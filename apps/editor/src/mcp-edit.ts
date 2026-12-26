@@ -24,7 +24,7 @@ import {
 import { editable, indexFile, pageSheet, reject, replaceLayers, type Page } from "./mcp-pages.ts";
 import { connection, liveArtwork, problems } from "./live-artwork.ts";
 import { selectionReference } from "./artwork-reference.ts";
-import { Ratio, Model, cutout, supportsFormat } from "./openrouter-protocol.ts";
+import { Ratio, Model, cutout, sharedRatios, supportsFormat } from "./openrouter-protocol.ts";
 import { defaults, type Artwork } from "./artwork.ts";
 import {
   displacedReason,
@@ -95,6 +95,28 @@ function nearestRatio(input: Artwork) {
   };
 
   return Ratio.literals.reduce((best, item) => (distance(item) < distance(best) ? item : best));
+}
+
+/** Choose the shape before asking the user to pay, and refuse a size that the model cannot follow. */
+function requestedRatio(call: ImageCall, supported: readonly Ratio[]) {
+  const ratio = nearestRatio(artworkInput(call));
+
+  if (supported.includes(ratio)) return Effect.succeed(ratio);
+
+  if (call.arguments.width === undefined && call.arguments.height === undefined)
+    return Effect.undefined;
+
+  return Effect.fail(
+    reject(
+      supported.length === 0
+        ? "This model chooses its own shape. Omit width and height to accept it."
+        : "This model does not support " +
+            ratio +
+            ". Use a width and height close to " +
+            supported.join(", ") +
+            ", or choose another model.",
+    ),
+  );
 }
 
 type ImageCall = Extract<FileEdit, { name: "generate_image" }>;
@@ -248,6 +270,8 @@ export const requestPaidArtwork = Effect.fn("mcp.requestPaidArtwork")(function* 
     if (!state.available.includes(model) || (input.format === "gif" && !state.gif))
       return yield* reject(problems.unavailable);
 
+    const ratio = yield* requestedRatio(call, sharedRatios(state, [model]));
+
     if (
       !window.confirm(
         "Allow this MCP request? OpenRouter and " +
@@ -269,11 +293,7 @@ export const requestPaidArtwork = Effect.fn("mcp.requestPaidArtwork")(function* 
         )
       : undefined;
 
-    const preview = yield* liveArtwork(
-      input,
-      { model, ratio: nearestRatio(input), reference },
-      fresh,
-    );
+    const preview = yield* liveArtwork(input, { model, ratio, reference }, fresh);
 
     return { preview, asked } satisfies PaidArtwork;
   }).pipe(Effect.catchTag("ArtworkFailure", ({ reason }) => Effect.fail(reject(reason))));
