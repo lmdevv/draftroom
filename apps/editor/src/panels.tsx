@@ -892,6 +892,8 @@ type Details = {
   group: (() => void) | undefined;
   ungroup: (() => void) | undefined;
   wrap: ((mode: "frame" | "flex") => void) | undefined;
+  /** Flex applies to the selected frame itself, so nothing is wrapped. */
+  addsFlex: boolean;
   removeLayout: (() => void) | undefined;
 };
 
@@ -927,6 +929,7 @@ export function Inspector({
   group,
   ungroup,
   wrap,
+  addsFlex,
   removeLayout,
 }: Details) {
   const { colorTokens, typographyTokens, numberVariables } = design;
@@ -1349,11 +1352,11 @@ export function Inspector({
                 </button>
                 <button
                   type="button"
-                  title="Wrap in flex (Shift+A)"
+                  title={(addsFlex ? "Add flex" : "Wrap in flex") + " (Shift+A)"}
                   aria-keyshortcuts="Shift+A"
                   onClick={() => wrap("flex")}
                 >
-                  Wrap in flex
+                  {addsFlex ? "Add flex" : "Wrap in flex"}
                 </button>
               </>
             ) : null}

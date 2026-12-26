@@ -213,17 +213,27 @@ function spread(values: readonly number[]) {
   return Math.max(...values) - Math.min(...values);
 }
 
-/** Use center spread to choose the main axis and preserve aligned cross edges. */
+/** Free space between items along one axis. Overlapping items give a negative value. */
+function room(items: readonly Layer[], start: "x" | "y", length: "width" | "height") {
+  const span =
+    Math.max(...items.map((item) => item[start] + item[length])) -
+    Math.min(...items.map((item) => item[start]));
+
+  return span - items.reduce((sum, item) => sum + item[length], 0);
+}
+
+/**
+ * Follow the axis with more room between items, and prefer a column on a tie. Preserve aligned
+ * cross edges. The gap is the average distance.
+ */
 function inferStack(
   items: readonly Layer[],
   parentAxis: Direction | undefined,
 ): NonNullable<Layer["layout"]> {
-  const across = spread(items.map((item) => item.x + item.width / 2));
-  const down = spread(items.map((item) => item.y + item.height / 2));
-  const direction = parentAxis ?? (down > across ? "column" : "row");
+  const across = room(items, "x", "width");
+  const down = room(items, "y", "height");
+  const direction = parentAxis ?? (across > down ? "row" : "column");
   const row = direction === "row";
-  const start = row ? "x" : "y";
-  const length = row ? "width" : "height";
   const cross = row ? "y" : "x";
   const breadth = row ? "height" : "width";
   const edges = items.map((item) => item[cross]);
@@ -235,14 +245,66 @@ function inferStack(
 
   if (spread(ends) < Math.min(spread(edges), spread(centers))) align = "end";
 
-  const span =
-    Math.max(...items.map((item) => item[start] + item[length])) -
-    Math.min(...items.map((item) => item[start]));
-
-  const occupied = items.reduce((sum, item) => sum + item[length], 0);
-  const gap = items.length === 1 ? 0 : Math.max(0, (span - occupied) / (items.length - 1));
+  const gap = items.length === 1 ? 0 : Math.max(0, (row ? across : down) / (items.length - 1));
 
   return { direction, gap, padding: 0, align, justify: "start" };
+}
+
+const hug = { mode: "hug", min: null, max: null } as const;
+
+/** Items in reading order along a flow. */
+function along(items: readonly Layer[], direction: Direction) {
+  const start = direction === "row" ? "x" : "y";
+
+  return items.toSorted((a, b) => a[start] - b[start]);
+}
+
+/** Turn a free frame into a flow that keeps its children's spacing and drops the space after them. */
+export function addAutoLayout(scene: Scene, frame: Layer): Command | null {
+  if (frame.kind !== "Frame" || axis(frame) !== undefined || frame.locked || frame.hidden)
+    return null;
+
+  const children = (scene.children.get(frame.id) ?? [])
+    .filter((child) => !child.hidden)
+    .map((child) => scene.byId.get(child.id) ?? child);
+
+  if (children.length === 0)
+    return {
+      kind: "stack",
+      id: frame.id,
+      children: [],
+      patch: {
+        layout: { direction: "row", gap: 16, padding: 16, align: "start", justify: "start" },
+        widthSizing: hug,
+        heightSizing: hug,
+      },
+    };
+
+  const inferred = inferStack(children, undefined);
+  const direction = inferred.direction === "row" ? "row" : "column";
+  const inline = Math.max(0, Math.min(...children.map((child) => child.x)));
+  const block = Math.max(0, Math.min(...children.map((child) => child.y)));
+  const widest = Math.max(...children.map((child) => child.width));
+  const gap = children.length === 1 ? block : inferred.gap;
+  const even = { ...inferred, gap, padding: block };
+
+  const layout =
+    inline === block
+      ? even
+      : { ...even, paddingSides: { right: inline, bottom: block, left: inline } };
+
+  return {
+    kind: "stack",
+    id: frame.id,
+    children: along(children, direction).map((child) => child.id),
+    patch: {
+      layout,
+      ...(direction === "row"
+        ? { widthSizing: hug }
+        : fixedDimensions(frame, inline * 2 + widest, undefined)),
+      heightSizing: hug,
+    },
+  };
 }
 
 /** Capture the measured contents before replacing siblings with a single branch. */
@@ -277,15 +339,21 @@ export function wrapLayers(
   const transparent = { ...frame, fillEnabled: false };
 
   if (mode === "frame") return { kind: "wrap", frame: transparent, members };
-  const hug = { mode: "hug", min: null, max: null } as const;
+  const layout = inferStack(measured, pinned ? undefined : direction);
+  const order = along(measured, layout.direction === "row" ? "row" : "column");
 
   return {
     kind: "wrap",
-    members,
+    members: new Map(
+      order.flatMap(({ id: item }) => {
+        const pose = members.get(item);
+
+        return pose === undefined ? [] : [[item, pose] as const];
+      }),
+    ),
     frame: {
       ...transparent,
-      name: "Flex",
-      layout: inferStack(measured, pinned ? undefined : direction),
+      layout,
       widthSizing: hug,
       heightSizing: hug,
     },

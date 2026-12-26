@@ -564,7 +564,10 @@ export type ReparentPlacement = Pick<Layer, "x" | "y" | "rotation"> &
 
 export type Patch = Partial<Omit<Layer, "id" | "parent" | "kind">>;
 
-/** An insertion moves a subtree before a sibling, or to the end for a null target. */
+/**
+ * An insertion moves a subtree before a sibling, or to the end for a null target. A stack turns a
+ * frame into a flow and puts its listed children in that order.
+ */
 export type Command =
   | {
       readonly kind: "reparent";
@@ -585,6 +588,12 @@ export type Command =
           Partial<Pick<Layer, "flipX" | "flipY">> &
           DimensionPatch
       >;
+    }
+  | {
+      readonly kind: "stack";
+      readonly id: LayerId;
+      readonly patch: Patch;
+      readonly children: readonly LayerId[];
     }
   | { readonly kind: "insert"; readonly id: LayerId; readonly before: LayerId | null }
   | { readonly kind: "add"; readonly layers: readonly Layer[]; readonly before?: LayerId | null }
@@ -698,6 +707,52 @@ function reparent(doc: Sheet, command: Extract<Command, { kind: "reparent" }>): 
   return { ...doc, layers: [...remaining, ...moved] };
 }
 
+/** Put whole branches in the given order. Every other layer keeps its place. */
+function sortBranches(layers: readonly Layer[], order: readonly LayerId[]): readonly Layer[] {
+  const branches = new Map<LayerId, Layer[]>(order.map((id) => [id, []]));
+  const roots = new Map<LayerId, LayerId>();
+
+  for (const layer of layers) {
+    const root = branches.has(layer.id)
+      ? layer.id
+      : layer.parent === null
+        ? undefined
+        : roots.get(layer.parent);
+
+    if (root === undefined) continue;
+    roots.set(layer.id, root);
+    branches.get(root)?.push(layer);
+  }
+
+  const sorted = branches.values();
+
+  return layers.flatMap((layer) => {
+    if (!roots.has(layer.id)) return [layer];
+
+    return roots.get(layer.id) === layer.id ? (sorted.next().value ?? []) : [];
+  });
+}
+
+function stack(doc: Sheet, command: Extract<Command, { kind: "stack" }>): Sheet {
+  const { id, patch, children } = command;
+  const frame = doc.layers.find((layer) => layer.id === id);
+
+  if (frame?.kind !== "Frame" || frame.locked || frame.hidden) return doc;
+  const listed = new Set(children);
+
+  const layers = doc.layers.map((layer) => {
+    if (layer.id === id) return { ...layer, ...patch };
+
+    return layer.parent === id && listed.has(layer.id) ? { ...layer, pins: null } : layer;
+  });
+
+  const owned = children.filter((child) =>
+    layers.some((layer) => layer.id === child && layer.parent === id),
+  );
+
+  return { ...doc, layers: sortBranches(layers, owned) };
+}
+
 function wrap(doc: Sheet, command: Extract<Command, { kind: "wrap" }>): Sheet {
   const { frame, members } = command;
 
@@ -741,7 +796,10 @@ function wrap(doc: Sheet, command: Extract<Command, { kind: "wrap" }>): Sheet {
     else rest.push(layer);
   }
 
-  return { ...doc, layers: [...rest.slice(0, at), frame, ...moved, ...rest.slice(at)] };
+  // A flow follows document order, so the members decide it. Elsewhere that order is the paint order.
+  const inside = flex ? sortBranches(moved, [...members.keys()]) : moved;
+
+  return { ...doc, layers: [...rest.slice(0, at), frame, ...inside, ...rest.slice(at)] };
 }
 
 function ungroup(doc: Sheet, command: Extract<Command, { kind: "ungroup" }>): Sheet {
@@ -779,6 +837,8 @@ export function apply(doc: Sheet, command: Command): Sheet {
       return reparent(doc, command);
     case "wrap":
       return wrap(doc, command);
+    case "stack":
+      return stack(doc, command);
     case "ungroup":
       return ungroup(doc, command);
     case "rename":

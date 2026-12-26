@@ -106,7 +106,13 @@ import { useNudgeSettings } from "./nudge.ts";
 import { resizeShortcut } from "./resize-controls.tsx";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
 import { freezeFill } from "./sizing.ts";
-import { wrapLayers, removeAutoLayout, relativePose, relocate } from "./hierarchy.ts";
+import {
+  addAutoLayout,
+  wrapLayers,
+  removeAutoLayout,
+  relativePose,
+  relocate,
+} from "./hierarchy.ts";
 import { type FitTarget, nextZoom, fit } from "./viewport.ts";
 import type { CopyCommit } from "./drag-copy.ts";
 import {
@@ -1035,6 +1041,7 @@ function Editor() {
 
   const canGroup = canWrap && members.length > 1 && axis(parent) === undefined;
   const canUngroup = members.length === 1 && first?.group === true && axis(parent) === undefined;
+  const canAddLayout = members.length === 1 && first?.kind === "Frame" && axis(first) === undefined;
   const canRemoveLayout = selection.size === 1 && axis(first) !== undefined;
 
   function exportSelection(request: ExportRequest) {
@@ -1066,6 +1073,15 @@ function Editor() {
   function wrap(mode: "frame" | "flex" | "group") {
     if (!canWrap || (mode === "group" && !canGroup)) return;
     const scene = indexScene(sheet, main.current ?? undefined);
+
+    if (mode === "flex" && canAddLayout) {
+      const stack = addAutoLayout(scene, first);
+
+      if (stack !== null) session.dispatch(stack);
+
+      return;
+    }
+
     const command = wrapLayers(scene, members, fresh(), mode);
     session.dispatch(command);
     setSelection(new Set([command.frame.id]));
@@ -2955,6 +2971,7 @@ function Editor() {
             order={order}
             arrangement={canAlign ? { arrange, distribute: canDistribute } : undefined}
             wrap={canWrap ? wrap : undefined}
+            addsFlex={canAddLayout}
             removeLayout={canRemoveLayout ? removeLayout : undefined}
             group={canGroup ? () => wrap("group") : undefined}
             ungroup={canUngroup ? ungroup : undefined}

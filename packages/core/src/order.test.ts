@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import { Effect, Schema } from "effect";
-import { newLayer } from "./index.ts";
+import { apply, newLayer } from "./index.ts";
 import { documentSchema, LayerId, validTree, type Layer, type Sheet } from "./model.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
 
@@ -151,4 +151,42 @@ it("handles deep nesting without recursion", () => {
 
   const lockedDeep = sheet([{ ...root, locked: true }, ...layers.slice(1)]);
   assert.strictEqual(orderLayers(lockedDeep, pick("leaf1"), "forward"), lockedDeep);
+});
+
+it("stacks children in the given order with their branches and leaves other layers alone", () => {
+  const layout = {
+    direction: "row",
+    gap: 8,
+    padding: 4,
+    align: "start",
+    justify: "start",
+  } as const;
+
+  const pins = { horizontal: "end", vertical: "start" } as const;
+
+  const doc = sheet([
+    rect("before"),
+    frame("board"),
+    frame("right", id("board"), { pins }),
+    rect("leaf", id("right")),
+    rect("ghost", id("board"), { hidden: true }),
+    rect("left", id("board")),
+    rect("after"),
+  ]);
+
+  const command = {
+    kind: "stack",
+    id: id("board"),
+    patch: { layout },
+    children: [id("left"), id("right"), id("after")],
+  } as const;
+
+  const next = apply(doc, command);
+  assert.deepEqual(idsOf(next), ["before", "board", "left", "ghost", "right", "leaf", "after"]);
+  assert.deepEqual(next.layers[1]?.layout, layout);
+  assert.isNull(next.layers[4]?.pins);
+  assert.isTrue(validTree(next));
+
+  const locked = sheet([frame("board", null, { locked: true })]);
+  assert.strictEqual(apply(locked, command), locked);
 });

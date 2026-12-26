@@ -101,7 +101,7 @@ test("wrap existing stacks in document order, then change direction, gap and und
   const before = await bounds(node(page, "star"));
   const other = await bounds(node(page, "moon"));
   await page.keyboard.press("Shift+a");
-  const wrap = page.locator('[data-name="Flex"]');
+  const wrap = page.locator('[data-name="Frame"]');
   await expect(wrap).toHaveCount(1);
   await expect(wrap.locator(":scope > .contents > .object").first()).toHaveAttribute(
     "data-id",
@@ -116,7 +116,7 @@ test("wrap existing stacks in document order, then change direction, gap and und
   await expect(wrap).toHaveCount(0);
   expect(await bounds(node(page, "moon"))).toEqual(other);
   await button(page, "Redo").click();
-  await button(page, "Flex").click();
+  await page.locator(".left").getByRole("button", { name: "Frame", exact: true }).click();
   await page.getByLabel("Direction").selectOption("column");
   await set(page, "Gap", "16");
   expect(await bounds(node(page, "moon"))).toMatchObject({ x: before.x, y: before.y + 91 });
@@ -124,7 +124,7 @@ test("wrap existing stacks in document order, then change direction, gap and und
   await page.screenshot({ path: info.outputPath("wrapped.png") });
   await page.reload();
   await expect(wrap).toHaveCount(1);
-  await button(page, "Flex").click();
+  await page.locator(".left").getByRole("button", { name: "Frame", exact: true }).click();
   await page.keyboard.press("Alt+Shift+a");
   await expect(page.getByLabel("Direction")).toHaveValue("free");
   expect(await bounds(node(page, "moon"))).toMatchObject({ x: before.x, y: before.y + 91 });
@@ -265,3 +265,118 @@ test("removing flex on a rotated, zoomed and scrolled stack preserves its visibl
   expect(after.x).toBeCloseTo(before.x, 1);
   expect(after.y).toBeCloseTo(before.y, 1);
 });
+
+// Gap, padding, size and alignment were read from Paper on 2026-12-26 for a 300 by 200 frame.
+const flows = [
+  { name: "no children", boxes: [], direction: "row", gap: 16, size: [32, 32], at: [] },
+  {
+    name: "a row in reverse order",
+    boxes: [
+      [120, 20, 80, 40],
+      [20, 20, 50, 40],
+    ],
+    direction: "row",
+    gap: 50,
+    size: [220, 80],
+    at: [
+      [20, 20],
+      [120, 20],
+    ],
+  },
+  {
+    name: "a centered row",
+    boxes: [
+      [20, 20, 50, 80],
+      [90, 40, 50, 40],
+    ],
+    direction: "row",
+    gap: 20,
+    size: [160, 120],
+    at: [
+      [20, 20],
+      [90, 40],
+    ],
+  },
+  {
+    name: "a column aligned to the end",
+    boxes: [
+      [20, 20, 100, 40],
+      [70, 80, 50, 40],
+    ],
+    direction: "column",
+    gap: 20,
+    size: [140, 140],
+    at: [
+      [20, 20],
+      [70, 80],
+    ],
+  },
+  {
+    name: "a diagonal with equal room",
+    boxes: [
+      [20, 20, 50, 40],
+      [120, 110, 50, 40],
+    ],
+    direction: "column",
+    gap: 50,
+    size: [90, 170],
+    at: [
+      [20, 20],
+      [20, 110],
+    ],
+  },
+  {
+    name: "one child",
+    boxes: [[20, 30, 50, 40]],
+    direction: "column",
+    gap: 30,
+    size: [90, 100],
+    at: [[20, 30]],
+  },
+] as const;
+
+for (const flow of flows)
+  test("adds flex to a frame itself with " + flow.name, async ({ page }) => {
+    const board = {
+      ...newLayer(LayerId.make("canvas"), "Frame", { x: 0, y: 0, width: 300, height: 200 }),
+      name: "Board",
+    };
+
+    const children = flow.boxes.map(([x, y, width, height], index) =>
+      newLayer(
+        LayerId.make("item-" + String(index)),
+        "Rectangle",
+        { x, y, width, height },
+        board.id,
+      ),
+    );
+
+    await open(page, { ...poster, layers: [board, ...children] });
+    await button(page, "Actual size").click();
+    await button(page, "Board").click();
+    await page.keyboard.press("Shift+a");
+    await expect(page.getByLabel("Direction")).toHaveValue(flow.direction);
+    await expect(page.getByLabel("Gap", { exact: true })).toHaveValue(String(flow.gap));
+    await expect(page.locator(".camera [data-id]")).toHaveCount(children.length + 1);
+    const frame = await bounds(node(page, "canvas"));
+    expect([frame.width, frame.height]).toEqual(flow.size);
+
+    const at = await node(page, "canvas")
+      .locator('[data-kind="Rectangle"]')
+      .evaluateAll((items) =>
+        items.map((item) => {
+          const box = item.getBoundingClientRect();
+
+          return [box.x, box.y];
+        }),
+      );
+
+    expect(at.map(([x = 0, y = 0]) => [x - frame.x, y - frame.y])).toEqual(flow.at);
+
+    // A frame that already flows is wrapped.
+    await page.keyboard.press("Shift+a");
+    await expect(page.locator(".camera [data-id]")).toHaveCount(children.length + 2);
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Control+z");
+    expect(await bounds(node(page, "canvas"))).toMatchObject({ width: 300, height: 200 });
+  });
