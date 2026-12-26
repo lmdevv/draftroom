@@ -652,14 +652,26 @@ Layers can be flipped, turned by a quarter and given an outline that does not af
 
 The Share dialog uploads the open file to a chosen server after a confirmation. A team has Admins, Editors and Viewers. A document can be limited to the team or opened to anyone with a view-only link. Admins can invite many people at once, review malformed and repeated addresses first, change roles, remove members and revoke links. A change takes effect at once in open editors, and anyone who loses edit access can download edits that had not synced. The [sharing decision](decisions/0003-sharing.md) explains the design. [Browser tests](../apps/editor/e2e/sharing.spec.ts) and [server tests](../apps/server/src/sharing.test.ts) cover it.
 
-Invitations are written to files on the server. Connecting a real mail service is still open. The desktop app blocks collaboration servers until its content policy allows a chosen one.
+Invitations are written to files on the server. Connecting a real mail service is still open. The desktop app asks before it connects to a new server.
 
 ## Comments on the canvas
 
 Press C to pin a comment to a point or a layer. Pins follow their layer, and threads hold replies, mentions, images and a resolved state. They sync live in a shared file and are stored with a local one. Sharing a file uploads its comments, and the server records who wrote each one, so an uploaded file cannot forge an author. MCP can list, read and resolve threads. The [comments decision](decisions/0004-comments.md) explains the design. [Browser tests](../apps/editor/e2e/comments.spec.ts), [server tests](../apps/server/src/comments.test.ts) and [model tests](../packages/core/src/comments.test.ts) cover it.
 
+## Wide color, themes, links and other styles
+
+The picker edits OKLCH channels, and pasted OKLCH, LCH, Lab and named colors keep their gamut. A theme can be copied from one file and pasted into another as one undo step. Pages and layers have links. A link to a shared file names its server but carries no access. The inspector lists CSS that it has no control for and can remove it. See the tests for [color](../apps/editor/e2e/oklch-colors.spec.ts), [themes](../apps/editor/e2e/theme-copy.spec.ts), [links](../apps/editor/e2e/layer-links.spec.ts) and [other styles](../apps/editor/e2e/other-styles.spec.ts).
+
+## Command-line MCP relay
+
+An agent can start Draftroom's MCP server as a command, even while the desktop app is closed. Calls reach the open file once the app starts. The user approves each agent in the app, and the app can write the setup for supported agents. The [relay decision](decisions/0005-mcp-relay.md) explains the design. [Browser tests](../apps/editor/e2e/mcp-relay.spec.ts) and [relay tests](../apps/desktop/src/mcp-relay.test.ts) cover it on Linux. Packaged macOS and Windows apps are untested.
+
+## Shared files in the desktop app
+
+Desktop tabs can share, join and accept invitations. The app asks before it connects to a new server and allows only that server in that tab. Comments and their images go with the file when it is shared, saved as a copy or taken out of its room. Shared tabs return after a restart with offline edits. The [desktop rooms decision](decisions/0006-desktop-collaboration.md) explains the design. The [desktop tests](../apps/editor/e2e/desktop.spec.ts) cover it with servers on the same computer.
+
 ## Next
 
-142 scenarios have a passing product test, 10 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
+147 scenarios have a passing product test, 5 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
 
-Wide color input, theme copy, layer links, other styles, the command-line MCP relay and rooms in the desktop app are built and being merged. Video export, HEIC images, vectorizing and the remote MCP server are in progress on separate branches. Live AI models need a provider and a key.
+The remote MCP server is built and in final testing. Video export, HEIC images and vectorizing are in progress on a separate branch. Live AI models need a provider and a key. After that, compare each scenario with Paper and run the Mac checks.

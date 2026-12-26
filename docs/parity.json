@@ -2304,17 +2304,17 @@
       "id": "rendering.oklch-colors",
       "area": "rendering",
       "title": "OKLCH picker and wider colour input",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Enter and edit colours in OKLCH, LCH, Lab and named CSS formats.",
       "acceptanceCriteria": [
         "The picker edits OKLCH channels.",
         "Pasted LCH, Lab, OKLCH and named colours are parsed without losing gamut."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/oklch-colors.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending."
     },
     {
       "id": "canvas.flip-and-rotate",
@@ -2491,54 +2491,54 @@
       "id": "styles.theme-copy",
       "area": "styles",
       "title": "Copy a theme between files",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Copy the tokens of one file and paste them into another.",
       "acceptanceCriteria": [
         "Every token and mode arrives, name conflicts are resolved predictably and undo removes the paste."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/theme-copy.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending."
     },
     {
       "id": "documents.layer-links",
       "area": "documents",
       "title": "Links to pages and layers",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Copy a link to a layer and open it.",
       "acceptanceCriteria": [
         "Opening the link selects the page and the layer.",
         "A link to a deleted layer opens the file with a message."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/layer-links.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. The layer menu has Copy link."
+      "notes": "Seen in the Paper web editor on 2026-12-25. The layer menu has Copy link. A link to a shared file carries no access, and a link to a local file works only in the browser that holds it."
     },
     {
       "id": "documents.other-styles",
       "area": "documents",
       "title": "Show styles without a control",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Inspect CSS that an agent added and the inspector cannot edit.",
       "acceptanceCriteria": [
         "The panel lists each extra declaration and lets the user remove it.",
         "The declarations render and export."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/other-styles.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending."
     },
     {
       "id": "mcp.stdio-relay",
       "area": "mcp",
       "title": "Command-line MCP relay",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Connect an agent through a stdio command while the desktop app is closed.",
       "acceptanceCriteria": [
         "The command lists tools and instructions without the app running.",
@@ -2546,10 +2546,10 @@
         "The app can write the setup for supported agents after confirmation."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp-relay.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/docs/mcp."
+      "notes": "Documented at https://paper.design/docs/mcp. Tested on Linux from a local build. Not yet run from an AppImage, a macOS app or on Windows."
     },
     {
       "id": "mcp.remote-server",
