@@ -305,7 +305,7 @@ export function InlineText({
           field.setSelectionRange(caret, caret);
         }}
       >
-        <div className="inline-lines">
+        <div className="inline-lines" data-vertical={layer.verticalAlign}>
           <span
             className="copy"
             aria-hidden="true"

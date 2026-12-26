@@ -655,10 +655,13 @@ button[aria-pressed="true"]:not(.item):hover {
     bottom: 10px;
   }
 }
+/* Text at the top edits across its whole box. Other text edits over its own lines. */
 .inline-text {
+  position: relative;
   min-height: 100%;
 }
-.inline-lines {
+.inline-lines[data-vertical="middle"],
+.inline-lines[data-vertical="bottom"] {
   position: relative;
 }
 .inline-paint {
