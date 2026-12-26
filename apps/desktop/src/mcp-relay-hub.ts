@@ -299,6 +299,8 @@ export function createMcpRelayHub(profileDirectory: string, options: McpRelayHub
     call: typeof BridgeCall.Type,
     isEdit: boolean,
   ): Effect.Effect<Reply | undefined> {
+    const deadline = call.name === "export_combined_pdf" ? "45 seconds" : "15 seconds";
+
     return Effect.callback<Reply | undefined>((resume) => {
       if (tab.socket.readyState !== WebSocket.OPEN) {
         resume(Effect.undefined);
@@ -331,7 +333,7 @@ export function createMcpRelayHub(profileDirectory: string, options: McpRelayHub
         tab.pending.delete(id);
       });
     }).pipe(
-      Effect.timeoutOption(call.name === "export_combined_pdf" ? "45 seconds" : "15 seconds"),
+      Effect.timeoutOption(call.name === "generate_image" ? "150 seconds" : deadline),
       Effect.map((result) => Option.getOrUndefined(result)),
     );
   }

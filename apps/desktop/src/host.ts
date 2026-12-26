@@ -1,3 +1,5 @@
+import { artworkPath, createArtworkHandler } from "@draftroom/editor/server/openrouter";
+import { artworkKeyStore, type ArtworkEncryption } from "./artwork-key.ts";
 import { createServer, type ServerResponse, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { extname, join } from "node:path";
@@ -192,6 +194,8 @@ function parseRootTabId(rawUrl: string | undefined, host: string): string | unde
 /** Optional injectable network and lifecycle hooks for the desktop host. */
 export type DesktopHostOptions = {
   readonly remoteImage?: RemoteImageOptions;
+  readonly artworkEncryption?: ArtworkEncryption;
+  readonly artworkBaseUrl?: string;
   readonly figmaFetch?: FigmaProxyFetch;
   readonly onTabDirtyChange?: (tabId: string, dirty: boolean) => void;
   readonly relayCliPath?: string | undefined;
@@ -217,6 +221,14 @@ function createHost(
   });
 
   const remoteImageHandler = createRemoteImageHandler(options?.remoteImage);
+
+  const artworkHandler = createArtworkHandler({
+    ...(options?.artworkEncryption && {
+      store: artworkKeyStore(directory, options.artworkEncryption),
+    }),
+    ...(options?.artworkBaseUrl !== undefined && { baseUrl: options.artworkBaseUrl }),
+  });
+
   const figmaImagesHandler = createFigmaImagesHandler(options?.figmaFetch);
   const ipc = new WebSocketServer({ noServer: true });
   const sessions = new Map<string, TabDocumentSession>();
@@ -508,6 +520,8 @@ function createHost(
     if (req.url === "/mcp") return mcp.request(req, res);
 
     if (req.url === remoteImagePath) return remoteImageHandler(req, res);
+
+    if (req.url === artworkPath) return artworkHandler(req, res);
 
     if (req.url === figmaImagesPath) return figmaImagesHandler(req, res);
     res.setHeader("Cache-Control", "no-store");

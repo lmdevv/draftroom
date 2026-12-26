@@ -624,3 +624,66 @@ it("scopes collaboration CSP strictly per approved tab, persists approved server
     await temp.remove();
   }
 });
+
+it("restores a desktop artwork connection from encrypted storage without disclosing the key", async () => {
+  const temp = await fixture();
+  const catalog = createHttpServer((_req, res) => res.end('{"data":[]}'));
+  await new Promise<void>((resolve) => catalog.listen(0, "127.0.0.1", resolve));
+  const address = catalog.address();
+
+  if (address === null || Predicate.isString(address)) throw new Error("Missing test port");
+  const key = Redacted.make(crypto.randomUUID());
+  const ciphertext = Buffer.from(crypto.randomUUID());
+
+  const options: NonNullable<Parameters<typeof startDesktop>[2]> = {
+    preferredPort: 0,
+    artworkBaseUrl: "http://127.0.0.1:" + String(address.port) + "/api/v1",
+    artworkEncryption: {
+      isAsyncEncryptionAvailable: async () => true,
+      getSelectedStorageBackend: () => "gnome_libsecret",
+      encryptStringAsync: async () => ciphertext,
+      decryptStringAsync: async (bytes) => {
+        if (!bytes.equals(ciphertext)) throw new Error("Bad encrypted bytes.");
+
+        return { result: Redacted.value(key), shouldReEncrypt: false };
+      },
+    },
+  };
+
+  async function post(url: URL, action: string) {
+    const response = await fetch(new URL("/api/artwork", url), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", origin: url.origin },
+      body: JSON.stringify({ action, key: action === "connect" ? Redacted.value(key) : undefined }),
+    });
+
+    const raw = await response.text();
+    expect(raw.includes(Redacted.value(key))).toBe(false);
+
+    return Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ storage: Schema.String })))(raw)
+      .storage;
+  }
+
+  try {
+    const first = await start(temp.root, temp.dist, options);
+
+    try {
+      expect(await post(first.url, "connect")).toBe("encrypted");
+    } finally {
+      await first.close();
+    }
+
+    const reopened = await start(temp.root, temp.dist, options);
+
+    try {
+      expect(await post(reopened.url, "status")).toBe("encrypted");
+      expect(await post(reopened.url, "remove")).toBe("none");
+      expect(await readText(join(temp.root, "openrouter.enc"))).toBeNull();
+    } finally {
+      await reopened.close();
+    }
+  } finally {
+    catalog.close();
+    await temp.remove();
+  }
+});

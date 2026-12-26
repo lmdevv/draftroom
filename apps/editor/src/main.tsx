@@ -1,5 +1,6 @@
 import { paintEditsAt, paintLayer, primaryIndex, orderedFills } from "./fill-stack.ts";
 import { Effect, Predicate, Result } from "effect";
+import { ArtworkBar } from "./artwork-bar.tsx";
 import { type GenerateHandle, GeneratePanel } from "./generate-panel.tsx";
 import {
   type EditCommand,
@@ -202,7 +203,7 @@ const offsets = new Map([
 function isEditing(target: EventTarget | null) {
   return (
     (target instanceof Element &&
-      (target.closest("dialog.generate") !== null ||
+      (target.closest("dialog.generate,dialog.art-bar") !== null ||
         target.closest("dialog.share-dialog") !== null)) ||
     target instanceof HTMLSelectElement ||
     target instanceof HTMLInputElement ||
@@ -347,6 +348,7 @@ function Editor() {
   const input = useRef<HTMLInputElement>(null);
   const images = useRef<HTMLInputElement>(null);
   const generator = useRef<GenerateHandle>(null);
+  const offline = useRef<GenerateHandle>(null);
   const layerName = useRef<HTMLInputElement>(null);
   const opacityEntry = useRef<OpacityEntry | undefined>(undefined);
   const temporaryNavigation = navigation?.mode ?? null;
@@ -390,13 +392,13 @@ function Editor() {
     );
   }
 
-  function center(target: FitTarget) {
+  function center(target: FitTarget, bottomInset = 0) {
     const element = main.current;
 
     if (element === null || (target !== "page" && target !== "all" && target.size === 0)) return;
     const scene = indexScene(session.get().sheet, element);
 
-    const next = fit(scene, element.clientWidth, element.clientHeight, target);
+    const next = fit(scene, element.clientWidth, element.clientHeight - bottomInset, target);
 
     if (next !== undefined) setCamera(next);
   }
@@ -919,6 +921,15 @@ function Editor() {
       : 0;
 
   const activePaint = first && paintLayer(first, fillIndex);
+
+  const imageTarget =
+    selection.size === 1 &&
+    first &&
+    activePaint &&
+    !Predicate.isString(activePaint.fill) &&
+    activePaint.fill.kind === "image"
+      ? { layer: first, index: fillIndex, image: activePaint.fill }
+      : undefined;
 
   function focusPaint(index: number) {
     setPaintFocus({ selection, index });
@@ -2474,19 +2485,29 @@ function Editor() {
             >
               <Globe />
             </button>
-            <GeneratePanel
+            <ArtworkBar
+              key={directory.current.id + page}
               ref={generator}
+              stage={main}
+              sheet={sheet}
+              members={members}
+              index={fillIndex}
+              target={imageTarget}
+              fresh={fresh}
+              offline={(format) => offline.current?.open(format)}
+              focus={(ids) => {
+                selectPasted(ids);
+                center(
+                  new Set(ids),
+                  main.current?.querySelector<HTMLElement>(".art-bar")?.offsetHeight ?? 0,
+                );
+              }}
+            />
+            <GeneratePanel
+              ref={offline}
               key={directory.current.id}
               fresh={fresh}
-              target={
-                selection.size === 1 &&
-                first &&
-                activePaint &&
-                !Predicate.isString(activePaint.fill) &&
-                activePaint.fill.kind === "image"
-                  ? { layer: first, index: fillIndex, image: activePaint.fill }
-                  : undefined
-              }
+              target={imageTarget}
               commit={(preview, target) => {
                 const stage = main.current;
 

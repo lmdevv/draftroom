@@ -47,6 +47,8 @@ function connection(socket: WebSocket, mode: SessionMode) {
   socket.send(JSON.stringify({ token: Redacted.value(token) }));
 
   function request(call: typeof BridgeCall.Type) {
+    const deadline = call.name === "export_combined_pdf" ? "45 seconds" : "10 seconds";
+
     return Effect.callback<Reply, Offline>((resume) => {
       if (socket.readyState !== WebSocket.OPEN) {
         resume(Effect.fail(new Offline()));
@@ -69,7 +71,7 @@ function connection(socket: WebSocket, mode: SessionMode) {
       return Effect.sync(() => {
         pending.delete(id);
       });
-    }).pipe(Effect.timeout(call.name === "export_combined_pdf" ? "45 seconds" : "10 seconds"));
+    }).pipe(Effect.timeout(call.name === "generate_image" ? "150 seconds" : deadline));
   }
 
   function notifyClient(peer: { readonly name?: string; readonly version?: string }) {

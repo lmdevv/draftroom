@@ -1,4 +1,4 @@
-import { Context, Effect, Schema } from "effect";
+import { Context, Effect, Predicate, Schema } from "effect";
 import {
   ImageFill,
   newLayer,
@@ -7,6 +7,7 @@ import {
   type Command,
   type Point,
 } from "@draftroom/core";
+import { Failure, fitsArtwork } from "./openrouter-protocol.ts";
 import { Artwork } from "./artwork.ts";
 import { generateSvg } from "./generate-svg.ts";
 import { generateGif } from "./generate-gif.ts";
@@ -17,7 +18,7 @@ import { paintPatch } from "./fill-stack.ts";
 export class ArtworkFailure extends Schema.TaggedError<
   ArtworkFailure,
   { readonly brand: unique symbol }
->()("ArtworkFailure", { reason: Schema.String }) {}
+>()("ArtworkFailure", { reason: Schema.String, code: Schema.optionalKey(Failure.fields.error) }) {}
 
 function failed() {
   return new ArtworkFailure({ reason: "Could not render artwork. Try a smaller size." });
@@ -58,8 +59,8 @@ const generateImage = Effect.fn("artwork.png")(function* (input: Artwork) {
 });
 
 interface Generator {
-  /** Supply standalone SVG source or an embedded raster URL for the requested format. */
-  readonly generate: (input: Artwork) => Effect.Effect<string, ArtworkFailure>;
+  /** Supply standalone SVG source or an embedded raster with optional decoded dimensions for the requested format. */
+  readonly generate: (input: Artwork) => Effect.Effect<string | ImageFill, ArtworkFailure>;
 }
 
 /** Both entrypoints use the offline renderer unless the host provides another generator. */
@@ -106,6 +107,13 @@ export const prepareArtwork = Effect.fn("artwork.prepare")(function* (
   const source = yield* provider.generate(input);
   const { width, height, format } = input;
 
+  if (!Predicate.isString(source)) {
+    if (format === "svg" || source.src.startsWith("data:image/gif;") !== (format === "gif"))
+      return yield* failed();
+
+    return rasterPreview(source, fresh);
+  }
+
   if (format === "svg") {
     const { layers } = yield* importSvg(
       source,
@@ -113,6 +121,8 @@ export const prepareArtwork = Effect.fn("artwork.prepare")(function* (
       fresh,
       "Generated vector",
     ).pipe(Effect.mapError(({ reason }) => new ArtworkFailure({ reason })));
+
+    if (!fitsArtwork(layers[0].width, layers[0].height)) return yield* failed();
 
     return { src: svgSource(source), layers, fill: null };
   }
@@ -127,14 +137,25 @@ export const prepareArtwork = Effect.fn("artwork.prepare")(function* (
     fit: "cover",
   }).pipe(Effect.mapError(failed));
 
+  return rasterPreview(fill, fresh);
+});
+
+function rasterPreview(fill: ImageFill, fresh: () => LayerId): Preview {
+  const { width, height, src } = fill;
   const layer = newLayer(fresh(), "Rectangle", { x: 0, y: 0, width, height });
 
   return {
-    src: source,
-    layers: [{ ...layer, fill, name: format === "gif" ? "Animated GIF" : "Generated image" }],
+    src,
+    layers: [
+      {
+        ...layer,
+        fill,
+        name: src.startsWith("data:image/gif;") ? "Animated GIF" : "Generated image",
+      },
+    ],
     fill,
   };
-});
+}
 
 /** A single editable image fill, including its position in a paint stack. */
 export type ImageTarget = {
