@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { Effect, Predicate, Result } from "effect";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { syntheticGrid, writeHeif } from "../src/heic-fixture.ts";
 import {
   createRemoteImageHandler,
   fetchRemoteImage,
@@ -129,6 +130,12 @@ describe("fetchRemoteImage and same-origin HTTP handler", () => {
 
       if (req.url === "/ok.png") {
         res.writeHead(200, { "Content-Type": "image/png" }).end(samplePng);
+
+        return;
+      }
+
+      if (req.url === "/photo.heic") {
+        res.writeHead(200, { "Content-Type": "image/heic" }).end(writeHeif(syntheticGrid));
 
         return;
       }
@@ -304,6 +311,20 @@ describe("fetchRemoteImage and same-origin HTTP handler", () => {
     expect(Result.isFailure(mixedDns)).toBe(true);
 
     if (Result.isFailure(mixedDns)) expect(mixedDns.failure.code).toBe("BlockedAddress");
+  });
+
+  it("passes a HEIC photo through unchanged", async () => {
+    const origin = "http://127.0.0.1:" + String(proxyPort);
+
+    const response = await fetch(origin + remoteImagePath, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: origin },
+      body: JSON.stringify({ url: "http://127.0.0.1:" + String(upstreamPort) + "/photo.heic" }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/heic");
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(writeHeif(syntheticGrid));
   });
 
   it("closes the connection when a rejected response keeps streaming", async () => {
