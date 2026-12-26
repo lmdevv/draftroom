@@ -1,0 +1,503 @@
+import "./artwork-bar.css";
+import {
+  useImperativeHandle,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactElement,
+  type Ref,
+  type RefObject,
+} from "react";
+import { createPortal } from "react-dom";
+import { Effect, Schema, Predicate } from "effect";
+import { ArrowUp, Ellipsis, KeyRound, WandSparkles, X } from "lucide-react";
+import { flowAxis, type Layer, type LayerId, type Sheet } from "@draftroom/core";
+import { ArtworkSettings } from "./artwork-settings.tsx";
+import { choices, modelNames } from "./artwork-models.ts";
+import { connection, liveBatch } from "./live-artwork.ts";
+import { Ratio, cutout, type Connection } from "./openrouter-protocol.ts";
+import { selectionReference, originalReference } from "./artwork-reference.ts";
+import { ImageColors, imageColors } from "./image-colors.tsx";
+import { canVectorize, extractImageRaster } from "./vectorize.ts";
+import { VectorizeDialog } from "./vectorize-dialog.tsx";
+import type { GenerateHandle } from "./generate-panel.tsx";
+import type { ImageTarget, Preview } from "./generate-image.ts";
+import { nextArtboardX } from "./artboard.ts";
+import { session } from "./session.ts";
+import { collab } from "./collab-client.ts";
+import { paintPatch } from "./fill-stack.ts";
+
+type Props = {
+  readonly ref: Ref<GenerateHandle>;
+  readonly stage: RefObject<HTMLElement | null>;
+  readonly sheet: Sheet;
+  readonly members: readonly Layer[];
+  readonly index: number;
+  readonly target: ImageTarget | undefined;
+  readonly fresh: () => LayerId;
+  readonly focus: (ids: readonly LayerId[]) => void;
+  readonly offline: GenerateHandle["open"];
+};
+
+type Mode = "image" | "svg";
+
+type Tool = "create" | "menu" | "cutout" | "trace" | readonly string[];
+
+function place(previews: readonly Preview[], sheet: Sheet, focus: Props["focus"]) {
+  let x = nextArtboardX(sheet.layers);
+
+  const ids: LayerId[] = [];
+
+  const layers = previews.flatMap(({ layers: [root, ...children] }) => {
+    ids.push(root.id);
+    const positioned = { ...root, x, y: 0 };
+    x += root.width + 32;
+
+    return [positioned, ...children];
+  });
+
+  if (layers.length === 0) return;
+  session.dispatch({ kind: "add", layers });
+
+  if (session.get().sheet !== sheet) focus(ids);
+}
+
+/** Only the explicit submit gesture may issue paid requests. Pending results never enter history. */
+export function ArtworkBar({
+  ref,
+  stage,
+  sheet,
+  members,
+  index,
+  target,
+  fresh,
+  focus,
+  offline,
+}: Props): ReactElement {
+  const [mode, setMode] = useState<Mode>("image");
+  const [tool, setTool] = useState<Tool>("create");
+  const [open, setOpen] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const [state, setState] = useState<Connection>();
+  const [canConfigure, setCanConfigure] = useState(false);
+  const [prompts, setPrompts] = useState({ image: "", svg: "" });
+  const [selected, setSelected] = useState({ image: 0, svg: 0 });
+  const [ratio, setRatio] = useState<typeof Ratio.Type>("1:1");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+  const request = useRef<AbortController | null>(null);
+  const prompt = useRef<HTMLInputElement>(null);
+  const choice = choices[mode][selected[mode]] ?? choices[mode][0];
+  const connected = state !== undefined && state.storage !== "none";
+
+  const active = target !== undefined || !Predicate.isString(tool) ? tool : "create";
+
+  const removing = active === "cutout";
+
+  const unavailable = (item: typeof choice) =>
+    connected &&
+    (item.models.every((id) => !state.available.includes(id)) ||
+      (item.format === "gif" && !state.gif));
+
+  function cancel() {
+    request.current?.abort();
+    request.current = null;
+    setPending(false);
+  }
+
+  function close() {
+    cancel();
+    setOpen(false);
+    setSettings(false);
+    setError("");
+  }
+
+  function show(next: Mode) {
+    if (request.current) return;
+
+    if (!open) {
+      setState(undefined);
+      setCanConfigure(false);
+    }
+
+    setOpen(true);
+    setMode(next);
+    setTool("create");
+    setError("");
+  }
+
+  useImperativeHandle(ref, () => ({ open: (format) => show(format === "svg" ? "svg" : "image") }));
+
+  useLayoutEffect(() => {
+    if (!open) return undefined;
+    const controller = new AbortController();
+    Effect.runFork(
+      connection("status").pipe(
+        Effect.match({
+          onFailure: ({ reason, code }) => {
+            setCanConfigure(code === "storage");
+            setState(undefined);
+            setError(reason);
+          },
+          onSuccess: (next) => {
+            setCanConfigure(true);
+            setState(next);
+          },
+        }),
+      ),
+      { signal: controller.signal },
+    );
+
+    return () => {
+      controller.abort();
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [open]);
+
+  useLayoutEffect(() => {
+    if (open && active === "create") prompt.current?.focus();
+  }, [open, active, mode]);
+
+  function perform<A>(
+    action: Effect.Effect<A, { readonly reason: string }>,
+    success: (value: A) => void,
+  ) {
+    if (request.current) return;
+    const file = session.get().file;
+    const token = new AbortController();
+    request.current = token;
+    setError("");
+    setPending(true);
+
+    function complete(done: () => void) {
+      if (request.current !== token) return;
+      request.current = null;
+      setPending(false);
+
+      if (session.get().file !== file || session.get().sheet !== sheet || collab.isReadOnly())
+        setError("Document changed. No artwork was placed.");
+      else done();
+    }
+
+    Effect.runFork(
+      action.pipe(
+        Effect.match({
+          onFailure: ({ reason }) => complete(() => setError(reason)),
+          onSuccess: (value) => complete(() => success(value)),
+        }),
+      ),
+      { signal: token.signal },
+    );
+  }
+
+  function extract() {
+    if (!target) return;
+    const { image, layer } = target;
+    perform(extractImageRaster(image, layer.width, layer.height), (raster) => {
+      const colors = imageColors(raster.rgba);
+
+      if (colors.length === 0) setError("The image has no visible colors.");
+      else setTool(colors);
+    });
+  }
+
+  function send() {
+    if (!connected || pending || (removing && !target)) return;
+
+    const input =
+      removing && target
+        ? originalReference(target.image).pipe(Effect.map((url) => ({ url, text: "" })))
+        : selectionReference(sheet, stage.current ?? undefined, members, fresh);
+
+    const parameters = removing
+      ? { prompt: "Remove background", format: "png" as const }
+      : { prompt: prompts[mode], format: choice.format };
+
+    perform(
+      input.pipe(
+        Effect.flatMap((reference) =>
+          liveBatch(removing ? [cutout] : choice.models, parameters, { ratio, reference }, fresh),
+        ),
+      ),
+      ({ previews, failures }) => {
+        if (removing && target) {
+          const fill = previews[0]?.fill;
+
+          if (fill) {
+            const { image, layer } = target;
+
+            const patch = paintPatch(layer, target.index, {
+              fill: { ...image, src: fill.src, width: fill.width, height: fill.height },
+            });
+
+            session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
+            setTool("create");
+          }
+        } else place(previews, sheet, focus);
+        setError(failures.map(({ model, reason }) => modelNames[model] + " — " + reason).join(" "));
+      },
+    );
+  }
+
+  const parent = target
+    ? sheet.layers.find((layer) => layer.id === target.layer.parent)
+    : undefined;
+
+  const referenceLabel =
+    members.length === 1 ? "1 selected layer" : String(members.length) + " selected layers";
+
+  const disabled = removing
+    ? state?.available.includes(cutout) !== true
+    : unavailable(choice) || prompts[mode].trim() === "";
+
+  const stageNode = stage.current;
+
+  return (
+    <>
+      <button
+        type="button"
+        className="art-trigger"
+        aria-label="Create image"
+        title="Create image or SVG"
+        aria-keyshortcuts="Control+Shift+I Meta+Shift+I"
+        onClick={() => show("image")}
+      >
+        <WandSparkles />
+      </button>
+      {open && stageNode
+        ? createPortal(
+            <dialog
+              open
+              className="art-bar"
+              aria-label="Generate artwork"
+              onKeyDown={(event) => {
+                if (event.key === "Escape" && !settings && active !== "trace") {
+                  event.preventDefault();
+
+                  if (pending) cancel();
+                  else close();
+                }
+              }}
+            >
+              <div className="art-row">
+                <button
+                  type="button"
+                  disabled={pending}
+                  aria-label="Image"
+                  aria-pressed={mode === "image" && active === "create"}
+                  onClick={() => show("image")}
+                >
+                  Create image
+                </button>
+                <button
+                  type="button"
+                  disabled={pending}
+                  aria-label="Vector"
+                  aria-pressed={mode === "svg" && active === "create"}
+                  aria-keyshortcuts="Control+Shift+J Meta+Shift+J"
+                  onClick={() => show("svg")}
+                >
+                  Create SVG
+                </button>
+                <span className="art-space" />
+                {target ? (
+                  <button
+                    type="button"
+                    aria-label="Image tools"
+                    title="Image tools"
+                    disabled={pending}
+                    aria-expanded={active === "menu"}
+                    onClick={() => {
+                      setError("");
+                      setTool(active === "menu" ? "create" : "menu");
+                    }}
+                  >
+                    <Ellipsis />
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  disabled={pending || !canConfigure}
+                  aria-label="OpenRouter settings"
+                  title="OpenRouter settings"
+                  onClick={() => setSettings(true)}
+                >
+                  <KeyRound />
+                </button>
+                <button type="button" aria-label="Close artwork bar" onClick={close}>
+                  <X />
+                </button>
+              </div>
+              {active === "menu" && target ? (
+                <div className="art-row">
+                  <button
+                    type="button"
+                    disabled={
+                      !canVectorize(
+                        target.layer,
+                        sheet.layers.some((layer) => layer.parent === target.layer.id),
+                      )
+                    }
+                    onClick={() => setTool("trace")}
+                  >
+                    Vectorize
+                  </button>
+                  <button type="button" disabled={pending} onClick={extract}>
+                    Extract colors
+                  </button>
+                  <button type="button" disabled={pending} onClick={() => setTool("cutout")}>
+                    Remove background
+                  </button>
+                </div>
+              ) : active === "trace" && target ? (
+                <VectorizeDialog
+                  layer={target.layer}
+                  fill={target.image}
+                  fresh={fresh}
+                  inFlow={flowAxis(parent, target.layer) !== undefined}
+                  onClose={() => setTool("create")}
+                  onCommit={async (layers) => {
+                    const created = await session.vectorizeLayer(target.layer.id, layers);
+
+                    if (created !== undefined) focus([created]);
+                  }}
+                />
+              ) : !Predicate.isString(active) ? (
+                <ImageColors
+                  colors={active}
+                  layer={members.length === 1 ? members[0] : undefined}
+                  index={index}
+                />
+              ) : (
+                <form
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    send();
+                  }}
+                >
+                  {removing ? (
+                    <strong>Remove background · Recraft</strong>
+                  ) : (
+                    <>
+                      <input
+                        aria-label="Artwork prompt"
+                        ref={prompt}
+                        placeholder={
+                          mode === "image"
+                            ? "Describe an image…"
+                            : "Describe a vector illustration…"
+                        }
+                        maxLength={600}
+                        value={prompts[mode]}
+                        disabled={pending}
+                        onChange={(event) =>
+                          setPrompts({ ...prompts, [mode]: event.currentTarget.value })
+                        }
+                      />
+                      <div className="art-row">
+                        <select
+                          aria-label="Artwork model"
+                          disabled={pending}
+                          value={selected[mode]}
+                          onChange={(event) =>
+                            setSelected({ ...selected, [mode]: event.currentTarget.selectedIndex })
+                          }
+                        >
+                          {choices[mode].map((item, i) => (
+                            <option key={item.label} value={i} disabled={unavailable(item)}>
+                              {item.label}
+                              {unavailable(item) ? " · Unavailable" : ""}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          aria-label="Artwork aspect ratio"
+                          disabled={pending}
+                          value={ratio}
+                          onChange={(event) => {
+                            const next = event.currentTarget.value;
+
+                            if (Schema.is(Ratio)(next)) setRatio(next);
+                          }}
+                        >
+                          {Ratio.literals.map((value) => (
+                            <option key={value}>{value}</option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          disabled={pending}
+                          onClick={() => {
+                            close();
+                            offline(choice.format);
+                          }}
+                        >
+                          Offline
+                        </button>
+                      </div>
+                      <p>{choice.hint}</p>
+                    </>
+                  )}
+                  <div className="art-row">
+                    <p className="art-space">
+                      {connected
+                        ? removing
+                          ? "OpenRouter and Recraft receive the full image. Your account is charged."
+                          : "OpenRouter and the model provider receive your prompt" +
+                            (members.length > 0
+                              ? " and " + referenceLabel + ", including text"
+                              : "") +
+                            ". Your account is charged."
+                        : "Connect OpenRouter to use live models."}
+                    </p>
+                    {/* Keep Cancel separate so its click cannot turn into a form submission. */}
+                    {pending ? (
+                      <button key="cancel" type="button" onClick={cancel}>
+                        Cancel
+                      </button>
+                    ) : connected ? (
+                      <button
+                        key="submit"
+                        className="art-primary"
+                        type="submit"
+                        disabled={disabled}
+                      >
+                        {removing ? "Remove" : "Create"}
+                        <ArrowUp />
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="art-primary"
+                        disabled={!canConfigure}
+                        onClick={() => setSettings(true)}
+                      >
+                        Connect
+                      </button>
+                    )}
+                  </div>
+                  {removing && connected && disabled ? (
+                    <p>Background removal is unavailable.</p>
+                  ) : null}
+                </form>
+              )}
+              {pending ? <output>Working…</output> : null}
+              {error !== "" ? <p role="alert">{error}</p> : null}
+              {settings ? (
+                <ArtworkSettings
+                  state={state}
+                  update={(next) => {
+                    setState(next);
+                    setError("");
+                  }}
+                  close={() => setSettings(false)}
+                />
+              ) : null}
+            </dialog>,
+            stageNode,
+          )
+        : null}
+    </>
+  );
+}

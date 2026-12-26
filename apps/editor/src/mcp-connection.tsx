@@ -132,6 +132,13 @@ export function McpConnection(editor: LiveEditor) {
     ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
 
   const isReadOnly = editor.readOnly === true || collab.isReadOnly();
+  const grantLifetime = useRef(0);
+  useLayoutEffect(
+    () => () => {
+      grantLifetime.current++;
+    },
+    [editor.file, isReadOnly],
+  );
   const [context] = useState(browserModelContext);
   const [connection, setConnection] = useState<Connection>({ status: "off" });
   const access = "file" in connection ? connection.file : null;
@@ -267,7 +274,10 @@ export function McpConnection(editor: LiveEditor) {
           return { data: yield* setCommentThreadStatus(commentStore, call.arguments) };
         }
 
+        const lifetime = grantLifetime.current;
         const batch = yield* planEdit(call, editor.design, stage);
+
+        if (grantLifetime.current !== lifetime || collab.isReadOnly()) return yield* new ReadOnly();
         const propagated = "propagated" in batch && batch.propagated;
 
         if (batch.kind === "layers" || batch.kind === "move") {

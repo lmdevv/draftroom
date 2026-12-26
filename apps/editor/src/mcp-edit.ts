@@ -1,4 +1,4 @@
-import { Effect, Predicate, Array as Arr } from "effect";
+import { Effect, Predicate, Schema, Array as Arr } from "effect";
 import {
   type Layer,
   commit,
@@ -17,7 +17,10 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import { editable, indexFile, pageSheet, reject, replaceLayers, type Page } from "./mcp-pages.ts";
-import { defaults } from "./artwork.ts";
+import { connection, liveArtwork, problems } from "./live-artwork.ts";
+import { selectionReference } from "./artwork-reference.ts";
+import { Ratio, Model, cutout, supportsFormat } from "./openrouter-protocol.ts";
+import { defaults, type Artwork } from "./artwork.ts";
 import { placeArtwork, prepareArtwork } from "./generate-image.ts";
 import { primaryIndex } from "./fill-stack.ts";
 import { nextArtboardX } from "./artboard.ts";
@@ -72,6 +75,50 @@ function removal(sheet: Sheet, ids: readonly LayerId[]) {
   return Effect.succeed([...all]);
 }
 
+function nearestRatio(input: Artwork) {
+  const distance = (ratio: string) => {
+    const [x, y] = ratio.split(":").map(Number);
+
+    return Math.abs(Math.log(input.width / input.height) - Math.log((x ?? 1) / (y ?? 1)));
+  };
+
+  return Ratio.literals.reduce((best, item) => (distance(item) < distance(best) ? item : best));
+}
+
+const generateForMcp = Effect.fn("mcp.generate")(function* (
+  input: Artwork,
+  model: string | undefined,
+  target: Layer | undefined,
+  sheet: Sheet,
+  stage: HTMLElement | undefined,
+) {
+  if (model === undefined) return yield* prepareArtwork(input, fresh);
+
+  if (!Schema.is(Model)(model) || model === cutout || !supportsFormat(model, input.format))
+    return yield* reject(problems.unavailable);
+  const state = yield* connection("status");
+
+  if (state.storage === "none") return yield* prepareArtwork(input, fresh);
+
+  if (!state.available.includes(model) || (input.format === "gif" && !state.gif))
+    return yield* reject(problems.unavailable);
+
+  if (
+    !window.confirm(
+      "Allow this MCP request? OpenRouter and " +
+        model +
+        " will receive the prompt" +
+        (target ? " and target artwork, including text" : "") +
+        ". Your OpenRouter account will be charged.\n\n" +
+        input.prompt,
+    )
+  )
+    return yield* reject("Generation cancelled.");
+  const reference = target ? yield* selectionReference(sheet, stage, [target], fresh) : undefined;
+
+  return yield* liveArtwork(input, { model, ratio: nearestRatio(input), reference }, fresh);
+});
+
 /** Plan the complete edit without publishing intermediate sheets or mutating selection. */
 const planLayers = Effect.fn("mcp.planLayers")(function* (
   call: Exclude<
@@ -99,7 +146,7 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
 
   switch (call.name) {
     case "generate_image": {
-      const { targetNodeId, ...options } = call.arguments;
+      const { targetNodeId, model, ...options } = call.arguments;
       const target = targetNodeId === undefined ? undefined : yield* lookup(targetNodeId);
 
       const replace =
@@ -113,9 +160,13 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       if (target && !replace && target.kind !== "Frame")
         return yield* reject("Choose a frame or an image fill for raster replacement.");
 
-      const preview = yield* prepareArtwork({ ...defaults, ...options }, fresh).pipe(
-        Effect.mapError(({ reason }) => reject(reason)),
-      );
+      const preview = yield* generateForMcp(
+        { ...defaults, ...options },
+        model,
+        target,
+        sheet,
+        stage,
+      ).pipe(Effect.catchTag("ArtworkFailure", ({ reason }) => Effect.fail(reject(reason))));
 
       const origin = { x: target ? 0 : nextArtboardX(sheet.layers), y: 0 };
       const { command, changed } = placeArtwork(preview, origin, target?.id ?? null, replace);

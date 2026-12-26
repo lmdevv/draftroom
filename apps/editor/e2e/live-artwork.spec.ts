@@ -1,0 +1,380 @@
+import { text } from "node:stream/consumers";
+import { expect, test as base, type Page } from "@playwright/test";
+import { Redacted } from "effect";
+import { artworkFixture } from "../server/artwork-fixture.ts";
+import { imagePack, cutout } from "../src/openrouter-protocol.ts";
+import { generateGif } from "../src/generate-gif.ts";
+import { defaults } from "../src/artwork.ts";
+import { button, enable, invoke } from "./mcp-client.ts";
+
+const test = base.extend<{
+  provider: Awaited<ReturnType<typeof artworkFixture>> & { release: () => void };
+}>({
+  provider: async ({ page }, runFixture) => {
+    const [image, transparent] = await page.evaluate(() =>
+      [false, true].map((clear) => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 320;
+        canvas.height = 256;
+        const context = canvas.getContext("2d");
+
+        if (!context) throw new Error("Canvas unavailable");
+
+        if (!clear) {
+          context.fillStyle = "#126478";
+          context.fillRect(0, 0, 320, 256);
+        }
+
+        context.fillStyle = "#ef8540";
+        context.fillRect(80, 64, 160, 128);
+
+        return canvas.toDataURL().split(",")[1];
+      }),
+    );
+
+    const gif = generateGif({
+      ...defaults,
+      format: "gif",
+      width: 96,
+      height: 64,
+      frames: 5,
+      prompt: "orbit",
+    }).split(",")[1];
+
+    let release: (() => void) | undefined;
+
+    const pack: (() => void)[] = [];
+
+    const provider = await artworkFixture((body, res) => {
+      if (body.prompt === "wait") {
+        release = () => {
+          res.end(
+            JSON.stringify({ created: 123, data: [{ b64_json: image, media_type: "image/png" }] }),
+          );
+        };
+
+        return;
+      }
+
+      if (body.prompt === "compare") {
+        pack.push(() => {
+          if (body.model === imagePack[2]) res.writeHead(402).end();
+          else
+            res.end(
+              JSON.stringify({
+                created: 123,
+                data: [{ b64_json: image, media_type: "image/png" }],
+              }),
+            );
+        });
+
+        if (pack.length === 4) for (const send of pack) send();
+
+        return;
+      }
+
+      if (body.prompt === "decline") {
+        res
+          .writeHead(402)
+          .end(JSON.stringify({ error: { message: Redacted.value(provider.secret) } }));
+
+        return;
+      }
+
+      if (body.prompt === "bad") {
+        res.end(JSON.stringify({ data: [{ url: "https://example.invalid/no" }] }));
+
+        return;
+      }
+
+      let media_type = "image/png";
+      let b64_json = body.model === cutout ? transparent : image;
+
+      if (body.output_format === "gif") {
+        media_type = "image/gif";
+        b64_json = gif;
+      } else if (body.output_format === "svg") {
+        media_type = "image/svg+xml";
+        b64_json = Buffer.from(
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 210 144"><path fill="#227755" d="M10 10 L150 20 L50 120 Z"/>' +
+            (body.prompt === "unsafe" ? "<script/>" : "") +
+            "</svg>",
+        ).toString("base64");
+      }
+
+      res.end(JSON.stringify({ created: 123, data: [{ b64_json, media_type }] }));
+    });
+
+    await page.route("**/api/artwork", async (route) => {
+      const result = await provider.post(route.request().postData() ?? "");
+      await route.fulfill({
+        status: result.status,
+        contentType: "application/json",
+        body: await result.text(),
+      });
+    });
+
+    try {
+      await page.goto("/");
+      await button(page, "New document").click();
+      await runFixture({ ...provider, release: () => release?.() });
+    } finally {
+      provider.close();
+    }
+  },
+});
+
+const roots = (page: Page) => page.locator(".camera > [data-id]");
+
+const bar = (page: Page) => page.locator(".art-bar");
+
+const model = (page: Page) => page.getByLabel("Artwork model");
+
+const prompt = (page: Page) => page.getByLabel("Artwork prompt");
+
+const background = (page: Page) =>
+  roots(page)
+    .first()
+    .evaluate((element) => getComputedStyle(element).backgroundImage);
+
+async function connect(page: Page, secret: Redacted.Redacted) {
+  await page.keyboard.press("Control+Shift+i");
+  await button(page, "Connect").click();
+  const settings = page.getByRole("dialog", { name: "OpenRouter settings" });
+  await settings.getByLabel("OpenRouter API key").fill(Redacted.value(secret));
+  await settings.getByRole("button", { name: "Connect", exact: true }).click();
+  await expect(settings).toContainText("session only");
+  await expect(settings.getByLabel("OpenRouter API key")).toHaveValue("");
+  await button(page, "Close settings").click();
+  await expect(bar(page)).toContainText("Your account is charged");
+}
+
+async function generate(page: Page, value: string) {
+  await prompt(page).fill(value);
+  await button(page, "Create").click();
+}
+
+async function saved(page: Page) {
+  const download = page.waitForEvent("download");
+  await button(page, "Download document").click();
+
+  return text(await (await download).createReadStream());
+}
+
+test("image uses the chosen ratio and actual dimensions, persists without the key, and selects artwork as reference", async ({
+  page,
+  provider,
+}, info) => {
+  await connect(page, provider.secret);
+  expect(provider.requests).toHaveLength(0);
+  await expect(
+    model(page).locator("option").filter({ hasText: "Gemini 3 Pro Image" }),
+  ).toBeDisabled();
+  await model(page).selectOption({ label: "GPT Image Flare" });
+  const ratios = page.getByLabel("Artwork aspect ratio");
+  await expect(ratios.locator("option")).toHaveText([
+    "1:1",
+    "3:2",
+    "4:3",
+    "16:9",
+    "2:3",
+    "3:4",
+    "9:16",
+  ]);
+  await ratios.selectOption("16:9");
+  await generate(page, "shore");
+  await expect(roots(page)).toHaveCount(1);
+  expect(provider.requests[0]).toMatchObject({
+    model: imagePack[0],
+    aspect_ratio: "16:9",
+    output_format: "png",
+  });
+  await expect(page.getByText("320 × 256 px", { exact: true })).toBeVisible();
+  const placed = await roots(page).boundingBox();
+  const controls = await bar(page).boundingBox();
+  expect(placed && controls && placed.y + placed.height <= controls.y).toBe(true);
+  await page.screenshot({ path: info.outputPath("desktop-light.png") });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.screenshot({ path: info.outputPath("desktop-dark.png") });
+  await page.setViewportSize({ width: 390, height: 800 });
+  await expect(button(page, "Create image")).toBeInViewport();
+  await page.screenshot({ path: info.outputPath("narrow-dark.png") });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.screenshot({ path: info.outputPath("narrow-light.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await generate(page, "rework");
+  await expect(roots(page)).toHaveCount(2);
+  expect(
+    provider.requests[1]?.input_references?.[0]?.image_url.url.startsWith("data:image/png;base64,"),
+  ).toBe(true);
+  await button(page, "Undo").click();
+  await expect(roots(page)).toHaveCount(1);
+  const original = await background(page);
+  const file = await saved(page);
+  const state = JSON.stringify(await page.context().storageState({ indexedDB: true }));
+  const content = await page.content();
+  const session = await page.evaluate(() => JSON.stringify(sessionStorage));
+
+  for (const value of [file, state, content, session])
+    expect(value.includes(Redacted.value(provider.secret))).toBe(false);
+  await page.reload();
+  await expect(roots(page)).toHaveCount(1);
+  expect(await background(page)).toBe(original);
+});
+
+test("four concurrent requests place three successes in one undo step", async ({
+  page,
+  provider,
+}) => {
+  await connect(page, provider.secret);
+  await generate(page, "compare");
+  await expect(roots(page)).toHaveCount(3);
+  await expect(bar(page).getByRole("alert")).toContainText("Grok Imagine 2");
+  expect(provider.requests.map((call) => call.model).toSorted()).toEqual(imagePack.toSorted());
+  await button(page, "Undo").click();
+  await expect(roots(page)).toHaveCount(0);
+});
+
+test("GIF retains animation bytes, SVG is editable, text is passed as a reference", async ({
+  page,
+  provider,
+}) => {
+  await page.keyboard.press("t");
+  await page.mouse.click(650, 380);
+  await page.keyboard.type("Lighthouse");
+  await page.keyboard.press("Escape");
+  await connect(page, provider.secret);
+  await model(page).selectOption({ label: "Flare · Animated GIF" });
+  await generate(page, "loop");
+  await expect(roots(page)).toHaveCount(2);
+  expect(provider.requests[0]?.prompt).toContain("Lighthouse");
+  expect(provider.requests[0]?.input_references).toHaveLength(1);
+  expect(provider.requests[0]?.output_format).toBe("gif");
+  await expect(roots(page).last()).toHaveCSS("background-image", /data:image\/gif/);
+  await button(page, "Close artwork bar").click();
+  await page.keyboard.press("Control+Shift+j");
+  await expect(prompt(page)).toHaveValue("");
+  await generate(page, "unsafe");
+  await expect(bar(page).getByRole("alert")).toBeVisible();
+  await expect(roots(page)).toHaveCount(2);
+  await generate(page, "beacon");
+  await expect(roots(page)).toHaveCount(3);
+  await expect(roots(page).last().locator('[data-kind="Path"]')).toHaveCount(1);
+  expect(provider.requests.at(-1)?.output_format).toBe("svg");
+  await button(page, "Undo").click();
+  await expect(roots(page)).toHaveCount(2);
+  await page.reload();
+  await expect(roots(page).last()).toHaveCSS("background-image", /data:image\/gif/);
+});
+
+test("image tools save and apply local colors, trace and remove a background reversibly", async ({
+  page,
+  provider,
+}) => {
+  await connect(page, provider.secret);
+  await model(page).selectOption({ label: "GPT Image Flare" });
+  await generate(page, "blocks");
+  await expect(roots(page)).toHaveCount(1);
+  const before = await background(page);
+  await button(page, "Image tools").click();
+  await bar(page).getByText("Vectorize", { exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Vectorize image" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await button(page, "Image tools").click();
+  await button(page, "Extract colors").click();
+  await bar(page).getByLabel("#ef8540").click();
+  await button(page, "Save theme color").click();
+  expect(await saved(page)).toContain("Image #ef8540");
+  await button(page, "Apply to fill").click();
+  await expect(roots(page)).toHaveCSS("background-color", "rgb(239, 133, 64)");
+  await button(page, "Undo").click();
+  expect(await background(page)).toBe(before);
+  expect(provider.requests).toHaveLength(1);
+  await button(page, "Image tools").click();
+  await button(page, "Remove background").click();
+  await expect(bar(page)).toContainText("full image");
+  await bar(page).getByRole("button", { name: "Remove", exact: true }).click();
+  await expect.poll(() => background(page)).not.toBe(before);
+  expect(provider.requests[1]).toEqual({
+    model: cutout,
+    response_format: "b64_json",
+    input_references: [
+      { type: "image_url", image_url: { url: expect.stringMatching(/^data:image\/png;base64,/) } },
+    ],
+  });
+  await button(page, "Undo").click();
+  expect(await background(page)).toBe(before);
+});
+
+test("provider errors, cancellation and key removal leave the file unchanged", async ({
+  page,
+  provider,
+}) => {
+  await connect(page, provider.secret);
+  await model(page).selectOption({ label: "GPT Image Flare" });
+  const before = await saved(page);
+  await generate(page, "decline");
+  await expect(bar(page).getByRole("alert")).toContainText("credit balance");
+  await generate(page, "bad");
+  await expect(bar(page).getByRole("alert")).toContainText("unreadable image");
+  await generate(page, "wait");
+  await expect.poll(() => provider.requests.length).toBe(3);
+  await button(page, "Cancel").click();
+  await expect(button(page, "Create")).toBeVisible();
+  expect(provider.requests).toHaveLength(3);
+  provider.release();
+  await button(page, "OpenRouter settings").click();
+  await button(page, "Remove key").click();
+  await expect(page.getByText(/Enter your key/)).toBeVisible();
+  await button(page, "Close settings").click();
+  await expect(roots(page)).toHaveCount(0);
+  expect(await saved(page)).toBe(before);
+  await button(page, "Undo").click();
+  await expect(roots(page)).not.toHaveCount(0);
+  expect(provider.requests).toHaveLength(3);
+});
+
+test("MCP only uses a named live model with confirmation", async ({ page, provider }) => {
+  await connect(page, provider.secret);
+  await button(page, "Close artwork bar").click();
+  const { client } = await enable(page, true);
+
+  try {
+    await page.keyboard.press("Escape");
+    await invoke(client, "generate_image", { prompt: "local" });
+    expect(provider.requests).toHaveLength(0);
+    page.once("dialog", (dialog) => void dialog.accept());
+    const result = await invoke(client, "generate_image", { prompt: "live", model: imagePack[0] });
+    expect(JSON.stringify(result).includes(Redacted.value(provider.secret))).toBe(false);
+    expect(result).toMatchObject({ nodes: [{ geometry: { width: 320, height: 256 } }] });
+    expect(provider.requests).toHaveLength(1);
+  } finally {
+    await client.close();
+  }
+});
+
+test("a late response cannot populate a different file", async ({ page, provider }) => {
+  await connect(page, provider.secret);
+  await model(page).selectOption({ label: "GPT Image Flare" });
+  await generate(page, "wait");
+  await expect.poll(() => provider.requests.length).toBe(1);
+  await button(page, "New document").click();
+  await expect(bar(page)).toBeHidden();
+  provider.release();
+  await page.keyboard.press("Control+Shift+i");
+  await expect(bar(page)).toContainText("Your account is charged");
+  await expect(roots(page)).toHaveCount(0);
+  await button(page, "Undo").click();
+  await expect(roots(page)).toHaveCount(0);
+});
+
+test("unavailable host still offers the offline generator", async ({ page, provider }) => {
+  await page.route("**/api/artwork", (route) => route.fulfill({ status: 404, body: "" }));
+  await button(page, "Create image").click();
+  await expect(bar(page)).toContainText("local development server");
+  await button(page, "Offline").click();
+  await expect(page.getByRole("dialog", { name: "Generate artwork" })).toContainText(
+    "Generated locally",
+  );
+  expect(provider.requests).toHaveLength(0);
+});
