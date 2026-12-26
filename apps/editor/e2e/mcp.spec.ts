@@ -1831,6 +1831,36 @@ test("MCP shares tree budgets across pages and distinguishes depth from truncate
   }
 });
 
+test("selection size stays out of artboard MCP screenshots and PNG downloads", async ({ page }) => {
+  await page.goto("/");
+  const { client } = await enable(page);
+
+  try {
+    await page.keyboard.press("Escape");
+    const initial = await capture(client, "poster");
+    await button(page, "FORMA").click();
+    const label = page.getByTestId("selection-size");
+    await expect(label).toBeVisible();
+    expect((await capture(client, "poster")).equals(initial)).toBe(true);
+    await button(page, "Orbit 2").click();
+    expect((await capture(client, "poster")).equals(initial)).toBe(true);
+
+    const download = async () => {
+      const pending = page.waitForEvent("download");
+      await button(page, "Download PNG").click();
+
+      return buffer(await (await pending).createReadStream());
+    };
+
+    await expect(label).toBeVisible();
+    const png = await download();
+    await label.evaluate((node) => (node.style.display = "none"));
+    expect((await download()).equals(png)).toBe(true);
+  } finally {
+    await client.close();
+  }
+});
+
 test("the pixel grid stays out of MCP screenshots and PNG downloads", async ({ page }, info) => {
   await page.goto("/");
   await button(page, "®").click();

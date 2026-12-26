@@ -50,6 +50,7 @@ import { drawnLayer } from "./drawn-layer.ts";
 import { gradientDrag } from "./gradient-handles.tsx";
 import { flexLayoutOf, type SpacingHandleKind } from "./spacing-handles.ts";
 import { spacingDrag } from "./spacing-handles.tsx";
+import { SelectionSize } from "./selection-size.tsx";
 import { SelectionProjection } from "./selection-projection.tsx";
 import { visibleGuide } from "./layout-guides.ts";
 import { guideSession, type GuideFrame } from "./smart-guides.ts";
@@ -1496,9 +1497,10 @@ export function Canvas({
             : null}
           {guided.size > 0 ||
           projected.size > 0 ||
-          outlines.size > 1 ||
+          outlines.size > 0 ||
           spacingTarget !== undefined ? (
             <SelectionOverlay
+              showSize={editing === null}
               readOnly={readOnly}
               gradientIndex={editingPaint ? fillIndex : undefined}
               spacingTarget={spacingTarget}
@@ -1604,6 +1606,7 @@ function LiveCss({
 
 /** Keep selection controls outside opacity groups while tracking layout and scrolling. */
 function SelectionOverlay({
+  showSize,
   readOnly,
   gradientIndex,
   spacingTarget,
@@ -1614,6 +1617,7 @@ function SelectionOverlay({
   selected,
   zoom,
 }: {
+  showSize: boolean;
   readOnly: boolean;
   doc: Sheet;
   selected: ReadonlySet<LayerId>;
@@ -1672,6 +1676,9 @@ function SelectionOverlay({
           }
         />
       )}
+      {showSize && scene !== undefined ? (
+        <SelectionSize scene={scene} outlines={outlines} group={group} zoom={zoom} />
+      ) : null}
       {group === undefined || scene === undefined ? null : (
         <div
           className="group-bounds"
