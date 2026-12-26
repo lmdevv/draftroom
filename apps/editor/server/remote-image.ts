@@ -270,7 +270,8 @@ function parseTargetUrl(raw: string): URL | undefined {
   return url;
 }
 
-function detectImageMime(bytes: Uint8Array): string | undefined {
+/** Recognize supported embedded image formats independently of the declared MIME type. */
+export function detectImageMime(bytes: Uint8Array): string | undefined {
   if (
     bytes.length >= 8 &&
     bytes[0] === 0x89 &&
