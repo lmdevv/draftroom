@@ -12,12 +12,15 @@ import {
 } from "./other-styles.ts";
 import { outlineOf, outlineStyles, parseOutlineShorthand, type Outline } from "./outline.ts";
 import { fixedDimensions } from "./resize.ts";
+import { parseShadowCss, splitDropShadows, type Shadow } from "./shadows.ts";
+import { lineBreakPatch, type TextLayout } from "./text-layout.ts";
 import { parseLayerTransformCss } from "./transforms.ts";
 import {
   FontAxes,
   FontFeatures,
   genericFontFamilies,
   googleFamilyOf,
+  isLineHeight,
   LocalFamily,
   typographyOf,
   underlineBounds,
@@ -53,7 +56,9 @@ type StyleProperty =
   | "textDecorationColor"
   | "textDecorationThickness"
   | "textUnderlineOffset"
-  | "textDecorationStyle";
+  | "textDecorationStyle"
+  | "lineHeight"
+  | "alignContent";
 
 type StyleValue = string | number;
 
@@ -93,6 +98,10 @@ const styleProperties: ReadonlyMap<string, StyleProperty> = new Map([
   ["text-underline-offset", "textUnderlineOffset"],
   ["textDecorationStyle", "textDecorationStyle"],
   ["text-decoration-style", "textDecorationStyle"],
+  ["lineHeight", "lineHeight"],
+  ["line-height", "lineHeight"],
+  ["alignContent", "alignContent"],
+  ["align-content", "alignContent"],
 ]);
 
 type Corner = keyof Exclude<Layer["radius"], number>;
@@ -139,6 +148,34 @@ const filterProperties: ReadonlyMap<string, FilterInput> = new Map([
   ["-webkit-backdrop-filter", { target: "backdrop", legacyBlur: false }],
   ["blur", { target: "layer", legacyBlur: true }],
   ["backdropBlur", { target: "backdrop", legacyBlur: true }],
+]);
+
+type ShadowProperty = "boxShadow" | "dropShadow";
+
+const boxShadowNames: ReadonlySet<string> = new Set(["boxShadow", "box-shadow"]);
+
+const wrapValues: ReadonlyMap<string, NonNullable<TextLayout["textWrap"]>> = new Map([
+  ["wrap", "normal"],
+  ["nowrap", "none"],
+  ["pretty", "pretty"],
+  ["balance", "balance"],
+]);
+
+const wordBreakValues: ReadonlyMap<string, boolean> = new Map([
+  ["normal", false],
+  ["keep-all", true],
+]);
+
+const alignContentValues: ReadonlyMap<string, NonNullable<TextLayout["verticalAlign"]>> = new Map([
+  ["normal", "top"],
+  ["start", "top"],
+  ["top", "top"],
+  ["center", "middle"],
+  ["safe center", "middle"],
+  ["middle", "middle"],
+  ["end", "bottom"],
+  ["safe end", "bottom"],
+  ["bottom", "bottom"],
 ]);
 
 const pixelPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i;
@@ -252,6 +289,50 @@ function parseFontStyle(value: StyleValue): boolean | undefined {
   if (trimmed === "italic") return true;
 
   return undefined;
+}
+
+/** Bare numbers are multiples of the font size, as in CSS. */
+function parseLineHeight(value: StyleValue): string | undefined {
+  const text = String(value).trim().toLowerCase();
+  const lineHeight = text === "normal" ? "auto" : text;
+
+  return isLineHeight(lineHeight) ? lineHeight : undefined;
+}
+
+/** Text settings with their own layer field. Other values stay in the extra CSS. */
+function textLayoutPatch(
+  layer: Layer,
+  property: string,
+  value: StyleValue,
+): Pick<Layer, "textWrap" | "keepWords" | "verticalAlign" | "otherStyles"> | undefined {
+  if (layer.kind !== "Text" || Predicate.isNumber(value)) return undefined;
+  const text = value.trim().toLowerCase();
+
+  if (property === "text-wrap") {
+    const textWrap = wrapValues.get(text);
+
+    return textWrap === undefined ? undefined : lineBreakPatch(layer, { textWrap });
+  }
+
+  if (property === "word-break") {
+    const keepWords = wordBreakValues.get(text);
+
+    return keepWords === undefined ? undefined : lineBreakPatch(layer, { keepWords });
+  }
+
+  const verticalAlign =
+    property === "vertical-align" && ["top", "middle", "bottom"].includes(text)
+      ? alignContentValues.get(text)
+      : undefined;
+
+  return verticalAlign === undefined ? undefined : { verticalAlign };
+}
+
+/** Extra CSS wins over a setting it repeats, so return that setting to its default. */
+function defaultLineBreaks(layer: Layer, property: string): Pick<Layer, "textWrap" | "keepWords"> {
+  if (property === "text-wrap" && layer.textWrap !== undefined) return { textWrap: "normal" };
+
+  return property === "word-break" && layer.keepWords !== undefined ? { keepWords: false } : {};
 }
 
 function parseOpticalSizing(value: StyleValue): "auto" | "none" | undefined {
@@ -505,6 +586,20 @@ function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Pat
     return updateUnderline(typographyOf(layer), (u) => ({ ...u, style }));
   }
 
+  if (key === "lineHeight") {
+    const lineHeight = parseLineHeight(value);
+
+    if (layer.kind !== "Text" || lineHeight === undefined) return undefined;
+
+    return { typography: { ...typographyOf(layer), lineHeight } };
+  }
+
+  if (key === "alignContent") {
+    const verticalAlign = alignContentValues.get(String(value).trim().toLowerCase());
+
+    return layer.kind !== "Text" || verticalAlign === undefined ? undefined : { verticalAlign };
+  }
+
   const px = parsePixel(value);
 
   if (px === undefined) return undefined;
@@ -545,6 +640,36 @@ function parseFilterUpdate(
   return parsed.filters;
 }
 
+type ParsedShadows = Partial<Record<ShadowProperty, readonly Shadow[]>>;
+
+/**
+ * Combine `box-shadow` and leading `drop-shadow()` updates into one shadow stack.
+ *
+ * As in CSS, `box-shadow` replaces inner and box shadows, and `filter` replaces drop shadows. A
+ * layer paints one type of outer shadow, so new ones of the other type replace the current ones.
+ */
+function shadowPatch(
+  layer: Layer,
+  { boxShadow, dropShadow }: ParsedShadows,
+): Pick<Layer, "shadows" | "shadowType"> | undefined {
+  const current = layer.shadows ?? [];
+  const inner = (boxShadow ?? current).filter((shadow) => shadow.inset);
+  const outerBox = boxShadow?.filter((shadow) => !shadow.inset) ?? [];
+
+  if (dropShadow !== undefined && dropShadow.length > 0)
+    return outerBox.length > 0
+      ? undefined
+      : { shadows: [...dropShadow, ...inner], shadowType: "drop" };
+
+  if (outerBox.length > 0 && boxShadow !== undefined)
+    return { shadows: boxShadow, shadowType: "box" };
+
+  if (layer.shadowType !== "drop") return boxShadow === undefined ? {} : { shadows: boxShadow };
+  const drops = dropShadow ?? current.filter((shadow) => !shadow.inset);
+
+  return { shadows: [...drops, ...inner] };
+}
+
 /**
  * Translate an `update_styles` payload into a layer patch.
  *
@@ -562,6 +687,7 @@ export function stylePatch(
   const filterTargetsSeen = new Set<FilterTarget>();
   const outlinePropsSeen = new Set<OutlineProperty>();
   const otherPropsSeen = new Set<string>();
+  const shadowUpdate: ParsedShadows = {};
   const patch: Patch = {};
 
   for (const [property, raw] of Object.entries(styles)) {
@@ -620,12 +746,39 @@ export function stylePatch(
       continue;
     }
 
+    if (boxShadowNames.has(property)) {
+      const parsed = Predicate.isString(raw) ? parseShadowCss(raw, parseColor) : undefined;
+
+      // A path has no box to outline.
+      if (
+        parsed === undefined ||
+        layer.group === true ||
+        shadowUpdate.boxShadow !== undefined ||
+        (layer.kind === "Path" && parsed.length > 0)
+      )
+        return Effect.fail(new InvalidStyle({ property }));
+      shadowUpdate.boxShadow = parsed;
+      continue;
+    }
+
     const filterInput = filterProperties.get(property);
 
     if (filterInput !== undefined) {
       if (layer.group === true || filterTargetsSeen.has(filterInput.target))
         return Effect.fail(new InvalidStyle({ property }));
-      const parsed = parseFilterUpdate(raw, filterInput);
+      let value = raw;
+
+      if (property === "filter" && Predicate.isString(raw)) {
+        const { shadows, rest } = splitDropShadows(raw);
+        const drops = parseShadowCss(shadows, parseColor);
+
+        if (drops === undefined || drops.some((shadow) => shadow.inset || shadow.spread !== 0))
+          return Effect.fail(new InvalidStyle({ property }));
+        shadowUpdate.dropShadow = drops;
+        value = rest;
+      }
+
+      const parsed = parseFilterUpdate(value, filterInput);
 
       if (parsed === undefined) return Effect.fail(new InvalidStyle({ property }));
       const existing = patch.filters ?? layer.filters ?? [];
@@ -676,6 +829,14 @@ export function stylePatch(
       if (normalized === undefined || otherPropsSeen.has(normalized))
         return Effect.fail(new InvalidStyle({ property }));
 
+      const layout = textLayoutPatch({ ...layer, ...patch }, normalized, raw);
+
+      if (layout !== undefined) {
+        Object.assign(patch, layout);
+        otherPropsSeen.add(normalized);
+        continue;
+      }
+
       if (Predicate.isString(raw) && raw.trim() === "") {
         const current = patch.otherStyles ?? layer.otherStyles;
 
@@ -702,7 +863,7 @@ export function stylePatch(
       };
 
       if (!isOtherStyles(next)) return Effect.fail(new InvalidStyle({ property }));
-      Object.assign(patch, { otherStyles: next });
+      Object.assign(patch, { otherStyles: next, ...defaultLineBreaks(layer, normalized) });
       otherPropsSeen.add(parsed.property);
       continue;
     }
@@ -715,9 +876,17 @@ export function stylePatch(
     seen.add(key);
   }
 
+  if (shadowUpdate.boxShadow !== undefined || shadowUpdate.dropShadow !== undefined) {
+    const shadows = shadowPatch(layer, shadowUpdate);
+
+    if (shadows === undefined) return Effect.fail(new InvalidStyle({ property: "filter" }));
+    Object.assign(patch, shadows);
+  }
+
   if (
     seen.size === 0 &&
     corners.size === 0 &&
+    shadowUpdate.boxShadow === undefined &&
     filterTargetsSeen.size === 0 &&
     outlinePropsSeen.size === 0 &&
     otherPropsSeen.size === 0

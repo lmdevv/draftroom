@@ -11,11 +11,20 @@ const paintFields = [
   "outline",
   "opacity",
   "shadows",
+  "shadowType",
   "filters",
   "blendMode",
 ] as const;
 
-const textFields = ["fontSize", "bold", "border", "typography"] as const;
+const textFields = [
+  "fontSize",
+  "bold",
+  "border",
+  "typography",
+  "textWrap",
+  "keepWords",
+  "verticalAlign",
+] as const;
 
 const paint = {
   ...Struct.pick(Layer.fields, paintFields),

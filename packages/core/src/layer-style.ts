@@ -3,11 +3,13 @@ import { borderStyle, paintedBorder } from "./borders.ts";
 import { radiusStyle } from "./corners.ts";
 import { hasStack, imageStyle, stackStyle, type ShaderSurface } from "./fill-css.ts";
 import { formatFilterCss } from "./filters.ts";
+import { boxShadowCss, layerFilterCss } from "./shadows.ts";
+import { textWrapCss, verticalAlignCss } from "./text-layout.ts";
 import { cssDeclarations } from "./css-declarations.ts";
 import { isShaderFill, type Layer } from "./model.ts";
 import { otherStyleCssProperties } from "./other-style-css.ts";
 import { outlineCss } from "./outline.ts";
-import { gradientCss, isGradient, paintColor, shadowCss } from "./paint-css.ts";
+import { gradientCss, isGradient, paintColor } from "./paint-css.ts";
 import { visibleStroke } from "./paints.ts";
 import { layerTransformCss } from "./transforms.ts";
 import { typeCss } from "./type-style.ts";
@@ -84,7 +86,7 @@ export function layerStyle(
     top: free ? node.y : undefined,
     transform: layerTransformCss(node),
     opacity: node.opacity,
-    filter: formatFilterCss(node.filters, "layer"),
+    filter: layerFilterCss(node),
     backdropFilter: backdrop,
     WebkitBackdropFilter: backdrop,
     mixBlendMode: node.blendMode,
@@ -114,7 +116,8 @@ export function layerStyle(
 
   return {
     ...placement,
-    boxShadow: shadowCss(node.shadows),
+    alignContent: text ? verticalAlignCss(node) : undefined,
+    boxShadow: boxShadowCss(node),
     ...borderStyle(node.border),
     color: text ? (solid ?? "transparent") : undefined,
     backgroundImage: gradient,
@@ -213,7 +216,9 @@ export function savedStyles(
 
   if (node.kind === "Text") {
     add(cssDeclarations({ fontSize: node.fontSize }));
-    add(cssDeclarations(typeCss(typographyOf(node), host.fontFamily)));
+    const type = typographyOf(node);
+    add(cssDeclarations(typeCss(type, host.fontFamily)));
+    add(cssDeclarations(textWrapCss(node, type)));
   }
 
   if (node.kind === "Frame") add(cssDeclarations(frameStyle(node)));

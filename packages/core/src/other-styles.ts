@@ -220,7 +220,8 @@ function balancedParens(value: string): boolean {
   return depth === 0;
 }
 
-function splitTopLevel(input: string, delimiter: "," | " "): readonly string[] | undefined {
+/** Split CSS on a delimiter outside parentheses, or fail when the parentheses do not match. */
+export function splitTopLevel(input: string, delimiter: "," | " "): readonly string[] | undefined {
   const parts: string[] = [];
   let depth = 0;
   let start = 0;

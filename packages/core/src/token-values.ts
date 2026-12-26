@@ -1,7 +1,7 @@
 import { Effect, Schema } from "effect";
 import { displayP3, oklch, parseColor } from "./color.ts";
 import { NumberVariable, TypographyToken } from "./model.ts";
-import { Typography, typographyOf } from "./typography.ts";
+import { lineHeightFactor, Typography, typographyOf } from "./typography.ts";
 
 const channel = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 
@@ -93,18 +93,13 @@ export const decodeDimension = Effect.fn("tokens.dimension")(function* (input: S
 
 export function encodeTypography({ fontSize, typography }: TypographyToken["value"]) {
   const { lineHeight, letterSpacing } = typography;
-  const leading = Number.parseFloat(lineHeight);
   const tracking = Number.parseFloat(letterSpacing);
 
   return {
     fontFamily: typography.family,
     fontWeight: typography.weight,
     fontSize: encodeDimension(fontSize),
-    lineHeight: lineHeight.endsWith("%")
-      ? leading / 100
-      : lineHeight.endsWith("px")
-        ? leading / fontSize
-        : leading,
+    lineHeight: lineHeightFactor(lineHeight, fontSize),
     letterSpacing: encodeDimension(
       letterSpacing.endsWith("%") ? (tracking / 100) * fontSize : tracking,
     ),
