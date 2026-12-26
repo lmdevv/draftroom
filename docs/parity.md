@@ -4,7 +4,7 @@
 
 ## Version one
 
-Version one targets individual design work. Keep themes, design tokens, desktop tools and single-user MCP workflows in scope. Defer team workspaces and collaboration, including shared editing, presence, sharing permissions, invitations and comment threads in the editor and MCP. The inventory marks the collaboration area and `mcp.comment-threads` for after version one. They remain open in the full parity check.
+Version one targets individual design work. Keep themes, design tokens, desktop tools and single-user MCP workflows in scope. Defer team workspaces and collaboration, including shared editing, presence, sharing permissions, invitations and comment threads in the editor and MCP. The inventory marks the collaboration area and `mcp.comment-threads` for after version one. They still count in the full parity check.
 
 ## Evidence
 
