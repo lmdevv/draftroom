@@ -7,6 +7,8 @@ export { frameStyle } from "@draftroom/core";
 type LayerStyleOptions = {
   readonly liveShader?: boolean;
   readonly pixelRatio?: number;
+  /** Seconds into the animation, for a video frame. Leave it out for a still. */
+  readonly time?: number;
   readonly canvas?: boolean;
 };
 
@@ -16,5 +18,5 @@ export function layerStyle(
   parent: Layer | undefined,
   options: LayerStyleOptions = {},
 ): CSSProperties {
-  return layerCss(node, parent, shaderSurface(options.pixelRatio), options);
+  return layerCss(node, parent, shaderSurface(options.pixelRatio, options.time), options);
 }

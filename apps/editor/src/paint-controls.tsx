@@ -23,7 +23,7 @@ import {
   visibleStroke,
   type Layer,
   type FillPaint,
-  type LayerId,
+  LayerId,
 } from "@draftroom/core";
 import { FilterControls } from "./filter-controls.tsx";
 import { OutlineControls } from "./outline-controls.tsx";
@@ -43,6 +43,8 @@ import {
 
 import { styleCommands, styleKeys, type StyleAction } from "./layer-transfer.ts";
 import { session } from "./session.ts";
+import { canVectorize } from "./vectorize.ts";
+import { VectorizeDialog } from "./vectorize-dialog.tsx";
 
 const fills: readonly Choice<Gradient["kind"] | ShaderKind | "solid" | "image">[] = [
   { value: "solid", label: "Solid" },
@@ -106,6 +108,10 @@ export function PaintControls({
   selection,
   swap,
   sample,
+  focusLayer,
+  rendered,
+  hasChildren,
+  inFlow,
 }: {
   colorTokens: DesignFile["colorTokens"];
   paintMode: PaintMode;
@@ -114,8 +120,14 @@ export function PaintControls({
   selection: ReadonlySet<LayerId>;
   swap: () => void;
   sample: (channel: PaintChannel) => void;
+  focusLayer: (id: LayerId) => void;
+  /** The first layer with the size it has on the canvas. */
+  rendered: Layer | undefined;
+  hasChildren: boolean;
+  inFlow: boolean;
 }) {
   const picker = useRef<HTMLInputElement>(null);
+  const [vectorizing, setVectorizing] = useState(false);
   const layer = layers[0];
 
   if (!layer) return null;
@@ -263,7 +275,28 @@ export function PaintControls({
             <OpacityInput layers={layers} selection={selection} />
           )}
           {single && !Predicate.isString(first.fill) && first.fill.kind === "image" ? (
-            <ImageSettings fill={first.fill} edit={edit} />
+            <>
+              <ImageSettings
+                fill={first.fill}
+                edit={edit}
+                vectorizable={canVectorize(layer, hasChildren)}
+                onVectorize={() => setVectorizing(true)}
+              />
+              {vectorizing ? (
+                <VectorizeDialog
+                  layer={rendered ?? layer}
+                  fill={first.fill}
+                  inFlow={inFlow}
+                  fresh={() => LayerId.make(crypto.randomUUID())}
+                  onCommit={async (built) => {
+                    const createdId = await session.vectorizeLayer(layer.id, built);
+
+                    if (createdId !== undefined) focusLayer(createdId);
+                  }}
+                  onClose={() => setVectorizing(false)}
+                />
+              ) : null}
+            </>
           ) : null}
           {single && isShaderFill(first.fill) ? (
             <ShaderControls
@@ -570,9 +603,13 @@ const fitOptions: readonly Choice<ImageFill["fit"]>[] = [
 function ImageSettings({
   fill,
   edit,
+  vectorizable,
+  onVectorize,
 }: {
   fill: ImageFill;
   edit: (patch: Partial<FillPaint>) => void;
+  vectorizable: boolean;
+  onVectorize: () => void;
 }) {
   function fitImage(fit: ImageFill["fit"]) {
     edit({ fill: { ...Struct.omit(fill, ["crop"]), fit } });
@@ -588,6 +625,11 @@ function ImageSettings({
         {fill.crop ? (
           <button type="button" onClick={() => fitImage(fill.fit)}>
             Reset crop
+          </button>
+        ) : null}
+        {vectorizable ? (
+          <button type="button" onClick={onVectorize}>
+            Vectorize
           </button>
         ) : null}
         <small>Hold Ctrl or ⌘ and drag a resize handle to crop.</small>

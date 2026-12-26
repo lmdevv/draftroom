@@ -119,6 +119,7 @@ import { arrangementShortcut } from "./arrange-controls.tsx";
 import { textShortcuts } from "./typography.ts";
 import { McpConnection, type McpActivity } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
+import type { VideoExportOptions } from "./export-video.ts";
 import { layerSource, type CopyOptions, type LayerSource } from "./copy-layer.ts";
 import type { ExportSize } from "./export-size.ts";
 import { copyShortcut } from "./export-controls.tsx";
@@ -972,6 +973,13 @@ function Editor() {
     const scene = indexScene(sheet, main.current ?? undefined);
 
     return session.exportSelection(scene, scene.byId.get(first.id) ?? first, request);
+  }
+
+  function exportVideoSelection(options: VideoExportOptions) {
+    if (selection.size !== 1 || first === undefined) return Promise.resolve();
+    const scene = indexScene(sheet, main.current ?? undefined);
+
+    return session.exportVideoSelection(scene, scene.byId.get(first.id) ?? first, options);
   }
 
   function wrap(mode: "frame" | "flex" | "group") {
@@ -2294,7 +2302,8 @@ function Editor() {
               void addHtml(file, main.current);
             else if (
               !viewer &&
-              (file.type.startsWith("image/") || /\.(?:png|webp|jpe?g|gif|svg)$/i.test(file.name))
+              (file.type.startsWith("image/") ||
+                /\.(?:png|webp|jpe?g|gif|svg|heic|heif)$/i.test(file.name))
             )
               void addImages([file]);
             else void openPickedFile(file);
@@ -2822,7 +2831,12 @@ function Editor() {
               void transfer(action);
             }}
             swap={swapSelectionPaints}
-            exportControls={{ scale, setScale, onExport: exportSelection }}
+            exportControls={{
+              scale,
+              setScale,
+              onExport: exportSelection,
+              onExportVideo: exportVideoSelection,
+            }}
             breakpointPreview={breakpointPreview}
             toggleBreakpointPreview={toggleBreakpointPreview}
             nudge={nudge}

@@ -1477,6 +1477,10 @@ export function Inspector({
           layers={layers}
           selection={selection}
           swap={swap}
+          focusLayer={focusLayer}
+          rendered={scene.byId.get(first.id)}
+          hasChildren={scene.children.has(first.id)}
+          inFlow={inFlow}
         />
         <SelectionColorsControls scene={scene} roots={layers} colorTokens={colorTokens} />
         {layers.length === 1 && kind === "Text" ? (

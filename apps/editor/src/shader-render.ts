@@ -475,15 +475,22 @@ export function shaderDataUrl(
   height: number,
   opacity = 1,
   pixelRatio = 1,
+  time?: number,
 ): string {
   const target = shaderSurfaceSize(width, height, pixelRatio);
   const alpha = clampUnit(opacity);
+  const def = shaderDefinition(fill.kind);
+
+  const renderTime =
+    time !== undefined && def.animated && !fill.paused && fill.speed > 0 ? time * fill.speed : 0;
 
   const key = JSON.stringify([fill, target.width, target.height, target.pixelRatio, alpha]);
 
-  const cached = dataUrlCache.get(key);
+  if (time === undefined) {
+    const cached = dataUrlCache.get(key);
 
-  if (cached !== undefined) return cached;
+    if (cached !== undefined) return cached;
+  }
 
   let uri: string | undefined;
 
@@ -494,7 +501,7 @@ export function shaderDataUrl(
       renderShaderCanvas(canvas, fill, {
         width,
         height,
-        time: 0,
+        time: renderTime,
         opacity: alpha,
         pixelRatio,
       })
@@ -511,13 +518,13 @@ export function shaderDataUrl(
     const fallback = cpuFallbackSurfaceSize(width, height, pixelRatio);
 
     resolved = encodePngDataUrl(
-      renderShaderPixels(fill, fallback.width, fallback.height, 0, alpha),
+      renderShaderPixels(fill, fallback.width, fallback.height, renderTime, alpha),
       fallback.width,
       fallback.height,
     );
   }
 
-  rememberImage(dataUrlCache, key, resolved);
+  if (time === undefined) rememberImage(dataUrlCache, key, resolved);
 
   return resolved;
 }
@@ -529,9 +536,10 @@ export function shaderStyle(
   height: number,
   opacity = 1,
   pixelRatio = 1,
+  time?: number,
 ): PaintSurface {
   return {
-    backgroundImage: 'url("' + shaderDataUrl(fill, width, height, opacity, pixelRatio) + '")',
+    backgroundImage: 'url("' + shaderDataUrl(fill, width, height, opacity, pixelRatio, time) + '")',
     backgroundSize: "100% 100%",
     backgroundRepeat: "no-repeat",
     backgroundPosition: "center",
@@ -540,8 +548,9 @@ export function shaderStyle(
 }
 
 /** Rasterize shader paints at a pixel density for the shared layer styles. */
-export function shaderSurface(pixelRatio = 1): ShaderSurface {
-  return (fill, size, opacity) => shaderStyle(fill, size.width, size.height, opacity, pixelRatio);
+export function shaderSurface(pixelRatio = 1, time?: number): ShaderSurface {
+  return (fill, size, opacity) =>
+    shaderStyle(fill, size.width, size.height, opacity, pixelRatio, time);
 }
 
 const metadataOpacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));

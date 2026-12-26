@@ -19,7 +19,29 @@ const defaultMaxRedirects = 5;
 
 const maxRequestBodyBytes = 8 * 1024;
 
-const allowedMimeTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const allowedMimeTypes = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/heic",
+  "image/heif",
+  "image/heic-sequence",
+  "image/heif-sequence",
+]);
+
+const heicFtypBrands = new Set([
+  "heic",
+  "heix",
+  "hevc",
+  "hevx",
+  "heim",
+  "heis",
+  "hevm",
+  "hevs",
+  "mif1",
+  "msf1",
+]);
 
 type AddressGuard = (address: string, family: 4 | 6) => boolean;
 
@@ -311,6 +333,42 @@ function detectImageMime(bytes: Uint8Array): string | undefined {
   )
     return "image/webp";
 
+  if (
+    bytes.length >= 12 &&
+    bytes[4] === 0x66 &&
+    bytes[5] === 0x74 &&
+    bytes[6] === 0x79 &&
+    bytes[7] === 0x70
+  ) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const boxSize = view.getUint32(0, false);
+
+    if (boxSize >= 12 && boxSize <= Math.min(bytes.length, 512)) {
+      const readBrand = (offset: number) =>
+        String.fromCharCode(
+          bytes[offset] ?? 0,
+          bytes[offset + 1] ?? 0,
+          bytes[offset + 2] ?? 0,
+          bytes[offset + 3] ?? 0,
+        );
+
+      const brands = [readBrand(8)];
+
+      for (let offset = 16; offset + 4 <= boxSize; offset += 4) brands.push(readBrand(offset));
+
+      let hasMif = false;
+
+      for (const brand of brands) {
+        if (!heicFtypBrands.has(brand)) continue;
+
+        if (brand === "mif1" || brand === "msf1") hasMif = true;
+        else return "image/heic";
+      }
+
+      if (hasMif) return "image/heif";
+    }
+  }
+
   return undefined;
 }
 
@@ -369,7 +427,7 @@ function requestPinned(
       method: "GET",
       headers: {
         "User-Agent": "Draftroom",
-        Accept: "image/png,image/jpeg,image/webp,image/gif",
+        Accept: "image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif",
       },
       lookup: pinnedLookup(pinned),
     };

@@ -77,6 +77,8 @@ import {
   readLayerSource,
 } from "./copy-layer.ts";
 import { exportLayer, type ExportRequest } from "./export-layer.ts";
+import { canVectorize } from "./vectorize.ts";
+import { exportVideo, type VideoExportOptions } from "./export-video.ts";
 import type { Scene } from "./geometry.ts";
 import { opacityValue } from "./numeric-shortcuts.ts";
 import { LibraryFailure, planLibrary } from "./mcp-files.ts";
@@ -1029,6 +1031,38 @@ function copySnapshot(
   );
 }
 
+const vectorizeTargetLayer = Effect.fn("document.vectorize")(function* (
+  targetId: LayerId,
+  replacement: readonly Layer[],
+) {
+  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+    Effect.gen(function* () {
+      const [editable] = editableRoots(current.sheet.layers, new Set([targetId]));
+      const root = replacement[0];
+
+      if (editable === undefined || root === undefined) return yield* new StaleDocument();
+
+      const hasChildren = current.sheet.layers.some((layer) => layer.parent === targetId);
+
+      // The layer may have changed while the dialog was open.
+      if (!canVectorize(editable, hasChildren)) return yield* new StaleDocument();
+
+      const withVectors = yield* commit(current.sheet, {
+        kind: "add",
+        layers: replacement,
+        before: targetId,
+      });
+
+      const finalSheet = yield* commit(withVectors, {
+        kind: "remove",
+        ids: new Set([targetId]),
+      });
+
+      return [root.id, yield* replace(current, finalSheet)] as const;
+    }),
+  );
+});
+
 const applyTheme = Effect.fn("document.applyTheme")(function* (text: string) {
   yield* SubscriptionRef.updateEffect(state, (current) =>
     Effect.gen(function* () {
@@ -1488,6 +1522,16 @@ export const session = {
         }),
       ),
     ),
+  /** Replace one image layer with vectorized path layers in a single undoable commit. */
+  vectorizeLayer: (targetId: LayerId, replacement: readonly Layer[]) =>
+    Effect.runPromise(
+      vectorizeTargetLayer(targetId, replacement).pipe(
+        Effect.catchTags({
+          StaleDocument: () => report("Layer changed or is locked. Vectorize again."),
+          SchemaError: () => report("Invalid vector paths. No layers changed."),
+        }),
+      ),
+    ),
   importHtml: (source: string | File, center: Point, fresh: () => LayerId) =>
     Effect.runPromise(
       paste(source, center, fresh).pipe(
@@ -1617,6 +1661,45 @@ export const session = {
                 RenderFailed: "Image export failed. Try another format.",
               }[reason],
             ),
+          StorageFailure: (error) => report(error.reason),
+        }),
+      ),
+    ),
+  exportVideoSelection: (scene: Scene, layer: Layer, options: VideoExportOptions) =>
+    Effect.runPromise(
+      exportVideo(scene, layer, options).pipe(
+        Effect.flatMap((result) =>
+          download(result.blob, result.name).pipe(
+            Effect.as(
+              result.missingFonts.length > 0
+                ? "Downloaded " +
+                    result.name +
+                    " (missing fonts: " +
+                    result.missingFonts.join(", ") +
+                    ")"
+                : "Downloaded " + result.name,
+            ),
+          ),
+        ),
+        Effect.flatMap(report),
+        Effect.catchTags({
+          VideoExportFailure: (error) => {
+            if (error.reason === "Cancelled") return report("Video export cancelled.");
+
+            return report(
+              error.detail ??
+                {
+                  UnsupportedBrowser:
+                    "Video export requires WebCodecs (VideoEncoder), which is unavailable in this browser.",
+                  UnsupportedCodec: "No supported MP4 video codec is available in this browser.",
+                  InvalidOptions: "Invalid video export settings.",
+                  VideoTooLarge: "Video dimensions are too large. Reduce the scale or layer size.",
+                  RenderFailed: "Could not render frames for video export.",
+                  EncodeFailed:
+                    "Video encoding failed. Try a smaller size or different frame rate.",
+                }[error.reason],
+            );
+          },
           StorageFailure: (error) => report(error.reason),
         }),
       ),
