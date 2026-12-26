@@ -2781,17 +2781,17 @@
       "id": "history.selection-steps",
       "area": "documents",
       "title": "Undo selection changes",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Select several layers in turn, make quick edits and undo.",
       "acceptanceCriteria": [
-        "The owner decides whether selection changes are undo steps.",
-        "The owner decides whether edits within one second merge."
+        "Changing the selection adds no undo step.",
+        "Different edits stay separate undo steps, however quickly they follow each other."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/paper-behavior.spec.ts",
         "parityComparison": null
       },
-      "notes": "Compared in docs/comparisons/2026-12-26-editing.md. Copying Paper conflicts with one history entry per committed gesture."
+      "notes": "Compared in docs/comparisons/2026-12-26-editing.md. Paper does the opposite of both. The owner decided on 2026-12-26 not to copy it."
     }
   ]
 }

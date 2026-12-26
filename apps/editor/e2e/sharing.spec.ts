@@ -513,7 +513,10 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
 
   test("displays clear specific errors for invalid, revoked, expired, and missing room links", async ({
     browser,
+    baseURL,
   }, info) => {
+    if (baseURL === undefined) throw new Error("Expected a baseURL");
+
     const adminToken = server.adminToken;
 
     if (adminToken === null) throw new Error("Expected server adminToken");
@@ -521,7 +524,7 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
     const createResp = await fetch(server.url + "/api/rooms", {
       method: "POST",
       headers: {
-        Origin: "http://127.0.0.1:4175",
+        Origin: baseURL,
         "Content-Type": "application/json",
         Authorization: "Bearer " + Redacted.value(adminToken),
       },
@@ -576,7 +579,7 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
       const rotateResp = await fetch(server.url + "/api/rooms/" + created.roomId + "/sharing", {
         method: "PATCH",
         headers: {
-          Origin: "http://127.0.0.1:4175",
+          Origin: baseURL,
           "Content-Type": "application/json",
           Authorization: "Bearer " + created.sessionToken,
         },

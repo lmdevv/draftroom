@@ -312,3 +312,22 @@ test("nudges of different layers never share an undo step", async ({ page }) => 
   await row("a b").click();
   await expect(field(page, "x")).toHaveValue("1");
 });
+
+// Paper does the opposite of both. The owner chose this on 2026-12-26.
+test("selections are not undo steps, and different quick edits undo one at a time", async ({
+  page,
+}) => {
+  await open(page, [tile("a", 0), tile("b", 120)]);
+  const row = (id: string) => page.getByRole("button", { name: "Tile " + id, exact: true });
+  await row("a").click();
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("5");
+  await row("b").click();
+  await row("a").click();
+  await expect(field(page, "opacity")).toHaveValue("50");
+  await page.keyboard.press("Control+z");
+  await expect(field(page, "opacity")).toHaveValue("100");
+  await expect(field(page, "x")).toHaveValue("1");
+  await page.keyboard.press("Control+z");
+  await expect(field(page, "x")).toHaveValue("0");
+});

@@ -4,7 +4,10 @@ import { defineConfig } from "@playwright/test";
 
 const system = "/run/current-system/sw/bin/chromium";
 
-const baseURL = "http://127.0.0.1:4175";
+// Set DRAFTROOM_E2E_PORT to run suites from several checkouts at once.
+const port = process.env.DRAFTROOM_E2E_PORT ?? "4175";
+
+const baseURL = "http://127.0.0.1:" + port;
 
 // Disable RGB subpixel LCD text masks so screenshots match grayscale coverage in exported PNGs.
 const launchArgs = ["--disable-lcd-text"];
@@ -24,5 +27,5 @@ export default defineConfig({
   },
   webServer: process.argv.some((arg) => arg.endsWith("desktop.spec.ts"))
     ? []
-    : { command: "pnpm dev --host 127.0.0.1 --port 4175 --strictPort", url: baseURL },
+    : { command: "pnpm dev --host 127.0.0.1 --port " + port + " --strictPort", url: baseURL },
 });
