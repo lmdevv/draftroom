@@ -1,5 +1,12 @@
 import "./generate-panel.css";
-import { useRef, useState, type ReactElement, type SubmitEvent } from "react";
+import {
+  useImperativeHandle,
+  useRef,
+  useState,
+  type ReactElement,
+  type Ref,
+  type SubmitEvent,
+} from "react";
 import { Effect, Schema, Predicate } from "effect";
 import { Sparkles, X, Image as ImageIcon, PenTool, Film } from "lucide-react";
 import type { LayerId } from "@draftroom/core";
@@ -18,7 +25,10 @@ const sizes = [
   { label: "Portrait · 4∶5", width: 400, height: 500 },
 ];
 
+export type GenerateHandle = { readonly open: (format?: Artwork["format"]) => void };
+
 type Props = {
+  readonly ref?: Ref<GenerateHandle>;
   readonly fresh: () => LayerId;
   readonly target: ImageTarget | undefined;
   readonly commit: (preview: Preview, target?: ImageTarget) => void;
@@ -34,7 +44,7 @@ const isStyle = Schema.is(Artwork.fields.style);
 const isMotion = Schema.is(Artwork.fields.motion);
 
 /** The form retains settings within this file. Only an explicit insertion changes history. */
-export function GeneratePanel({ fresh, target, commit }: Props): ReactElement {
+export function GeneratePanel({ ref, fresh, target, commit }: Props): ReactElement {
   const dialog = useRef<HTMLDialogElement>(null);
   const request = useRef<symbol | null>(null);
   const [format, setFormat] = useState<Artwork["format"]>("png");
@@ -54,6 +64,24 @@ export function GeneratePanel({ fresh, target, commit }: Props): ReactElement {
     request.current = null;
     setResult({ status: "idle" });
   }
+
+  function open(next = format) {
+    if (dialog.current?.open !== false) return;
+
+    if (next !== format) {
+      reset();
+      setFormat(next);
+    }
+
+    if (target) {
+      setWidth(String(Math.min(2048, Math.max(16, target.image.width))));
+      setHeight(String(Math.min(2048, Math.max(16, target.image.height))));
+    }
+
+    dialog.current.showModal();
+  }
+
+  useImperativeHandle(ref, () => ({ open }));
 
   function generate(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -108,14 +136,7 @@ export function GeneratePanel({ fresh, target, commit }: Props): ReactElement {
         aria-label="Generate artwork"
         title="Generate artwork"
         aria-haspopup="dialog"
-        onClick={() => {
-          if (target) {
-            setWidth(String(Math.min(2048, Math.max(16, target.image.width))));
-            setHeight(String(Math.min(2048, Math.max(16, target.image.height))));
-          }
-
-          dialog.current?.showModal();
-        }}
+        onClick={() => open()}
       >
         <Sparkles />
       </button>

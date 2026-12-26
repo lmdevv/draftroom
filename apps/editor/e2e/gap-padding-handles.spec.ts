@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { LayerId, newLayer, readDesign, type Layer, type Sheet } from "@draftroom/core";
+import { zoomBy } from "./zoom.ts";
 
 const rowFrame: Layer = {
   ...newLayer(LayerId.make("row"), "Frame", { x: 40, y: 60, width: 340, height: 150 }),
@@ -166,7 +167,7 @@ test("drags gap and padding handles with live reflow, readout, Escape cancel, on
   expect((await savedLayer(page, rowFrame.id))?.layout?.gap).toBe(16);
 
   // Zoom in (125%) and drag left padding handle -> scales accurately with zoom and edits left edge independently.
-  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await zoomBy(page, 1.25);
   await page.getByRole("button", { name: "Row", exact: true }).click();
   const padLeft = page.locator('[data-spacing-handle="padding-left"]');
   const padStart = await centerOf(padLeft);

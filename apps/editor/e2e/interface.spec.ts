@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -7,7 +8,7 @@ test("hide the interface without moving a zoomed selection, edit and undo with t
 }, info) => {
   await page.goto("/");
   const poster = page.locator('[data-id="poster"]');
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   await page.keyboard.press("ArrowRight");
   await button(page, "FORMA").click();
   const before = await poster.boundingBox();
@@ -79,7 +80,7 @@ test("restore panels to rename a selected layer and keep the saved page camera",
 }) => {
   await page.goto("/");
   const poster = page.locator('[data-id="poster"]');
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   const before = await poster.boundingBox();
   await button(page, "Add page").click();
   await button(page, "Minimize interface").click();

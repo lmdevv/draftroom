@@ -1,6 +1,7 @@
 import { activePage, LayerId, newLayer, readDesign, type Sheet } from "@draftroom/core";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { Effect } from "effect";
+import { zoomBy } from "./zoom.ts";
 
 const board = {
   ...newLayer(LayerId.make("stock"), "Frame", { x: 0, y: 0, width: 80, height: 56 }),
@@ -160,7 +161,7 @@ test("high zoom draws tiny fractional layers and resizes only the dragged axis",
 test("a rotated parent uses its local pixel axes at fractional zoom", async ({ page }) => {
   await open(page, { ...sample, layers: [{ ...board, rotation: 90 }, tile, stamp] });
   await button(page, "Actual size").click();
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   await expect(button(page, "Actual size")).toHaveText("125%");
   await page.keyboard.press("Meta+Shift+'");
   await expect(button(page, "Snap to pixels")).toHaveAttribute("aria-pressed", "false");
@@ -208,7 +209,8 @@ const second = { ...board, id: LayerId.make("second"), name: "Second", x: 130 };
 async function fitPair(page: Page, sheet: Sheet) {
   await open(page, sheet);
   await page.keyboard.press("Shift+1");
-  await button(page, "Zoom in").click();
+  await button(page, "Actual size").click();
+  await zoomBy(page, 1.25);
   await expect(button(page, "Actual size")).toHaveText("125%");
   await button(page, "Tile").click();
 }
@@ -270,7 +272,7 @@ test("canvas roots snap only on the moving axis and respect Shift during a drag"
   const root = { ...board, x: -32.25, y: -29.375 };
   await open(page, { ...sample, layers: [root] });
   await button(page, "Actual size").click();
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   const stock = page.locator('[data-id="stock"]');
   await drag(page, stock, 4, 0);
   expect((await saved(page))[0]).toMatchObject({ x: -29, y: -29.375 });

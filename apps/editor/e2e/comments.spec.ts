@@ -14,6 +14,7 @@ import {
 import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { createE2eDb, mirrorE2eShot, readE2eText } from "./collab-fixture.ts";
 import { enable, invoke } from "./mcp-client.ts";
+import { zoomBy } from "./zoom.ts";
 
 async function captureCommentShot(page: Page, info: TestInfo, name: string): Promise<void> {
   const dest = info.outputPath(name);
@@ -243,8 +244,8 @@ test.describe("canvas comments and comment MCP tools", () => {
       // Constant pin size at every zoom: Bob zooms in twice, pin stays 32x32 while Card A scales!
       const pinSizeBefore = await box(pinOnB);
       const cardBefore = await box(pageB.locator('[data-id="card-a"]'));
-      await pageB.getByRole("button", { name: "Zoom in", exact: true }).click();
-      await pageB.getByRole("button", { name: "Zoom in", exact: true }).click();
+      await zoomBy(pageB, 1.25);
+      await zoomBy(pageB, 1.25);
       const pinSizeAfter = await box(pinOnB);
       const cardAfter = await box(pageB.locator('[data-id="card-a"]'));
 

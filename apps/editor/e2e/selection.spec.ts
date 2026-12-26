@@ -1,5 +1,6 @@
 import { expect, test, type Page, type Locator } from "@playwright/test";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { zoomBy } from "./zoom.ts";
 
 const leaf = {
   ...newLayer(LayerId.make("mint"), "Rectangle", { x: 0, y: 0, width: 90, height: 80 }),
@@ -93,7 +94,7 @@ test("reverse marquee at 125% selects intersections, previews, adds and cancels 
   page,
 }, info) => {
   await open(page);
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   const box = await bounds(layer(page, "mint"));
   await page.mouse.move(box.x + 295, box.y + 35);
   await page.mouse.down();
@@ -268,8 +269,9 @@ test("canvas keys respect text fields, nudge in world units and keep undo bounda
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Shift+ArrowDown");
   expect(await bounds(mint)).toMatchObject({ x: before.x + 1, y: before.y + 8 });
+  // Quick nudges share one undo step.
   await page.keyboard.press("Control+z");
-  expect(await bounds(mint)).toMatchObject({ x: before.x + 1, y: before.y });
+  expect(await bounds(mint)).toMatchObject({ x: before.x, y: before.y });
   await page.keyboard.press("Control+Shift+z");
   expect(await bounds(mint)).toMatchObject({ x: before.x + 1, y: before.y + 8 });
   await page.keyboard.press("r");
@@ -342,7 +344,9 @@ test("nudge preferences survive reload and camera movement stays out of document
   await page.keyboard.press("Shift+ArrowUp");
   expect(await bounds(mint)).toMatchObject({ x: before.x - 0.5, y: before.y - 10 });
   await page.keyboard.press("Control+z");
-  expect(await bounds(mint)).toMatchObject({ x: before.x - 0.5, y: before.y });
+  expect(await bounds(mint)).toEqual(before);
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
   await expect(large).toHaveValue("10");
   await large.fill("12");
   await large.press("Enter");
@@ -380,7 +384,7 @@ test("arrows follow canvas axes inside a rotated frame and resize from the local
       { ...leaf, parent: frame.id, x: 80, y: 60 },
     ],
   });
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   const mint = layer(page, "mint");
   const before = await bounds(mint);
   await mint.click();

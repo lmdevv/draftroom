@@ -74,6 +74,7 @@ const alignments = new Map<string, Typography["align"]>([
   ["KeyL", "left"],
   ["KeyT", "center"],
   ["KeyR", "right"],
+  ["KeyJ", "justify"],
 ]);
 
 function formatKey(event: KeyboardEvent, layer: Layer): Patch | undefined {
@@ -105,6 +106,14 @@ function formatKey(event: KeyboardEvent, layer: Layer): Patch | undefined {
       if (align !== undefined) return { typography: { ...style, align } };
     }
   }
+
+  if (command && shiftKey && !altKey && code === "KeyS")
+    return {
+      typography: {
+        ...style,
+        decoration: style.decoration === "line-through" ? "none" : "line-through",
+      },
+    };
 
   if (code !== "Comma" && code !== "Period") return undefined;
   const step = code === "Period" ? 1 : -1;

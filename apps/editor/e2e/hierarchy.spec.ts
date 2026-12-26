@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { zoomBy } from "./zoom.ts";
 
 const left = {
   ...newLayer(LayerId.make("left"), "Frame", { x: 0, y: 0, width: 260, height: 260 }),
@@ -64,7 +65,7 @@ test("drag a pinned layer into a stack and out to the canvas at 125% zoom", asyn
   page,
 }, info) => {
   await open(page);
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   const badge = page.locator('[data-id="first"]');
   const target = page.locator('[data-id="right"]');
   const initial = await bounds(badge);

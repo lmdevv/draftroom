@@ -19,7 +19,8 @@ function shortcut(code: string, mods: Modifiers = {}) {
 }
 
 describe("interfaceShortcut", () => {
-  it("matches hide for Ctrl or Meta + Period without Shift or Alt", () => {
+  it("matches hide for Period, alone or with Ctrl or Meta", () => {
+    assert.strictEqual(shortcut("Period"), "hide");
     assert.strictEqual(shortcut("Period", { ctrlKey: true }), "hide");
     assert.strictEqual(shortcut("Period", { metaKey: true }), "hide");
     assert.strictEqual(shortcut("Period", { ctrlKey: true, metaKey: true }), "hide");
@@ -44,7 +45,6 @@ describe("interfaceShortcut", () => {
     assert.isUndefined(shortcut("Backslash", { altKey: true, shiftKey: true }));
     assert.isUndefined(shortcut("Backslash", { ctrlKey: true }));
     assert.isUndefined(shortcut("Backslash", { metaKey: true, shiftKey: true }));
-    assert.isUndefined(shortcut("Period"));
     assert.isUndefined(shortcut("Backslash"));
     assert.isUndefined(shortcut("Comma", { metaKey: true }));
     assert.isUndefined(shortcut("Comma", { shiftKey: true }));

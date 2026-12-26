@@ -1,6 +1,7 @@
 import { activePage, readDesign, LayerId, newLayer, type Sheet, type Layer } from "@draftroom/core";
 import { Effect } from "effect";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const card = {
   ...newLayer(LayerId.make("card"), "Frame", { x: 0, y: 0, width: 420, height: 220 }),
@@ -315,7 +316,7 @@ test("inspector actions fit scrolled content and expose only applicable operatio
 
 test("projected grips work through complete transparency at fractional zoom", async ({ page }) => {
   await open(page, [card, { ...label, opacity: 0 }]);
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   await button(page, "Destination").click();
   const before = await saved(page);
   await grip(page, "title").dblclick();
@@ -405,7 +406,7 @@ test("automatic layout reports rounded border-box dimensions independent of zoom
   await button(page, "Destination").click();
   const readout = page.getByTitle("Rendered size in pixels");
   await expect(readout).toHaveCount(0);
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   await button(page, "Fill container").click();
   await expect(readout).toHaveText("168 × 82");
   await page.screenshot({ path: info.outputPath("sz-size.png") });

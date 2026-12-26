@@ -224,8 +224,8 @@ export function insideParent(scene: Scene, parent: LayerId | null, world: Point)
   return point;
 }
 
-/** Leave an offset so a new sibling does not obscure the original. */
-export const duplicateOffset = 20;
+/** Leave an offset so a pasted sibling does not obscure the original. */
+export const pasteOffset = 20;
 
 /** Previous root poses used to repeat a copy's translation and rotation step. */
 export type DuplicateOrigins = ReadonlyMap<LayerId, Pick<Layer, "parent" | "x" | "y" | "rotation">>;
@@ -256,7 +256,7 @@ export function duplicateOrigins(
   return origins;
 }
 
-/** Clones selected branches, repeating a matching previous copy step or offsetting by 20px. */
+/** Clones selected branches, in place or repeating a matching previous copy step. */
 export function copies(
   doc: Sheet,
   selection: ReadonlySet<LayerId>,
@@ -279,8 +279,8 @@ export function copies(
     return {
       parent: layer.parent,
       pins: layer.pins ?? null,
-      x: layer.x + (origin === undefined ? duplicateOffset : layer.x - origin.x),
-      y: layer.y + (origin === undefined ? duplicateOffset : layer.y - origin.y),
+      x: layer.x + (origin === undefined ? 0 : layer.x - origin.x),
+      y: layer.y + (origin === undefined ? 0 : layer.y - origin.y),
       rotation: layer.rotation + (origin === undefined ? 0 : layer.rotation - origin.rotation),
     };
   });

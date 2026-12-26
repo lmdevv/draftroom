@@ -2,6 +2,7 @@ import { pathToFileURL } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { activePage, LayerId, newLayer, readDesign, type Layer, type Sheet } from "@draftroom/core";
 import { Effect } from "effect";
+import { zoomBy } from "./zoom.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -238,7 +239,7 @@ test("vector paths preserve crisp native geometry, caps, joins, fill rules, and 
   const zoomLabel = button(page, "Actual size");
 
   // Zoom out to ~10%
-  await page.keyboard.type("-----------");
+  await zoomBy(page, 0.1);
   const lowZoomText = await zoomLabel.textContent();
   const lowZoomPercent = Number.parseInt(lowZoomText ?? "0", 10);
   expect(lowZoomPercent).toBeLessThanOrEqual(11);
@@ -253,8 +254,7 @@ test("vector paths preserve crisp native geometry, caps, joins, fill rules, and 
   const box100 = await box(chevronNode);
   expect(box100.width).toBeCloseTo(120, 1);
 
-  // Zoom in to 400%+ (1.25^7 = 4.768 -> 477%)
-  await page.keyboard.type("=======");
+  await page.keyboard.type("==");
   const zoom400Percent = Number.parseInt((await zoomLabel.textContent()) ?? "0", 10);
   expect(zoom400Percent).toBeGreaterThanOrEqual(400);
   const box400 = await box(chevronNode);

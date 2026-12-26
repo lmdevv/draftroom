@@ -21,6 +21,7 @@ import {
 import { Effect, Predicate } from "effect";
 import { expect, test, type Page } from "@playwright/test";
 import { createRemoteImageHandler, remoteImagePath } from "../server/remote-image.ts";
+import { zoomBy } from "./zoom.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -55,7 +56,7 @@ test("a raw HTML paste creates editable stacks and typography with one undo", as
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");
   await button(page, "New document").click();
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   await page.evaluate(async (source) => navigator.clipboard.writeText(source), pass);
   await page.keyboard.press("ControlOrMeta+v");
   const card = object(page, "Field pass");
@@ -511,8 +512,8 @@ test("Duplicate preserves absolute positioning on a pinned clone", async ({ page
   await button(page, "Duplicate").click();
   await expect(label).toHaveCount(2);
   await expect(label.last()).toHaveCSS("position", "absolute");
-  await expect(label.last()).toHaveCSS("left", "55px");
-  await expect(label.last()).toHaveCSS("top", "80px");
+  await expect(label.last()).toHaveCSS("left", "35px");
+  await expect(label.last()).toHaveCSS("top", "60px");
   await button(page, "Undo").click();
   await expect(label).toHaveCount(1);
   await expect(label).toHaveCSS("left", "35px");

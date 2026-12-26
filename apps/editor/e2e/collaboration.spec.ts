@@ -3,6 +3,7 @@ import { Effect, Redacted } from "effect";
 import { fromSheet, LayerId, newLayer, readDesign, type DesignFile } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { createE2eDb, readE2eText } from "./collab-fixture.ts";
+import { zoomBy } from "./zoom.ts";
 
 function starterDoc(): DesignFile {
   const frame = newLayer(LayerId.make("board-1"), "Frame", {
@@ -257,8 +258,8 @@ test.describe("multiplayer collaboration and live presence", () => {
       await expect(pageB.locator("[data-peer-avatar]")).toHaveCount(1);
 
       // Zoom Bob in twice so Bob's viewport zoom differs substantially from Alice's (100% vs 156%).
-      await pageB.getByRole("button", { name: "Zoom in", exact: true }).click();
-      await pageB.getByRole("button", { name: "Zoom in", exact: true }).click();
+      await zoomBy(pageB, 1.25);
+      await zoomBy(pageB, 1.25);
       await expect(pageB.getByRole("button", { name: "Actual size", exact: true })).not.toHaveText(
         "100%",
       );
@@ -310,7 +311,7 @@ test.describe("multiplayer collaboration and live presence", () => {
       await expect(pageA.locator(".presence-following-pill")).toContainText("Following Bob");
 
       // Moving Alice's viewport stops following immediately.
-      await pageA.getByRole("button", { name: "Zoom out", exact: true }).click();
+      await zoomBy(pageA, 0.8);
       await expect(pageA.locator(".presence-following-pill")).toHaveCount(0);
 
       // Presence updates (cursor, selection, cursor chat, follow) NEVER enable Undo!
@@ -327,6 +328,7 @@ test.describe("multiplayer collaboration and live presence", () => {
       await expect(pageB.locator('[data-id="rect-a"]')).toHaveCSS("width", "175px");
 
       // Shift+M again restores Alice's cursor.
+      await pageA.getByTestId("canvas").hover();
       await pageB.keyboard.press("Shift+M");
       await expect(cursorOnB).toBeVisible();
 

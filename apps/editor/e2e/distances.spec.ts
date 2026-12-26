@@ -1,5 +1,6 @@
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { test, expect, type Page } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const paper = {
   ...newLayer(LayerId.make("card"), "Frame", { x: -200, y: -140, width: 400, height: 280 }),
@@ -88,7 +89,8 @@ test("rotated children keep document units at fractional zoom and stop measuring
   page,
 }, info) => {
   await open(page, { ...sheet, layers: [{ ...paper, rotation: 90 }, label, tag, footer] });
-  await button(page, "Zoom in").click();
+  await button(page, "Actual size").click();
+  await zoomBy(page, 1.25);
   await expect(button(page, "Actual size")).toHaveText("125%");
   const target = page.locator('[data-id="tag"]');
   const overlay = guides(page);

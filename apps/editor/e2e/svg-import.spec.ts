@@ -1,4 +1,5 @@
 import { expect, test, type Page, type Locator } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const pennant =
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 20 120 80" width="240" height="160"><title>Pennant</title><g transform="translate(14 24)" fill="#087970"><path id="Banner" d="M0 0H112L76 30L112 62H0Z"/><path id="Stitch" d="M10 11Q42 4 69 24" fill="none" stroke="#ffcd72" stroke-width="3" opacity=".7"/></g></svg>';
@@ -163,7 +164,7 @@ test("drop at the pointer after zoom, including native circles, rounded rectangl
   const source =
     '<svg width="200" height="120" viewBox="0 0 100 100"><g opacity=".8" style="fill:#dd5127" transform="translate(50,50) rotate(30) scale(.8)"><rect x="-50" y="-50" rx="8" width="100" height="100"/><circle r="30" fill="white"/><line x1="-15" x2="15" stroke="black" stroke-width="5"/></g></svg>';
 
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   await drop(page, source);
   await expect(paths(page)).toHaveCount(3);
   const frame = await bounds(root(page));

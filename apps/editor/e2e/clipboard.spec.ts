@@ -116,7 +116,7 @@ test("copy snapshots nested artwork, pastes inside a frame and remaps every ID o
   await expect(clone).toHaveCount(2);
   const all = await layers(page);
   expect(new Set(all.map((item) => item.id)).size).toBe(14);
-  expect(all[10]).toMatchObject({ parent: target.id, x: 53, y: 59, pins: card.pins });
+  expect(all[10]).toMatchObject({ parent: target.id, x: 33, y: 39, pins: card.pins });
   expect(all.slice(11).every((item) => item.parent === all[10]?.id)).toBe(true);
   await page.keyboard.press("Control+z");
   await expect(clone).toHaveCount(1);

@@ -1,5 +1,6 @@
 import { sample } from "../src/sample.ts";
 import { expect, test, type Page, type Locator } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -89,6 +90,12 @@ test("create nested shapes, move, resize, undo a gesture, then reload", async ({
   async function insert(tool: "Ellipse" | "Text", at: number) {
     await button(page, tool).click();
     await page.mouse.click(x + 215, y + at);
+
+    if (tool === "Text") {
+      await page.keyboard.type("Label");
+      await page.keyboard.press("Escape");
+    }
+
     await expect(frame.locator('[data-kind="' + tool + '"] .grip[data-handle="se"]')).toBeVisible();
     await expect(button(page, "Redo")).toBeDisabled();
   }
@@ -141,11 +148,15 @@ test("cursor zoom and space pan preserve the drawing", async ({ page }) => {
   await expect(button(page, "Select")).toHaveAttribute("aria-pressed", "true");
   await expect(button(page, "Undo")).toBeDisabled();
   await page.keyboard.press("Shift+1");
-  await expect(button(page, "Actual size")).toHaveText("100%");
+  const fitted = await box(frame);
+  const area = await box(page.getByTestId("canvas"));
+  expect(fitted.x).toBeGreaterThanOrEqual(area.x);
+  expect(fitted.y).toBeGreaterThanOrEqual(area.y);
+  expect(fitted.y + fitted.height).toBeLessThanOrEqual(area.y + area.height);
 });
 
 test("movement at 125% keeps children local and supports axis constraints", async ({ page }) => {
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   await expect(button(page, "Actual size")).toHaveText("125%");
   const frame = page.locator('[data-kind="Frame"]');
   const child = page.locator('[data-name="FORMA"]');
@@ -160,11 +171,11 @@ test("movement at 125% keeps children local and supports axis constraints", asyn
   await expect(child).toHaveCSS("left", "20px");
   await page.keyboard.press("ArrowDown");
   await expect(frame).toHaveCSS("top", "1px");
-  await page.keyboard.press("-");
+  await zoomBy(page, 0.8);
   await expect(button(page, "Actual size")).toHaveText("100%");
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   await expect(button(page, "Actual size")).toHaveText("125%");
-  await button(page, "Zoom out").click();
+  await zoomBy(page, 0.8);
   await expect(button(page, "Actual size")).toHaveText("100%");
 });
 
@@ -329,7 +340,7 @@ test("fit selection respects input focus, tiny targets and an empty canvas", asy
   await expect(button(page, "Actual size")).toHaveText("800%");
   await button(page, "New document").click();
   await expect(button(page, "Zoom to selection")).toHaveCount(0);
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   await page.keyboard.press("Shift+2");
   await expect(button(page, "Actual size")).toHaveText("125%");
   await page.keyboard.press("ArrowLeft");
@@ -378,7 +389,7 @@ test("fit selection follows a scrolled flex row and fit page skips hidden roots"
     buffer: Buffer.from(JSON.stringify({ ...sample, layers: [...sample.layers, remote, hidden] })),
   });
   await expect(page.locator('[data-id="remote"]')).toBeVisible();
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   await button(page, "Zoom to fit").click();
   const first = await box(page.locator('[data-id="poster"]'));
   const last = await box(page.locator('[data-id="remote"]'));

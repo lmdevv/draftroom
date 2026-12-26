@@ -46,6 +46,8 @@ export function numericShortcut(
   }
 
   if (event.shiftKey) {
+    if (digit === 0) return { kind: "zoom", target: "actual" };
+
     if (digit === 1) return { kind: "zoom", target: "page" };
 
     if (digit === 2) return { kind: "zoom", target: "selection" };

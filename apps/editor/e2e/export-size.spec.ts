@@ -2,6 +2,7 @@ import { buffer } from "node:stream/consumers";
 import { pathToFileURL } from "node:url";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const print = {
   ...newLayer(LayerId.make("print"), "Rectangle", { x: 0, y: 0, width: 320, height: 160 }),
@@ -163,7 +164,7 @@ test("the target uses measured fill dimensions and rotated bounds at any canvas 
   };
 
   await open(page, [parent, child]);
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   await expect(width(page)).toHaveValue("320");
   await expect(height(page)).toHaveValue("520");
   await edit(page, "width", 80);

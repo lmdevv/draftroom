@@ -2,6 +2,7 @@ import { buffer } from "node:stream/consumers";
 import { activePage, LayerId, newLayer, readDesign, type Sheet } from "@draftroom/core";
 import { Effect } from "effect";
 import { expect, test, type Page, type Locator } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const buoy = {
   ...newLayer(LayerId.make("buoy"), "Rectangle", { x: 0, y: 0, width: 80, height: 80 }),
@@ -137,7 +138,7 @@ test("threshold tracks zoom, hidden targets are skipped and a rotated sibling us
   const hidden = { ...marker, id: LayerId.make("hidden"), hidden: true, y: 96 };
   const rotated = { ...marker, height: 40, rotation: 90, y: 120 };
   const first = await open(page, [buoy, hidden, rotated]);
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   await button(page, "Snap to pixels").click();
   const { x, y } = await startDrag(page, first, 0, 120);
   await expect(first).toHaveCSS("top", "96px");

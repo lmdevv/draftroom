@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -83,7 +84,7 @@ test("move and toggle independent paints, undo, reload and reopen exported HTML"
   expect([115, 116, 117]).toContain(blended[1]);
   expect([87, 88, 89]).toContain(blended[2]);
   expect(blended[3]).toBe(255);
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   const box = await tile(page).boundingBox();
 
   if (!box) throw new Error("Missing zoomed layer");
@@ -153,7 +154,7 @@ test("the active gradient uses canvas handles and a moved token still drives CSS
   await page.mouse.up();
   expect(Number(await field(page, "Stop 1 position").inputValue())).toBeGreaterThan(0);
   await page.setViewportSize({ width: 1100, height: 740 });
-  await button(page, "Zoom out").click();
+  await zoomBy(page, 0.8);
   await button(page, "Edit fill 1").evaluate((el) => el.scrollIntoView({ block: "center" }));
   await page.screenshot({ path: info.outputPath("tidepool-gradient.png") });
   await button(page, "Move fill 2 up").click();

@@ -1,5 +1,6 @@
 import { buffer } from "node:stream/consumers";
 import { test, expect, type Locator, type Page } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const beacon = "linear-gradient(90deg,#193548 10%,#f5c65f 50%,#c23b3f 90%)";
 
@@ -99,7 +100,7 @@ test("a rotated nested stop snaps in screen pixels and releases on Control at 12
   page,
 }, info) => {
   await open(page, beacon, true);
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   await mode(page).click();
   const from = await begin(page, stop(page, 1));
   await page.mouse.move(from.x, from.y + 90, { steps: 3 });

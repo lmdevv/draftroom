@@ -26,6 +26,7 @@ import {
   initialOrderKeys,
   isDesign,
   LayerId,
+  mergeUndoEntries,
   newLayer,
   normalizeReplica,
   NumberVariableId,
@@ -1539,4 +1540,50 @@ it("syncs, merges, unsets, and undoes otherStyles independently of sibling layer
 
   assert.strictEqual(afterUndo?.name, "Renamed Card");
   assert.isUndefined(afterUndo?.otherStyles);
+});
+
+it("undoes joined nudges in one step and leaves another person's edit alone", () => {
+  const base = designToReplica(starterDesign());
+  const id = LayerId.make("rect-1");
+
+  const move = (from: Replica, x: number, seq: number) => {
+    const design = replicaToDesign(from);
+
+    const sheet = apply(
+      { version: 1, name: design.name, layers: design.pages[0].layers },
+      { kind: "change", edits: new Map([[id, { x }]]) },
+    );
+
+    const patch = diffReplica(from, withSheet(design, sheet), makeOpId("a", seq));
+
+    return { next: applyPatch(from, patch), entry: captureUndoEntry(from, patch) };
+  };
+
+  const x = (replica: Replica) =>
+    normalizeReplica(replica).pages[0].layers.find((layer) => layer.id === id)?.x;
+
+  const start = x(base);
+  assert.isDefined(start);
+  const first = move(base, start + 1, 1);
+  const second = move(first.next, start + 2, 2);
+  const joined = mergeUndoEntries(first.entry, second.entry);
+  assert.isDefined(joined);
+
+  const { patch, inverse } = buildUndoPatch(second.next, joined, makeOpId("a", 3));
+  const undone = applyPatch(second.next, patch);
+  assert.strictEqual(x(undone), start);
+  const redo = buildUndoPatch(undone, inverse, makeOpId("a", 4));
+  assert.strictEqual(x(applyPatch(undone, redo.patch)), start + 2);
+
+  // Someone else moved the layer after the burst, so the undo keeps their position.
+  const other = move(second.next, start + 40, 5).next;
+  const late = buildUndoPatch(other, joined, makeOpId("a", 6));
+  assert.strictEqual(x(applyPatch(other, late.patch)), start + 40);
+});
+
+it("does not join undo entries that do more than set layer fields", () => {
+  const base = starterDesign();
+  const before = designToReplica(base);
+  const patch = diffReplica(before, { ...base, name: "Renamed" }, makeOpId("a", 1));
+  assert.isUndefined(mergeUndoEntries([], captureUndoEntry(before, patch)));
 });

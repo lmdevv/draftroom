@@ -30,17 +30,29 @@ function pageBounds(scene: Scene) {
   return items.length === 0 ? undefined : enclosingBox(items);
 }
 
+/** "page" is the opening view and never enlarges artwork. "all" fills the window with it. */
+export type FitTarget = "page" | "all" | ReadonlySet<LayerId>;
+
+/** Next power of two in a direction, so 412% steps to 800% or 400%. */
+export function nextZoom(zoom: number, direction: "in" | "out"): number {
+  const power = Math.log2(zoom);
+
+  return clampZoom(
+    2 ** (direction === "in" ? Math.floor(power + 1e-6) + 1 : Math.ceil(power - 1e-6) - 1),
+  );
+}
+
 /** Fit rotated bounds in the measured scene. An empty selection leaves the camera alone. */
 export function fit(
   scene: Scene,
   width: number,
   height: number,
-  target: "page" | ReadonlySet<LayerId>,
+  target: FitTarget,
 ): Camera | undefined {
-  const box = target === "page" ? pageBounds(scene) : selectionBounds(scene, target);
+  const whole = target === "page" || target === "all";
+  const box = whole ? pageBounds(scene) : selectionBounds(scene, target);
 
-  if (box === undefined)
-    return target === "page" ? { x: width / 2, y: height / 2, zoom: 1 } : undefined;
+  if (box === undefined) return whole ? { x: width / 2, y: height / 2, zoom: 1 } : undefined;
 
   // Leave room for the canvas controls above and the taller drawing toolbar below.
   const scale = Math.min((width - 110) / box.width, (height - 145) / box.height);

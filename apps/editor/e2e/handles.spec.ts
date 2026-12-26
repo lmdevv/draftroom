@@ -1,6 +1,7 @@
 import { activePage, LayerId, newLayer, readDesign, type Sheet } from "@draftroom/core";
 import { Effect } from "effect";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const leaf = {
   ...newLayer(LayerId.make("leaf"), "Rectangle", { x: 0, y: 0, width: 160, height: 80 }),
@@ -167,7 +168,7 @@ test("a projected west handle follows a rotated parent at fractional zoom", asyn
   const child = { ...leaf, x: 90, y: 80, parent: board.id, opacity: 0.5 };
   await open(page, [board, child]);
   await page.getByRole("button", { name: "Leaf", exact: true }).click();
-  await page.getByRole("button", { name: "Zoom in", exact: true }).click();
+  await zoomBy(page, 1.25);
   const anchor = await center(grip(page, "e"));
   await expect(grip(page, "w")).toHaveCSS("cursor", "ns-resize");
   await drag(page, "w", 0, -25);

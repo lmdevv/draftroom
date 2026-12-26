@@ -4,6 +4,7 @@ import { pathToFileURL } from "node:url";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { build, transformWithOxc } from "vite";
+import { zoomBy } from "./zoom.ts";
 
 const card = {
   ...newLayer(LayerId.make("label"), "Frame", { x: 0, y: 0, width: 320, height: 128 }),
@@ -75,7 +76,7 @@ for (const [name, value, extension, ratio] of [
     name + " preserves scaled dimensions and the intended background",
     async ({ page }, info) => {
       await open(page, { ...design, layers: [{ ...card, radius: 26 }, stamp, title] });
-      await page.keyboard.press("=");
+      await zoomBy(page, 1.25);
       await format(page).selectOption(value);
       await scale(page).selectOption(String(ratio));
       await page.locator(".export-controls").scrollIntoViewIfNeeded();

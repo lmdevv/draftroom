@@ -29,6 +29,7 @@ import {
   applyPatch,
   buildUndoPatch,
   captureUndoEntry,
+  mergeUndoEntries,
   changePage,
   changeBreakpoint,
   changeColorToken,
@@ -93,20 +94,51 @@ import { commentStore } from "./comment-store.ts";
 const ROOM_FILE_SWITCH_NOTICE =
   "Leave the collaborative room before opening, creating, or switching files.";
 
-type HistoryEntry =
-  | {
-      readonly kind: "snapshot";
-      readonly design: DesignFile;
-      readonly fileId: FileId;
-      readonly returnPage: PageId;
-    }
-  | {
-      readonly kind: "patch";
-      readonly fileId: FileId;
-      readonly returnPage: PageId;
-      readonly beforePage: PageId;
-      readonly deltas: readonly RegisterDelta[];
-    };
+/** Quick repeats of the same edit, such as nudges, share one undo step. */
+const mergeWindowMs = 1000;
+
+type HistoryMark = {
+  /** Layers selected when this state was left, restored with it. */
+  readonly selection: readonly LayerId[];
+  readonly merge?: { readonly key: string; readonly at: number };
+};
+
+type HistoryEntry = HistoryMark &
+  (
+    | {
+        readonly kind: "snapshot";
+        readonly design: DesignFile;
+        readonly fileId: FileId;
+        readonly returnPage: PageId;
+      }
+    | {
+        readonly kind: "patch";
+        readonly fileId: FileId;
+        readonly returnPage: PageId;
+        readonly beforePage: PageId;
+        readonly deltas: readonly RegisterDelta[];
+      }
+  );
+
+let selected: readonly LayerId[] = [];
+
+function mark(merge: string | undefined): HistoryMark {
+  return merge === undefined
+    ? { selection: selected }
+    : { selection: selected, merge: { key: merge, at: Date.now() } };
+}
+
+/** The newest entry when it belongs to the same burst of edits. Undo and redo end a burst. */
+function burst(current: State, merge: string | undefined): HistoryEntry | undefined {
+  const last = current.past.at(-1);
+
+  return merge !== undefined &&
+    last?.merge?.key === merge &&
+    current.future.length === 0 &&
+    Date.now() - last.merge.at < mergeWindowMs
+    ? last
+    : undefined;
+}
 
 function project(design: DesignFile): Sheet {
   return { version: 1, name: design.name, layers: activePage(design).layers };
@@ -231,13 +263,20 @@ function switchTo(current: State, target: FileEntry) {
   };
 }
 
-function record(current: State, design: DesignFile, fileChange = false, syncFrom?: Replica | null) {
+function record(
+  current: State,
+  design: DesignFile,
+  fileChange = false,
+  syncFrom?: Replica | null,
+  merge?: string,
+) {
   if (fileChange) {
     if (collab.isCollaborative()) {
       return Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE });
     }
 
     const entry: HistoryEntry = {
+      ...mark(undefined),
       kind: "snapshot",
       design: current.design,
       fileId: current.directory.current.id,
@@ -257,7 +296,10 @@ function record(current: State, design: DesignFile, fileChange = false, syncFrom
 
   // Outside a collaborative room, keep exact document snapshots without running diffReplica or normalizeReplica.
   if (!collab.isCollaborative()) {
+    const joined = burst(current, merge);
+
     const entry: HistoryEntry = {
+      ...mark(merge),
       kind: "snapshot",
       design: current.design,
       fileId: current.directory.current.id,
@@ -270,7 +312,13 @@ function record(current: State, design: DesignFile, fileChange = false, syncFrom
         design,
         replica: null,
         sheet: project(design),
-        past: [...current.past.slice(-99), entry],
+        past:
+          joined?.kind === "snapshot"
+            ? [
+                ...current.past.slice(0, -1),
+                { ...joined, ...mark(merge), selection: joined.selection },
+              ]
+            : [...current.past.slice(-99), entry],
         future: [],
       },
       current,
@@ -299,12 +347,17 @@ function record(current: State, design: DesignFile, fileChange = false, syncFrom
 
   if (outgoing.ops.length > 0) collab.enqueueLocalPatch(outgoing);
 
+  const joined = burst(current, merge);
+
+  const combined = joined?.kind === "patch" ? mergeUndoEntries(joined.deltas, deltas) : undefined;
+
   const entry: HistoryEntry = {
+    ...mark(merge),
     kind: "patch",
     fileId: current.directory.current.id,
     returnPage: design.activePageId,
     beforePage: current.design.activePageId,
-    deltas,
+    deltas: combined ?? deltas,
   };
 
   return persist(
@@ -313,19 +366,19 @@ function record(current: State, design: DesignFile, fileChange = false, syncFrom
       design,
       replica: nextReplica,
       sheet: project(design),
-      past: [...current.past.slice(-99), entry],
+      past: [...(combined ? current.past.slice(0, -1) : current.past.slice(-99)), entry],
       future: [],
     },
     current,
   );
 }
 
-function replace(current: State, sheet: Sheet, syncFrom?: Replica | null) {
+function replace(current: State, sheet: Sheet, syncFrom?: Replica | null, merge?: string) {
   const next = withSheet(current.design, sheet);
 
   return next === current.design
     ? Effect.succeed({ ...current, message: "Edit the main component to change its structure." })
-    : record(current, reconcileTokens(next, current.design), false, syncFrom);
+    : record(current, reconcileTokens(next, current.design), false, syncFrom, merge);
 }
 
 /** A second digit can replace the first only while its exact revision is current. */
@@ -462,7 +515,11 @@ function viewPage(id: PageId) {
   );
 }
 
-function step(forward: boolean) {
+/** Returns the layers to select again, or undefined when nothing was undone or redone. */
+function step(forward: boolean): readonly LayerId[] | undefined {
+  const before = Effect.runSync(SubscriptionRef.get(state));
+  const latest = (forward ? before.future : before.past).at(-1);
+
   Effect.runSync(
     SubscriptionRef.updateEffect(state, (current) => {
       const from = forward ? current.future : current.past;
@@ -472,6 +529,7 @@ function step(forward: boolean) {
 
       if (entry.kind === "snapshot") {
         const previous: HistoryEntry = {
+          ...mark(undefined),
           kind: "snapshot",
           design: changePage(current.design, { kind: "select", id: entry.returnPage }),
           fileId: current.directory.current.id,
@@ -518,6 +576,7 @@ function step(forward: boolean) {
       const nextDesign = normalizeReplica(nextReplica, entry.beforePage);
 
       const flipped: HistoryEntry = {
+        ...mark(undefined),
         kind: "patch",
         fileId: current.directory.current.id,
         returnPage: entry.beforePage,
@@ -538,6 +597,10 @@ function step(forward: boolean) {
       );
     }),
   );
+
+  const after = Effect.runSync(SubscriptionRef.get(state));
+
+  return latest === undefined || after.design === before.design ? undefined : latest.selection;
 }
 
 function report(message: string) {
@@ -1197,6 +1260,7 @@ function convertHistoryForRoom(current: State): ConvertedRoomHistory {
     const deltas = captureUndoEntry(rBefore, patch);
 
     convertedPastReversed.push({
+      selection: entry.selection,
       kind: "patch",
       fileId,
       returnPage: afterDesign.activePageId,
@@ -1225,6 +1289,7 @@ function convertHistoryForRoom(current: State): ConvertedRoomHistory {
     const deltas = captureUndoEntry(rTarget, reversePatch);
 
     convertedFutureReversed.push({
+      selection: entry.selection,
       kind: "patch",
       fileId,
       returnPage: prevDesign.activePageId,
@@ -1334,6 +1399,7 @@ export const session = {
 
             if (Option.isNone(parsed)) continue;
             decoded.push({
+              selection: [],
               kind: "snapshot",
               design: parsed.value,
               fileId,
@@ -1572,14 +1638,21 @@ export const session = {
         }),
       ),
     ),
-  dispatch: (command: Command) =>
+  /** Undo entries remember the selection, so the view reports every change to it. */
+  select: (ids: ReadonlySet<LayerId>) => {
+    selected = [...ids];
+  },
+  /** Edits that share a merge key within a second become one undo step. */
+  dispatch: (command: Command, merge?: string) =>
     Effect.runSync(
       SubscriptionRef.updateEffect(state, (current) =>
         commit(current.sheet, command).pipe(
           Effect.matchEffect({
             onFailure: () => Effect.succeed({ ...current, message: "Invalid edit" }),
             onSuccess: (sheet) =>
-              sheet === current.sheet ? Effect.succeed(current) : replace(current, sheet),
+              sheet === current.sheet
+                ? Effect.succeed(current)
+                : replace(current, sheet, undefined, merge),
           }),
         ),
       ),

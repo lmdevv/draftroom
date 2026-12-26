@@ -16,7 +16,8 @@ const commands = [
     axis: "x",
     mode: "center",
     name: "Align horizontal centers",
-    key: "H",
+    key: "S",
+    shift: true,
     icon: AlignCenterVertical,
   },
   { axis: "x", mode: "end", name: "Align right", key: "D", icon: AlignEndVertical },
@@ -25,7 +26,8 @@ const commands = [
     axis: "y",
     mode: "center",
     name: "Align vertical centers",
-    key: "V",
+    key: "W",
+    shift: true,
     icon: AlignCenterHorizontal,
   },
   { axis: "y", mode: "end", name: "Align bottom", key: "S", icon: AlignEndHorizontal },
@@ -47,11 +49,13 @@ const commands = [
 
 /** Match physical keys so an Option-generated character can still trigger its command. */
 export function arrangementShortcut(event: KeyboardEvent): Arrangement | undefined {
-  if (!event.altKey || event.metaKey || event.shiftKey || event.getModifierState("AltGraph"))
-    return undefined;
+  if (!event.altKey || event.metaKey || event.getModifierState("AltGraph")) return undefined;
 
   return commands.find(
-    (item) => event.code === "Key" + item.key && event.ctrlKey === (item.mode === "distribute"),
+    (item) =>
+      event.code === "Key" + item.key &&
+      event.shiftKey === "shift" in item &&
+      event.ctrlKey === (item.mode === "distribute"),
   );
 }
 
@@ -66,7 +70,9 @@ export function ArrangeControls({ distribute, arrange }: ArrangeControlsProps) {
     <fieldset aria-label="Arrange layers" className="arrange">
       {commands.map((item) => {
         const { name, icon: Icon, mode, key } = item;
-        const shortcut = (mode === "distribute" ? "Control+Alt+" : "Alt+") + key;
+
+        const shortcut =
+          (mode === "distribute" ? "Control+Alt+" : "shift" in item ? "Alt+Shift+" : "Alt+") + key;
 
         return (
           <button

@@ -2642,6 +2642,28 @@ function captureTokenUndoDelta<Id extends string, Value>(
 }
 
 /**
+ * Joins two consecutive undo entries that only set layer fields. The first restore value and the
+ * last expected value survive for each field. Returns undefined when either entry does more.
+ */
+export function mergeUndoEntries(
+  first: readonly RegisterDelta[],
+  second: readonly RegisterDelta[],
+): readonly RegisterDelta[] | undefined {
+  type FieldDelta = Extract<RegisterDelta, { kind: "layer.field" }>;
+
+  const merged = new Map<string, FieldDelta>();
+
+  for (const delta of [...first, ...second]) {
+    if (delta.kind !== "layer.field") return undefined;
+    const key = delta.id + "/" + delta.field;
+    const earlier = merged.get(key);
+    merged.set(key, earlier === undefined ? delta : { ...delta, restore: earlier.restore });
+  }
+
+  return [...merged.values()];
+}
+
+/**
  * Capture the per-register undo deltas for a local `SyncPatch` applied to `before`.
  */
 export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly RegisterDelta[] {

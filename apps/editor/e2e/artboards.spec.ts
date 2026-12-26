@@ -1,5 +1,6 @@
 import { LayerId, newLayer, type Layer, type Sheet } from "@draftroom/core";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const north: Layer = {
   ...newLayer(LayerId.make("north"), "Frame", { x: 0, y: 0, width: 380, height: 280 }),
@@ -244,7 +245,7 @@ test("caption size survives zoom, transparent artwork and cancellation of a drag
   await page.evaluate(() => document.fonts.ready);
   const initial = await bounds(caption);
   const before = await saved(page);
-  await page.keyboard.press("-");
+  await zoomBy(page, 0.8);
   const smaller = await bounds(caption);
   expect(smaller.height).toBeCloseTo(initial.height, 1);
   expect(smaller.width).toBeCloseTo(initial.width, 1);

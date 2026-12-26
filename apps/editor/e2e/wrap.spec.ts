@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { zoomBy } from "./zoom.ts";
 
 const sheetFrame = {
   ...newLayer(LayerId.make("canvas"), "Frame", { x: 0, y: 0, width: 480, height: 375 }),
@@ -146,7 +147,7 @@ test("wrap a rotated pair in a transparent frame at zoom and toggle its fill", a
       stripe,
     ],
   });
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   await selectCards(page);
   const before = await bounds(node(page, "star"));
   const other = await bounds(node(page, "moon"));
@@ -251,7 +252,7 @@ test("removing flex on a rotated, zoomed and scrolled stack preserves its visibl
       stripe,
     ],
   });
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   const viewport = node(page, "canvas").locator(":scope > .contents");
   await viewport.evaluate((element) => {
     element.scrollLeft = 95;

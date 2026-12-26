@@ -148,7 +148,7 @@ test("Duplicate repeats the last drag offset and compounds rotation until select
   await page.screenshot({ path: info.outputPath("dup-repeat.png") });
   await original.click();
   await page.keyboard.press("Control+d");
-  expect((await saved(page)).at(-1)).toMatchObject({ x: 20, y: 20, rotation: 0 });
+  expect((await saved(page)).at(-1)).toMatchObject({ x: 0, y: 0, rotation: 0 });
 });
 
 test("a title drag copies selected branches with independent IDs and hidden descendants", async ({
@@ -290,12 +290,12 @@ test("moving the selected duplicate sets the next copy's full offset", async ({ 
   await page.keyboard.press("Control+d");
   const tags = page.locator('[data-name="Tag"]');
   await expect(tags).toHaveCount(2);
-  await startDrag(page, tags.last(), 85, 6);
+  await startDrag(page, tags.last(), 112, 36);
   await page.mouse.up();
   await page.keyboard.press("Control+d");
   expect((await saved(page)).map(({ x, y }) => [x, y])).toEqual([
     [0, 0],
-    [105, 26],
-    [210, 52],
+    [112, 36],
+    [224, 72],
   ]);
 });

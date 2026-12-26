@@ -13,6 +13,7 @@ import {
 } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { createE2eDb, mirrorE2eShot, readE2eText } from "./collab-fixture.ts";
+import { zoomBy } from "./zoom.ts";
 
 const CreatedExpiryRoomSchema = Schema.Struct({
   roomId: RoomId,
@@ -183,7 +184,7 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
       // Viewer can zoom, select layer, inspect CSS, and export, but cannot delete or edit.
       const zoomReadout = pageGuest.getByRole("button", { name: "Actual size", exact: true });
       const initialZoom = await zoomReadout.textContent();
-      await pageGuest.getByRole("button", { name: "Zoom in", exact: true }).click();
+      await zoomBy(pageGuest, 1.25);
       expect(await zoomReadout.textContent()).not.toBe(initialZoom);
 
       await pageGuest.getByRole("button", { name: "Card A", exact: true }).click();

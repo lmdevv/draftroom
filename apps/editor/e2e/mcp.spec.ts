@@ -15,6 +15,7 @@ import { button, enable, invoke } from "./mcp-client.ts";
 import { expect, test } from "@playwright/test";
 import { Redacted, Schema } from "effect";
 import { transformWithOxc } from "vite";
+import { zoomBy } from "./zoom.ts";
 
 test("MCP reads live nested layers, measured styles, selection and viewport across document changes", async ({
   page,
@@ -126,10 +127,10 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
       ],
     });
     await button(page, "Talk").click();
-    await page.keyboard.press("=");
+    await zoomBy(page, 1.25);
     expect(await get("get_selection")).toMatchObject({
       selection: [{ id: talkId, name: "Talk" }],
-      viewport: { zoom: 1.25 },
+      viewport: { zoom: expect.closeTo(1.25) },
     });
     const args = { nodeIds: [talkId] };
     expect(await get("get_computed_styles", args)).toMatchObject({
@@ -176,6 +177,8 @@ test("MCP reads live nested layers, measured styles, selection and viewport acro
     });
 
     expect(unknown.isError).toBe(true);
+    expect(await get("get_selection")).toMatchObject({ selection: [{ id: talkId }] });
+    await page.keyboard.press("Shift+Escape");
     expect(await get("get_selection")).toMatchObject({ selection: [] });
   } finally {
     await client.close();
@@ -1027,7 +1030,7 @@ test("MCP manages page icons and dividers atomically without changing the active
   page,
 }, info) => {
   await page.goto("/");
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   await button(page, "FORMA").click();
   const { client } = await enable(page, true);
   let downloadPath: string;
@@ -1051,7 +1054,7 @@ test("MCP manages page icons and dividers atomically without changing the active
     expect(view).toMatchObject({
       page: { id: "canvas" },
       selection: [{ name: "FORMA" }],
-      viewport: { zoom: 1.25 },
+      viewport: { zoom: expect.closeTo(1.25) },
     });
     const proof = await invoke(client, "create_page", { name: "Proofs", icon: "design" });
     const proofId = createdId(proof).pageId;
@@ -1251,7 +1254,7 @@ test("inactive MCP layout, JSX and PNG match the opened canvas and release the t
       renderErrors.push(message.text());
   });
   await page.goto("/");
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   await button(page, "FORMA").click();
   const { client } = await enable(page, true);
 

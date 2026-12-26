@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const original = "72px 12px 54px 0px";
 
@@ -42,7 +43,7 @@ test("independent corners clip child hits at any zoom, survive undo and reopen",
     });
 
   expect(await hit()).toEqual([undefined, "Panel"]);
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   expect(await hit()).toEqual([undefined, "Panel"]);
   const corner = page.getByLabel("Bottom left radius");
   await corner.fill("120");

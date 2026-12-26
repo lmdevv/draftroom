@@ -7,7 +7,7 @@ import {
   type Point,
   type Sheet,
 } from "@draftroom/core";
-import { axis, contentOffset, duplicateOffset, type Scene } from "./geometry.ts";
+import { axis, contentOffset, pasteOffset, type Scene } from "./geometry.ts";
 import { freezeFill } from "./sizing.ts";
 import { enclosingBox, relativePose } from "./hierarchy.ts";
 
@@ -70,8 +70,8 @@ function destination(
   return {
     parent: target.parent,
     center: {
-      x: bounds.x + bounds.width / 2 + duplicateOffset,
-      y: bounds.y + bounds.height / 2 + duplicateOffset,
+      x: bounds.x + bounds.width / 2 + pasteOffset,
+      y: bounds.y + bounds.height / 2 + pasteOffset,
     },
   };
 }

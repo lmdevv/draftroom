@@ -1,6 +1,7 @@
 import { buffer } from "node:stream/consumers";
 import { LayerId, newLayer, type Sheet, type LayoutGuide } from "@draftroom/core";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const deck = {
   ...newLayer(LayerId.make("deck"), "Frame", { x: 0, y: 0, width: 540, height: 360 }),
@@ -125,7 +126,7 @@ test("rows and columns follow the inner frame through pan and zoom", async ({ pa
   await page.mouse.move(before.x + 80, before.y + 80);
   await page.mouse.wheel(38, 62);
   await expect.poll(async () => (await bounds(frame)).y).toBeLessThan(before.y);
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   const after = await bounds(frame);
   const scale = after.width / deck.width;
   expect(scale).toBeCloseTo(1.25);

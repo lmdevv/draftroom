@@ -1,6 +1,7 @@
 import { buffer } from "node:stream/consumers";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -99,7 +100,7 @@ test("an ancestor's opacity leaves a rotated child clipped and aligned with its 
     buffer: Buffer.from(JSON.stringify(sheet)),
   });
   await button(page, "Ticket").click();
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   await page.keyboard.press("Control+Period");
   await page.mouse.move(20, 90);
   expect(await selectionPixels(page)).toBe(0);
@@ -166,5 +167,7 @@ test("selections follow flex sizing across opacity changes and undo", async ({ p
   await expect(bounds).toHaveCount(2);
   await button(page, "Undo").click();
   await expect(ribbon).toHaveCSS("opacity", "1");
-  await expect(bounds).toHaveCount(0);
+  // Undo brings back the selection that the edit was made with.
+  await expect(bounds).toHaveCount(1);
+  expect(await bounds.boundingBox()).toEqual(position);
 });

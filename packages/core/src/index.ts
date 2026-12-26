@@ -481,6 +481,7 @@ export {
   canonicalDesignJson,
   canonicalJson,
   captureUndoEntry,
+  mergeUndoEntries,
   designToReplica,
   diffDesigns,
   diffReplica,

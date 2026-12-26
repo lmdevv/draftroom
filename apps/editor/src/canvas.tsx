@@ -1,4 +1,4 @@
-import { Predicate } from "effect";
+import { Predicate, Struct } from "effect";
 import { usePen } from "./pen.tsx";
 import { stageBackgroundStyle } from "./page-fill-controls.tsx";
 import { InlineText } from "./rich-text.tsx";
@@ -21,7 +21,6 @@ import {
   apply,
   hasVisibleFilters,
   LayerId,
-  newLayer,
   editableRoots,
   toWorld,
   zoomAt,
@@ -47,6 +46,7 @@ import { flowInsertion } from "./flow-insertion.ts";
 import { transformSelection, type TransformHandle } from "./handle-motion.ts";
 import { TransformHandles, handleAt } from "./transform-handles.tsx";
 import { selectionBounds, visibleRootIds, visibleWorldBounds } from "./viewport.ts";
+import { drawnLayer } from "./drawn-layer.ts";
 import { gradientDrag } from "./gradient-handles.tsx";
 import { flexLayoutOf, type SpacingHandleKind } from "./spacing-handles.ts";
 import { spacingDrag } from "./spacing-handles.tsx";
@@ -93,6 +93,7 @@ type Gesture =
   | ({ scene: Scene; pixels: ReturnType<typeof pixelSnapping> } & (
       | {
           kind: "reorder";
+          alone: LayerId | undefined;
           start: Point;
           id: LayerId;
           moving: ReadonlyMap<LayerId, Layer>;
@@ -102,6 +103,7 @@ type Gesture =
       | { kind: "draw"; start: Point; draft: Layer; zoom: number }
       | {
           kind: "move" | "title";
+          alone: LayerId | undefined;
           snap: ReturnType<typeof guideSession>;
           start: Point;
           id: LayerId;
@@ -176,7 +178,13 @@ function movement(
 
     if (travel < 3) return { kind: "add", layers: [draft] };
 
-    return { kind: "add", layers: [{ ...draft, ...pixels.draw(start, at, shift) }] };
+    const drawn = { ...draft, ...pixels.draw(start, at, shift) };
+
+    return {
+      kind: "add",
+      // Dragging sets the text box. A click lets it grow with the words.
+      layers: [draft.kind === "Text" ? Struct.omit(drawn, ["widthSizing", "heightSizing"]) : drawn],
+    };
   }
 
   if (gesture.kind === "transform") {
@@ -409,8 +417,21 @@ export function Canvas({
     fresh,
   });
 
-  const pending = drop?.motion ?? pen.preview;
-  const [editing, setEditing] = useState<{ kind: "title" | "text"; id: LayerId } | null>(null);
+  const [editing, setEditing] = useState<
+    | { kind: "title" | "text"; id: LayerId }
+    // New text stays out of the document and its history until it has content.
+    | { kind: "text"; id: LayerId; draft: Layer }
+    | null
+  >(null);
+
+  const typed = editing !== null && "draft" in editing ? editing.draft : null;
+
+  const typing = useMemo(
+    () => (typed === null ? null : ({ kind: "add", layers: [typed] } as const)),
+    [typed],
+  );
+
+  const pending = drop?.motion ?? pen.preview ?? typing;
 
   const editor: InlineTextEditor | null = useMemo(
     () =>
@@ -422,14 +443,21 @@ export function Canvas({
               <InlineText
                 layer={layer}
                 finish={(patch) => {
-                  if (patch)
+                  if ("draft" in editing) {
+                    const text = patch?.text ?? "";
+
+                    if (text !== "") {
+                      session.dispatch({ kind: "add", layers: [{ ...editing.draft, ...patch }] });
+                      setSelection(new Set([layer.id]));
+                    }
+                  } else if (patch)
                     session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
                   setEditing(null);
                 }}
               />
             ),
           },
-    [editing],
+    [editing, setSelection],
   );
 
   const previewDoc = useMemo(
@@ -901,19 +929,7 @@ export function Canvas({
     if (!title && tool !== "Select") {
       const parent = hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null);
       const origin = insideParent(scene, parent, at);
-      const width = tool === "Text" ? 180 : 100;
-      const height = tool === "Text" ? 40 : 100;
-
-      const draft = newLayer(
-        fresh(),
-        tool,
-        {
-          ...pixels.point({ x: origin.x - width / 2, y: origin.y - height / 2 }),
-          width,
-          height,
-        },
-        parent,
-      );
+      const draft = drawnLayer(fresh(), tool, origin, parent, pixels.point);
 
       start({ kind: "draw", draft, start: origin, scene, pixels, zoom: camera.zoom });
 
@@ -951,6 +967,8 @@ export function Canvas({
     if (e.shiftKey || !selection.has(hit.id)) setSelection(next);
 
     if (!next.has(hit.id)) return;
+    // Pressing one of several selected layers may start a drag of them all. A plain click keeps only that layer.
+    const alone = !e.shiftKey && selection.size > 1 && selection.has(hit.id) ? hit.id : undefined;
 
     if (hit.parent !== null) {
       const direction = flowAxis(scene.byId.get(hit.parent), hit);
@@ -958,6 +976,7 @@ export function Canvas({
       if (direction !== undefined) {
         start({
           kind: "reorder",
+          alone,
           start: at,
           scene,
           pixels,
@@ -994,6 +1013,7 @@ export function Canvas({
     const moving = new Map(layers.map((item) => [item.id, item]));
     start({
       kind: title ? "title" : "move",
+      alone,
       id: grabbed.id,
       moving,
       snap: guideSession(scene, new Set(moving.keys()), camera.zoom, showGuides),
@@ -1160,6 +1180,20 @@ export function Canvas({
     else if (gesture.kind === "draw" || pending !== null || hadMotion) {
       const command = drag(gesture, e)?.motion ?? null;
 
+      if (gesture.kind === "draw" && gesture.draft.kind === "Text") {
+        const [draft] = command?.kind === "add" ? command.layers : [];
+
+        if (draft !== undefined) {
+          setSelection(new Set());
+          setEditing({ kind: "text", id: draft.id, draft });
+          choose("Select");
+        }
+
+        cancel();
+
+        return;
+      }
+
       if (command?.kind === "copy") commitCopies(command);
       else if (command !== null) session.dispatch(command);
 
@@ -1167,7 +1201,8 @@ export function Canvas({
         setSelection(new Set([gesture.draft.id]));
         choose("Select");
       }
-    }
+    } else if ("alone" in gesture && gesture.alone !== undefined)
+      setSelection(new Set([gesture.alone]));
 
     cancel();
   }

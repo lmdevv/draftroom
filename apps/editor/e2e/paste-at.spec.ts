@@ -1,6 +1,7 @@
 import { activePage, readDesign, LayerId, newLayer, type Sheet, type Layer } from "@draftroom/core";
 import { Effect } from "effect";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const seal = {
   ...newLayer(LayerId.make("seal"), "Frame", { x: 0, y: 65, width: 80, height: 60 }),
@@ -188,7 +189,7 @@ test("context commands work at 125% under a rotated, scrolled frame with a borde
     inside,
     stripe,
   ]);
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   await node(page, "board")
     .locator(":scope > .contents")
     .evaluate((el) => {

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign, activePage } from "@draftroom/core";
+import { zoomBy } from "./zoom.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -29,7 +30,7 @@ test("pages isolate layer trees, camera and selection and survive download, reop
   await page.goto("/");
   await expect(tab(page, "Canvas")).toHaveAttribute("aria-current", "page");
   const poster = page.locator('[data-id="poster"]');
-  await button(page, "Zoom in").click();
+  await zoomBy(page, 1.25);
   await page.keyboard.press("Shift+ArrowRight");
   await expect(button(page, "Actual size")).toHaveText("125%");
   const original = await poster.boundingBox();
@@ -51,7 +52,7 @@ test("pages isolate layer trees, camera and selection and survive download, reop
   await page.mouse.up();
   const circle = page.locator('[data-kind="Ellipse"]');
   await expect(circle).toHaveCount(1);
-  await button(page, "Zoom out").click();
+  await zoomBy(page, 0.8);
   await expect(button(page, "Actual size")).toHaveText("80%");
   const second = await circle.boundingBox();
   await tab(page, "Canvas").click();

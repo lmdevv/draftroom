@@ -1,6 +1,13 @@
 import { paintEditsAt, paintLayer, primaryIndex, orderedFills } from "./fill-stack.ts";
 import { Effect, Predicate, Result } from "effect";
-import { GeneratePanel } from "./generate-panel.tsx";
+import { type GenerateHandle, GeneratePanel } from "./generate-panel.tsx";
+import {
+  type EditCommand,
+  editShortcut,
+  neighbor,
+  type TravelCommand,
+  travelShortcut,
+} from "./command-shortcuts.ts";
 import { placeArtwork } from "./generate-image.ts";
 import { imageTypes } from "./import-image.ts";
 import { isGradient } from "./gradients.ts";
@@ -100,9 +107,10 @@ import { resizeShortcut } from "./resize-controls.tsx";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
 import { freezeFill } from "./sizing.ts";
 import { wrapLayers, removeAutoLayout, relativePose, relocate } from "./hierarchy.ts";
-import { fit } from "./viewport.ts";
+import { type FitTarget, nextZoom, fit } from "./viewport.ts";
 import type { CopyCommit } from "./drag-copy.ts";
 import {
+  ancestry,
   axis,
   copies,
   duplicateOrigins,
@@ -332,6 +340,7 @@ function Editor() {
   const main = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const images = useRef<HTMLInputElement>(null);
+  const generator = useRef<GenerateHandle>(null);
   const layerName = useRef<HTMLInputElement>(null);
   const opacityEntry = useRef<OpacityEntry | undefined>(undefined);
   const temporaryNavigation = navigation?.mode ?? null;
@@ -375,10 +384,10 @@ function Editor() {
     );
   }
 
-  function center(target: "page" | ReadonlySet<LayerId>) {
+  function center(target: FitTarget) {
     const element = main.current;
 
-    if (element === null || (target !== "page" && target.size === 0)) return;
+    if (element === null || (target !== "page" && target !== "all" && target.size === 0)) return;
     const scene = indexScene(session.get().sheet, element);
 
     const next = fit(scene, element.clientWidth, element.clientHeight, target);
@@ -570,6 +579,8 @@ function Editor() {
     commentStore.setThreadStatus(threadId, "open");
   }, []);
 
+  useLayoutEffect(() => session.select(selection), [selection]);
+
   useEffect(() => {
     const stage = main.current;
 
@@ -667,6 +678,11 @@ function Editor() {
 
     for (const [id, view] of saved) saved.set(id, shift(view));
     setCamera(shift);
+  }
+
+  /** Buttons and keys move between powers of two: 50%, 100%, 200%. */
+  function stepZoom(direction: "in" | "out") {
+    zoom(nextZoom(camera.zoom, direction) / camera.zoom);
   }
 
   function zoom(factor: number) {
@@ -795,10 +811,12 @@ function Editor() {
   }
 
   function step(forward: boolean) {
-    if (forward) session.redo();
-    else session.undo();
+    const restored = forward ? session.redo() : session.undo();
 
-    if (session.get().sheet.layers !== sheet.layers) clear();
+    if (restored === undefined) return;
+    const present = new Set(session.get().sheet.layers.map((layer) => layer.id));
+    clear();
+    setSelection(new Set(restored.filter((id) => present.has(id))));
   }
 
   function setAbsolute(layer: Layer, mode: "flow" | "absolute") {
@@ -916,6 +934,69 @@ function Editor() {
     movable.length > 1 || (selection.size === 1 && movable.length === 1 && parent !== undefined);
 
   const canDistribute = movable.length >= 3;
+
+  function travel(command: TravelCommand) {
+    if (command === "toggle-comments") {
+      if (!commentsHidden) {
+        setActiveThreadId(null);
+        setPendingComposer(null);
+      }
+
+      setCommentsHidden(!commentsHidden);
+    } else if (command === "next-page" || command === "previous-page") {
+      const target = neighbor(
+        design.pages,
+        design.pages.find((item) => item.id === design.activePageId),
+        command === "next-page" ? 1 : -1,
+      );
+
+      if (target === undefined || target.id === design.activePageId) return;
+
+      if (viewer) session.viewPage(target.id);
+      else session.pageCommand({ kind: "select", id: target.id });
+    } else {
+      const artboards = tree.children.get(null)?.filter(isVisibleArtboard) ?? [];
+      const current = first && ancestry(tree, first.id).at(-1);
+
+      const next = neighbor(
+        artboards,
+        artboards.find((item) => item.id === (current?.id ?? first?.id)),
+        command === "next-artboard" ? 1 : -1,
+      );
+
+      if (next !== undefined) jump(next);
+    }
+  }
+
+  function runEdit(command: EditCommand) {
+    if (command === "create-image" || command === "create-vector") {
+      generator.current?.open(command === "create-image" ? "png" : "svg");
+
+      return;
+    }
+
+    if (command === "wrap-frame") {
+      wrap("frame");
+
+      return;
+    }
+
+    if (first === undefined || selection.size !== 1) return;
+
+    if (command === "toggle-absolute") {
+      if (axis(parent) !== undefined)
+        setAbsolute(first, flowAxis(parent, first) === undefined ? "flow" : "absolute");
+    } else if (command === "create-component") {
+      const plain = first.kind === "Frame" && first.group !== true;
+
+      if (plain && first.componentId === undefined && first.variantOf === undefined)
+        session.component({ kind: "promote", id: first.id });
+    } else {
+      const root = ancestry(tree, first.id).find((item) => item.instanceOf !== undefined);
+
+      if (root !== undefined) session.component({ kind: "detach", id: root.id });
+    }
+  }
 
   function swapSelectionPaints() {
     if (hasActiveGesture()) return;
@@ -1489,6 +1570,16 @@ function Editor() {
       return;
     }
 
+    const destination = travelShortcut(e);
+
+    if (destination !== undefined) {
+      e.preventDefault();
+
+      if (!e.repeat && !hasActiveGesture()) travel(destination);
+
+      return;
+    }
+
     if (viewer) {
       if (command && e.shiftKey && !e.altKey && e.code === "KeyD") {
         e.preventDefault();
@@ -1536,7 +1627,7 @@ function Editor() {
         return;
       }
 
-      if (command && !e.altKey && !e.shiftKey && (e.key === "'" || e.code === "Quote")) {
+      if (!e.altKey && command !== e.shiftKey && (e.key === "'" || e.code === "Quote")) {
         e.preventDefault();
 
         if (!e.repeat) setShowGrid((enabled) => !enabled);
@@ -1560,7 +1651,7 @@ function Editor() {
         if (e.repeat || hasActiveGesture()) return;
 
         if (numeric.target === "actual") zoom(1 / camera.zoom);
-        else center(numeric.target === "selection" ? selection : "page");
+        else center(numeric.target === "selection" ? selection : "all");
 
         return;
       }
@@ -1610,8 +1701,8 @@ function Editor() {
         return;
       }
 
-      if (key === "+" || key === "=") zoom(1.25);
-      else if (key === "-") zoom(0.8);
+      if (key === "+" || key === "=") stepZoom("in");
+      else if (key === "-") stepZoom("out");
       else if ((command || e.shiftKey) && key === "escape") clear();
       else if (command) {
         if (key === "a") setSelection(navigate(tree, selection, e.shiftKey ? "others" : "all"));
@@ -1717,12 +1808,12 @@ function Editor() {
       return;
     }
 
-    if (command && !e.altKey && (e.key === "'" || e.code === "Quote")) {
+    if ((command || e.shiftKey) && !e.altKey && (e.key === "'" || e.code === "Quote")) {
       e.preventDefault();
 
       if (e.repeat) return;
 
-      if (e.shiftKey) setSnapPixels((enabled) => !enabled);
+      if (command && e.shiftKey) setSnapPixels((enabled) => !enabled);
       else setShowGrid((enabled) => !enabled);
 
       return;
@@ -1749,6 +1840,16 @@ function Editor() {
       return;
     }
 
+    const edit = editShortcut(e);
+
+    if (edit !== undefined) {
+      e.preventDefault();
+
+      if (!e.repeat && !hasActiveGesture()) runEdit(edit);
+
+      return;
+    }
+
     const numeric = numericShortcut(e);
 
     if (numeric !== undefined) {
@@ -1765,7 +1866,7 @@ function Editor() {
           previous,
         });
       } else if (numeric.target === "actual") zoom(1 / camera.zoom);
-      else center(numeric.target === "selection" ? selection : "page");
+      else center(numeric.target === "selection" ? selection : "all");
 
       return;
     }
@@ -1922,7 +2023,10 @@ function Editor() {
         const scene = command ? indexScene(sheet, main.current ?? undefined) : tree;
         const edits = arrowEdits(scene, members, command ? "resize" : "move", delta);
 
-        if (edits.size > 0) session.dispatch({ kind: "change", edits });
+        if (edits.size > 0) {
+          const burst = (command ? "resize " : "nudge ") + [...edits.keys()].join(" ");
+          session.dispatch({ kind: "change", edits }, burst);
+        }
       }
 
       e.preventDefault();
@@ -1930,8 +2034,8 @@ function Editor() {
       return;
     }
 
-    if (key === "+" || key === "=") zoom(1.25);
-    else if (key === "-") zoom(0.8);
+    if (key === "+" || key === "=") stepZoom("in");
+    else if (key === "-") stepZoom("out");
     else if ((command || e.shiftKey) && key === "escape") clear();
     else if (command) {
       if (key === "g") {
@@ -2341,6 +2445,7 @@ function Editor() {
               <Globe />
             </button>
             <GeneratePanel
+              ref={generator}
               key={directory.current.id}
               fresh={fresh}
               target={
@@ -2623,7 +2728,7 @@ function Editor() {
                 type="button"
                 title="Zoom out"
                 aria-label="Zoom out"
-                onClick={() => zoom(0.8)}
+                onClick={() => stepZoom("out")}
               >
                 <Minus />
               </button>
@@ -2636,14 +2741,19 @@ function Editor() {
               >
                 {Math.round(camera.zoom * 100)}%
               </button>
-              <button type="button" title="Zoom in" aria-label="Zoom in" onClick={() => zoom(1.25)}>
+              <button
+                type="button"
+                title="Zoom in"
+                aria-label="Zoom in"
+                onClick={() => stepZoom("in")}
+              >
                 <Plus />
               </button>
               <button
                 type="button"
                 title="Zoom to fit (Shift+1)"
                 aria-label="Zoom to fit"
-                onClick={() => center("page")}
+                onClick={() => center("all")}
               >
                 <Maximize />
               </button>
@@ -2699,7 +2809,7 @@ function Editor() {
         ) : (
           <>
             <div className="zoom">
-              <button title="Zoom out" aria-label="Zoom out" onClick={() => zoom(0.8)}>
+              <button title="Zoom out" aria-label="Zoom out" onClick={() => stepZoom("out")}>
                 <Minus />
               </button>
               <button
@@ -2709,13 +2819,13 @@ function Editor() {
               >
                 {Math.round(camera.zoom * 100)}%
               </button>
-              <button title="Zoom in" aria-label="Zoom in" onClick={() => zoom(1.25)}>
+              <button title="Zoom in" aria-label="Zoom in" onClick={() => stepZoom("in")}>
                 <Plus />
               </button>
               <button
                 title="Zoom to fit (Shift+1)"
                 aria-label="Zoom to fit"
-                onClick={() => center("page")}
+                onClick={() => center("all")}
               >
                 <Maximize />
               </button>
@@ -2729,7 +2839,7 @@ function Editor() {
               </button>
               {camera.zoom >= pixelGridThreshold ? (
                 <button
-                  title="Pixel grid (Ctrl or Command + ')"
+                  title="Pixel grid (Shift + ')"
                   aria-label="Pixel grid"
                   aria-pressed={showGrid}
                   onClick={() => setShowGrid((enabled) => !enabled)}

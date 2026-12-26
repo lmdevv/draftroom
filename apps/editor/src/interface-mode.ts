@@ -8,7 +8,7 @@ export function interfaceShortcut(
   if (event.altKey) return undefined;
   const command = event.ctrlKey || event.metaKey;
 
-  if (command && !event.shiftKey && event.code === "Period") return "hide";
+  if (!event.shiftKey && event.code === "Period") return "hide";
 
   if (!command && event.shiftKey && (event.code === "Period" || event.code === "Backslash"))
     return "minimize";

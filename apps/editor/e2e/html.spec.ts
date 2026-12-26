@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { zoomBy } from "./zoom.ts";
 
 const panel = {
   ...newLayer(LayerId.make("ticket"), "Frame", { x: 0, y: 0, width: 480, height: 224 }),
@@ -182,7 +183,7 @@ test("exporting a nested Fill layer uses its actual size and escapes names and t
     ...fixture,
     layers: [panel, icon, details, { ...heading, name: literal, text: literal }],
   });
-  await page.keyboard.press("=");
+  await zoomBy(page, 1.25);
   const fonts: string[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
@@ -339,6 +340,7 @@ test("outline-only paints return from HTML as editable strokes without changing 
   const doc = { ...fixture, layers: [panel, stamp, details, outlined, caption, strip] };
   await open(page, doc);
   await page.mouse.move(2, 2);
+  await page.keyboard.press("Shift+1");
   const source = page.locator('[data-id="ticket"]');
   const sourceBounds = await source.boundingBox();
   const before = await source.screenshot({ path: info.outputPath("import-original.png") });

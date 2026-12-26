@@ -1,5 +1,6 @@
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page, type Locator } from "@playwright/test";
+import { zoomBy } from "./zoom.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -68,7 +69,7 @@ test("Skiff cancels and completes an open path in one undo step, with stroke hit
   await expect(layer(page)).toHaveCount(1);
 
   async function checkHits(zoom: number) {
-    if (zoom !== 1) await button(page, "Zoom in").click();
+    if (zoom !== 1) await zoomBy(page, 1.25);
     const box = await rect(layer(page));
     expect(box.width).toBeCloseTo(236 * zoom, 1);
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
@@ -128,7 +129,7 @@ test("edit anchors, bend segments, and keep a smooth curve through insertion and
   await expect(hull(page)).toHaveAttribute("d", "M 0 0 L 20 68 L 192 56 L 236 0");
   await page.keyboard.press("Control+z");
   await expect(hull(page)).toHaveAttribute("d", "M 0 0 L 40 56 L 192 56 L 236 0");
-  await page.mouse.dblclick(646, 462);
+  // Undo keeps the path selected and its points open.
   await expect(nodes(page)).toHaveCount(4);
   await drag(page, 648, 462, 648, 520);
   await expect(hull(page)).toHaveAttribute("d", /C/);

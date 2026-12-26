@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { blurFilter, LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { zoomBy } from "./zoom.ts";
 
 const frame = {
   ...newLayer(LayerId.make("palette"), "Frame", { x: 0, y: 0, width: 480, height: 320 }),
@@ -292,7 +293,7 @@ test.describe("high density screen", () => {
         },
       ],
     });
-    await page.keyboard.press("=");
+    await zoomBy(page, 1.25);
     await expect(button(page, "Actual size")).toHaveText("125%");
     await button(page, "Stone").click();
     const scroll = page.locator('[data-id="palette"] > .contents');

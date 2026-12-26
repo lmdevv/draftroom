@@ -1,6 +1,6 @@
 import { assert, it } from "vitest";
 import { LayerId, newLayer, type Layer, type Sheet } from "@draftroom/core";
-import { copies, duplicateOffset, duplicateOrigins, type DuplicateOrigins } from "./geometry.ts";
+import { copies, duplicateOrigins, type DuplicateOrigins } from "./geometry.ts";
 
 const sheet = (...layers: Layer[]): Sheet => ({ version: 1, name: "Duplicate", layers });
 
@@ -23,9 +23,7 @@ const step = (doc: Sheet, ids: readonly LayerId[], previous?: DuplicateOrigins) 
 it("repeats translation and accumulating rotation across two rounds while preserving fields", () => {
   const origin = { ...rect("a", 10, 20, 5), name: "Card", opacity: 0.5, fill: "#112233" };
   const dragged = { ...origin, id: LayerId.make("a1"), x: 50, y: 5, rotation: 20 };
-  assert.deepEqual(poses(step(sheet(origin), [origin.id]).layers), [
-    [null, 10 + duplicateOffset, 20 + duplicateOffset, 5],
-  ]);
+  assert.deepEqual(poses(step(sheet(origin), [origin.id]).layers), [[null, 10, 20, 5]]);
 
   const origins1 = duplicateOrigins([origin], [dragged.id]);
   assert.deepEqual(origins1.get(dragged.id), { parent: null, x: 10, y: 20, rotation: 5 });
@@ -77,10 +75,10 @@ it("steps matching multi-root sets and falls back on missing or mismatched origi
     [null, 70, 40, 35],
   ]);
   assert.deepEqual(poses(step(doc, [a1.id, b1.id], duplicateOrigins([a0], [a1.id])).layers), [
-    [null, 50, 30, 5],
-    [null, 60, 50, 25],
+    [null, 30, 10, 5],
+    [null, 40, 30, 25],
   ]);
-  assert.deepEqual(poses(step(doc, [a1.id], origins).layers), [[null, 50, 30, 5]]);
+  assert.deepEqual(poses(step(doc, [a1.id], origins).layers), [[null, 30, 10, 5]]);
 });
 
 it("falls back for the whole set when any root changes parent", () => {
@@ -93,7 +91,7 @@ it("falls back for the whole set when any root changes parent", () => {
   const origins = duplicateOrigins([a0, b0], [a1.id, b1.id]);
   const result = step(sheet(frameA, frameB, a1, b1), [a1.id, b1.id], origins);
   assert.deepEqual(poses(result.layers), [
-    [frameA.id, 60, 20, 15],
-    [frameB.id, 70, 30, 15],
+    [frameA.id, 40, 0, 15],
+    [frameB.id, 50, 10, 15],
   ]);
 });

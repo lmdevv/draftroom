@@ -153,6 +153,13 @@ describe("numericShortcut", () => {
     assert.isUndefined(shortcut("BracketLeft", "0", { ctrlKey: true }));
   });
 
+  it("matches Shift + 0 for actual size", () => {
+    assert.deepEqual(shortcut("Digit0", ")", { shiftKey: true }), {
+      kind: "zoom",
+      target: "actual",
+    });
+  });
+
   it("rejects Alt and unsupported modified digit combinations", () => {
     assert.isUndefined(shortcut("Digit5", "5", { altKey: true }));
     assert.isUndefined(shortcut("Digit0", "0", { altKey: true, ctrlKey: true }));
@@ -168,11 +175,8 @@ describe("numericShortcut", () => {
     assert.isUndefined(shortcut("Digit1", "1", { ctrlKey: true, shiftKey: true }));
     assert.isUndefined(shortcut("Digit2", "2", { metaKey: true, shiftKey: true }));
 
-    assert.isUndefined(shortcut("Digit0", ")", { shiftKey: true }));
-    assert.isUndefined(shortcut("Digit0", "0", { shiftKey: true }));
     assert.isUndefined(shortcut("Digit5", "%", { shiftKey: true }));
     assert.isUndefined(shortcut("Digit5", "5", { shiftKey: true }));
-    assert.isUndefined(shortcut("Numpad0", "Insert", { shiftKey: true }));
     assert.isUndefined(shortcut("Numpad3", "PageDown", { shiftKey: true }));
     assert.isUndefined(shortcut("Digit10", "1"));
     assert.isUndefined(shortcut("Numpad10", "1"));
