@@ -1,7 +1,10 @@
 import type { Layer, LayerId, Patch } from "@draftroom/core";
-import type { KeyboardEvent } from "react";
+import { useId } from "react";
 import { editLayers, shared } from "./inspector-selection.ts";
+import { limitNumber, wrapDegrees } from "./number-entry.ts";
+import { NumberInput } from "./number-input.tsx";
 import { session } from "./session.ts";
+import { placeCorner, resizeFromCorner, turnedCorner } from "./turned-corner.ts";
 
 type Metric = "x" | "y" | "width" | "height" | "rotation" | "fontSize";
 
@@ -55,34 +58,6 @@ export function SelectField<T extends string>({
   );
 }
 
-/** A number input silently drops a leading plus on blur. Mixed fields reject relative edits. */
-function finishNumber(e: KeyboardEvent<HTMLInputElement>, displayed: number | "") {
-  const input = e.currentTarget;
-
-  if (displayed === "" && e.key === "+" && input.value === "") {
-    input.setCustomValidity("Enter an absolute value");
-  }
-
-  if (e.key === "Backspace" || e.key === "Delete") input.setCustomValidity("");
-
-  if (e.key === "Escape") input.value = String(displayed);
-
-  if (e.key === "Enter" || e.key === "Escape") input.blur();
-}
-
-function readNumber(input: HTMLInputElement, displayed: number | "") {
-  const next = input.valueAsNumber;
-
-  if (!Number.isFinite(next) || next === displayed || (displayed === "" && !input.validity.valid)) {
-    input.setCustomValidity("");
-    input.value = String(displayed);
-
-    return undefined;
-  }
-
-  return next;
-}
-
 /** Commit a numeric property when editing finishes. */
 export function MetricInput({
   label,
@@ -93,43 +68,39 @@ export function MetricInput({
   field: Metric;
   layers: readonly Layer[];
 }) {
-  const value = shared(layers, (layer) => layer[field]);
-
   if (layers.length === 0) return null;
-  const geometry = field === "x" || field === "y" || field === "width" || field === "height";
-  const displayed = value === undefined ? "" : Number(value.toFixed(geometry ? 6 : 2));
+
+  const read = (layer: Layer) => {
+    // Rounding hides the noise of the rotation, so equal positions read as equal.
+    if (field === "x" || field === "y")
+      return limitNumber(turnedCorner(layer)[field], { decimals: 4 });
+
+    return field === "rotation" ? wrapDegrees(layer.rotation) : layer[field];
+  };
+
+  const write = (layer: Layer, next: number): Patch => {
+    // A layer that already has this value keeps its hidden decimals.
+    if (next === read(layer)) return {};
+
+    if (field === "x" || field === "y") return placeCorner(layer, field, next);
+
+    return field === "width" || field === "height"
+      ? resizeFromCorner(layer, field, next)
+      : { [field]: next };
+  };
+
+  const size = field === "width" || field === "height" || field === "fontSize";
 
   return (
     <label className="field">
       <span>{label}</span>
-      <input
-        type="number"
-        aria-label={field}
-        key={value ?? "mixed"}
-        title={value === undefined ? "Mixed" : undefined}
-        placeholder={value === undefined ? "–" : undefined}
-        step={geometry || value === undefined ? "any" : 1}
-        min={
-          value === undefined && (field === "width" || field === "height" || field === "fontSize")
-            ? 1
-            : undefined
-        }
-        defaultValue={displayed}
-        onKeyDown={(e) => finishNumber(e, displayed)}
-        onBlur={(e) => {
-          const next = readNumber(e.currentTarget, displayed);
-
-          if (next === undefined) return;
-
-          const result =
-            field === "width" || field === "height" || field === "fontSize"
-              ? Math.max(1, next)
-              : next;
-
-          e.currentTarget.value = String(result);
-
-          editLayers(layers, () => ({ [field]: result }));
-        }}
+      <NumberInput
+        label={field}
+        value={shared(layers, read)}
+        unit={field === "rotation" ? "deg" : "px"}
+        {...(size && { min: 1 })}
+        {...(field === "rotation" && { settle: wrapDegrees, steps: [1, 15] as const })}
+        onCommit={(next) => editLayers(layers, (layer) => write(layer, next))}
       />
     </label>
   );
@@ -144,30 +115,25 @@ export function OpacityInput({
   selection: ReadonlySet<LayerId>;
 }) {
   const opacity = shared(layers, (layer) => layer.opacity);
-  const displayed = opacity !== undefined ? Number((opacity * 100).toFixed(2)) : "";
+  const id = useId();
 
   return (
-    <label className="field" title="Layer opacity (0–9)">
+    <label className="field" title="Layer opacity (0–9)" htmlFor={id}>
       <span>α</span>
-      <input
-        type="number"
-        aria-label="opacity"
-        placeholder={opacity === undefined ? "–" : undefined}
-        title={opacity === undefined ? "Mixed" : undefined}
-        key={displayed}
-        defaultValue={displayed}
+      <NumberInput
+        id={id}
+        label="opacity"
+        value={opacity === undefined ? undefined : opacity * 100}
+        percentage
         min={0}
         max={100}
-        step={opacity === undefined ? "any" : 1}
-        onKeyDown={(e) => finishNumber(e, displayed)}
-        onBlur={(e) => {
-          const next = readNumber(e.currentTarget, displayed);
-
-          if (next === undefined) return;
-          const percent = Math.max(0, Math.min(100, next));
-          e.currentTarget.value = String(percent);
-          session.setOpacity(selection, { kind: "value", opacity: percent / 100 });
-        }}
+        decimals={1}
+        onCommit={(next) =>
+          session.setOpacity(selection, {
+            kind: "value",
+            opacity: limitNumber(next / 100, { decimals: 3 }),
+          })
+        }
       />
       %
     </label>
@@ -192,36 +158,18 @@ export function NumberField({
   value: number | undefined;
   onCommit: (next: number) => void;
 }) {
-  const formatted = value === undefined ? "" : Number(value.toFixed(2));
-
   return (
     <label className="field">
       <span>{caption ?? (label.endsWith("width") ? "Width" : label)}</span>
-      <input
-        type="number"
+      <NumberInput
+        label={label}
+        value={value}
+        unit="px"
         min={min}
-        max={max}
-        step={integer ? 1 : "any"}
-        aria-label={label}
-        key={value ?? "mixed"}
-        title={value === undefined ? "Mixed" : undefined}
-        placeholder={value === undefined ? "–" : undefined}
-        defaultValue={formatted}
-        onKeyDown={(e) => finishNumber(e, formatted)}
-        onBlur={(e) => {
-          const next = readNumber(e.currentTarget, formatted);
-
-          if (next === undefined) return;
-
-          const result = Math.min(
-            max ?? Infinity,
-            Math.max(min, integer ? Math.round(next) : next),
-          );
-
-          e.currentTarget.value = String(result);
-
-          if (result !== value) onCommit(result);
-        }}
+        {...(max !== undefined && { max })}
+        // Shader settings can be finer than the two decimals on display.
+        decimals={integer ? 0 : 6}
+        onCommit={onCommit}
       />
     </label>
   );

@@ -2652,33 +2652,50 @@
       "id": "canvas.multi-inspector",
       "area": "canvas",
       "title": "Edit several layers at once",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Select layers with different properties and edit them in one inspector.",
       "acceptanceCriteria": [
         "Fields with different values show that they are mixed.",
         "An edit changes every unlocked layer in one undo step."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/multi-inspector.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26. Draftroom already edits a mixed opacity and the colors of a selection."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Draftroom already edits a mixed opacity and the colors of a selection. Built on 2026-12-26. An edit applies to every selected layer that has the property and is one undo step. A full side-by-side comparison is pending."
+    },
+    {
+      "id": "input.number-fields",
+      "area": "input",
+      "title": "Math, units and arrow keys in number fields",
+      "status": "implemented",
+      "scenario": "Type sums, percentages, units and relative changes in the inspector, step values with arrow keys, and edit a rotated layer.",
+      "acceptanceCriteria": [
+        "Sums, percentages of the current value, px, deg and entries such as +10 or *2 give the same result as in Paper, and other text restores the old value.",
+        "Enter, Tab and Escape keep the entry. Arrow keys apply at once, with a larger step for Shift.",
+        "X and Y show the turned corner of a rotated layer, and resizing keeps that corner in place."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/number-fields.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "Measured in Paper on 2026-12-26 with one rectangle, and the test uses those values. Paper allows a width of 0 and Draftroom stops at 1. The color channel, grid, breakpoint and nudge fields still use the browser's number input. Those fields and a written comparison are pending."
     },
     {
       "id": "canvas.size-label",
       "area": "canvas",
       "title": "Size below the selection",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Select, resize and rotate a layer.",
       "acceptanceCriteria": [
         "The label shows the current size and stays legible at every zoom.",
         "It never appears in exports or MCP screenshots."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/selection-size.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Built on 2026-12-26. Exports and screenshots leave the label out. A full side-by-side comparison is pending."
     },
     {
       "id": "canvas.navigation-preferences",
@@ -2700,17 +2717,17 @@
       "id": "rendering.shape-switch",
       "area": "rendering",
       "title": "Switch a rectangle and an ellipse",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Change a rectangle to an ellipse in the Radius controls and back.",
       "acceptanceCriteria": [
         "Position, size, fills and effects stay the same.",
         "The change is one undo step."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/shape-switch.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Built on 2026-12-26. Independent corners return when an ellipse becomes a rectangle again. A full side-by-side comparison is pending."
     },
     {
       "id": "rendering.image-tools",

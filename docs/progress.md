@@ -690,12 +690,16 @@ HEIC and HEIF photos import through the decoder that the browser gets from the o
 
 The artwork bar creates images, GIFs and SVGs through OpenRouter, with the selection as a reference, and can compare four models at once. It can also extract colors, remove a background and vectorize. The desktop app stores the key encrypted, and the development server keeps it until it stops. The key never reaches the document or the page's storage. An MCP client must name a model and the user must confirm before anything is charged. [Browser tests](../apps/editor/e2e/live-artwork.spec.ts) and [server tests](../apps/editor/server/openrouter.test.ts) use a local stand-in. No live request has been made.
 
+## Editing several layers and number fields
+
+The inspector edits every selected layer at once and shows a dash where values differ. A label under the selection shows its size. Rectangles and ellipses can be switched without losing their corners. Number fields accept sums, percentages, units and changes such as `+10`, and X and Y of a rotated layer are its turned corner, as measured in Paper. Tests cover [several layers](../apps/editor/e2e/multi-inspector.spec.ts), [the size label](../apps/editor/e2e/selection-size.spec.ts), [the switch](../apps/editor/e2e/shape-switch.spec.ts) and [number fields](../apps/editor/e2e/number-fields.spec.ts).
+
 ## Next
 
-154 scenarios have a passing product test and 10 are open. One is verified: pasting from Figma. The open list is in the [inventory](parity.json).
+158 scenarios have a passing product test and 7 are open. One is verified: pasting from Figma. The open list is in the [inventory](parity.json).
 
 1. Make one small live OpenRouter request with the owner's key.
-2. Build the missing editor features from the gap audit. Number fields should accept math, percentages and units, and X and Y of a rotated layer should be its turned corner.
+2. Build the missing editor features from the gap audit.
 3. List layers from back to front, as Paper does.
 4. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
 

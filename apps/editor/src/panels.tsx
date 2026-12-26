@@ -52,6 +52,7 @@ import {
   type LayerOrder,
 } from "@draftroom/core";
 import { BreakpointControls } from "./breakpoint-controls.tsx";
+import { NumberInput } from "./number-input.tsx";
 import { LayerVisibility } from "./layer-visibility.tsx";
 import { editLayers, shared } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
@@ -495,12 +496,6 @@ const canFill = (layer: Layer) => layer.parent !== null;
 const modeFor = (layer: Layer, field: "widthSizing" | "heightSizing") =>
   effectiveSizingMode(layer[field], canHug(layer), canFill(layer));
 
-function formatLimit(value: number | null) {
-  if (value === null) return "";
-
-  return String(value < 0.01 ? value : Number(value.toFixed(2)));
-}
-
 const positionOptions: readonly Choice<PositionMode>[] = [
   { value: "flow", label: "Flow" },
   { value: "absolute", label: "Absolute" },
@@ -697,59 +692,19 @@ function LimitInput({
   other: number | null;
   onCommit: (next: number | null) => void;
 }) {
-  const formatted = value === undefined ? "" : formatLimit(value);
-
   return (
     <label className="field limit-field">
       <span>{label}</span>
-      <input
-        type="number"
-        step="any"
-        aria-label={ariaLabel}
-        placeholder={value === undefined ? "–" : "—"}
-        title={value === undefined ? "Mixed" : undefined}
-        key={value ?? "none"}
-        defaultValue={formatted}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-        }}
-        onBlur={(e) => {
-          // Browsers report empty value for malformed numeric text, so check badInput before clearing.
-          if (e.currentTarget.validity.badInput) {
-            e.currentTarget.value = formatted;
-
-            return;
-          }
-
-          const raw = e.currentTarget.value.trim();
-
-          if (raw === "") {
-            e.currentTarget.value = "";
-
-            if (value != null) onCommit(null);
-
-            return;
-          }
-
-          const next = Number(raw);
-          const outOfOrder = other !== null && (bound === "min" ? next > other : next < other);
-
-          if (!Number.isFinite(next) || next <= 0 || outOfOrder) {
-            e.currentTarget.value = formatted;
-
-            return;
-          }
-
-          if (value !== null && next === Number(formatted)) {
-            e.currentTarget.value = formatted;
-
-            return;
-          }
-
-          e.currentTarget.value = formatLimit(next);
-
-          if (next !== value) onCommit(next);
-        }}
+      <NumberInput
+        label={ariaLabel}
+        value={value}
+        placeholder="—"
+        unit="px"
+        accepts={(next) =>
+          next > 0 && (other === null || (bound === "min" ? next <= other : next >= other))
+        }
+        onClear={() => onCommit(null)}
+        onCommit={onCommit}
       />
     </label>
   );

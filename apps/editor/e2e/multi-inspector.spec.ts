@@ -8,6 +8,7 @@ import {
 } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
+import { turnedCorner } from "../src/turned-corner.ts";
 import { button } from "./mcp-client.ts";
 
 const block: Layer = {
@@ -162,7 +163,8 @@ test("mixed geometry is absolute, skips locked branches and invalid entries leav
   await extend(page, "Anchor");
   await extend(page, "Protected");
   await expect(field(page, "height")).toHaveValue("120");
-  await expect(field(page, "y")).toHaveValue("10");
+  // Wave is rotated, so its turned corner is not at 10.
+  await expect(field(page, "y")).toHaveAccessibleDescription("Mixed");
   const x = field(page, "x");
   await expect(x).toHaveAttribute("placeholder", "–");
   await expect(x).toHaveAccessibleDescription("Mixed");
@@ -171,7 +173,8 @@ test("mixed geometry is absolute, skips locked branches and invalid entries leav
   await expect(button(page, "Flip horizontal")).toHaveAttribute("aria-pressed", "mixed");
   await page.screenshot({ path: info.outputPath("layout-light.png") });
   await enter(page, "width", "-5");
-  await expect(field(page, "width")).toHaveValue("");
+  await expect(field(page, "width")).toHaveValue("1");
+  await button(page, "Undo").click();
   await enter(page, "width", "60");
   await expect(field(page, "width")).toHaveValue("60");
   await x.focus();
@@ -179,26 +182,26 @@ test("mixed geometry is absolute, skips locked branches and invalid entries leav
   await x.pressSequentially("+10");
   await x.press("Enter");
   await expect(x).toHaveValue("");
-  await x.fill("15");
+  await x.fill("abc");
   await x.press("Escape");
+  await expect(x).toHaveValue("");
   await button(page, "Undo").click();
   expect(await saved(page)).toEqual(original.layers);
   await enter(page, "x", "50");
-  expect((await saved(page)).map((item) => item.x)).toEqual(
-    original.layers.map((item, index) => (index < 2 ? 50 : item.x)),
-  );
+  const placed = await saved(page);
+  expect(placed.slice(0, 2).map((item) => turnedCorner(item).x)).toEqual([
+    50,
+    expect.closeTo(50, 6),
+  ]);
+  expect(placed.slice(2)).toEqual(original.layers.slice(2));
   await enter(page, "rotation", "30");
   const layers = await saved(page);
-  expect(layers.slice(0, 2)).toEqual([
-    { ...block, x: 50, rotation: 30 },
-    { ...wave, x: 50, rotation: 30 },
-  ]);
+  expect(layers.slice(0, 2)).toEqual(
+    placed.slice(0, 2).map((item) => Object.assign(structuredClone(item), { rotation: 30 })),
+  );
   expect(layers.slice(2)).toEqual(original.layers.slice(2));
   await button(page, "Undo").click();
-  expect((await saved(page)).slice(0, 2)).toEqual([
-    { ...block, x: 50 },
-    { ...wave, x: 50 },
-  ]);
+  expect(await saved(page)).toEqual(placed);
 });
 
 test("layout follows selected roots and leaves flow positions alone", async ({ page }) => {

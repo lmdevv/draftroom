@@ -47,7 +47,10 @@ test("independent corners clip child hits at any zoom, survive undo and reopen",
   expect(await hit()).toEqual([undefined, "Panel"]);
   const corner = page.getByLabel("Bottom left radius");
   await corner.fill("120");
+  // Escape keeps the entry, as in Paper.
   await corner.press("Escape");
+  await expect(corner).toHaveValue("120");
+  await button(page, "Undo").click();
   await expect(corner).toHaveValue("0");
   await corner.fill("80");
   await corner.press("Enter");
