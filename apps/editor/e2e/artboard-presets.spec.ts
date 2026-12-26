@@ -168,3 +168,18 @@ test("compact presets stay usable with an invalid height and a repeated size", a
   await button(page, "Undo").click();
   await expect(frames).toHaveCount(1);
 });
+
+for (const [name, width, height] of [
+  ["Slide 16:9", 1920, 1080],
+  ["Large watch", 208, 248],
+  ["A4", 794, 1123],
+  ["US Letter", 816, 1056],
+] as const)
+  test("Frame offers a " + name + " size", async ({ page }, info) => {
+    await empty(page);
+    await page.keyboard.press("f");
+    await button(page, name).scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath("ap-more-sizes.png") });
+    await button(page, name).click();
+    await expectBoard(page, name, width, height);
+  });

@@ -9,6 +9,7 @@ type PresetGroup = {
   readonly presets: readonly ArtboardSpec[];
 };
 
+// Paper sizes use 96 pixels per inch, as CSS does.
 export const artboardGroups: readonly PresetGroup[] = [
   {
     name: "Desktop",
@@ -36,6 +37,29 @@ export const artboardGroups: readonly PresetGroup[] = [
     presets: [
       { name: "Square post", width: 1080, height: 1080 },
       { name: "YouTube thumbnail", width: 1280, height: 720 },
+    ],
+  },
+  {
+    name: "Presentation",
+    presets: [
+      { name: "Slide 16:9", width: 1920, height: 1080 },
+      { name: "Slide 4:3", width: 1024, height: 768 },
+    ],
+  },
+  {
+    name: "Smartwatch",
+    presets: [
+      { name: "Large watch", width: 208, height: 248 },
+      { name: "Small watch", width: 176, height: 215 },
+    ],
+  },
+  {
+    name: "Paper",
+    presets: [
+      { name: "A4", width: 794, height: 1123 },
+      { name: "A5", width: 559, height: 794 },
+      { name: "US Letter", width: 816, height: 1056 },
+      { name: "US Legal", width: 816, height: 1344 },
     ],
   },
 ];
