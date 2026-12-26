@@ -2750,14 +2750,14 @@
       "id": "rendering.shadow-types",
       "area": "rendering",
       "title": "Box and shape shadows",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Switch a shadow between following the box and following the drawn shape.",
       "acceptanceCriteria": [
         "A shape shadow follows transparent pixels and text.",
         "Both types match in raster, HTML and SVG exports."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/shadow-types.spec.ts",
         "parityComparison": null
       },
       "notes": "Seen in the Paper web editor on 2026-12-26."
@@ -2766,14 +2766,14 @@
       "id": "text.layout-settings",
       "area": "text",
       "title": "Text layout settings",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Set automatic line height, wrapping, vertical alignment and filler text.",
       "acceptanceCriteria": [
         "Each setting changes the canvas and survives reload and export.",
         "The inline editor uses the same layout as the canvas."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/text-layout.spec.ts",
         "parityComparison": null
       },
       "notes": "Seen in the Paper web editor on 2026-12-26."

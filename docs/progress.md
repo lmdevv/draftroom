@@ -694,9 +694,13 @@ The artwork bar creates images, GIFs and SVGs through OpenRouter, with the selec
 
 The inspector edits every selected layer at once and shows a dash where values differ. A label under the selection shows its size. Rectangles and ellipses can be switched without losing their corners. Number fields accept sums, percentages, units and changes such as `+10`, and X and Y of a rotated layer are its turned corner, as measured in Paper. Tests cover [several layers](../apps/editor/e2e/multi-inspector.spec.ts), [the size label](../apps/editor/e2e/selection-size.spec.ts), [the switch](../apps/editor/e2e/shape-switch.spec.ts) and [number fields](../apps/editor/e2e/number-fields.spec.ts).
 
+## Text layout and shadow types
+
+A Formatting panel beside the inspector sets alignment, case, wrapping, whole words and truncation with a live preview. Text can sit at the top, middle or bottom of its box, take an automatic line height, and be filled with placeholder writing that fits. Automatic line height is 1.25 times the size, which matches the one value measured in Paper. Shadows can follow the layer's box or its visible pixels. All of these edit every selected layer. Text pasted from Figma keeps its measured line height, because automatic would move it. Tests cover [text layout](../apps/editor/e2e/text-layout.spec.ts), [shadow types](../apps/editor/e2e/shadow-types.spec.ts) and [several layers](../apps/editor/e2e/multi-inspector.spec.ts).
+
 ## Next
 
-158 scenarios have a passing product test and 7 are open. Two are verified: pasting from Figma and number fields. The open list is in the [inventory](parity.json).
+160 scenarios have a passing product test and 5 are open. Two are verified: pasting from Figma and number fields. The open list is in the [inventory](parity.json).
 
 1. Make one small live OpenRouter request with the owner's key.
 2. Build the missing editor features from the gap audit.
