@@ -1049,11 +1049,7 @@ function RoomShareContent({
 
     setState(result.data);
 
-    if (
-      auth.token !== undefined &&
-      result.data.teamId !== null &&
-      canEditRole(result.data.currentUser.role)
-    ) {
+    if (auth.token !== undefined && result.data.teamId !== null) {
       const creds = await fetchAgentCredentials({
         httpUrl,
         roomId,
@@ -1528,7 +1524,7 @@ function RoomShareContent({
   async function handleRevokeAgentCredential(credentialId: AgentCredentialId, name: string) {
     const auth = collab.resolveAuthTokens();
 
-    if (!canManageAgents || auth.token === undefined || busy) return;
+    if (auth.token === undefined || busy) return;
     setBusy(true);
     setError(null);
     setFeedback(null);
@@ -2024,7 +2020,7 @@ function RoomShareContent({
         </div>
       ) : null}
 
-      {canManageAgents && state !== null && state.teamId !== null ? (
+      {(canManageAgents || agentCreds.length > 0) && state !== null && state.teamId !== null ? (
         <div className="share-section" data-testid="agent-credentials-section">
           <div className="share-section-header">
             <span className="share-section-title">
@@ -2036,137 +2032,145 @@ function RoomShareContent({
             </code>
           </div>
 
-          <p className="share-hint">
-            Issue a document-scoped token so a cloud MCP agent can read or edit this file while no
-            editor is open. Send it in the <code>Authorization: Bearer</code> header.
-          </p>
+          {canManageAgents ? (
+            <>
+              <p className="share-hint">
+                Issue a document-scoped token so a cloud MCP agent can read or edit this file while
+                no editor is open. Send it in the <code>Authorization: Bearer</code> header.
+              </p>
 
-          <form
-            className="share-agent-form"
-            noValidate
-            onSubmit={(event) => {
-              void handleCreateAgentCredential(event);
-            }}
-          >
-            <input
-              className="share-input"
-              type="text"
-              aria-label="Agent name"
-              placeholder="Agent name"
-              value={agentName}
-              onChange={(event) => setAgentName(event.currentTarget.value)}
-            />
-            <select
-              className="share-select"
-              aria-label="Agent role"
-              value={agentRole}
-              onChange={(event) => {
-                const val = event.currentTarget.value;
+              <form
+                className="share-agent-form"
+                noValidate
+                onSubmit={(event) => {
+                  void handleCreateAgentCredential(event);
+                }}
+              >
+                <input
+                  className="share-input"
+                  type="text"
+                  aria-label="Agent name"
+                  placeholder="Agent name"
+                  value={agentName}
+                  onChange={(event) => setAgentName(event.currentTarget.value)}
+                />
+                <select
+                  className="share-select"
+                  aria-label="Agent role"
+                  value={agentRole}
+                  onChange={(event) => {
+                    const val = event.currentTarget.value;
 
-                if (val === "viewer" || val === "editor") setAgentRole(val);
-              }}
-            >
-              <option value="editor">Editor</option>
-              <option value="viewer">Viewer</option>
-            </select>
-            <select
-              className="share-select"
-              aria-label="Agent expiry"
-              value={agentExpiry}
-              onChange={(event) => setAgentExpiry(event.currentTarget.value)}
-            >
-              {AGENT_EXPIRY_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <button
-              type="submit"
-              className="share-btn share-btn-primary"
-              data-testid="create-agent-credential"
-              disabled={busy || agentName.trim().length === 0}
-            >
-              <KeyRound size={13} aria-hidden="true" />
-              Create token
-            </button>
-          </form>
-
-          {revealedAgentToken !== null ? (
-            <output className="share-agent-reveal" data-testid="agent-token-reveal">
-              <div className="share-agent-reveal-header">
-                <strong>
-                  Token for {revealedAgentToken.name} ({ROLE_LABELS[revealedAgentToken.role]})
-                </strong>
-                <span>Shown once — copy it now.</span>
-              </div>
-              <div className="share-row">
-                <code className="share-agent-token-code" data-testid="agent-token-value">
-                  {Redacted.value(revealedAgentToken.token)}
-                </code>
-                <button
-                  type="button"
-                  className="share-btn share-btn-primary share-btn-icon"
-                  data-testid="copy-agent-token"
-                  onClick={() => {
-                    void handleCopyAgentToken();
+                    if (val === "viewer" || val === "editor") setAgentRole(val);
                   }}
                 >
-                  {copiedAgentToken ? (
-                    <Check size={13} aria-hidden="true" />
-                  ) : (
-                    <Copy size={13} aria-hidden="true" />
-                  )}
-                  {copiedAgentToken ? "Copied" : "Copy token"}
+                  <option value="editor">Editor</option>
+                  <option value="viewer">Viewer</option>
+                </select>
+                <select
+                  className="share-select"
+                  aria-label="Agent expiry"
+                  value={agentExpiry}
+                  onChange={(event) => setAgentExpiry(event.currentTarget.value)}
+                >
+                  {AGENT_EXPIRY_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="submit"
+                  className="share-btn share-btn-primary"
+                  data-testid="create-agent-credential"
+                  disabled={busy || agentName.trim().length === 0}
+                >
+                  <KeyRound size={13} aria-hidden="true" />
+                  Create token
                 </button>
+              </form>
+
+              {revealedAgentToken !== null ? (
+                <output className="share-agent-reveal" data-testid="agent-token-reveal">
+                  <div className="share-agent-reveal-header">
+                    <strong>
+                      Token for {revealedAgentToken.name} ({ROLE_LABELS[revealedAgentToken.role]})
+                    </strong>
+                    <span>Shown once — copy it now.</span>
+                  </div>
+                  <div className="share-row">
+                    <code className="share-agent-token-code" data-testid="agent-token-value">
+                      {Redacted.value(revealedAgentToken.token)}
+                    </code>
+                    <button
+                      type="button"
+                      className="share-btn share-btn-primary share-btn-icon"
+                      data-testid="copy-agent-token"
+                      onClick={() => {
+                        void handleCopyAgentToken();
+                      }}
+                    >
+                      {copiedAgentToken ? (
+                        <Check size={13} aria-hidden="true" />
+                      ) : (
+                        <Copy size={13} aria-hidden="true" />
+                      )}
+                      {copiedAgentToken ? "Copied" : "Copy token"}
+                    </button>
+                    <button
+                      type="button"
+                      className="share-btn share-btn-secondary share-btn-icon"
+                      onClick={() => setRevealedAgentToken(null)}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </output>
+              ) : null}
+
+              <div className="share-row">
+                <p className="share-hint">
+                  Some agents open a sign-in page instead of taking a token. Enter a code there.
+                </p>
                 <button
                   type="button"
-                  className="share-btn share-btn-secondary share-btn-icon"
-                  onClick={() => setRevealedAgentToken(null)}
+                  className="share-btn share-btn-secondary"
+                  disabled={busy}
+                  onClick={() => {
+                    void handleCreateSignInCode();
+                  }}
                 >
-                  Dismiss
+                  Get sign-in code
                 </button>
               </div>
-            </output>
-          ) : null}
 
-          <div className="share-row">
+              {signInCode !== null ? (
+                <output className="share-agent-reveal" data-testid="agent-sign-in-code">
+                  <div className="share-agent-reveal-header">
+                    <strong>Sign-in code</strong>
+                    <span>Works once, for 10 minutes.</span>
+                  </div>
+                  <div className="share-row">
+                    <code className="share-agent-token-code">{Redacted.value(signInCode)}</code>
+                    <button
+                      type="button"
+                      className="share-btn share-btn-primary share-btn-icon"
+                      onClick={() => {
+                        void handleCopySignInCode(signInCode);
+                      }}
+                    >
+                      <Copy size={13} aria-hidden="true" />
+                      Copy code
+                    </button>
+                  </div>
+                </output>
+              ) : null}
+            </>
+          ) : (
             <p className="share-hint">
-              Some agents open a sign-in page instead of taking a token. Enter a code there.
+              You are a Viewer now, so your agents can only read. You can still revoke them.
             </p>
-            <button
-              type="button"
-              className="share-btn share-btn-secondary"
-              disabled={busy}
-              onClick={() => {
-                void handleCreateSignInCode();
-              }}
-            >
-              Get sign-in code
-            </button>
-          </div>
-
-          {signInCode !== null ? (
-            <output className="share-agent-reveal" data-testid="agent-sign-in-code">
-              <div className="share-agent-reveal-header">
-                <strong>Sign-in code</strong>
-                <span>Works once, for 10 minutes.</span>
-              </div>
-              <div className="share-row">
-                <code className="share-agent-token-code">{Redacted.value(signInCode)}</code>
-                <button
-                  type="button"
-                  className="share-btn share-btn-primary share-btn-icon"
-                  onClick={() => {
-                    void handleCopySignInCode(signInCode);
-                  }}
-                >
-                  <Copy size={13} aria-hidden="true" />
-                  Copy code
-                </button>
-              </div>
-            </output>
-          ) : null}
+          )}
 
           {agentCreds.length > 0 ? (
             <div className="share-list" data-testid="agent-credentials-list">

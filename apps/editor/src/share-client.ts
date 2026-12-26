@@ -943,7 +943,7 @@ export async function acceptInvitation(input: {
   };
 }
 
-/** Fetch document-scoped remote MCP agent credentials (Editors and Admins). */
+/** Fetch document-scoped remote MCP agent credentials. Viewers get only their own. */
 export function fetchAgentCredentials(input: {
   readonly httpUrl: string;
   readonly roomId: RoomId;

@@ -60,11 +60,15 @@ const divider = Schema.Struct({
   index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
 });
 
-const page = Schema.Struct({
+const pageHeader = Schema.Struct({
   id: PageId,
   name: PageName,
   icon: Schema.optionalKey(PageIcon),
   fill: Schema.optionalKey(PageFill),
+});
+
+const page = Schema.Struct({
+  ...pageHeader.fields,
   layers: Schema.Array(MigratedLayer),
 }).check(Schema.makeFilter((value) => validTree(value)));
 
@@ -82,12 +86,6 @@ function tokenIndex<T extends { id: string; name: string }>(items: readonly T[])
 
   return byId;
 }
-
-const pageHeader = Schema.Struct({
-  id: PageId,
-  name: PageName,
-  icon: Schema.optionalKey(PageIcon),
-});
 
 const designHeader = Schema.Struct({
   version: Schema.Literal(2),

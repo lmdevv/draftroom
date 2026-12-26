@@ -902,13 +902,14 @@ export async function handleSharingHttpRequest(
   }
 
   // Agent credentials routes: /api/rooms/:roomId/agent-credentials[/:credentialId]
-  // Editors and Admins may list/create credentials (with role <= their own) and revoke credentials.
+  // Editors and Admins may list and create credentials (with role <= their own).
+  // Every member may see and revoke their own, so a downgraded Editor can still stop their agents.
   if (isAgentCredentialsRoot || agentCredentialItemMatch !== null) {
     if (
       sharing === undefined ||
       grant.authSource.kind !== "member" ||
       grant.teamId !== sharing.teamId ||
-      !canEditRole(grant.role)
+      (req.method === "POST" && !canEditRole(grant.role))
     ) {
       sendJsonResponse(res, 403, {
         error: "EditorRequired",
@@ -924,7 +925,11 @@ export async function handleSharingHttpRequest(
 
     // GET /api/rooms/:roomId/agent-credentials
     if (isAgentCredentialsRoot && req.method === "GET") {
-      const credentials = await Effect.runPromise(ctx.agentCredentials.listRoomCredentials(roomId));
+      const all = await Effect.runPromise(ctx.agentCredentials.listRoomCredentials(roomId));
+
+      const credentials = canEditRole(grant.role)
+        ? all
+        : all.filter((item) => item.createdByMemberId === callerMemberId);
 
       sendJsonResponse(res, 200, {
         roomId,

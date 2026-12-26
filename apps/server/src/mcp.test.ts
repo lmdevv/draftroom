@@ -15,12 +15,14 @@ import {
   editTools,
   fromSheet,
   LayerId,
+  MemberId,
   mcpInstructions,
   newLayer,
   PageId,
   RoomId,
   ServerMessage,
   ServerSeq,
+  TeamId,
   tools,
   type DesignFile,
   type PresencePayload,
@@ -1061,6 +1063,33 @@ describe("remote MCP server over Streamable HTTP", () => {
       await carolAfter.client.close();
     }
 
+    // Carol is a Viewer now. She sees and revokes her own agent only, and cannot create one.
+    const carolAuth = { Authorization: "Bearer " + carol.sessionToken };
+    const credentialsUrl = server.url + "/api/rooms/" + room.roomId + "/agent-credentials";
+    const carolList = await fetch(credentialsUrl, { headers: carolAuth });
+    assert.strictEqual(carolList.status, 200);
+    assert.deepStrictEqual(
+      decodeListAgentCreds(decodeJson(await carolList.text())).credentials.map((item) => [
+        item.name,
+        item.canRevoke,
+      ]),
+      [[carolCred.credential.name, true]],
+    );
+
+    const carolCreate = await createAgentCredential(server, room.roomId, carol.sessionToken, {
+      name: "Viewer Agent",
+      role: "viewer",
+    });
+
+    assert.strictEqual(carolCreate.status, 403);
+
+    const carolRevoke = await fetch(credentialsUrl + "/" + carolCred.credential.credentialId, {
+      method: "DELETE",
+      headers: carolAuth,
+    });
+
+    assert.strictEqual(carolRevoke.status, 200);
+
     // 5. Credential expiry takes effect immediately when clock advances.
     const expCredRes = await createAgentCredential(server, room.roomId, room.sessionToken, {
       name: "Short Lived",
@@ -1906,6 +1935,65 @@ describe("remote MCP server over Streamable HTTP", () => {
     } finally {
       store.close();
     }
+  });
+
+  it("keeps a sign-in code spent when another save rolls back during its exchange", async () => {
+    const tmp = await createTempDb();
+    cleanups.push(tmp.remove);
+    const server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: tmp.dbPath });
+    cleanups.push(() => server.close());
+    const room = await createTeamRoom(server);
+    const { store } = server;
+    const oauth = openOAuthStore(store, openAgentCredentialsStore(store));
+    const redirectUri = "https://agent.example.test/callback";
+    const verifier = randomBytes(32).toString("base64url");
+
+    const client = await Effect.runPromise(
+      oauth.registerClient({ clientName: "Agent", redirectUris: [redirectUri] }),
+    );
+
+    const code = await Effect.runPromise(
+      oauth.issueCode({
+        clientId: client.clientId,
+        redirectUri,
+        codeChallenge: createHash("sha256").update(verifier, "ascii").digest("base64url"),
+        roomId: room.roomId,
+        teamId: TeamId.make(room.teamId),
+        memberId: MemberId.make(room.member.memberId),
+        role: "editor",
+        scope: "mcp:read",
+        resource: null,
+      }),
+    );
+
+    const exchange = () =>
+      Effect.runPromise(
+        Effect.result(
+          oauth.redeemCode({
+            code,
+            clientId: client.clientId,
+            redirectUri,
+            codeVerifier: Redacted.make(verifier),
+          }),
+        ),
+      );
+
+    const failedSave = Effect.runPromise(
+      store.exclusive(
+        Effect.gen(function* () {
+          store.database.exec("BEGIN IMMEDIATE");
+          yield* Effect.sleep(50);
+          store.database.exec("ROLLBACK");
+        }),
+      ),
+    );
+
+    const first = await exchange();
+    await failedSave;
+    assert.ok(Result.isSuccess(first));
+    const second = await exchange();
+    assert.ok(Result.isFailure(second));
+    assert.ok(Predicate.isTagged(second.failure, "OAuthCodeReplayed"));
   });
 
   it("undoes an edit when the reply for its retry cannot be saved with it", async () => {

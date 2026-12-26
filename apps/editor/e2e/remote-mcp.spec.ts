@@ -245,6 +245,39 @@ test.describe("remote MCP agent credentials in the Share dialog", () => {
     }
   });
 
+  test("lets a member who became a Viewer revoke their agent but not add one", async ({
+    page,
+  }, info) => {
+    const room = await shareRoomAsAlice(server);
+
+    const created = await fetch(server.url + "/api/rooms/" + room.roomId + "/agent-credentials", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + room.sessionToken,
+      },
+      body: JSON.stringify({ name: "Night Shift", role: "editor" }),
+    });
+
+    expect(created.status).toBe(201);
+
+    server.store.database
+      .prepare(
+        "UPDATE team_members SET role = 'viewer' WHERE member_id IN (SELECT created_by_member_id FROM agent_credentials WHERE room_id = ?)",
+      )
+      .run(room.roomId);
+
+    await page.goto(roomUrl(server, room.roomId, room.sessionToken));
+    await page.getByTestId("share-button").click();
+    const section = page.getByTestId("agent-credentials-section");
+    await expect(section.getByTestId("agent-credentials-list")).toContainText("Night Shift");
+    await expect(section.getByTestId("create-agent-credential")).toHaveCount(0);
+    await expect(section.getByRole("button", { name: "Get sign-in code" })).toHaveCount(0);
+    await captureShot(page, info, "remote-mcp-viewer.png");
+    await section.getByRole("button", { name: "Revoke Night Shift" }).click();
+    await expect(section.getByTestId("agent-credentials-list")).toContainText("Revoked");
+  });
+
   test("signs an MCP client in through the browser and names where access is sent", async ({
     page,
   }, info) => {

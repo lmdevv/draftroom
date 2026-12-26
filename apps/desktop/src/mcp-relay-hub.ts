@@ -603,6 +603,7 @@ export function createMcpRelayHub(profileDirectory: string, options: McpRelayHub
     if (pathname !== RELAY_WS_PATH) return false;
 
     if (
+      !started ||
       rawUrl !== RELAY_WS_PATH ||
       !isLoopbackAddress(req.socket.remoteAddress) ||
       req.headers.host !== boundHost ||
@@ -762,13 +763,22 @@ export function createMcpRelayHub(profileDirectory: string, options: McpRelayHub
     yield* disk("Could not prepare Draftroom profile directory.", () =>
       prepareDirectory(profileDirectory),
     );
-    yield* enforcePrivateDirectory(profileDirectory, options).pipe(
+
+    const isPrivate = yield* enforcePrivateDirectory(profileDirectory, options).pipe(
+      Effect.as(true),
       Effect.catchTag("RelaySecurityError", (error) =>
         Effect.sync(() => {
-          process.stderr.write("Draftroom relay directory warning: " + error.message + "\n");
+          process.stderr.write(
+            "Draftroom turned off the command-line MCP relay. " + error.message + "\n",
+          );
+
+          return false;
         }),
       ),
     );
+
+    // Without a private directory the secret would be readable by others, and the relay refuses it anyway.
+    if (!isPrivate) return;
 
     const trustSource = yield* disk("Could not read mcp-relay-trust.json.", () =>
       readText(trustPath),

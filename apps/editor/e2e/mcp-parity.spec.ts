@@ -24,7 +24,7 @@ import {
   type Layer,
 } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
-import { Array as Arr, Effect, Match, Record, Schema, Struct } from "effect";
+import { Array as Arr, Effect, Match, Schema, Struct } from "effect";
 import { executeServerReadTool, planServerEditTool } from "../../server/src/mcp-tools.ts";
 import { button } from "./mcp-client.ts";
 
@@ -113,30 +113,9 @@ function inTreeOrder(layers: readonly Layer[]): readonly Layer[] {
   return ordered;
 }
 
-/** The editor leaves a detached token named in instance overrides. The server removes it. */
-function withoutOverrideTokens(item: Layer): Layer {
-  if (item.overrides === undefined) return item;
-
-  return {
-    ...item,
-    overrides: Record.map(item.overrides, (override) => {
-      let next = override;
-
-      if (next.fill) next = { ...next, fill: Struct.omit(next.fill, ["fillToken"]) };
-
-      if (next.typography)
-        next = { ...next, typography: Struct.omit(next.typography, ["typographyToken"]) };
-
-      return next;
-    }),
-  };
-}
-
 const canonical = (file: DesignFile): DesignFile => ({
   ...file,
-  pages: Arr.map(file.pages, (page) =>
-    Struct.assign(page, { layers: inTreeOrder(page.layers).map(withoutOverrideTokens) }),
-  ),
+  pages: Arr.map(file.pages, (page) => Struct.assign(page, { layers: inTreeOrder(page.layers) })),
 });
 
 const parityDesign = Effect.gen(function* () {

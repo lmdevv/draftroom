@@ -1622,7 +1622,7 @@
         "productTest": "apps/editor/e2e/collaboration.spec.ts",
         "parityComparison": null
       },
-      "notes": "Edits merge per property in server order, survive offline work and tab closes, and undo reverts only local changes. See docs/decisions/0002-collaboration.md. Rooms open from a link fragment until the share dialog exists. Direct Paper comparison remains pending."
+      "notes": "Edits merge per property in server order, survive offline work and tab closes, and undo reverts only local changes. See docs/decisions/0002-collaboration.md. Direct Paper comparison remains pending."
     },
     {
       "id": "collaboration.canvas-comments",
@@ -1656,7 +1656,7 @@
         "productTest": "apps/editor/e2e/sharing.spec.ts",
         "parityComparison": null
       },
-      "notes": "Admin, Editor and Viewer roles, revocable view-only links and live downgrade or removal are enforced by the server. Anonymous visitors are always read-only. The desktop app cannot open a shared file yet. Direct comparison with Paper is pending."
+      "notes": "Admin, Editor and Viewer roles, revocable view-only links and live downgrade or removal are enforced by the server. Anonymous visitors are always read-only. The desktop app opens shared files too, tested with servers on the same computer. Direct comparison with Paper is pending."
     },
     {
       "id": "collaboration.bulk-invite",

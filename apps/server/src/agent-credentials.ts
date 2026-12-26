@@ -221,6 +221,11 @@ export interface AgentCredentialsStore {
   readonly revokeByOAuthCodeHash: (
     oauthCodeHash: string,
   ) => Effect.Effect<readonly AgentCredentialId[], StorageError>;
+  /**
+   * The same two steps without taking the connection. Call them only from work that already runs
+   * inside `RoomStore.exclusive`, which would otherwise wait for itself.
+   */
+  readonly held: Pick<AgentCredentialsStore, "createCredential" | "revokeByOAuthCodeHash">;
   readonly authorizeToken: (
     token: Redacted.Redacted,
     options?: { readonly touchLastUsed?: boolean },
@@ -718,5 +723,6 @@ export function openAgentCredentialsStore(
     lookupIdempotency: (roomId, credentialId, key) =>
       store.exclusive(lookupIdempotency(roomId, credentialId, key)),
     recordIdempotency,
+    held: { createCredential, revokeByOAuthCodeHash },
   };
 }

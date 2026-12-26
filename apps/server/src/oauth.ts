@@ -448,7 +448,7 @@ export function openOAuthStore(
     const row = yield* decodeStorage("decodeOAuthCode", decodeCodeRow(raw));
 
     if (row.used_at !== null) {
-      const revokedIds = yield* agentCredentials.revokeByOAuthCodeHash(codeHash);
+      const revokedIds = yield* agentCredentials.held.revokeByOAuthCodeHash(codeHash);
 
       return yield* new OAuthCodeReplayed({ revokedCredentialIds: [...revokedIds] });
     }
@@ -497,12 +497,12 @@ export function openOAuthStore(
     });
 
     if (marked !== 1) {
-      const revokedIds = yield* agentCredentials.revokeByOAuthCodeHash(codeHash);
+      const revokedIds = yield* agentCredentials.held.revokeByOAuthCodeHash(codeHash);
 
       return yield* new OAuthCodeReplayed({ revokedCredentialIds: [...revokedIds] });
     }
 
-    const created = yield* agentCredentials.createCredential({
+    const created = yield* agentCredentials.held.createCredential({
       roomId: row.room_id,
       teamId: row.team_id,
       name: row.client_name,
@@ -522,6 +522,6 @@ export function openOAuthStore(
     registerClient: (input) => store.exclusive(registerClient(input)),
     getClient: (clientId) => store.exclusive(getClient(clientId)),
     issueCode: (input) => store.exclusive(issueCode(input)),
-    redeemCode: (input) => redeemCode(input),
+    redeemCode: (input) => store.exclusive(redeemCode(input)),
   };
 }

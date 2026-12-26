@@ -10,6 +10,8 @@ import {
   activePage,
   changePage,
   fromSheet,
+  isDesign,
+  isDesignIncremental,
   newLayer,
   readDesign,
   withSheet,
@@ -209,3 +211,19 @@ it.effect("rejects stale arrangements, collisions and malformed page metadata", 
     );
   }),
 );
+
+it("checks page fills in the incremental check as strictly as in the full one", () => {
+  const filled = changePage(first, {
+    kind: "fill",
+    id: first.activePageId,
+    fill: { color: "#123456", opacity: 1 },
+  });
+
+  const broken = structuredClone(filled);
+  Reflect.set(broken.pages[0], "fill", "not a color");
+  const trusted = new Set(broken.pages[0].layers);
+
+  assert.isTrue(isDesignIncremental(filled, new Set(filled.pages[0].layers)));
+  assert.isFalse(isDesign(broken));
+  assert.isFalse(isDesignIncremental(broken, trusted));
+});

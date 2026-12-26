@@ -17,6 +17,7 @@ import {
 import { chmodPath, readText } from "./disk.ts";
 import { startDesktop } from "./host.ts";
 import { fixture, makeSymlink, removeTree, tempDir } from "./host-fixture.ts";
+import { createMcpRelayHub } from "./mcp-relay-hub.ts";
 import { readVerifiedDiscovery } from "./mcp-relay-security.ts";
 import { RELAY_DISCOVERY_FILE, RELAY_TAB_WS_PATH, RELAY_WS_PATH } from "./mcp-relay-wire.ts";
 import { installRelayCli } from "./relay-install.ts";
@@ -690,6 +691,19 @@ it("stays away after the user denies or disconnects it, until Draftroom or the a
     await temp.remove();
   }
 }, 30_000);
+
+it("does not write the relay secret into a profile directory it cannot keep private", async () => {
+  const directory = await tempDir("draftroom-relay-owner-");
+
+  try {
+    const hub = createMcpRelayHub(directory, { getUid: () => (process.getuid?.() ?? 1000) + 1 });
+    await Effect.runPromise(hub.start(41_999, "127.0.0.1:41999"));
+    expect(await readText(join(directory, RELAY_DISCOVERY_FILE))).toBe(null);
+    await Effect.runPromise(hub.close());
+  } finally {
+    await removeTree(directory);
+  }
+});
 
 it("rejects wrong local user, insecure permissions, symlinks, and forged or cross-origin relay requests", async () => {
   const temp = await fixture();
