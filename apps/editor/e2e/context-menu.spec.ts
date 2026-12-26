@@ -116,7 +116,7 @@ test("the canvas offers commands that fit one layer, several layers and the empt
   await button(page, "Ticket").click();
   await button(page, "Lamp").click({ modifiers: ["Shift"] });
   await node(page, "lamp").click({ button: "right" });
-  await expectSelected(page, "Lamp", "Ticket");
+  await expectSelected(page, "Ticket", "Lamp");
   await expectItems(page, "Layer menu", [
     "Copy 2 layers",
     "Cut",
@@ -171,11 +171,11 @@ test("every edit from the menu is one undo step", async ({ page }) => {
   async function revert() {
     await undo.click();
     await expect.poll(() => savedText(page)).toBe(before);
-    await expect(rows).toHaveText(["Lamp", "Ticket", "Berth", "Seat"]);
+    await expect(rows).toHaveText(["Ticket", "Seat", "Berth", "Lamp"]);
   }
 
   await edit("lamp", "Send to back");
-  await expect(rows).toHaveText(["Ticket", "Berth", "Seat", "Lamp"]);
+  await expect(rows).toHaveText(["Lamp", "Ticket", "Seat", "Berth"]);
   await revert();
 
   await edit("lamp", "Duplicate");
@@ -230,7 +230,7 @@ test("clipboard commands copy and paste layers and styles", async ({ page, conte
   await expect(status).toHaveText("Copied layers");
   await rightClickEmpty(page);
   await pick(page, "Paste");
-  await expect(rows).toHaveText(["Lamp", "Lamp", "Ticket", "Berth", "Seat"]);
+  await expect(rows).toHaveText(["Ticket", "Seat", "Berth", "Lamp", "Lamp"]);
   await button(page, "Undo").click();
   await expect(rows).toHaveCount(4);
 
@@ -292,7 +292,7 @@ test("rows in Layers open the same menu", async ({ page }) => {
   await button(page, "Expand all layers").click();
   await button(page, "Berth").click({ modifiers: ["Shift"] });
   await button(page, "Seat").click({ button: "right" });
-  await expectSelected(page, "Berth", "Seat");
+  await expectSelected(page, "Seat", "Berth");
   await pick(page, "Frame selection");
   await expect(page.locator("[data-row]")).toHaveCount(5);
   await button(page, "Undo").click();
@@ -395,13 +395,13 @@ test("a gap inside a multiple selection belongs to it", async ({ page }) => {
 
   if (left === null || right === null) throw new Error("Expected both layers");
   await page.mouse.click((left.x + left.width + right.x) / 2, left.y + 30, { button: "right" });
-  await expectSelected(page, "Berth", "Seat");
+  await expectSelected(page, "Seat", "Berth");
   await expect(menuItem(page, "Copy 2 layers")).toBeVisible();
 
   // A click beside the menu only closes it.
   await page.mouse.click(left.x - 60, left.y + 200);
   await expect(menu(page)).toHaveCount(0);
-  await expectSelected(page, "Berth", "Seat");
+  await expectSelected(page, "Seat", "Berth");
 });
 
 test("viewers get only the commands that leave the document alone", async ({ page }, info) => {

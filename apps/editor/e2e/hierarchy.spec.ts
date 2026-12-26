@@ -180,7 +180,7 @@ test("Layers rejects cyclic and locked moves and can lift a child to the canvas"
   await expect(button(page, "Tile")).toHaveAttribute("draggable", "false");
   await button(page, "Badge").hover();
   await page.mouse.down();
-  await page.mouse.move(120, 320, { steps: 6 });
+  await page.mouse.move(120, 400, { steps: 6 });
   const drop = page.getByTestId("drop-root");
   await drop.hover();
   await expect(drop).toHaveAttribute("data-drop-target", "true");
@@ -193,13 +193,17 @@ test("Layers rejects cyclic and locked moves and can lift a child to the canvas"
   await expect(page.locator('[data-id="nested"] [data-id="first"]')).toHaveCount(1);
 });
 
-test("dropping at the top of a sibling brings the whole branch forward in one step", async ({
+test("Layers lists back to front, so dropping below a sibling brings the whole branch forward", async ({
   page,
 }) => {
   await open(page);
   const source = button(page, "Source");
   const target = button(page, "Target");
-  await source.dragTo(target, { targetPosition: { x: 16, y: 2 } });
+  const rows = page.locator("[data-row]");
+  await expect(rows.first()).toHaveAttribute("data-row", "left");
+  const height = (await target.boundingBox())?.height ?? 0;
+  await source.dragTo(target, { targetPosition: { x: 16, y: height - 2 } });
+  await expect(rows.first()).not.toHaveAttribute("data-row", "left");
   const roots = page.locator(".camera > [data-id]");
   await expect(roots.last()).toHaveAttribute("data-id", "left");
   await expect(roots.last().locator("[data-id]")).toHaveCount(2);

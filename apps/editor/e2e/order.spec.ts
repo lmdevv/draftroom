@@ -79,11 +79,11 @@ test("brackets move overlapping layers to the front and back without a redundant
   expect(await painted(page)).toBe("Blue");
   await expect(page.locator(".row .item")).toHaveText([
     "Panel",
-    "Blue",
-    "Purple",
-    "Ink",
-    "Green",
     "Red",
+    "Green",
+    "Ink",
+    "Purple",
+    "Blue",
   ]);
   await page.keyboard.press("]");
   await page.keyboard.press("Control+]");
@@ -112,7 +112,7 @@ test("step adjacent and separated selections once in paint order and retain thei
   await page.keyboard.press("Control+]");
   const forward = [panel, green, blue, red, purple, ink];
   expect(await saved(page)).toEqual(forward);
-  await expect(page.locator('.item[aria-pressed="true"]')).toHaveText(["Ink", "Red", "Blue"]);
+  await expect(page.locator('.item[aria-pressed="true"]')).toHaveText(["Blue", "Red", "Ink"]);
   await page.keyboard.press("Meta+[");
   expect(await saved(page)).toEqual(initial);
   await page.keyboard.press("Meta+Alt+ArrowUp");
@@ -162,13 +162,13 @@ test("one undo restores separate sibling stacks and their intact nested branches
   expect(await saved(page)).toEqual(moved);
   await expect(button(page, "Bring forward")).toBeDisabled();
   await expect(page.locator(".row .item")).toHaveText([
-    "Right",
-    "Green",
-    "Purple",
     "Panel",
+    "Blue",
     "Card",
     "Red",
-    "Blue",
+    "Right",
+    "Purple",
+    "Green",
   ]);
   await button(page, "Undo").click();
   expect(await saved(page)).toEqual(initialLayers);

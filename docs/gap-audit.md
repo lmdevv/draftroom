@@ -21,14 +21,13 @@ Started on 2026-12-26 by Claude Opus 5.6, using Paper's web editor in Chrome 159
 
 ## Smaller differences in existing scenarios
 
-- `artboards.presets-and-creation`: Paper also has presentation, smartwatch and paper sizes.
+- `artboards.presets-and-creation`: Paper also has presentation, smartwatch and paper sizes. Draftroom now has these groups, with common sizes instead of measured ones.
 - `documents.cover-and-icons`: Paper sets a layer as the file's cover from its menu.
-- `rendering.box-shadows`: a new shadow in Paper is 0, 2, 3, 0 with black at 20%.
+- `rendering.box-shadows`: a new shadow in Paper is 0, 2, 3, 0 with black at 20%. Draftroom now uses the same values.
 - `import.generate-images`: Paper offers seven aspect ratios. Draftroom has three presets and custom sizes.
-- `styles.theme-modes`: Paper offers a starter theme.
+- `styles.theme-modes`: Paper offers a starter theme. Draftroom now offers its own.
 - `text.underline-shortcut`: Command+Shift+S strikes text through in Draftroom's browser version. In the desktop app it is Save As.
-
-- `documents.layer-hierarchy`: Paper lists layers from back to front. Draftroom lists them from front to back.
+- `documents.layer-hierarchy`: Draftroom listed layers from front to back. It now lists them from back to front, as Paper does.
 
 ## Checked and present
 

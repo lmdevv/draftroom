@@ -90,7 +90,7 @@ test("linked branches follow structural edits through nested components and acro
   const nested = await create(page);
   await showTab(page, "Design");
   await button(page, "Badge").dragTo(button(page, "Pass"));
-  await chooseLayer(page, button(page, "Badge").last(), "Components");
+  await chooseLayer(page, button(page, "Badge").first(), "Components");
   await change(page, "x", "56");
   await field(page, "Color").fill("#884422");
 
@@ -110,7 +110,7 @@ test("linked branches follow structural edits through nested components and acro
   await button(page, "Insert instance").click();
   await button(page, "Go to main component").click();
   await expect(field(page, "Layer name")).toHaveValue("Pass");
-  await chooseLayer(page, button(page, "Title").last(), "Components");
+  await chooseLayer(page, button(page, "Title").first(), "Components");
   await change(page, "Text content", "Bus");
   await showTab(page, "Design");
   await button(page, "Switch to Page 2").click();
@@ -134,13 +134,13 @@ test("overrides survive unrelated edits, reload and individual or complete reset
   await expect(first.locator(".copy")).toHaveCount(0);
   await chooseLayer(page, button(page, "Pass"), "Components");
   await field(page, "Color").fill("#ddbb77");
-  await chooseLayer(page, button(page, "Title").last(), "Components");
+  await chooseLayer(page, button(page, "Title").first(), "Components");
   await change(page, "Text content", "Metro");
   await field(page, "Color").fill("#225522");
   await page.reload();
   await expect(first).toHaveCSS("background-color", "rgb(221, 187, 119)");
   await expect(second.locator(".copy")).toHaveText("Metro");
-  await chooseLayer(page, button(page, "Pass instance").last(), "Components");
+  await chooseLayer(page, button(page, "Pass instance").first(), "Components");
   await page.getByRole("button", { name: /Reset visibility/ }).click();
   await expect(first.locator(".copy")).toHaveText("Local");
   await page.getByRole("button", { name: /Reset text/ }).click();
@@ -202,7 +202,7 @@ test("detach and main deletion freeze resolved layers with independent undo and 
 }) => {
   await open(page);
   const first = await create(page);
-  await chooseLayer(page, button(page, "Title").first(), "Components");
+  await chooseLayer(page, button(page, "Title").last(), "Components");
   await change(page, "Text content", "Day pass");
   await button(page, "Detach instance").click();
   await expect(first.locator(".copy")).toHaveText("Day pass");
@@ -212,7 +212,7 @@ test("detach and main deletion freeze resolved layers with independent undo and 
   await page.keyboard.press("Control+Shift+z");
   await chooseLayer(page, button(page, "Pass"), "Components");
   const second = await create(page);
-  await chooseLayer(page, button(page, "Title").last(), "Components");
+  await chooseLayer(page, button(page, "Title").first(), "Components");
   await change(page, "Text content", "Main");
   await expect(second.locator(".copy")).toHaveText("Main");
   await expect(first.locator(".copy")).toHaveText("Day pass");
@@ -223,7 +223,7 @@ test("detach and main deletion freeze resolved layers with independent undo and 
     false,
   );
   await page.keyboard.press("Control+z");
-  await chooseLayer(page, button(page, "Title").last(), "Components");
+  await chooseLayer(page, button(page, "Title").first(), "Components");
   await change(page, "Text content", "Restored");
   await expect(second.locator(".copy")).toHaveText("Restored");
   const download = page.waitForEvent("download");

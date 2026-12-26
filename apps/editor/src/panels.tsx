@@ -239,8 +239,8 @@ export const Layers = memo(function Layers({
 
         if (edge === "inside") reparent(source.id, id);
         else if (edge !== undefined && siblings !== undefined) {
-          // The tree lists the last painted sibling first.
-          const at = siblings.findIndex((layer) => layer.id === id) + (edge === "above" ? 1 : 0);
+          // The tree lists siblings in paint order, so the front layer comes last.
+          const at = siblings.findIndex((layer) => layer.id === id) + (edge === "below" ? 1 : 0);
           const before = siblings[at]?.id ?? null;
 
           if (before === source.id || siblings[at - 1]?.id === source.id) return;
@@ -252,117 +252,114 @@ export const Layers = memo(function Layers({
   }
 
   function branch(parent: LayerId | null, depth: number, ancestorBlocked: boolean): ReactNode {
-    return scene.children
-      .get(parent)
-      ?.toReversed()
-      .map((layer) => {
-        const { id, kind, hidden, locked } = layer;
+    return scene.children.get(parent)?.map((layer) => {
+      const { id, kind, hidden, locked } = layer;
 
-        const Icon =
-          layer.componentId || layer.variantOf
-            ? Component
-            : layer.instanceOf
-              ? Diamond
-              : layer.group === true
-                ? Group
-                : icons[kind];
+      const Icon =
+        layer.componentId || layer.variantOf
+          ? Component
+          : layer.instanceOf
+            ? Diamond
+            : layer.group === true
+              ? Group
+              : icons[kind];
 
-        const closed = folded.has(id);
-        const blockedBranch = ancestorBlocked || locked || hidden;
-        const isDragging = dragging === id;
-        const edge = target?.id === id ? target.edge : undefined;
-        const isDropTarget = edge === "inside";
+      const closed = folded.has(id);
+      const blockedBranch = ancestorBlocked || locked || hidden;
+      const isDragging = dragging === id;
+      const edge = target?.id === id ? target.edge : undefined;
+      const isDropTarget = edge === "inside";
 
-        return (
-          <div key={id}>
-            <div
-              className={"row" + (selected.has(id) ? " chosen" : "")}
-              style={{ paddingLeft: depth * 14 + 5 }}
-            >
-              {scene.children.has(id) ? (
-                <button
-                  aria-expanded={!closed}
-                  aria-label={closed ? "Expand" : "Collapse"}
-                  onClick={() => toggleFold(id)}
-                >
-                  {closed ? <ChevronRight /> : <ChevronDown />}
-                </button>
-              ) : (
-                <span className="spacer" />
-              )}
+      return (
+        <div key={id}>
+          <div
+            className={"row" + (selected.has(id) ? " chosen" : "")}
+            style={{ paddingLeft: depth * 14 + 5 }}
+          >
+            {scene.children.has(id) ? (
               <button
-                className={
-                  "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
-                }
-                aria-pressed={selected.has(id)}
-                data-row={id}
-                title={containsSelection.has(id) ? "Contains selection" : undefined}
-                draggable={!readOnly && !blockedBranch}
-                data-edge={edge}
-                data-dragging={isDragging ? "true" : undefined}
-                data-drop-target={isDropTarget ? "true" : undefined}
-                onClick={(e) => select(layer, e.shiftKey)}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-
-                  if (!selected.has(id)) select(layer, false);
-                  openMenu({ x: event.clientX, y: event.clientY });
-                }}
-                onDragStart={(e) => {
-                  if (readOnly || blockedBranch) {
-                    e.preventDefault();
-
-                    return;
-                  }
-
-                  e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData("text/plain", id);
-                  setDragging(id);
-                }}
-                onDragEnd={endDrag}
-                {...(readOnly ? {} : dropEvents(id))}
-                style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
+                aria-expanded={!closed}
+                aria-label={closed ? "Expand" : "Collapse"}
+                onClick={() => toggleFold(id)}
               >
-                <Icon
-                  className={
-                    layer.componentId || layer.variantOf || layer.instanceOf
-                      ? "component-icon"
-                      : undefined
-                  }
-                />
-                <span>{layer.name}</span>
-                {containsSelection.has(id) ? (
-                  <span className="selection-dot" aria-hidden="true" />
-                ) : null}
-                {layer.pins != null ? (
-                  <span className="pin" title="Absolute position">
-                    <PinIcon aria-hidden="true" />
-                  </span>
-                ) : null}
+                {closed ? <ChevronRight /> : <ChevronDown />}
               </button>
-              {readOnly ? null : (
-                <>
-                  <button
-                    className={locked ? "" : "hover"}
-                    aria-label={locked ? "Unlock" : "Lock"}
-                    onClick={() => update(id, { locked: !locked })}
-                  >
-                    {locked ? <Lock /> : <LockOpen />}
-                  </button>
-                  <button
-                    className={hidden ? "" : "hover"}
-                    aria-label={hidden ? "Show" : "Hide"}
-                    onClick={() => update(id, { hidden: !hidden })}
-                  >
-                    {hidden ? <EyeOff /> : <Eye />}
-                  </button>
-                </>
-              )}
-            </div>
-            {closed ? null : branch(id, depth + 1, blockedBranch)}
+            ) : (
+              <span className="spacer" />
+            )}
+            <button
+              className={
+                "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
+              }
+              aria-pressed={selected.has(id)}
+              data-row={id}
+              title={containsSelection.has(id) ? "Contains selection" : undefined}
+              draggable={!readOnly && !blockedBranch}
+              data-edge={edge}
+              data-dragging={isDragging ? "true" : undefined}
+              data-drop-target={isDropTarget ? "true" : undefined}
+              onClick={(e) => select(layer, e.shiftKey)}
+              onContextMenu={(event) => {
+                event.preventDefault();
+
+                if (!selected.has(id)) select(layer, false);
+                openMenu({ x: event.clientX, y: event.clientY });
+              }}
+              onDragStart={(e) => {
+                if (readOnly || blockedBranch) {
+                  e.preventDefault();
+
+                  return;
+                }
+
+                e.dataTransfer.effectAllowed = "move";
+                e.dataTransfer.setData("text/plain", id);
+                setDragging(id);
+              }}
+              onDragEnd={endDrag}
+              {...(readOnly ? {} : dropEvents(id))}
+              style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
+            >
+              <Icon
+                className={
+                  layer.componentId || layer.variantOf || layer.instanceOf
+                    ? "component-icon"
+                    : undefined
+                }
+              />
+              <span>{layer.name}</span>
+              {containsSelection.has(id) ? (
+                <span className="selection-dot" aria-hidden="true" />
+              ) : null}
+              {layer.pins != null ? (
+                <span className="pin" title="Absolute position">
+                  <PinIcon aria-hidden="true" />
+                </span>
+              ) : null}
+            </button>
+            {readOnly ? null : (
+              <>
+                <button
+                  className={locked ? "" : "hover"}
+                  aria-label={locked ? "Unlock" : "Lock"}
+                  onClick={() => update(id, { locked: !locked })}
+                >
+                  {locked ? <Lock /> : <LockOpen />}
+                </button>
+                <button
+                  className={hidden ? "" : "hover"}
+                  aria-label={hidden ? "Show" : "Hide"}
+                  onClick={() => update(id, { hidden: !hidden })}
+                >
+                  {hidden ? <EyeOff /> : <Eye />}
+                </button>
+              </>
+            )}
           </div>
-        );
-      });
+          {closed ? null : branch(id, depth + 1, blockedBranch)}
+        </div>
+      );
+    });
   }
 
   return (

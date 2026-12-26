@@ -103,7 +103,7 @@ test("reverse marquee at 125% selects intersections, previews, adds and cancels 
   await expect(page.locator(".bounds")).toHaveCount(2);
   await page.screenshot({ path: info.outputPath("marquee.png") });
   await page.mouse.up();
-  await expect(chosen(page)).toHaveText(["Plum", "Mint"]);
+  await expect(chosen(page)).toHaveText(["Mint", "Plum"]);
   await layer(page, "mint").click({ modifiers: ["Shift"] });
   await expect(chosen(page)).toHaveText(["Plum"]);
   await page.keyboard.down("Shift");
@@ -112,14 +112,14 @@ test("reverse marquee at 125% selects intersections, previews, adds and cancels 
   await page.mouse.move(box.x + 400, box.y + 65, { steps: 4 });
   await page.mouse.up();
   await page.keyboard.up("Shift");
-  await expect(chosen(page)).toHaveText(["Sunset", "Plum"]);
+  await expect(chosen(page)).toHaveText(["Plum", "Sunset"]);
   await page.mouse.move(box.x - 35, box.y - 10);
   await page.mouse.down();
   await page.mouse.move(box.x + 40, box.y + 30, { steps: 4 });
   await page.keyboard.press("Escape");
   await page.mouse.up();
   await expect(page.getByTestId("marquee")).toHaveCount(0);
-  await expect(chosen(page)).toHaveText(["Sunset", "Plum"]);
+  await expect(chosen(page)).toHaveText(["Plum", "Sunset"]);
   await page.keyboard.press("Shift+ArrowRight");
   expect((await bounds(layer(page, "plum"))).x).toBeCloseTo(box.x + 172.5);
   await page.keyboard.press("Control+z");
@@ -146,11 +146,11 @@ test("deep selection navigates groups, siblings and parents while skipping prote
   await page.keyboard.press("Control+Shift+a");
   await expect(chosen(page)).toHaveText(["Mint"]);
   await page.keyboard.press("Control+a");
-  await expect(chosen(page)).toHaveText(["Plum", "Mint"]);
+  await expect(chosen(page)).toHaveText(["Mint", "Plum"]);
   await page.keyboard.press("Escape");
   await expect(chosen(page)).toHaveText(["Palette"]);
   await page.keyboard.press("Enter");
-  await expect(chosen(page)).toHaveText(["Plum", "Mint"]);
+  await expect(chosen(page)).toHaveText(["Mint", "Plum"]);
   await page.keyboard.press("Shift+Enter");
   await page.keyboard.press("Escape");
   await expect(chosen(page)).toHaveText(["Board"]);
@@ -168,7 +168,7 @@ test("Shift+Escape clears nested siblings in one step without changing history",
   await open(page, tree);
   await layer(page, "mint").click({ modifiers: ["Control"] });
   await page.keyboard.press("Control+a");
-  await expect(chosen(page)).toHaveText(["Plum", "Mint"]);
+  await expect(chosen(page)).toHaveText(["Mint", "Plum"]);
   await page.keyboard.press("Shift+Escape");
   await expect(chosen(page)).toHaveCount(0);
   await expect(page.getByLabel("Small nudge")).toBeVisible();
@@ -247,7 +247,7 @@ test("deep marquee starts in a frame and bypasses the group without moving the f
   await page.mouse.move(before.x + 230, before.y + 100, { steps: 5 });
   await page.mouse.up();
   await page.keyboard.up("Control");
-  await expect(chosen(page)).toHaveText(["Plum", "Mint"]);
+  await expect(chosen(page)).toHaveText(["Mint", "Plum"]);
   expect(await bounds(board)).toEqual(before);
 });
 
@@ -476,7 +476,7 @@ test("hover predicts the click target and follows modifiers without pointer move
   await expect(neighbor).not.toHaveCSS("box-shadow", "none");
   await expect(palette).toHaveCSS("box-shadow", "none");
   await neighbor.click({ modifiers: ["Shift"] });
-  await expect(chosen(page)).toHaveText(["Plum", "Mint"]);
+  await expect(chosen(page)).toHaveText(["Mint", "Plum"]);
   await item(page, "Undo").click();
   await expect(item(page, "FORMA")).toBeVisible();
 });
@@ -607,7 +607,7 @@ test("Shift-double-click adds a nested layer and leaves its ancestors out of the
   await open(page, tree);
   await item(page, "Sunset").click();
   await layer(page, "mint").dblclick({ modifiers: ["Shift"] });
-  await expect(chosen(page)).toHaveText(["Sunset", "Mint"]);
+  await expect(chosen(page)).toHaveText(["Mint", "Sunset"]);
   await item(page, "Palette").click();
   await layer(page, "plum").dblclick({ modifiers: ["Shift"] });
   await expect(chosen(page)).toHaveText(["Plum"]);

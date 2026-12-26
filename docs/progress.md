@@ -698,13 +698,15 @@ The inspector edits every selected layer at once and shows a dash where values d
 
 A Formatting panel beside the inspector sets alignment, case, wrapping, whole words and truncation with a live preview. Text can sit at the top, middle or bottom of its box, take an automatic line height, and be filled with placeholder writing that fits. Automatic line height is 1.25 times the size, which matches the one value measured in Paper. Shadows can follow the layer's box or its visible pixels. All of these edit every selected layer. Text pasted from Figma keeps its measured line height, because automatic would move it. Tests cover [text layout](../apps/editor/e2e/text-layout.spec.ts), [shadow types](../apps/editor/e2e/shadow-types.spec.ts) and [several layers](../apps/editor/e2e/multi-inspector.spec.ts).
 
+## Menus, shortcut list and panel tabs
+
+One table describes every command, and the menus, the shortcut list and the keyboard all use it. Right-click opens a menu on the canvas and on Layers rows. Ctrl or Command with right-click still picks a covered layer. The left panel has Design, Components and Theme tabs, and Layers now lists back to front, as Paper does. Panning, zoom and agent animation preferences are saved in the browser. Shift+Command+E repeats the last export of the selected layers. Option+Command+R exports an animated layer as video. Tests cover [menus](../apps/editor/e2e/context-menu.spec.ts), [shortcuts](../apps/editor/e2e/shortcut-list.spec.ts), [tabs](../apps/editor/e2e/panel-tabs.spec.ts), [preferences](../apps/editor/e2e/navigation-preferences.spec.ts) and [export keys](../apps/editor/e2e/export-shortcuts.spec.ts). Real Mac keyboards are untested.
+
 ## Next
 
-160 scenarios have a passing product test and 5 are open. Two are verified: pasting from Figma and number fields. The open list is in the [inventory](parity.json).
+All 165 scenarios have a passing product test. Only two are verified against Paper: pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
 
 1. Make one small live OpenRouter request with the owner's key.
-2. Build the missing editor features from the gap audit.
-3. List layers from back to front, as Paper does.
-4. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
+2. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
 
 On 2026-12-26 the owner decided that selection changes stay out of undo, that different quick edits stay separate steps, and that the current defaults stay: agent sign-ins do not expire, Google Fonts are on, new files use version 2 and the desktop app recognizes approved agents by name.
