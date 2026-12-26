@@ -144,6 +144,41 @@ it.effect(
     }),
 );
 
+it.effect("keeps range-only edits with the instance text until the text override resets", () =>
+  Effect.gen(function* () {
+    const pair = yield* place(yield* promote, first);
+    const child = get(pair, first, title.id);
+    const runs = [{ start: 1, end: 4, italic: true }];
+
+    const custom = edit(pair, {
+      kind: "change",
+      edits: new Map([[child.id, { runs }]]),
+    });
+
+    assert.deepEqual(get(custom, first, title.id).runs, runs);
+
+    const changed = yield* changeComponent(custom, {
+      kind: "override",
+      id: first,
+      slot: title.id,
+      value: { text: "Te" },
+    });
+
+    const stored = yield* readDesign(yield* writeDesign(changed));
+    assert.deepEqual(get(stored, first, title.id).runs, [{ start: 1, end: 2, italic: true }]);
+    assert.isUndefined(get(stored, title.id).runs);
+
+    const reset = yield* changeComponent(stored, {
+      kind: "reset",
+      id: first,
+      field: { slot: title.id, key: "text" },
+    });
+
+    assert.equal(get(reset, first, title.id).text, title.text);
+    assert.isUndefined(get(reset, first, title.id).runs);
+  }),
+);
+
 it.effect(
   "switches frame structure by named axes, preserving text and visibility slots across renames",
   () =>
