@@ -115,7 +115,8 @@ function isEditing(target: EventTarget | null) {
     target instanceof HTMLSelectElement ||
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
-    (target instanceof HTMLElement && target.isContentEditable)
+    (target instanceof HTMLElement && target.isContentEditable) ||
+    (target instanceof Element && target.closest(".range-toolbar") !== null)
   );
 }
 

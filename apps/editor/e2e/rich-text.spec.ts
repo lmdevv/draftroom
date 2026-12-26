@@ -178,9 +178,9 @@ test("copies and pastes a clipped range with its formatting and preserves the PN
   await button(page, "Strikethrough").click();
   await page.getByLabel("Range color").fill("#cb2832");
   await select(field, 5, 8);
-  await field.press("Control+c");
+  await field.press("ControlOrMeta+c");
   await select(field, 12, 16);
-  await field.press("Control+v");
+  await field.press("ControlOrMeta+v");
   await expect(field).toHaveValue("See tide at ide");
   await field.press("Control+Enter");
   const copy = canvas(page);
@@ -234,4 +234,61 @@ test("imports nested inline styles and strips unsafe anchors without dropping th
   await expect(copy.locator("a")).toHaveAttribute("href", "#map");
   await expect(copy.getByText("now")).toHaveCSS("font-weight", "800");
   await expect(copy.getByText("now")).toHaveCSS("font-style", "italic");
+});
+
+test("keeps toolbar state, focus and keyboard isolation in sync across control transitions", async ({
+  page,
+}) => {
+  const field = await edit(page);
+  const copy = canvas(page);
+  const toolbar = page.getByRole("toolbar", { name: "Format selected text" });
+
+  // Moving focus from the color picker back to the textarea syncs the toolbar with the actual selection.
+  await select(field, 4, 8);
+  await toolbar.getByLabel("Range color").fill("#cb2832");
+  await expect(field).toHaveCSS("caret-color", "rgb(34, 34, 42)");
+  await field.evaluate((element) => {
+    if (!(element instanceof HTMLTextAreaElement)) throw new Error("Missing text editor");
+    element.setSelectionRange(6, 6);
+    element.focus();
+  });
+  await expect(toolbar).toHaveCount(0);
+
+  // Clicking into the textarea from the color picker collapses the selection and hides the toolbar.
+  await select(field, 4, 8);
+  await toolbar.getByLabel("Range color").fill("#1155aa");
+  const box = await field.boundingBox();
+
+  if (!box) throw new Error("Missing textarea bounds");
+  await page.mouse.click(box.x + 40, box.y + 18);
+  await expect(field).toBeFocused();
+  await expect(toolbar).toHaveCount(0);
+
+  // Escaping an invalid link draft restores the committed link value instead of leaving stale input.
+  await select(field, 12, 16);
+  const link = toolbar.getByLabel("Link URL");
+  await link.fill("javascript:alert(1)");
+  await link.press("Enter");
+  await link.press("Escape");
+  await expect(field).toBeFocused();
+  await expect(link).toHaveValue("");
+
+  // Typing digits sequentially in Range weight after Bold keeps focus and avoids canvas opacity shortcuts.
+  await select(field, 4, 8);
+  await field.press("Control+b");
+  const weightInput = toolbar.getByLabel("Range weight");
+  await weightInput.click();
+  await weightInput.press("ControlOrMeta+a");
+  await weightInput.pressSequentially("635");
+  await expect(weightInput).toBeFocused();
+  await expect(weightInput).toHaveValue("635");
+  await expect(copy.locator("span").nth(1)).toHaveCSS("font-weight", "635");
+  await expect(page.locator('[data-name="Notice"]')).toHaveCSS("opacity", "1");
+
+  // Pressing Backspace while focused on a toolbar button keeps the layer and editor open.
+  const boldButton = toolbar.getByRole("button", { name: "Bold", exact: true });
+  await boldButton.focus();
+  await page.keyboard.press("Backspace");
+  await expect(page.locator('[data-name="Notice"]')).toHaveCount(1);
+  await expect(field).toBeVisible();
 });

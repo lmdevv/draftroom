@@ -83,6 +83,8 @@ const toggles = [
 
 type Toggle = (typeof toggles)[number]["name"];
 
+type RangeDraft = { readonly key: string; readonly value: string };
+
 function selection(input: HTMLTextAreaElement) {
   return { start: input.selectionStart, end: input.selectionEnd };
 }
@@ -99,6 +101,8 @@ export function InlineText({
   const bar = useRef<HTMLDivElement>(null);
   const [draft, setDraft] = useState({ text: layer.text, runs: layer.runs ?? [] });
   const [range, setRange] = useState({ start: 0, end: layer.text.length });
+  const [weightDraft, setWeightDraft] = useState<RangeDraft | null>(null);
+  const [linkDraft, setLinkDraft] = useState<RangeDraft | null>(null);
   const { text, runs } = draft;
   const { start, end } = range;
   const type = typographyOf(layer);
@@ -124,14 +128,27 @@ export function InlineText({
   const color = first?.color ?? (Predicate.isString(layer.fill) ? layer.fill : "#000000");
   const key = String(start) + "-" + String(end);
 
+  const weightValue =
+    weightDraft?.key === key ? weightDraft.value : first ? String(weight(first)) : "";
+
+  const linkValue = linkDraft?.key === key ? linkDraft.value : (first?.href ?? "");
+
+  function syncRange(field: HTMLTextAreaElement) {
+    const next = selection(field);
+    setRange((current) =>
+      current.start === next.start && current.end === next.end ? current : next,
+    );
+  }
+
   useLayoutEffect(() => {
     const field = input.current;
 
     if (!field) return undefined;
-    const update = () => setRange(selection(field));
+    const update = () => syncRange(field);
     field.addEventListener("selectionchange", update);
     field.focus();
     field.select();
+    syncRange(field);
 
     return () => field.removeEventListener("selectionchange", update);
   }, []);
@@ -159,8 +176,12 @@ export function InlineText({
 
     place();
     window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
 
-    return () => window.removeEventListener("resize", place);
+    return () => {
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
   }, [visible, start, end]);
 
   function format(patch: TextStylePatch) {
@@ -173,6 +194,7 @@ export function InlineText({
   function toggle(name: Toggle) {
     switch (name) {
       case "Bold":
+        setWeightDraft(null);
         format({ bold: !active.Bold, weight: null });
         break;
       case "Italic":
@@ -203,10 +225,20 @@ export function InlineText({
     else finish({ text, runs });
   }
 
+  function leaveLink(event: FocusEvent<HTMLInputElement | HTMLButtonElement>) {
+    const form = event.currentTarget.form;
+
+    if (form !== null && event.relatedTarget instanceof Node && form.contains(event.relatedTarget))
+      return;
+
+    form?.querySelector("input")?.setCustomValidity("");
+    setLinkDraft(null);
+  }
+
   function replace(field: HTMLTextAreaElement, value: typeof clipboard.Type) {
     const { start: from, end: to } = selection(field);
     field.setRangeText(value.text, from, to, "end");
-    setRange(selection(field));
+    syncRange(field);
     setDraft({
       text: field.value,
       runs: replaceTextRange(runs, from, to, value.text.length, value.runs),
@@ -249,13 +281,14 @@ export function InlineText({
         style={{
           ...style,
           color: rich ? "transparent" : accent ? "var(--accent)" : undefined,
-          caretColor: accent ? "var(--accent)" : "inherit",
+          caretColor: accent || !Predicate.isString(layer.fill) ? "var(--accent)" : layer.fill,
         }}
         value={text}
-        onSelect={(event) => setRange(selection(event.currentTarget))}
+        onFocus={(event) => syncRange(event.currentTarget)}
+        onSelect={(event) => syncRange(event.currentTarget)}
         onChange={(event) => {
           const field = event.currentTarget;
-          setRange(selection(field));
+          syncRange(field);
           setDraft({
             text: field.value,
             runs: applyTextEdit(text, field.value, runs, field.selectionStart),
@@ -301,7 +334,16 @@ export function InlineText({
             onKeyDown={(event) => {
               event.stopPropagation();
 
-              if (event.key === "Escape") input.current?.focus();
+              if (event.key === "Escape") {
+                event.preventDefault();
+                input.current?.focus();
+              } else if (
+                event.key === "Backspace" &&
+                !(event.target instanceof HTMLInputElement) &&
+                !(event.target instanceof HTMLTextAreaElement)
+              ) {
+                event.preventDefault();
+              }
             }}
             onBlur={blur}
           >
@@ -324,16 +366,21 @@ export function InlineText({
               min={1}
               max={1000}
               title="Font weight"
-              key={key + String(first.bold)}
-              defaultValue={weight(first)}
+              value={weightValue}
+              onFocus={(event) => setWeightDraft({ key, value: event.currentTarget.value })}
               onChange={(event) => {
                 const field = event.currentTarget;
+                setWeightDraft({ key, value: field.value });
 
                 if (field.validity.valid && Number.isInteger(field.valueAsNumber))
                   format({ weight: field.valueAsNumber, bold: null });
               }}
+              onBlur={() => setWeightDraft(null)}
               onKeyDown={(event) => {
-                if (event.key === "Enter") input.current?.focus();
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  input.current?.focus();
+                }
               }}
             />
             <input
@@ -344,7 +391,6 @@ export function InlineText({
               onChange={(event) => format({ color: event.currentTarget.value })}
             />
             <form
-              key={key}
               onSubmit={(event) => {
                 event.preventDefault();
                 const field = event.currentTarget.querySelector("input");
@@ -353,6 +399,7 @@ export function InlineText({
                 const href = field.value.trim();
 
                 if (href === "" || validUrl(href)) {
+                  setLinkDraft(null);
                   format({ href: href === "" ? null : href });
                   input.current?.focus();
                 } else {
@@ -365,10 +412,15 @@ export function InlineText({
               <input
                 aria-label="Link URL"
                 placeholder="Link URL"
-                defaultValue={first.href ?? ""}
-                onChange={(event) => event.currentTarget.setCustomValidity("")}
+                value={linkValue}
+                onFocus={(event) => setLinkDraft({ key, value: event.currentTarget.value })}
+                onBlur={leaveLink}
+                onChange={(event) => {
+                  event.currentTarget.setCustomValidity("");
+                  setLinkDraft({ key, value: event.currentTarget.value });
+                }}
               />
-              <button type="submit" aria-label="Apply link" title="Apply link">
+              <button type="submit" aria-label="Apply link" title="Apply link" onBlur={leaveLink}>
                 <Check />
               </button>
             </form>

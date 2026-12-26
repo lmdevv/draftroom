@@ -421,7 +421,7 @@ export function Canvas({
       picker !== null ||
       event.key !== "Enter" ||
       (event.target instanceof Element &&
-        event.target.closest(".pages-section, .layers-bar, dialog") !== null) ||
+        event.target.closest(".pages-section, .layers-bar, .range-toolbar, dialog") !== null) ||
       event.shiftKey ||
       event.ctrlKey ||
       event.metaKey ||
