@@ -106,8 +106,16 @@ test("align all six ways inside the border of a rotated frame using the child's 
   expect((await saved(page))[1]?.x).toBeCloseTo(413);
   await page.keyboard.press("Alt+s");
   expect((await saved(page))[1]?.y).toBeCloseTo(253);
+  const corner = await saved(page);
+  await page.keyboard.press("Alt+h");
+  await page.keyboard.press("Alt+v");
+  const letters = await saved(page);
+  expect(letters).not.toEqual(corner);
+  await page.keyboard.press("Alt+d");
+  await page.keyboard.press("Alt+s");
   await page.keyboard.press("Alt+Shift+s");
   await page.keyboard.press("Alt+Shift+w");
+  expect(await saved(page)).toEqual(letters);
   const centered = await bounds(page, apricot);
   expect(centered.x + centered.width / 2).toBeCloseTo(frame.x + frame.width / 2);
   expect(centered.y + centered.height / 2).toBeCloseTo(frame.y + frame.height / 2);

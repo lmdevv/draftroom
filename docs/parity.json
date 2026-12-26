@@ -7,7 +7,7 @@
     "reviewedAt": null,
     "reviewer": null,
     "reportPath": null,
-    "notes": "Check known workflows and identify missing scenarios using reference observations before claiming parity."
+    "notes": "In progress. docs/gap-audit.md lists what was checked, what was added and what is left."
   },
   "areas": [
     {
@@ -97,7 +97,7 @@
         "productTest": "apps/editor/e2e/editor.spec.ts",
         "parityComparison": null
       },
-      "notes": ""
+      "notes": "The range is 2% to 25,600%, as in Paper on 2026-12-26. The wheel anchor still needs comparison."
     },
     {
       "id": "canvas.pan",
@@ -213,7 +213,7 @@
         "productTest": "apps/editor/e2e/arrange.spec.ts",
         "parityComparison": null
       },
-      "notes": "Chromium covers six alignments inside a bordered and rotated frame, cross-frame selections, a Hug parent, input focus and locked branches. https://paper.design/docs/support confirms the commands. Live comparison pending."
+      "notes": "Chromium covers six alignments inside a bordered and rotated frame, cross-frame selections, a Hug parent, input focus and locked branches. https://paper.design/docs/support confirms the commands. Keys and a single child matched Paper on 2026-12-26. Rotated and locked layers still need comparison."
     },
     {
       "id": "canvas.distribute-selection",
@@ -529,7 +529,7 @@
         "productTest": "apps/editor/e2e/selection.spec.ts",
         "parityComparison": null
       },
-      "notes": "Shift+Escape clears both children of Palette without an undo entry. Plain Escape ascends and inline editing keeps its selection. Direct comparison is pending."
+      "notes": "Shift+Escape clears both children of Palette without an undo entry. Plain Escape ascends and inline editing keeps its selection. Paper gave the same result for the keys on 2026-12-26. Text fields still need comparison."
     },
     {
       "id": "layout.flex-stack",
@@ -596,7 +596,7 @@
         "productTest": "apps/editor/e2e/wrap.spec.ts",
         "parityComparison": null
       },
-      "notes": "Wrap keeps branch order, infers spacing and wraps existing stacks. Tests cover undo, reload and removing flex under rotation, zoom and scroll. Paper documents wrapping multiple stacks at https://paper.design/build-log. Axis and gap inference need live comparison."
+      "notes": "Wrap keeps branch order, infers spacing and wraps existing stacks. Tests cover undo, reload and removing flex under rotation, zoom and scroll. Paper documents wrapping multiple stacks at https://paper.design/build-log. Axis, gap, padding and order now follow measurements of Paper from 2026-12-26. Undo still needs comparison."
     },
     {
       "id": "layout.flex-wrap",
@@ -1118,7 +1118,7 @@
         "productTest": "apps/editor/e2e/opacity.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/support describes paired digits. https://paper.design/build-log confirms single zero restores 100%, AZERTY keys and numpad shortcuts. Chromium covers immediate and paired changes, mixed selections, locked and nested layers, text input, history and reload. apps/editor/e2e/mcp.spec.ts checks interleaved client edits. Compare the 750 ms window, double zero, selection handling and undo grouping in Paper."
+      "notes": "https://paper.design/docs/support describes paired digits. https://paper.design/build-log confirms single zero restores 100%, AZERTY keys and numpad shortcuts. Chromium covers immediate and paired changes, mixed selections, locked and nested layers, text input, history and reload. apps/editor/e2e/mcp.spec.ts checks interleaved client edits. Compare the 750 ms window, double zero, selection handling and undo grouping in Paper. Digits matched Paper on 2026-12-26. Mixed selections, reload and text fields still need comparison."
     },
     {
       "id": "canvas.transparent-selection",
@@ -2453,7 +2453,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "Documented at https://paper.design/build-log. The owner chose the decoder of the operating system on 2026-12-26. Draftroom must not include one."
     },
     {
       "id": "import.vectorize",
@@ -2485,7 +2485,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. Paper offers several raster models, one GIF model and one SVG model."
+      "notes": "Seen in the Paper web editor on 2026-12-25. Paper offers several raster models, one GIF model and one SVG model. Paper runs the models on its own servers. Draftroom will use the owner's OpenRouter key."
     },
     {
       "id": "styles.theme-copy",
@@ -2598,6 +2598,200 @@
         "parityComparison": null
       },
       "notes": "Clicking an avatar follows that person until the user moves. Pressing / opens cursor chat, which is never saved. Direct Paper comparison remains pending."
+    },
+    {
+      "id": "input.hotkeys-dialog",
+      "area": "input",
+      "title": "Shortcut list",
+      "status": "open",
+      "scenario": "Press Ctrl+Shift+? to open the shortcut list and search it.",
+      "acceptanceCriteria": [
+        "The list matches the shortcuts that work.",
+        "Search filters the list and Escape closes it without changing the selection."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-26."
+    },
+    {
+      "id": "canvas.context-menu",
+      "area": "canvas",
+      "title": "Canvas and layer menu",
+      "status": "open",
+      "scenario": "Right-click a layer, several layers and the empty canvas.",
+      "acceptanceCriteria": [
+        "The menu offers clipboard, copy as, rename, order, wrap, component, visibility and lock commands that fit the target.",
+        "Unavailable commands are disabled and each edit is one undo step.",
+        "The menu works from the keyboard and closes with Escape."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-26. Draftroom has only a picker for overlapping layers."
+    },
+    {
+      "id": "documents.panel-tabs",
+      "area": "documents",
+      "title": "Design, Components and Theme tabs",
+      "status": "open",
+      "scenario": "Switch the left panel between Design, Components and Theme with a click or Option+1, 2 and 3.",
+      "acceptanceCriteria": [
+        "Each tab keeps its scroll position and the canvas selection.",
+        "The shortcuts do nothing while text is edited."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-26."
+    },
+    {
+      "id": "canvas.multi-inspector",
+      "area": "canvas",
+      "title": "Edit several layers at once",
+      "status": "open",
+      "scenario": "Select layers with different properties and edit them in one inspector.",
+      "acceptanceCriteria": [
+        "Fields with different values show that they are mixed.",
+        "An edit changes every unlocked layer in one undo step."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-26."
+    },
+    {
+      "id": "canvas.size-label",
+      "area": "canvas",
+      "title": "Size below the selection",
+      "status": "open",
+      "scenario": "Select, resize and rotate a layer.",
+      "acceptanceCriteria": [
+        "The label shows the current size and stays legible at every zoom.",
+        "It never appears in exports or MCP screenshots."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-26."
+    },
+    {
+      "id": "canvas.navigation-preferences",
+      "area": "canvas",
+      "title": "Navigation preferences",
+      "status": "open",
+      "scenario": "Turn on right-click to pan, zoom that centers the selection and reduced agent animations.",
+      "acceptanceCriteria": [
+        "Each preference works at once and survives a reload.",
+        "Preferences are stored apart from documents."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-26."
+    },
+    {
+      "id": "rendering.shape-switch",
+      "area": "rendering",
+      "title": "Switch a rectangle and an ellipse",
+      "status": "open",
+      "scenario": "Change a rectangle to an ellipse in the Radius controls and back.",
+      "acceptanceCriteria": [
+        "Position, size, fills and effects stay the same.",
+        "The change is one undo step."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-26."
+    },
+    {
+      "id": "rendering.image-tools",
+      "area": "rendering",
+      "title": "Extract colors and remove a background",
+      "status": "open",
+      "scenario": "Use both commands on an image fill.",
+      "acceptanceCriteria": [
+        "Extracted colors can be applied or saved.",
+        "The original image can be restored with undo.",
+        "The user is told if an image leaves the device."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-26. Background removal needs a model."
+    },
+    {
+      "id": "rendering.shadow-types",
+      "area": "rendering",
+      "title": "Box and shape shadows",
+      "status": "open",
+      "scenario": "Switch a shadow between following the box and following the drawn shape.",
+      "acceptanceCriteria": [
+        "A shape shadow follows transparent pixels and text.",
+        "Both types match in raster, HTML and SVG exports."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-26."
+    },
+    {
+      "id": "text.layout-settings",
+      "area": "text",
+      "title": "Text layout settings",
+      "status": "open",
+      "scenario": "Set automatic line height, wrapping, vertical alignment and filler text.",
+      "acceptanceCriteria": [
+        "Each setting changes the canvas and survives reload and export.",
+        "The inline editor uses the same layout as the canvas."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-26."
+    },
+    {
+      "id": "output.export-shortcuts",
+      "area": "output",
+      "title": "Export shortcuts",
+      "status": "open",
+      "scenario": "Press Shift+Command+E, then Option+Command+R on an animated frame.",
+      "acceptanceCriteria": [
+        "The first opens or runs export for the selection.",
+        "The second starts video export."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Seen in the Paper web editor on 2026-12-26."
+    },
+    {
+      "id": "history.selection-steps",
+      "area": "documents",
+      "title": "Undo selection changes",
+      "status": "open",
+      "scenario": "Select several layers in turn, make quick edits and undo.",
+      "acceptanceCriteria": [
+        "The owner decides whether selection changes are undo steps.",
+        "The owner decides whether edits within one second merge."
+      ],
+      "evidence": {
+        "productTest": null,
+        "parityComparison": null
+      },
+      "notes": "Compared in docs/comparisons/2026-12-26-editing.md. Copying Paper conflicts with one history entry per committed gesture."
     }
   ]
 }

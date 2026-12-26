@@ -241,9 +241,9 @@ test("middle mouse, wheel and temporary hand pan without changing the drawing to
   await expect(button(page, "Undo")).toBeDisabled();
   await page.keyboard.down("Control");
   await page.mouse.wheel(0, -8000);
-  await expect(button(page, "Actual size")).toHaveText("800%");
+  await expect(button(page, "Actual size")).toHaveText("25600%");
   await page.mouse.wheel(0, 8000);
-  await expect(button(page, "Actual size")).toHaveText("5%");
+  await expect(button(page, "Actual size")).toHaveText("2%");
   await page.keyboard.up("Control");
 });
 
@@ -337,7 +337,7 @@ test("fit selection respects input focus, tiny targets and an empty canvas", asy
   await text.press("Backspace");
   await text.blur();
   await page.keyboard.press("Shift+2");
-  await expect(button(page, "Actual size")).toHaveText("800%");
+  await expect(button(page, "Actual size")).toHaveText("1889%");
   await button(page, "New document").click();
   await expect(button(page, "Zoom to selection")).toHaveCount(0);
   await zoomBy(page, 1.25);

@@ -678,8 +678,18 @@ An agent can edit a shared file through the self-hosted server with no browser o
 
 A frame with an animated shader or GIF exports as MP4 at a chosen length, size and frame rate. The browser encodes it, so WebCodecs is required, and there is no audio. An image fill can be traced into editable path layers with a preview first. Neighbouring colours are simplified separately, so thin gaps can show between them. Tests cover [video export](../apps/editor/e2e/video-export.spec.ts), [vectorizing](../apps/editor/e2e/vectorize.spec.ts) and the [traced outline](../apps/editor/src/vectorize.test.ts), which stays within 0.7 px of the source shape.
 
+## Measured against Paper
+
+Undo, drawing, zoom, page keys, alignment keys and flex now follow behavior measured in Paper's web editor. The [comparison](comparisons/2026-12-26-editing.md) records what matched, what changed and what still differs. It covers parts of several scenarios and all of none, so none is marked verified. The [gap audit](gap-audit.md) added 12 open scenarios.
+
 ## Next
 
-150 scenarios have a passing product test, 2 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
+150 scenarios have a passing product test and 14 are open. None is verified. The open list is in the [inventory](parity.json).
 
-A HEIC decoder is written but was reverted in `bbbaf09` until its license and patents are decided. Live AI models need a provider and a key. After that, compare each scenario with Paper and run the Mac checks.
+1. Import HEIC through the operating system's decoder. The earlier bundled decoder was reverted in `bbbaf09`.
+2. Connect image and SVG models through OpenRouter with the owner's key.
+3. Build the missing editor features from the gap audit.
+4. Copy a real selection from Figma and compare it. This needs a signed-in Figma account.
+5. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
+
+The owner still has to decide on `history.selection-steps`.

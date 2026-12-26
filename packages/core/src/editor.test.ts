@@ -75,10 +75,10 @@ it("clamps repeated zoom changes at both limits", () => {
   let camera = { x: 10, y: 15, zoom: 1 };
 
   for (let step = 0; step < 30; step++) camera = zoomAt(camera, cursor, 2);
-  assert.strictEqual(camera.zoom, 8);
+  assert.strictEqual(camera.zoom, 256);
 
   for (let step = 0; step < 30; step++) camera = zoomAt(camera, cursor, 0.5);
-  assert.strictEqual(camera.zoom, 0.05);
+  assert.strictEqual(camera.zoom, 0.02);
   assert.closeTo(toWorld(camera, cursor).x, 1, 0.00001);
 });
 

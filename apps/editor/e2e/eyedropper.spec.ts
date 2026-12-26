@@ -101,7 +101,8 @@ test("I hides the grid at 800%, previews a locked layer and changes only the sel
 }, info) => {
   await open(page);
   await button(page, "Stone").click();
-  await page.keyboard.type("==========");
+  await page.keyboard.press("Shift+0");
+  await page.keyboard.type("===");
   await expect(button(page, "Actual size")).toHaveText("800%");
   const grid = page.locator(".pixel-grid");
   await expect(grid).toBeVisible();

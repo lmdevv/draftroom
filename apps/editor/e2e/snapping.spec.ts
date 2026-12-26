@@ -53,6 +53,8 @@ async function open(page: Page, sheet: Sheet = sample) {
   });
   await button(page, "Stock").click();
   await page.keyboard.press("Shift+2");
+  await page.keyboard.press("Shift+0");
+  await page.keyboard.type("===");
   await expect(button(page, "Actual size")).toHaveText("800%");
 }
 
@@ -139,7 +141,7 @@ test("high zoom draws tiny fractional layers and resizes only the dragged axis",
     kind: "Rectangle",
     parent: "stock",
     x: 57,
-    y: 32.75,
+    y: expect.closeTo(32.75, 5),
     width: 1.125,
     height: 1.375,
   });

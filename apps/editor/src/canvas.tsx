@@ -1306,7 +1306,8 @@ export function Canvas({
           ? "grab"
           : (temporaryNavigation ?? (readOnly || tool === "Select" ? "default" : "crosshair"));
 
-  const grid = 24 * camera.zoom;
+  // Skip dots at small scales, where they would otherwise merge into a grey fill.
+  const grid = 24 * camera.zoom * 2 ** Math.max(0, Math.ceil(-1 - Math.log2(camera.zoom)));
 
   return (
     <>

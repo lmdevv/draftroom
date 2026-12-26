@@ -260,8 +260,8 @@ test("vector paths preserve crisp native geometry, caps, joins, fill rules, and 
   const box400 = await box(chevronNode);
   expect(box400.width / box100.width).toBeGreaterThanOrEqual(4);
 
-  // Zoom to 800% maximum and hide pixel grid so we inspect pure vector stroke rendering.
-  await page.keyboard.type("=====");
+  // Zoom to 800% and hide pixel grid so we inspect pure vector stroke rendering.
+  await page.keyboard.type("=");
   await expect(zoomLabel).toHaveText("800%");
   const gridButton = button(page, "Pixel grid");
 

@@ -18,6 +18,7 @@ const commands = [
     name: "Align horizontal centers",
     key: "S",
     shift: true,
+    alias: "H",
     icon: AlignCenterVertical,
   },
   { axis: "x", mode: "end", name: "Align right", key: "D", icon: AlignEndVertical },
@@ -28,6 +29,7 @@ const commands = [
     name: "Align vertical centers",
     key: "W",
     shift: true,
+    alias: "V",
     icon: AlignCenterHorizontal,
   },
   { axis: "y", mode: "end", name: "Align bottom", key: "S", icon: AlignEndHorizontal },
@@ -51,12 +53,13 @@ const commands = [
 export function arrangementShortcut(event: KeyboardEvent): Arrangement | undefined {
   if (!event.altKey || event.metaKey || event.getModifierState("AltGraph")) return undefined;
 
-  return commands.find(
-    (item) =>
-      event.code === "Key" + item.key &&
-      event.shiftKey === "shift" in item &&
-      event.ctrlKey === (item.mode === "distribute"),
-  );
+  return commands.find((item) => {
+    if (event.ctrlKey !== (item.mode === "distribute")) return false;
+
+    if (event.code === "Key" + item.key) return event.shiftKey === "shift" in item;
+
+    return "alias" in item && event.code === "Key" + item.alias && !event.shiftKey;
+  });
 }
 
 export type ArrangeControlsProps = {
@@ -79,7 +82,7 @@ export function ArrangeControls({ distribute, arrange }: ArrangeControlsProps) {
             type="button"
             key={name}
             aria-label={name}
-            aria-keyshortcuts={shortcut}
+            aria-keyshortcuts={"alias" in item ? shortcut + " Alt+" + item.alias : shortcut}
             title={name + " (" + shortcut + ")"}
             disabled={mode === "distribute" && !distribute}
             onClick={() => arrange(item)}

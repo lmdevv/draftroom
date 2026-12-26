@@ -146,7 +146,7 @@ test("all zoom commands fit beside the inspector when both pixel grid and select
   await page.locator('[data-id="FORMA"]').click();
 
   await page.keyboard.type("=".repeat(16));
-  await expect(button(page, "Actual size")).toHaveText("800%");
+  await expect(button(page, "Actual size")).toHaveText("25600%");
   await expect(button(page, "Pixel grid")).toBeVisible();
   await expect(button(page, "Zoom to selection")).toBeVisible();
   await page.screenshot({ path: info.outputPath("interface-narrow.png") });

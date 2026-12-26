@@ -89,8 +89,8 @@ for (const deltaY of [62.25, -37.5]) {
 }
 
 for (const [deltaY, limit] of [
-  [-8000, 8],
-  [8000, 0.05],
+  [-8000, 256],
+  [8000, 0.02],
 ] as const) {
   it("stops at " + String(limit * 100) + "% without drifting and allows reversing", () => {
     const capped = step(start, pan, { pinch: true, deltaY });
@@ -132,6 +132,6 @@ it("mixed input keeps the latest camera when switching from pan to zoom", () => 
   assert.closeTo(restored.zoom, latest.zoom, 1e-12);
   anchored(latest, restored);
   const capped = step(restored, pan, { pinch: true, deltaY: -5000 });
-  assert.strictEqual(capped.zoom, 8);
+  assert.strictEqual(capped.zoom, 256);
   assert.strictEqual(step(capped, pan, { pinch: true, deltaY: -200 }), capped);
 });

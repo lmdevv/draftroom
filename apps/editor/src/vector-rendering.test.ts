@@ -161,13 +161,13 @@ describe("vector path rendering and non-uniform scaling", () => {
   });
 });
 
-describe("zoom precision across 10% to 800%", () => {
-  it("preserves world anchor point under cursor across 10%, 100%, 400%, and 800% zoom", () => {
+describe("zoom precision across 2% to 25,600%", () => {
+  it("preserves world anchor point under cursor at every zoom level", () => {
     let camera = { x: 120, y: 80, zoom: 1 };
     const anchor = { x: 540, y: 310 };
     const worldBefore = toWorld(camera, anchor);
 
-    for (const targetZoom of [0.1, 0.25, 1, 4, 8, 0.1, 8]) {
+    for (const targetZoom of [0.02, 0.25, 1, 4, 8, 256, 0.02, 256]) {
       assert.equal(clampZoom(targetZoom), targetZoom);
       camera = zoomAt(camera, anchor, targetZoom / camera.zoom);
       assert.closeTo(camera.zoom, targetZoom, 1e-9);
@@ -177,8 +177,8 @@ describe("zoom precision across 10% to 800%", () => {
     }
 
     // Extreme values clamp cleanly without NaN or inversion.
-    assert.equal(clampZoom(0.001), 0.05);
-    assert.equal(clampZoom(64), 8);
+    assert.equal(clampZoom(0.001), 0.02);
+    assert.equal(clampZoom(1000), 256);
   });
 });
 
