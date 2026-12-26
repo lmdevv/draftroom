@@ -8,6 +8,7 @@
     "./desktop-protocol": "./src/desktop-protocol.ts",
     "./mcp-manifest": "./src/mcp-manifest.ts",
     "./mcp-protocol": "./src/mcp-protocol.ts",
+    "./mcp-relay-protocol": "./src/mcp-relay-protocol.ts",
     "./pdf-pages": "./src/pdf-pages.ts"
   },
   "scripts": {

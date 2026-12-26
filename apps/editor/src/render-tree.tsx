@@ -176,7 +176,11 @@ const LayerBranch = memo(function LayerBranch({
       ? node.fill
       : undefined;
 
-  const style = layerStyle(node, container, { liveShader: liveShader !== undefined });
+  const style = layerStyle(node, container, {
+    liveShader: liveShader !== undefined,
+    canvas: true,
+  });
+
   const edge = borderOverlay(node);
 
   const paint =

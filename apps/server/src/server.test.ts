@@ -1,3 +1,4 @@
+import { createConnection } from "node:net";
 import { afterEach, assert, describe, it } from "vitest";
 import { Effect, Option, Predicate, Redacted, Scheduler, Schema } from "effect";
 import { WebSocket } from "ws";
@@ -244,6 +245,33 @@ describe("Draftroom collaboration server", () => {
     await Promise.all(sockets.splice(0).map((sock) => sock.close()));
     await Promise.all(servers.splice(0).map((srv) => srv.close()));
     await Promise.all(cleanups.splice(0).map((fn) => fn()));
+  });
+
+  it("answers malformed request targets without stopping", async () => {
+    const server = await spawn({ dbPath: await tempDb() });
+
+    const statusLine = (extraHeaders: string) =>
+      new Promise<string>((resolve, reject) => {
+        const socket = createConnection(server.port, "127.0.0.1", () => {
+          socket.write("GET // HTTP/1.1\r\nHost: 127.0.0.1\r\n" + extraHeaders + "\r\n");
+        });
+
+        socket.once("data", (chunk) => {
+          resolve(chunk.toString("utf8").split("\r\n")[0] ?? "");
+          socket.destroy();
+        });
+        socket.once("error", reject);
+      });
+
+    assert.strictEqual(await statusLine("Connection: close\r\n"), "HTTP/1.1 400 Bad Request");
+    assert.strictEqual(
+      await statusLine(
+        "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+      ),
+      "HTTP/1.1 404 Not Found",
+    );
+    assert.strictEqual((await fetch(server.url + "/health")).status, 200);
   });
 
   it("converges concurrent edits over real sockets and enforces viewer read-only access", async () => {

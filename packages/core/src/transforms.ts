@@ -284,3 +284,68 @@ export function parseLayerTransformCss(raw: string): ParsedLayerTransform | unde
 
   return decomposeOrthogonal(matrix);
 }
+
+const horizontalOrigins: ReadonlyMap<string, number> = new Map([
+  ["left", 0],
+  ["center", 0.5],
+  ["right", 1],
+]);
+
+const verticalOrigins: ReadonlyMap<string, number> = new Map([
+  ["top", 0],
+  ["center", 0.5],
+  ["bottom", 1],
+]);
+
+function originOffset(
+  token: string,
+  length: number,
+  keywords: ReadonlyMap<string, number>,
+): number | undefined {
+  const share = keywords.get(token);
+
+  if (share !== undefined) return share * length;
+  const value = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(px|%)?$/.exec(token);
+
+  if (value?.[1] === undefined) return undefined;
+  const amount = Number(value[1]);
+
+  if (value[2] === "%") return (amount / 100) * length;
+
+  return value[2] === "px" || amount === 0 ? amount : undefined;
+}
+
+/**
+ * Layers always turn and flip about their center. Returns how far to move a box whose CSS uses
+ * another `transform-origin` so it lands in the same place, or `undefined` for an origin that
+ * cannot be resolved to pixels.
+ */
+export function transformOriginShift(
+  origin: string,
+  size: { readonly width: number; readonly height: number },
+  transform: LayerTransform,
+): { readonly x: number; readonly y: number } | undefined {
+  const still = { x: 0, y: 0 };
+  const matrix = layerMatrix(transform);
+  const unmoved = applyMatrix(matrix, { x: 1, y: 2 });
+
+  if (Math.abs(unmoved.x - 1) < 1e-9 && Math.abs(unmoved.y - 2) < 1e-9) return still;
+  const tokens = origin.trim().toLowerCase().split(/\s+/);
+  const [first = "", second] = tokens;
+
+  if (first === "") return still;
+  const swapped = first === "top" || first === "bottom" || second === "left" || second === "right";
+  const x = originOffset(swapped ? (second ?? "center") : first, size.width, horizontalOrigins);
+  const y = originOffset(swapped ? first : (second ?? "center"), size.height, verticalOrigins);
+
+  if (x === undefined || y === undefined) return undefined;
+  const fromCenter = { x: x - size.width / 2, y: y - size.height / 2 };
+  const turned = applyMatrix(matrix, fromCenter);
+
+  return { x: tidy(fromCenter.x - turned.x), y: tidy(fromCenter.y - turned.y) };
+}
+
+/** Drop floating-point noise from sine and cosine, including negative zero. */
+function tidy(value: number): number {
+  return Math.round(value * 1000) / 1000 + 0;
+}

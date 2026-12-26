@@ -2,7 +2,8 @@ import { createServer as createHttpServer } from "node:http";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { extname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 
 /** Temporary SQLite path helper for Playwright multiplayer tests. */
 export async function createE2eDb() {
@@ -12,6 +13,17 @@ export async function createE2eDb() {
     dbPath: join(dir, "collab.sqlite"),
     remove: () => rm(dir, { recursive: true, force: true }),
   };
+}
+
+/** Make every member a viewer while the server is stopped, as if an admin did so in the meantime. */
+export function demoteMembersToViewer(dbPath: string): void {
+  const db = new DatabaseSync(dbPath);
+
+  try {
+    db.exec("UPDATE team_members SET role = 'viewer'");
+  } finally {
+    db.close();
+  }
 }
 
 /** Read a downloaded UTF-8 artifact file in Playwright tests without importing `node:fs` alongside Effect. */
@@ -50,6 +62,69 @@ export async function startOAuthCallback(): Promise<{
       new Promise((done) => {
         server.close(() => done());
         server.closeAllConnections();
+      }),
+  };
+}
+
+/** Serve the built web editor from `apps/editor/dist` on a loopback port for browser-vs-desktop E2E tests. */
+export async function startStaticEditorServer(): Promise<{
+  readonly url: string;
+  readonly close: () => Promise<void>;
+}> {
+  const distDir = resolve(import.meta.dirname, "../dist");
+
+  const mimeTypes = new Map([
+    [".html", "text/html; charset=utf-8"],
+    [".js", "text/javascript; charset=utf-8"],
+    [".css", "text/css; charset=utf-8"],
+    [".wasm", "application/wasm"],
+    [".woff2", "font/woff2"],
+    [".svg", "image/svg+xml"],
+    [".png", "image/png"],
+  ]);
+
+  const srv = createHttpServer((req, res) => {
+    const pathname = (req.url ?? "/").split("?")[0] ?? "/";
+    const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+
+    if (rel.includes("..")) {
+      res.writeHead(404).end();
+
+      return;
+    }
+
+    const filePath = join(distDir, rel);
+
+    const contentType =
+      mimeTypes.get(extname(filePath).toLowerCase()) ?? "application/octet-stream";
+
+    void readFile(filePath).then(
+      (data) => {
+        res.writeHead(200, { "Content-Type": contentType }).end(data);
+
+        return undefined;
+      },
+      () => {
+        res.writeHead(404).end();
+
+        return undefined;
+      },
+    );
+  });
+
+  await new Promise<void>((done) => srv.listen(0, "127.0.0.1", () => done()));
+  const address = srv.address();
+
+  if (!(address instanceof Object)) {
+    throw new Error("Expected TCP address");
+  }
+
+  return {
+    url: "http://127.0.0.1:" + String(address.port),
+    close: () =>
+      new Promise<void>((done) => {
+        srv.close(() => done());
+        srv.closeAllConnections();
       }),
   };
 }

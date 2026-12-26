@@ -17,6 +17,7 @@
       "entry": [
         "src/electron-main.ts",
         "src/test-entry.ts",
+        "src/mcp-relay-cli.ts",
         "src/preload.ts",
         "src/preload-shell.ts"
       ]

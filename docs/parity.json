@@ -1628,7 +1628,7 @@
       "id": "collaboration.canvas-comments",
       "area": "collaboration",
       "title": "Anchored canvas comment threads",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Collaborators can place comment pins on canvas coordinates or layers, reply in threads, and resolve or reopen discussions while pins stay anchored across pan and zoom.",
       "acceptanceCriteria": [
         "Comment pins remain visually anchored to their target world coordinates or parent artboard across pan/zoom.",
@@ -1636,10 +1636,10 @@
         "Filtering resolved vs. open comments shows/hides pins predictably."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/comments.spec.ts",
         "parityComparison": null
       },
-      "notes": "After version one."
+      "notes": "Threads pin to a canvas point or a layer and follow it through pan, zoom and layer moves. Replies, images, mentions and resolved state sync live and are saved with local files. Guests using a public link can read comments but not write them. Direct Paper comparison remains pending."
     },
     {
       "id": "collaboration.share-and-permissions",
@@ -1993,17 +1993,17 @@
       "id": "mcp.comment-threads",
       "area": "mcp",
       "title": "Read and resolve feedback",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An agent follows a comment thread from search through resolution.",
       "acceptanceCriteria": [
         "Filter comments by page, author and status and fetch a thread including replies.",
         "Resolve and reopen a thread without changing other threads or their messages."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/comments.spec.ts",
         "parityComparison": null
       },
-      "notes": "After version one. Paper MCP advertises list_comment_threads, get_comment_thread and set_comment_thread_status. Live comparison pending."
+      "notes": "MCP lists threads by page, author and status, reads a thread with its replies and images, and resolves or reopens it. Direct Paper comparison remains pending."
     },
     {
       "id": "mcp.font-lookup",

@@ -995,4 +995,66 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
 
     expect(resolveInitialRoomConfig(hash, true)).toBeNull();
   });
+
+  it("keeps each tab's explicit member session token isolated when another tab signs in on the same origin", () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
+      removeItem: (key: string) => {
+        storage.delete(key);
+      },
+    });
+
+    try {
+      const origin = "http://127.0.0.1:41999";
+
+      // Simulate Bob signing in later and overwriting the origin-wide session in localStorage.
+      storage.set(
+        "draftroom.collab.sessions.v1",
+        JSON.stringify({
+          [origin]: {
+            sessionToken: "bob-session-token",
+            memberId: "mem_bob",
+            principalId: "member:mem_bob",
+            email: "bob@example.test",
+            displayName: "Bob",
+            role: "editor",
+            teamId: "team_1",
+          },
+        }),
+      );
+
+      const aliceClient = new CollabClient({
+        ...testRoomConfig("room_multi_identity"),
+        token: Redacted.make("alice-session-token"),
+        tokenKind: "member",
+      });
+
+      const resolvedAlice = aliceClient.resolveAuthTokens();
+
+      if (resolvedAlice.token === undefined) throw new Error("Expected Alice token");
+      expect(Redacted.value(resolvedAlice.token)).toBe("alice-session-token");
+
+      // A tab without an explicit member token still uses the stored origin-wide member session.
+      const teamLinkClient = new CollabClient({
+        ...testRoomConfig("room_multi_identity"),
+        token: Redacted.make("public-share-token"),
+        tokenKind: "share",
+      });
+
+      const resolvedTeamLink = teamLinkClient.resolveAuthTokens();
+
+      if (resolvedTeamLink.token === undefined || resolvedTeamLink.shareToken === undefined) {
+        throw new Error("Expected both session and share tokens");
+      }
+
+      expect(Redacted.value(resolvedTeamLink.token)).toBe("bob-session-token");
+      expect(Redacted.value(resolvedTeamLink.shareToken)).toBe("public-share-token");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

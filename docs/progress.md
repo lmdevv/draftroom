@@ -654,8 +654,12 @@ The Share dialog uploads the open file to a chosen server after a confirmation. 
 
 Invitations are written to files on the server. Connecting a real mail service is still open. The desktop app blocks collaboration servers until its content policy allows a chosen one.
 
+## Comments on the canvas
+
+Press C to pin a comment to a point or a layer. Pins follow their layer, and threads hold replies, mentions, images and a resolved state. They sync live in a shared file and are stored with a local one. Sharing a file uploads its comments, and the server records who wrote each one, so an uploaded file cannot forge an author. MCP can list, read and resolve threads. The [comments decision](decisions/0004-comments.md) explains the design. [Browser tests](../apps/editor/e2e/comments.spec.ts), [server tests](../apps/server/src/comments.test.ts) and [model tests](../packages/core/src/comments.test.ts) cover it.
+
 ## Next
 
-140 scenarios have a passing product test, 12 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
+142 scenarios have a passing product test, 10 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
 
-Comments, wide color input, theme copy, layer links, other styles, video export, HEIC images, vectorizing and the command-line MCP relay are in progress on separate branches. Rooms in the desktop app and the remote MCP server come next. Live AI models need a provider and a key.
+Wide color input, theme copy, layer links, other styles, the command-line MCP relay and rooms in the desktop app are built and being merged. Video export, HEIC images, vectorizing and the remote MCP server are in progress on separate branches. Live AI models need a provider and a key.

@@ -144,7 +144,14 @@ type View = {
   resizeSelection: (action: ResizeAction) => void;
   transfer: (action: TransferAction) => void;
   copySelection: (options: CopyOptions) => void;
+  copyLayerLink?: (id: LayerId) => void;
   commitCopies: (copy: CopyDrop) => void;
+  onCommentClick?: (input: {
+    readonly world: Point;
+    readonly screen: Point;
+    readonly layerId: LayerId | null;
+    readonly scene: Scene;
+  }) => void;
 };
 
 function movement(
@@ -350,9 +357,11 @@ export function Canvas({
   setCamera,
   choose,
   copySelection,
+  copyLayerLink,
   commitCopies,
   transfer,
   resizeSelection,
+  onCommentClick,
 }: View) {
   const stage = useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = useState({ width: 0, height: 0 });
@@ -758,6 +767,23 @@ export function Canvas({
       return;
     }
 
+    if (tool === "Comment" && temporaryNavigation === null && e.button === 0) {
+      if (onCommentClick !== undefined) {
+        const scene = indexScene(doc, e.currentTarget);
+        const direct = e.target instanceof Element ? canvasLayer(e.target) : null;
+        const hitId = direct?.dataset.id;
+
+        onCommentClick({
+          world: toWorld(camera, point),
+          screen: point,
+          layerId: hitId === undefined ? null : LayerId.make(hitId),
+          scene,
+        });
+      }
+
+      return;
+    }
+
     e.currentTarget.setPointerCapture(e.pointerId);
 
     if (readOnly) {
@@ -867,6 +893,8 @@ export function Canvas({
 
       return;
     }
+
+    if (tool === "Comment") return;
 
     if (title && tool !== "Select") choose("Select");
 
@@ -1499,6 +1527,14 @@ export function Canvas({
           }}
           transfer={transfer}
           copySelection={copySelection}
+          {...(copyLayerLink !== undefined &&
+            selection.size === 1 && {
+              copyLink: () => {
+                const [id] = selection;
+
+                if (id !== undefined) copyLayerLink(id);
+              },
+            })}
         />
       )}
     </>

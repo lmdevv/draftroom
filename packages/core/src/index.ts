@@ -30,10 +30,16 @@ export {
   colorSpaceOf,
   toSrgbHex,
   toDisplayP3,
+  toOklch,
   displayP3,
+  oklch,
   isOutOfSrgbGamut,
+  isOutOfDisplayP3Gamut,
   formatCssColor,
+  type ColorSpace,
 } from "./color.ts";
+
+export { parseCssColor, parseOpaqueCssColor, type ParsedCssColor } from "./color-input.ts";
 
 export {
   changeComponent,
@@ -80,6 +86,15 @@ export { decodeLayers, encodeLayers, layerClipboardMarker } from "./transfer.ts"
 
 export { encodeStyles, pasteStyles } from "./style-transfer.ts";
 
+export {
+  encodeTheme,
+  pasteTheme,
+  themeClipboardMarker,
+  ThemeTransferError,
+  type ThemePasteResult,
+  type ThemePasteSummary,
+} from "./theme-transfer.ts";
+
 export { pasteAtTargets, type PasteMode } from "./paste-at.ts";
 
 export {
@@ -98,6 +113,19 @@ export {
   outlineOf,
   outlineOutset,
 } from "./outline.ts";
+
+export {
+  OtherStyles,
+  allowedOtherStyleProperties,
+  canvasExcludedOtherStyles,
+  isValidOtherStyle,
+  maxOtherStyleCount,
+  maxOtherStylesTotalChars,
+  maxOtherStyleValueLength,
+  normalizeOtherStyleProperty,
+  otherStyleReactKey,
+  parseOtherStyleDeclaration,
+} from "./other-styles.ts";
 
 export {
   paintEdits,
@@ -237,6 +265,7 @@ export {
   layerFlipCss,
   layerSvgTransform,
   parseLayerTransformCss,
+  transformOriginShift,
   type Matrix2D,
   type LayerTransform,
   type ParsedLayerTransform,
@@ -261,7 +290,10 @@ export {
   isDesign,
   isDesignIncremental,
   readDesign,
+  readDesignWithComments,
   writeDesign,
+  writeDesignWithComments,
+  type DesignWithComments,
   withSheet,
   type DesignFile,
   type PageCommand,
@@ -280,6 +312,8 @@ export {
   AgentCredentialId,
   ClientId,
   ClientMessage,
+  CommentMutation,
+  ConfirmedCommentEvent,
   ColorTokenRecord,
   ConfirmedPatch,
   CursorChat,
@@ -320,6 +354,70 @@ export {
   type OptionalLayerField,
   type RequiredLayerField,
 } from "./collab-schema.ts";
+
+export {
+  applyCommentAction,
+  authorizeCommentAction,
+  CommentAction,
+  CommentAnchor,
+  CommentAttachment,
+  CommentAttachmentId,
+  CommentAttachmentMime,
+  CommentAuthorId,
+  LOCAL_COMMENT_AUTHOR_ID,
+  mapThreadMessages,
+  CommentAuthorSnapshot,
+  CommentInvalidError,
+  CommentLimitExceededError,
+  CommentMessage,
+  CommentMessageId,
+  CommentNotFoundError,
+  CommentReaction,
+  CommentReactionEmoji,
+  CommentRejectReason,
+  CommentSeq,
+  CommentSortMode,
+  CommentStatus,
+  CommentThread,
+  CommentThreadId,
+  CommentUnauthorizedError,
+  createLayerCommentAnchor,
+  decodedBase64Bytes,
+  DEFAULT_COMMENT_REACTIONS,
+  DEFAULT_MAX_LOCAL_COMMENT_ATTACHMENT_BYTES,
+  DEFAULT_MAX_LOCAL_COMMENT_MESSAGES,
+  DEFAULT_MAX_LOCAL_COMMENT_THREADS,
+  DEFAULT_MAX_ROOM_COMMENT_ATTACHMENT_BYTES,
+  DEFAULT_MAX_ROOM_COMMENT_MESSAGES,
+  DEFAULT_MAX_ROOM_COMMENT_THREADS,
+  filterAndSortCommentThreads,
+  isCommentThreadUnread,
+  isValidCommentAttachmentDataUrl,
+  layerLocalToParent,
+  layerLocalToWorld,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_NAME_LENGTH,
+  MAX_ATTACHMENTS_PER_MESSAGE,
+  MAX_COMMENT_BODY_LENGTH,
+  MAX_REACTION_EMOJI_LENGTH,
+  parentToLayerLocal,
+  resolveCommentAnchor,
+  worldToLayerLocal,
+  type CommentAccessRole,
+  type CommentPageLike,
+  type CommentPageSceneOverride,
+  type CommentPoint,
+  type CommentThreadFilter,
+  type ResolvedCommentAnchor,
+  type ResolvedCommentThread,
+} from "./comments.ts";
+
+export {
+  CommentThreadNotFound,
+  getCommentThread,
+  listCommentThreads,
+  UNTRUSTED_COMMENT_NOTICE,
+} from "./mcp-comments.ts";
 
 export {
   defaultDisplayNameFromEmail,
@@ -669,6 +767,12 @@ export function apply(doc: Sheet, command: Command): Sheet {
 
           if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
             return { ...layer, ...edit, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
+
+          if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0) {
+            const { otherStyles: _cleared, ...restEdit } = edit;
+
+            return { ...Struct.omit(layer, ["otherStyles"]), ...restEdit };
+          }
 
           return { ...layer, ...edit };
         }),

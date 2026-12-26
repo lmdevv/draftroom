@@ -15,11 +15,20 @@ import {
   type DesktopCommand,
 } from "@draftroom/editor/desktop-protocol";
 import { bytes } from "./disk.ts";
+import {
+  buildDesktopCsp,
+  parseCollabServerOrigin,
+  type CollabHttpOrigin,
+  type CollabServerOrigin,
+  type CollabServerOriginResult,
+  type PersistedRoomTab,
+} from "./collab-servers.ts";
 import { createFigmaImagesHandler, figmaImagesPath, type FigmaProxyFetch } from "./figma-proxy.ts";
 import { disk, windowState } from "./window-state.ts";
 import { documents } from "./documents.ts";
 import { localFonts } from "./local-fonts.ts";
 import { createRecoveryStore, type RecoveryRecord } from "./recovery.ts";
+import { createMcpRelayHub } from "./mcp-relay-hub.ts";
 import { shellHtml, shellScript } from "./shell-html.ts";
 
 class StartupError extends Schema.TaggedError<StartupError, { readonly brand: unique symbol }>()(
@@ -54,6 +63,9 @@ type TabDocumentSession = {
   socket: WebSocket | undefined;
   pendingOpen: string | undefined;
   snapshot: TabSnapshot | undefined;
+  room: PersistedRoomTab | undefined;
+  cspCollabOrigin: CollabHttpOrigin | undefined;
+  hasContinuation: boolean;
 };
 
 const decodeClientRequest = Schema.decodeUnknownOption(Schema.fromJsonString(DesktopRequest), {
@@ -160,14 +172,35 @@ function parseDesktopTabId(rawUrl: string | undefined, host: string): string | u
   }
 }
 
+function parseRootTabId(rawUrl: string | undefined, host: string): string | undefined {
+  if (rawUrl === undefined) return undefined;
+
+  try {
+    const parsed = new URL(rawUrl, "http://" + host);
+
+    if (parsed.pathname !== "/") return undefined;
+    const id = parsed.searchParams.get("tab");
+
+    if (id === null || id.length === 0) return undefined;
+
+    return /^[\w-]{1,64}$/.test(id) ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Optional injectable network and lifecycle hooks for the desktop host. */
 export type DesktopHostOptions = {
   readonly remoteImage?: RemoteImageOptions;
   readonly figmaFetch?: FigmaProxyFetch;
   readonly onTabDirtyChange?: (tabId: string, dirty: boolean) => void;
+  readonly relayCliPath?: string | undefined;
+  readonly preferredPort?: number | undefined;
+  readonly getUid?: (() => number | undefined) | undefined;
 };
 
 function createHost(
+  directory: string,
   dist: string,
   index: string,
   settings: Effect.Success<ReturnType<typeof windowState>>,
@@ -177,6 +210,12 @@ function createHost(
 ) {
   const key = Redacted.make(crypto.randomUUID());
   const mcp = createMcpBridge();
+
+  const relay = createMcpRelayHub(directory, {
+    cliPath: options?.relayCliPath,
+    getUid: options?.getUid,
+  });
+
   const remoteImageHandler = createRemoteImageHandler(options?.remoteImage);
   const figmaImagesHandler = createFigmaImagesHandler(options?.figmaFetch);
   const ipc = new WebSocketServer({ noServer: true });
@@ -187,6 +226,12 @@ function createHost(
   let portWarning: string | undefined;
 
   function persistRecovery(tabId: string, entry: TabDocumentSession) {
+    if (entry.room !== undefined) {
+      Effect.runFork(recovery.remove(tabId).pipe(Effect.catchTag("DiskError", () => Effect.void)));
+
+      return;
+    }
+
     const snap = entry.snapshot;
 
     if (snap === undefined || !snap.dirty) {
@@ -207,6 +252,19 @@ function createHost(
     };
 
     Effect.runFork(recovery.save(record).pipe(Effect.catchTag("DiskError", () => Effect.void)));
+  }
+
+  function approvedCollabOriginForTab(tabId: string | undefined): CollabServerOrigin | undefined {
+    if (tabId === undefined) return undefined;
+    const origin = sessions.get(tabId)?.cspCollabOrigin;
+
+    if (origin === undefined || !settings.approvedCollabServers().includes(origin)) {
+      return undefined;
+    }
+
+    const parsed = parseCollabServerOrigin(origin);
+
+    return parsed.ok ? { httpOrigin: parsed.httpOrigin, wsOrigin: parsed.wsOrigin } : undefined;
   }
 
   function getOrCreateSession(tabId: string): TabDocumentSession {
@@ -253,6 +311,9 @@ function createHost(
       socket: undefined,
       pendingOpen: undefined,
       snapshot: undefined,
+      room: undefined,
+      cspCollabOrigin: undefined,
+      hasContinuation: false,
     };
 
     sessions.set(tabId, entry);
@@ -262,8 +323,107 @@ function createHost(
 
   function updateTabSnapshot(tabId: string, snapshot: TabSnapshot) {
     const entry = getOrCreateSession(tabId);
+
+    if (entry.room !== undefined) return;
     entry.snapshot = snapshot;
     persistRecovery(tabId, entry);
+  }
+
+  function approveCollabServer(rawUrl: string) {
+    return Effect.gen(function* () {
+      const parsed: CollabServerOriginResult = parseCollabServerOrigin(rawUrl);
+
+      if (!parsed.ok) return parsed;
+      yield* settings.approveCollabServer(parsed.httpOrigin);
+
+      return parsed;
+    });
+  }
+
+  function removeCollabServer(rawUrl: string) {
+    return Effect.gen(function* () {
+      const parsed = parseCollabServerOrigin(rawUrl);
+      const affected: string[] = [];
+
+      if (!parsed.ok) return affected;
+      yield* settings.removeCollabServer(parsed.httpOrigin);
+
+      for (const [tabId, entry] of sessions.entries()) {
+        if (
+          entry.cspCollabOrigin === parsed.httpOrigin ||
+          entry.room?.httpOrigin === parsed.httpOrigin
+        ) {
+          entry.cspCollabOrigin = undefined;
+          entry.room = undefined;
+          entry.hasContinuation = false;
+          affected.push(tabId);
+        }
+      }
+
+      return affected;
+    });
+  }
+
+  function getTabCollabOrigin(tabId: string): CollabHttpOrigin | undefined {
+    const origin = sessions.get(tabId)?.cspCollabOrigin;
+
+    if (origin === undefined || !settings.approvedCollabServers().includes(origin)) {
+      return undefined;
+    }
+
+    return origin;
+  }
+
+  function setTabCollabOrigin(tabId: string, origin: CollabHttpOrigin | null): boolean {
+    if (origin !== null && !settings.approvedCollabServers().includes(origin)) {
+      return false;
+    }
+
+    const entry = getOrCreateSession(tabId);
+    entry.cspCollabOrigin = origin ?? undefined;
+
+    return true;
+  }
+
+  function setTabHasContinuation(tabId: string, has: boolean) {
+    const entry = getOrCreateSession(tabId);
+    entry.hasContinuation = has;
+  }
+
+  function setTabRoom(tabId: string, room: PersistedRoomTab | null) {
+    return Effect.gen(function* () {
+      const entry = getOrCreateSession(tabId);
+
+      if (room === null) {
+        entry.room = undefined;
+        yield* settings.removeOpenRoomTab(tabId);
+
+        return true;
+      }
+
+      if (!settings.approvedCollabServers().includes(room.httpOrigin)) {
+        return false;
+      }
+
+      entry.room = room;
+      entry.cspCollabOrigin = room.httpOrigin;
+      entry.snapshot = undefined;
+      persistRecovery(tabId, entry);
+      yield* settings.upsertOpenRoomTab(room);
+
+      return true;
+    });
+  }
+
+  function seedRoomTab(tabId: string, room: PersistedRoomTab): boolean {
+    if (!settings.approvedCollabServers().includes(room.httpOrigin)) return false;
+    const entry = getOrCreateSession(tabId);
+    entry.room = room;
+    entry.cspCollabOrigin = room.httpOrigin;
+    entry.snapshot = undefined;
+    persistRecovery(tabId, entry);
+
+    return true;
   }
 
   function seedRecoveredTab(tabId: string, record: RecoveryRecord) {
@@ -309,7 +469,8 @@ function createHost(
     }
   }
 
-  function disposeTab(tabId: string) {
+  function disposeTab(tabId: string, disposeOptions?: { readonly preserveRoom?: boolean }) {
+    relay.disposeTab(tabId);
     const entry = sessions.get(tabId);
 
     if (entry === undefined) return;
@@ -317,6 +478,12 @@ function createHost(
     entry.socket?.terminate();
     Effect.runFork(entry.files.close());
     Effect.runFork(recovery.remove(tabId).pipe(Effect.catchTag("DiskError", () => Effect.void)));
+
+    if (disposeOptions?.preserveRoom !== true) {
+      Effect.runFork(
+        settings.removeOpenRoomTab(tabId).pipe(Effect.catchTag("DiskError", () => Effect.void)),
+      );
+    }
   }
 
   function isTabDirty(tabId: string): boolean {
@@ -347,12 +514,9 @@ function createHost(
     res.setHeader("X-Content-Type-Options", "nosniff");
     res.setHeader("Referrer-Policy", "no-referrer");
     res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
-    res.setHeader(
-      "Content-Security-Policy",
-      "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' data:; worker-src 'self' blob:; connect-src 'self' blob: data: https://fonts.googleapis.com https://fonts.gstatic.com ws://" +
-        host +
-        "; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
-    );
+    const rootTabId = parseRootTabId(req.url, host);
+    const tabCollabOrigin = approvedCollabOriginForTab(rootTabId);
+    res.setHeader("Content-Security-Policy", buildDesktopCsp(host, tabCollabOrigin));
 
     if (req.method !== "GET") {
       res.writeHead(405).end();
@@ -418,6 +582,8 @@ function createHost(
   });
 
   server.on("upgrade", (req, socket, head) => {
+    if (relay.upgradeRelay(req, socket, head)) return;
+
     if (
       req.headers.host !== host ||
       req.headers.origin !== "http://" + host ||
@@ -429,6 +595,8 @@ function createHost(
     }
 
     if (mcp.upgrade(req, socket, head)) return;
+
+    if (relay.upgradeTab(req, socket, head)) return;
 
     const tabId = parseDesktopTabId(req.url, host);
 
@@ -459,6 +627,7 @@ function createHost(
 
         if (Option.isSome(parsed)) {
           if (DesktopRequest.guards.Snapshot(parsed.value)) {
+            if (entry.room !== undefined) return;
             const snap = parsed.value;
             entry.snapshot = {
               title: titleFromSource(snap.source),
@@ -486,11 +655,13 @@ function createHost(
 
         entry.files.receive(text);
       });
+      const activeOrigin = approvedCollabOriginForTab(tabId);
       ws.send(
         JSON.stringify(
           DesktopEvent.cases.Ready.make({
             fonts: catalog.fonts,
             recent: settings.current().recent,
+            ...(activeOrigin !== undefined && { activeCollabOrigin: activeOrigin.httpOrigin }),
           }),
         ),
       );
@@ -499,7 +670,26 @@ function createHost(
         ws.send(JSON.stringify(DesktopEvent.cases.Warning.make({ message: portWarning })));
       }
 
-      if (entry.pendingOpen !== undefined) {
+      if (
+        entry.room !== undefined &&
+        settings.approvedCollabServers().includes(entry.room.httpOrigin)
+      ) {
+        ws.send(
+          JSON.stringify(
+            DesktopEvent.cases.RoomRestored.make({
+              room: {
+                roomId: entry.room.roomId,
+                httpOrigin: entry.room.httpOrigin,
+                wsUrl: entry.room.wsUrl,
+                title: entry.room.title,
+                name: entry.room.name,
+                color: entry.room.color,
+              },
+              recent: settings.current().recent,
+            }),
+          ),
+        );
+      } else if (entry.pendingOpen !== undefined) {
         const queued = entry.pendingOpen;
         entry.pendingOpen = undefined;
         entry.files.receive(JSON.stringify(DesktopRequest.cases.Open.make({ path: queued })));
@@ -517,14 +707,22 @@ function createHost(
         );
         entry.files.recheck();
       }
+
+      if (entry.hasContinuation) {
+        ws.send(JSON.stringify(DesktopEvent.cases.ContinuationReady.make({})));
+      }
     });
   });
 
   return {
     start: Effect.gen(function* () {
-      const preferredPort = settings.preferredPort();
+      const preferredPort = options?.preferredPort ?? settings.preferredPort();
       const bound = yield* listen(server, preferredPort);
       host = bound.address;
+
+      yield* relay
+        .start(bound.port, host)
+        .pipe(Effect.mapError((error) => new StartupError({ message: error.message })));
 
       if (bound.fallbackFrom !== undefined) {
         portWarning =
@@ -558,12 +756,26 @@ function createHost(
         openFileInTab,
         updateTabSnapshot,
         seedRecoveredTab,
+        seedRoomTab,
+        approvedCollabServers: settings.approvedCollabServers,
+        isCollabServerApproved: (origin: CollabHttpOrigin) =>
+          settings.approvedCollabServers().includes(origin),
+        approveCollabServer,
+        removeCollabServer,
+        getTabCollabOrigin,
+        setTabCollabOrigin,
+        setTabHasContinuation,
+        setTabRoom,
+        openRoomTabs: settings.openRoomTabs,
         scanRecoveries: recovery.scan,
         removeRecoveries: recovery.removeMany,
         flushRecoveries: recovery.flush,
         disposeTab,
         isTabDirty,
         dirty: anyDirty,
+        setActiveTab: relay.setActiveTab,
+        setRelayCliPath: relay.setCliPath,
+        relaySessions: relay.sessions,
         registerPrintDocument: (html: string) => {
           const token = crypto.randomUUID();
           printDocuments.set(token, html);
@@ -579,6 +791,7 @@ function createHost(
     }),
     close: () =>
       Effect.gen(function* () {
+        yield* relay.close();
         mcp.close();
 
         for (const client of ipc.clients) client.terminate();
@@ -616,7 +829,7 @@ export const startDesktop = Effect.fn("desktop.start")(function* (
 
   const fonts = yield* localFonts();
   const recovery = createRecoveryStore(directory);
-  const host = createHost(dist, html, settings, fonts, recovery, options);
+  const host = createHost(directory, dist, html, settings, fonts, recovery, options);
   yield* Effect.addFinalizer(host.close);
 
   return yield* host.start;

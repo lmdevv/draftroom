@@ -1,24 +1,37 @@
-import { createContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  createContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Effect, Option, Redacted, Schema } from "effect";
 import {
   fromSheet,
-  readDesign,
-  writeDesign,
+  readDesignWithComments,
+  writeDesignWithComments,
   type DesignFile,
   type LocalFamily,
 } from "@draftroom/core";
-import { desktopKey, desktopPreload, setDesktopFonts } from "./desktop-access.ts";
+import { commentStore } from "./comment-store.ts";
+import { collab } from "./collab-client.ts";
+import type { RoomConfig } from "./collab-config.ts";
+import { desktopKey, desktopPreload, desktopTabId, setDesktopFonts } from "./desktop-access.ts";
 import {
   DesktopEvent,
   DesktopRequest,
   DesktopCommand,
   type DesktopFont,
+  type IpcCollabContinuationPayload,
   type IpcConfirmPayload,
+  type IpcReloadDocumentState,
   type IpcSaveDialogResult,
   type IpcSaveOutcome,
   type IpcShellShortcut,
 } from "./desktop-protocol.ts";
 import { session } from "./session.ts";
+import { clearTabRoomAuth, getTabRoomAuth, saveTabRoomAuth } from "./share-client.ts";
 
 type Command = typeof DesktopCommand.Type;
 
@@ -74,6 +87,7 @@ type EditorActions = {
   renameSelection: () => void;
   pasteReplace: () => void;
   renameDocument: (name: string) => void;
+  onCollabContinuation?: (continuation: typeof IpcCollabContinuationPayload.Type) => void;
 };
 
 async function confirmDialog(options: typeof IpcConfirmPayload.Type): Promise<boolean> {
@@ -167,10 +181,40 @@ function matchRendererShellShortcut(
   return digitShortcuts.get(e.code) ?? digitShortcuts.get(key);
 }
 
+const ROOM_IMAGE_WAIT_MS = 5_000;
+
+/** The desktop host waits 400 ms for a snapshot before it reloads the tab. */
+const RELOAD_IMAGE_WAIT_MS = 200;
+
+/** Comments with their room images, or without the images that did not load in `waitMs`. */
+async function roomThreads(waitMs: number) {
+  const threads = commentStore.getThreadsForExport();
+
+  const missingImages = new Set(
+    threads.flatMap((thread) =>
+      thread.messages.flatMap((message) =>
+        message.attachments.flatMap((item) => (item.dataUrl === undefined ? [item.id] : [])),
+      ),
+    ),
+  ).size;
+
+  return await Effect.runPromise(
+    Effect.promise(() => commentStore.loadThreadsForExport()).pipe(
+      Effect.timeoutOption(waitMs),
+      Effect.map(Option.getOrElse(() => ({ threads, missingImages }))),
+    ),
+  );
+}
+
 /** The disk baseline remains independent of undo history and browser autosave. */
 export function useDesktop(design: DesignFile, actions: EditorActions) {
+  const collabState = useSyncExternalStore(collab.subscribe, collab.getSnapshot);
+  const inRoom = collabState.status !== "local";
   const socket = useRef<WebSocket | null>(null);
   const pending = useRef<DesignFile | null>(null);
+  const pendingSaveCopy = useRef(false);
+  const pendingMissingImages = useRef(0);
+  const leavingRoom = useRef(false);
   const saveInFlight = useRef(false);
   const dialogActive = useRef(false);
   const initialDesign = useRef(design);
@@ -181,7 +225,14 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   const [ready, setReady] = useState(false);
   const [recent, setRecent] = useState<readonly string[]>([]);
   const [families, setFamilies] = useState<readonly Family[]>([]);
-  const dirty = saved !== design;
+  const pendingComments = useRef(commentStore.getThreadsForExport());
+  const comments = useSyncExternalStore(commentStore.subscribe, commentStore.getSnapshot);
+  const [activeCollabOrigin, setActiveCollabOrigin] = useState<string | undefined>(undefined);
+
+  // Room tabs sync through IndexedDB + the collaboration server; only mark dirty when offline durability failed or a backup awaits download.
+  const dirty = inRoom
+    ? collabState.storageWarning !== null || collabState.unsyncedBackup !== null
+    : saved !== design || comments.unsaved;
 
   function settleSave(outcome: typeof IpcSaveOutcome.Type) {
     if (!saveInFlight.current) return;
@@ -257,7 +308,10 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
   function save(target: string, overwrite: boolean) {
     const current = session.get().design;
-    const encoded = Effect.runSync(Effect.option(writeDesign(current)));
+
+    const encoded = Effect.runSync(
+      Effect.option(writeDesignWithComments(current, commentStore.getThreadsForExport())),
+    );
 
     if (Option.isNone(encoded)) {
       setError("Could not encode this document.");
@@ -267,9 +321,39 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     }
 
     pending.current = current;
+    pendingComments.current = commentStore.getThreadsForExport();
+    pendingSaveCopy.current = false;
 
     if (!send(request.Save.make({ path: target, source: encoded.value, overwrite }))) {
       pending.current = null;
+      settleSave("failed");
+    }
+  }
+
+  async function saveCopy(target: string, overwrite: boolean) {
+    // Edits the room refused are no longer on the canvas, so the copy must come from the backup.
+    const current = collab.getSnapshot().unsyncedBackup?.design ?? session.get().design;
+    pending.current = current;
+    pendingSaveCopy.current = true;
+    const { threads, missingImages } = await roomThreads(ROOM_IMAGE_WAIT_MS);
+    pendingMissingImages.current = missingImages;
+
+    // Losing the desktop connection while the images load settles this save as failed.
+    if (!saveInFlight.current) return;
+    const encoded = Effect.runSync(Effect.option(writeDesignWithComments(current, threads)));
+
+    if (Option.isNone(encoded)) {
+      pending.current = null;
+      pendingSaveCopy.current = false;
+      setError("Could not encode this document.");
+      settleSave("failed");
+
+      return;
+    }
+
+    if (!send(request.SaveCopy.make({ path: target, source: encoded.value, overwrite }))) {
+      pending.current = null;
+      pendingSaveCopy.current = false;
       settleSave("failed");
     }
   }
@@ -306,7 +390,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       setError("");
       saveInFlight.current = true;
 
-      if (next === "Save" && path) {
+      if (!inRoom && next === "Save" && path) {
         save(path, false);
 
         return;
@@ -328,7 +412,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
       try {
         const defaultPath =
-          path ||
+          (!inRoom ? path : "") ||
           (session.get().design.name.trim() || "Untitled").replaceAll(/[/\\:*?"<>|]/g, "-") +
             ".draftroom";
 
@@ -342,10 +426,12 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       }
 
       if (chosen.path !== null) {
-        save(
-          /\.draftroom$/i.test(chosen.path) ? chosen.path : chosen.path + ".draftroom",
-          chosen.overwrite,
-        );
+        const targetPath = /\.draftroom$/i.test(chosen.path)
+          ? chosen.path
+          : chosen.path + ".draftroom";
+
+        if (inRoom) await saveCopy(targetPath, chosen.overwrite);
+        else save(targetPath, chosen.overwrite);
       } else {
         settleSave("cancelled");
       }
@@ -358,6 +444,13 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
     switch (next) {
       case "New": {
+        if (inRoom) {
+          session.reportNotice(
+            "Leave the collaborative room before opening, creating, or switching files.",
+          );
+          break;
+        }
+
         if (dirty) {
           dialogActive.current = true;
 
@@ -374,10 +467,18 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         setConflict(false);
         setSaved(blank);
         session.loadDesktop(blank);
+        commentStore.loadOpenedFileComments(session.get().directory.current.id, []);
         break;
       }
 
       case "Open": {
+        if (inRoom) {
+          session.reportNotice(
+            "Leave the collaborative room before opening, creating, or switching files.",
+          );
+          break;
+        }
+
         if (desktopPreload === undefined) {
           setError("Native file dialogs require the Draftroom desktop app.");
           break;
@@ -425,10 +526,11 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       Ready: (next) => {
         setFamilies([...new Set(next.fonts.map((font) => font.family))]);
         setRecent(next.recent);
+        setActiveCollabOrigin(next.activeCollabOrigin);
         setReady(true);
       },
       Restored: (next) => {
-        const parsed = Effect.runSync(Effect.option(readDesign(next.source)));
+        const parsed = Effect.runSync(Effect.option(readDesignWithComments(next.source)));
 
         if (Option.isNone(parsed)) {
           setError("Could not restore tab document.");
@@ -438,11 +540,53 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
         pending.current = null;
         setPath(next.path);
-        setSaved(next.dirty ? null : parsed.value);
+        setSaved(next.dirty ? null : parsed.value.design);
         setRecent(next.recent);
         setConflict(next.conflict);
         setError("");
-        session.loadDesktop(parsed.value);
+        session.loadDesktop(parsed.value.design);
+        commentStore.loadOpenedFileComments(
+          session.get().directory.current.id,
+          parsed.value.comments,
+        );
+      },
+      RoomRestored: (next) => {
+        pending.current = null;
+        pendingSaveCopy.current = false;
+        setPath("");
+        setSaved(null);
+        setRecent(next.recent);
+        setConflict(false);
+        setError("");
+        const tabId = desktopTabId();
+
+        const tabAuth =
+          tabId !== undefined
+            ? getTabRoomAuth(tabId, next.room.httpOrigin, next.room.roomId)
+            : null;
+
+        const roomConfig: RoomConfig = {
+          roomId: next.room.roomId,
+          httpUrl: next.room.httpOrigin,
+          wsUrl: next.room.wsUrl,
+          name: next.room.name,
+          color: next.room.color,
+          ...(tabAuth?.token !== undefined && { token: tabAuth.token }),
+          ...(tabAuth?.tokenKind !== undefined && { tokenKind: tabAuth.tokenKind }),
+          ...(tabAuth?.shareToken !== undefined && { shareToken: tabAuth.shareToken }),
+        };
+
+        void collab.openRoom(roomConfig);
+      },
+      ContinuationReady: () => {
+        if (desktopPreload === undefined) return;
+        const preload = desktopPreload;
+
+        void (async () => {
+          const continuation = await preload.takeCollabContinuation();
+
+          if (continuation !== null) actions.onCollabContinuation?.(continuation);
+        })();
       },
       Command: ({ command: next }) => {
         void perform(next);
@@ -450,7 +594,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       Opened: (next) => {
         const expected = pending.current;
         pending.current = null;
-        const parsed = Effect.runSync(Effect.option(readDesign(next.source)));
+        const parsed = Effect.runSync(Effect.option(readDesignWithComments(next.source)));
 
         const applyOpen = async () => {
           if (Option.isNone(parsed)) {
@@ -472,17 +616,23 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
           }
 
           setPath(next.path);
-          setSaved(parsed.value);
+          setSaved(parsed.value.design);
           setRecent(next.recent);
           setConflict(false);
           setError("");
-          session.loadDesktop(parsed.value);
+          session.loadDesktop(parsed.value.design);
+          commentStore.loadOpenedFileComments(
+            session.get().directory.current.id,
+            parsed.value.comments,
+          );
         };
 
         void applyOpen();
       },
       Exists: (next) => {
+        const wasCopy = pendingSaveCopy.current;
         pending.current = null;
+        pendingSaveCopy.current = false;
 
         const askOverwrite = async () => {
           try {
@@ -493,8 +643,10 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
               cancelLabel: "Cancel",
             });
 
-            if (accepted) save(next.path, true);
-            else settleSave("cancelled");
+            if (accepted) {
+              if (wasCopy) await saveCopy(next.path, true);
+              else save(next.path, true);
+            } else settleSave("cancelled");
           } catch {
             settleSave("failed");
           }
@@ -504,20 +656,47 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       },
       Saved: (next) => {
         session.clearMessage();
-        const stillDirty = pending.current !== session.get().design;
+        commentStore.markSaved(pendingComments.current);
+
+        const stillDirty =
+          pending.current !== session.get().design || commentStore.getSnapshot().unsaved;
+
         send(request.Dirty.make({ dirty: stillDirty }));
         setSaved(pending.current);
         pending.current = null;
+        pendingSaveCopy.current = false;
         setPath(next.path);
         setRecent(next.recent);
         setConflict(false);
         settleSave(stillDirty ? "dirty" : "saved");
       },
+      SavedCopy: (next) => {
+        const backup = collab.getSnapshot().unsyncedBackup;
+        const savedBackup = backup !== null && backup.design === pending.current;
+        pending.current = null;
+        pendingSaveCopy.current = false;
+        setRecent(next.recent);
+
+        if (savedBackup) collab.clearUnsyncedBackup();
+        const missing = pendingMissingImages.current;
+
+        session.reportNotice(
+          (savedBackup ? "Saved copy with your unsynced edits" : "Saved copy") +
+            (missing === 0
+              ? ""
+              : ", but " +
+                String(missing) +
+                (missing === 1 ? " comment image" : " comment images") +
+                " could not be loaded from the server"),
+        );
+        settleSave("saved");
+      },
       Changed: (next) => {
-        if (next.path === path) setConflict(true);
+        if (!inRoom && next.path === path) setConflict(true);
       },
       SaveConflict: () => {
         pending.current = null;
+        pendingSaveCopy.current = false;
         setConflict(true);
         settleSave("failed");
       },
@@ -529,6 +708,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       },
       Error: (next) => {
         pending.current = null;
+        pendingSaveCopy.current = false;
         setError(next.message);
         settleSave("failed");
       },
@@ -547,17 +727,25 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
   const handlePrepareReload = useEffectEvent((requestId: string) => {
     if (desktopPreload === undefined) return;
-    const current = session.get().design;
-    const encoded = Effect.runSync(Effect.option(writeDesign(current)));
 
-    if (Option.isNone(encoded)) return;
-    desktopPreload.sendSnapshot({
-      requestId,
-      path,
-      source: encoded.value,
-      dirty,
-      conflict,
-    });
+    void (async () => {
+      if (collab.isCollaborative()) {
+        await collab.flushStorage();
+      }
+
+      const { threads } = await roomThreads(RELOAD_IMAGE_WAIT_MS);
+      const current = session.get().design;
+      const encoded = Effect.runSync(Effect.option(writeDesignWithComments(current, threads)));
+
+      if (Option.isNone(encoded)) return;
+      desktopPreload.sendSnapshot({
+        requestId,
+        path: collab.isCollaborative() ? "" : path,
+        source: encoded.value,
+        dirty,
+        conflict: collab.isCollaborative() ? false : conflict,
+      });
+    })();
   });
 
   useEffect(() => {
@@ -659,14 +847,16 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   }, [dirty, ready, design.name, path, actions.hasSelection]);
 
   useEffect(() => {
-    if (!desktopKey || !ready) return undefined;
+    if (!desktopKey || !ready || inRoom) return undefined;
 
     if (design === initialDesign.current && path.length === 0 && !dirty && !conflict) {
       return undefined;
     }
 
     const pushSnapshot = () => {
-      const encoded = Effect.runSync(Effect.option(writeDesign(design)));
+      const encoded = Effect.runSync(
+        Effect.option(writeDesignWithComments(design, commentStore.getThreadsForExport())),
+      );
 
       if (Option.isNone(encoded)) return;
       send(request.Snapshot.make({ path, source: encoded.value, dirty, conflict }));
@@ -675,9 +865,120 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     const timer = window.setTimeout(pushSnapshot, 120);
 
     return () => window.clearTimeout(timer);
-  }, [design, path, dirty, conflict, ready]);
+  }, [design, comments.threads, path, dirty, conflict, ready, inRoom]);
+
+  useEffect(() => {
+    if (!desktopKey || !ready || !inRoom) return;
+
+    if (collabState.roomId === null || collabState.httpUrl === null || collabState.wsUrl === null) {
+      return;
+    }
+
+    desktopPreload?.reportRoomState({
+      room: {
+        roomId: collabState.roomId,
+        httpOrigin: collabState.httpUrl,
+        wsUrl: collabState.wsUrl,
+        title: design.name,
+        name: collabState.name,
+        color: collabState.color,
+      },
+    });
+  }, [
+    ready,
+    inRoom,
+    collabState.roomId,
+    collabState.httpUrl,
+    collabState.wsUrl,
+    collabState.name,
+    collabState.color,
+    design.name,
+  ]);
 
   if (!desktopKey) return null;
+
+  function captureReloadDocument(): typeof IpcReloadDocumentState.Type | undefined {
+    const current = session.get().design;
+
+    const encoded = Effect.runSync(
+      Effect.option(writeDesignWithComments(current, commentStore.getThreadsForExport())),
+    );
+
+    if (Option.isNone(encoded)) return undefined;
+    const history = session.exportDesktopHistory();
+
+    return {
+      path: inRoom ? "" : path,
+      source: encoded.value,
+      dirty,
+      conflict: inRoom ? false : conflict,
+      past: [...history.past],
+      future: [...history.future],
+    };
+  }
+
+  function enterRoom(config: RoomConfig) {
+    if (ready) send(request.Detach.make({}));
+    pending.current = null;
+    pendingSaveCopy.current = false;
+    setPath("");
+    setConflict(false);
+    setError("");
+    setSaved(null);
+
+    const tabId = desktopTabId();
+
+    if (tabId !== undefined) {
+      saveTabRoomAuth(tabId, {
+        httpUrl: config.httpUrl,
+        roomId: config.roomId,
+        ...(config.token !== undefined && { token: config.token }),
+        ...(config.tokenKind !== undefined && { tokenKind: config.tokenKind }),
+        ...(config.shareToken !== undefined && { shareToken: config.shareToken }),
+      });
+    }
+
+    desktopPreload?.reportRoomState({
+      room: {
+        roomId: config.roomId,
+        httpOrigin: config.httpUrl,
+        wsUrl: config.wsUrl,
+        title: session.get().design.name,
+        name: config.name,
+        color: config.color,
+      },
+    });
+  }
+
+  async function leaveRoom() {
+    if (leavingRoom.current) return;
+    leavingRoom.current = true;
+
+    // Leaving reloads the tab as a local file, so its comments and their images go with it.
+    const { threads } = await roomThreads(ROOM_IMAGE_WAIT_MS);
+    leavingRoom.current = false;
+    const tabId = desktopTabId();
+
+    if (tabId !== undefined) clearTabRoomAuth(tabId);
+    const current = session.get().design;
+    const encoded = Effect.runSync(Effect.option(writeDesignWithComments(current, threads)));
+    collab.leaveRoom();
+    session.leaveRoom();
+    setSaved(current);
+    setPath("");
+    setConflict(false);
+
+    desktopPreload?.reportRoomState({
+      room: null,
+      ...(Option.isSome(encoded) && { localSource: encoded.value }),
+      reloadToTightenCsp: activeCollabOrigin !== undefined,
+    });
+  }
+
+  function releaseUnusedCollabOrigin() {
+    if (collab.isCollaborative() || activeCollabOrigin === undefined) return;
+    desktopPreload?.reportRoomState({ room: null, reloadToTightenCsp: false });
+  }
 
   return {
     ready,
@@ -687,6 +988,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     families,
     error,
     conflict,
+    activeCollabOrigin,
     command,
     shortcut,
     open: (target: string) => {
@@ -694,5 +996,11 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     },
     keep: () => send(request.Keep.make({ path })),
     dismiss: () => setError(""),
+    captureReloadDocument,
+    enterRoom,
+    leaveRoom: () => {
+      void leaveRoom();
+    },
+    releaseUnusedCollabOrigin,
   };
 }

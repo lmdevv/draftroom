@@ -738,6 +738,8 @@ const layerFieldReaders: LayerFieldReaders = {
     f.textStroke === undefined ? undefined : { field: "textStroke", value: f.textStroke },
   shadows: (f) => (f.shadows === undefined ? undefined : { field: "shadows", value: f.shadows }),
   filters: (f) => (f.filters === undefined ? undefined : { field: "filters", value: f.filters }),
+  otherStyles: (f) =>
+    f.otherStyles === undefined ? undefined : { field: "otherStyles", value: f.otherStyles },
   outline: (f) => (f.outline === undefined ? undefined : { field: "outline", value: f.outline }),
   flipX: (f) => (f.flipX === undefined ? undefined : { field: "flipX", value: f.flipX }),
   flipY: (f) => (f.flipY === undefined ? undefined : { field: "flipY", value: f.flipY }),
@@ -851,6 +853,8 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, shadows: set.value };
     case "filters":
       return { ...fields, filters: set.value };
+    case "otherStyles":
+      return { ...fields, otherStyles: set.value };
     case "outline":
       return { ...fields, outline: set.value };
     case "flipX":

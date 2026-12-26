@@ -5,9 +5,11 @@ import {
   displayP3,
   isShaderFill,
   isShaderKind,
+  oklch,
   parseColor,
   shaderPrimaryColors,
   toDisplayP3,
+  toOklch,
   toSrgbHex,
   type DefaultShaderOptions,
   type ImageFill,
@@ -53,7 +55,11 @@ export function gradientCss(gradient: Gradient, opacity = 1): string {
 }
 
 function isLightColor(color: string): boolean {
-  return parseColor(color).components.reduce((a, b) => a + b, 0) > 1.5;
+  const parsed = parseColor(color);
+
+  if (parsed.colorSpace === "oklch") return parsed.components[0] > 0.6;
+
+  return parsed.components.reduce((a, b) => a + b, 0) > 1.5;
 }
 
 function initialStops(color: string): Gradient["stops"] {
@@ -156,6 +162,25 @@ function interpolate(left: string, right: string, weight: number) {
         .padStart(2, "0");
 
     return "#" + byte(0) + byte(1) + byte(2);
+  }
+
+  if (colorSpaceOf(left) === "oklch" || colorSpaceOf(right) === "oklch") {
+    const [l1, c1, h1] = parseColor(toOklch(left)).components;
+    const [l2, c2, h2] = parseColor(toOklch(right)).components;
+    const L = mix(l1, l2);
+    const C = mix(c1, c2);
+    let H = h1;
+
+    if (c1 < 1e-6) H = h2;
+    else if (c2 < 1e-6) H = h1;
+    else {
+      let delta = ((h2 - h1 + 540) % 360) - 180;
+
+      if (delta < -180) delta += 360;
+      H = h1 + delta * weight;
+    }
+
+    return oklch([L, C, H]);
   }
 
   const a = parseColor(toDisplayP3(left)).components;

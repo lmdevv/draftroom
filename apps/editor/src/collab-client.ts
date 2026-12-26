@@ -11,6 +11,12 @@ import {
   ServerMessage,
   ServerSeq,
   type AccessRole,
+  type CommentAuthorId,
+  type CommentMutation,
+  type CommentRejectReason,
+  type CommentSeq,
+  type CommentThread,
+  type ConfirmedCommentEvent,
   type ConfirmedPatch,
   type DesignFile,
   type OpId,
@@ -90,6 +96,23 @@ interface CollabSnapshot {
   readonly storageWarning: string | null;
   readonly unsyncedBackup: UnsyncedBackup | null;
   readonly accessError: CollabAccessError | null;
+  /** False until the room's document has arrived from the server or this browser's saved copy. */
+  readonly documentLoaded: boolean;
+}
+
+/** Callbacks supplied by the comment store to share the room WebSocket transport. */
+export interface CollabCommentHooks {
+  readonly getLastCommentSeq: () => CommentSeq;
+  readonly onCommentsSync: (payload: {
+    readonly selfAuthorId: CommentAuthorId;
+    readonly canComment?: boolean;
+    readonly commentSeq: CommentSeq;
+    readonly threads: readonly CommentThread[] | null;
+    readonly events: readonly ConfirmedCommentEvent[];
+    readonly ackedOpId?: OpId;
+  }) => void;
+  readonly onCommentAccepted: (event: ConfirmedCommentEvent) => void;
+  readonly onCommentRejected: (opId: OpId, reason: CommentRejectReason, message?: string) => void;
 }
 
 /** Callbacks supplied by the document session and presence store. */
@@ -311,7 +334,9 @@ export class CollabClient {
   private closed = false;
   private startGeneration = 0;
   private tabStorage: TabStorageSession | null = null;
+  private lastStorageWrite: Promise<unknown> = Promise.resolve();
   private handlers: CollabHandlers | null = null;
+  private commentHooks: CollabCommentHooks | null = null;
   private readonly listeners = new Set<() => void>();
   private snapshotCache: CollabSnapshot;
 
@@ -351,9 +376,17 @@ export class CollabClient {
   resolveAuthTokens(): ResolvedAuthTokens {
     if (this.config === null) return {};
 
-    const storedSession = getStoredMemberSession(this.config.httpUrl);
     const configToken = this.config.token;
     const configShareToken = this.config.shareToken;
+
+    // Preserve a tab's explicit member session token so two tabs on the same origin can hold separate identities.
+    if (configToken !== undefined && this.config.tokenKind === "member") {
+      return configShareToken !== undefined
+        ? { token: configToken, shareToken: configShareToken }
+        : { token: configToken };
+    }
+
+    const storedSession = getStoredMemberSession(this.config.httpUrl);
 
     if (storedSession !== null) {
       const secondaryShare =
@@ -570,6 +603,28 @@ export class CollabClient {
     return true;
   }
 
+  /** Attach or detach comment-channel transport hooks sharing this room's WebSocket. */
+  setCommentHooks(hooks: CollabCommentHooks | null): void {
+    this.commentHooks = hooks;
+  }
+
+  /** Send an idempotent comment mutation if the room socket is currently joined. */
+  sendCommentMutation(mutation: CommentMutation): boolean {
+    if (!this.joined || this.socket === null || this.socket.readyState !== WebSocket.OPEN) {
+      return false;
+    }
+
+    this.sendMessage(ClientMessage.cases.PushComment.make({ mutation }));
+
+    return true;
+  }
+
+  /** Request incremental or full comment catch-up from `lastCommentSeq`. */
+  requestCommentSync(lastCommentSeq: CommentSeq): void {
+    if (!this.joined || this.socket === null || this.socket.readyState !== WebSocket.OPEN) return;
+    this.sendMessage(ClientMessage.cases.SyncComments.make({ lastCommentSeq }));
+  }
+
   /** Send a coalesced ephemeral presence payload when joined to a room. */
   sendPresence(presence: PresencePayload): void {
     if (!this.joined || this.socket === null || this.socket.readyState !== WebSocket.OPEN) return;
@@ -580,6 +635,12 @@ export class CollabClient {
   sendAgentPresence(agentId: ClientId, presence: PresencePayload | null): void {
     if (!this.joined || this.socket === null || this.socket.readyState !== WebSocket.OPEN) return;
     this.sendMessage(ClientMessage.cases.AgentPresence.make({ agentId, presence }));
+  }
+
+  /** Wait for any pending IndexedDB room snapshot or offline patch queue writes to complete. */
+  async flushStorage(): Promise<void> {
+    if (this.confirmedFlushTimer !== null) this.flushConfirmed();
+    await this.lastStorageWrite;
   }
 
   /** Close the WebSocket, cancel reconnect timers, and release this tab's exclusive Web Lock. */
@@ -624,6 +685,7 @@ export class CollabClient {
       storageWarning: this.storageWarning,
       unsyncedBackup: this.unsyncedBackup,
       accessError: this.accessError,
+      documentLoaded: this.confirmed !== null,
     };
   }
 
@@ -681,10 +743,15 @@ export class CollabClient {
     const seq = this.nextOpSeq;
     const pendingCopy = [...this.pending];
 
-    void (async () => {
+    const write = (async () => {
       const result = await storage.saveTabQueue(seq, pendingCopy);
       this.handleStorageResult(result);
     })();
+
+    this.lastStorageWrite = this.lastStorageWrite.then(
+      () => write,
+      () => write,
+    );
   }
 
   private persistRoomSnapshot(): void {
@@ -693,10 +760,15 @@ export class CollabClient {
     const seq = this.lastSeq;
     const confirmed = this.confirmed;
 
-    void (async () => {
+    const write = (async () => {
       const result = await storage.saveRoomSnapshot(seq, confirmed);
       this.handleStorageResult(result);
     })();
+
+    this.lastStorageWrite = this.lastStorageWrite.then(
+      () => write,
+      () => write,
+    );
   }
 
   private clearTimers(): void {
@@ -767,6 +839,7 @@ export class CollabClient {
     ws.addEventListener("open", () => {
       if (this.socket !== ws) return;
       const presence = this.handlers?.getInitialPresence() ?? this.fallbackPresence();
+      const lastCommentSeq = this.commentHooks?.getLastCommentSeq();
       const auth = this.resolveAuthTokens();
 
       this.sendMessage(
@@ -776,6 +849,7 @@ export class CollabClient {
           ...(auth.token !== undefined && { token: Redacted.value(auth.token) }),
           ...(auth.shareToken !== undefined && { shareToken: Redacted.value(auth.shareToken) }),
           lastSeq: this.lastSeq,
+          ...(lastCommentSeq !== undefined && { lastCommentSeq }),
           presence,
         }),
       );
@@ -1028,6 +1102,22 @@ export class CollabClient {
 
         this.status = this.pending.length === 0 ? "synced" : "syncing";
         this.emit();
+      },
+      CommentsSync: ({ selfAuthorId, canComment, commentSeq, threads, events, ackedOpId }) => {
+        this.commentHooks?.onCommentsSync({
+          selfAuthorId,
+          ...(canComment !== undefined && { canComment }),
+          commentSeq,
+          threads,
+          events,
+          ...(ackedOpId !== undefined && { ackedOpId }),
+        });
+      },
+      CommentAccepted: ({ event }) => {
+        this.commentHooks?.onCommentAccepted(event);
+      },
+      CommentRejected: ({ opId, reason, message }) => {
+        this.commentHooks?.onCommentRejected(opId, reason, message);
       },
       PresenceSnapshot: ({ peers }) => {
         this.handlers?.onPeersSnapshot(peers);

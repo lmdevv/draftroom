@@ -8,6 +8,10 @@ import { WebSocket } from "ws";
 import {
   ClientId,
   ClientMessage,
+  CommentAction,
+  CommentAuthorId,
+  CommentMessageId,
+  CommentThreadId,
   editTools,
   fromSheet,
   LayerId,
@@ -1930,5 +1934,95 @@ describe("remote MCP server over Streamable HTTP", () => {
     assert.ok(Result.isFailure(outcome));
     const after = await Effect.runPromise(server.store.currentReplica(room.roomId));
     assert.strictEqual(normalizeReplica(after).name, design.name);
+  });
+
+  it("lists, reads and resolves comments as the agent, and keeps pins when it deletes their layer", async () => {
+    const tmp = await createTempDb();
+    cleanups.push(tmp.remove);
+    const server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: tmp.dbPath });
+    cleanups.push(() => server.close());
+    const room = await createTeamRoom(server);
+    const threadId = CommentThreadId.make("thread-1");
+
+    await Effect.runPromise(
+      server.commentStore.commitComment(
+        room.roomId,
+        {
+          id: CommentAuthorId.make("alice"),
+          name: "Alice",
+          color: "#6346ed",
+          role: "editor",
+          canComment: true,
+        },
+        {
+          opId: { clientId: ClientId.make("alice-tab"), seq: OperationSeq.make(1) },
+          action: CommentAction.cases.CreateThread.make({
+            threadId,
+            messageId: CommentMessageId.make("message-1"),
+            anchor: {
+              kind: "layer",
+              layerId: LayerId.make("rect-1"),
+              offsetX: 0.5,
+              offsetY: 0.25,
+              fallbackPageId: PageId.make("canvas"),
+              fallbackX: 0,
+              fallbackY: 0,
+            },
+            body: "Check this card",
+            attachments: [],
+          }),
+        },
+      ),
+    );
+
+    const created = await createAgentCredential(server, room.roomId, room.sessionToken, {
+      name: "Reviewer",
+      role: "editor",
+    });
+
+    const { token } = decodeCreateAgentCred(decodeJson(await created.text()));
+    const { client } = await connectMcpClient(server.mcpUrl, token);
+
+    try {
+      const listed = await client.callTool({ name: "list_comment_threads", arguments: {} });
+      assert.strictEqual(getStructured(listed).total, 1);
+      assert.strictEqual(getStructured(listed).untrustedUserContent, true);
+
+      const resolved = await client.callTool({
+        name: "set_comment_thread_status",
+        arguments: { threadId, status: "resolved" },
+      });
+
+      assert.strictEqual(getStructured(resolved).previousStatus, "open");
+
+      const missing = await client.callTool({
+        name: "get_comment_thread",
+        arguments: { threadId: "nope" },
+      });
+
+      assert.strictEqual(getStructured(missing).code, "CommentThreadNotFound");
+      await client.callTool({ name: "delete_nodes", arguments: { nodeIds: ["rect-1"] } });
+
+      const [thread] = await Effect.runPromise(server.commentStore.listThreads(room.roomId));
+      assert.strictEqual(thread?.status, "resolved");
+      assert.strictEqual(thread?.resolvedBy?.name, "Reviewer");
+
+      const after = getStructured(
+        await client.callTool({ name: "get_comment_thread", arguments: { threadId } }),
+      );
+
+      // The 120 by 80 card sat at 24,32. Pin offsets are fractions of the layer's size.
+      assert.strictEqual(after.orphaned, true);
+      assert.deepStrictEqual(after.anchor, {
+        pageId: "canvas",
+        x: 84,
+        y: 52,
+        layerId: "rect-1",
+        layerName: null,
+        orphaned: true,
+      });
+    } finally {
+      await client.close();
+    }
   });
 });

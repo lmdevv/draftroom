@@ -98,3 +98,17 @@ export {
   type CreatedRoom,
   type ServerExtensionContext,
 } from "./server.ts";
+
+export {
+  resolveCommentAuthor,
+  toAuthorSnapshot,
+  type CommentAuthor,
+  type CommentAuthorContext,
+} from "./comments-author.ts";
+
+export {
+  openCommentStore,
+  type CommentCommitResult,
+  type CommentStore,
+  type LoadedComments,
+} from "./comments-store.ts";

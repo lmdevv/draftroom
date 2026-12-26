@@ -31,7 +31,17 @@ import { collab } from "./collab-client.ts";
 import { session } from "./session.ts";
 import { browserModelContext, registerWebMcp } from "./webmcp.ts";
 import { McpControls } from "./mcp-controls.tsx";
+import type { RelayPanelState } from "./mcp-relay-panel.tsx";
+import {
+  RelayTabClientMessage,
+  RelayTabHostMessage,
+  type RelayControlAction,
+  type RelaySessionSummary,
+  type RelayTrustedClient,
+} from "./mcp-relay-protocol.ts";
 import { inspect, type Inspection } from "./mcp-inspect.ts";
+import { setCommentThreadStatus } from "./mcp-comments.ts";
+import { commentStore } from "./comment-store.ts";
 import { presence } from "./presence.ts";
 
 const decodeGreeting = Schema.decodeUnknownOption(Schema.fromJsonString(Greeting));
@@ -39,6 +49,29 @@ const decodeGreeting = Schema.decodeUnknownOption(Schema.fromJsonString(Greeting
 const decodeServerMessage = Schema.decodeUnknownOption(Schema.fromJsonString(ServerMessage), {
   onExcessProperty: "error",
 });
+
+const decodeRelayHostMessage = Schema.decodeUnknownOption(
+  Schema.fromJsonString(RelayTabHostMessage),
+  { onExcessProperty: "error" },
+);
+
+const fileTokens = new WeakMap<symbol, string>();
+
+function tokenForFile(file: symbol): string {
+  const existing = fileTokens.get(file);
+
+  if (existing !== undefined) return existing;
+  const created = crypto.randomUUID();
+  fileTokens.set(file, created);
+
+  return created;
+}
+
+function currentDesktopTabId(): string {
+  const id = new URLSearchParams(location.search).get("tab");
+
+  return id !== null && id.length > 0 ? id : "default";
+}
 
 const isEdit = Schema.is(EditCall);
 
@@ -113,8 +146,16 @@ export function McpConnection(editor: LiveEditor) {
   const fonts = connection.status === "connected" ? connection.fonts : null;
   const peer = connection.status === "connected" ? connection.peer : null;
   const credential = useRef<Redacted.Redacted | null>(null);
+  const relaySocket = useRef<WebSocket | null>(null);
   const rendered = useRef(editor.sheet);
   const waiting = useRef(new Set<() => void>());
+  const [relayCliPath, setRelayCliPath] = useState("");
+  const [relaySessions, setRelaySessions] = useState<readonly RelaySessionSummary[]>([]);
+  const [relayTrusted, setRelayTrusted] = useState<readonly RelayTrustedClient[]>([]);
+
+  const currentTabId = currentDesktopTabId();
+  const currentFileToken = tokenForFile(editor.file);
+  const currentFileName = editor.design.name.trim().length > 0 ? editor.design.name : "Untitled";
 
   useLayoutEffect(() => {
     rendered.current = editor.sheet;
@@ -132,8 +173,20 @@ export function McpConnection(editor: LiveEditor) {
     );
   }, [isReadOnly]);
 
-  const mcpConnected = status === "connected" || status === "browser";
-  const mcpAgentName = peer?.name ?? (status === "browser" ? "Browser Agent" : "MCP Agent");
+  const activeRelayAgent = relaySessions.find(
+    (entry) => entry.mode === "editing" || entry.mode === "read-only",
+  );
+
+  const mcpConnected =
+    status === "connected" || status === "browser" || activeRelayAgent !== undefined;
+
+  const mcpAgentName =
+    peer?.name ??
+    (status === "browser"
+      ? "Browser Agent"
+      : activeRelayAgent !== undefined
+        ? activeRelayAgent.client.name
+        : "MCP Agent");
 
   useEffect(() => {
     if (!mcpConnected) {
@@ -153,199 +206,360 @@ export function McpConnection(editor: LiveEditor) {
     };
   }, [mcpConnected, mcpAgentName, editor.design.activePageId, editor.workingBoards]);
 
-  const answer = useEffectEvent(({ id, call }: typeof Query.Type): Effect.Effect<Reply> => {
-    const stage = editor.stage.current;
+  const executeCall = useEffectEvent(
+    (
+      { id, call }: typeof Query.Type,
+      grant: { readonly mode: "read-only" | "editing" | "files"; readonly file: symbol | null },
+    ): Effect.Effect<Reply> => {
+      const stage = editor.stage.current;
 
-    if (!active || stage === null || (access !== null && session.get().file !== access))
-      return Effect.succeed({ id, isError: true, data: { code: "EditorUnavailable" } });
+      if (stage === null || (grant.file !== null && session.get().file !== grant.file))
+        return Effect.succeed({ id, isError: true, data: { code: "EditorUnavailable" } });
 
-    if (isFileCall(call) !== (mode === "files"))
-      return Effect.succeed({ id, isError: true, data: { code: "AccessDenied" } });
+      if (isFileCall(call) !== (grant.mode === "files"))
+        return Effect.succeed({ id, isError: true, data: { code: "AccessDenied" } });
 
-    if (
-      ((isEdit(call) && call.name !== "finish_working_on_nodes") ||
-        (isFileCall(call) && call.name !== "list_files")) &&
-      editor.busy()
-    )
-      return Effect.succeed({ id, isError: true, data: { code: "EditorBusy" } });
+      if (
+        ((isEdit(call) && call.name !== "finish_working_on_nodes") ||
+          (isFileCall(call) && call.name !== "list_files")) &&
+        editor.busy()
+      )
+        return Effect.succeed({ id, isError: true, data: { code: "EditorBusy" } });
 
-    const action = Effect.gen(function* () {
-      if (isFileCall(call)) {
-        if (isReadOnly || collab.isReadOnly()) return yield* new ReadOnly();
+      const grantEditing = grant.mode === "editing";
+      const grantFile = grant.file;
 
-        return { data: yield* session.manageLibrary(call) };
-      }
+      const action = Effect.gen(function* () {
+        if (isFileCall(call)) {
+          if (isReadOnly || collab.isReadOnly()) return yield* new ReadOnly();
 
-      if (!isEdit(call)) {
-        const localFonts = fonts?.status === "shared" ? fonts.faces : null;
-        const read = inspect(call, { ...editor, stage, localFonts });
+          return { data: yield* session.manageLibrary(call) };
+        }
 
-        // Allow five seconds to deliver a result before the bridge closes the request.
-        return yield* call.name === "export_combined_pdf"
-          ? read.pipe(Effect.timeout("40 seconds"))
-          : read;
-      }
+        if (!isEdit(call)) {
+          const localFonts = fonts?.status === "shared" ? fonts.faces : null;
+          const read = inspect(call, { ...editor, stage, localFonts });
 
-      if (!editing || access === null || isReadOnly || collab.isReadOnly()) {
-        return yield* new ReadOnly();
-      }
+          // Allow five seconds to deliver a result before the bridge closes the request.
+          return yield* call.name === "export_combined_pdf"
+            ? read.pipe(Effect.timeout("40 seconds"))
+            : read;
+        }
 
-      if (call.name === "finish_working_on_nodes") {
-        setActivity((current) =>
-          current?.file === access
-            ? {
-                file: access,
-                boards: finishWorking(current.boards, editor.design, call.arguments.nodeIds),
-              }
-            : current,
+        if (!grantEditing || grantFile === null || isReadOnly || collab.isReadOnly()) {
+          return yield* new ReadOnly();
+        }
+
+        if (call.name === "finish_working_on_nodes") {
+          setActivity((current) =>
+            current?.file === grantFile
+              ? {
+                  file: grantFile,
+                  boards: finishWorking(current.boards, editor.design, call.arguments.nodeIds),
+                }
+              : current,
+          );
+
+          return { data: { finished: true } };
+        }
+
+        if (call.name === "set_comment_thread_status") {
+          return { data: yield* setCommentThreadStatus(commentStore, call.arguments) };
+        }
+
+        const batch = yield* planEdit(call, editor.design, stage);
+        const propagated = "propagated" in batch && batch.propagated;
+
+        const { sheet: next, design } = yield* session.edit(
+          grantFile,
+          editor.design,
+          batch.design,
+          propagated ? { propagated: true } : undefined,
         );
 
-        return { data: { finished: true } };
-      }
+        if (batch.kind !== "pages") {
+          setActivity((current) => ({
+            file: grantFile,
+            boards: workingAfterEdit(
+              current?.file === grantFile ? current.boards : new Set(),
+              editor.design,
+              design,
+            ),
+          }));
+        }
 
-      const batch = yield* planEdit(call, editor.design, stage);
-      const propagated = "propagated" in batch && batch.propagated;
+        if (batch.kind === "layers" || batch.kind === "move" || batch.kind === "component") {
+          const remaining = new Set(next.layers.map((item) => item.id));
+          const missing = editor.selection.difference(remaining);
 
-      const { sheet: next, design } = yield* session.edit(
-        access,
-        editor.design,
-        batch.design,
-        propagated ? { propagated: true } : undefined,
-      );
+          if (missing.size > 0) editor.removeFromSelection(missing);
+        }
 
-      if (batch.kind !== "pages") {
-        setActivity((current) => ({
-          file: access,
-          boards: workingAfterEdit(
-            current?.file === access ? current.boards : new Set(),
-            editor.design,
-            design,
-          ),
-        }));
-      }
+        // A commit can precede React's layout pass. Only measure the exact committed revision.
+        if (next !== editor.sheet && rendered.current === editor.sheet)
+          yield* Effect.callback<void>((resume) => {
+            const notify = () => resume(Effect.void);
+            waiting.current.add(notify);
 
-      if (batch.kind === "layers" || batch.kind === "move" || batch.kind === "component") {
-        const remaining = new Set(next.layers.map((item) => item.id));
-        const missing = editor.selection.difference(remaining);
-
-        if (missing.size > 0) editor.removeFromSelection(missing);
-      }
-
-      // A commit can precede React's layout pass. Only measure the exact committed revision.
-      if (next !== editor.sheet && rendered.current === editor.sheet)
-        yield* Effect.callback<void>((resume) => {
-          const notify = () => resume(Effect.void);
-          waiting.current.add(notify);
-
-          return Effect.sync(() => {
-            waiting.current.delete(notify);
+            return Effect.sync(() => {
+              waiting.current.delete(notify);
+            });
           });
-        });
 
-      if (batch.kind === "tokens") return { data: tokenLists(design) };
+        if (batch.kind === "tokens") return { data: tokenLists(design) };
 
-      if (batch.kind === "pages") {
-        const pages = describePages(design);
+        if (batch.kind === "pages") {
+          const pages = describePages(design);
 
-        return { data: "pageId" in batch ? { pages, pageId: batch.pageId } : { pages } };
-      }
+          return { data: "pageId" in batch ? { pages, pageId: batch.pageId } : { pages } };
+        }
 
-      // A readback failure cannot turn a committed edit into a rejected batch.
-      const { owners, layers } = indexFile(design);
-      const layout = layoutsFor(design, stage);
-      const nodes: Schema.JsonObject[] = [];
-      let measured = rendered.current === next;
+        // A readback failure cannot turn a committed edit into a rejected batch.
+        const { owners, layers } = indexFile(design);
+        const layout = layoutsFor(design, stage);
+        const nodes: Schema.JsonObject[] = [];
+        let measured = rendered.current === next;
 
-      for (const nodeId of batch.changed) {
-        const source = owners.get(nodeId);
+        for (const nodeId of batch.changed) {
+          const source = owners.get(nodeId);
 
-        if (source === undefined) continue;
+          if (source === undefined) continue;
 
-        const result =
-          rendered.current === next ? yield* Effect.option(layout(source)) : Option.none();
+          const result =
+            rendered.current === next ? yield* Effect.option(layout(source)) : Option.none();
 
-        const live = Option.getOrUndefined(result);
-        const node = live?.scene.byId.get(nodeId) ?? layers.get(nodeId);
+          const live = Option.getOrUndefined(result);
+          const node = live?.scene.byId.get(nodeId) ?? layers.get(nodeId);
 
-        if (node === undefined) continue;
+          if (node === undefined) continue;
 
-        if (live?.elements.has(nodeId) !== true) measured = false;
-        const { name, parent, kind, x, y, width, height, rotation } = node;
-        nodes.push({
-          id: nodeId,
-          pageId: source.id,
-          name,
-          parent,
-          kind,
-          geometry: { x, y, width, height, rotation },
-        });
-      }
+          if (live?.elements.has(nodeId) !== true) measured = false;
+          const { name, parent, kind, x, y, width, height, rotation } = node;
+          nodes.push({
+            id: nodeId,
+            pageId: source.id,
+            name,
+            parent,
+            kind,
+            geometry: { x, y, width, height, rotation },
+          });
+        }
 
-      const data = { nodes, removed: [...batch.removed], measured };
+        const data = { nodes, removed: [...batch.removed], measured };
 
-      if (batch.kind === "move")
-        return { data: { ...data, moves: batch.moves, affectedParents: batch.affectedParents } };
+        if (batch.kind === "move")
+          return { data: { ...data, moves: batch.moves, affectedParents: batch.affectedParents } };
 
-      if (batch.kind === "component")
-        return {
-          data: {
-            ...data,
-            componentId: batch.componentId,
-            nodeId: batch.nodeId,
-            pageId: batch.pageId,
-            name: batch.name,
-            props: [...batch.props],
-            updatedInstances: [...batch.updatedInstances],
-          },
-        };
+        if (batch.kind === "component")
+          return {
+            data: {
+              ...data,
+              componentId: batch.componentId,
+              nodeId: batch.nodeId,
+              pageId: batch.pageId,
+              name: batch.name,
+              props: [...batch.props],
+              updatedInstances: [...batch.updatedInstances],
+            },
+          };
 
-      if (batch.kind === "componentLink")
-        return {
-          data: {
-            ...data,
-            nodeId: batch.nodeId,
-            componentId: batch.componentId,
-            link: batch.link,
-          },
-        };
+        if (batch.kind === "componentLink")
+          return {
+            data: {
+              ...data,
+              nodeId: batch.nodeId,
+              componentId: batch.componentId,
+              link: batch.link,
+            },
+          };
 
-      return { data };
-    });
+        return { data };
+      });
 
-    return Effect.scoped(action).pipe(
-      Effect.match({
-        onFailure: (error): Reply => ({
-          id,
-          isError: true,
-          data: Match.value(error).pipe(
-            Match.tagsExhaustive({
-              MeasurementFailed: () => ({ code: "MeasurementFailed" }),
-              SearchScopeNotFound: () => ({ code: "SearchScopeNotFound" }),
-              NodeHidden: ({ nodeId }) => ({ code: "NodeHidden", nodeId }),
-              NodeNotFound: ({ nodeId }) => ({ code: "NodeNotFound", nodeId }),
-              NotAComponent: ({ nodeId }) => ({ code: "NotAComponent", nodeId }),
-              ComponentError: ({ reason }) => ({ code: "InvalidComponent", reason }),
-              TimeoutError: () => ({ code: "PdfTimeout" }),
-              PdfFailure: () => ({ code: "PdfFailed" }),
-              InvalidPdfExport: ({ reason }) => ({ code: reason }),
-              RasterFailure: ({ reason }) => ({ code: reason }),
-              ShaderAssetFailure: ({ reason }) => ({ code: reason }),
-              HtmlFailure: () => ({ code: "RenderFailed" }),
-              HtmlImportError: ({ reason }) => ({ code: "InvalidHTML", reason }),
-              InvalidPageEdit: ({ reason }) => ({ code: "InvalidPageEdit", reason }),
-              InvalidEdit: ({ reason }) => ({ code: "InvalidEdit", reason }),
-              InvalidStyle: ({ property }) => ({ code: "InvalidStyle", property }),
-              SchemaError: () => ({ code: "InvalidEdit" }),
-              StaleDocument: () => ({ code: "StaleDocument" }),
-              ReadOnly: () => ({ code: "ReadOnly" }),
-              LibraryFailure: ({ code }) => ({ code }),
-            }),
-          ),
+      return Effect.scoped(action).pipe(
+        Effect.match({
+          onFailure: (error): Reply => ({
+            id,
+            isError: true,
+            data: Match.value(error).pipe(
+              Match.tagsExhaustive({
+                MeasurementFailed: () => ({ code: "MeasurementFailed" }),
+                SearchScopeNotFound: () => ({ code: "SearchScopeNotFound" }),
+                NodeHidden: ({ nodeId }) => ({ code: "NodeHidden", nodeId }),
+                NodeNotFound: ({ nodeId }) => ({ code: "NodeNotFound", nodeId }),
+                NotAComponent: ({ nodeId }) => ({ code: "NotAComponent", nodeId }),
+                ComponentError: ({ reason }) => ({ code: "InvalidComponent", reason }),
+                TimeoutError: () => ({ code: "PdfTimeout" }),
+                PdfFailure: () => ({ code: "PdfFailed" }),
+                InvalidPdfExport: ({ reason }) => ({ code: reason }),
+                RasterFailure: ({ reason }) => ({ code: reason }),
+                ShaderAssetFailure: ({ reason }) => ({ code: reason }),
+                HtmlFailure: () => ({ code: "RenderFailed" }),
+                HtmlImportError: ({ reason }) => ({ code: "InvalidHTML", reason }),
+                InvalidPageEdit: ({ reason }) => ({ code: "InvalidPageEdit", reason }),
+                InvalidEdit: ({ reason }) => ({ code: "InvalidEdit", reason }),
+                InvalidStyle: ({ property }) => ({ code: "InvalidStyle", property }),
+                SchemaError: () => ({ code: "InvalidEdit" }),
+                StaleDocument: () => ({ code: "StaleDocument" }),
+                ReadOnly: () => ({ code: "ReadOnly" }),
+                LibraryFailure: ({ code }) => ({ code }),
+                CommentThreadNotFound: ({ threadId }) => ({
+                  code: "CommentThreadNotFound",
+                  threadId,
+                }),
+                CommentStatusDenied: ({ reason }) => ({
+                  code: "CommentStatusDenied",
+                  reason,
+                }),
+              }),
+            ),
+          }),
+          onSuccess: (result): Reply => ({ id, isError: false, ...result }),
         }),
-        onSuccess: (result): Reply => ({ id, isError: false, ...result }),
-      }),
+      );
+    },
+  );
+
+  const answer = useEffectEvent((query: typeof Query.Type): Effect.Effect<Reply> => {
+    if (!active)
+      return Effect.succeed({ id: query.id, isError: true, data: { code: "EditorUnavailable" } });
+
+    return executeCall(query, { mode, file: access });
+  });
+
+  const answerRelay = useEffectEvent(
+    (
+      incoming: Extract<RelayTabHostMessage, { readonly _tag: "RelayCall" }>,
+    ): Effect.Effect<Reply> => {
+      if (incoming.mode === "editing") {
+        if (incoming.expectedFileToken !== tokenForFile(editor.file)) {
+          return Effect.succeed({
+            id: incoming.id,
+            isError: true,
+            data: { code: "ReadOnly" },
+          });
+        }
+
+        return executeCall(
+          { id: incoming.id, call: incoming.call },
+          { mode: "editing", file: editor.file },
+        );
+      }
+
+      return executeCall(
+        { id: incoming.id, call: incoming.call },
+        { mode: "read-only", file: null },
+      );
+    },
+  );
+
+  const announceRelayFile = useEffectEvent((ws: WebSocket) => {
+    ws.send(
+      JSON.stringify(
+        RelayTabClientMessage.cases.FileReady.make({
+          fileToken: tokenForFile(editor.file),
+          fileName: editor.design.name.trim().length > 0 ? editor.design.name : "Untitled",
+        }),
+      ),
     );
   });
+
+  useEffect(() => {
+    if (desktopKey === undefined || !local) return undefined;
+    const lifetime = new AbortController();
+
+    const ws = new WebSocket(
+      "ws://" + location.host + "/mcp/relay-tab?tab=" + encodeURIComponent(currentTabId),
+      Redacted.value(desktopKey),
+    );
+
+    relaySocket.current = ws;
+
+    function onOpen() {
+      announceRelayFile(ws);
+    }
+
+    function onMessage(event: MessageEvent<string>) {
+      const decoded = decodeRelayHostMessage(event.data);
+
+      if (Option.isNone(decoded)) return;
+
+      RelayTabHostMessage.match(decoded.value, {
+        RelayState: (state) => {
+          setRelayCliPath(state.cliPath);
+          setRelaySessions(state.sessions);
+          setRelayTrusted(state.trustedClients);
+        },
+        RelayCall: (incoming) => {
+          Effect.runFork(
+            answerRelay(incoming).pipe(
+              Effect.tap((reply) =>
+                Effect.sync(() => {
+                  if (ws.readyState === WebSocket.OPEN) {
+                    ws.send(
+                      JSON.stringify(
+                        RelayTabClientMessage.cases.RelayReply.make({
+                          id: incoming.id,
+                          reply,
+                        }),
+                      ),
+                    );
+                  }
+                }),
+              ),
+            ),
+            { signal: lifetime.signal },
+          );
+        },
+      });
+    }
+
+    ws.addEventListener("open", onOpen);
+    ws.addEventListener("message", onMessage);
+
+    return () => {
+      lifetime.abort();
+      ws.removeEventListener("open", onOpen);
+      ws.removeEventListener("message", onMessage);
+
+      if (relaySocket.current === ws) relaySocket.current = null;
+      ws.close();
+    };
+  }, [local, currentTabId]);
+
+  useEffect(() => {
+    const ws = relaySocket.current;
+
+    if (ws === null || ws.readyState !== WebSocket.OPEN) return;
+
+    ws.send(
+      JSON.stringify(
+        RelayTabClientMessage.cases.FileReady.make({
+          fileToken: currentFileToken,
+          fileName: currentFileName,
+        }),
+      ),
+    );
+  }, [currentFileToken, currentFileName]);
+
+  function sendRelayAction(action: RelayControlAction) {
+    const ws = relaySocket.current;
+
+    if (ws === null || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify(RelayTabClientMessage.cases.RelayAction.make({ action })));
+  }
+
+  const relayPanel: RelayPanelState | undefined =
+    desktopKey !== undefined && local
+      ? {
+          cliPath: relayCliPath,
+          currentTabId,
+          currentFileToken,
+          currentFileName,
+          sessions: relaySessions,
+          trustedClients: relayTrusted,
+        }
+      : undefined;
 
   useLayoutEffect(() => {
     if (browser === null || context === undefined) return undefined;
@@ -497,6 +711,9 @@ export function McpConnection(editor: LiveEditor) {
       status={status}
       copyToken={copyToken}
       copySetup={copySetup}
+      copyText={copyText}
+      relay={relayPanel}
+      onRelayAction={sendRelayAction}
       endpoint={endpoint}
       mode={mode}
       enable={(next) => {

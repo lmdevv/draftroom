@@ -25,6 +25,8 @@ files:
 extraResources:
   - from: ../editor/dist
     to: editor
+  - from: dist/mcp-relay.mjs
+    to: mcp-relay.mjs
 
 npmRebuild: false
 publish: null

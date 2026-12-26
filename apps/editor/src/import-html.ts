@@ -4,6 +4,7 @@ import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
 import { importShaderPaint } from "./shader-render.ts";
 import { importBorder } from "./import-border.ts";
+import { importOtherStyles } from "./other-styles.ts";
 import { importOutline } from "./import-outline.ts";
 import { Array as Arr, Effect, Option, Predicate, Schema } from "effect";
 import {
@@ -21,6 +22,7 @@ import {
   newLayer,
   parseFilterCss,
   parseLayerTransformCss,
+  transformOriginShift,
   type DesignFile,
   type Layer,
   type LayerId,
@@ -463,6 +465,7 @@ function parse(
     const height = pixels(style.height) ?? (img ? htmlDimension(element, "height") : undefined);
     const imported = importBorder(edge?.style ?? style, current);
     const importedOutline = importOutline(style, current);
+    const otherStyles = importOtherStyles(style, element.getAttribute("style"));
 
     const outline: Layer["border"] =
       imported.border && edge && (placement === "center" || placement === "outside")
@@ -537,8 +540,30 @@ function parse(
     }
 
     const { x, y } = origin(style, center, parent, w, h);
-    const base = newLayer(fresh(), kind, { x, y, width: w, height: h }, parent?.id ?? null);
     const parsedTransform = parseLayerTransformCss(style.transform);
+
+    const shift =
+      parsedTransform === undefined
+        ? { x: 0, y: 0 }
+        : transformOriginShift(style.transformOrigin, { width: w, height: h }, parsedTransform);
+
+    // The canvas positions a free layer by its own coordinates. A layer in a flow cannot be moved.
+    const free = parent !== undefined && (parent.layout === undefined || positioned);
+
+    if (shift === undefined || (!free && parent !== undefined && (shift.x !== 0 || shift.y !== 0)))
+      skipped = true;
+
+    const base = newLayer(
+      fresh(),
+      kind,
+      {
+        x: x + (free ? (shift?.x ?? 0) : 0),
+        y: y + (free ? (shift?.y ?? 0) : 0),
+        width: w,
+        height: h,
+      },
+      parent?.id ?? null,
+    );
 
     const radius =
       kind === "Ellipse" && style.borderRadius === "50%"
@@ -605,6 +630,8 @@ function parse(
 
     if (importedOutline.outline !== undefined)
       common = { ...common, outline: importedOutline.outline };
+
+    if (otherStyles !== undefined) common = { ...common, otherStyles };
 
     if (importedOutline.skipped) skipped = true;
 
