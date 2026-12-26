@@ -19,7 +19,8 @@
 .segments button:hover:not([aria-pressed="true"]) {
   background: var(--line);
 }
-.segments button[aria-pressed="true"] {
+.segments button[aria-pressed="true"]:not(.item),
+.segments button[aria-pressed="true"]:not(.item):hover {
   background: white;
   color: #242429;
   box-shadow: 0 1px 2px #14122c24;
