@@ -1,4 +1,4 @@
-import { Effect, Schema, Struct } from "effect";
+import { Effect, Predicate, Schema, Struct } from "effect";
 import { updateLayers } from "./resize.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
 import {
@@ -597,6 +597,11 @@ export type Command =
     }
   | { readonly kind: "insert"; readonly id: LayerId; readonly before: LayerId | null }
   | { readonly kind: "add"; readonly layers: readonly Layer[]; readonly before?: LayerId | null }
+  | {
+      readonly kind: "shape";
+      readonly ids: ReadonlySet<LayerId>;
+      readonly layerKind: "Rectangle" | "Ellipse";
+    }
   | { readonly kind: "change"; readonly edits: ReadonlyMap<LayerId, Patch> }
   | { readonly kind: "remove"; readonly ids: ReadonlySet<LayerId> }
   | { readonly kind: "rename"; readonly name: string }
@@ -865,6 +870,35 @@ export function apply(doc: Sheet, command: Command): Sheet {
       const removing = descendants(doc, command.ids);
 
       return { ...doc, layers: doc.layers.filter((layer) => !removing.has(layer.id)) };
+    }
+
+    case "shape": {
+      const roots = new Set(editableRoots(doc.layers, command.ids));
+
+      return {
+        ...doc,
+        layers: doc.layers.map((layer): Layer => {
+          if (
+            !roots.has(layer) ||
+            layer.sourceNodeId !== undefined ||
+            layer.kind === command.layerKind
+          )
+            return layer;
+
+          if (layer.kind === "Ellipse")
+            return {
+              ...Struct.omit(layer, ["rectangleCorners"]),
+              kind: "Rectangle",
+              radius: layer.rectangleCorners ?? layer.radius,
+            };
+
+          if (layer.kind !== "Rectangle") return layer;
+
+          return Predicate.isNumber(layer.radius)
+            ? { ...layer, kind: "Ellipse" }
+            : { ...layer, kind: "Ellipse", rectangleCorners: layer.radius, radius: 0 };
+        }),
+      };
     }
 
     case "change":

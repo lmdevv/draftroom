@@ -8,8 +8,9 @@ import {
   type Outline,
   type PaintChannel,
 } from "@draftroom/core";
-import { ColorPicker } from "./color-picker.tsx";
-import { NumberField, SelectField, update } from "./inspector-fields.tsx";
+import { SharedColor } from "./mixed-controls.tsx";
+import { editLayers, shared } from "./inspector-selection.ts";
+import { NumberField, SelectField } from "./inspector-fields.tsx";
 
 const styleChoices = outlineStyles.map((value) => ({
   value,
@@ -18,22 +19,21 @@ const styleChoices = outlineStyles.map((value) => ({
 
 /** Inspector panel for editing a layer's CSS outline separately from its border. */
 export function OutlineControls({
-  layer,
+  layers,
   sample,
   setColor,
 }: {
-  readonly layer: Layer;
+  readonly layers: readonly Layer[];
   readonly sample: (channel: PaintChannel) => void;
   readonly setColor: (channel: PaintChannel, color: string) => void;
 }): ReactElement {
-  const outline = outlineOf(layer.outline);
-  const enabled = visibleOutline(outline) !== undefined;
-  const toggleWidth = outline.width > 0 ? outline.width : 1;
+  const enabled = shared(layers, (layer) => visibleOutline(layer.outline) !== undefined);
 
   function change(patch: Partial<Outline>) {
     const shown = patch.width === undefined && patch.offset === undefined ? {} : { enabled: true };
-    const next: Outline = { ...outline, ...shown, ...patch };
-    update(layer.id, { outline: next });
+    editLayers(layers, (layer) => ({
+      outline: { ...outlineOf(layer.outline), ...shown, ...patch },
+    }));
   }
 
   return (
@@ -53,33 +53,39 @@ export function OutlineControls({
           type="button"
           className="fill-toggle"
           aria-label="Show outline"
-          aria-pressed={enabled}
-          title={enabled ? "Hide outline" : "Show outline"}
+          aria-pressed={enabled ?? "mixed"}
+          title={enabled === true ? "Hide outline" : "Show outline"}
           onClick={() =>
-            update(layer.id, { outline: { ...outline, width: toggleWidth, enabled: !enabled } })
+            editLayers(layers, (layer) => {
+              const outline = outlineOf(layer.outline);
+
+              return {
+                outline: { ...outline, width: outline.width || 1, enabled: enabled !== true },
+              };
+            })
           }
         >
-          {enabled ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
+          {enabled === true ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
         </button>
       </div>
       <div className="fields paint-fields stroke-fields">
-        <ColorPicker
-          enabled={enabled}
+        <SharedColor
+          enabled={enabled !== false}
           label="Outline"
-          value={outline.color}
+          value={shared(layers, (layer) => outlineOf(layer.outline).color)}
           onCommit={(color) => setColor("outline", color)}
         />
         <NumberField
           label="Outline width"
           caption="Width"
-          value={outline.width}
+          value={shared(layers, (layer) => outlineOf(layer.outline).width)}
           min={0}
           onCommit={(width) => change({ width })}
         />
         <NumberField
           label="Outline opacity"
           caption="α %"
-          value={(outline.opacity ?? 1) * 100}
+          value={shared(layers, (layer) => (outlineOf(layer.outline).opacity ?? 1) * 100)}
           min={0}
           max={100}
           onCommit={(percent) => change({ opacity: percent / 100 })}
@@ -87,13 +93,13 @@ export function OutlineControls({
         <SelectField
           label="Outline style"
           options={styleChoices}
-          value={outline.style ?? "solid"}
+          value={shared(layers, (layer) => outlineOf(layer.outline).style ?? "solid")}
           onChange={(style) => change({ style })}
         />
         <NumberField
           label="Outline offset"
           caption="Offset"
-          value={outline.offset ?? 0}
+          value={shared(layers, (layer) => outlineOf(layer.outline).offset ?? 0)}
           min={-1000}
           onCommit={(offset) => change({ offset })}
         />

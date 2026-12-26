@@ -169,6 +169,7 @@ export const optionalLayerFields = [
   "themeMode",
   "numberBindings",
   "border",
+  "rectangleCorners",
   "textStroke",
   "shadows",
   "filters",
@@ -232,6 +233,10 @@ export const LayerFieldSet = Schema.Union([
   Schema.Struct({ field: Schema.Literal("rotation"), value: layerBodyFields.rotation }),
   Schema.Struct({ field: Schema.Literal("fill"), value: layerBodyFields.fill }),
   Schema.Struct({ field: Schema.Literal("opacity"), value: layerBodyFields.opacity }),
+  Schema.Struct({
+    field: Schema.Literal("rectangleCorners"),
+    value: layerBodyFields.rectangleCorners.schema,
+  }),
   Schema.Struct({ field: Schema.Literal("radius"), value: layerBodyFields.radius }),
   Schema.Struct({ field: Schema.Literal("text"), value: layerBodyFields.text }),
   Schema.Struct({ field: Schema.Literal("fontSize"), value: layerBodyFields.fontSize }),

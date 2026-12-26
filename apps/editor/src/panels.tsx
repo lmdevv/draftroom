@@ -52,6 +52,8 @@ import {
   type LayerOrder,
 } from "@draftroom/core";
 import { BreakpointControls } from "./breakpoint-controls.tsx";
+import { LayerVisibility } from "./layer-visibility.tsx";
+import { editLayers, shared } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { ResizeControls, RenderedSize } from "./resize-controls.tsx";
@@ -486,6 +488,13 @@ function effectiveSizingMode(
   return mode;
 }
 
+const canHug = (layer: Layer) => layer.kind === "Text" || axis(layer) !== undefined;
+
+const canFill = (layer: Layer) => layer.parent !== null;
+
+const modeFor = (layer: Layer, field: "widthSizing" | "heightSizing") =>
+  effectiveSizingMode(layer[field], canHug(layer), canFill(layer));
+
 function formatLimit(value: number | null) {
   if (value === null) return "";
 
@@ -683,12 +692,12 @@ function LimitInput({
 }: {
   label: string;
   ariaLabel: string;
-  value: number | null;
+  value: number | null | undefined;
   bound: "min" | "max";
   other: number | null;
   onCommit: (next: number | null) => void;
 }) {
-  const formatted = formatLimit(value);
+  const formatted = value === undefined ? "" : formatLimit(value);
 
   return (
     <label className="field limit-field">
@@ -697,7 +706,8 @@ function LimitInput({
         type="number"
         step="any"
         aria-label={ariaLabel}
-        placeholder="—"
+        placeholder={value === undefined ? "–" : "—"}
+        title={value === undefined ? "Mixed" : undefined}
         key={value ?? "none"}
         defaultValue={formatted}
         onKeyDown={(e) => {
@@ -716,7 +726,7 @@ function LimitInput({
           if (raw === "") {
             e.currentTarget.value = "";
 
-            if (value !== null) onCommit(null);
+            if (value != null) onCommit(null);
 
             return;
           }
@@ -745,20 +755,41 @@ function LimitInput({
   );
 }
 
-function SizeLimits({
-  id,
-  widthSizing,
-  heightSizing,
-}: {
-  id: LayerId;
-  widthSizing: LayerSizing;
-  heightSizing: LayerSizing;
-}) {
-  const hasLimits =
-    widthSizing.min !== null ||
-    widthSizing.max !== null ||
-    heightSizing.min !== null ||
-    heightSizing.max !== null;
+function SizeLimits({ layers }: { layers: readonly Layer[] }) {
+  const hasLimits = layers.some((layer) =>
+    [layer.widthSizing, layer.heightSizing].some(
+      (sizing) => sizing?.min != null || sizing?.max != null,
+    ),
+  );
+
+  const limit = (field: "widthSizing" | "heightSizing", bound: "min" | "max") => {
+    const other = bound === "min" ? "max" : "min";
+    const constraints = layers.flatMap((layer) => layer[field]?.[other] ?? []);
+
+    const opposite =
+      constraints.length === 0
+        ? null
+        : bound === "min"
+          ? Math.min(...constraints)
+          : Math.max(...constraints);
+
+    return (
+      <LimitInput
+        label={(bound === "min" ? "Min " : "Max ") + (field === "widthSizing" ? "W" : "H")}
+        ariaLabel={
+          (bound === "min" ? "Min " : "Max ") + (field === "widthSizing" ? "width" : "height")
+        }
+        value={shared(layers, (layer) => layer[field]?.[bound] ?? null)}
+        bound={bound}
+        other={opposite}
+        onCommit={(next) =>
+          editLayers(layers, (layer) => ({
+            [field]: { ...defaultSizing, ...layer[field], [bound]: next },
+          }))
+        }
+      />
+    );
+  };
 
   const [open, setOpen] = useState(hasLimits);
   const limitsId = useId();
@@ -777,38 +808,10 @@ function SizeLimits({
       </button>
       {open ? (
         <div className="fields" id={limitsId}>
-          <LimitInput
-            label="Min W"
-            ariaLabel="Min width"
-            value={widthSizing.min}
-            bound="min"
-            other={widthSizing.max}
-            onCommit={(min) => update(id, { widthSizing: { ...widthSizing, min } })}
-          />
-          <LimitInput
-            label="Max W"
-            ariaLabel="Max width"
-            value={widthSizing.max}
-            bound="max"
-            other={widthSizing.min}
-            onCommit={(max) => update(id, { widthSizing: { ...widthSizing, max } })}
-          />
-          <LimitInput
-            label="Min H"
-            ariaLabel="Min height"
-            value={heightSizing.min}
-            bound="min"
-            other={heightSizing.max}
-            onCommit={(min) => update(id, { heightSizing: { ...heightSizing, min } })}
-          />
-          <LimitInput
-            label="Max H"
-            ariaLabel="Max height"
-            value={heightSizing.max}
-            bound="max"
-            other={heightSizing.min}
-            onCommit={(max) => update(id, { heightSizing: { ...heightSizing, max } })}
-          />
+          {limit("widthSizing", "min")}
+          {limit("widthSizing", "max")}
+          {limit("heightSizing", "min")}
+          {limit("heightSizing", "max")}
         </div>
       ) : null}
     </div>
@@ -871,7 +874,7 @@ type Details = {
   styles: (action: StyleAction) => void;
   stage: RefObject<HTMLElement | null>;
   resizeSelection: (action: ResizeAction) => void;
-  sample: (channel: SampleTarget) => void;
+  sample: (channel: SampleTarget, layers?: readonly Layer[]) => void;
   swap: () => void;
   nameRef: Ref<HTMLInputElement>;
   order: (direction: LayerOrder) => void;
@@ -888,7 +891,7 @@ type Details = {
   googleFonts: GoogleFontsPreference;
   duplicate: () => void;
   remove: () => void;
-  setAbsolute: (layer: Layer, mode: PositionMode) => void;
+  setAbsolute: (layers: readonly Layer[], mode: PositionMode) => void;
   group: (() => void) | undefined;
   ungroup: (() => void) | undefined;
   wrap: ((mode: "frame" | "flex") => void) | undefined;
@@ -1143,7 +1146,12 @@ export function Inspector({
             </section>
             {css}
             {selection.size === 1 && inspected !== undefined ? (
-              <ExportControls {...exportControls} stage={stage} layer={inspected} />
+              <ExportControls
+                {...exportControls}
+                stage={stage}
+                layer={inspected}
+                layers={[inspected]}
+              />
             ) : null}
           </>
         )}
@@ -1170,6 +1178,7 @@ export function Inspector({
               ? "Show or unlock this layer and its parents in Layers to edit it."
               : "Select a layer to edit its properties."}
           </p>
+          {selection.size > 0 ? <LayerVisibility scene={scene} selection={selection} /> : null}
         </section>
         {components}
         {css}
@@ -1273,16 +1282,31 @@ export function Inspector({
 
   const parent = first.parent === null ? undefined : scene.byId.get(first.parent);
 
-  const inStack = axis(parent) !== undefined;
+  const parentOf = (layer: Layer) =>
+    layer.parent === null ? undefined : scene.byId.get(layer.parent);
+
   const inFlow = flowAxis(parent, first) !== undefined;
-  const pins = first.pins ?? defaultPins;
-  const widthSizing = first.widthSizing ?? defaultSizing;
-  const heightSizing = first.heightSizing ?? defaultSizing;
-  const canHug = kind === "Text" || axis(first) !== undefined;
-  const canFill = first.parent !== null;
-  const sizingChoices = sizingOptions(canHug, canFill);
-  const widthMode = effectiveSizingMode(first.widthSizing, canHug, canFill);
-  const heightMode = effectiveSizingMode(first.heightSizing, canHug, canFill);
+  const stackChildren = layers.filter((layer) => axis(parentOf(layer)) !== undefined);
+  const positioned = layers.filter((layer) => flowAxis(parentOf(layer), layer) === undefined);
+  const pinned = positioned.filter((layer) => layer.parent !== null);
+  const sizingChoices = sizingOptions(layers.some(canHug), layers.some(canFill));
+
+  const widthMode = shared(layers, (layer) => modeFor(layer, "widthSizing"));
+  const heightMode = shared(layers, (layer) => modeFor(layer, "heightSizing"));
+
+  const size = (field: "widthSizing" | "heightSizing", mode: SizingMode) =>
+    editLayers(layers, (layer) => {
+      if (
+        (mode === "hug" && !canHug(layer)) ||
+        (mode === "fill" && !canFill(layer)) ||
+        modeFor(layer, field) === mode
+      )
+        return {};
+
+      return { [field]: { ...defaultSizing, ...layer[field], mode } };
+    });
+
+  const texts = layers.filter((layer) => layer.kind === "Text");
   const isFrame = kind === "Frame" && first.group !== true;
   const theme = currentMode(design, scene, first);
 
@@ -1381,78 +1405,80 @@ export function Inspector({
       {components}
       {css}
       <ActiveMode value={theme}>
+        <section>
+          <div className="fill-head">
+            <h2>Layout</h2>
+            {layers.length === 1 && (widthMode !== "fixed" || heightMode !== "fixed") ? (
+              <RenderedSize key={id} layer={first} stage={stage} />
+            ) : null}
+          </div>
+          <div className="fields">
+            {stackChildren.length > 0 ? (
+              <SelectField
+                label="Position"
+                value={shared(stackChildren, (layer) => (layer.pins == null ? "flow" : "absolute"))}
+                options={positionOptions}
+                onChange={(mode) => setAbsolute(stackChildren, mode)}
+              />
+            ) : null}
+            {layers.length === 1 && inFlow && parent?.layout?.direction === "grid" ? (
+              <GridCellControls key={first.id} layer={first} />
+            ) : null}
+            <MetricInput label="X" field="x" layers={positioned} />
+            <MetricInput label="Y" field="y" layers={positioned} />
+            <MetricInput
+              label="W"
+              field="width"
+              layers={layers.filter((layer) => modeFor(layer, "widthSizing") === "fixed")}
+            />
+            <MetricInput
+              label="H"
+              field="height"
+              layers={layers.filter((layer) => modeFor(layer, "heightSizing") === "fixed")}
+            />
+            <SelectField
+              label="Width sizing"
+              value={widthMode}
+              options={sizingChoices}
+              onChange={(mode) => size("widthSizing", mode)}
+            />
+            <SelectField
+              label="Height sizing"
+              value={heightMode}
+              options={sizingChoices}
+              onChange={(mode) => size("heightSizing", mode)}
+            />
+            <SizeLimits layers={layers} />
+            <MetricInput label="°" field="rotation" layers={layers} />
+            <TransformControls scene={scene} members={layers} />
+            {pinned.length > 0 ? (
+              <>
+                <SelectField
+                  label="Horizontal pin"
+                  value={shared(pinned, (layer) => (layer.pins ?? defaultPins).horizontal)}
+                  options={horizontalPinOptions}
+                  onChange={(horizontal) =>
+                    editLayers(pinned, (layer) => ({
+                      pins: { ...defaultPins, ...layer.pins, horizontal },
+                    }))
+                  }
+                />
+                <SelectField
+                  label="Vertical pin"
+                  value={shared(pinned, (layer) => (layer.pins ?? defaultPins).vertical)}
+                  options={verticalPinOptions}
+                  onChange={(vertical) =>
+                    editLayers(pinned, (layer) => ({
+                      pins: { ...defaultPins, ...layer.pins, vertical },
+                    }))
+                  }
+                />
+              </>
+            ) : null}
+          </div>
+        </section>
         {layers.length === 1 ? (
           <>
-            <section>
-              <div className="fill-head">
-                <h2>Layout</h2>
-                {widthMode !== "fixed" || heightMode !== "fixed" ? (
-                  <RenderedSize key={id} layer={first} stage={stage} />
-                ) : null}
-              </div>
-              <div className="fields">
-                {inStack ? (
-                  <SelectField
-                    label="Position"
-                    value={inFlow ? "flow" : "absolute"}
-                    options={positionOptions}
-                    onChange={(mode) => setAbsolute(first, mode)}
-                  />
-                ) : null}
-                {inFlow && parent?.layout?.direction === "grid" ? (
-                  <GridCellControls key={first.id} layer={first} />
-                ) : null}
-                {inFlow ? null : (
-                  <>
-                    <MetricInput label="X" field="x" layer={first} />
-                    <MetricInput label="Y" field="y" layer={first} />
-                  </>
-                )}
-                {widthMode === "fixed" ? (
-                  <MetricInput label="W" field="width" layer={first} />
-                ) : null}
-                {heightMode === "fixed" ? (
-                  <MetricInput label="H" field="height" layer={first} />
-                ) : null}
-                <SelectField
-                  label="Width sizing"
-                  value={widthMode}
-                  options={sizingChoices}
-                  onChange={(mode) => update(id, { widthSizing: { ...widthSizing, mode } })}
-                />
-                <SelectField
-                  label="Height sizing"
-                  value={heightMode}
-                  options={sizingChoices}
-                  onChange={(mode) => update(id, { heightSizing: { ...heightSizing, mode } })}
-                />
-                <SizeLimits id={id} widthSizing={widthSizing} heightSizing={heightSizing} />
-                <MetricInput label="°" field="rotation" layer={first} />
-                <TransformControls scene={scene} members={layers} />
-                {kind === "Path" ||
-                kind === "Ellipse" ||
-                kind === "Text" ||
-                first.group === true ? null : (
-                  <CornerControls layer={first} />
-                )}
-                {parent !== undefined && !inFlow ? (
-                  <>
-                    <SelectField
-                      label="Horizontal pin"
-                      value={pins.horizontal}
-                      options={horizontalPinOptions}
-                      onChange={(horizontal) => update(id, { pins: { ...pins, horizontal } })}
-                    />
-                    <SelectField
-                      label="Vertical pin"
-                      value={pins.vertical}
-                      options={verticalPinOptions}
-                      onChange={(vertical) => update(id, { pins: { ...pins, vertical } })}
-                    />
-                  </>
-                ) : null}
-              </div>
-            </section>
             {isFrame ? <FrameControls layer={first} /> : null}
             {isBreakpointArtboard(first) ? (
               <BreakpointControls
@@ -1466,13 +1492,10 @@ export function Inspector({
             <NumberVariables layer={first} variables={numberVariables ?? []} />
             {isFrame ? <GuideControls key={id} layer={first} visibility={guides} /> : null}
           </>
-        ) : (
-          <section>
-            <h2>Layout</h2>
-            <TransformControls scene={scene} members={layers} />
-          </section>
-        )}
+        ) : null}
+        <CornerControls layers={layers} />
         <PaintControls
+          visibility={<LayerVisibility scene={scene} selection={selection} />}
           colorTokens={colorTokens}
           paintMode={paintMode}
           styles={styles}
@@ -1486,9 +1509,9 @@ export function Inspector({
           inFlow={inFlow}
         />
         <SelectionColorsControls scene={scene} roots={layers} colorTokens={colorTokens} />
-        {layers.length === 1 && kind === "Text" ? (
+        {texts.length > 0 ? (
           <TypographyControls
-            layer={first}
+            layers={texts}
             tokens={typographyTokens ?? []}
             design={design}
             googleFontsEnabled={googleFonts.enabled}
@@ -1496,9 +1519,7 @@ export function Inspector({
         ) : null}
         {layers.length === 1 ? <OtherStylesControls layer={first} /> : null}
       </ActiveMode>
-      {selection.size === 1 ? (
-        <ExportControls {...exportControls} stage={stage} layer={first} />
-      ) : null}
+      <ExportControls {...exportControls} stage={stage} layer={first} layers={layers} />
     </aside>
   );
 }

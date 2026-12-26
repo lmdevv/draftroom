@@ -41,10 +41,12 @@ function axisStep(axis: InspectorAxis): number {
 }
 
 function AxisSlider({
+  mixed,
   axis,
   value,
   onCommit,
 }: {
+  readonly mixed: boolean;
   readonly axis: InspectorAxis;
   readonly value: number;
   readonly onCommit: (next: number) => void;
@@ -58,11 +60,14 @@ function AxisSlider({
     <label className="axis-slider">
       <div className="axis-slider-head">
         <span>{axis.label}</span>
-        <span className="axis-slider-value">{Number(displayed.toFixed(2))}</span>
+        <span className="axis-slider-value">
+          {mixed && draft === null ? "–" : Number(displayed.toFixed(2))}
+        </span>
       </div>
       <input
         type="range"
         aria-label={axis.label}
+        title={mixed ? "Mixed" : undefined}
         min={axis.min}
         max={axis.max}
         step={step}
@@ -133,16 +138,18 @@ export function TextDetailsPanel({
   typography,
   fontSize,
   capabilities,
-  onChange,
+  read,
+  change,
 }: {
   readonly typography: Typography;
   readonly fontSize: number;
   readonly capabilities: FontCapabilities;
-  readonly onChange: (next: Typography) => void;
+  readonly read: <T>(get: (type: Typography) => T) => T | undefined;
+  readonly change: (edit: (type: Typography) => Typography) => void;
 }) {
   const opszAxis = capabilities.axes.find((axis) => axis.tag === opszTag);
   const otherAxes = capabilities.axes.filter((axis) => axis.tag !== opszTag);
-  const autoOptical = typography.opticalSizing !== "none";
+  const autoOptical = read((type) => type.opticalSizing !== "none");
 
   const existingFeatureTags = Object.keys(typography.features ?? {}).filter(isFeatureTag);
 
@@ -154,42 +161,60 @@ export function TextDetailsPanel({
 
   if (!hasContent) return null;
 
-  function setAxis(tag: FontAxisTag, value: number) {
-    const nextAxes = withAxis(typography.axes, tag, value);
+  function slider(axis: InspectorAxis) {
+    const get = (type: Typography) => type.axes?.[axis.tag] ?? axis.defaultValue;
+    const mixed = read(get) === undefined;
+    const value = get(typography);
 
-    onChange(
-      tag === opszTag
-        ? { ...typography, opticalSizing: "none", axes: nextAxes }
-        : { ...typography, axes: nextAxes },
+    return (
+      <AxisSlider
+        axis={axis}
+        key={axis.tag}
+        mixed={mixed}
+        value={value}
+        onCommit={(next) =>
+          change((type) => {
+            const position = mixed
+              ? Math.min(axis.max, Math.max(axis.min, get(type) + next - value))
+              : next;
+
+            const axes = withAxis(type.axes, axis.tag, position);
+
+            return axis.tag === opszTag
+              ? { ...type, opticalSizing: "none", axes }
+              : { ...type, axes };
+          })
+        }
+      />
     );
   }
 
   function setAutoOptical(enabled: boolean) {
-    if (enabled) {
-      const nextAxes = withoutAxis(typography.axes, opszTag);
-      const rest = Struct.omit(typography, ["axes"]);
+    change((type) => {
+      if (enabled) {
+        const axes = withoutAxis(type.axes, opszTag);
+        const rest = Struct.omit(type, ["axes"]);
 
-      onChange(
-        nextAxes === undefined
+        return axes === undefined
           ? { ...rest, opticalSizing: "auto" }
-          : { ...rest, opticalSizing: "auto", axes: nextAxes },
-      );
+          : { ...rest, opticalSizing: "auto", axes };
+      }
 
-      return;
-    }
+      const clamped =
+        opszAxis !== undefined
+          ? Math.min(opszAxis.max, Math.max(opszAxis.min, fontSize))
+          : fontSize;
 
-    const clamped =
-      opszAxis !== undefined ? Math.min(opszAxis.max, Math.max(opszAxis.min, fontSize)) : fontSize;
-
-    onChange({
-      ...typography,
-      opticalSizing: "none",
-      axes: withAxis(typography.axes, opszTag, Number(clamped.toFixed(2))),
+      return {
+        ...type,
+        opticalSizing: "none",
+        axes: withAxis(type.axes, opszTag, Number(clamped.toFixed(2))),
+      };
     });
   }
 
   function resetAxes() {
-    onChange(Struct.omit(typography, ["axes", "opticalSizing"]));
+    change((type) => Struct.omit(type, ["axes", "opticalSizing"]));
   }
 
   const hasAxisOverrides =
@@ -213,42 +238,31 @@ export function TextDetailsPanel({
             <input
               type="checkbox"
               aria-label="Automatic optical size"
-              checked={autoOptical}
+              checked={autoOptical ?? false}
+              ref={(node) => {
+                if (node) node.indeterminate = autoOptical === undefined;
+              }}
               onChange={(event) => setAutoOptical(event.currentTarget.checked)}
             />
             <span>Automatic optical size</span>
           </label>
-          {!autoOptical ? (
-            <AxisSlider
-              axis={opszAxis}
-              value={typography.axes?.[opszTag] ?? opszAxis.defaultValue}
-              onCommit={(next) => setAxis(opszTag, next)}
-            />
-          ) : null}
+          {autoOptical !== true ? slider(opszAxis) : null}
         </div>
       ) : null}
 
       {otherAxes.length > 0 ? (
-        <div className="type-subsection-body">
-          {otherAxes.map((axis) => (
-            <AxisSlider
-              key={axis.tag}
-              axis={axis}
-              value={typography.axes?.[axis.tag] ?? axis.defaultValue}
-              onCommit={(next) => setAxis(axis.tag, next)}
-            />
-          ))}
-        </div>
+        <div className="type-subsection-body">{otherAxes.map(slider)}</div>
       ) : null}
 
       {featureTags.length > 0 ? (
         <div className="type-features">
           <span className="type-subheading">OpenType features</span>
           {featureTags.map((tag) => {
-            const override = typography.features?.[tag];
+            const enabled = read((type) => {
+              const override = type.features?.[tag];
 
-            const enabled =
-              override !== undefined ? override !== 0 : isDefaultOnOpenTypeFeature(tag);
+              return override !== undefined ? override !== 0 : isDefaultOnOpenTypeFeature(tag);
+            });
 
             const label = openTypeFeatureLabel(tag);
 
@@ -257,19 +271,19 @@ export function TextDetailsPanel({
                 <input
                   type="checkbox"
                   aria-label={label + " (" + tag + ")"}
-                  checked={enabled}
+                  checked={enabled ?? false}
+                  ref={(node) => {
+                    if (node) node.indeterminate = enabled === undefined;
+                  }}
                   onChange={(event) => {
-                    const nextFeatures = toggleFeature(
-                      typography.features,
-                      tag,
-                      event.currentTarget.checked,
-                    );
+                    const checked = event.currentTarget.checked;
+                    change((type) => {
+                      const features = toggleFeature(type.features, tag, checked);
 
-                    const rest = Struct.omit(typography, ["features"]);
-
-                    onChange(
-                      nextFeatures === undefined ? rest : { ...rest, features: nextFeatures },
-                    );
+                      return features === undefined
+                        ? Struct.omit(type, ["features"])
+                        : { ...type, features };
+                    });
                   }}
                 />
                 <span className="type-feature-label">{label}</span>
@@ -287,32 +301,35 @@ export function TextDetailsPanel({
 export function UnderlineSection({
   typography,
   fallbackColor,
-  onChange,
+  read,
+  change,
 }: {
   readonly typography: Typography;
   readonly fallbackColor: string;
-  readonly onChange: (next: Typography) => void;
+  readonly read: <T>(get: (type: Typography) => T) => T | undefined;
+  readonly change: (edit: (type: Typography) => Typography) => void;
 }) {
-  const active = typography.decoration === "underline";
+  const active = read((type) => type.decoration === "underline");
+  const color = read((type) => type.underline?.color ?? null);
   const underline = typography.underline ?? {};
   const colorValue = underline.color ?? (isColor(fallbackColor) ? fallbackColor : "#22222a");
 
   function commitUnderline(patch: Partial<TextUnderline>) {
-    const next: TextUnderline = { ...underline, ...patch };
-
-    onChange({
-      ...typography,
+    change((type) => ({
+      ...type,
       decoration: "underline",
-      underline: next,
-    });
+      underline: { ...type.underline, ...patch },
+    }));
   }
 
   function clearColor() {
-    const rest = Struct.omit(underline, ["color"]);
-    const hasRemaining = Object.keys(rest).length > 0;
-    const base = Struct.omit(typography, ["underline"]);
+    change((type) => {
+      const rest = Struct.omit(type.underline ?? {}, ["color"]);
 
-    onChange(hasRemaining ? { ...base, underline: rest } : base);
+      return Object.keys(rest).length > 0
+        ? { ...type, underline: rest }
+        : Struct.omit(type, ["underline"]);
+    });
   }
 
   return (
@@ -323,15 +340,12 @@ export function UnderlineSection({
           type="button"
           className="type-reset"
           aria-label="Toggle underline"
-          aria-pressed={active}
+          aria-pressed={active ?? "mixed"}
           onClick={() =>
-            onChange({
-              ...typography,
-              decoration: active ? "none" : "underline",
-            })
+            change((type) => ({ ...type, decoration: active === true ? "none" : "underline" }))
           }
         >
-          {active ? "On" : "Off"}
+          {active === undefined ? "–" : active ? "On" : "Off"}
         </button>
       </div>
       <div className="fields underline-fields">
@@ -351,9 +365,10 @@ export function UnderlineSection({
           <input
             type="text"
             aria-label="Underline color hex"
-            key={"hex-" + (underline.color ?? "")}
-            placeholder="Auto"
-            defaultValue={underline.color ?? ""}
+            key={"hex-" + String(color)}
+            title={color === undefined ? "Mixed" : undefined}
+            placeholder={color === undefined ? "–" : "Auto"}
+            defaultValue={color ?? ""}
             onKeyDown={(event) => {
               if (event.key === "Enter") event.currentTarget.blur();
             }}
@@ -361,7 +376,7 @@ export function UnderlineSection({
               const trimmed = event.currentTarget.value.trim();
 
               if (trimmed === "") {
-                if (underline.color !== undefined) clearColor();
+                if (color != null) clearColor();
 
                 return;
               }
@@ -370,14 +385,14 @@ export function UnderlineSection({
                 ? trimmed
                 : "#" + trimmed.replace(/^#/, "").toLowerCase();
 
-              if (isColor(candidate) && candidate !== underline.color) {
+              if (isColor(candidate) && candidate !== color) {
                 commitUnderline({ color: candidate });
               } else {
-                event.currentTarget.value = underline.color ?? "";
+                event.currentTarget.value = color ?? "";
               }
             }}
           />
-          {underline.color !== undefined ? (
+          {color !== null ? (
             <button
               type="button"
               className="type-reset"
@@ -393,7 +408,7 @@ export function UnderlineSection({
           caption="Thickness"
           min={underlineBounds.thicknessMin}
           max={underlineBounds.thicknessMax}
-          value={underline.thickness ?? 1}
+          value={read((type) => type.underline?.thickness ?? 1)}
           onCommit={(thickness) => commitUnderline({ thickness })}
         />
         <NumberField
@@ -401,12 +416,12 @@ export function UnderlineSection({
           caption="Offset"
           min={underlineBounds.offsetMin}
           max={underlineBounds.offsetMax}
-          value={underline.offset ?? 0}
+          value={read((type) => type.underline?.offset ?? 0)}
           onCommit={(offset) => commitUnderline({ offset })}
         />
         <SelectField
           label="Underline style"
-          value={underline.style ?? "solid"}
+          value={read((type) => type.underline?.style ?? "solid")}
           options={underlineStyleOptions}
           onChange={(style) => commitUnderline({ style })}
         />

@@ -1,3 +1,6 @@
+import { ReplaceMixed } from "./mixed-controls.tsx";
+import { shared } from "./inspector-selection.ts";
+import type { useExportSettings } from "./export-settings.ts";
 import { Predicate } from "effect";
 import "./export-controls.css";
 import { useEffect, useState, type RefObject } from "react";
@@ -67,24 +70,33 @@ const scales: readonly Choice<Scale>[] = [
   { value: "custom", label: "Custom" },
 ];
 
-export type ExportControlsProps = {
-  readonly scale: ExportSize;
-  readonly setScale: (scale: ExportSize) => void;
+export type ExportControlsProps = ReturnType<typeof useExportSettings> & {
   readonly onExport: (request: ExportRequest) => Promise<void>;
   readonly onExportVideo: VideoExportHandler;
 };
 
-type Selection = { readonly layer: Layer; readonly stage: RefObject<HTMLElement | null> };
+type Selection = {
+  readonly layers: readonly Layer[];
+  readonly layer: Layer;
+  readonly stage: RefObject<HTMLElement | null>;
+};
 
 function ImageSize({
+  layers,
   layer,
   stage,
   scale,
   setScale,
-}: Selection & Pick<ExportControlsProps, "scale" | "setScale">) {
+}: Selection & { scale: ExportSize; setScale: (scale: ExportSize) => void }) {
   const { width, height } = useRenderedSize(layer, stage);
   const bounds = exportBounds({ ...layer, x: 0, y: 0, width, height });
   const dimensions = imageDimensions(bounds, scale);
+
+  const displayed = (axis: "width" | "height") =>
+    layers.length === 1
+      ? dimensions[axis]
+      : shared(layers, (item) => imageDimensions(exportBounds(item), scale)[axis]);
+
   const preset: Scale = Predicate.isNumber(scale) ? `${scale}` : "custom";
 
   return (
@@ -105,7 +117,7 @@ function ImageSize({
         <NumberField
           label="Export width"
           caption="W"
-          value={dimensions.width}
+          value={displayed("width")}
           min={1}
           integer
           onCommit={(pixels) => setScale({ axis: "width", pixels })}
@@ -113,7 +125,7 @@ function ImageSize({
         <NumberField
           label="Export height"
           caption="H"
-          value={dimensions.height}
+          value={displayed("height")}
           min={1}
           integer
           onCommit={(pixels) => setScale({ axis: "height", pixels })}
@@ -126,16 +138,17 @@ function ImageSize({
 /** Downloads and clipboard copies use the same scale outside document history. */
 export function ExportControls({
   layer,
+  layers,
   stage,
-  scale,
-  setScale,
+  settings,
+  mixed,
+  setSettings,
   onExport,
   onExportVideo,
 }: ExportControlsProps & Selection) {
-  const [format, setFormat] = useState<Format>("png");
-  const [pdfQuality, setPdfQuality] = useState<PdfQualityValue>("high");
+  const { format, scale, pdfQuality, liveShaders } = settings;
+  const multiple = layers.length > 1;
   const [vectorPdfAvailable, setVectorPdfAvailable] = useState<boolean | null>(null);
-  const [liveShaders, setLiveShaders] = useState(false);
   const [pending, setPending] = useState(false);
   const video = format === "mp4";
 
@@ -155,6 +168,18 @@ export function ExportControls({
       cancelled = true;
     };
   }, [format]);
+
+  if (mixed)
+    return (
+      <section>
+        <h2>Export</h2>
+        <ReplaceMixed
+          name="export settings"
+          source={layer.name}
+          replace={() => setSettings(settings)}
+        />
+      </section>
+    );
   const fileType = format === "tailwind" ? "tsx" : format;
   const image = format === "png" || format === "jpeg" || format === "webp" || format === "avif";
   const reactFormat = format === "tsx" || format === "tailwind";
@@ -184,9 +209,20 @@ export function ExportControls({
     <section>
       <h2>Export</h2>
       <div className="export-controls">
-        <SelectField label="Export format" value={format} options={formats} onChange={setFormat} />
+        <SelectField
+          label="Export format"
+          value={format}
+          options={formats}
+          onChange={(next) => setSettings({ format: next })}
+        />
         {image || video ? (
-          <ImageSize layer={layer} stage={stage} scale={scale} setScale={setScale} />
+          <ImageSize
+            layers={layers}
+            layer={layer}
+            stage={stage}
+            scale={scale}
+            setScale={(next) => setSettings({ scale: next })}
+          />
         ) : null}
         {video ? (
           <VideoExportControls
@@ -202,7 +238,7 @@ export function ExportControls({
               label="PDF quality"
               value={pdfQuality}
               options={pdfQualities}
-              onChange={setPdfQuality}
+              onChange={(next) => setSettings({ pdfQuality: next })}
             />
             {vectorPdfAvailable === false ? (
               <output className="export-fallback-note">
@@ -218,7 +254,7 @@ export function ExportControls({
               type="checkbox"
               aria-label="Live React shaders"
               checked={liveShaders}
-              onChange={(event) => setLiveShaders(event.currentTarget.checked)}
+              onChange={(event) => setSettings({ liveShaders: event.currentTarget.checked })}
             />
             Live React shaders
           </label>
@@ -234,50 +270,54 @@ export function ExportControls({
             }}
           >
             <Download aria-hidden="true" />
-            Download {fileType === "webp" ? "WebP" : fileType.toUpperCase()}
+            {multiple
+              ? "Export " + String(layers.length) + " elements"
+              : "Download " + (fileType === "webp" ? "WebP" : fileType.toUpperCase())}
           </button>
         ) : null}
-        <fieldset className="copy-actions">
-          <legend>Copy as</legend>
-          {codeChoices.map(({ format: target, name, key }) => (
+        {multiple ? null : (
+          <fieldset className="copy-actions">
+            <legend>Copy as</legend>
+            {codeChoices.map(({ format: target, name, key }) => (
+              <button
+                key={target}
+                type="button"
+                title={"Copy " + name + " (Alt+" + key + ")"}
+                aria-label={"Copy " + name}
+                aria-keyshortcuts={"Alt+" + key}
+                disabled={pending}
+                onClick={() => {
+                  void send({ destination: "clipboard", format: target, liveShaders });
+                }}
+              >
+                {name}
+              </button>
+            ))}
             <button
-              key={target}
               type="button"
-              title={"Copy " + name + " (Alt+" + key + ")"}
-              aria-label={"Copy " + name}
-              aria-keyshortcuts={"Alt+" + key}
+              aria-label="Copy PNG"
+              aria-keyshortcuts={pngKeyShortcuts}
               disabled={pending}
+              title={pngCopyTitle(scale)}
               onClick={() => {
-                void send({ destination: "clipboard", format: target, liveShaders });
+                void send({ destination: "clipboard", format: "png", scale });
               }}
             >
-              {name}
+              PNG
             </button>
-          ))}
-          <button
-            type="button"
-            aria-label="Copy PNG"
-            aria-keyshortcuts={pngKeyShortcuts}
-            disabled={pending}
-            title={pngCopyTitle(scale)}
-            onClick={() => {
-              void send({ destination: "clipboard", format: "png", scale });
-            }}
-          >
-            PNG
-          </button>
-          <button
-            type="button"
-            aria-label="Copy clone tag"
-            disabled={pending}
-            title="Copy an HTML reference to this layer for use in this file"
-            onClick={() => {
-              void send({ destination: "clipboard", format: "clone" });
-            }}
-          >
-            Clone tag
-          </button>
-        </fieldset>
+            <button
+              type="button"
+              aria-label="Copy clone tag"
+              disabled={pending}
+              title="Copy an HTML reference to this layer for use in this file"
+              onClick={() => {
+                void send({ destination: "clipboard", format: "clone" });
+              }}
+            >
+              Clone tag
+            </button>
+          </fieldset>
+        )}
       </div>
     </section>
   );

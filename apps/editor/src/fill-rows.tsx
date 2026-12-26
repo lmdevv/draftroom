@@ -3,15 +3,17 @@ import { Predicate } from "effect";
 import { ArrowDown, ArrowUp, Eye, EyeOff, Minus } from "lucide-react";
 import { changeStack, orderedFills, paintPatch, primaryIndex } from "./fill-stack.ts";
 import { shaderSurface } from "./shader-render.ts";
-import { update } from "./inspector-fields.tsx";
+import { editLayers } from "./inspector-selection.ts";
 import "./fill-rows.css";
 
 /** Paint focus is transient. Only changes to the paints themselves enter document history. */
 export function FillRows({
+  layers,
   layer,
   index,
   select,
 }: {
+  layers: readonly Layer[];
   layer: Layer;
   index: number;
   select: (index: number) => void;
@@ -22,7 +24,7 @@ export function FillRows({
     const change = changeStack(layer, action);
 
     if (!change) return;
-    update(layer.id, change.patch);
+    editLayers(layers, () => change.patch);
     select(change.index);
   }
 
@@ -79,7 +81,9 @@ export function FillRows({
               aria-label={"Show fill " + number}
               title={fillEnabled ? "Hide fill" : "Show fill"}
               aria-pressed={fillEnabled}
-              onClick={() => update(layer.id, paintPatch(layer, i, { fillEnabled: !fillEnabled }))}
+              onClick={() =>
+                editLayers(layers, (item) => paintPatch(item, i, { fillEnabled: !fillEnabled }))
+              }
             >
               {fillEnabled ? <Eye /> : <EyeOff />}
             </button>

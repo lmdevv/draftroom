@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { FlipHorizontal2, FlipVertical2, RotateCw } from "lucide-react";
 import type { Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
+import { shared } from "./inspector-selection.ts";
 import { session } from "./session.ts";
 import { flipSelection, rotateSelectionQuarter } from "./transform-actions.ts";
 
@@ -20,7 +21,6 @@ export function TransformControls({
   const first = members[0];
 
   if (first === undefined) return null;
-  const single = members.length === 1;
 
   return (
     <div className="actions transform-actions" aria-label="Transform">
@@ -35,7 +35,7 @@ export function TransformControls({
       <button
         type="button"
         aria-label="Flip horizontal"
-        aria-pressed={single ? first.flipX === true : undefined}
+        aria-pressed={shared(members, (layer) => layer.flipX === true) ?? "mixed"}
         title="Flip horizontal"
         onClick={() => applyEdits(flipSelection(scene, members, "horizontal"))}
       >
@@ -44,7 +44,7 @@ export function TransformControls({
       <button
         type="button"
         aria-label="Flip vertical"
-        aria-pressed={single ? first.flipY === true : undefined}
+        aria-pressed={shared(members, (layer) => layer.flipY === true) ?? "mixed"}
         title="Flip vertical"
         onClick={() => applyEdits(flipSelection(scene, members, "vertical"))}
       >

@@ -56,6 +56,7 @@ import {
   type Replica,
   type Sheet,
   type Command,
+  type Patch,
   type Layer,
   type LayerId,
   type Point,
@@ -634,7 +635,7 @@ const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
 
 type ImageTarget =
   | { kind: "add"; at: Point; fresh: () => LayerId }
-  | { kind: "replace"; id: LayerId; index: number };
+  | { kind: "replace"; ids: readonly LayerId[]; index: number };
 
 /** Decode the batch before writing. A delayed file read must never land on a different revision. */
 const placeImages = Effect.fn("document.images")(function* (
@@ -671,27 +672,34 @@ const placeImages = Effect.fn("document.images")(function* (
       let ids: readonly LayerId[];
 
       if (target.kind === "replace") {
-        const [layer] = editableRoots(current.sheet.layers, new Set([target.id]));
+        const layers = editableRoots(current.sheet.layers, new Set(target.ids));
 
-        if (first.kind !== "raster" || !layer || layer.group === true || images.length !== 1)
+        if (
+          first.kind !== "raster" ||
+          layers.length !== target.ids.length ||
+          layers.some((layer) => layer.group === true) ||
+          images.length !== 1
+        )
           return yield* new StaleDocument();
-        const existing = paintLayer(layer, target.index).fill;
 
-        const fit =
-          !Predicate.isString(existing) && existing.kind === "image"
-            ? existing.fit
-            : first.fill.fit;
+        ids = target.ids;
+        const edits = new Map<LayerId, Patch>();
 
-        ids = [layer.id];
-        command = {
-          kind: "change",
-          edits: new Map([
-            [
-              layer.id,
-              paintPatch(layer, target.index, { fill: { ...first.fill, fit }, fillEnabled: true }),
-            ],
-          ]),
-        };
+        for (const layer of layers) {
+          const existing = paintLayer(layer, target.index).fill;
+
+          const fit =
+            !Predicate.isString(existing) && existing.kind === "image"
+              ? existing.fit
+              : first.fill.fit;
+
+          edits.set(
+            layer.id,
+            paintPatch(layer, target.index, { fill: { ...first.fill, fit }, fillEnabled: true }),
+          );
+        }
+
+        command = { kind: "change", edits };
       } else {
         let left = target.at.x - first.width / 2;
         const layers: Layer[] = [];
@@ -1706,10 +1714,14 @@ export const session = {
             }),
           ),
         ),
-  exportSelection: (scene: Scene, layer: Layer, request: ExportRequest) =>
+  exportSelection: (scene: Scene, layers: readonly Layer[], request: ExportRequest) =>
     Effect.runPromise(
-      sendLayer(scene, layer, request).pipe(
-        Effect.flatMap(report),
+      Effect.forEach(
+        layers,
+        (layer) =>
+          sendLayer(scene, scene.byId.get(layer.id) ?? layer, request).pipe(Effect.flatMap(report)),
+        { discard: true },
+      ).pipe(
         Effect.catchTags({
           ClipboardFailure: () =>
             report(
@@ -1738,23 +1750,29 @@ export const session = {
         }),
       ),
     ),
-  exportVideoSelection: (scene: Scene, layer: Layer, options: VideoExportOptions) =>
+  exportVideoSelection: (scene: Scene, layers: readonly Layer[], options: VideoExportOptions) =>
     Effect.runPromise(
-      exportVideo(scene, layer, options).pipe(
-        Effect.flatMap((result) =>
-          download(result.blob, result.name).pipe(
-            Effect.as(
-              result.missingFonts.length > 0
-                ? "Downloaded " +
-                    result.name +
-                    " (missing fonts: " +
-                    result.missingFonts.join(", ") +
-                    ")"
-                : "Downloaded " + result.name,
+      Effect.forEach(
+        layers,
+        (layer) =>
+          exportVideo(scene, scene.byId.get(layer.id) ?? layer, options).pipe(
+            Effect.flatMap((result) =>
+              download(result.blob, result.name).pipe(
+                Effect.as(
+                  result.missingFonts.length > 0
+                    ? "Downloaded " +
+                        result.name +
+                        " (missing fonts: " +
+                        result.missingFonts.join(", ") +
+                        ")"
+                    : "Downloaded " + result.name,
+                ),
+              ),
             ),
+            Effect.flatMap(report),
           ),
-        ),
-        Effect.flatMap(report),
+        { discard: true },
+      ).pipe(
         Effect.catchTags({
           VideoExportFailure: (error) => {
             if (error.reason === "Cancelled") return report("Video export cancelled.");

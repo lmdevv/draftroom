@@ -10,7 +10,8 @@ import {
   type LayerFilter,
 } from "@draftroom/core";
 import { Eye, EyeOff, GripVertical, Minus, Plus } from "lucide-react";
-import { NumberField, update } from "./inspector-fields.tsx";
+import { editLayers } from "./inspector-selection.ts";
+import { NumberField } from "./inspector-fields.tsx";
 import "./filter-controls.css";
 
 type FilterOption = {
@@ -71,8 +72,13 @@ function dragRatio(event: DragEvent<HTMLElement>): number {
 }
 
 /** Ordered CSS layer and backdrop filter stack with drag-to-reorder and single-step commits. */
-export function FilterControls({ layer }: { layer: Layer }) {
-  const filters = layer.filters ?? [];
+export function FilterControls({
+  layers,
+  filters,
+}: {
+  layers: readonly Layer[];
+  filters: NonNullable<Layer["filters"]>;
+}) {
   const [dragging, setDragging] = useState<number | null>(null);
 
   const [dropTarget, setDropTarget] = useState<
@@ -80,7 +86,7 @@ export function FilterControls({ layer }: { layer: Layer }) {
   >(undefined);
 
   function save(next: readonly LayerFilter[]) {
-    update(layer.id, { filters: next });
+    editLayers(layers, () => ({ filters: next }));
   }
 
   function endDrag() {

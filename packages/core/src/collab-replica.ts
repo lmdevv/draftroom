@@ -688,6 +688,10 @@ const layerFieldReaders: LayerFieldReaders = {
   rotation: (f) => ({ field: "rotation", value: f.rotation }),
   fill: (f) => ({ field: "fill", value: f.fill }),
   opacity: (f) => ({ field: "opacity", value: f.opacity }),
+  rectangleCorners: (f) =>
+    f.rectangleCorners === undefined
+      ? undefined
+      : { field: "rectangleCorners", value: f.rectangleCorners },
   radius: (f) => ({ field: "radius", value: f.radius }),
   text: (f) => ({ field: "text", value: f.text }),
   fontSize: (f) => ({ field: "fontSize", value: f.fontSize }),
@@ -797,6 +801,8 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, fill: set.value };
     case "opacity":
       return { ...fields, opacity: set.value };
+    case "rectangleCorners":
+      return { ...fields, rectangleCorners: set.value };
     case "radius":
       return { ...fields, radius: set.value };
     case "text":
