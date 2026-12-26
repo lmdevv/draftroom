@@ -2444,16 +2444,16 @@
       "id": "import.heic-images",
       "area": "import",
       "title": "HEIC and HEIF images",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Import a HEIC photo.",
       "acceptanceCriteria": [
         "The image is decoded at the correct orientation and survives reload."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/heic-import.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. The owner chose the decoder of the operating system on 2026-12-26. Draftroom must not include one."
+      "notes": "Documented at https://paper.design/build-log. The owner chose the decoder of the operating system on 2026-12-26, so Draftroom includes none. Browser tests use a substitute decoder because Chromium on Linux has no HEVC decoder. On 2026-12-26 Chrome 159 on macOS decoded 20 of 22 sample files through the real import code, among them a rotated iPhone 13 photo and an 8000 by 6000 photo. It refused a corrupted file and an overlay composition. Color profiles in the file are not applied, and transparency stored as a separate image is dropped. Direct comparison is pending."
     },
     {
       "id": "import.vectorize",
@@ -2474,7 +2474,7 @@
       "id": "import.ai-providers",
       "area": "import",
       "title": "Live image and SVG models",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Create artwork with a configured model provider.",
       "acceptanceCriteria": [
         "The user can choose a model and one of seven aspect ratios (1:1, 3:2, 4:3, 16:9, 2:3, 3:4, 9:16).",
@@ -2482,10 +2482,10 @@
         "Keys stay out of the document, the page and logs, and provider errors leave the document unchanged."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/live-artwork.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. Paper offers several raster models, one GIF model and one SVG model. Paper asks for no key and its plans list an image allowance. No image was generated there, so how it runs the models is unknown. Draftroom will use the owner's OpenRouter key."
+      "notes": "Seen in the Paper web editor on 2026-12-25. Paper offers several raster models, one GIF model and one SVG model. Paper asks for no key and its plans list an image allowance. Draftroom uses the owner's OpenRouter key, kept by the host and never by the page. An edit made while a request runs does not discard the paid result. Tests use a local stand-in for OpenRouter. No live request has been made, and the key storage of a real operating system is not checked."
     },
     {
       "id": "styles.theme-copy",
@@ -2716,7 +2716,7 @@
       "id": "rendering.image-tools",
       "area": "rendering",
       "title": "Extract colors and remove a background",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Use both commands on an image fill.",
       "acceptanceCriteria": [
         "Extracted colors can be applied or saved.",
@@ -2724,10 +2724,10 @@
         "The user is told if an image leaves the device."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/live-artwork.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26. Background removal needs a model."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Colors are extracted on the device. Background removal sends the full image to OpenRouter and Recraft and says so first. If the image changed meanwhile, the result is placed as a new layer. No live request has been made. Direct comparison is pending."
     },
     {
       "id": "rendering.shadow-types",

@@ -682,14 +682,21 @@ A frame with an animated shader or GIF exports as MP4 at a chosen length, size a
 
 Undo, drawing, zoom, page keys, alignment keys and flex now follow behavior measured in Paper's web editor. The [comparison](comparisons/2026-12-26-editing.md) records what matched, what changed and what still differs. It covers parts of several scenarios and all of none, so none is marked verified. The [gap audit](gap-audit.md) added 12 open scenarios.
 
+## HEIC photos
+
+HEIC and HEIF photos import through the decoder that the browser gets from the operating system. A browser without one says so and suggests JPEG. Photos up to 64 megapixels are turned upright and stored as JPEG, so a saved document needs no HEIC decoder. [Browser tests](../apps/editor/e2e/heic-import.spec.ts) and [file reader tests](../apps/editor/src/heif-container.test.ts) cover it. Real photos were checked in Chrome on macOS.
+
+## Live artwork and image tools
+
+The artwork bar creates images, GIFs and SVGs through OpenRouter, with the selection as a reference, and can compare four models at once. It can also extract colors, remove a background and vectorize. The desktop app stores the key encrypted, and the development server keeps it until it stops. The key never reaches the document or the page's storage. An MCP client must name a model and the user must confirm before anything is charged. [Browser tests](../apps/editor/e2e/live-artwork.spec.ts) and [server tests](../apps/editor/server/openrouter.test.ts) use a local stand-in. No live request has been made.
+
 ## Next
 
-151 scenarios have a passing product test and 13 are open. One is verified: pasting from Figma. The open list is in the [inventory](parity.json).
+154 scenarios have a passing product test and 10 are open. One is verified: pasting from Figma. The open list is in the [inventory](parity.json).
 
-1. Import HEIC through the operating system's decoder. The earlier bundled decoder was reverted in `bbbaf09`.
-2. Connect image and SVG models through OpenRouter with the owner's key.
-3. Build the missing editor features from the gap audit.
-4. List layers from back to front, as Paper does.
-5. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
+1. Make one small live OpenRouter request with the owner's key.
+2. Build the missing editor features from the gap audit. Number fields should accept math, percentages and units, and X and Y of a rotated layer should be its turned corner.
+3. List layers from back to front, as Paper does.
+4. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
 
 On 2026-12-26 the owner decided that selection changes stay out of undo, that different quick edits stay separate steps, and that the current defaults stay: agent sign-ins do not expire, Google Fonts are on, new files use version 2 and the desktop app recognizes approved agents by name.
