@@ -7,6 +7,7 @@ import { LayerFilter, migrateLegacyBlur } from "./filters.ts";
 import { OtherStyles } from "./other-styles.ts";
 import { Outline } from "./outline.ts";
 import { isShaderKind, ShaderFill } from "./shaders.ts";
+import { textWraps, verticalAligns } from "./text-layout.ts";
 import { Typography, typographyOf } from "./typography.ts";
 
 export const PageId = Schema.NonEmptyString.pipe(Schema.brand("PageId"));
@@ -346,6 +347,16 @@ const shadow = Schema.Struct({
   opacity,
 });
 
+/** How a layer paints its outer shadows: around its box, or behind its visible pixels. */
+const shadowTypes = ["box", "drop"] as const;
+
+/** Absent fields mean normal wrapping, breaks inside long words and top alignment. */
+const textLayout = {
+  textWrap: Schema.optionalKey(Schema.Literals(textWraps)),
+  keepWords: Schema.optionalKey(Schema.Boolean),
+  verticalAlign: Schema.optionalKey(Schema.Literals(verticalAligns)),
+};
+
 const pin = Schema.Literals(["start", "center", "end", "stretch"]);
 
 const pins = Schema.Struct({ horizontal: pin, vertical: pin });
@@ -480,6 +491,7 @@ const overrides = Schema.Struct({
       bold: Schema.Boolean,
       typography: Schema.optionalKey(Typography),
       typographyToken: Schema.optionalKey(TypographyTokenId),
+      ...textLayout,
     }),
   ),
 }).check(
@@ -514,6 +526,7 @@ const layerFields = {
   outline: Schema.optionalKey(Outline),
   textStroke: Schema.optionalKey(stroke),
   shadows: Schema.optionalKey(Schema.Array(shadow)),
+  shadowType: Schema.optionalKey(Schema.Literals(shadowTypes)),
   filters: Schema.optionalKey(Schema.Array(LayerFilter)),
   otherStyles: Schema.optionalKey(OtherStyles),
   blendMode: Schema.optionalKey(Schema.Literals(blendModes)),
@@ -546,6 +559,7 @@ const layerFields = {
   runs: Schema.optionalKey(Schema.Array(TextRun)),
   typography: Schema.optionalKey(Typography),
   typographyToken: Schema.optionalKey(TypographyTokenId),
+  ...textLayout,
   fontSize: dimension,
   bold: Schema.Boolean,
   hidden: Schema.Boolean,
@@ -806,7 +820,10 @@ export function validTree(doc: Pick<Sheet, "layers">) {
       layer.kind !== "Text" &&
       (layer.typographyToken !== undefined ||
         layer.typography !== undefined ||
-        layer.textStroke !== undefined)
+        layer.textStroke !== undefined ||
+        layer.textWrap !== undefined ||
+        layer.keepWords !== undefined ||
+        layer.verticalAlign !== undefined)
     )
       return false;
 
@@ -818,7 +835,10 @@ export function validTree(doc: Pick<Sheet, "layers">) {
     )
       return false;
 
-    if (layer.group === true && layer.shadows !== undefined && layer.shadows.length > 0)
+    if (
+      layer.group === true &&
+      ((layer.shadows !== undefined && layer.shadows.length > 0) || layer.shadowType !== undefined)
+    )
       return false;
 
     if (

@@ -60,8 +60,13 @@ function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherSty
   const box = getComputedStyle(element);
   const overlay = element.querySelector(":scope > [data-border]");
   const stroke = overlay ? getComputedStyle(overlay) : box;
-  const content = element.querySelector(":scope > .contents, :scope > .copy");
+
+  const content = element.querySelector(
+    ":scope > .contents, :scope > .copy, :scope > .inline-text > .inline-lines > .copy",
+  );
+
   const inner = content === null ? box : getComputedStyle(content);
+  const text = content?.classList.contains("copy") === true;
 
   return {
     position: box.position,
@@ -98,7 +103,7 @@ function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherSty
     gridRow: box.gridRow,
     flexDirection: inner.flexDirection,
     flexWrap: inner.flexWrap,
-    alignContent: inner.alignContent,
+    alignContent: text ? box.alignContent : inner.alignContent,
     rowGap: inner.rowGap,
     columnGap: inner.columnGap,
     alignItems: inner.alignItems,
@@ -122,6 +127,11 @@ function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherSty
     textDecorationThickness: inner.textDecorationThickness,
     textUnderlineOffset: inner.textUnderlineOffset,
     textDecorationStyle: inner.textDecorationStyle,
+    ...(text && {
+      whiteSpace: inner.whiteSpace,
+      textWrap: inner.textWrap,
+      wordBreak: inner.wordBreak,
+    }),
     ...(otherStyles !== undefined && { otherStyles }),
   };
 }

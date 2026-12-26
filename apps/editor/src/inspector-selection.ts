@@ -1,15 +1,21 @@
-import type { Layer, LayerId, Patch } from "@draftroom/core";
+import {
+  typographyOf,
+  type Layer,
+  type LayerId,
+  type Patch,
+  type Typography,
+} from "@draftroom/core";
 import { Equal, Struct } from "effect";
 import { session } from "./session.ts";
 
-/** Compare only the displayed property across the roots that support this field. */
-export function shared<T>(layers: readonly Layer[], read: (layer: Layer) => T): T | undefined {
-  const first = layers[0];
+/** Compare only the displayed property across the items that support this field. */
+export function shared<Item, T>(items: readonly Item[], read: (item: Item) => T): T | undefined {
+  const first = items[0];
 
   if (first === undefined) return undefined;
   const value = read(first);
 
-  return layers.every((layer) => Equal.equals(value, read(layer))) ? value : undefined;
+  return items.every((item) => Equal.equals(value, read(item))) ? value : undefined;
 }
 
 /** Derive each patch from its own layer and commit the changed fields together. */
@@ -24,4 +30,17 @@ export function editLayers(layers: readonly Layer[], patch: (layer: Layer) => Pa
   }
 
   if (edits.size > 0) session.dispatch({ kind: "change", edits });
+}
+
+/** Edit the type style of each layer and keep its bold flag in step with the weight. */
+export function editTypography(
+  layers: readonly Layer[],
+  edit: (type: Typography) => Typography,
+): void {
+  editLayers(layers, (layer) => {
+    const before = typographyOf(layer);
+    const typography = edit(before);
+
+    return typography === before ? {} : { typography, bold: typography.weight >= 700 };
+  });
 }

@@ -5,6 +5,7 @@ import { hasStack } from "./stack-style.ts";
 import { borderInsets, borderOverlay } from "./borders.ts";
 import { memo, type ReactNode } from "react";
 import {
+  dropShadows,
   isShaderFill,
   layerFlipCss,
   typographyOf,
@@ -15,7 +16,7 @@ import {
 import { ancestry, axis, flowAxis, type Scene } from "./geometry.ts";
 import { TransformHandles } from "./transform-handles.tsx";
 import { frameStyle, layerStyle } from "./layer-style.ts";
-import { textBox, typeStyle } from "./typography.ts";
+import { copyStyle } from "./typography.ts";
 
 /** Inline text editing overlay mounted in place of static copy for one text layer. */
 export type InlineTextEditor = {
@@ -87,6 +88,9 @@ function sameBranchLayers(first: Scene, second: Scene, id: LayerId): boolean {
 
   return true;
 }
+
+/** A drop shadow would also follow the outline that the canvas draws around an artboard. */
+const plainArtboard = { "--artboard-shadow": "initial" };
 
 type LayerBranchProps = {
   readonly scene: Scene;
@@ -203,6 +207,7 @@ const LayerBranch = memo(function LayerBranch({
       data-name={node.name}
       style={{
         ...paint,
+        ...(dropShadows(node).length > 0 && plainArtboard),
         pointerEvents: node.locked || node.path ? "none" : undefined,
         fontSize: node.fontSize,
         fontWeight: node.bold ? 800 : 400,
@@ -223,7 +228,7 @@ const LayerBranch = memo(function LayerBranch({
         <span
           className="copy"
           data-final-line={node.text === "" || node.text.endsWith("\n") ? true : undefined}
-          style={{ ...typeStyle(type, node.runs), ...textBox(type) }}
+          style={copyStyle(node)}
         >
           <RichText text={node.text} runs={node.runs} type={type} />
         </span>

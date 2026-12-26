@@ -172,6 +172,7 @@ export const optionalLayerFields = [
   "rectangleCorners",
   "textStroke",
   "shadows",
+  "shadowType",
   "filters",
   "otherStyles",
   "outline",
@@ -190,6 +191,9 @@ export const optionalLayerFields = [
   "runs",
   "typography",
   "typographyToken",
+  "textWrap",
+  "keepWords",
+  "verticalAlign",
 ] as const;
 
 export type OptionalLayerField = (typeof optionalLayerFields)[number];
@@ -294,6 +298,16 @@ export const LayerFieldSet = Schema.Union([
   Schema.Struct({ field: Schema.Literal("border"), value: layerBodyFields.border.schema }),
   Schema.Struct({ field: Schema.Literal("textStroke"), value: layerBodyFields.textStroke.schema }),
   Schema.Struct({ field: Schema.Literal("shadows"), value: layerBodyFields.shadows.schema }),
+  Schema.Struct({
+    field: Schema.Literal("shadowType"),
+    value: layerBodyFields.shadowType.schema,
+  }),
+  Schema.Struct({ field: Schema.Literal("textWrap"), value: layerBodyFields.textWrap.schema }),
+  Schema.Struct({ field: Schema.Literal("keepWords"), value: layerBodyFields.keepWords.schema }),
+  Schema.Struct({
+    field: Schema.Literal("verticalAlign"),
+    value: layerBodyFields.verticalAlign.schema,
+  }),
   Schema.Struct({ field: Schema.Literal("filters"), value: layerBodyFields.filters.schema }),
   Schema.Struct({
     field: Schema.Literal("otherStyles"),

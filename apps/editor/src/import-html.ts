@@ -6,7 +6,7 @@ import { importShaderPaint } from "./shader-render.ts";
 import { importBorder } from "./import-border.ts";
 import { importOtherStyles } from "./other-styles.ts";
 import { importOutline } from "./import-outline.ts";
-import { Array as Arr, Effect, Option, Predicate, Schema } from "effect";
+import { Array as Arr, Effect, Option, Predicate, Schema, Struct } from "effect";
 import {
   sliceTextRuns,
   SafeUrl,
@@ -15,6 +15,7 @@ import {
   type TextRun,
   GridDefinition,
   GridPlacement,
+  automaticLineHeight,
   blendModes,
   colorSpaceOf,
   copyLayers,
@@ -27,6 +28,7 @@ import {
   type Layer,
   type LayerId,
   type Point,
+  type TextLayout,
 } from "@draftroom/core";
 import { importColor, importShadows } from "./import-paint.ts";
 import { importGradient } from "./import-gradient.ts";
@@ -389,7 +391,7 @@ function parse(
     const current =
       type.paint.color.kind === "solid" ? type.paint.color : { color: type.fill, opacity: 0 };
 
-    const shadows = importShadows(style.boxShadow, current);
+    const shadows = importShadows(style, current);
     const stack = importStack(element);
     const image = stack ? undefined : importImagePaint(element);
     const shader = stack || image ? undefined : importShaderPaint(element);
@@ -447,7 +449,7 @@ function parse(
         ? undefined
         : background?.color;
 
-    const layerFilters = parseFilterCss(style.filter, "layer", { clamp: true });
+    const layerFilters = parseFilterCss(shadows.filter, "layer", { clamp: true });
 
     const backdropFilter =
       style.backdropFilter || inlineStyleValue(element, "-webkit-backdrop-filter");
@@ -624,7 +626,7 @@ function parse(
 
     if (blendMode !== undefined && blendMode !== "normal") common = { ...common, blendMode };
 
-    if (shadows !== undefined && shadows.length > 0) common = { ...common, shadows };
+    common = { ...common, ...Struct.pick(shadows, ["shadows", "shadowType"]) };
 
     if (outline !== undefined) common = { ...common, border: outline };
 
@@ -643,7 +645,7 @@ function parse(
       backdropFilters === undefined ||
       backdropFilters.unsupported ||
       (blendMode === undefined && !["", "initial"].includes(style.mixBlendMode)) ||
-      shadows === undefined ||
+      shadows.skipped ||
       !supportedRadius ||
       (backgroundPaint === undefined &&
         !bgFailed &&
@@ -681,10 +683,25 @@ function parse(
         ? { ...textType, typography: { ...textType.typography, decoration } }
         : textType;
 
+      const automaticLines =
+        element.dataset["draftroomLineHeight"] === "auto" &&
+        Number(style.lineHeight) === automaticLineHeight;
+
+      const lineType = automaticLines
+        ? { ...baseType, typography: { ...baseType.typography, lineHeight: "auto" } }
+        : baseType;
+
       const rich = inlineText(element, preserve, baseType);
 
       if (rich.skipped) skipped = true;
-      const label = { ...common, ...textProperties(baseType), ...rich.content };
+
+      const label = {
+        ...common,
+        ...textProperties(lineType),
+        ...importTextLayout(style, copy),
+        ...rich.content,
+      };
+
       layers.push(
         clippedPaint
           ? {
@@ -773,6 +790,25 @@ function parse(
   if (error !== undefined) return error;
 
   return { layers, skipped, failedImages };
+}
+
+/** Exported text keeps its line breaking on the inner span and its position on the paragraph. */
+function importTextLayout(
+  style: CSSStyleDeclaration,
+  copy: CSSStyleDeclaration | undefined,
+): TextLayout {
+  const align = style.alignContent.replace(/^safe /, "");
+  let layout: TextLayout = {};
+
+  if (copy?.whiteSpace === "pre") layout = { textWrap: "none" };
+  else if (copy?.textWrap === "pretty" || copy?.textWrap === "balance")
+    layout = { textWrap: copy.textWrap };
+
+  if (copy?.wordBreak === "keep-all") layout = { ...layout, keepWords: true };
+
+  if (align === "center") return { ...layout, verticalAlign: "middle" };
+
+  return align === "end" ? { ...layout, verticalAlign: "bottom" } : layout;
 }
 
 type InlineStyle = Omit<TextRun, "start" | "end">;

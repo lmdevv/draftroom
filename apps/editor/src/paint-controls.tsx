@@ -432,7 +432,13 @@ export function PaintControls({
             <ReplaceMixed
               name="shadows"
               source={layer.name}
-              replace={() => editLayers(surfaces, () => ({ shadows: layer.shadows ?? [] }))}
+              replace={() =>
+                editLayers(surfaces, (item) => ({
+                  shadows: layer.shadows ?? [],
+                  // A path has no box, so a box shadow on one would never paint.
+                  shadowType: item.kind === "Path" ? "drop" : (layer.shadowType ?? "box"),
+                }))
+              }
             />
           </section>
         ) : (

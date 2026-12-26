@@ -1,4 +1,10 @@
-import { parseCssColor, type Layer, type ParsedCssColor } from "@draftroom/core";
+import {
+  parseCssColor,
+  parseShadowCss,
+  splitDropShadows,
+  type Layer,
+  type ParsedCssColor,
+} from "@draftroom/core";
 
 // CSS declarations are already parsed. Normalize their colors with the browser’s CSS parser.
 let colorContext: OffscreenCanvasRenderingContext2D | null = null;
@@ -86,39 +92,32 @@ export function paintList(body: string) {
   return parts;
 }
 
-/** Accept complete, normalized pixel stacks only. Unsupported units must trigger an omission. */
+type ImportedShadows = Pick<Layer, "shadows" | "shadowType"> & {
+  /** What remains of `filter` after its leading drop shadows. */
+  readonly filter: string;
+  /** Some shadow used another unit, or the element mixed both outer types. */
+  readonly skipped: boolean;
+};
+
+/** Read pixel shadows from `box-shadow` and from the `drop-shadow()` functions that start `filter`. */
 export function importShadows(
-  value: string,
-  current: { readonly color: string; readonly opacity: number },
-): Layer["shadows"] {
-  if (["", "none", "initial"].includes(value)) return [];
-  const parts = paintList(value);
+  style: { readonly boxShadow: string; readonly filter: string },
+  current: ParsedCssColor,
+): ImportedShadows {
+  const color = (value: string) =>
+    value.toLowerCase() === "currentcolor" ? current : importColor(value);
 
-  if (!parts) return undefined;
-  const shadows: NonNullable<Layer["shadows"]>[number][] = [];
+  const boxes = parseShadowCss(style.boxShadow, color);
+  const { shadows, rest } = splitDropShadows(style.filter);
+  const drops = parseShadowCss(shadows, color);
+  const skipped = boxes === undefined || drops === undefined;
+  const boxed = boxes ?? [];
 
-  for (const part of parts) {
-    const match =
-      /^(?:(#[0-9a-f]{3,8}|[a-z]+|(?:rgba?|hsla?|oklch|oklab|lch|lab|color)\([^)]+\)) )?(-?[\d.]+)px (-?[\d.]+)px(?: ([\d.]+)px(?: (-?[\d.]+)px)?)?( inset)?$/i.exec(
-        part,
-      );
+  if (drops === undefined || drops.length === 0)
+    return { filter: rest, skipped, ...(boxed.length > 0 && { shadows: boxed }) };
 
-    if (!match) return undefined;
-    const [, name, x, y, blur, spread, inset] = match;
+  // A layer has one type of outer shadow. Keep the box shadow and report the other one.
+  if (boxed.some((shadow) => !shadow.inset)) return { filter: rest, skipped: true, shadows: boxed };
 
-    const paint = name === undefined || name === "currentcolor" ? current : importColor(name);
-
-    if (!paint) return undefined;
-    shadows.push({
-      ...paint,
-      x: Number(x),
-      y: Number(y),
-      blur: Number(blur ?? 0),
-      spread: Number(spread ?? 0),
-      inset: inset !== undefined,
-      visible: true,
-    });
-  }
-
-  return shadows;
+  return { filter: rest, skipped, shadows: [...drops, ...boxed], shadowType: "drop" };
 }

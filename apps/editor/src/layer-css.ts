@@ -12,6 +12,7 @@ import {
   sortBreakpoints,
   stackStyle,
   typographyOf,
+  textWrapCss,
   typeStyleOf,
   type Layer,
 } from "@draftroom/core";
@@ -184,7 +185,13 @@ function layerProperties(layer: Layer, parent: Layer | undefined): CSSProperties
             }
           : tokenTypeStyle(typeStyleOf(layer));
 
-      return { ...base, margin: 0, overflowWrap: "break-word", ...properties };
+      return {
+        ...base,
+        margin: 0,
+        overflowWrap: "break-word",
+        ...properties,
+        ...textWrapCss(layer, type),
+      };
     }
 
     case "Rectangle":

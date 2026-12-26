@@ -122,7 +122,28 @@ export {
 
 export { expandedCorners, parseRadius, radiusStyle } from "./corners.ts";
 
-export { gradientCss, isGradient, paintColor, shadowCss, type Gradient } from "./paint-css.ts";
+export { gradientCss, isGradient, paintColor, type Gradient } from "./paint-css.ts";
+
+export {
+  boxShadowCss,
+  dropShadowCss,
+  dropShadows,
+  layerFilterCss,
+  newShadow,
+  parseShadowCss,
+  splitDropShadows,
+  type Shadow,
+  type ShadowType,
+} from "./shadows.ts";
+
+export {
+  keepsWords,
+  lineBreakPatch,
+  textWrapCss,
+  textWrapOf,
+  verticalAlignCss,
+  type TextLayout,
+} from "./text-layout.ts";
 
 export { borderInsets, borderOutsets, borderSpace, paintedBorder } from "./borders.ts";
 
@@ -543,7 +564,10 @@ export {
   type WebFamily,
   genericFontFamilies,
   typographyOf,
+  automaticLineHeight,
+  isLineHeight,
   isTypeMetric,
+  lineHeightFactor,
   Typography,
 } from "./typography.ts";
 

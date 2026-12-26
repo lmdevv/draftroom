@@ -515,7 +515,7 @@ export const editTools = [
   ),
   tool(
     "update_styles",
-    "Apply pixel size, position, borderRadius (one to four pixel values), individual corner radii, opacity, sRGB hex or Display P3 colors, and typography (fontFamily, fontSize, fontWeight, fontStyle, fontOpticalSizing, fontVariationSettings, fontFeatureSettings, textDecoration, textDecorationColor, textDecorationThickness, textUnderlineOffset, textDecorationStyle) to editable nodes.",
+    "Apply pixel size, position, borderRadius (one to four pixel values), individual corner radii, opacity, sRGB hex or Display P3 colors, and typography (fontFamily, fontSize, fontWeight, fontStyle, fontOpticalSizing, fontVariationSettings, fontFeatureSettings, lineHeight, textDecoration, textDecorationColor, textDecorationThickness, textUnderlineOffset, textDecorationStyle) to editable nodes. lineHeight normal is automatic. On text, textWrap (wrap, nowrap, pretty, balance), wordBreak (normal, keep-all) and alignContent (start, center, end) set line wrapping, whole words and vertical position. boxShadow takes a pixel shadow list. A filter that starts with drop-shadow() gives the layer drop shadows in place of its outer box shadows, and a filter without one removes its drop shadows.",
     Schema.Struct({ updates: Schema.NonEmptyArray(styleUpdate) }),
   ),
   tool(

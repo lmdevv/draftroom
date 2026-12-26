@@ -274,3 +274,46 @@ it("imports Figma layer and background blur effects in order while omitting unsu
     { kind: "blur", target: "backdrop", visible: false, value: 12, unit: "px" },
   ]);
 });
+
+it("imports vertical alignment, and shadows that follow glyphs instead of the text box", () => {
+  const effects = [
+    {
+      type: "DROP_SHADOW",
+      visible: true,
+      color: { r: 0, g: 0, b: 0, a: 0.5 },
+      offset: { x: 2, y: 4 },
+      radius: 6,
+    },
+  ];
+
+  const label = {
+    type: "TEXT",
+    name: "Label",
+    characters: "Tide",
+    absoluteBoundingBox: { x: 0, y: 0, width: 100, height: 80 },
+    fills: [ink],
+    style: { fontSize: 16, textAlignVertical: "CENTER" },
+    effects,
+  };
+
+  const source = JSON.stringify({
+    nodes: [
+      label,
+      { ...label, name: "Low", style: { fontSize: 16, textAlignVertical: "BOTTOM" } },
+      { ...block, effects },
+    ],
+  });
+
+  const { design, omissions } = Effect.runSync(importFigma(source, ids()));
+  const [middle, low, box] = design.pages[0].layers;
+  expect(omissions).toEqual([]);
+  // The CSS drop shadow's blur is a deviation, which is half of Figma's radius.
+  expect(middle).toMatchObject({
+    verticalAlign: "middle",
+    shadowType: "drop",
+    shadows: [{ x: 2, y: 4, blur: 3, opacity: 0.5 }],
+  });
+  expect(low).toMatchObject({ verticalAlign: "bottom" });
+  expect(box).toMatchObject({ shadows: [{ x: 2, y: 4, blur: 6 }] });
+  expect(box).not.toHaveProperty("shadowType");
+});

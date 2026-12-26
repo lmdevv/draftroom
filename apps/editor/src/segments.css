@@ -1,0 +1,31 @@
+.segments {
+  display: flex;
+  gap: 2px;
+  min-width: 0;
+  margin: 0;
+  padding: 2px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--soft);
+}
+.segments button {
+  flex: 1 1 0;
+  min-width: 30px;
+  height: 27px;
+  padding: 0 6px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+.segments button:hover:not([aria-pressed="true"]) {
+  background: var(--line);
+}
+.segments button[aria-pressed="true"]:not(.item),
+.segments button[aria-pressed="true"]:not(.item):hover {
+  background: white;
+  color: #242429;
+  box-shadow: 0 1px 2px #14122c24;
+}
+.segments svg {
+  width: 14px;
+  height: 14px;
+}

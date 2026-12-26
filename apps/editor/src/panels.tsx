@@ -1469,6 +1469,7 @@ export function Inspector({
         {texts.length > 0 ? (
           <TypographyControls
             layers={texts}
+            rendered={scene.byId}
             tokens={typographyTokens ?? []}
             design={design}
             googleFontsEnabled={googleFonts.enabled}

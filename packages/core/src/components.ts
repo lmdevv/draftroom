@@ -185,7 +185,15 @@ export function validComponents(pages: Pages): boolean {
 
 const paints = ["fill", "fillToken", "fillStack", "fillEnabled", "fillOpacity"] as const;
 
-const typeFields = ["typography", "fontSize", "bold", "typographyToken"] as const;
+const typeFields = [
+  "typography",
+  "fontSize",
+  "bold",
+  "typographyToken",
+  "textWrap",
+  "keepWords",
+  "verticalAlign",
+] as const;
 
 function capture(before: Layer, node: Layer, existing: SlotOverrides): SlotOverrides {
   let result = existing;

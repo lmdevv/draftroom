@@ -2,6 +2,7 @@ import { useContext } from "react";
 import { DesktopFonts } from "./desktop-bridge.ts";
 import "./typography.css";
 import {
+  automaticLineHeight,
   isTypeMetric,
   typeStyleOf,
   typographyOf,
@@ -9,6 +10,7 @@ import {
   type DesignFile,
   type TypographyToken,
   type Layer,
+  type LayerId,
   type Typography,
 } from "@draftroom/core";
 import { Predicate } from "effect";
@@ -16,11 +18,14 @@ import { editedWeight, webFontFor, webFonts } from "./web-fonts.ts";
 import { TokenControls } from "./token-controls.tsx";
 import { session } from "./session.ts";
 import { MetricInput, NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
-import { shared, editLayers } from "./inspector-selection.ts";
+import { shared, editLayers, editTypography } from "./inspector-selection.ts";
 import { FontMenu } from "./font-menu.tsx";
 import { collectFileFamilies } from "./font-menu-model.ts";
 import { useFontCapabilities } from "./font-inspector.ts";
+import { FormattingButton } from "./formatting-panel.tsx";
 import { TextDetailsPanel, UnderlineSection } from "./text-details.tsx";
+import { FillerTextButton, VerticalAlignControl } from "./text-layout-controls.tsx";
+import { OverflowFields } from "./text-overflow-fields.tsx";
 
 const weightOptions = [
   { value: "100", weight: 100, label: "100 Thin" },
@@ -54,24 +59,29 @@ const textDecorationOptions: readonly Choice<Typography["decoration"]>[] = [
   { value: "line-through", label: "Line-through" },
 ];
 
-const textOverflowOptions: readonly Choice<Typography["overflow"]>[] = [
-  { value: "visible", label: "Visible" },
-  { value: "clip", label: "Clip" },
-  { value: "ellipsis", label: "Ellipsis" },
-  { value: "clamp", label: "Clamp" },
-];
+/** Automatic line height in pixels, or a word when the font sizes differ. */
+function automaticHeight(fontSizes: readonly number[]): string {
+  const size = shared(fontSizes, (item) => item);
+
+  return size === undefined ? "Auto" : String(Number((size * automaticLineHeight).toFixed(2)));
+}
 
 function TypeMetricInput({
   label,
   field,
   value,
+  automatic,
   onCommit,
 }: {
   label: "Line height" | "Letter spacing";
   field: "lineHeight" | "letterSpacing";
   value: string | undefined;
+  /** Computed value shown while the field is empty, if it can be. */
+  automatic?: string;
   onCommit: (next: string) => void;
 }) {
+  const shown = value === undefined || value === "auto" ? "" : value;
+
   return (
     <label className="field type-field">
       <span>{label}</span>
@@ -80,69 +90,25 @@ function TypeMetricInput({
         aria-label={label}
         key={value ?? "mixed"}
         title={value === undefined ? "Mixed" : undefined}
-        placeholder={value === undefined ? "–" : undefined}
-        defaultValue={value ?? ""}
+        placeholder={value === undefined ? "–" : automatic}
+        defaultValue={shown}
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
         }}
         onBlur={(e) => {
-          const next = e.currentTarget.value.trim();
+          const typed = e.currentTarget.value.trim();
 
-          if (!isTypeMetric(field, next)) {
-            e.currentTarget.value = value ?? "";
+          // Leaving a mixed field empty changes nothing.
+          if (typed === "" && value === undefined) return;
+          const next = automatic !== undefined && typed === "" ? "auto" : typed;
 
-            return;
-          }
-
-          e.currentTarget.value = next;
-
-          if (next !== value) onCommit(next);
-        }}
-      />
-    </label>
-  );
-}
-
-function MaxLinesInput({
-  value,
-  onCommit,
-}: {
-  value: number | undefined;
-  onCommit: (next: number) => void;
-}) {
-  return (
-    <label className="field type-field">
-      <span>Max lines</span>
-      <input
-        type="number"
-        min={1}
-        max={1000}
-        step={1}
-        aria-label="Max lines"
-        key={value ?? "mixed"}
-        title={value === undefined ? "Mixed" : undefined}
-        placeholder={value === undefined ? "–" : undefined}
-        defaultValue={value ?? ""}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-        }}
-        onBlur={(e) => {
-          if (e.currentTarget.validity.badInput) {
-            e.currentTarget.value = String(value ?? "");
+          if (!isTypeMetric(field, next) && !(automatic !== undefined && next === "auto")) {
+            e.currentTarget.value = shown;
 
             return;
           }
 
-          const raw = e.currentTarget.value.trim();
-          const next = Number(raw);
-
-          if (raw === "" || !Number.isInteger(next) || next < 1 || next > 1000) {
-            e.currentTarget.value = String(value ?? "");
-
-            return;
-          }
-
-          e.currentTarget.value = String(next);
+          e.currentTarget.value = next === "auto" ? "" : next;
 
           if (next !== value) onCommit(next);
         }}
@@ -164,6 +130,7 @@ function TypeFields({
   tokens,
   activeTokenId,
   onSelectToken,
+  vertical,
 }: {
   layers?: readonly Layer[];
   value: TypeValue;
@@ -175,6 +142,8 @@ function TypeFields({
   tokens?: readonly TypographyToken[];
   activeTokenId?: TypographyTokenId;
   onSelectToken?: (id: TypographyTokenId) => void;
+  /** Vertical alignment of a layer. A token has none. */
+  vertical?: React.ReactNode;
 }) {
   const { typography } = value;
   const families = useContext(DesktopFonts);
@@ -273,6 +242,7 @@ function TypeFields({
         label="Line height"
         field="lineHeight"
         value={read((type) => type.lineHeight)}
+        automatic={automaticHeight(layers?.map((item) => item.fontSize) ?? [value.fontSize])}
         onCommit={(lineHeight) => change((type) => ({ ...type, lineHeight }))}
       />
       <TypeMetricInput
@@ -287,6 +257,7 @@ function TypeFields({
         options={textAlignOptions}
         onChange={(align) => change((type) => ({ ...type, align }))}
       />
+      {vertical}
       <SelectField
         label="Text transform"
         value={read((type) => type.transform)}
@@ -299,28 +270,11 @@ function TypeFields({
         options={textDecorationOptions}
         onChange={(decoration) => change((type) => ({ ...type, decoration }))}
       />
-      <SelectField
+      <OverflowFields
         label="Text overflow"
-        value={read((type) => type.overflow)}
-        options={textOverflowOptions}
-        onChange={(overflow) => change((type) => ({ ...type, overflow }))}
+        types={layers?.map(typographyOf) ?? [typography]}
+        change={change}
       />
-      {(layers?.some((item) => typographyOf(item).overflow === "clamp") ??
-      typography.overflow === "clamp") ? (
-        <MaxLinesInput
-          value={
-            layers === undefined
-              ? typography.lines
-              : shared(
-                  layers.filter((item) => typographyOf(item).overflow === "clamp"),
-                  (item) => typographyOf(item).lines,
-                )
-          }
-          onCommit={(lines) =>
-            change((type) => (type.overflow === "clamp" ? { ...type, lines } : type))
-          }
-        />
-      ) : null}
       {read((type) => type.family) !== undefined ? (
         <TextDetailsPanel
           read={read}
@@ -343,11 +297,14 @@ function TypeFields({
 /** Local edits detach just this layer. Token edits stage the same fields until Save. */
 export function TypographyControls({
   layers,
+  rendered,
   tokens,
   design,
   googleFontsEnabled,
 }: {
   layers: readonly Layer[];
+  /** Layers at their laid-out size. */
+  rendered: ReadonlyMap<LayerId, Layer>;
   tokens: readonly TypographyToken[];
   design: DesignFile;
   googleFontsEnabled: boolean;
@@ -363,14 +320,7 @@ export function TypographyControls({
     <TypeFields
       layers={layers}
       value={typeStyleOf(layer)}
-      change={(edit) =>
-        editLayers(layers, (item) => {
-          const before = typographyOf(item);
-          const typography = edit(before);
-
-          return typography === before ? {} : { typography, bold: typography.weight >= 700 };
-        })
-      }
+      change={(edit) => editTypography(layers, edit)}
       fileFamilies={fileFamilies}
       googleFontsEnabled={googleFontsEnabled}
       fallbackColor={fallbackColor}
@@ -381,12 +331,16 @@ export function TypographyControls({
       })}
       {...(layer.typographyToken !== undefined && { activeTokenId: layer.typographyToken })}
       size={<MetricInput field="fontSize" label="Size" layers={layers} />}
+      vertical={<VerticalAlignControl layers={layers} />}
     />
   );
 
   return (
     <section>
-      <h2>Typography</h2>
+      <div className="fill-head">
+        <h2>Typography</h2>
+        <FormattingButton layer={layer} layers={layers} />
+      </div>
       <textarea
         aria-label="Text content"
         key={JSON.stringify([content])}
@@ -399,6 +353,7 @@ export function TypographyControls({
           if (text !== (content ?? "")) editLayers(layers, () => ({ text }));
         }}
       />
+      <FillerTextButton layers={layers} rendered={rendered} />
       {layers.length > 1 ? (
         fields
       ) : (

@@ -1,5 +1,6 @@
 import type { Layer } from "./model.ts";
 import {
+  automaticLineHeight,
   webFontFor,
   webFonts,
   type GoogleFamily,
@@ -86,7 +87,7 @@ export function typeCss(
     fontWeight: style.weight,
     fontStyle: style.italic === true ? "italic" : "normal",
     letterSpacing: style.letterSpacing.endsWith("%") ? String(tracking / 100) + "em" : tracking,
-    lineHeight: style.lineHeight,
+    lineHeight: style.lineHeight === "auto" ? String(automaticLineHeight) : style.lineHeight,
     textAlign: style.align,
     textTransform: style.transform,
     textDecoration: hasRuns ? "none" : style.decoration,

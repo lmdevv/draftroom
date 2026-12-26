@@ -564,7 +564,10 @@ describe("stylePatch filter and backdropFilter updates", () => {
     assert.equal(failStyle(group, { filter: "blur(4px)" }).property, "filter");
     assert.equal(failStyle(rect, { filter: "blur(-2px)" }).property, "filter");
     assert.equal(failStyle(rect, { filter: "grayscale(120%)" }).property, "filter");
-    assert.equal(failStyle(rect, { filter: "drop-shadow(0 2px 4px black)" }).property, "filter");
+    assert.equal(
+      failStyle(rect, { filter: "blur(2px) drop-shadow(0 2px 4px black)" }).property,
+      "filter",
+    );
     assert.equal(failStyle(rect, { filter: 4 }).property, "filter");
     assert.equal(failStyle(rect, { blur: -1 }).property, "blur");
     assert.equal(failStyle(rect, { filter: "blur(4px)", blur: 4 }).property, "blur");
@@ -669,5 +672,95 @@ describe("stylePatch outline and transform updates", () => {
       failStyle(text, { wordSpacing: "2px", "word-spacing": "4px" }).property,
       "word-spacing",
     );
+  });
+});
+
+describe("stylePatch text layout and shadow updates", () => {
+  it("sets line height, wrapping, whole words and vertical position on text", () => {
+    const patch = succeedPatch(text, {
+      lineHeight: "normal",
+      textWrap: "balance",
+      "word-break": "keep-all",
+      alignContent: "center",
+    });
+
+    assert.equal(patch.typography?.lineHeight, "auto");
+    assert.equal(patch.textWrap, "balance");
+    assert.equal(patch.keepWords, true);
+    assert.equal(patch.verticalAlign, "middle");
+    assert.isUndefined(patch.otherStyles);
+    assert.equal(succeedPatch(text, { "line-height": 1.5 }).typography?.lineHeight, "1.5");
+    assert.equal(succeedPatch(text, { verticalAlign: "bottom" }).verticalAlign, "bottom");
+    assert.equal(succeedPatch(text, { textWrap: "nowrap" }).textWrap, "none");
+  });
+
+  it("replaces repeated extra CSS and keeps values without a field there", () => {
+    const imported: Layer = {
+      ...text,
+      textWrap: "pretty",
+      otherStyles: { "text-wrap": "balance", "word-spacing": "2px" },
+    };
+
+    assert.deepEqual(succeedPatch(imported, { textWrap: "wrap" }), {
+      textWrap: "normal",
+      otherStyles: { "word-spacing": "2px" },
+    });
+
+    assert.deepEqual(succeedPatch(imported, { textWrap: "stable" }), {
+      textWrap: "normal",
+      otherStyles: { "text-wrap": "stable", "word-spacing": "2px" },
+    });
+  });
+
+  it("rejects text settings on shapes and invalid values", () => {
+    assert.equal(failStyle(rect, { lineHeight: 2 }).property, "lineHeight");
+    assert.equal(failStyle(rect, { alignContent: "center" }).property, "alignContent");
+    assert.equal(failStyle(text, { lineHeight: "-4px" }).property, "lineHeight");
+    assert.equal(failStyle(text, { alignContent: "space-between" }).property, "alignContent");
+  });
+
+  it("reads box and drop shadows and keeps the other kind as CSS would", () => {
+    const boxed = succeedPatch(rect, { boxShadow: "0 2px 4px 1px #00000033, inset 0 0 2px #000" });
+    assert.equal(boxed.shadowType, "box");
+    assert.deepEqual(
+      boxed.shadows?.map(({ y, blur, spread, inset }) => ({ y, blur, spread, inset })),
+      [
+        { y: 2, blur: 4, spread: 1, inset: false },
+        { y: 0, blur: 2, spread: 0, inset: true },
+      ],
+    );
+
+    const dropped = succeedPatch(
+      { ...rect, ...boxed },
+      {
+        filter: "drop-shadow(0 6px 8px #ff0000) blur(2px)",
+      },
+    );
+
+    assert.equal(dropped.shadowType, "drop");
+    assert.deepEqual(
+      dropped.shadows?.map(({ y, inset }) => ({ y, inset })),
+      [
+        { y: 6, inset: false },
+        { y: 0, inset: true },
+      ],
+    );
+    assert.equal(dropped.filters?.length, 1);
+
+    const cleared = succeedPatch({ ...rect, ...dropped }, { filter: "none" });
+    assert.deepEqual(cleared.filters, []);
+    assert.deepEqual(
+      cleared.shadows?.map((shadow) => shadow.inset),
+      [true],
+    );
+    assert.isUndefined(succeedPatch({ ...rect, ...boxed }, { filter: "blur(2px)" }).shadows);
+  });
+
+  it("rejects shadows that a layer cannot paint", () => {
+    const both = { boxShadow: "0 1px #000", filter: "drop-shadow(0 1px #000)" };
+    assert.equal(failStyle(rect, both).property, "filter");
+    assert.equal(failStyle(group, { boxShadow: "0 1px #000" }).property, "boxShadow");
+    assert.equal(failStyle(rect, { boxShadow: "0 1em #000" }).property, "boxShadow");
+    assert.equal(failStyle(rect, { filter: "drop-shadow(0 1px 2px 3px #000)" }).property, "filter");
   });
 });

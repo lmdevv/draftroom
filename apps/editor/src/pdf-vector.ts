@@ -1,6 +1,8 @@
 import { Effect, Option, Predicate, Schema } from "effect";
 import {
+  dropShadows,
   formatFilterCss,
+  layerFilterCss,
   type Fill,
   type FillPaint,
   type ImageFill,
@@ -416,7 +418,7 @@ export function classifyBackdropLayer(
     return { kind: "unsupported", reason: "blend mode" };
   }
 
-  if (formatFilterCss(layer.filters, "layer") !== undefined) {
+  if (layerFilterCss(layer) !== undefined) {
     return { kind: "unsupported", reason: "combined layer and backdrop filter" };
   }
 
@@ -770,6 +772,19 @@ const flattenBackdropFilters = Effect.fn("pdf.flattenBackdropFilters")(function*
   return { scene: currentScene, root: currentRoot, warnings };
 });
 
+/**
+ * Explain that a drop shadow turns its layer into an image.
+ *
+ * The browser paints a CSS filter as pixels when it prints, and PDF has no such effect of its own.
+ */
+export function dropShadowWarningText(layerName: string): string {
+  return (
+    "Drop shadow on “" +
+    (layerName.trim() || "Layer") +
+    "” exported as an image. Its text and shapes look the same but are not selectable or vector."
+  );
+}
+
 /** Render one artboard or layer into a standalone printable HTML page sized to its CSS box. */
 export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* (
   scene: Scene,
@@ -797,7 +812,11 @@ export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* 
     height,
   } satisfies typeof IpcPrintPdfPage.Type;
 
-  return { page, warnings: flattened.warnings, missingFonts };
+  const rasterized = collectVisibleSubtree(scene, layer)
+    .filter((item) => dropShadows(item).length > 0)
+    .map((item) => dropShadowWarningText(item.name));
+
+  return { page, warnings: [...flattened.warnings, ...rasterized], missingFonts };
 });
 
 /** Print validated HTML pages to vector PDF through Electron IPC or the local dev server host. */

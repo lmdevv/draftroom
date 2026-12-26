@@ -4,6 +4,7 @@ import { FontId } from "./desktop-protocol.ts";
 import { indexScene } from "./geometry.ts";
 import {
   backdropWarningText,
+  dropShadowWarningText,
   classifyBackdropLayer,
   hasTransparentPixel,
   pdfQualityPresets,
@@ -151,5 +152,7 @@ describe("vector PDF quality and print CSS", () => {
     });
     expect(backdropWarningText("Tilted Glass", "rotation")).toContain("Tilted Glass");
     expect(backdropWarningText("Tilted Glass", "rotation")).toContain("rotation");
+    expect(dropShadowWarningText("Harbour")).toContain("Drop shadow on “Harbour”");
+    expect(dropShadowWarningText(" ")).toContain("“Layer”");
   });
 });

@@ -1,21 +1,9 @@
 import { ColorPicker } from "./color-picker.tsx";
-import type { Layer } from "@draftroom/core";
+import { newShadow, type Layer, type Shadow } from "@draftroom/core";
 import { ArrowUp, ArrowDown, Eye, EyeOff, Minus, Plus } from "lucide-react";
-import { editLayers } from "./inspector-selection.ts";
+import { editLayers, shared } from "./inspector-selection.ts";
 import { NumberField } from "./inspector-fields.tsx";
-
-type Shadow = NonNullable<Layer["shadows"]>[number];
-
-const initial: Shadow = {
-  x: 0,
-  y: 4,
-  blur: 12,
-  spread: 0,
-  inset: false,
-  visible: true,
-  color: "#000000",
-  opacity: 0.2,
-};
+import { ShadowTypeMenu } from "./shadow-type-menu.tsx";
 
 const metrics = [
   ["x", "X"],
@@ -23,6 +11,8 @@ const metrics = [
   ["blur", "Blur"],
   ["spread", "Spread"],
 ] as const;
+
+const outerNames = { box: "Box shadow", drop: "Drop shadow", mixed: "Outer shadow" } as const;
 
 /** Edit the stack in CSS paint order. Hidden entries retain all their settings. */
 export function ShadowControls({
@@ -32,17 +22,28 @@ export function ShadowControls({
   layers: readonly Layer[];
   shadows: NonNullable<Layer["shadows"]>;
 }) {
+  const type = shared(layers, (layer) => layer.shadowType ?? "box");
+  const dropped = type === "drop";
   const save = (next: readonly Shadow[]) => editLayers(layers, () => ({ shadows: next }));
 
   return (
     <section className="shadow-controls">
       <div className="fill-head">
         <h2>Shadows</h2>
+        <ShadowTypeMenu layers={layers} />
         <button
           className="fill-toggle"
           title="Add shadow"
           aria-label="Add shadow"
-          onClick={() => save([...shadows, initial])}
+          onClick={() =>
+            // A path has no box, so a box shadow on one would never paint.
+            editLayers(layers, (layer) => ({
+              shadows: [...shadows, newShadow],
+              ...(layer.kind === "Path" &&
+                layer.shadowType === undefined &&
+                shadows.length === 0 && { shadowType: "drop" as const }),
+            }))
+          }
         >
           <Plus />
         </button>
@@ -103,20 +104,23 @@ export function ShadowControls({
                   value={shadow.inset ? "inner" : "drop"}
                   onChange={(event) => change({ inset: event.currentTarget.value === "inner" })}
                 >
-                  <option value="drop">Drop shadow</option>
+                  <option value="drop">{outerNames[type ?? "mixed"]}</option>
                   <option value="inner">Inner shadow</option>
                 </select>
               </label>
-              {metrics.map(([key, caption]) => (
-                <NumberField
-                  key={key}
-                  label={name + " " + caption}
-                  caption={caption}
-                  value={shadow[key]}
-                  min={key === "blur" ? 0 : Number.MIN_SAFE_INTEGER}
-                  onCommit={(value) => change({ [key]: value })}
-                />
-              ))}
+              {metrics.map(([key, caption]) =>
+                // CSS drop shadows cannot spread. The saved value returns with a box shadow.
+                key === "spread" && dropped && !shadow.inset ? null : (
+                  <NumberField
+                    key={key}
+                    label={name + " " + caption}
+                    caption={caption}
+                    value={shadow[key]}
+                    min={key === "blur" ? 0 : Number.MIN_SAFE_INTEGER}
+                    onCommit={(value) => change({ [key]: value })}
+                  />
+                ),
+              )}
               <ColorPicker
                 label={name}
                 value={shadow.color}

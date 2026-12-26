@@ -741,6 +741,14 @@ const layerFieldReaders: LayerFieldReaders = {
   textStroke: (f) =>
     f.textStroke === undefined ? undefined : { field: "textStroke", value: f.textStroke },
   shadows: (f) => (f.shadows === undefined ? undefined : { field: "shadows", value: f.shadows }),
+  shadowType: (f) =>
+    f.shadowType === undefined ? undefined : { field: "shadowType", value: f.shadowType },
+  textWrap: (f) =>
+    f.textWrap === undefined ? undefined : { field: "textWrap", value: f.textWrap },
+  keepWords: (f) =>
+    f.keepWords === undefined ? undefined : { field: "keepWords", value: f.keepWords },
+  verticalAlign: (f) =>
+    f.verticalAlign === undefined ? undefined : { field: "verticalAlign", value: f.verticalAlign },
   filters: (f) => (f.filters === undefined ? undefined : { field: "filters", value: f.filters }),
   otherStyles: (f) =>
     f.otherStyles === undefined ? undefined : { field: "otherStyles", value: f.otherStyles },
@@ -857,6 +865,14 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, textStroke: set.value };
     case "shadows":
       return { ...fields, shadows: set.value };
+    case "shadowType":
+      return { ...fields, shadowType: set.value };
+    case "textWrap":
+      return { ...fields, textWrap: set.value };
+    case "keepWords":
+      return { ...fields, keepWords: set.value };
+    case "verticalAlign":
+      return { ...fields, verticalAlign: set.value };
     case "filters":
       return { ...fields, filters: set.value };
     case "otherStyles":
@@ -1652,12 +1668,21 @@ const nonFrameKeys = [
   "overrides",
 ] as const;
 
-const nonTextKeys = ["typographyToken", "typography", "textStroke", "runs"] as const;
+const nonTextKeys = [
+  "typographyToken",
+  "typography",
+  "textStroke",
+  "runs",
+  "textWrap",
+  "keepWords",
+  "verticalAlign",
+] as const;
 
 const groupKeys = [
   "fillToken",
   "fillStack",
   "shadows",
+  "shadowType",
   "themeMode",
   "breakpoints",
   "activeBreakpoint",

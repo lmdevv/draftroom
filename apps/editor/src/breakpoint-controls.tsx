@@ -18,7 +18,7 @@ import { axis, indexScene, type Scene } from "./geometry.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { PathArt } from "./path-art.tsx";
 import { session } from "./session.ts";
-import { textBox, typeStyle } from "./typography.ts";
+import { copyStyle } from "./typography.ts";
 
 /** Formats a pixel width concisely for inspector chips, badges, and preview headers. */
 export function formatBreakpointWidth(width: number): string {
@@ -359,7 +359,7 @@ function renderPreviewBranch(scene: Scene, node: Layer, parent: Layer | undefine
         <span
           className="copy"
           data-final-line={node.text === "" || node.text.endsWith("\n") ? true : undefined}
-          style={{ ...typeStyle(type, node.runs), ...textBox(type) }}
+          style={copyStyle(node)}
         >
           <RichText text={node.text} runs={node.runs} type={type} />
         </span>

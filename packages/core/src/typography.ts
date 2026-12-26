@@ -9,6 +9,24 @@ export function isTypeMetric(field: "lineHeight" | "letterSpacing", value: strin
   return Number.isFinite(number) && (field === "letterSpacing" || number > 0);
 }
 
+/** Line height as a multiple of the font size while a layer leaves it automatic. */
+export const automaticLineHeight = 1.25;
+
+/** Line heights are positive numbers, pixels, percentages or `auto`. */
+export function isLineHeight(value: string): boolean {
+  return value === "auto" || isTypeMetric("lineHeight", value);
+}
+
+/** Resolve a saved line height to a multiple of the font size. */
+export function lineHeightFactor(lineHeight: string, fontSize: number): number {
+  if (lineHeight === "auto") return automaticLineHeight;
+  const amount = Number.parseFloat(lineHeight);
+
+  if (lineHeight.endsWith("%")) return amount / 100;
+
+  return lineHeight.endsWith("px") ? amount / fontSize : amount;
+}
+
 /** Canonical family names stored in layers and typography tokens. */
 export const webFontFamilies = [
   "Inter Variable",
@@ -160,7 +178,7 @@ export const Typography = Schema.Struct({
   ]),
   weight: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1000 })),
   italic: Schema.optionalKey(Schema.Boolean),
-  lineHeight: Schema.String.check(Schema.makeFilter((value) => isTypeMetric("lineHeight", value))),
+  lineHeight: Schema.String.check(Schema.makeFilter(isLineHeight)),
   letterSpacing: Schema.String.check(
     Schema.makeFilter((value) => isTypeMetric("letterSpacing", value)),
   ),

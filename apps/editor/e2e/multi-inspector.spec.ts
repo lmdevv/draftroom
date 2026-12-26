@@ -407,3 +407,76 @@ test("mixed overrides leave the main component unchanged and undo with the other
   await button(page, "Undo").click();
   expect(await saved(page)).toEqual(before);
 });
+
+test("text layout settings edit every selected text layer and show mixed values", async ({
+  page,
+}, info) => {
+  await button(page, "Heading").click();
+  await extend(page, "Body");
+
+  const group = (name: string) => page.getByRole("group", { name, exact: true });
+
+  const align = group("Vertical alignment");
+
+  const settings = async <T>(read: (layer: Layer) => T) =>
+    (await saved(page)).filter((layer) => layer.id === label.id || layer.id === body.id).map(read);
+
+  await align.getByRole("button", { name: "Bottom" }).click();
+  expect(await settings((layer) => layer.verticalAlign)).toEqual(["bottom", "bottom"]);
+
+  const height = field(page, "Line height");
+  await expect(height).toHaveAttribute("title", "Mixed");
+  await height.focus();
+  await height.blur();
+  expect(await settings((layer) => typographyOf(layer).lineHeight)).toEqual([
+    typographyOf(label).lineHeight,
+    "2",
+  ]);
+  await height.fill("auto");
+  await height.press("Enter");
+  expect(await settings((layer) => typographyOf(layer).lineHeight)).toEqual(["auto", "auto"]);
+  await expect(height).toHaveAttribute("placeholder", "Auto");
+
+  const spacing = field(page, "Letter spacing");
+  await spacing.fill("auto");
+  await spacing.press("Enter");
+  await expect(spacing).toHaveValue("");
+  expect(await settings((layer) => typographyOf(layer).letterSpacing)).toEqual([
+    typographyOf(label).letterSpacing,
+    "1px",
+  ]);
+
+  await button(page, "Text settings").click();
+  const panel = page.getByRole("region", { name: "Formatting" });
+  await expect(panel.getByRole("group", { name: "Alignment", exact: true })).toHaveAttribute(
+    "title",
+    "Mixed",
+  );
+  await panel.getByRole("button", { name: "Uppercase" }).click();
+  await panel.getByLabel("Wrap", { exact: true }).selectOption("balance");
+  await page.screenshot({ path: info.outputPath("mixed-formatting.png") });
+  expect(
+    await settings((layer) => [layer.textWrap, typographyOf(layer).transform, layer.fontSize]),
+  ).toEqual([
+    ["balance", "uppercase", label.fontSize],
+    ["balance", "uppercase", body.fontSize],
+  ]);
+
+  await button(page, "Undo").click();
+  expect(await settings((layer) => layer.textWrap)).toEqual([undefined, undefined]);
+});
+
+test("the shadow type switches for every selected layer in one undo step", async ({ page }) => {
+  await button(page, "Replace mixed shadows").click();
+  await button(page, "Shadow settings").click();
+  await page.getByRole("radio", { name: "Drop shadow" }).click();
+
+  const types = async () =>
+    (await saved(page))
+      .filter((layer) => layer.id === block.id || layer.id === wave.id)
+      .map((layer) => layer.shadowType);
+
+  expect(await types()).toEqual(["drop", "drop"]);
+  await button(page, "Undo").click();
+  expect(await types()).toEqual(["box", "box"]);
+});
