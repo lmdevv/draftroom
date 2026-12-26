@@ -442,6 +442,7 @@ function translateTextStyle(source: {
   readonly lineHeight?: FigmaKiwiStyleOverride["lineHeight"];
   readonly letterSpacing?: FigmaKiwiStyleOverride["letterSpacing"];
   readonly textAlignHorizontal?: string;
+  readonly textAlignVertical?: string;
   readonly textCase?: string;
   readonly textDecoration?: string;
   readonly hyperlink?: FigmaKiwiStyleOverride["hyperlink"];
@@ -483,6 +484,9 @@ function translateTextStyle(source: {
     }),
     ...(source.textAlignHorizontal !== undefined && {
       textAlignHorizontal: source.textAlignHorizontal,
+    }),
+    ...(source.textAlignVertical !== undefined && {
+      textAlignVertical: source.textAlignVertical,
     }),
     ...(source.textCase !== undefined && { textCase: source.textCase }),
     ...(source.textDecoration !== undefined && { textDecoration: source.textDecoration }),

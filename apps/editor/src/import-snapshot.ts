@@ -1,4 +1,4 @@
-import { Array as Arr, Effect, Equal, Match, Option, Predicate, Schema } from "effect";
+import { Array as Arr, Effect, Equal, Match, Option, Predicate, Schema, Struct } from "effect";
 import {
   GridDefinition,
   GridPlacement,
@@ -1614,15 +1614,15 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       )
         addOmission(omissions, "unsupported backgrounds");
 
-      const shadows = importShadows(style.boxShadow, type.current);
+      const shadows = importShadows(style, type.current);
 
-      if (shadows === undefined) addOmission(omissions, "unsupported shadows");
+      if (shadows.skipped) addOmission(omissions, "unsupported shadows");
 
       const borderResult = snapshotBorder(style, type.current);
 
       if (borderResult.skipped) addOmission(omissions, "unsupported borders");
 
-      const layerFilters = parseFilterCss(style.filter, "layer", { clamp: true });
+      const layerFilters = parseFilterCss(shadows.filter, "layer", { clamp: true });
       const backdropFilters = parseFilterCss(style.backdropFilter, "backdrop", { clamp: true });
 
       if (
@@ -1652,7 +1652,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         solid !== undefined ||
         (backgroundPaint !== undefined && !clippedText) ||
         borderResult.border !== undefined ||
-        (shadows !== undefined && shadows.length > 0) ||
+        shadows.shadows !== undefined ||
         filters.length > 0;
 
       const isImageElement = tagName === "IMG" && rasterFill !== undefined;
@@ -1770,7 +1770,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
 
       if (blendMode !== undefined && blendMode !== "normal") layer = { ...layer, blendMode };
 
-      if (shadows !== undefined && shadows.length > 0) layer = { ...layer, shadows };
+      layer = { ...layer, ...Struct.pick(shadows, ["shadows", "shadowType"]) };
 
       if (borderResult.border !== undefined) layer = { ...layer, border: borderResult.border };
 

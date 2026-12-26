@@ -18,6 +18,7 @@ import {
   type Layer,
   type LayerId,
   type Point,
+  type Shadow,
   type TextRun,
   type TextStylePatch,
   type Typography,
@@ -106,6 +107,7 @@ const typography = {
   letterSpacing: number,
   letterSpacingUnit: string,
   textAlignHorizontal: string,
+  textAlignVertical: string,
   textCase: string,
   textDecoration: string,
   hyperlink: optional(Schema.Struct({ url: string })),
@@ -574,9 +576,26 @@ function uniformBlur(kind: string | undefined): boolean {
   return kind === undefined || kind === "NORMAL";
 }
 
+/** Figma shadows follow glyphs and vector outlines. A drop shadow's CSS blur is a deviation. */
+function figmaShadows(
+  { kind }: Layer,
+  shadows: readonly Shadow[],
+): Pick<Layer, "shadows" | "shadowType"> {
+  if (kind !== "Text" && kind !== "Path") return { shadows };
+
+  return {
+    shadowType: "drop",
+    shadows: shadows.map((shadow) => {
+      const blur = shadow.inset ? shadow.blur : Number((shadow.blur / 2).toFixed(4));
+
+      return Object.assign({}, shadow, { blur });
+    }),
+  };
+}
+
 function applyEffects(input: Node, layer: Layer, omitted: Omissions): Layer {
   if (input.effects === undefined || input.effects.length === 0) return layer;
-  const shadows: NonNullable<Layer["shadows"]>[number][] = [];
+  const shadows: Shadow[] = [];
   const filters: LayerFilter[] = [];
 
   // Figma blur radius is 2x CSS standard deviation.
@@ -647,7 +666,7 @@ function applyEffects(input: Node, layer: Layer, omitted: Omissions): Layer {
 
   let next = layer;
 
-  if (shadows.length > 0) next = { ...next, shadows };
+  if (shadows.length > 0) next = { ...next, ...figmaShadows(layer, shadows) };
 
   if (filters.length > 0) next = { ...next, filters };
 
@@ -885,6 +904,11 @@ function buildTextRuns(
   return runs.length > 0 && validTextRuns(characters, runs) ? runs : undefined;
 }
 
+const figmaVerticalAligns: ReadonlyMap<string, NonNullable<Layer["verticalAlign"]>> = new Map([
+  ["CENTER", "middle"],
+  ["BOTTOM", "bottom"],
+]);
+
 function label(input: Node, base: Layer, omitted: Omissions): Layer | undefined {
   if (input.characters === undefined) return undefined;
   const style = { ...input, ...input.style };
@@ -900,6 +924,7 @@ function label(input: Node, base: Layer, omitted: Omissions): Layer | undefined 
   if (!["left", "center", "right", "justify", "justified"].includes(align))
     omitted.add("text alignment");
 
+  const verticalAlign = figmaVerticalAligns.get(style.textAlignVertical ?? "TOP");
   const horizontal = align === "justified" || align === "justify" ? "justify" : "left";
 
   const lineHeight =
@@ -956,6 +981,7 @@ function label(input: Node, base: Layer, omitted: Omissions): Layer | undefined 
     fontSize,
     bold: weight >= 700,
     typography: text,
+    ...(verticalAlign !== undefined && { verticalAlign }),
     ...(heightSizing !== undefined && { heightSizing }),
     ...(runs !== undefined && { runs }),
   };
