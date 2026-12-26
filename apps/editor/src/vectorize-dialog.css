@@ -1,0 +1,161 @@
+.vectorize-dialog {
+  width: min(640px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  padding: 0;
+  border: 1px solid var(--border, #e4e4e7);
+  border-radius: 12px;
+  background: var(--surface, #ffffff);
+  color: var(--ink, #18181b);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.22);
+  overflow: hidden;
+}
+
+.vectorize-dialog::backdrop {
+  background: rgba(15, 23, 42, 0.45);
+}
+
+.vectorize-dialog-inner {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+}
+
+.vectorize-dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.vectorize-dialog-head h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.vectorize-dialog-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.vectorize-preview-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.vectorize-preview-pane {
+  display: grid;
+  gap: 6px;
+}
+
+.vectorize-preview-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-muted, #71717a);
+}
+
+.vectorize-preview-stage {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 200px;
+  border-radius: 8px;
+  border: 1px solid var(--border, #e4e4e7);
+  background: repeating-conic-gradient(#f4f4f5 0% 25%, #ffffff 0% 50%) 50% / 14px 14px;
+  overflow: hidden;
+  padding: 10px;
+}
+
+.vectorize-preview-stage img,
+.vectorize-preview-stage svg {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.vectorize-controls {
+  display: grid;
+  gap: 10px;
+}
+
+.vectorize-slider-row {
+  display: grid;
+  grid-template-columns: 120px 1fr 48px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+}
+
+.vectorize-slider-row output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-muted, #52525b);
+}
+
+.vectorize-checkbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.vectorize-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--ink-muted, #71717a);
+}
+
+.vectorize-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  background: rgba(220, 38, 38, 0.08);
+  color: #b91c1c;
+}
+
+.vectorize-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.vectorize-actions button {
+  padding: 7px 14px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.vectorize-cancel {
+  border: 1px solid var(--border, #d4d4d8);
+  background: transparent;
+  color: inherit;
+}
+
+.vectorize-apply {
+  border: none;
+  background: var(--accent, #5b4df7);
+  color: #ffffff;
+}
+
+.vectorize-apply:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

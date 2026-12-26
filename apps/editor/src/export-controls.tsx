@@ -8,9 +8,10 @@ import { useRenderedSize } from "./resize-controls.tsx";
 import { exportBounds } from "./hierarchy.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import type { ExportOptions, ExportRequest } from "./export-layer.ts";
+import { VideoExportControls, type VideoExportHandler } from "./video-export-controls.tsx";
 import { isVectorPdfHostAvailable, pdfQualityPresets, type PdfQualityValue } from "./pdf-vector.ts";
 
-type Format = ExportOptions["format"];
+type Format = ExportOptions["format"] | "mp4";
 
 const formats: readonly Choice<Format>[] = [
   { value: "svg", label: "SVG" },
@@ -18,6 +19,7 @@ const formats: readonly Choice<Format>[] = [
   { value: "jpeg", label: "JPEG" },
   { value: "webp", label: "WebP" },
   { value: "avif", label: "AVIF" },
+  { value: "mp4", label: "MP4 Video" },
   { value: "pdf", label: "PDF" },
   { value: "tsx", label: "React TSX" },
   { value: "tailwind", label: "Tailwind TSX" },
@@ -69,6 +71,7 @@ export type ExportControlsProps = {
   readonly scale: ExportSize;
   readonly setScale: (scale: ExportSize) => void;
   readonly onExport: (request: ExportRequest) => Promise<void>;
+  readonly onExportVideo: VideoExportHandler;
 };
 
 type Selection = { readonly layer: Layer; readonly stage: RefObject<HTMLElement | null> };
@@ -127,12 +130,14 @@ export function ExportControls({
   scale,
   setScale,
   onExport,
+  onExportVideo,
 }: ExportControlsProps & Selection) {
   const [format, setFormat] = useState<Format>("png");
   const [pdfQuality, setPdfQuality] = useState<PdfQualityValue>("high");
   const [vectorPdfAvailable, setVectorPdfAvailable] = useState<boolean | null>(null);
   const [liveShaders, setLiveShaders] = useState(false);
   const [pending, setPending] = useState(false);
+  const video = format === "mp4";
 
   useEffect(() => {
     if (format !== "pdf") return undefined;
@@ -150,18 +155,19 @@ export function ExportControls({
       cancelled = true;
     };
   }, [format]);
-
   const fileType = format === "tailwind" ? "tsx" : format;
   const image = format === "png" || format === "jpeg" || format === "webp" || format === "avif";
   const reactFormat = format === "tsx" || format === "tailwind";
 
-  const download: ExportOptions = image
-    ? { format, scale }
-    : format === "pdf"
-      ? { format, quality: pdfQuality }
-      : reactFormat
-        ? { format, liveShaders }
-        : { format };
+  const download: ExportOptions | undefined = video
+    ? undefined
+    : image
+      ? { format, scale }
+      : format === "pdf"
+        ? { format, quality: pdfQuality }
+        : reactFormat
+          ? { format, liveShaders }
+          : { format };
 
   async function send(request: ExportRequest) {
     if (pending) return;
@@ -179,7 +185,17 @@ export function ExportControls({
       <h2>Export</h2>
       <div className="export-controls">
         <SelectField label="Export format" value={format} options={formats} onChange={setFormat} />
-        {image ? <ImageSize layer={layer} stage={stage} scale={scale} setScale={setScale} /> : null}
+        {image || video ? (
+          <ImageSize layer={layer} stage={stage} scale={scale} setScale={setScale} />
+        ) : null}
+        {video ? (
+          <VideoExportControls
+            layer={layer}
+            stage={stage}
+            scale={scale}
+            onExportVideo={onExportVideo}
+          />
+        ) : null}
         {format === "pdf" ? (
           <>
             <SelectField
@@ -207,18 +223,20 @@ export function ExportControls({
             Live React shaders
           </label>
         ) : null}
-        <button
-          type="button"
-          className="export-action"
-          disabled={pending}
-          aria-busy={pending}
-          onClick={() => {
-            void send({ destination: "download", ...download });
-          }}
-        >
-          <Download aria-hidden="true" />
-          Download {fileType === "webp" ? "WebP" : fileType.toUpperCase()}
-        </button>
+        {download !== undefined ? (
+          <button
+            type="button"
+            className="export-action"
+            disabled={pending}
+            aria-busy={pending}
+            onClick={() => {
+              void send({ destination: "download", ...download });
+            }}
+          >
+            <Download aria-hidden="true" />
+            Download {fileType === "webp" ? "WebP" : fileType.toUpperCase()}
+          </button>
+        ) : null}
         <fieldset className="copy-actions">
           <legend>Copy as</legend>
           {codeChoices.map(({ format: target, name, key }) => (

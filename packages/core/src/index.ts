@@ -153,7 +153,7 @@ export { cssDeclaration, cssDeclarations } from "./css-declarations.ts";
 
 export { InvalidStyle, stylePatch } from "./style-patch.ts";
 
-export { settleEdit } from "./settle.ts";
+export { findLostEdit, lostEditReason, settleEdit } from "./settle.ts";
 
 export { readBreakText, type BreakText } from "./html-text.ts";
 

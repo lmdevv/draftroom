@@ -1405,8 +1405,12 @@ test("Stable port persists preferences across restarts, isolates tabs, enforces 
     await firstApp.close();
   }
 
-  // Restart with the same profile: stable port and localStorage preference must persist!
-  const restarted = await launchDesktop({ profileDir: profile, entry: testEntry });
+  // Restart without a port override: only the profile's saved port can bring the same origin back.
+  const restarted = await launchDesktop({
+    profileDir: profile,
+    entry: testEntry,
+    extraEnv: { DRAFTROOM_PORT: "" },
+  });
 
   try {
     const tab = await firstEditorPage(restarted);

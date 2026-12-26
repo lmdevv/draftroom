@@ -15,6 +15,7 @@ import {
   defaultShaderFill,
   descendants,
   DividerId,
+  findLostEdit,
   fontStack,
   freezeFill,
   genericFontFamilies,
@@ -28,6 +29,7 @@ import {
   LayerId,
   layerMatrix,
   layerModes,
+  lostEditReason,
   movableLayer,
   mulMatrix,
   needsColorEngine,
@@ -2136,6 +2138,9 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
     const changedIds = [...changed];
     const settled = settlePlan(file, design);
 
+    if (findLostEdit(file, design, settled, { changed, removed: [] }) !== undefined)
+      return yield* reject(lostEditReason);
+
     return {
       kind: "commit",
       design: settled,
@@ -2345,6 +2350,9 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
   }
 
   const settled = settlePlan(file, nextDesign);
+
+  if (findLostEdit(file, nextDesign, settled, { changed, removed }) !== undefined)
+    return yield* reject(lostEditReason);
 
   return {
     kind: "commit",

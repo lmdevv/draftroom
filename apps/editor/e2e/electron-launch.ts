@@ -32,10 +32,8 @@ export type LaunchDesktopOptions = {
   readonly extraEnv?: Readonly<Record<string, string>>;
 };
 
-/** Launch the real Electron shell with an isolated profile directory and sanitized env. */
-export async function launchDesktop(options: LaunchDesktopOptions): Promise<ElectronApplication> {
-  const desktopDir = resolve(import.meta.dirname, "../../desktop");
-  const executablePath = resolveElectronExecutable(desktopDir);
+/** Sanitized environment for an isolated profile. */
+function desktopEnv(options: LaunchDesktopOptions) {
   const env: Record<string, string> = {};
 
   for (const [key, value] of Object.entries(process.env)) {
@@ -44,6 +42,8 @@ export async function launchDesktop(options: LaunchDesktopOptions): Promise<Elec
   }
 
   env.DRAFTROOM_PROFILE = options.profileDir;
+  // Saved rooms belong to the app's port, so apps in parallel workers must not compete for one.
+  env.DRAFTROOM_PORT = String(41_800 + Number(process.env.TEST_PARALLEL_INDEX ?? 0));
 
   if (options.extraEnv !== undefined) {
     for (const [key, value] of Object.entries(options.extraEnv)) {
@@ -51,6 +51,14 @@ export async function launchDesktop(options: LaunchDesktopOptions): Promise<Elec
     }
   }
 
+  return env;
+}
+
+/** Launch the real Electron shell with an isolated profile directory and sanitized env. */
+export async function launchDesktop(options: LaunchDesktopOptions): Promise<ElectronApplication> {
+  const desktopDir = resolve(import.meta.dirname, "../../desktop");
+  const executablePath = resolveElectronExecutable(desktopDir);
+  const env = desktopEnv(options);
   const entry = options.entry ?? desktopDir;
 
   return await electron.launch({
@@ -64,21 +72,7 @@ export async function launchDesktop(options: LaunchDesktopOptions): Promise<Elec
 export function spawnSecondaryDesktop(options: LaunchDesktopOptions): Promise<number> {
   const desktopDir = resolve(import.meta.dirname, "../../desktop");
   const executablePath = resolveElectronExecutable(desktopDir);
-  const env: Record<string, string> = {};
-
-  for (const [key, value] of Object.entries(process.env)) {
-    if (key === "ELECTRON_RUN_AS_NODE" || value === undefined) continue;
-    env[key] = value;
-  }
-
-  env.DRAFTROOM_PROFILE = options.profileDir;
-
-  if (options.extraEnv !== undefined) {
-    for (const [key, value] of Object.entries(options.extraEnv)) {
-      env[key] = value;
-    }
-  }
-
+  const env = desktopEnv(options);
   const entry = options.entry ?? desktopDir;
 
   return new Promise((done, reject) => {

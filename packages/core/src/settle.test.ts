@@ -6,6 +6,7 @@ import {
   changeComponent,
   ColorTokenId,
   designToReplica,
+  findLostEdit,
   LayerId,
   newLayer,
   normalizeReplica,
@@ -146,5 +147,51 @@ it.effect("an override that keeps its token still follows it", () =>
     const settled = settleEdit(before, linked, true);
     assert.equal(copied(settled).overrides?.[label]?.fill?.fillToken, "brand");
     assert.equal(copied(settled, label).fillToken, "brand");
+  }),
+);
+
+it.effect("finds edits that an instance puts back", () =>
+  Effect.gen(function* () {
+    const before = yield* start;
+    const { layers } = activePage(before);
+    const child = copied(before, label);
+    const loose = newLayer(LayerId.make("loose"), "Text", box);
+
+    const lost = (next: readonly Layer[], changed: LayerId[], removed: LayerId[] = []) => {
+      const [first, ...rest] = before.pages;
+      const planned: DesignFile = { ...before, pages: [{ ...first, layers: next }, ...rest] };
+
+      return findLostEdit(before, planned, settleEdit(before, planned, false), {
+        changed,
+        removed,
+      });
+    };
+
+    const revise = (id: LayerId, patch: Partial<Layer>) =>
+      layers.map((layer) => (layer.id === id ? { ...layer, ...patch } : layer));
+
+    const without = layers.filter((layer) => layer.id !== child.id);
+    assert.equal(lost(without, [], [child.id]), child.id);
+    assert.equal(lost(revise(child.id, { name: "Mine" }), [child.id]), child.id);
+    assert.equal(lost(revise(child.id, { width: 500 }), [child.id]), child.id);
+    assert.equal(lost([...layers, { ...loose, parent: copy }], [loose.id]), loose.id);
+
+    assert.isUndefined(lost(revise(child.id, { text: "Mine", width: 500 }), [child.id]));
+    assert.isUndefined(lost(revise(copy, { x: 5, fill: "#ff0000" }), [copy]));
+    assert.isUndefined(lost(revise(label, { name: "Theirs" }), [label]));
+    assert.isUndefined(lost([...layers, loose], [loose.id]));
+
+    // Settling tidies a new instance. That is not a lost edit.
+    const second = { ...copied(before), id: LayerId.make("second"), variantProps: {} };
+    const inner = { ...child, id: LayerId.make("inner"), parent: second.id };
+    assert.isUndefined(lost([...layers, second, inner], [second.id, inner.id]));
+
+    assert.isUndefined(
+      lost(
+        layers.filter(({ id }) => id !== label),
+        [],
+        [label],
+      ),
+    );
   }),
 );

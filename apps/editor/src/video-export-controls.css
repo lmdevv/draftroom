@@ -1,0 +1,52 @@
+.video-export {
+  display: grid;
+  gap: 8px;
+}
+
+.video-export-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--ink-muted, #666);
+}
+
+.video-export-error {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.4;
+  background: var(--surface-warn, rgba(220, 38, 38, 0.08));
+  color: var(--ink-warn, #b91c1c);
+}
+
+.video-export-progress {
+  display: grid;
+  gap: 6px;
+}
+
+.video-export-progress progress {
+  width: 100%;
+  height: 6px;
+}
+
+.video-export-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.video-export-cancel {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--border, #d4d4d8);
+  background: transparent;
+  color: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
