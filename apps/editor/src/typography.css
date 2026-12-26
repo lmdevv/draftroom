@@ -22,6 +22,10 @@
 .type-field input {
   text-align: right;
 }
+.type-field input::placeholder {
+  color: var(--muted);
+  opacity: 0.75;
+}
 .type-emphasis {
   grid-column: 1 / -1;
   display: grid;

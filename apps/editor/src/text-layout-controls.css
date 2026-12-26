@@ -1,0 +1,19 @@
+.segments-field {
+  justify-content: space-between;
+  padding-right: 0;
+}
+.segments-field .segments {
+  flex: 0 1 132px;
+}
+.filler-text {
+  width: 100%;
+  margin-bottom: 10px;
+  padding: 7px;
+  background: var(--soft);
+  color: #242429;
+}
+.filler-text svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}

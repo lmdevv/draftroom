@@ -2,6 +2,7 @@ import { useContext } from "react";
 import { DesktopFonts } from "./desktop-bridge.ts";
 import "./typography.css";
 import {
+  automaticLineHeight,
   isTypeMetric,
   typeStyleOf,
   TypographyTokenId,
@@ -18,7 +19,10 @@ import { MetricInput, NumberField, SelectField, update, type Choice } from "./in
 import { FontMenu } from "./font-menu.tsx";
 import { collectFileFamilies } from "./font-menu-model.ts";
 import { useFontCapabilities } from "./font-inspector.ts";
+import { FormattingButton } from "./formatting-panel.tsx";
 import { TextDetailsPanel, UnderlineSection } from "./text-details.tsx";
+import { FillerTextButton, VerticalAlignControl } from "./text-layout-controls.tsx";
+import { OverflowFields } from "./text-overflow-fields.tsx";
 
 const weightOptions = [
   { value: "100", weight: 100, label: "100 Thin" },
@@ -52,24 +56,22 @@ const textDecorationOptions: readonly Choice<Typography["decoration"]>[] = [
   { value: "line-through", label: "Line-through" },
 ];
 
-const textOverflowOptions: readonly Choice<Typography["overflow"]>[] = [
-  { value: "visible", label: "Visible" },
-  { value: "clip", label: "Clip" },
-  { value: "ellipsis", label: "Ellipsis" },
-  { value: "clamp", label: "Clamp" },
-];
-
 function TypeMetricInput({
   label,
   field,
   value,
+  automatic,
   onCommit,
 }: {
   label: "Line height" | "Letter spacing";
   field: "lineHeight" | "letterSpacing";
   value: string;
+  /** Computed value shown while the field is empty, if it can be. */
+  automatic?: string;
   onCommit: (next: string) => void;
 }) {
+  const shown = value === "auto" ? "" : value;
+
   return (
     <label className="field type-field">
       <span>{label}</span>
@@ -77,60 +79,22 @@ function TypeMetricInput({
         type="text"
         aria-label={label}
         key={value}
-        defaultValue={value}
+        placeholder={automatic}
+        defaultValue={shown}
         onKeyDown={(e) => {
           if (e.key === "Enter") e.currentTarget.blur();
         }}
         onBlur={(e) => {
-          const next = e.currentTarget.value.trim();
+          const typed = e.currentTarget.value.trim();
+          const next = automatic !== undefined && typed === "" ? "auto" : typed;
 
-          if (!isTypeMetric(field, next)) {
-            e.currentTarget.value = value;
-
-            return;
-          }
-
-          e.currentTarget.value = next;
-
-          if (next !== value) onCommit(next);
-        }}
-      />
-    </label>
-  );
-}
-
-function MaxLinesInput({ value, onCommit }: { value: number; onCommit: (next: number) => void }) {
-  return (
-    <label className="field type-field">
-      <span>Max lines</span>
-      <input
-        type="number"
-        min={1}
-        max={1000}
-        step={1}
-        aria-label="Max lines"
-        key={value}
-        defaultValue={value}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") e.currentTarget.blur();
-        }}
-        onBlur={(e) => {
-          if (e.currentTarget.validity.badInput) {
-            e.currentTarget.value = String(value);
+          if (next !== "auto" && !isTypeMetric(field, next)) {
+            e.currentTarget.value = shown;
 
             return;
           }
 
-          const raw = e.currentTarget.value.trim();
-          const next = Number(raw);
-
-          if (raw === "" || !Number.isInteger(next) || next < 1 || next > 1000) {
-            e.currentTarget.value = String(value);
-
-            return;
-          }
-
-          e.currentTarget.value = String(next);
+          e.currentTarget.value = next === "auto" ? "" : next;
 
           if (next !== value) onCommit(next);
         }}
@@ -151,6 +115,7 @@ function TypeFields({
   tokens,
   activeTokenId,
   onSelectToken,
+  vertical,
 }: {
   value: TypeValue;
   change: (next: Typography) => void;
@@ -161,6 +126,8 @@ function TypeFields({
   tokens?: readonly TypographyToken[];
   activeTokenId?: TypographyTokenId;
   onSelectToken?: (id: TypographyTokenId) => void;
+  /** Vertical alignment of a layer. A token has none. */
+  vertical?: React.ReactNode;
 }) {
   const { typography } = value;
   const families = useContext(DesktopFonts);
@@ -251,6 +218,7 @@ function TypeFields({
         label="Line height"
         field="lineHeight"
         value={typography.lineHeight}
+        automatic={String(Number((value.fontSize * automaticLineHeight).toFixed(2)))}
         onCommit={(lineHeight) => change({ ...typography, lineHeight })}
       />
       <TypeMetricInput
@@ -265,6 +233,7 @@ function TypeFields({
         options={textAlignOptions}
         onChange={(align) => change({ ...typography, align })}
       />
+      {vertical}
       <SelectField
         label="Text transform"
         value={typography.transform}
@@ -277,18 +246,7 @@ function TypeFields({
         options={textDecorationOptions}
         onChange={(decoration) => change({ ...typography, decoration })}
       />
-      <SelectField
-        label="Text overflow"
-        value={typography.overflow}
-        options={textOverflowOptions}
-        onChange={(overflow) => change({ ...typography, overflow })}
-      />
-      {typography.overflow === "clamp" ? (
-        <MaxLinesInput
-          value={typography.lines}
-          onCommit={(lines) => change({ ...typography, lines })}
-        />
-      ) : null}
+      <OverflowFields label="Text overflow" typography={typography} onChange={change} />
       <TextDetailsPanel
         typography={typography}
         fontSize={value.fontSize}
@@ -303,11 +261,13 @@ function TypeFields({
 /** Local edits detach just this layer. Token edits stage the same fields until Save. */
 export function TypographyControls({
   layer,
+  rendered,
   tokens,
   design,
   googleFontsEnabled,
 }: {
   layer: Layer;
+  rendered: Layer | undefined;
   tokens: readonly TypographyToken[];
   design: DesignFile;
   googleFontsEnabled: boolean;
@@ -317,7 +277,10 @@ export function TypographyControls({
 
   return (
     <section>
-      <h2>Typography</h2>
+      <div className="fill-head">
+        <h2>Typography</h2>
+        <FormattingButton layer={layer} />
+      </div>
       <textarea
         aria-label="Text content"
         key={layer.text}
@@ -328,6 +291,7 @@ export function TypographyControls({
           if (text !== layer.text) update(layer.id, { text });
         }}
       />
+      <FillerTextButton layer={layer} rendered={rendered} />
       <TokenControls<TypographyTokenId, TypeValue>
         key={JSON.stringify([layer.id, layer.typographyToken])}
         kind="typography"
@@ -365,6 +329,7 @@ export function TypographyControls({
           {...(layer.typographyToken !== undefined && { activeTokenId: layer.typographyToken })}
           onSelectToken={(id) => session.typographyToken({ kind: "bind", id, layerId: layer.id })}
           size={<MetricInput field="fontSize" label="Size" layer={layer} />}
+          vertical={<VerticalAlignControl layer={layer} />}
         />
       </TokenControls>
     </section>

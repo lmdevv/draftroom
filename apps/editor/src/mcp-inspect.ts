@@ -62,7 +62,7 @@ function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherSty
   const stroke = overlay ? getComputedStyle(overlay) : box;
 
   const content = element.querySelector(
-    ":scope > .contents, :scope > .copy, :scope > .inline-text > .copy",
+    ":scope > .contents, :scope > .copy, :scope > .inline-text > .inline-lines > .copy",
   );
 
   const inner = content === null ? box : getComputedStyle(content);
