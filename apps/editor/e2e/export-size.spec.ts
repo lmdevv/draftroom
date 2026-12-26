@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 import { LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { zoomBy } from "./zoom.ts";
+import { menuItem, pick } from "./menu.ts";
 
 const print = {
   ...newLayer(LayerId.make("print"), "Rectangle", { x: 0, y: 0, width: 320, height: 160 }),
@@ -76,9 +77,10 @@ test("width and height link proportionally for files and PNG shortcuts without c
 
   expect(size).toEqual([206, 103]);
   await page.locator('[data-id="print"]').click({ button: "right" });
-  const menu = page.getByRole("group", { name: "Copy selection" });
-  await expect(menu.getByRole("button", { name: "Copy PNG" })).toContainText("103 px high");
+  await pick(page, "Copy as");
+  await expect(menuItem(page, "Copy as PNG")).toContainText("103 px high");
   await page.screenshot({ path: info.outputPath("print-menu.png") });
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await scale(page).selectOption("3");
   await expect(width(page)).toHaveValue("960");

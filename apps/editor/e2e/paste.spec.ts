@@ -22,6 +22,7 @@ import { Effect, Predicate } from "effect";
 import { expect, test, type Page } from "@playwright/test";
 import { createRemoteImageHandler, remoteImagePath } from "../server/remote-image.ts";
 import { zoomBy } from "./zoom.ts";
+import { pick } from "./menu.ts";
 
 function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -535,11 +536,11 @@ test("Copy clone tag escapes the selected ID and pastes a live file reference fr
   await page.screenshot({ path: info.outputPath("clone-inspector.png") });
   const title = object(page, "DESIGN & SOUND");
   await title.click({ button: "right" });
-  const menu = page.getByRole("group", { name: "Copy selection" });
+  const menu = page.getByRole("menu", { name: "Layer menu" });
   await expect(menu).toBeVisible();
   await page.screenshot({ path: info.outputPath("clone-menu.png") });
   await page.evaluate(() => navigator.clipboard.writeText(""));
-  await menu.getByRole("button", { name: "Copy clone tag" }).click();
+  await pick(page, "Copy as", "Copy clone tag");
   await expect(menu).toBeHidden();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(tag);
   await expect(button(page, "Undo")).toBeDisabled();

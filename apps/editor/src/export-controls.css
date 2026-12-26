@@ -4,6 +4,10 @@
   gap: 8px;
 }
 
+.export-saved {
+  font-size: 11px;
+}
+
 .export-fallback-note {
   margin: 0;
   padding: 6px 8px;

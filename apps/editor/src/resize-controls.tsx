@@ -9,18 +9,6 @@ const actions = [
   { action: "fill", name: "Fill container", key: "F", icon: Expand },
 ] as const;
 
-export function resizeShortcut(event: KeyboardEvent): ResizeAction | undefined {
-  if (
-    !(event.ctrlKey || event.metaKey) ||
-    !event.altKey ||
-    !event.shiftKey ||
-    event.getModifierState("AltGraph")
-  )
-    return undefined;
-
-  return actions.find((item) => event.code === "Key" + item.key)?.action;
-}
-
 export function ResizeControls({
   scene,
   members,

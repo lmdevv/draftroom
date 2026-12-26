@@ -1,13 +1,7 @@
 import { paintEditsAt, paintLayer, primaryIndex, orderedFills } from "./fill-stack.ts";
 import { Effect, Predicate, Result } from "effect";
 import { type GenerateHandle, GeneratePanel } from "./generate-panel.tsx";
-import {
-  type EditCommand,
-  editShortcut,
-  neighbor,
-  type TravelCommand,
-  travelShortcut,
-} from "./command-shortcuts.ts";
+import { neighbor } from "./neighbor.ts";
 import { placeArtwork } from "./generate-image.ts";
 import { imageTypes } from "./import-image.ts";
 import { isGradient } from "./gradients.ts";
@@ -56,10 +50,10 @@ import {
   Undo2,
   Grid2X2,
   Magnet,
-  GalleryVerticalEnd,
 } from "lucide-react";
 import {
   activePage,
+  apply,
   defaultShaderFill,
   editableRoots,
   isCommentThreadUnread,
@@ -94,16 +88,15 @@ import { Dashboard } from "./dashboard.tsx";
 import { Pages } from "./pages.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
 import { Canvas, fresh } from "./canvas.tsx";
+import { detachBranches, type TransferAction } from "./layer-transfer.ts";
 import {
-  detachBranches,
-  placementShortcut,
-  styleShortcut,
-  type TransferAction,
-} from "./layer-transfer.ts";
-import { useDeepSelection, useGoogleFontsPreference, useWheelSettings } from "./preferences.ts";
+  useDeepSelection,
+  useGoogleFontsPreference,
+  useNavigationPreferences,
+  useWheelSettings,
+} from "./preferences.ts";
 import { usePageGoogleFonts } from "./google-fonts-loader.ts";
 import { useNudgeSettings } from "./nudge.ts";
-import { resizeShortcut } from "./resize-controls.tsx";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
 import { freezeFill } from "./sizing.ts";
 import {
@@ -113,7 +106,7 @@ import {
   relativePose,
   relocate,
 } from "./hierarchy.ts";
-import { type FitTarget, nextZoom, fit } from "./viewport.ts";
+import { type FitTarget, nextZoom, fit, selectionBounds } from "./viewport.ts";
 import type { CopyCommit } from "./drag-copy.ts";
 import {
   ancestry,
@@ -126,19 +119,35 @@ import {
   type Scene,
 } from "./geometry.ts";
 import { arrowEdits, clippingEdits, navigate, protectionEdits } from "./selection.ts";
-import { Inspector, keys, Layers, Toolbar, type Tool } from "./panels.tsx";
+import { Inspector, Layers, Toolbar, type Tool } from "./panels.tsx";
 import { arrangementEdits, type Arrangement } from "./arrange.ts";
-import { stackShortcut } from "./stack-controls.tsx";
-import { arrangementShortcut } from "./arrange-controls.tsx";
+import { orderRoom } from "./stack-controls.tsx";
+import { arrangeCommands, matchCommand, orderCommands, type EditorCommand } from "./commands.ts";
+import {
+  EditorMenus,
+  type CommandAction,
+  type CommandActions,
+  type EditorMenu,
+} from "./editor-menus.tsx";
+import { MainMenuButton, ZoomMenuButton } from "./menu-buttons.tsx";
+import { ShortcutPanel } from "./shortcut-panel.tsx";
+import { ComponentsPanel, LeftPanel, ThemePanel, type LeftTab } from "./left-panel.tsx";
+import { useExportMemory } from "./export-memory.ts";
 import { textShortcuts } from "./typography.ts";
 import { McpConnection, type McpActivity } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
-import type { VideoExportOptions } from "./export-video.ts";
-import { layerSource, type CopyOptions, type LayerSource } from "./copy-layer.ts";
-import type { ExportSize } from "./export-size.ts";
-import { copyShortcut } from "./export-controls.tsx";
+import {
+  hasAnimatedLayers,
+  isVideoExportSupported,
+  type VideoExportOptions,
+} from "./export-video.ts";
+import { collectVisibleSubtree } from "./export-html.ts";
+import { prepareAnimatedGifs } from "./gif-frames.ts";
+import { layerSource, type CopyOptions, type LayerSource, type Paste } from "./copy-layer.ts";
+import { sizeLabel, type ExportSize } from "./export-size.ts";
+import type { ExportSectionRequest } from "./export-controls.tsx";
 import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
-import { changeInterface, interfaceShortcut, type InterfaceMode } from "./interface-mode.ts";
+import { changeInterface, type InterfaceMode } from "./interface-mode.ts";
 import { numericShortcut } from "./numeric-shortcuts.ts";
 import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
 import { DesktopMenu } from "./desktop-menu.tsx";
@@ -230,6 +239,7 @@ function Editor() {
   const nudge = useNudgeSettings();
   const deepSelection = useDeepSelection();
   const wheel = useWheelSettings();
+  const navigationPreferences = useNavigationPreferences();
   const googleFonts = useGoogleFontsPreference();
   const safariBrowser = useMemo(() => isSafariBrowser(navigator.userAgent), []);
 
@@ -343,6 +353,11 @@ function Editor() {
   const [navigation, navigateWithKey] = useReducer(navigationKeys, null);
   const [cssHost, setCssHost] = useState<HTMLDivElement | null>(null);
   const [scale, setScale] = useState<ExportSize>(2);
+  const [menu, setMenu] = useState<EditorMenu | null>(null);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [leftTab, setLeftTab] = useState<LeftTab>("design");
+  const [exportRequest, setExportRequest] = useState<ExportSectionRequest | null>(null);
+  const exportMemory = useExportMemory(directory.current.id);
   const main = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const images = useRef<HTMLInputElement>(null);
@@ -350,6 +365,18 @@ function Editor() {
   const layerName = useRef<HTMLInputElement>(null);
   const opacityEntry = useRef<OpacityEntry | undefined>(undefined);
   const temporaryNavigation = navigation?.mode ?? null;
+
+  const reduceAgentMotion = navigationPreferences.value.reduceAgentMotion;
+
+  useLayoutEffect(() => {
+    document.documentElement.toggleAttribute("data-reduce-agent-motion", reduceAgentMotion);
+  }, [reduceAgentMotion]);
+
+  const preferenceWarning = navigationPreferences.warning ?? exportMemory.warning;
+
+  useEffect(() => {
+    if (preferenceWarning !== null) session.reportNotice(preferenceWarning);
+  }, [preferenceWarning]);
 
   /** Any user-driven camera motion cancels viewport follow mode immediately. */
   const setCamera: typeof setCameraRaw = useCallback((next) => {
@@ -645,16 +672,6 @@ function Editor() {
     );
   });
 
-  const handleStageContextMenu = useEffectEvent((event: MouseEvent) => {
-    const stage = main.current;
-
-    if (stage === null || event.defaultPrevented || !collab.isCollaborative() || hasActiveGesture())
-      return;
-    event.preventDefault();
-    const rect = stage.getBoundingClientRect();
-    openCursorChat({ x: event.clientX - rect.left, y: event.clientY - rect.top });
-  });
-
   useEffect(() => {
     const stage = main.current;
 
@@ -666,12 +683,10 @@ function Editor() {
 
     stage.addEventListener("pointermove", handleStagePointerMove);
     stage.addEventListener("pointerleave", onLeave);
-    stage.addEventListener("contextmenu", handleStageContextMenu);
 
     return () => {
       stage.removeEventListener("pointermove", handleStagePointerMove);
       stage.removeEventListener("pointerleave", onLeave);
-      stage.removeEventListener("contextmenu", handleStageContextMenu);
     };
   }, []);
 
@@ -702,10 +717,23 @@ function Editor() {
   function zoom(factor: number) {
     const element = main.current;
 
-    if (element !== null)
-      setCamera(
-        zoomAt(camera, { x: element.clientWidth / 2, y: element.clientHeight / 2 }, factor),
-      );
+    if (element === null) return;
+    const middle = { x: element.clientWidth / 2, y: element.clientHeight / 2 };
+    const next = zoomAt(camera, middle, factor);
+
+    const bounds = navigationPreferences.value.zoomCentersSelection
+      ? selectionBounds(indexScene(sheet, element), selection)
+      : undefined;
+
+    setCamera(
+      bounds === undefined
+        ? next
+        : {
+            zoom: next.zoom,
+            x: middle.x - (bounds.x + bounds.width / 2) * next.zoom,
+            y: middle.y - (bounds.y + bounds.height / 2) * next.zoom,
+          },
+    );
   }
 
   function toggleBreakpointPreview(id: LayerId) {
@@ -951,69 +979,42 @@ function Editor() {
 
   const canDistribute = movable.length >= 3;
 
-  function travel(command: TravelCommand) {
-    if (command === "toggle-comments") {
-      if (!commentsHidden) {
-        setActiveThreadId(null);
-        setPendingComposer(null);
-      }
-
-      setCommentsHidden(!commentsHidden);
-    } else if (command === "next-page" || command === "previous-page") {
-      const target = neighbor(
-        design.pages,
-        design.pages.find((item) => item.id === design.activePageId),
-        command === "next-page" ? 1 : -1,
-      );
-
-      if (target === undefined || target.id === design.activePageId) return;
-
-      if (viewer) session.viewPage(target.id);
-      else session.pageCommand({ kind: "select", id: target.id });
-    } else {
-      const artboards = tree.children.get(null)?.filter(isVisibleArtboard) ?? [];
-      // A locked artboard can be selected, so look past the editable layers.
-      const chosen = sheet.layers.find((layer) => selection.has(layer.id));
-      const current = chosen && ancestry(tree, chosen.id).at(-1);
-
-      const next = neighbor(
-        artboards,
-        artboards.find((item) => item.id === (current?.id ?? chosen?.id)),
-        command === "next-artboard" ? 1 : -1,
-      );
-
-      if (next !== undefined) jump(next);
+  function toggleComments() {
+    if (!commentsHidden) {
+      setActiveThreadId(null);
+      setPendingComposer(null);
     }
+
+    setCommentsHidden(!commentsHidden);
   }
 
-  function runEdit(command: EditCommand) {
-    if (command === "create-image" || command === "create-vector") {
-      generator.current?.open(command === "create-image" ? "png" : "svg");
+  function turnPage(by: 1 | -1) {
+    const target = neighbor(
+      design.pages,
+      design.pages.find((item) => item.id === design.activePageId),
+      by,
+    );
 
-      return;
-    }
+    if (target === undefined || target.id === design.activePageId) return;
 
-    if (command === "wrap-frame") {
-      wrap("frame");
+    if (viewer) session.viewPage(target.id);
+    else session.pageCommand({ kind: "select", id: target.id });
+  }
 
-      return;
-    }
+  const artboards = tree.children.get(null)?.filter(isVisibleArtboard) ?? [];
 
-    if (first === undefined || selection.size !== 1) return;
+  function visitArtboard(by: 1 | -1) {
+    // A locked artboard can be selected, so look past the editable layers.
+    const chosen = sheet.layers.find((layer) => selection.has(layer.id));
+    const current = chosen && ancestry(tree, chosen.id).at(-1);
 
-    if (command === "toggle-absolute") {
-      if (axis(parent) !== undefined)
-        setAbsolute(first, flowAxis(parent, first) === undefined ? "flow" : "absolute");
-    } else if (command === "create-component") {
-      const plain = first.kind === "Frame" && first.group !== true;
+    const next = neighbor(
+      artboards,
+      artboards.find((item) => item.id === (current?.id ?? chosen?.id)),
+      by,
+    );
 
-      if (plain && first.componentId === undefined && first.variantOf === undefined)
-        session.component({ kind: "promote", id: first.id });
-    } else {
-      const root = ancestry(tree, first.id).find((item) => item.instanceOf !== undefined);
-
-      if (root !== undefined) session.component({ kind: "detach", id: root.id });
-    }
+    if (next !== undefined) jump(next);
   }
 
   function swapSelectionPaints() {
@@ -1080,6 +1081,98 @@ function Editor() {
     const scene = indexScene(sheet, main.current ?? undefined);
 
     return session.exportVideoSelection(scene, scene.byId.get(first.id) ?? first, options);
+  }
+
+  /** Copy one image of every selected layer in its place, without adding a frame to the document. */
+  function copyImage() {
+    if (selection.size === 1 || members.length === 0)
+      return exportSelection({ destination: "clipboard", format: "png", scale });
+
+    const layers = detachBranches(sheet, indexScene(sheet, main.current ?? undefined), members);
+    const detached = { ...sheet, layers };
+    const roots = layers.filter((layer) => layer.parent === null);
+    const command = wrapLayers(indexScene(detached), roots, fresh(), "frame");
+    const scene = indexScene(apply(detached, command));
+
+    return session.exportSelection(scene, scene.byId.get(command.frame.id) ?? command.frame, {
+      destination: "clipboard",
+      format: "png",
+      scale,
+    });
+  }
+
+  function showExport(request: ExportSectionRequest) {
+    setCommentsPanelOpen(false);
+
+    if (tool === "Frame") choose("Select");
+    showInterface("full");
+    setExportRequest(request);
+  }
+
+  /** Repeat the saved exports of the selected layers, or show the settings when there are none. */
+  async function exportSaved() {
+    if (members.length === 0) {
+      session.reportNotice("Select a layer to export it.");
+
+      return;
+    }
+
+    const exports = members.flatMap((layer) => {
+      const settings = exportMemory.find(layer.id);
+
+      return settings === undefined ? [] : [{ layer, settings }];
+    });
+
+    if (exports.length < members.length) {
+      if (members.length === 1) showExport({ kind: "open" });
+      else session.reportNotice("Export each of these layers once to choose its settings.");
+
+      return;
+    }
+
+    const scene = indexScene(sheet, main.current ?? undefined);
+
+    async function exportAgain({ layer, settings }: (typeof exports)[number]) {
+      if (settings.format !== "mp4")
+        await session.exportSelection(scene, scene.byId.get(layer.id) ?? layer, {
+          destination: "download",
+          ...settings,
+        });
+      else if (members.length === 1) showExport({ kind: "video", settings });
+      else session.reportNotice("Select " + layer.name + " alone to export its video.");
+    }
+
+    await Promise.all(exports.map(exportAgain));
+  }
+
+  async function startVideo() {
+    if (first === undefined || selection.size !== 1) {
+      session.reportNotice("Select one animated layer to export a video.");
+
+      return;
+    }
+
+    if (!isVideoExportSupported()) {
+      session.reportNotice("This browser cannot export videos.");
+
+      return;
+    }
+
+    const ticket = Symbol();
+    pendingTransfer.current = ticket;
+    const layers = collectVisibleSubtree(tree, first);
+    const animated = hasAnimatedLayers(layers, await prepareAnimatedGifs(layers));
+
+    if (pendingTransfer.current !== ticket) return;
+
+    if (!animated) {
+      session.reportNotice(first.name + " has no animated shader or GIF to export as a video.");
+
+      return;
+    }
+
+    const saved = exportMemory.find(first.id);
+    showExport({ kind: "video", settings: saved?.format === "mp4" ? saved : undefined });
   }
 
   function wrap(mode: "frame" | "flex" | "group") {
@@ -1180,11 +1273,11 @@ function Editor() {
     }
 
     if (action === "overlay" || action === "replace") {
-      const source = await session.readSource();
+      const paste = await session.readPaste();
 
-      if (source !== undefined && current()) {
+      if (paste !== undefined && current()) {
         const outcome = await session.pasteAt(
-          source,
+          paste.source,
           action,
           selection,
           indexScene(sheet, stage),
@@ -1390,38 +1483,71 @@ function Editor() {
     }
 
     if (viewer || data === null) return;
-    pendingTransfer.current = null;
     const plain = data.getData("text/plain");
 
+    const placed = place(
+      {
+        plain,
+        source: layerSource(plain, data.getData("text/html"), data.getData("image/svg+xml")),
+        files: Array.from(data.files),
+      },
+      stage,
+    );
+
+    if (placed) event.preventDefault();
+  });
+
+  /** Put clipboard contents on the page. Returns whether there was anything to use. */
+  function place({ plain, source, files }: Paste, stage: HTMLElement): boolean {
+    pendingTransfer.current = null;
+
     if (plain.startsWith(themeClipboardMarker)) {
-      event.preventDefault();
       session.pasteThemeText(plain);
 
-      return;
+      return true;
     }
 
-    const source = layerSource(plain, data.getData("text/html"), data.getData("image/svg+xml"));
+    if ((source.format === "html" || source.format === "unsupported") && files.length > 0) {
+      void addImages(files);
 
-    if ((source.format === "html" || source.format === "unsupported") && data.files.length > 0) {
-      event.preventDefault();
-      void addImages(Array.from(data.files));
-
-      return;
+      return true;
     }
 
-    if (source.format === "unsupported") return;
-    event.preventDefault();
+    if (source.format === "unsupported") return false;
 
     if (source.format === "native" || source.format === "figma") {
-      if (selection.size > 0 && members.length === 0) return;
+      if (selection.size > 0 && members.length === 0) return true;
       const at = toWorld(camera, { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
       void pasteBranchesFromClipboard(source, indexScene(sheet, stage), members, at);
 
-      return;
+      return true;
     }
 
     void addHtml(source.text, stage);
-  });
+
+    return true;
+  }
+
+  /** Paste from a menu, which has to read the clipboard itself. */
+  async function pasteClipboard() {
+    const stage = main.current;
+
+    if (stage === null) return;
+    const ticket = Symbol();
+    pendingTransfer.current = ticket;
+    const paste = await session.readPaste();
+
+    if (paste === undefined || pendingTransfer.current !== ticket) return;
+
+    if (!place(paste, stage)) session.reportNotice("Nothing to paste.");
+  }
+
+  function renameLayer() {
+    if (hasActiveGesture() || selection.size !== 1 || layerName.current === null) return;
+    showInterface("full");
+    layerName.current.focus();
+    layerName.current.select();
+  }
 
   const desktopActionsRef = useRef<Pick<
     NonNullable<ReturnType<typeof useDesktop>>,
@@ -1439,19 +1565,8 @@ function Editor() {
       if (!hasActiveGesture()) setDashboard((current) => !current);
     },
     renameSelection: () => {
-      if (
-        !viewer &&
-        !dashboard &&
-        !snapshotDialog &&
-        !hasActiveGesture() &&
-        !isEditing(document.activeElement) &&
-        selection.size === 1 &&
-        layerName.current !== null
-      ) {
-        showInterface("full");
-        layerName.current.focus();
-        layerName.current.select();
-      }
+      if (!viewer && !dashboard && !snapshotDialog && !isEditing(document.activeElement))
+        renameLayer();
     },
     pasteReplace: () => {
       if (
@@ -1546,6 +1661,370 @@ function Editor() {
     desktopFamilies: desktop?.families ?? noDesktopFamilies,
   });
 
+  const [selectedId] = selection;
+
+  /** The only selected layer, even when it is locked or hidden. */
+  const inspected = selection.size === 1 && selectedId ? tree.byId.get(selectedId) : undefined;
+
+  /** Commands that would interrupt a drag wait for its end. */
+  const idle = (run: () => void) => () => {
+    if (!hasActiveGesture()) run();
+  };
+
+  const pickTool = (next: Tool): CommandAction => ({
+    run: () => {
+      setShaderMenuOpen(false);
+      selectTool(next);
+    },
+  });
+
+  const openTab = (tab: LeftTab): CommandAction => ({
+    run: idle(() => {
+      showInterface("full");
+      setLeftTab(tab);
+    }),
+  });
+
+  const room = orderRoom(tree, members);
+
+  const reorder = (id: keyof typeof orderCommands): CommandAction => {
+    const direction = orderCommands[id];
+    const open = direction === "front" || direction === "forward" ? room.up : room.down;
+
+    return { run: () => order(direction), enabled: () => open };
+  };
+
+  const align = (id: keyof typeof arrangeCommands): CommandAction => {
+    const action = arrangeCommands[id];
+
+    return {
+      run: () => arrange(action),
+      enabled: () => canAlign && (action.mode !== "distribute" || canDistribute),
+    };
+  };
+
+  const transferring = (action: TransferAction, enabled: () => boolean): CommandAction => ({
+    run: () => {
+      void transfer(action);
+    },
+    enabled,
+  });
+
+  const copying = (options: CopyOptions, enabled: () => boolean): CommandAction => ({
+    run: idle(() => {
+      void exportSelection({ destination: "clipboard", ...options });
+    }),
+    enabled,
+  });
+
+  const protecting = (field: "locked" | "hidden", unlockAll: boolean) =>
+    protectionEdits(sheet.layers, selection, field, unlockAll);
+
+  const protect = (field: "locked" | "hidden", unlockAll = false): CommandAction => ({
+    run: idle(() => {
+      const edits = protecting(field, unlockAll);
+
+      if (edits.size > 0) session.dispatch({ kind: "change", edits });
+    }),
+    enabled: () => protecting(field, unlockAll).size > 0,
+  });
+
+  const visitSibling = (direction: "next" | "previous"): CommandAction => ({
+    run: () => setSelection(navigate(tree, selection, direction)),
+    enabled: () =>
+      selection.size > 0 && tool === "Select" && navigate(tree, selection, direction).size > 0,
+  });
+
+  const navigating = navigationPreferences.value;
+
+  const setting = (key: keyof typeof navigating): CommandAction => ({
+    run: () => navigationPreferences.update({ ...navigating, [key]: !navigating[key] }),
+    checked: () => navigating[key],
+  });
+
+  const chosen = () => members.length > 0;
+  const styled = () => members.some((layer) => layer.group !== true);
+  const single = () => selection.size === 1 && first !== undefined;
+
+  const instance =
+    first === undefined || selection.size !== 1
+      ? undefined
+      : ancestry(tree, first.id).find((item) => item.instanceOf !== undefined);
+
+  /** What each command does now. The menus and the keyboard run the same entry. */
+  const actions: CommandActions = {
+    "tool-select": pickTool("Select"),
+    "tool-hand": pickTool("Hand"),
+    "tool-frame": pickTool("Frame"),
+    "tool-rectangle": pickTool("Rectangle"),
+    "tool-ellipse": pickTool("Ellipse"),
+    "tool-pen": pickTool("Path"),
+    "tool-text": pickTool("Text"),
+    "tool-comment": {
+      ...pickTool("Comment"),
+      enabled: () => commentsState.canComment && (!viewer || collabViewer),
+    },
+    eyedropper: {
+      run: () => beginSample(viewer || selection.size === 0 ? "clipboard" : "fill"),
+    },
+    shaders: { run: idle(() => setShaderMenuOpen((open) => !open)) },
+    "create-image": { run: idle(() => generator.current?.open("png")) },
+    "create-vector": { run: idle(() => generator.current?.open("svg")) },
+    "place-image": { run: idle(() => images.current?.click()) },
+
+    dashboard: { run: idle(() => setDashboard(true)) },
+    "next-page": { run: idle(() => turnPage(1)) },
+    "previous-page": { run: idle(() => turnPage(-1)) },
+    "next-artboard": { run: idle(() => visitArtboard(1)), enabled: () => artboards.length > 0 },
+    "previous-artboard": {
+      run: idle(() => visitArtboard(-1)),
+      enabled: () => artboards.length > 0,
+    },
+    "cursor-chat": {
+      run: idle(() => {
+        const stage = main.current?.getBoundingClientRect();
+
+        openCursorChat(
+          menu === null || stage === undefined
+            ? undefined
+            : { x: menu.anchor.x - stage.left, y: menu.anchor.y - stage.top },
+        );
+      }),
+      enabled: () => collab.isCollaborative(),
+    },
+
+    "tab-design": openTab("design"),
+    "tab-components": openTab("components"),
+    "tab-theme": openTab("theme"),
+    "collapse-all": { run: collapseTree },
+    "hide-interface": { run: () => showInterface(changeInterface(interfaceMode, "hide")) },
+    "minimize-interface": { run: () => showInterface(changeInterface(interfaceMode, "minimize")) },
+    shortcuts: { run: () => setShortcutsOpen((open) => !open) },
+
+    "zoom-in": { run: () => stepZoom("in") },
+    "zoom-out": { run: () => stepZoom("out") },
+    "zoom-actual": { run: idle(() => zoom(1 / camera.zoom)) },
+    "zoom-fit": { run: idle(() => center("all")) },
+    "zoom-selection": { run: idle(() => center(selection)), enabled: () => selection.size > 0 },
+    "zoom-centers-selection": setting("zoomCentersSelection"),
+    "invert-zoom": {
+      run: () => wheel.update({ ...wheel.value, invert: !wheel.value.invert }),
+      checked: () => wheel.value.invert,
+      enabled: () => wheel.value.zoom,
+    },
+    "wheel-zoom": {
+      run: () => wheel.update({ ...wheel.value, zoom: !wheel.value.zoom }),
+      checked: () => wheel.value.zoom,
+    },
+    "right-click-pan": setting("rightClickPan"),
+
+    "pixel-grid": { run: () => setShowGrid((shown) => !shown), checked: () => showGrid },
+    "snap-pixels": { run: () => setSnapPixels((enabled) => !enabled), checked: () => snapPixels },
+    "layout-guides": {
+      run: idle(() => setShowGuides((shown) => !shown)),
+      checked: () => showGuides,
+    },
+    "multiplayer-cursors": {
+      run: () => setCursorsHidden((hidden) => !hidden),
+      checked: () => !cursorsHidden,
+    },
+    "show-comments": { run: idle(toggleComments), checked: () => !commentsHidden },
+    "reduce-agent-motion": setting("reduceAgentMotion"),
+
+    "select-all": { run: () => setSelection(navigate(tree, selection, "all")) },
+    "select-others": { run: () => setSelection(navigate(tree, selection, "others")) },
+    "select-parent": {
+      run: () => {
+        if (pendingComposer !== null) setPendingComposer(null);
+        else if (activeThreadId !== null) setActiveThreadId(null);
+        else if (tool !== "Select") clear();
+        else setSelection(navigate(tree, selection, "parent"));
+      },
+    },
+    "select-children": {
+      run: () => {
+        const children = navigate(tree, selection, "children");
+
+        if (children.size > 0) setSelection(children);
+      },
+      enabled: () => selection.size > 0 && tool === "Select",
+    },
+    "select-next": visitSibling("next"),
+    "select-previous": visitSibling("previous"),
+    "clear-selection": { run: clear },
+    "deep-selection": {
+      run: () => deepSelection.update(!deepSelection.enabled),
+      checked: () => deepSelection.enabled,
+    },
+
+    undo: { run: () => step(false), enabled: () => past.length > 0 },
+    redo: { run: () => step(true), enabled: () => future.length > 0 },
+    copy: transferring("copy", chosen),
+    "copy-link": {
+      run: () => {
+        if (selectedId !== undefined) copyLayerLink(selectedId);
+      },
+      enabled: () => selection.size === 1,
+    },
+    cut: transferring("cut", chosen),
+    paste: {
+      run: () => {
+        void pasteClipboard();
+      },
+    },
+    "paste-over": transferring("overlay", chosen),
+    "paste-replace": transferring("replace", chosen),
+    duplicate: { run: duplicate, enabled: chosen },
+    "copy-styles": transferring("copyStyles", () => selection.size === 1 && styled()),
+    "paste-styles": transferring("pasteStyles", styled),
+    delete: { run: remove, enabled: chosen },
+    rename: { run: renameLayer, enabled: single },
+    download: { run: session.download },
+
+    "bring-front": reorder("bring-front"),
+    "send-back": reorder("send-back"),
+    "move-forward": reorder("move-forward"),
+    "move-backward": reorder("move-backward"),
+    "toggle-hidden": protect("hidden"),
+    "toggle-locked": protect("locked"),
+    "unlock-all": protect("locked", true),
+
+    "align-left": align("align-left"),
+    "align-center": align("align-center"),
+    "align-right": align("align-right"),
+    "align-top": align("align-top"),
+    "align-middle": align("align-middle"),
+    "align-bottom": align("align-bottom"),
+    "distribute-horizontal": align("distribute-horizontal"),
+    "distribute-vertical": align("distribute-vertical"),
+
+    "frame-selection": { run: idle(() => wrap("frame")), enabled: () => canWrap },
+    "wrap-flex": { run: idle(() => wrap("flex")), enabled: () => canWrap },
+    "remove-flex": { run: idle(removeLayout), enabled: () => canRemoveLayout },
+    group: { run: idle(() => wrap("group")), enabled: () => canGroup },
+    ungroup: { run: idle(ungroup), enabled: () => canUngroup },
+    "fit-content": { run: () => resizeSelection("fit"), enabled: chosen },
+    "fill-container": { run: () => resizeSelection("fill"), enabled: chosen },
+    "toggle-absolute": {
+      run: idle(() => {
+        if (first !== undefined)
+          setAbsolute(first, flowAxis(parent, first) === undefined ? "flow" : "absolute");
+      }),
+      enabled: () => single() && axis(parent) !== undefined,
+    },
+    "clip-content": {
+      run: idle(() => session.dispatch({ kind: "change", edits: clippingEdits(members) })),
+      enabled: () => clippingEdits(members).size > 0,
+    },
+
+    "create-component": {
+      run: idle(() => {
+        if (first !== undefined) session.component({ kind: "promote", id: first.id });
+      }),
+      enabled: () =>
+        single() &&
+        first?.kind === "Frame" &&
+        first.group !== true &&
+        first.componentId === undefined &&
+        first.variantOf === undefined,
+    },
+    "detach-instance": {
+      run: idle(() => {
+        if (instance !== undefined) session.component({ kind: "detach", id: instance.id });
+      }),
+      enabled: () => instance !== undefined,
+    },
+    "swap-paints": { run: swapSelectionPaints, enabled: chosen },
+    "edit-gradient": { run: toggleGradient, enabled: () => hasGradient },
+
+    export: {
+      run: idle(() => {
+        void exportSaved();
+      }),
+    },
+    "export-video": {
+      run: idle(() => {
+        void startVideo();
+      }),
+      // The same keys align text right, unless the selection moves.
+      enabled: () =>
+        !members.some((layer) => layer.kind === "Text") ||
+        (first !== undefined && hasAnimatedLayers(collectVisibleSubtree(tree, first), new Map())),
+    },
+    "copy-png": {
+      run: idle(() => {
+        void copyImage();
+      }),
+      enabled: chosen,
+    },
+    "copy-tailwind": copying({ format: "tailwind" }, single),
+    "copy-react": copying({ format: "react" }, single),
+    "copy-css": copying({ format: "css" }, () => selection.size === 1),
+    "copy-clone": copying({ format: "clone" }, single),
+
+    "nudge-settings": {
+      run: () => {
+        flushSync(() => {
+          clear();
+          setCommentsPanelOpen(false);
+        });
+        showInterface("full");
+        document.querySelector<HTMLInputElement>('input[aria-label="Small nudge"]')?.focus();
+      },
+    },
+  };
+
+  /** Whether a key press may run a command in the current mode. */
+  function usable(command: EditorCommand) {
+    if (viewer && command.view !== true) return false;
+
+    // Selected text on the page copies as text.
+    if (
+      (command.id === "copy" || command.id === "cut") &&
+      window.getSelection()?.isCollapsed === false
+    )
+      return false;
+
+    return actions[command.id].enabled?.() !== false;
+  }
+
+  const openTreeMenu = useCallback((anchor: Point) => setMenu({ kind: "tree", anchor }), []);
+
+  /** Open the menu for the focused Layers row, the selected layer or the empty canvas. */
+  function openMenuFromKeyboard(focused: EventTarget | null) {
+    const stage = main.current;
+
+    if (stage === null || hasActiveGesture()) return;
+    const row = focused instanceof HTMLElement ? focused.closest<HTMLElement>("[data-row]") : null;
+    const rowLayer = sheet.layers.find((layer) => layer.id === row?.dataset.row);
+
+    if (row !== null && rowLayer !== undefined) {
+      const box = row.getBoundingClientRect();
+
+      if (!selection.has(rowLayer.id)) select(rowLayer, false);
+      setMenu({ kind: "tree", anchor: { x: box.left + 24, y: box.bottom } });
+
+      return;
+    }
+
+    const view = stage.getBoundingClientRect();
+
+    const box =
+      selectedId === undefined
+        ? undefined
+        : stage
+            .querySelector('.stage [data-id="' + CSS.escape(selectedId) + '"]')
+            ?.getBoundingClientRect();
+
+    setMenu({
+      kind: selection.size === 0 ? "canvas" : "layers",
+      anchor: {
+        x: Math.max(view.left, Math.min(box?.left ?? view.left + view.width / 2, view.right)),
+        y: Math.max(view.top, Math.min(box?.top ?? view.top + view.height / 2, view.bottom)),
+      },
+    });
+  }
+
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     const previous = opacityEntry.current;
 
@@ -1576,18 +2055,10 @@ function Editor() {
 
     if (desktop?.shortcut(e) === true) return;
 
-    if (!command && !e.altKey && e.shiftKey && e.code === "KeyM") {
+    if (key === "contextmenu" || (key === "f10" && e.shiftKey && !command && !e.altKey)) {
       e.preventDefault();
 
-      if (!e.repeat) setCursorsHidden((hidden) => !hidden);
-
-      return;
-    }
-
-    if (!command && !e.altKey && !e.shiftKey && e.key === "/" && collab.isCollaborative()) {
-      e.preventDefault();
-
-      if (!e.repeat && !hasActiveGesture()) openCursorChat();
+      if (!e.repeat) openMenuFromKeyboard(e.target);
 
       return;
     }
@@ -1599,225 +2070,10 @@ function Editor() {
       return;
     }
 
-    const destination = travelShortcut(e);
-
-    if (destination !== undefined) {
+    if (key === "escape" && !command && !e.altKey && !e.shiftKey && gradientEditing) {
       e.preventDefault();
 
-      if (!e.repeat && !hasActiveGesture()) travel(destination);
-
-      return;
-    }
-
-    if (viewer) {
-      if (command && e.shiftKey && !e.altKey && e.code === "KeyD") {
-        e.preventDefault();
-
-        if (!e.repeat && !hasActiveGesture()) setDashboard(true);
-
-        return;
-      }
-
-      if (!command && !e.altKey && !e.shiftKey && e.code === "KeyI") {
-        e.preventDefault();
-
-        if (!e.repeat) beginSample("clipboard");
-
-        return;
-      }
-
-      if (
-        command &&
-        !e.altKey &&
-        !e.shiftKey &&
-        key === "c" &&
-        members.length > 0 &&
-        window.getSelection()?.isCollapsed !== false
-      ) {
-        e.preventDefault();
-
-        if (!e.repeat) void transfer("copy");
-
-        return;
-      }
-
-      const reserved = navigationShortcut(e);
-      const modifier = key === "alt" || key === "control" || key === "meta" || key === "altgraph";
-
-      if ((reserved || modifier) && !e.repeat && !hasActiveGesture()) {
-        navigateWithKey(e);
-
-        if (key === "alt") setMeasuring(true);
-      }
-
-      if (reserved || (key === "alt" && navigation?.zoomCode != null)) {
-        e.preventDefault();
-
-        return;
-      }
-
-      if (!e.altKey && command !== e.shiftKey && (e.key === "'" || e.code === "Quote")) {
-        e.preventDefault();
-
-        if (!e.repeat) setShowGrid((enabled) => !enabled);
-
-        return;
-      }
-
-      if (!command && !e.altKey && e.shiftKey && e.code === "KeyG") {
-        e.preventDefault();
-
-        if (!e.repeat && !hasActiveGesture()) setShowGuides((shown) => !shown);
-
-        return;
-      }
-
-      const numeric = numericShortcut(e);
-
-      if (numeric !== undefined && numeric.kind === "zoom") {
-        e.preventDefault();
-
-        if (e.repeat || hasActiveGesture()) return;
-
-        if (numeric.target === "actual") zoom(1 / camera.zoom);
-        else center(numeric.target === "selection" ? selection : "all");
-
-        return;
-      }
-
-      const visibility = interfaceShortcut(e);
-
-      if (visibility !== undefined) {
-        e.preventDefault();
-
-        if (!e.repeat) showInterface(changeInterface(interfaceMode, visibility));
-
-        return;
-      }
-
-      if (!command && !e.shiftKey && e.altKey && e.code === "KeyL") {
-        e.preventDefault();
-
-        if (!e.repeat) collapseTree();
-
-        return;
-      }
-
-      const format = copyShortcut(e);
-
-      if (format !== undefined) {
-        if (first === undefined || selection.size !== 1) return;
-        e.preventDefault();
-
-        if (e.repeat || hasActiveGesture()) return;
-        const options: CopyOptions = format === "png" ? { format, scale } : { format };
-        void exportSelection({ destination: "clipboard", ...options });
-
-        return;
-      }
-
-      const arrow = offsets.get(e.key);
-
-      if (arrow !== undefined && !command && !e.altKey) {
-        const amount = e.shiftKey ? nudge.steps.large : nudge.steps.small;
-        setCamera((current) => ({
-          ...current,
-          x: current.x - arrow.x * amount,
-          y: current.y - arrow.y * amount,
-        }));
-        e.preventDefault();
-
-        return;
-      }
-
-      if (key === "+" || key === "=") stepZoom("in");
-      else if (key === "-") stepZoom("out");
-      else if ((command || e.shiftKey) && key === "escape") clear();
-      else if (command) {
-        if (key === "a") setSelection(navigate(tree, selection, e.shiftKey ? "others" : "all"));
-        else if (key === "s") session.download();
-        else return;
-      } else if (key === "escape" || key === "\\" || (key === "enter" && e.shiftKey)) {
-        if (pendingComposer !== null) setPendingComposer(null);
-        else if (activeThreadId !== null) setActiveThreadId(null);
-        else if (tool !== "Select") clear();
-        else setSelection(navigate(tree, selection, "parent"));
-      } else if (key === "enter" && selection.size > 0 && tool === "Select") {
-        const children = navigate(tree, selection, "children");
-
-        if (children.size > 0) setSelection(children);
-      } else if (key === "tab" && selection.size > 0 && tool === "Select") {
-        const nextSelection = navigate(tree, selection, e.shiftKey ? "previous" : "next");
-
-        if (nextSelection.size === 0) return;
-        setSelection(nextSelection);
-      } else if (key === "v") selectTool("Select");
-      else if (key === "h") selectTool("Hand");
-      else if (key === "c" && collabViewer && commentsState.canComment) selectTool("Comment");
-      else if (key === "backspace" || key === "delete") {
-        // Prevent Safari/WebKit from navigating back in history when Backspace is pressed on canvas.
-      } else return;
-
-      e.preventDefault();
-
-      return;
-    }
-
-    if (command && e.shiftKey && !e.altKey && e.code === "KeyD") {
-      e.preventDefault();
-
-      if (!e.repeat && !hasActiveGesture()) setDashboard(true);
-
-      return;
-    }
-
-    if (command && e.shiftKey && !e.altKey && e.code === "KeyK") {
-      e.preventDefault();
-
-      if (!e.repeat && !hasActiveGesture()) images.current?.click();
-
-      return;
-    }
-
-    if (!command && !e.altKey && !e.shiftKey && e.code === "KeyI") {
-      e.preventDefault();
-
-      if (!e.repeat) beginSample(selection.size === 0 ? "clipboard" : "fill");
-
-      return;
-    }
-
-    if (
-      command &&
-      !e.altKey &&
-      !e.shiftKey &&
-      (key === "c" || key === "x") &&
-      members.length > 0 &&
-      window.getSelection()?.isCollapsed !== false
-    ) {
-      e.preventDefault();
-
-      if (!e.repeat) void transfer(key === "x" ? "cut" : "copy");
-
-      return;
-    }
-
-    const resize = resizeShortcut(e);
-
-    if (resize !== undefined && selection.size > 0) {
-      e.preventDefault();
-
-      if (!e.repeat) resizeSelection(resize);
-
-      return;
-    }
-
-    const transferAction = placementShortcut(e) ?? styleShortcut(e);
-
-    if (transferAction !== undefined && selection.size > 0) {
-      e.preventDefault();
-
-      if (!e.repeat) void transfer(transferAction);
+      if (!e.repeat) toggleGradient();
 
       return;
     }
@@ -1837,51 +2093,22 @@ function Editor() {
       return;
     }
 
-    if ((command || e.shiftKey) && !e.altKey && (e.key === "'" || e.code === "Quote")) {
+    const match = matchCommand(e, usable, selection.size > 0);
+
+    if (match !== undefined) {
+      // Viewers keep the browser's own shortcuts, except the one that leaves the page in Safari.
+      if (viewer && !match.available && match.command.id !== "delete") return;
       e.preventDefault();
 
-      if (e.repeat) return;
-
-      if (command && e.shiftKey) setSnapPixels((enabled) => !enabled);
-      else setShowGrid((enabled) => !enabled);
-
-      return;
-    }
-
-    if (!command && !e.altKey && e.shiftKey && e.code === "KeyG") {
-      e.preventDefault();
-
-      if (!e.repeat && !hasActiveGesture()) setShowGuides((shown) => !shown);
-
-      return;
-    }
-
-    if (
-      !command &&
-      !e.altKey &&
-      !e.shiftKey &&
-      ((e.code === "KeyG" && hasGradient) || (key === "escape" && gradientEditing))
-    ) {
-      e.preventDefault();
-
-      if (!e.repeat) toggleGradient();
-
-      return;
-    }
-
-    const edit = editShortcut(e);
-
-    if (edit !== undefined) {
-      e.preventDefault();
-
-      if (!e.repeat && !hasActiveGesture()) runEdit(edit);
+      if (match.available && (!e.repeat || match.command.repeat === true))
+        actions[match.command.id].run();
 
       return;
     }
 
     const numeric = numericShortcut(e);
 
-    if (numeric !== undefined) {
+    if (numeric !== undefined && (numeric.kind === "zoom" || !viewer)) {
       if (numeric.kind === "opacity" && members.length === 0) return;
       e.preventDefault();
 
@@ -1894,139 +2121,13 @@ function Editor() {
           at: e.timeStamp,
           previous,
         });
-      } else if (numeric.target === "actual") zoom(1 / camera.zoom);
-      else center(numeric.target === "selection" ? selection : "all");
+      } else if (numeric.target === "actual") actions["zoom-actual"].run();
+      else actions[numeric.target === "selection" ? "zoom-selection" : "zoom-fit"].run();
 
       return;
     }
 
-    if (!command && !e.altKey && e.shiftKey && e.code === "KeyX" && members.length > 0) {
-      e.preventDefault();
-
-      if (!e.repeat) swapSelectionPaints();
-
-      return;
-    }
-
-    const visibility = interfaceShortcut(e);
-
-    if (visibility !== undefined) {
-      e.preventDefault();
-
-      if (!e.repeat) showInterface(changeInterface(interfaceMode, visibility));
-
-      return;
-    }
-
-    if (!command && !e.shiftKey && e.altKey && e.code === "KeyL") {
-      e.preventDefault();
-
-      if (!e.repeat) collapseTree();
-
-      return;
-    }
-
-    if (command && !e.shiftKey && !e.altKey && key === "r" && selection.size > 0) {
-      e.preventDefault();
-
-      if (!e.repeat && selection.size === 1 && !hasActiveGesture() && layerName.current !== null) {
-        showInterface("full");
-        layerName.current.focus();
-        layerName.current.select();
-      }
-
-      return;
-    }
-
-    if (command && e.shiftKey && (e.code === "KeyL" || (!e.altKey && e.code === "KeyH"))) {
-      e.preventDefault();
-
-      if (e.repeat || hasActiveGesture()) return;
-
-      const edits = protectionEdits(
-        sheet.layers,
-        selection,
-        e.code === "KeyL" ? "locked" : "hidden",
-        e.altKey,
-      );
-
-      if (edits.size > 0) session.dispatch({ kind: "change", edits });
-
-      return;
-    }
-
-    if (!command && e.shiftKey && (e.code === "KeyA" || (e.code === "KeyF" && !e.altKey))) {
-      e.preventDefault();
-
-      if (e.altKey) removeLayout();
-      else wrap(e.code === "KeyA" ? "flex" : "frame");
-
-      return;
-    }
-
-    if (
-      !command &&
-      !e.shiftKey &&
-      e.altKey &&
-      e.code === "KeyC" &&
-      !e.getModifierState("AltGraph")
-    ) {
-      if (e.repeat || hasActiveGesture()) return;
-      const edits = clippingEdits(members);
-
-      if (edits.size > 0) {
-        e.preventDefault();
-        session.dispatch({ kind: "change", edits });
-      }
-
-      return;
-    }
-
-    if (command && !e.altKey && (e.shiftKey ? key === "g" : key === "backspace")) {
-      if (canUngroup) {
-        e.preventDefault();
-
-        if (!e.repeat && !hasActiveGesture()) ungroup();
-      }
-
-      return;
-    }
-
-    const direction = stackShortcut(e);
-
-    if (direction !== undefined && selection.size > 0) {
-      e.preventDefault();
-      order(direction);
-
-      return;
-    }
-
-    const action = arrangementShortcut(e);
-
-    if (action !== undefined && canAlign) {
-      e.preventDefault();
-
-      if (!e.repeat) arrange(action);
-
-      return;
-    }
-
-    const format = copyShortcut(e);
-
-    if (format !== undefined) {
-      if (first === undefined || selection.size !== 1) return;
-      e.preventDefault();
-
-      if (e.repeat || hasActiveGesture()) return;
-
-      const options: CopyOptions = format === "png" ? { format, scale } : { format };
-
-      void exportSelection({ destination: "clipboard", ...options });
-
-      return;
-    }
-
-    if (command || e.altKey) {
+    if (!viewer && (command || e.altKey)) {
       const edits = textShortcuts(e, members);
 
       if (edits.size > 0) {
@@ -2035,17 +2136,16 @@ function Editor() {
 
         return;
       }
-
-      if (e.altKey) return;
     }
 
+    if (e.altKey) return;
     const arrow = offsets.get(e.key);
 
     if (arrow !== undefined) {
       const amount = e.shiftKey ? nudge.steps.large : nudge.steps.small;
       const delta = { x: arrow.x * amount, y: arrow.y * amount };
 
-      if (selection.size === 0) {
+      if (viewer || selection.size === 0) {
         if (command) return;
         setCamera((current) => ({ ...current, x: current.x - delta.x, y: current.y - delta.y }));
       } else {
@@ -2063,46 +2163,11 @@ function Editor() {
       return;
     }
 
-    if (key === "+" || key === "=") stepZoom("in");
-    else if (key === "-") stepZoom("out");
-    else if ((command || e.shiftKey) && key === "escape") clear();
-    else if (command) {
-      if (key === "g") {
-        if (e.repeat || hasActiveGesture()) return;
-
-        wrap("group");
-      } else if (key === "d") duplicate();
-      else if (key === "z" || key === "y") step(key === "y" || e.shiftKey);
-      else if (key === "a") setSelection(navigate(tree, selection, e.shiftKey ? "others" : "all"));
-      else if (key === "s") session.download();
-      else return;
-    } else {
-      const next = keys.get(key);
-
-      if (key === "escape" || key === "\\" || (key === "enter" && e.shiftKey)) {
-        if (pendingComposer !== null) setPendingComposer(null);
-        else if (activeThreadId !== null) setActiveThreadId(null);
-        else if (tool !== "Select") clear();
-        else setSelection(navigate(tree, selection, "parent"));
-      } else if (key === "enter" && selection.size > 0 && tool === "Select") {
-        const children = navigate(tree, selection, "children");
-
-        if (children.size > 0) setSelection(children);
-      } else if (key === "tab" && selection.size > 0 && tool === "Select") {
-        const nextSelection = navigate(tree, selection, e.shiftKey ? "previous" : "next");
-
-        if (nextSelection.size === 0) return;
-        setSelection(nextSelection);
-      } else if (key === "backspace" || key === "delete") remove();
-      else if (key === "s" && !e.shiftKey) {
-        if (!e.repeat && !hasActiveGesture()) setShaderMenuOpen((open) => !open);
-      } else if (next !== undefined) {
-        setShaderMenuOpen(false);
-        selectTool(next);
-      } else return;
+    // With text selected the same keys strike it through.
+    if (command && key === "s") {
+      session.download();
+      e.preventDefault();
     }
-
-    e.preventDefault();
   });
 
   useEffect(() => {
@@ -2172,6 +2237,27 @@ function Editor() {
     session.viewPage(id);
   }
 
+  function focusLayer(id: LayerId) {
+    const current = session.get().design;
+    const owner = current.pages.find((item) => item.layers.some((node) => node.id === id));
+
+    if (owner && owner.id !== current.activePageId) {
+      if (viewer) flushSync(() => session.viewPage(owner.id));
+      else flushSync(() => session.pageCommand({ kind: "select", id: owner.id }));
+    }
+
+    const node = session.get().sheet.layers.find((item) => item.id === id);
+
+    if (node) jump(node);
+  }
+
+  const zoomMenu = (
+    <ZoomMenuButton
+      expanded={menu?.kind === "zoom"}
+      open={(anchor) => setMenu({ kind: "zoom", anchor })}
+    />
+  );
+
   return (
     <>
       {dashboard && (
@@ -2224,19 +2310,12 @@ function Editor() {
         />
       )}
       <header>
-        {desktop ? (
-          <DesktopMenu desktop={desktop} design={design} />
-        ) : (
-          <button
-            className="brand"
-            title="My files (⌘ / Ctrl + Shift + D)"
-            aria-label="My files"
-            onClick={() => setDashboard(true)}
-          >
-            <GalleryVerticalEnd size={21} />
-            Draftroom
-          </button>
-        )}
+        {desktop ? <DesktopMenu desktop={desktop} design={design} /> : null}
+        <MainMenuButton
+          compact={desktop !== null}
+          expanded={menu?.kind === "main"}
+          open={(anchor) => setMenu({ kind: "main", anchor })}
+        />
         <input
           className="name"
           aria-label="Document name"
@@ -2552,58 +2631,82 @@ function Editor() {
           </button>
         </div>
       ) : null}
-      <aside className="left">
-        <Pages
-          design={design}
-          readOnly={viewer}
-          onCopyLink={copyPageLink}
-          change={
-            viewer
-              ? (command) => {
-                  if (command.kind === "select") selectViewerPage(command.id);
-                }
-              : session.pageCommand
-          }
-        />
-        <div className="layers-bar">
-          <h2>
-            <Stack />
-            Layers <span>{sheet.layers.length}</span>
-          </h2>
-          <ArtboardNavigator
-            key={page}
-            artboards={tree.children.get(null)?.filter(isVisibleArtboard) ?? []}
-            stage={main}
-            selection={selection}
-            jump={jump}
-          />
-          {tree.children.size > 1 ? (
-            <button
-              aria-label={allClosed ? "Expand all layers" : "Collapse all layers"}
-              aria-keyshortcuts={allClosed ? undefined : "Alt+L"}
-              title={allClosed ? "Expand all layers" : "Collapse all layers (Alt / Option L)"}
-              onClick={allClosed ? () => fold({ kind: "expand", page }) : collapseTree}
-            >
-              {allClosed ? <ChevronsUpDown /> : <ChevronsDownUp />}
-            </button>
-          ) : null}
-        </div>
-        {sheet.layers.length === 0 ? (
-          <p>{viewer ? "No layers on this page." : "Choose a tool and draw on the canvas."}</p>
-        ) : (
-          <Layers
-            readOnly={viewer}
-            key={design.activePageId}
-            folded={folded}
-            toggleFold={toggleFold}
+      <LeftPanel
+        tab={leftTab}
+        choose={setLeftTab}
+        readOnly={viewer}
+        components={
+          <ComponentsPanel
+            design={design}
             scene={tree}
-            selected={selection}
-            select={select}
-            reparent={reparent}
-            onCopyLink={copyLayerLink}
+            target={inspected}
+            editable={first !== undefined}
+            focusLayer={focusLayer}
           />
-        )}
-      </aside>
+        }
+        theme={
+          <ThemePanel
+            design={design}
+            scene={tree}
+            target={inspected}
+            editable={first !== undefined}
+          />
+        }
+        design={
+          <>
+            <Pages
+              design={design}
+              readOnly={viewer}
+              onCopyLink={copyPageLink}
+              change={
+                viewer
+                  ? (command) => {
+                      if (command.kind === "select") selectViewerPage(command.id);
+                    }
+                  : session.pageCommand
+              }
+            />
+            <div className="layers-bar">
+              <h2>
+                <Stack />
+                Layers <span>{sheet.layers.length}</span>
+              </h2>
+              <ArtboardNavigator
+                key={page}
+                artboards={artboards}
+                stage={main}
+                selection={selection}
+                jump={jump}
+              />
+              {tree.children.size > 1 ? (
+                <button
+                  aria-label={allClosed ? "Expand all layers" : "Collapse all layers"}
+                  aria-keyshortcuts={allClosed ? undefined : "Alt+L"}
+                  title={allClosed ? "Expand all layers" : "Collapse all layers (Alt / Option L)"}
+                  onClick={allClosed ? () => fold({ kind: "expand", page }) : collapseTree}
+                >
+                  {allClosed ? <ChevronsUpDown /> : <ChevronsDownUp />}
+                </button>
+              ) : null}
+            </div>
+            {sheet.layers.length === 0 ? (
+              <p>{viewer ? "No layers on this page." : "Choose a tool and draw on the canvas."}</p>
+            ) : (
+              <Layers
+                readOnly={viewer}
+                key={design.activePageId}
+                folded={folded}
+                toggleFold={toggleFold}
+                scene={tree}
+                selected={selection}
+                select={select}
+                reparent={reparent}
+                openMenu={openTreeMenu}
+              />
+            )}
+          </>
+        }
+      />
       <main
         ref={main}
         data-viewer-mode={viewer ? "true" : undefined}
@@ -2624,14 +2727,9 @@ function Editor() {
           gradientEditing={!viewer && gradientEditing && sample === null}
           commitCopies={commitCopies}
           key={design.activePageId}
-          exportScale={scale}
           resizeSelection={resizeSelection}
-          transfer={(action) => {
-            void transfer(action);
-          }}
-          copySelection={(options) => {
-            void exportSelection({ destination: "clipboard", ...options });
-          }}
+          rightClickPan={navigationPreferences.value.rightClickPan}
+          openMenu={(kind, anchor) => setMenu({ kind, anchor })}
           doc={sheet}
           tool={
             viewer
@@ -2653,7 +2751,6 @@ function Editor() {
           selection={selection}
           setSelection={setSelection}
           setCamera={setCamera}
-          copyLayerLink={copyLayerLink}
           choose={selectTool}
           onCommentClick={handleCommentCanvasClick}
         />
@@ -2770,6 +2867,7 @@ function Editor() {
               >
                 {Math.round(camera.zoom * 100)}%
               </button>
+              {zoomMenu}
               <button
                 type="button"
                 title="Zoom in"
@@ -2848,6 +2946,7 @@ function Editor() {
               >
                 {Math.round(camera.zoom * 100)}%
               </button>
+              {zoomMenu}
               <button title="Zoom in" aria-label="Zoom in" onClick={() => stepZoom("in")}>
                 <Plus />
               </button>
@@ -2936,22 +3035,7 @@ function Editor() {
         <DesktopFonts value={desktop?.families ?? []}>
           <Inspector
             readOnly={viewer}
-            focusLayer={(id) => {
-              const current = session.get().design;
-
-              const owner = current.pages.find((item) =>
-                item.layers.some((node) => node.id === id),
-              );
-
-              if (owner && owner.id !== current.activePageId) {
-                if (viewer) flushSync(() => session.viewPage(owner.id));
-                else flushSync(() => session.pageCommand({ kind: "select", id: owner.id }));
-              }
-
-              const node = session.get().sheet.layers.find((item) => item.id === id);
-
-              if (node) jump(node);
-            }}
+            focusLayer={focusLayer}
             design={design}
             cssHostRef={setCssHost}
             paintMode={{
@@ -2974,6 +3058,12 @@ function Editor() {
               setScale,
               onExport: exportSelection,
               onExportVideo: exportVideoSelection,
+              saved: first && exportMemory.find(first.id),
+              save: (settings) => {
+                if (first !== undefined) exportMemory.save(first.id, settings);
+              },
+              request: exportRequest,
+              answer: () => setExportRequest(null),
             }}
             breakpointPreview={breakpointPreview}
             toggleBreakpointPreview={toggleBreakpointPreview}
@@ -2996,6 +3086,17 @@ function Editor() {
             remove={remove}
           />
         </DesktopFonts>
+      )}
+      {shortcutsOpen ? <ShortcutPanel close={() => setShortcutsOpen(false)} /> : null}
+      {menu === null ? null : (
+        <EditorMenus
+          menu={menu}
+          actions={actions}
+          viewer={viewer}
+          count={selection.size}
+          pngDetail={sizeLabel(scale)}
+          close={() => setMenu(null)}
+        />
       )}
     </>
   );

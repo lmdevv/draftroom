@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect, type Schema } from "effect";
 import { readDesign } from "@draftroom/core";
+import { chooseLayer, showTab } from "./menu.ts";
 
 const tern =
   '<article layer-name="Tern" style="display:flex;gap:20px;padding:24px;width:416px;height:144px;background:#163744;border-radius:16px"><div layer-name="Marker" style="width:40px;height:96px;background:#63dec2;border-radius:8px"></div><p layer-name="Route" style="font-size:26px;color:#e9f6e9">Channel 12</p></article>';
@@ -45,11 +46,11 @@ test("Tern transfers colors, aliases, spacing, type and theme values using the a
   await button(page, "Create number variable").click();
   await field(page, "Number variable name").fill("Space / Wide");
   await button(page, "Save variable").click();
-  await button(page, "Route").click();
+  await chooseLayer(page, button(page, "Route"), "Theme");
   await button(page, "Create typography token").click();
   await field(page, "Typography token name").fill("Type / Label");
   await button(page, "Save token").click();
-  await button(page, "Tern").click();
+  await chooseLayer(page, button(page, "Tern"), "Theme");
   await button(page, "Create theme mode").click();
   await field(page, "Theme mode name").fill("Lagoon");
   await button(page, "Save mode").click();
@@ -102,6 +103,7 @@ test("Tern transfers colors, aliases, spacing, type and theme values using the a
   expect(await saved(page)).toEqual(empty);
   await button(page, "Redo").click();
   await page.reload();
+  await showTab(page, "Theme");
   await expect(field(page, "Document mode")).toHaveValue(mode);
   expect(await saved(page)).toEqual(imported);
   await addFrame(page);
@@ -125,6 +127,7 @@ test("a bad reference rejects the entire external file without adding an undo st
 }) => {
   await page.goto("/");
   await button(page, "New document").click();
+  await showTab(page, "Theme");
   const empty = await saved(page);
   const input = field(page, "Token JSON file");
 

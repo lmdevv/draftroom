@@ -15,6 +15,7 @@ import {
 } from "@draftroom/core";
 import { transformWithOxc } from "vite";
 import { button, enable, invoke } from "./mcp-client.ts";
+import { chooseLayer } from "./menu.ts";
 
 function saved(page: Page) {
   return page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
@@ -349,7 +350,7 @@ test("round-trips component modules with write_jsx_component, get_jsx_component,
     if (headingNode === undefined) throw new Error("Missing Heading slot");
 
     // Add a Compact variant on the created component via the inspector so update_props exercises variants too.
-    await button(page, "Metric Card").click();
+    await chooseLayer(page, button(page, "Metric Card"), "Components");
     await page.getByText("Add variant", { exact: true }).click();
     await field(page, "Variant axis").fill("Size");
     await field(page, "Default option").fill("Regular");

@@ -2,27 +2,6 @@ import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpToLine } from "lucide-react
 import type { LayerOrder, LayerId, Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 
-/** Match both bracket pairs and the arrow aliases, leaving text input and AltGr alone. */
-export function stackShortcut(event: KeyboardEvent): LayerOrder | undefined {
-  const command = event.ctrlKey || event.metaKey;
-
-  if (event.shiftKey || event.getModifierState("AltGraph")) return undefined;
-
-  if (event.altKey) {
-    if (command && event.key === "ArrowUp") return "forward";
-
-    if (command && event.key === "ArrowDown") return "backward";
-
-    return undefined;
-  }
-
-  if (event.key === "]" || event.code === "BracketRight") return command ? "forward" : "front";
-
-  if (event.key === "[" || event.code === "BracketLeft") return command ? "backward" : "back";
-
-  return undefined;
-}
-
 const orders = [
   { direction: "back", label: "Send to back", key: "[", icon: ArrowDownToLine },
   { direction: "backward", label: "Send backward", key: "[", icon: ArrowDown },
@@ -30,16 +9,11 @@ const orders = [
   { direction: "front", label: "Bring to front", key: "]", icon: ArrowUpToLine },
 ] as const;
 
-/** At a boundary all selected siblings may be flush against one end, even in separate branches. */
-export function StackControls({
-  scene,
-  members,
-  order,
-}: {
-  scene: Scene;
-  members: readonly Layer[];
-  order: (direction: LayerOrder) => void;
-}) {
+/**
+ * Which way the selected layers can still move. At a boundary all selected siblings may be flush
+ * against one end, even in separate branches.
+ */
+export function orderRoom(scene: Scene, members: readonly Layer[]) {
   const ids = new Set<LayerId>(members.map((layer) => layer.id));
   const parents = new Set(members.map((layer) => layer.parent));
   let up = false;
@@ -57,6 +31,20 @@ export function StackControls({
       previous = selected;
     }
   }
+
+  return { up, down };
+}
+
+export function StackControls({
+  scene,
+  members,
+  order,
+}: {
+  scene: Scene;
+  members: readonly Layer[];
+  order: (direction: LayerOrder) => void;
+}) {
+  const { up, down } = orderRoom(scene, members);
 
   if (!up && !down) return null;
 

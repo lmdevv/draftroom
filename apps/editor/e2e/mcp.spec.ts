@@ -16,6 +16,7 @@ import { expect, test } from "@playwright/test";
 import { Redacted, Schema } from "effect";
 import { transformWithOxc } from "vite";
 import { zoomBy } from "./zoom.ts";
+import { chooseLayer, showTab } from "./menu.ts";
 
 test("MCP reads live nested layers, measured styles, selection and viewport across document changes", async ({
   page,
@@ -2481,6 +2482,7 @@ test("MCP reads inherited color, typography and number bindings across pages and
     await expect(text).toHaveCSS("color", "rgb(204, 238, 221)");
     await expect(text).toHaveCSS("font-size", "34px");
     await page.screenshot({ path: info.outputPath("pine-night.png") });
+    await showTab(page, "Theme");
     await page.getByLabel("Frame mode", { exact: true }).selectOption("base");
     await expect(text).toHaveCSS("color", "rgb(33, 68, 51)");
     await expect(text).toHaveCSS("font-size", "26px");
@@ -2501,7 +2503,7 @@ test("MCP reads inherited color, typography and number bindings across pages and
     await button(page, "Undo").click();
     expect(await read()).toMatchObject(night);
     expect(await saved()).toBe(before);
-    await button(page, "Panel").click();
+    await chooseLayer(page, button(page, "Panel"), "Theme");
     await page.getByLabel("Document mode", { exact: true }).selectOption("base");
     await expect(text).toHaveCSS("font-size", "26px");
     expect(await invoke(client, "get_basic_info")).toMatchObject({

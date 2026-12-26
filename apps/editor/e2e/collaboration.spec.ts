@@ -3,6 +3,7 @@ import { Effect, Redacted } from "effect";
 import { fromSheet, LayerId, newLayer, readDesign, type DesignFile } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { createE2eDb, readE2eText } from "./collab-fixture.ts";
+import { pick } from "./menu.ts";
 import { zoomBy } from "./zoom.ts";
 
 function starterDoc(): DesignFile {
@@ -296,6 +297,17 @@ test.describe("multiplayer collaboration and live presence", () => {
       await chatInput.fill("Look at Card A");
       await chatInput.press("Enter");
       await expect(pageB.locator("[data-peer-chat]")).toHaveText("Look at Card A");
+
+      // The empty canvas offers it on right-click too, where the menu opened.
+      const canvasA = await box(pageA.locator("main"));
+      await pageA.mouse.click(canvasA.x + 60, canvasA.y + 200, { button: "right" });
+      await pick(pageA, "Cursor chat");
+      await expect(chatInput).toBeFocused();
+      const chatBox = await box(chatInput);
+      expect(Math.abs(chatBox.x - canvasA.x - 60)).toBeLessThan(40);
+      await chatInput.press("Escape");
+      await expect(chatInput).toHaveCount(0);
+      await pageA.getByRole("button", { name: "Card A", exact: true }).click();
 
       await pageB.screenshot({ path: info.outputPath("presence-overlay.png") });
 

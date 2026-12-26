@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign } from "@draftroom/core";
+import { chooseLayer } from "./menu.ts";
 
 const card =
   '<article layer-name="Card" style="display:flex;gap:16px;padding:24px;width:360px;height:140px;background:#163744;border-radius:16px"><p layer-name="Heading" style="font-size:28px;color:#e9f6e9">Bulletin</p></article>';
@@ -44,12 +45,12 @@ test("copies all token types, aliases, modes and overrides between files with co
   await field(page, "Number variable name").fill("Gap");
   await button(page, "Save variable").click();
 
-  await button(page, "Heading").click();
+  await chooseLayer(page, button(page, "Heading"), "Theme");
   await button(page, "Create typography token").click();
   await field(page, "Typography token name").fill("Title");
   await button(page, "Save token").click();
 
-  await button(page, "Card").click();
+  await chooseLayer(page, button(page, "Card"), "Theme");
   await button(page, "Create theme mode").click();
   await field(page, "Theme mode name").fill("Night");
   await button(page, "Save mode").click();

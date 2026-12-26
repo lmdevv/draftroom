@@ -1,6 +1,7 @@
 import { LayerId, newLayer, type Layer, type Sheet } from "@draftroom/core";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { zoomBy } from "./zoom.ts";
+import { pick } from "./menu.ts";
 
 const north: Layer = {
   ...newLayer(LayerId.make("north"), "Frame", { x: 0, y: 0, width: 380, height: 280 }),
@@ -282,9 +283,9 @@ test("the title is a selection and context target but stays out of copied markup
   await expect(button(page, "Select")).toHaveAttribute("aria-pressed", "true");
   await expect(button(page, "North")).toHaveAttribute("aria-pressed", "true");
   await title(page, "North").click({ button: "right" });
-  const menu = page.getByRole("group", { name: "Copy selection" });
+  const menu = page.getByRole("menu", { name: "Layer menu" });
   await expect(menu).toBeVisible();
-  await menu.getByRole("button", { name: "Copy React" }).click();
+  await pick(page, "Copy as", "Copy as React CSS");
   await expect(page.locator("output.status")).toHaveText("Copied React");
   const jsx = await page.evaluate(() => navigator.clipboard.readText());
   expect(jsx).toContain("Mint");

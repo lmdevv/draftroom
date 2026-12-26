@@ -1,0 +1,154 @@
+.left.left-tabbed {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.left-tabs {
+  display: flex;
+  flex-shrink: 0;
+  gap: 2px;
+  margin: 9px 8px 5px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--soft);
+}
+
+.left-tabs button {
+  flex: 1 1 auto;
+  height: 25px;
+  padding: 0 5px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.left-tabs button:hover:not(:disabled) {
+  background: transparent;
+  color: #242429;
+}
+
+.left-tabs button[aria-selected="true"],
+.left-tabs button[aria-selected="true"]:hover {
+  background: white;
+  color: #242429;
+  font-weight: 600;
+  box-shadow: 0 1px 3px #14122c1f;
+}
+
+.left-panels {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Hidden panels keep their size, because an element without layout forgets its scroll position. */
+.left-panel {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  padding: 0 8px;
+}
+
+.left-panel[data-open="false"] {
+  visibility: hidden;
+}
+
+.left-panel > section:not(.pages-section) {
+  margin: 0 -8px;
+}
+
+.left-empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 44px 14px;
+  text-align: center;
+}
+
+.left-empty > svg {
+  width: 26px;
+  height: 26px;
+  color: var(--muted);
+}
+
+.left-empty h2 {
+  margin: 6px 0 0;
+}
+
+.left-empty p {
+  padding: 0;
+}
+
+.left-action {
+  height: 30px;
+  margin-top: 8px;
+  padding: 0 14px;
+  background: #28282f;
+  color: white;
+}
+
+.left-action:hover:not(:disabled) {
+  background: #464653;
+}
+
+.token-list ul {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.token-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+}
+
+.token-list i {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  border-radius: 5px;
+  box-shadow: inset 0 0 0 1px #0000001f;
+}
+
+.token-list span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.token-list small {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* Small windows have no room for the layers. The other tabs cover the canvas while they are open. */
+@media (max-width: 730px) {
+  .left.left-tabbed {
+    display: none;
+  }
+
+  .left.left-tabbed:not([data-tab="design"]) {
+    display: flex;
+    position: fixed;
+    z-index: 10;
+    inset: 56px auto 0 0;
+    width: 232px;
+    background: white;
+    box-shadow: 0 12px 30px #15173324;
+  }
+}
+
+@media (max-width: 490px) {
+  .left.left-tabbed:not([data-tab="design"]) {
+    inset-block-start: 52px;
+  }
+}

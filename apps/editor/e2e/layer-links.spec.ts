@@ -3,6 +3,7 @@ import { Redacted } from "effect";
 import { fromSheet, LayerId, newLayer, PageId, type DesignFile } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { createE2eDb } from "./collab-fixture.ts";
+import { pick } from "./menu.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -48,9 +49,8 @@ test("copies and opens local layer and page links, brings target into view, and 
 
   // Copy layer link from the Layers sidebar right-click menu.
   await button(page, "Headline").click({ button: "right" });
-  const layerMenu = page.getByRole("dialog", { name: "Layer actions" });
-  await expect(layerMenu).toBeVisible();
-  await layerMenu.getByRole("button", { name: "Copy link" }).click();
+  await expect(page.getByRole("menu", { name: "Layer menu" })).toBeVisible();
+  await pick(page, "Copy link");
   await expect(page.getByRole("status")).toContainText("this browser only");
   const layerLink = await page.evaluate(() => navigator.clipboard.readText());
   expect(layerLink).toContain("#file=");
@@ -185,10 +185,7 @@ test("shared room links omit room tokens and resolve beside room auth fragments"
       await page.getByRole("button", { name: "Room Badge", exact: true }).click({
         button: "right",
       });
-      await page
-        .getByRole("dialog", { name: "Layer actions" })
-        .getByRole("button", { name: "Copy link" })
-        .click();
+      await pick(page, "Copy link");
       await expect(page.locator("output.status")).toContainText("access to this file");
 
       const copied = await page.evaluate(() => navigator.clipboard.readText());

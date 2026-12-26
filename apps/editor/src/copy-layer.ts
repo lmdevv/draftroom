@@ -58,13 +58,24 @@ type UnsanitizedClipboard = Pick<Clipboard, "readText"> & {
   }) => Promise<ClipboardItems>;
 };
 
+/** What a paste event carries, for commands that have no event of their own. */
+export type Paste = {
+  readonly plain: string;
+  readonly source: LayerSource;
+  readonly files: readonly File[];
+};
+
+function textPaste(plain: string): Paste {
+  return { plain, source: layerSource(plain), files: [] };
+}
+
 /** Menu and placement shortcuts have no ClipboardEvent data. Read only on user activation. */
-export const readLayerSource = Effect.fn("layer.readClipboard")(function* () {
+export const readPaste = Effect.fn("layer.readClipboard")(function* () {
   return yield* Effect.tryPromise({
     try: async () => {
       const clipboard: UnsanitizedClipboard = navigator.clipboard;
 
-      if (clipboard.read === undefined) return layerSource(await clipboard.readText());
+      if (clipboard.read === undefined) return textPaste(await clipboard.readText());
 
       let items: ClipboardItems;
 
@@ -76,18 +87,28 @@ export const readLayerSource = Effect.fn("layer.readClipboard")(function* () {
 
       const [item] = items;
 
-      if (item === undefined) return layerSource("");
+      if (item === undefined) return textPaste("");
 
       const read = async (type: string) =>
         item.types.includes(type) ? await (await item.getType(type)).text() : "";
 
-      const [plain, html, svg] = await Promise.all([
+      const image = item.types.find((type) => /^image\/(?!svg)/.test(type));
+
+      const [plain, html, svg, file] = await Promise.all([
         read("text/plain"),
         read("text/html"),
         read("image/svg+xml"),
+        image === undefined ? undefined : item.getType(image),
       ]);
 
-      return layerSource(plain, html, svg);
+      return {
+        plain,
+        source: layerSource(plain, html, svg),
+        files:
+          file === undefined
+            ? []
+            : [new File([file], "image." + file.type.slice(6), { type: file.type })],
+      };
     },
     catch: () => new ClipboardFailure(),
   });
