@@ -277,7 +277,7 @@ const callServer = Effect.fnUntraced(
               BrowserRequired: ({ requires }) => ({ code: "BrowserRequired", requires }),
               RemoteNodeNotFound: ({ nodeId }) => ({ code: "NodeNotFound", nodeId }),
               RemoteSearchScopeNotFound: () => ({ code: "SearchScopeNotFound" }),
-              RemoteInvalidEdit: ({ reason }) => ({ code: "InvalidEdit", reason }),
+              RemoteInvalidEdit: ({ code, reason }) => ({ code, reason }),
               RemoteInvalidStyle: ({ property }) => ({ code: "InvalidStyle", property }),
               SchemaError: () => ({ code: "InvalidEdit" }),
             }),
@@ -431,6 +431,11 @@ const edits: readonly Call[] = [
   ["create_artboard", { name: "Unsized", styles: { width: 390 } }],
   ["create_page", { name: "Appendix" }],
   ["update_pages", { updates: [{ pageId: "two", name: "Second" }] }],
+  // Page and component failures have their own codes.
+  ["update_pages", { updates: [{ pageId: "nope", name: "Lost" }] }],
+  ["arrange_pages", { order: ["nope"] }],
+  ["reset_overrides", { nodeIds: ["one"], slots: ["nope"] }],
+  ["update_props", { updates: [{ nodeId: "one", props: { Size: "Huge" } }] }],
   // Tokens and removal
   ["create_tokens", { tokens: [{ kind: "color", name: "Accent", value: "#ff8800" }] }],
   ["set_tokens", { updates: [{ kind: "color", id: "brand", value: "#0a0b0c" }] }],

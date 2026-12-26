@@ -755,8 +755,7 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
                   Match.tagsExhaustive({
                     BrowserRequired: ({ tool, requires, message }) =>
                       toolResult(true, { code: "BrowserRequired", tool, requires, message }),
-                    RemoteInvalidEdit: ({ reason }) =>
-                      toolResult(true, { code: "InvalidEdit", reason }),
+                    RemoteInvalidEdit: ({ code, reason }) => toolResult(true, { code, reason }),
                     RemoteInvalidStyle: ({ property }) =>
                       toolResult(true, { code: "InvalidStyle", property }),
                     InvalidPatchError: ({ reason }) =>

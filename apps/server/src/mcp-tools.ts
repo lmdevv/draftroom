@@ -14,7 +14,6 @@ import {
   decomposeOrthogonal,
   defaultShaderFill,
   descendants,
-  detachEditedTokens,
   DividerId,
   fontStack,
   freezeFill,
@@ -110,6 +109,8 @@ export class RemoteInvalidEdit extends Schema.TaggedError<
   RemoteInvalidEdit,
   { readonly brand: unique symbol }
 >()("RemoteInvalidEdit", {
+  /** The editor reports page and component failures under their own codes. */
+  code: Schema.Literals(["InvalidEdit", "InvalidPageEdit", "InvalidComponent"]),
   reason: Schema.String,
 }) {}
 
@@ -157,8 +158,11 @@ type PureScene = {
 
 const genericFontSet = new Set<string>(genericFontFamilies);
 
-function reject(reason: string): RemoteInvalidEdit {
-  return new RemoteInvalidEdit({ reason });
+function reject(
+  reason: string,
+  code: RemoteInvalidEdit["code"] = "InvalidEdit",
+): RemoteInvalidEdit {
+  return new RemoteInvalidEdit({ code, reason });
 }
 
 function freshLayerId(): LayerId {
@@ -1584,7 +1588,7 @@ function topArtboardsFor(design: DesignFile, ids: readonly LayerId[]): readonly 
 
 /** Settle an edit into a document that survives the room's normalization unchanged. */
 function settlePlan(before: DesignFile, design: DesignFile): DesignFile {
-  return design === before ? before : settleEdit(before, detachEditedTokens(before, design), false);
+  return design === before ? before : settleEdit(before, design, false);
 }
 
 function summarizeChangedNodes(
@@ -1720,7 +1724,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
 
   if (call.name === "update_pages") {
     const planned = yield* updatePages(file, call.arguments.updates).pipe(
-      Effect.mapError(({ reason }) => reject(reason)),
+      Effect.mapError(({ reason }) => reject(reason, "InvalidPageEdit")),
     );
 
     const design = settlePlan(file, planned);
@@ -1740,7 +1744,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
     );
 
     const planned = yield* arrangePages(file, order, call.arguments.removeDividerIds ?? []).pipe(
-      Effect.mapError(({ reason }) => reject(reason)),
+      Effect.mapError(({ reason }) => reject(reason, "InvalidPageEdit")),
     );
 
     const design = settlePlan(file, planned);
@@ -1840,7 +1844,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
           kind: "switch",
           id: update.nodeId,
           frame: match.id,
-        }).pipe(Effect.mapError(({ reason }) => reject(reason)));
+        }).pipe(Effect.mapError(({ reason }) => reject(reason, "InvalidComponent")));
       }
 
       for (const entry of slotOverrides) {
@@ -1849,7 +1853,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
           id: update.nodeId,
           slot: entry.slot,
           value: entry.value,
-        }).pipe(Effect.mapError(({ reason }) => reject(reason)));
+        }).pipe(Effect.mapError(({ reason }) => reject(reason, "InvalidComponent")));
       }
 
       if (!changed.includes(update.nodeId)) changed.push(update.nodeId);
@@ -1882,7 +1886,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
 
       if (call.arguments.slots === undefined && call.arguments.keys === undefined) {
         current = yield* changeComponent(current, { kind: "reset", id: nodeId }).pipe(
-          Effect.mapError(({ reason }) => reject(reason)),
+          Effect.mapError(({ reason }) => reject(reason, "InvalidComponent")),
         );
       } else {
         const found = findMainComponent(current, componentId);
@@ -1933,7 +1937,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
         if (call.arguments.keys !== undefined) command = { ...command, keys: call.arguments.keys };
 
         current = yield* changeComponent(current, command).pipe(
-          Effect.mapError(({ reason }) => reject(reason)),
+          Effect.mapError(({ reason }) => reject(reason, "InvalidComponent")),
         );
       }
 
@@ -1971,7 +1975,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
           kind: "link",
           id: owned.layer.id,
           link: call.arguments.link,
-        }).pipe(Effect.mapError(({ reason }) => reject(reason)));
+        }).pipe(Effect.mapError(({ reason }) => reject(reason, "InvalidComponent")));
 
     const design = settleEdit(file, planned, true);
 
