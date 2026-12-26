@@ -4,6 +4,7 @@ import { request as httpsRequest, type RequestOptions as HttpsRequestOptions } f
 import { isIP, type LookupFunction } from "node:net";
 import { Effect, Option, Predicate, Schema } from "effect";
 import type { Plugin } from "vite";
+import { detectHeicBrand } from "../src/heif-brand.ts";
 
 /** Same-origin endpoint path used as fallback for remote images without CORS headers. */
 export const remoteImagePath = "/api/fetch-image";
@@ -19,7 +20,16 @@ const defaultMaxRedirects = 5;
 
 const maxRequestBodyBytes = 8 * 1024;
 
-const allowedMimeTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
+const allowedMimeTypes = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/webp",
+  "image/gif",
+  "image/heic",
+  "image/heif",
+  "image/heic-sequence",
+  "image/heif-sequence",
+]);
 
 type AddressGuard = (address: string, family: 4 | 6) => boolean;
 
@@ -311,7 +321,7 @@ function detectImageMime(bytes: Uint8Array): string | undefined {
   )
     return "image/webp";
 
-  return undefined;
+  return detectHeicBrand(bytes);
 }
 
 function defaultLookup(hostname: string): Promise<readonly DnsRecord[]> {
@@ -369,7 +379,7 @@ function requestPinned(
       method: "GET",
       headers: {
         "User-Agent": "Draftroom",
-        Accept: "image/png,image/jpeg,image/webp,image/gif",
+        Accept: "image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif",
       },
       lookup: pinnedLookup(pinned),
     };
