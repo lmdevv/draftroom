@@ -49,19 +49,6 @@ const commands = [
   },
 ] as const;
 
-/** Match physical keys so an Option-generated character can still trigger its command. */
-export function arrangementShortcut(event: KeyboardEvent): Arrangement | undefined {
-  if (!event.altKey || event.metaKey || event.getModifierState("AltGraph")) return undefined;
-
-  return commands.find((item) => {
-    if (event.ctrlKey !== (item.mode === "distribute")) return false;
-
-    if (event.code === "Key" + item.key) return event.shiftKey === "shift" in item;
-
-    return "alias" in item && event.code === "Key" + item.alias && !event.shiftKey;
-  });
-}
-
 export type ArrangeControlsProps = {
   readonly distribute: boolean;
   readonly arrange: (action: Arrangement) => void;

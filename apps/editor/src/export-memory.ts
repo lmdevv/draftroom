@@ -1,0 +1,99 @@
+import { Schema } from "effect";
+import type { LayerId } from "@draftroom/core";
+import { pdfQualityPresets, type PdfQualityValue } from "./pdf-vector.ts";
+import { useLocalPreference } from "./preferences.ts";
+import { sizeLabel } from "./export-size.ts";
+
+const size = Schema.Union([
+  Schema.Literals([1, 2, 3]),
+  Schema.Struct({
+    axis: Schema.Literals(["width", "height"]),
+    pixels: Schema.Finite.check(Schema.isGreaterThan(0)),
+  }),
+]);
+
+const video = Schema.Struct({
+  format: Schema.Literal("mp4"),
+  scale: size,
+  duration: Schema.Finite.check(Schema.isGreaterThan(0)),
+  fps: Schema.Literals([24, 30, 60]),
+});
+
+/** Settings of a layer's last download, which the export shortcut repeats. */
+const settings = Schema.Union([
+  Schema.Struct({ format: Schema.Literals(["png", "jpeg", "webp", "avif"]), scale: size }),
+  Schema.Struct({
+    format: Schema.Literal("pdf"),
+    quality: Schema.Literals(["high", "medium", "low"] satisfies PdfQualityValue[]),
+  }),
+  Schema.Struct({
+    format: Schema.Literals(["tsx", "tailwind"]),
+    liveShaders: Schema.optionalKey(Schema.Boolean),
+  }),
+  Schema.Struct({ format: Schema.Literals(["html", "css", "svg"]) }),
+  video,
+]);
+
+export type SavedExport = typeof settings.Type;
+
+export type SavedVideo = typeof video.Type;
+
+const memoryPreference = {
+  key: "draftroom.export-settings.v1",
+  codec: Schema.fromJsonString(
+    Schema.Array(Schema.Struct({ file: Schema.String, layer: Schema.String, settings })),
+  ),
+  defaultValue: [],
+  readWarning: "Could not read export settings. Choose them again in Export.",
+  saveWarning: "Could not save export settings. They apply to this tab only.",
+};
+
+/** Older entries are dropped, because deleted layers and files never clear theirs. */
+const limit = 200;
+
+/** Remember how each layer was last exported. The document itself never changes. */
+export function useExportMemory(file: string) {
+  const { value, update, warning } = useLocalPreference(memoryPreference);
+
+  return {
+    warning,
+    find: (layer: LayerId): SavedExport | undefined =>
+      value.find((entry) => entry.layer === layer && entry.file === file)?.settings,
+    /** Save one set of settings for every exported layer. */
+    save: (layers: readonly LayerId[], next: SavedExport) =>
+      update(
+        [
+          ...layers.map((layer) => ({ file, layer, settings: next })),
+          ...value.filter(
+            (entry) => entry.file !== file || !layers.some((layer) => layer === entry.layer),
+          ),
+        ].slice(0, limit),
+      ),
+  };
+}
+
+/** Name saved settings the way the Export section does. */
+export function savedExportLabel(saved: SavedExport): string {
+  switch (saved.format) {
+    case "png":
+    case "jpeg":
+    case "avif":
+      return saved.format.toUpperCase() + " · " + sizeLabel(saved.scale);
+    case "webp":
+      return "WebP · " + sizeLabel(saved.scale);
+    case "pdf":
+      return "PDF · " + pdfQualityPresets[saved.quality].label;
+    case "tsx":
+      return "React TSX";
+    case "tailwind":
+      return "Tailwind TSX";
+    case "mp4":
+      return "MP4 · " + String(saved.duration) + " s";
+    case "html":
+    case "css":
+    case "svg":
+      return saved.format.toUpperCase();
+  }
+
+  return saved satisfies never;
+}

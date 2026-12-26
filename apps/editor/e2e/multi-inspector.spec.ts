@@ -10,6 +10,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { turnedCorner } from "../src/turned-corner.ts";
 import { button } from "./mcp-client.ts";
+import { showTab } from "./menu.ts";
 
 const block: Layer = {
   ...newLayer(LayerId.make("dune"), "Rectangle", { x: 10, y: 10, width: 200, height: 120 }),
@@ -316,6 +317,10 @@ test("mixed export preferences resolve to one setting and download each editable
   page.on("download", (file) => files.push(file.suggestedFilename()));
   await button(page, "Export 2 elements").click();
   await expect.poll(() => files.toSorted()).toEqual(["Dune.html", "Wave.html"]);
+  await page.keyboard.press("Control+Shift+e");
+  await expect
+    .poll(() => files.toSorted())
+    .toEqual(["Dune.html", "Dune.html", "Wave.html", "Wave.html"]);
   expect(await saved(page)).toEqual(original.layers);
 });
 
@@ -388,9 +393,11 @@ test("mixed overrides leave the main component unchanged and undo with the other
   page,
 }) => {
   await button(page, "Stack").click();
+  await showTab(page, "Components");
   await button(page, "Create component").click();
   await button(page, "Create instance").click();
   await expect(button(page, "Detach instance")).toBeVisible();
+  await showTab(page, "Design");
   const before = await saved(page);
   const instance = before.find((item) => item.instanceOf !== undefined);
 

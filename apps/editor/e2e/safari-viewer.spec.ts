@@ -10,6 +10,7 @@ import {
   type DesignFile,
   type Layer,
 } from "@draftroom/core";
+import { openFiles } from "./menu.ts";
 
 const safariMacUA =
   "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15";
@@ -305,7 +306,7 @@ test.describe("Safari viewing mode", () => {
 
     await expect(page.getByLabel("Document name")).toHaveAttribute("readonly", "");
     await expect(button(page, "Open document")).toBeVisible();
-    await expect(button(page, "My files")).toBeVisible();
+    await expect(button(page, "Main menu")).toBeVisible();
     await expect(button(page, "Zoom out")).toBeVisible();
     await expect(button(page, "Zoom in")).toBeVisible();
     await expect(button(page, "Zoom to fit")).toBeVisible();
@@ -435,7 +436,7 @@ test.describe("Safari viewing mode", () => {
     await expect(headline).toBeVisible();
 
     // Dashboard opens cleanly in read-only mode.
-    await button(page, "My files").click();
+    await openFiles(page);
     await expect(page.getByRole("dialog", { name: "Personal files" })).toBeVisible();
     await expect(button(page, "New file")).toHaveCount(0);
     await expect(button(page, "New folder")).toHaveCount(0);

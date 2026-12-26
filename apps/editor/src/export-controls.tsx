@@ -3,7 +3,7 @@ import { shared } from "./inspector-selection.ts";
 import type { useExportSettings } from "./export-settings.ts";
 import { Predicate } from "effect";
 import "./export-controls.css";
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { Download } from "lucide-react";
 import type { Layer } from "@draftroom/core";
 import { imageDimensions, sizeLabel, type ExportSize } from "./export-size.ts";
@@ -12,6 +12,9 @@ import { exportBounds } from "./hierarchy.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import type { ExportOptions, ExportRequest } from "./export-layer.ts";
 import { VideoExportControls, type VideoExportHandler } from "./video-export-controls.tsx";
+import { savedExportLabel, type SavedExport, type SavedVideo } from "./export-memory.ts";
+import { ariaShortcuts, describeCommand, shortcutLabel } from "./commands.ts";
+import { isMac } from "./editor-menus.tsx";
 import { isVectorPdfHostAvailable, pdfQualityPresets, type PdfQualityValue } from "./pdf-vector.ts";
 
 type Format = ExportOptions["format"] | "mp4";
@@ -36,28 +39,22 @@ const pdfQualities: readonly Choice<PdfQualityValue>[] = [
   { value: "low", label: pdfQualityPresets.low.label },
 ];
 
-export const codeChoices = [
+const codeChoices = [
   { format: "react", name: "React", key: "R" },
   { format: "tailwind", name: "Tailwind", key: "T" },
 ] as const;
 
+const pngCommand = describeCommand("copy-png");
+
 /** ARIA key shortcuts for copying the selected layer as a PNG. */
-export const pngKeyShortcuts = "Control+Shift+C Meta+Shift+C";
+const pngKeyShortcuts = pngCommand && ariaShortcuts(pngCommand);
 
 /** Accessible tooltip for PNG clipboard buttons at the active export scale. */
-export function pngCopyTitle(scale: ExportSize): string {
+function pngCopyTitle(scale: ExportSize): string {
   return "Copy PNG at " + sizeLabel(scale) + " (Ctrl or Command + Shift + C)";
 }
 
-/** Match physical copy shortcuts for PNG and code formats regardless of modifier-shifted characters. */
-export function copyShortcut(event: KeyboardEvent): "png" | "tailwind" | "react" | undefined {
-  if ((event.metaKey || event.ctrlKey) && event.shiftKey && !event.altKey)
-    return event.code === "KeyC" ? "png" : undefined;
-
-  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return undefined;
-
-  return codeChoices.find(({ key }) => event.code === "Key" + key)?.format;
-}
+const exportCommand = describeCommand("export");
 
 const exportFactors = { "1": 1, "2": 2, "3": 3 } as const;
 
@@ -73,7 +70,18 @@ const scales: readonly Choice<Scale>[] = [
 export type ExportControlsProps = ReturnType<typeof useExportSettings> & {
   readonly onExport: (request: ExportRequest) => Promise<void>;
   readonly onExportVideo: VideoExportHandler;
+  /** Settings of the selected layer's last download. */
+  readonly saved: SavedExport | undefined;
+  readonly save: (settings: SavedExport) => void;
+  /** Set when a shortcut asks for this section, until it has been answered. */
+  readonly request: ExportSectionRequest | null;
+  readonly answer: () => void;
 };
+
+/** Show the export settings, or start a video with the given ones. */
+export type ExportSectionRequest =
+  | { readonly kind: "open" }
+  | { readonly kind: "video"; readonly settings: SavedVideo | undefined };
 
 type Selection = {
   readonly layers: readonly Layer[];
@@ -145,12 +153,34 @@ export function ExportControls({
   setSettings,
   onExport,
   onExportVideo,
+  saved,
+  save,
+  request,
+  answer,
 }: ExportControlsProps & Selection) {
   const { format, scale, pdfQuality, liveShaders } = settings;
   const multiple = layers.length > 1;
   const [vectorPdfAvailable, setVectorPdfAvailable] = useState<boolean | null>(null);
   const [pending, setPending] = useState(false);
+  const [videoStart, setVideoStart] = useState<{ readonly settings: SavedVideo | undefined }>();
+  const section = useRef<HTMLElement>(null);
   const video = format === "mp4";
+
+  const respond = useEffectEvent((next: ExportSectionRequest) => {
+    if (next.kind === "video") {
+      setSettings({ format: "mp4" });
+      setVideoStart({ settings: next.settings });
+    }
+
+    section.current?.scrollIntoView({ block: "nearest" });
+
+    if (next.kind === "open") section.current?.querySelector("select")?.focus();
+    answer();
+  });
+
+  useEffect(() => {
+    if (request !== null) respond(request);
+  }, [request]);
 
   useEffect(() => {
     if (format !== "pdf") return undefined;
@@ -194,19 +224,19 @@ export function ExportControls({
           ? { format, liveShaders }
           : { format };
 
-  async function send(request: ExportRequest) {
+  async function send(options: ExportRequest) {
     if (pending) return;
     setPending(true);
 
     try {
-      await onExport(request);
+      await onExport(options);
     } finally {
       setPending(false);
     }
   }
 
   return (
-    <section>
+    <section ref={section} aria-label="Export">
       <h2>Export</h2>
       <div className="export-controls">
         <SelectField
@@ -230,6 +260,9 @@ export function ExportControls({
             stage={stage}
             scale={scale}
             onExportVideo={onExportVideo}
+            save={save}
+            start={videoStart}
+            started={() => setVideoStart(undefined)}
           />
         ) : null}
         {format === "pdf" ? (
@@ -266,6 +299,7 @@ export function ExportControls({
             disabled={pending}
             aria-busy={pending}
             onClick={() => {
+              save(download);
               void send({ destination: "download", ...download });
             }}
           >
@@ -274,6 +308,11 @@ export function ExportControls({
               ? "Export " + String(layers.length) + " elements"
               : "Download " + (fileType === "webp" ? "WebP" : fileType.toUpperCase())}
           </button>
+        ) : null}
+        {saved !== undefined && exportCommand !== undefined ? (
+          <p className="export-saved">
+            <kbd>{shortcutLabel(exportCommand, isMac)}</kbd> exports {savedExportLabel(saved)} again
+          </p>
         ) : null}
         {multiple ? null : (
           <fieldset className="copy-actions">

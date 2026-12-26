@@ -2,6 +2,7 @@ import { text } from "node:stream/consumers";
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { LayerId, activePage, newLayer, readDesign, type Sheet } from "@draftroom/core";
+import { chooseLayer, showTab } from "./menu.ts";
 
 const card = {
   ...newLayer(LayerId.make("pass"), "Frame", { x: 0, y: 0, width: 210, height: 96 }),
@@ -52,7 +53,7 @@ async function open(page: Page) {
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(sheet)),
   });
-  await button(page, "Pass").click();
+  await chooseLayer(page, button(page, "Pass"), "Components");
   await button(page, "Create component").click();
   await expect(page.getByRole("heading", { name: "Main component" })).toBeVisible();
 }
@@ -82,13 +83,14 @@ test("linked branches follow structural edits through nested components and acro
   const first = await create(page);
   await button(page, "Go to main component").click();
   const second = await create(page);
-  await button(page, "Tray").click();
+  await chooseLayer(page, button(page, "Tray"), "Components");
   await button(page, "Create component").click();
   await button(page, "Insert in frame").click();
-  await button(page, "Tray").click();
+  await chooseLayer(page, button(page, "Tray"), "Components");
   const nested = await create(page);
+  await showTab(page, "Design");
   await button(page, "Badge").dragTo(button(page, "Pass"));
-  await button(page, "Badge").last().click();
+  await chooseLayer(page, button(page, "Badge").last(), "Components");
   await change(page, "x", "56");
   await field(page, "Color").fill("#884422");
 
@@ -102,12 +104,15 @@ test("linked branches follow structural edits through nested components and acro
 
   await button(page, "Delete").click();
   await expect(nested.locator('[data-kind="Ellipse"]')).toHaveCount(0);
+  await showTab(page, "Design");
   await button(page, "Add page").click();
+  await showTab(page, "Components");
   await button(page, "Insert instance").click();
   await button(page, "Go to main component").click();
   await expect(field(page, "Layer name")).toHaveValue("Pass");
-  await button(page, "Title").last().click();
+  await chooseLayer(page, button(page, "Title").last(), "Components");
   await change(page, "Text content", "Bus");
+  await showTab(page, "Design");
   await button(page, "Switch to Page 2").click();
   await expect(page.locator(".camera .copy")).toHaveText("Bus");
 });
@@ -119,22 +124,23 @@ test("overrides survive unrelated edits, reload and individual or complete reset
   const first = await create(page);
   await button(page, "Go to main component").click();
   const second = await create(page);
-  await button(page, "Title").nth(1).click();
+  await chooseLayer(page, button(page, "Title").nth(1), "Components");
   await change(page, "Text content", "Local");
   await field(page, "Color").fill("#002299");
   await expect(first.locator(".copy")).toHaveText("Local");
   await expect(second.locator(".copy")).toHaveText("Transit");
+  await showTab(page, "Design");
   await page.locator(".row.chosen").getByLabel("Hide", { exact: true }).click();
   await expect(first.locator(".copy")).toHaveCount(0);
-  await button(page, "Pass").click();
+  await chooseLayer(page, button(page, "Pass"), "Components");
   await field(page, "Color").fill("#ddbb77");
-  await button(page, "Title").last().click();
+  await chooseLayer(page, button(page, "Title").last(), "Components");
   await change(page, "Text content", "Metro");
   await field(page, "Color").fill("#225522");
   await page.reload();
   await expect(first).toHaveCSS("background-color", "rgb(221, 187, 119)");
   await expect(second.locator(".copy")).toHaveText("Metro");
-  await button(page, "Pass instance").last().click();
+  await chooseLayer(page, button(page, "Pass instance").last(), "Components");
   await page.getByRole("button", { name: /Reset visibility/ }).click();
   await expect(first.locator(".copy")).toHaveText("Local");
   await page.getByRole("button", { name: /Reset text/ }).click();
@@ -170,7 +176,7 @@ test("variant and property controls drive the chosen layout, saved values and ty
   await field(page, "Show title").uncheck();
   await expect(instance.locator(".copy")).toHaveCount(0);
   await page.reload();
-  await button(page, "Pass instance").click();
+  await chooseLayer(page, button(page, "Pass instance"), "Components");
   await expect(field(page, "Size")).toHaveValue("Compact");
   await expect(field(page, "Show title")).not.toBeChecked();
   await field(page, "Show title").check();
@@ -196,28 +202,28 @@ test("detach and main deletion freeze resolved layers with independent undo and 
 }) => {
   await open(page);
   const first = await create(page);
-  await button(page, "Title").first().click();
+  await chooseLayer(page, button(page, "Title").first(), "Components");
   await change(page, "Text content", "Day pass");
   await button(page, "Detach instance").click();
   await expect(first.locator(".copy")).toHaveText("Day pass");
   await page.keyboard.press("Control+z");
-  await button(page, "Pass instance").click();
+  await chooseLayer(page, button(page, "Pass instance"), "Components");
   await expect(button(page, "Detach instance")).toBeVisible();
   await page.keyboard.press("Control+Shift+z");
-  await button(page, "Pass").click();
+  await chooseLayer(page, button(page, "Pass"), "Components");
   const second = await create(page);
-  await button(page, "Title").last().click();
+  await chooseLayer(page, button(page, "Title").last(), "Components");
   await change(page, "Text content", "Main");
   await expect(second.locator(".copy")).toHaveText("Main");
   await expect(first.locator(".copy")).toHaveText("Day pass");
-  await button(page, "Pass").click();
+  await chooseLayer(page, button(page, "Pass"), "Components");
   await button(page, "Delete").click();
   await expect(second.locator(".copy")).toHaveText("Main");
   expect(activePage(await saved(page)).layers.some((layer) => layer.instanceOf !== undefined)).toBe(
     false,
   );
   await page.keyboard.press("Control+z");
-  await button(page, "Title").last().click();
+  await chooseLayer(page, button(page, "Title").last(), "Components");
   await change(page, "Text content", "Restored");
   await expect(second.locator(".copy")).toHaveText("Restored");
   const download = page.waitForEvent("download");

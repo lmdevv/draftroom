@@ -1,5 +1,6 @@
 import { LayerId, newLayer } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
+import { openFiles } from "./menu.ts";
 
 function frame(name: string, x: number, fill: string) {
   return {
@@ -69,7 +70,7 @@ test("Harbor moves independent copies through nested folders and finds them from
   await title.fill("Harbor Print");
   await title.press("Enter");
   await page.reload();
-  await button(page, "My files").click();
+  await openFiles(page);
   await expect(button(page, "Posters")).toBeVisible();
   await button(page, "All files").click();
   await expect(button(page, "Open Harbor Print")).toHaveCount(0);
@@ -80,7 +81,7 @@ test("Harbor moves independent copies through nested folders and finds them from
   await button(page, "Open Harbor Book").click();
   await expect(button(page, "Bay")).toBeVisible();
   await expect(button(page, "Pier")).toBeVisible();
-  await button(page, "My files").click();
+  await openFiles(page);
   await button(page, "Posters").click();
   await button(page, "Open Harbor Print").click();
   await expect(button(page, "Bay")).toHaveCount(0);
@@ -91,7 +92,7 @@ test("a selected artboard stays on the cover through reload, new file and reopen
   page,
 }, info) => {
   await openHarbor(page);
-  await button(page, "My files").click();
+  await openFiles(page);
   const cover = page.getByLabel("Cover for Harbor Book");
   const preview = button(page, "Open Harbor Book");
   await expect(preview.locator('[data-name="Bay"]')).toBeVisible();
@@ -104,13 +105,13 @@ test("a selected artboard stays on the cover through reload, new file and reopen
   await button(page, "New file").click();
   await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
   await page.reload();
-  await button(page, "My files").click();
+  await openFiles(page);
   await expect(cover).toHaveValue("Pier");
   await page.screenshot({ path: info.outputPath("pier-cover.png") });
   await preview.click();
   await expect(button(page, "Bay")).toBeVisible();
   await page.reload();
-  await button(page, "My files").click();
+  await openFiles(page);
   await expect(cover).toHaveValue("Pier");
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -118,7 +119,7 @@ test("a selected artboard stays on the cover through reload, new file and reopen
 
 test("a failed working slot write restores the prior directory and file", async ({ page }) => {
   await openHarbor(page);
-  await button(page, "My files").click();
+  await openFiles(page);
   await button(page, "Select Harbor Book").click();
   await button(page, "Duplicate files").click();
   const before = await saved(page);
@@ -134,7 +135,7 @@ test("a failed working slot write restores the prior directory and file", async 
   expect(await saved(page)).toEqual(before);
   await page.reload();
   await expect(page.getByLabel("Document name")).toHaveValue("Harbor Book");
-  await button(page, "My files").click();
+  await openFiles(page);
   await button(page, "Open Harbor Book copy").click();
   await expect(page.getByLabel("Document name")).toHaveValue("Harbor Book copy");
 });
@@ -155,7 +156,7 @@ test("an interrupted file switch resumes from the working document commit point"
   page,
 }) => {
   await openHarbor(page);
-  await button(page, "My files").click();
+  await openFiles(page);
   await button(page, "Select Harbor Book").click();
   await button(page, "Duplicate files").click();
   await page.evaluate(() => {
@@ -172,7 +173,7 @@ test("an interrupted file switch resumes from the working document commit point"
   const staged = await saved(page);
   await page.reload();
   await expect(page.getByLabel("Document name")).toHaveValue("Harbor Book copy");
-  await button(page, "My files").click();
+  await openFiles(page);
   await expect(button(page, "Open Harbor Book")).toBeVisible();
   await page.evaluate(
     ({ raw, archive }) => {
@@ -184,7 +185,7 @@ test("an interrupted file switch resumes from the working document commit point"
   );
   await page.reload();
   await expect(page.getByLabel("Document name")).toHaveValue("Harbor Book");
-  await button(page, "My files").click();
+  await openFiles(page);
   await expect(button(page, "Open Harbor Book copy")).toBeVisible();
 });
 
@@ -206,7 +207,7 @@ test("undo and redo across New preserve both file identities, even after a stale
   await expect(other.locator("output.status")).toContainText("Files changed in another tab");
   expect(await saved(page)).toEqual(before);
   await page.reload();
-  await button(page, "My files").click();
+  await openFiles(page);
   await button(page, "Open Harbor Book").click();
   await expect(button(page, "Bay")).toBeVisible();
 });

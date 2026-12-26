@@ -1,13 +1,10 @@
 import { Struct } from "effect";
-import { ComponentControls } from "./component-controls.tsx";
 import { GridControls, GridCellControls } from "./grid-controls.tsx";
 import "./frame-controls.css";
 import "./layer-tree.css";
 import {
   memo,
   useId,
-  useLayoutEffect,
-  useRef,
   useState,
   type DragEvent,
   type ReactNode,
@@ -27,7 +24,6 @@ import {
   Frame,
   Group,
   Hand,
-  Link2,
   Lock,
   LockOpen,
   MessageCircle,
@@ -70,7 +66,7 @@ import { PageFillControls } from "./page-fill-controls.tsx";
 import { SelectionColorsControls } from "./selection-colors.tsx";
 import { StackControls } from "./stack-controls.tsx";
 import { ActiveMode } from "./token-controls.tsx";
-import { ThemeControls, currentMode } from "./theme-controls.tsx";
+import { currentMode } from "./theme-controls.tsx";
 import { NumberVariables } from "./number-variables.tsx";
 import { OtherStylesControls } from "./other-styles-controls.tsx";
 import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.tsx";
@@ -94,7 +90,7 @@ const icons = {
 
 export type Tool = keyof typeof icons;
 
-export const keys = new Map<string, Tool>([
+const keys = new Map<string, Tool>([
   ["v", "Select"],
   ["h", "Hand"],
   ["f", "Frame"],
@@ -160,7 +156,8 @@ type LayerProps = {
   selected: ReadonlySet<LayerId>;
   select: (layer: Layer, extend: boolean) => void;
   reparent: (id: LayerId, parent: LayerId | null) => void;
-  onCopyLink?: (layerId: LayerId) => void;
+  /** Open the layer menu at a point after making the row part of the selection. */
+  openMenu: (at: { readonly x: number; readonly y: number }) => void;
 };
 
 type Drop = { id: LayerId | null; edge: "inside" | "above" | "below" };
@@ -174,32 +171,11 @@ export const Layers = memo(function Layers({
   reparent,
   folded,
   toggleFold,
-  onCopyLink,
+  openMenu,
 }: LayerProps) {
   const containsSelection = foldedSelection(scene, selected, folded);
   const [dragging, setDragging] = useState<LayerId | null>(null);
   const [target, setTarget] = useState<Drop | undefined>(undefined);
-
-  const [layerMenu, setLayerMenu] = useState<{
-    readonly layerId: LayerId;
-    readonly x: number;
-    readonly y: number;
-  } | null>(null);
-
-  const layerMenuRef = useRef<HTMLDialogElement>(null);
-
-  useLayoutEffect(() => {
-    const menu = layerMenuRef.current;
-
-    if (layerMenu === null || menu === null) return;
-
-    if (!menu.matches(":popover-open")) menu.showPopover();
-    menu.style.left =
-      String(Math.max(0, Math.min(layerMenu.x, window.innerWidth - menu.offsetWidth))) + "px";
-    menu.style.top =
-      String(Math.max(0, Math.min(layerMenu.y, window.innerHeight - menu.offsetHeight))) + "px";
-    menu.querySelector("button")?.focus();
-  }, [layerMenu]);
 
   function endDrag() {
     setDragging(null);
@@ -319,6 +295,7 @@ export const Layers = memo(function Layers({
                   "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
                 }
                 aria-pressed={selected.has(id)}
+                data-row={id}
                 title={containsSelection.has(id) ? "Contains selection" : undefined}
                 draggable={!readOnly && !blockedBranch}
                 data-edge={edge}
@@ -326,10 +303,10 @@ export const Layers = memo(function Layers({
                 data-drop-target={isDropTarget ? "true" : undefined}
                 onClick={(e) => select(layer, e.shiftKey)}
                 onContextMenu={(event) => {
-                  if (onCopyLink === undefined) return;
                   event.preventDefault();
-                  select(layer, false);
-                  setLayerMenu({ layerId: layer.id, x: event.clientX, y: event.clientY });
+
+                  if (!selected.has(id)) select(layer, false);
+                  openMenu({ x: event.clientX, y: event.clientY });
                 }}
                 onDragStart={(e) => {
                   if (readOnly || blockedBranch) {
@@ -400,38 +377,6 @@ export const Layers = memo(function Layers({
         >
           Move to canvas
         </div>
-      ) : null}
-      {layerMenu !== null && onCopyLink !== undefined ? (
-        <dialog
-          ref={layerMenuRef}
-          className="layer-tree-menu"
-          popover="auto"
-          aria-label="Layer actions"
-          onToggle={(event) => {
-            if (event.newState === "closed") setLayerMenu(null);
-          }}
-        >
-          <button
-            type="button"
-            className="layer-tree-menu-item"
-            onKeyDown={(event) => {
-              event.stopPropagation();
-
-              if (event.key === "Escape") {
-                event.preventDefault();
-                layerMenuRef.current?.hidePopover();
-              }
-            }}
-            onClick={() => {
-              const targetId = layerMenu.layerId;
-              layerMenuRef.current?.hidePopover();
-              onCopyLink(targetId);
-            }}
-          >
-            <Link2 size={14} aria-hidden="true" />
-            Copy link
-          </button>
-        </dialog>
       ) : null}
     </>
   );
@@ -897,17 +842,6 @@ export function Inspector({
   const [selectedId] = selection;
   const target = selection.size === 1 && selectedId ? scene.byId.get(selectedId) : undefined;
 
-  const components =
-    selection.size === 0 || (target && (first || target.sourceNodeId)) ? (
-      <ComponentControls
-        key={target?.id}
-        design={design}
-        scene={scene}
-        layer={target}
-        focusLayer={focusLayer}
-      />
-    ) : null;
-
   const css =
     selection.size === 1 ? (
       <section className="css-inspector">
@@ -1135,12 +1069,10 @@ export function Inspector({
           </p>
           {selection.size > 0 ? <LayerVisibility scene={scene} selection={selection} /> : null}
         </section>
-        {components}
         {css}
         {selection.size === 0 ? (
           <>
             <PageFillControls page={activePage(design)} />
-            <ThemeControls design={design} />
             <section>
               <label className="canvas-option">
                 <input
@@ -1357,7 +1289,6 @@ export function Inspector({
           </div>
         ) : null}
       </section>
-      {components}
       {css}
       <ActiveMode value={theme}>
         <section>
@@ -1445,7 +1376,6 @@ export function Inspector({
                 onTogglePreview={() => toggleBreakpointPreview(id)}
               />
             ) : null}
-            {isFrame ? <ThemeControls design={design} frame={first} /> : null}
             <NumberVariables layer={first} variables={numberVariables ?? []} />
             {isFrame ? <GuideControls key={id} layer={first} visibility={guides} /> : null}
           </>

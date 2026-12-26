@@ -5,6 +5,7 @@ import { LayerId, newLayer, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { build, transformWithOxc } from "vite";
 import { zoomBy } from "./zoom.ts";
+import { menuItem, pick } from "./menu.ts";
 
 const card = {
   ...newLayer(LayerId.make("label"), "Frame", { x: 0, y: 0, width: 320, height: 128 }),
@@ -427,7 +428,7 @@ test("right-click copies the selected frame exactly like the inspector", async (
   const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
   const status = page.locator("output.status");
   const stampLayer = page.locator('[data-id="stamp"]');
-  const menu = page.getByRole("group", { name: "Copy selection" });
+  const menu = page.getByRole("menu", { name: "Layer menu" });
   const copy = (name: string) => page.getByRole("button", { name: "Copy " + name, exact: true });
   const text = () => page.evaluate(() => navigator.clipboard.readText());
   await scale(page).selectOption("1");
@@ -443,23 +444,28 @@ test("right-click copies the selected frame exactly like the inspector", async (
   const tailwind = await text();
   expect(react).not.toBe(tailwind);
   await stampLayer.click({ button: "right" });
-  await expect(menu.getByRole("button", { name: "Copy React" })).toBeFocused();
+  await expect(menuItem(page, "Copy")).toBeFocused();
+  await pick(page, "Copy as");
+  await expect(menuItem(page, "Copy as PNG")).toBeFocused();
   await page.screenshot({ path: info.outputPath("selection-copy.png") });
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(menu).toBeHidden();
   await stampLayer.click({ button: "right" });
-  await menu.getByRole("button", { name: "Copy React" }).click();
+  await pick(page, "Copy as", "Copy as React CSS");
   await expect(menu).toBeHidden();
   await expect(status).toHaveText("Copied React");
   expect(await text()).toBe(react);
   await stampLayer.click({ button: "right" });
+  await pick(page, "Copy as");
+  await expect(menuItem(page, "Copy as PNG")).toBeFocused();
   await page.keyboard.press("ArrowDown");
-  await expect(menu.getByRole("button", { name: "Copy Tailwind" })).toBeFocused();
+  await expect(menuItem(page, "Copy as Tailwind")).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(status).toHaveText("Copied Tailwind");
   expect(await text()).toBe(tailwind);
   await stampLayer.click({ button: "right" });
-  await menu.getByRole("button", { name: "Copy PNG" }).click();
+  await pick(page, "Copy as", "Copy as PNG");
   await expect(status).toHaveText("Copied PNG");
   expect((await clipboardPng(page)).equals(image)).toBe(true);
   await stampLayer.click({ button: "right" });
@@ -477,21 +483,27 @@ test("right-click copies the selected frame exactly like the inspector", async (
   await expect(stampLayer).toHaveCount(0);
 });
 
-test("right-click leaves unrelated layers, multiple selections and inline editing alone", async ({
+test("right-click takes over an unrelated layer, keeps a multiple selection and leaves inline editing alone", async ({
   page,
 }) => {
   await open(page);
   const titleLayer = page.locator('[data-id="title"]');
   const stampLayer = page.locator('[data-id="stamp"]');
-  const menu = page.getByRole("group", { name: "Copy selection" });
+  const menu = page.getByRole("menu", { name: "Layer menu" });
   const ink = page.getByRole("button", { name: "Ink", exact: true });
   await ink.click();
   await titleLayer.click({ button: "right" });
-  await expect(menu).toHaveCount(0);
-  await expect(ink).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: title.name, exact: true }).click({ modifiers: ["Shift"] });
+  await expect(menu).toBeVisible();
+  await expect(ink).toHaveAttribute("aria-pressed", "false");
+  const words = page.getByRole("button", { name: title.name, exact: true });
+  await expect(words).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
+  await ink.click({ modifiers: ["Shift"] });
   await stampLayer.click({ button: "right" });
-  await expect(menu).toHaveCount(0);
+  await expect(menuItem(page, "Copy 2 layers")).toBeVisible();
+  await expect(words).toHaveAttribute("aria-pressed", "true");
+  await expect(ink).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Escape");
   await titleLayer.dblclick();
   const input = page.getByLabel("Edit on canvas");
   await input.click({ button: "right" });
@@ -517,9 +529,11 @@ test("copy shortcuts respect text editing and selection boundaries, and denied w
   await expect(page.getByRole("button", { name: "Copy React" })).toHaveCount(0);
   await page.keyboard.press("Alt+r");
   await page.keyboard.press("Alt+t");
-  await page.keyboard.press("Control+Shift+c");
-  await page.keyboard.press("Meta+Shift+c");
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("untouched");
+  // One picture can hold several layers, unlike the code formats.
+  await page.keyboard.press("Control+Shift+c");
+  await expect(page.locator("output.status")).toHaveText("Copied PNG");
+  await page.evaluate(() => navigator.clipboard.writeText("untouched"));
   await page.route("/", async (route) => {
     const response = await route.fetch();
     await route.fulfill({
@@ -551,7 +565,7 @@ test("PNG copy shortcut uses the selected scale on canvas and from the copy menu
   const saved = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
   const status = page.locator("output.status");
   const stampLayer = page.locator('[data-id="stamp"]');
-  const menu = page.getByRole("group", { name: "Copy selection" });
+  const menu = page.getByRole("menu", { name: "Layer menu" });
   const inspectorPng = page.getByRole("button", { name: "Copy PNG", exact: true });
   const pngTitle = "Copy PNG at 3× (Ctrl or Command + Shift + C)";
   const pngShortcuts = "Control+Shift+C Meta+Shift+C";
@@ -584,9 +598,9 @@ test("PNG copy shortcut uses the selected scale on canvas and from the copy menu
 
   await stampLayer.click({ button: "right" });
   await expect(menu).toBeVisible();
-  const menuPng = menu.getByRole("button", { name: "Copy PNG", exact: true });
+  await pick(page, "Copy as");
+  const menuPng = menuItem(page, "Copy as PNG");
   await expect(menuPng).toHaveAttribute("aria-keyshortcuts", pngShortcuts);
-  await expect(menuPng).toHaveAttribute("title", pngTitle);
   await expect(menuPng).toContainText("PNG");
   await expect(menuPng).toContainText("3×");
   await page.screenshot({ path: info.outputPath("keys-png.png") });

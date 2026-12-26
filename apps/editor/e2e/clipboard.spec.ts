@@ -1,6 +1,7 @@
 import { activePage, LayerId, newLayer, readDesign, type Sheet } from "@draftroom/core";
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
+import { menuItem, pick } from "./menu.ts";
 
 const source = {
   ...newLayer(LayerId.make("sand"), "Frame", { x: 0, y: 0, width: 320, height: 260 }),
@@ -178,10 +179,9 @@ test("context menu copy and cut create independent, editable snapshots and prese
   await open(page);
   await button(page, "Trip").click();
   await object(page, "Trip").click({ button: "right" });
-  const menu = page.getByRole("group", { name: "Copy selection" });
-  await expect(menu.getByRole("button", { name: "Cut layers" })).toBeVisible();
+  await expect(menuItem(page, "Cut")).toBeVisible();
   await page.screenshot({ path: info.outputPath("clip-menu.png") });
-  await menu.getByRole("button", { name: "Copy layers" }).click();
+  await pick(page, "Copy");
   await expect(status(page)).toHaveText("Copied layers");
   await object(page, "Trip").dblclick();
   const editing = page.getByLabel("Edit on canvas");
@@ -193,7 +193,7 @@ test("context menu copy and cut create independent, editable snapshots and prese
   await expect(text).toHaveText("BAY TRIP");
   await expect(object(page, "Pass").locator('[data-name="Trip"]')).toHaveText("ISLAND");
   await text.click({ button: "right" });
-  await menu.getByRole("button", { name: "Cut layers" }).click();
+  await pick(page, "Cut");
   await expect(text).toHaveCount(0);
   await button(page, "Trip").click();
   const name = page.getByLabel("Layer name", { exact: true });

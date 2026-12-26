@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
+import { chooseLayer } from "./menu.ts";
 
 const poster = `<article layer-name="Lantern" style="display:flex;width:440px;height:180px;background:#222222">
   <div layer-name="Paper" style="width:110px;height:180px;background:#777777"></div>
@@ -166,7 +167,7 @@ test("edits P3 gradient stops, shadows, text strokes and bound tokens", async ({
   await page.screenshot({ path: info.outputPath("token-p3.png") });
   await button(page, "Save token").click();
   await expect(layer(page, "Title")).toHaveCSS("color", "color(display-p3 1 0 0.251234)");
-  await button(page, "Lantern").click();
+  await chooseLayer(page, button(page, "Lantern"), "Theme");
   expect(await source(page, "Download theme CSS")).toContain("color(display-p3 1 0 0.251234)");
 });
 

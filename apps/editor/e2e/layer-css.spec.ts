@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 
 import { comparePixels } from "./compare-pixels.ts";
+import { pick } from "./menu.ts";
 
 const folio =
   '<article layer-name="Folio" style="display:flex;width:420px;height:240px;padding:20px;gap:12px;background:#f9ebdd">' +
@@ -145,8 +146,8 @@ test("the canvas menu, preview and downloaded CSS agree without changing the doc
   await button(page, "Emblem").click();
   const before = await saved(page);
   await layer(page, "Emblem").click({ button: "right" });
-  const menu = page.getByRole("group", { name: "Copy selection" });
-  await menu.getByRole("button", { name: "Copy CSS" }).click();
+  const menu = page.getByRole("menu", { name: "Layer menu" });
+  await pick(page, "Copy as", "Copy as CSS");
   await expect(menu).toBeHidden();
   await expect(page.locator("output.status")).toHaveText("Copied CSS");
   await button(page, "Inspect CSS").click();

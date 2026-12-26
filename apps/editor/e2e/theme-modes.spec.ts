@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { Effect } from "effect";
 import { readDesign } from "@draftroom/core";
+import { chooseLayer, showTab } from "./menu.ts";
 
 const beacon =
   '<section layer-name="Beacon" style="display:flex;flex-direction:column;gap:16px;padding:28px;width:376px;height:224px;border-radius:24px;background:#eee9db"><article layer-name="Signal" style="display:flex;width:320px;height:72px;background:#f47e42;border-radius:14px;padding:12px"><p layer-name="Heading" style="color:#143749;font-size:30px">Lake bulletin</p></article><p layer-name="Caption" style="color:#ce6635;font-size:16px">North shore · 06:30</p></section>';
@@ -56,11 +57,11 @@ async function start(page: Page) {
   await button(page, "Create number variable").click();
   await field(page, "Number variable name").fill("Rhythm");
   await button(page, "Save variable").click();
-  await button(page, "Heading").click();
+  await chooseLayer(page, button(page, "Heading"), "Theme");
   await button(page, "Create typography token").click();
   await field(page, "Typography token name").fill("Title");
   await button(page, "Save token").click();
-  await button(page, "Beacon").click();
+  await chooseLayer(page, button(page, "Beacon"), "Theme");
   const day = await createMode(page, "Day");
   const night = await createMode(page, "Night");
   await button(page, "Edit color token").click();
@@ -71,13 +72,13 @@ async function start(page: Page) {
   await change(page, "Variable value", "32");
   await button(page, "Save variable").click();
   await expect(board(page).locator(contents)).toHaveCSS("gap", "32px");
-  await button(page, "Heading").click();
+  await chooseLayer(page, button(page, "Heading"), "Theme");
   await button(page, "Edit typography token").click();
   await change(page, "Token font size", "24");
   await field(page, "Text overflow").selectOption("clamp");
   await button(page, "Save token").click();
   await expect(board(page).locator(heading)).toHaveCSS("font-size", "24px");
-  await button(page, "Beacon").click();
+  await chooseLayer(page, button(page, "Beacon"), "Theme");
 
   return { day, night };
 }
@@ -123,7 +124,7 @@ test("Beacon siblings share tokens but switch nested artwork independently throu
   await expect(board(page)).toHaveCSS("background-color", nightColor);
   await expect(morning.locator(heading)).toHaveCSS("font-size", "30px");
   expect(await saved(page)).toEqual(after);
-  await button(page, "Morning").click();
+  await chooseLayer(page, button(page, "Morning"), "Theme");
   await field(page, "Document mode").selectOption(night);
   await expect(morning).toHaveCSS("background-color", baseColor);
   await field(page, "Frame mode").selectOption("inherit");
@@ -134,18 +135,18 @@ test("explicit Base boundaries, rename, override reset and confirmed deletion pr
   page,
 }, info) => {
   const { night } = await start(page);
-  await button(page, "Signal").click();
+  await chooseLayer(page, button(page, "Signal"), "Theme");
   await field(page, "Frame mode").selectOption("base");
   await expect(board(page).locator(heading)).toHaveCSS("font-size", "30px");
   await field(page, "Frame mode").selectOption("inherit");
   await expect(board(page).locator(heading)).toHaveCSS("font-size", "24px");
-  await button(page, "Beacon").click();
+  await chooseLayer(page, button(page, "Beacon"), "Theme");
   await button(page, "Edit color token").click();
   await button(page, "Reset to Base").click();
   await expect(board(page)).toHaveCSS("background-color", baseColor);
   await expect(board(page).locator(contents)).toHaveCSS("gap", "32px");
   await button(page, "Undo").click();
-  await button(page, "Beacon").click();
+  await chooseLayer(page, button(page, "Beacon"), "Theme");
   await button(page, "Rename theme mode").click();
   await field(page, "Theme mode name").fill(" day ");
   await button(page, "Save mode").click();
@@ -182,7 +183,7 @@ test("downloaded CSS resets typography, spacing and color across nested theme sc
   const themes = await (await download).path();
   await button(page, "Inspect CSS").click();
   const panel = await field(page, "Layer CSS").inputValue();
-  await button(page, "Heading").click();
+  await chooseLayer(page, button(page, "Heading"), "Theme");
   const title = await field(page, "Layer CSS").inputValue();
   const offline = await browser.newPage();
 
@@ -221,6 +222,7 @@ test("an unselected canvas can define the document default and create new tokens
   page,
 }) => {
   await page.goto("/");
+  await showTab(page, "Theme");
   await button(page, "New document").click();
   await button(page, "Create theme mode").click();
   await field(page, "Theme mode name").fill("Base");

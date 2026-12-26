@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
 import { Download, X } from "lucide-react";
 import type { Layer } from "@draftroom/core";
 import { imageDimensions, type ExportSize } from "./export-size.ts";
@@ -13,6 +13,7 @@ import {
 import { exportBounds } from "./hierarchy.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import { useRenderedSize } from "./resize-controls.tsx";
+import type { SavedVideo } from "./export-memory.ts";
 import "./video-export-controls.css";
 
 const fpsChoices: readonly Choice<"24" | "30" | "60">[] = [
@@ -20,6 +21,8 @@ const fpsChoices: readonly Choice<"24" | "30" | "60">[] = [
   { value: "30", label: "30 FPS" },
   { value: "60", label: "60 FPS" },
 ];
+
+const frameRates = { "24": 24, "30": 30, "60": 60 } as const;
 
 /** Callback contract for running a cancellable MP4 export from the inspector panel. */
 export type VideoExportHandler = (options: VideoExportOptions) => Promise<void>;
@@ -30,11 +33,19 @@ export function VideoExportControls({
   stage,
   scale,
   onExportVideo,
+  save,
+  start: requested,
+  started,
 }: {
   readonly layer: Layer;
   readonly stage: RefObject<HTMLElement | null>;
   readonly scale: ExportSize;
   readonly onExportVideo: VideoExportHandler;
+  /** Remember these settings for the next export of this layer. */
+  readonly save: (settings: SavedVideo) => void;
+  /** Start right away, with saved settings when there are some. */
+  readonly start: { readonly settings: SavedVideo | undefined } | undefined;
+  readonly started: () => void;
 }) {
   const [duration, setDuration] = useState(3);
   const [fps, setFps] = useState<"24" | "30" | "60">("30");
@@ -55,22 +66,23 @@ export function VideoExportControls({
     [],
   );
 
-  async function start() {
+  async function start(settings: SavedVideo) {
     if (busy || !supported) return;
+    save(settings);
     const controller = new AbortController();
     abortRef.current = controller;
     setBusy(true);
     setProgress({
       phase: "preparing",
       completedFrames: 0,
-      totalFrames: Math.max(1, Math.round(duration * Number(fps))),
+      totalFrames: Math.max(1, Math.round(settings.duration * settings.fps)),
     });
 
     try {
       await onExportVideo({
-        scale,
-        duration,
-        fps: Number(fps),
+        scale: settings.scale,
+        duration: settings.duration,
+        fps: settings.fps,
         signal: controller.signal,
         onProgress: (next) => {
           if (!controller.signal.aborted) setProgress(next);
@@ -82,6 +94,20 @@ export function VideoExportControls({
       setProgress(null);
     }
   }
+
+  const startRequested = useEffectEvent((settings: SavedVideo | undefined) => {
+    if (settings !== undefined) {
+      setDuration(settings.duration);
+      setFps(`${settings.fps}`);
+    }
+
+    started();
+    void start(settings ?? { format: "mp4", scale, duration, fps: frameRates[fps] });
+  });
+
+  useEffect(() => {
+    if (requested !== undefined) startRequested(requested.settings);
+  }, [requested]);
 
   function cancel() {
     abortRef.current?.abort();
@@ -160,7 +186,7 @@ export function VideoExportControls({
         disabled={busy || !supported}
         aria-busy={busy}
         onClick={() => {
-          void start();
+          void start({ format: "mp4", scale, duration, fps: frameRates[fps] });
         }}
       >
         <Download aria-hidden="true" />

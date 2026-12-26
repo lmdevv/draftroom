@@ -2,6 +2,7 @@ import { activePage, readDesign, LayerId, newLayer, type Sheet, type Layer } fro
 import { Effect } from "effect";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { zoomBy } from "./zoom.ts";
+import { menuItem, pick } from "./menu.ts";
 
 const seal = {
   ...newLayer(LayerId.make("seal"), "Frame", { x: 0, y: 65, width: 80, height: 60 }),
@@ -198,10 +199,9 @@ test("context commands work at 125% under a rotated, scrolled frame with a borde
   await button(page, "Window").click();
   const original = await center(node(page, "slot"));
   await node(page, "slot").click({ button: "right" });
-  const menu = page.getByRole("group", { name: "Copy selection" });
-  await expect(menu.getByRole("button", { name: "Paste on top" })).toBeVisible();
+  await expect(menuItem(page, "Paste on top")).toBeVisible();
   await page.screenshot({ path: info.outputPath("at-menu.png") });
-  await menu.getByRole("button", { name: "Paste on top" }).click();
+  await pick(page, "Paste on top");
   const placed = stamps(page);
   await expect(placed).toHaveCount(1);
   const over = await center(placed);
@@ -211,7 +211,7 @@ test("context commands work at 125% under a rotated, scrolled frame with a borde
   await button(page, "Undo").click();
   await button(page, "Window").click();
   await node(page, "slot").click({ button: "right" });
-  await menu.getByRole("button", { name: "Paste to replace" }).click();
+  await pick(page, "Paste to replace");
   await expect(placed).toHaveCount(1);
   expect(
     (await layers(page)).find((item) => item.parent === board.id && item.name === "Stamp"),

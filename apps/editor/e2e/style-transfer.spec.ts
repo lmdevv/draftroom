@@ -1,6 +1,7 @@
 import { activePage, readDesign, LayerId, newLayer, type Sheet, type Layer } from "@draftroom/core";
 import { Effect } from "effect";
 import { expect, test, type Page } from "@playwright/test";
+import { menuItem, pick } from "./menu.ts";
 
 const poster = {
   ...newLayer(LayerId.make("poster"), "Frame", { x: 0, y: 0, width: 554, height: 340 }),
@@ -206,16 +207,16 @@ test("one mixed paste crosses shape and text kinds without changing geometry or 
 
 test("copy and paste are available in the selected layer menu", async ({ page }, info) => {
   await open(page);
-  const menu = page.getByRole("group", { name: "Copy selection" });
+  const menu = page.getByRole("menu", { name: "Layer menu" });
   await button(page, "Slogan").click();
   await node(page, "headline").click({ button: "right" });
-  await expect(menu.getByRole("button", { name: "Copy styles" })).toBeVisible();
+  await expect(menuItem(page, "Copy styles")).toBeVisible();
   await page.screenshot({ path: info.outputPath("st-menu.png") });
-  await menu.getByRole("button", { name: "Copy styles" }).click();
+  await pick(page, "Copy styles");
   await expect(status(page)).toHaveText("Copied styles");
   await button(page, "Spine").click();
   await node(page, "spine").click({ button: "right" });
-  await menu.getByRole("button", { name: "Paste styles" }).click();
+  await pick(page, "Paste styles");
   await expect(menu).toHaveCount(0);
   await expect(status(page)).toHaveText("Pasted styles");
   expect((await layers(page))[4]).toEqual({
@@ -440,7 +441,7 @@ test("a menu shortcut pastes disabled paints while preserving editable settings"
   await copy(page, "Cover");
   await button(page, "Spine").click();
   await node(page, "spine").click({ button: "right" });
-  const menu = page.getByRole("group", { name: "Copy selection" });
+  const menu = page.getByRole("menu", { name: "Layer menu" });
   await expect(menu).toBeVisible();
   await page.keyboard.press(pasteKey);
   await expect(menu).toHaveCount(0);

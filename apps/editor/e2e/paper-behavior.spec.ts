@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { LayerId, newLayer, type Layer } from "@draftroom/core";
+import { showTab } from "./menu.ts";
 
 // Expected values were read from Paper's editor on 2026-12-26 with the same actions.
 
@@ -195,6 +196,7 @@ test("keys wrap in a frame, make a component and take a child out of the flow", 
   await expect(position).toHaveValue("flow");
   await page.keyboard.press("Escape");
   await page.keyboard.press("Control+Alt+k");
+  await showTab(page, "Components");
   await expect(page.getByRole("button", { name: "Create instance" })).toBeVisible();
 });
 

@@ -76,7 +76,7 @@ import {
   writeClipboardText,
   copyLayer,
   type LayerSource,
-  readLayerSource,
+  readPaste,
 } from "./copy-layer.ts";
 import { exportLayer, type ExportRequest } from "./export-layer.ts";
 import { canVectorize } from "./vectorize.ts";
@@ -1441,9 +1441,9 @@ export const session = {
       }),
     ),
   manageLibrary,
-  readSource: () =>
+  readPaste: () =>
     Effect.runPromise(
-      readLayerSource().pipe(
+      readPaste().pipe(
         Effect.catchTag("ClipboardFailure", () => report("Clipboard unavailable. Nothing pasted.")),
       ),
     ),

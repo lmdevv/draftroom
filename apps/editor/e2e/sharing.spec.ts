@@ -14,6 +14,7 @@ import {
 import { startCollabServer, type CollabServer } from "@draftroom/server";
 import { createE2eDb, mirrorE2eShot, readE2eText } from "./collab-fixture.ts";
 import { zoomBy } from "./zoom.ts";
+import { pick } from "./menu.ts";
 
 const CreatedExpiryRoomSchema = Schema.Struct({
   roomId: RoomId,
@@ -355,10 +356,7 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
 
       // A layer link holds no token. Bob's saved sign-in opens it at the layer in a new tab.
       await pageBob.getByRole("button", { name: "Card A", exact: true }).click({ button: "right" });
-      await pageBob
-        .getByRole("dialog", { name: "Layer actions" })
-        .getByRole("button", { name: "Copy link" })
-        .click();
+      await pick(pageBob, "Copy link");
       const layerLink = await pageBob.evaluate(() => navigator.clipboard.readText());
       expect(layerLink).not.toContain("token=");
 

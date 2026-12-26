@@ -2603,14 +2603,14 @@
       "id": "input.hotkeys-dialog",
       "area": "input",
       "title": "Shortcut list",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Press Ctrl+Shift+? to open the shortcut list and search it.",
       "acceptanceCriteria": [
         "The list matches the shortcuts that work.",
         "Search filters the list and Escape closes it without changing the selection."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/shortcut-list.spec.ts",
         "parityComparison": null
       },
       "notes": "Seen in the Paper web editor on 2026-12-26."
@@ -2619,7 +2619,7 @@
       "id": "canvas.context-menu",
       "area": "canvas",
       "title": "Canvas and layer menu",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Right-click a layer, several layers and the empty canvas.",
       "acceptanceCriteria": [
         "The menu offers clipboard, copy as, rename, order, wrap, component, visibility and lock commands that fit the target.",
@@ -2627,7 +2627,7 @@
         "The menu works from the keyboard and closes with Escape."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/context-menu.spec.ts",
         "parityComparison": null
       },
       "notes": "Seen in the Paper web editor on 2026-12-26. Draftroom has a Copy as menu for one selected layer and a picker for overlapping layers."
@@ -2636,14 +2636,14 @@
       "id": "documents.panel-tabs",
       "area": "documents",
       "title": "Design, Components and Theme tabs",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Switch the left panel between Design, Components and Theme with a click or Option+1, 2 and 3.",
       "acceptanceCriteria": [
         "Each tab keeps its scroll position and the canvas selection.",
         "The shortcuts do nothing while text is edited."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/panel-tabs.spec.ts",
         "parityComparison": null
       },
       "notes": "Seen in the Paper web editor on 2026-12-26."
@@ -2701,14 +2701,14 @@
       "id": "canvas.navigation-preferences",
       "area": "canvas",
       "title": "Navigation preferences",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Turn on right-click to pan, zoom that centers the selection and reduced agent animations.",
       "acceptanceCriteria": [
         "Each preference works at once and survives a reload.",
         "Preferences are stored apart from documents."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/navigation-preferences.spec.ts",
         "parityComparison": null
       },
       "notes": "Seen in the Paper web editor on 2026-12-26."
@@ -2782,14 +2782,14 @@
       "id": "output.export-shortcuts",
       "area": "output",
       "title": "Export shortcuts",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Press Shift+Command+E, then Option+Command+R on an animated frame.",
       "acceptanceCriteria": [
         "The first opens or runs export for the selection.",
         "The second starts video export."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/export-shortcuts.spec.ts",
         "parityComparison": null
       },
       "notes": "Seen in the Paper web editor on 2026-12-26."

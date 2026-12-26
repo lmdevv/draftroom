@@ -3,6 +3,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { expect, test, type Page } from "@playwright/test";
 import { Schema } from "effect";
 import { button, enable, invoke } from "./mcp-client.ts";
+import { openFiles } from "./menu.ts";
 
 const folder = Schema.decodeUnknownSync(Schema.Struct({ folderId: Schema.NonEmptyString }));
 
@@ -166,7 +167,7 @@ test("Wharf preserves IDs and contents across nested moves and independent archi
     await refused(client, "rename_folder", { ...child, name: "Denied" }, "Archived");
     await refused(client, "create_file", { ...child, name: "Denied" }, "Archived");
     expect(await saved(page)).toEqual(archived);
-    await button(page, "My files").click();
+    await openFiles(page);
     await page.getByText(/Archived items/).click();
     await expect(button(page, "Restore folder Harbor")).toBeVisible();
     await expect(button(page, "Restore file Freight")).toHaveCount(0);
@@ -183,7 +184,7 @@ test("Wharf preserves IDs and contents across nested moves and independent archi
   }
 
   await page.reload();
-  await button(page, "My files").click();
+  await openFiles(page);
   await page.getByText(/Archived items/).click();
   await button(page, "Restore folder Dispatch").click();
   await button(page, "Harbor").click();
@@ -214,7 +215,7 @@ test("Wharf keeps local undo inside the active file when prior files become arch
     await expect(page.getByLabel("Document name")).toHaveValue("Untitled");
     await invoke(client, "restore_folder", parent);
     await invoke(client, "archive_file", { fileId: currentFileId });
-    await button(page, "My files").click();
+    await openFiles(page);
     const search = page.getByRole("searchbox");
     await search.fill("Wharf");
     await expect(button(page, "Open Wharf")).toHaveCount(0);

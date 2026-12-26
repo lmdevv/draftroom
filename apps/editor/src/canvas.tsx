@@ -4,7 +4,6 @@ import { stageBackgroundStyle } from "./page-fill-controls.tsx";
 import { InlineText } from "./rich-text.tsx";
 import { createPortal } from "react-dom";
 import { layerCss } from "./layer-css.ts";
-import type { ExportSize } from "./export-size.ts";
 import {
   useEffect,
   useEffectEvent,
@@ -60,9 +59,7 @@ import { relativePose, relocate } from "./hierarchy.ts";
 import type { Tool } from "./panels.tsx";
 import { pointerTarget, marqueeSelection } from "./selection.ts";
 import type { ResizeAction } from "./resize-selection.ts";
-import type { TransferAction } from "./layer-transfer.ts";
-import type { CopyOptions } from "./copy-layer.ts";
-import { LayerPicker, layersAt, type Picker } from "./layer-picker.tsx";
+import { LayerPicker, layersAt, menuSelection, type Picker } from "./layer-picker.tsx";
 import { renderTree, type InlineTextEditor } from "./render-tree.tsx";
 import type { TemporaryNavigationMode } from "./temporary-navigation.ts";
 import { wheelCamera, type WheelInput, type WheelOptions } from "./wheel.ts";
@@ -83,6 +80,8 @@ type Gesture =
       start: Point;
       camera: Camera;
       click?: { readonly id: LayerId | undefined; readonly additive: boolean };
+      /** A right-button pan opens the menu when the pointer never moved. */
+      menu?: true;
     }
   | {
       kind: "marquee";
@@ -142,14 +141,12 @@ type View = {
   showGuides: boolean;
   breakpointPreview: ReadonlySet<LayerId>;
   selection: ReadonlySet<LayerId>;
-  exportScale: ExportSize;
   choose: (tool: Tool) => void;
   setCamera: Dispatch<SetStateAction<Camera>>;
   setSelection: (selection: Set<LayerId>) => void;
   resizeSelection: (action: ResizeAction) => void;
-  transfer: (action: TransferAction) => void;
-  copySelection: (options: CopyOptions) => void;
-  copyLayerLink?: (id: LayerId) => void;
+  rightClickPan: boolean;
+  openMenu: (kind: "layers" | "canvas", at: Point) => void;
   commitCopies: (copy: CopyDrop) => void;
   onCommentClick?: (input: {
     readonly world: Point;
@@ -363,14 +360,12 @@ export function Canvas({
   showGuides,
   breakpointPreview,
   selection,
-  exportScale,
   setSelection,
   setCamera,
   choose,
-  copySelection,
-  copyLayerLink,
+  rightClickPan,
+  openMenu,
   commitCopies,
-  transfer,
   resizeSelection,
   onCommentClick,
 }: View) {
@@ -581,7 +576,9 @@ export function Canvas({
       picker !== null ||
       event.key !== "Enter" ||
       (event.target instanceof Element &&
-        event.target.closest(".pages-section, .layers-bar, .range-toolbar, dialog") !== null) ||
+        event.target.closest(
+          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, dialog, [role=menu]",
+        ) !== null) ||
       event.shiftKey ||
       event.ctrlKey ||
       event.metaKey ||
@@ -780,16 +777,42 @@ export function Canvas({
     };
   }, [wheelOptions, setCamera, gesture]);
 
+  function openMenuAt(element: HTMLElement, at: Point) {
+    // The bounds around several layers belong to the selection, including the gaps between them.
+    const group = element.querySelector(".group-bounds")?.getBoundingClientRect();
+
+    const inside =
+      group !== undefined &&
+      at.x >= group.left &&
+      at.x <= group.right &&
+      at.y >= group.top &&
+      at.y <= group.bottom;
+
+    const next = inside
+      ? selection
+      : menuSelection(element, active, at, selection, deepSelection ? "deep" : "shallow");
+
+    if (next !== selection) setSelection(new Set(next));
+    openMenu(next.size === 0 ? "canvas" : "layers", at);
+  }
+
   function begin(e: PointerEvent<HTMLDivElement>) {
     if (
       !e.isPrimary ||
-      e.button === 2 ||
+      (e.button === 2 && (!rightClickPan || e.ctrlKey || e.metaKey || editing !== null)) ||
       gesture !== null ||
       e.target instanceof HTMLInputElement ||
       e.target instanceof HTMLTextAreaElement
     )
       return;
     const point = location(e);
+
+    if (e.button === 2) {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      start({ kind: "pan", camera, start: point, menu: true });
+
+      return;
+    }
 
     if (zoomDirection !== null && e.button !== 1) {
       if (e.button === 0) {
@@ -1120,7 +1143,7 @@ export function Canvas({
 
     if (
       gesture.kind === "pan" &&
-      gesture.click !== undefined &&
+      (gesture.click !== undefined || gesture.menu === true) &&
       !dragMoved.current &&
       Math.hypot(point.x - gesture.start.x, point.y - gesture.start.y) < 3
     )
@@ -1166,7 +1189,8 @@ export function Canvas({
           x: gesture.camera.x + point.x - gesture.start.x,
           y: gesture.camera.y + point.y - gesture.start.y,
         });
-      } else if (gesture.click !== undefined) {
+      } else if (gesture.menu === true) openMenuAt(e.currentTarget, { x: e.clientX, y: e.clientY });
+      else if (gesture.click !== undefined) {
         const { id, additive } = gesture.click;
 
         if (id === undefined) {
@@ -1318,32 +1342,24 @@ export function Canvas({
     <>
       <div
         onContextMenu={(event) => {
-          if (editing !== null || gesture !== null) return;
-          const point = { x: event.clientX, y: event.clientY };
+          // Panning with the right button opens the menu itself, once the button is up.
+          const pans = rightClickPan && event.button === 2 && !event.ctrlKey && !event.metaKey;
 
-          if (event.ctrlKey || event.metaKey) {
+          if (editing !== null) return;
+
+          if (gesture !== null || pans) {
             event.preventDefault();
-            const menu = layersAt(event.currentTarget, active, point);
-            setPicker(menu.layers.length > 0 ? menu : null);
 
             return;
           }
 
-          if (
-            readOnly ||
-            event.altKey ||
-            event.shiftKey ||
-            selection.size !== 1 ||
-            outlines.size !== 1
-          )
-            return;
-          const menu = layersAt(event.currentTarget, active, point);
-
-          const selectedLayer = menu.layers.find((layer) => outlines.has(layer.id));
-
-          if (selectedLayer === undefined) return;
+          const point = { x: event.clientX, y: event.clientY };
           event.preventDefault();
-          setPicker({ kind: "copy", styles: selectedLayer.group !== true, ...point });
+
+          if (event.ctrlKey || event.metaKey) {
+            const menu = layersAt(event.currentTarget, active, point);
+            setPicker(menu.layers.length > 0 ? menu : null);
+          } else openMenuAt(event.currentTarget, point);
         }}
         onDragOver={(event) => {
           if (readOnly) return;
@@ -1560,23 +1576,12 @@ export function Canvas({
         <LayerPicker
           picker={picker}
           selection={selection}
-          exportScale={exportScale}
           dismiss={() => setPicker(null)}
           choose={(id) => {
             setPicker(null);
             setSelection(new Set([id]));
             choose("Select");
           }}
-          transfer={transfer}
-          copySelection={copySelection}
-          {...(copyLayerLink !== undefined &&
-            selection.size === 1 && {
-              copyLink: () => {
-                const [id] = selection;
-
-                if (id !== undefined) copyLayerLink(id);
-              },
-            })}
         />
       )}
     </>
