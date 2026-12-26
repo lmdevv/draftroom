@@ -1,11 +1,11 @@
 import type { ReactElement } from "react";
-import { Schema } from "effect";
 import {
-  Color,
   collectSelectionColors,
+  parseOpaqueCssColor,
   replaceSelectionColor,
   selectionColorScope,
   toSrgbHex,
+  type Color,
   type ColorToken,
   type Layer,
 } from "@draftroom/core";
@@ -13,15 +13,8 @@ import type { Scene } from "./geometry.ts";
 import { session } from "./session.ts";
 import "./selection-colors.css";
 
-const isColor = Schema.is(Color);
-
 function parseColorInput(raw: string): Color | undefined {
-  const trimmed = raw.trim();
-  const prefixed = "#" + trimmed.replace(/^#/, "").toLowerCase();
-
-  if (isColor(trimmed)) return trimmed.startsWith("#") ? trimmed.toLowerCase() : trimmed;
-
-  return isColor(prefixed) ? prefixed : undefined;
+  return parseOpaqueCssColor(raw, { allowBareHex: true });
 }
 
 /**

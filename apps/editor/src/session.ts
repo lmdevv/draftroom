@@ -6,10 +6,11 @@ import { remapMissingFigmaImages, type PendingFigmaImages } from "./figma-images
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
-import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
+import { Effect, Fiber, Option, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
   ClientId,
   OperationSeq,
+  PageId,
   type ComponentCommand,
   changeComponent,
   propagateComponents,
@@ -17,7 +18,9 @@ import {
   newLayer,
   encodeLayers,
   encodeStyles,
+  encodeTheme,
   pasteStyles,
+  pasteTheme,
   decodeLayers,
   pasteAtTargets,
   type PasteMode,
@@ -37,6 +40,7 @@ import {
   reconcileTokens,
   changeTypographyToken,
   fromSheet,
+  readDesign,
   readDesignWithComments,
   withSheet,
   writeDesign,
@@ -46,7 +50,6 @@ import {
   type BreakpointCommand,
   type DesignFile,
   type PageCommand,
-  type PageId,
   type RegisterDelta,
   type Replica,
   type Sheet,
@@ -1031,6 +1034,43 @@ function copySnapshot(
   );
 }
 
+const applyTheme = Effect.fn("document.applyTheme")(function* (text: string) {
+  yield* SubscriptionRef.updateEffect(state, (current) =>
+    Effect.gen(function* () {
+      const { design, summary } = yield* pasteTheme(current.design, text);
+      const next = yield* record(current, design);
+      const parts: string[] = [];
+
+      if (summary.colorTokens > 0)
+        parts.push(
+          String(summary.colorTokens) + (summary.colorTokens === 1 ? " color" : " colors"),
+        );
+
+      if (summary.numberVariables > 0)
+        parts.push(
+          String(summary.numberVariables) +
+            (summary.numberVariables === 1 ? " number" : " numbers"),
+        );
+
+      if (summary.typographyTokens > 0)
+        parts.push(
+          String(summary.typographyTokens) +
+            (summary.typographyTokens === 1 ? " type token" : " type tokens"),
+        );
+
+      if (summary.modesAdded > 0)
+        parts.push(String(summary.modesAdded) + (summary.modesAdded === 1 ? " mode" : " modes"));
+
+      const detail = parts.length > 0 ? " (" + parts.join(", ") + ")" : "";
+      const renamed = summary.renamed > 0 ? " · " + String(summary.renamed) + " renamed" : "";
+
+      return next.autosave === "failed"
+        ? next
+        : { ...next, message: "Pasted theme" + detail + renamed };
+    }),
+  );
+});
+
 const applyStyles = Effect.fn("document.applyStyles")(function* (
   text: string,
   selection: ReadonlySet<LayerId>,
@@ -1172,6 +1212,21 @@ function convertHistoryForRoom(current: State): ConvertedRoomHistory {
   };
 }
 
+function serializeDesktopHistory(entries: readonly HistoryEntry[]) {
+  const encoded: { readonly source: string; readonly returnPage: string }[] = [];
+
+  for (const entry of entries) {
+    if (entry.kind !== "snapshot") continue;
+    const json = Effect.runSync(Effect.option(writeDesign(entry.design)));
+
+    if (Option.isSome(json)) {
+      encoded.push({ source: json.value, returnPage: entry.returnPage });
+    }
+  }
+
+  return encoded;
+}
+
 export const session = {
   clearMessage: () => Effect.runSync(report("")),
   reportNotice: (message: string) => Effect.runSync(report(message)),
@@ -1222,6 +1277,51 @@ export const session = {
         message: "",
       })),
     ),
+  /** Export single-user snapshot history so a desktop CSP reload preserves undo safety. */
+  exportDesktopHistory: () => {
+    const current = Effect.runSync(SubscriptionRef.get(state));
+
+    return {
+      past: serializeDesktopHistory(current.past),
+      future: serializeDesktopHistory(current.future),
+    };
+  },
+  /** Restore single-user snapshot history after a desktop CSP reload. */
+  restoreDesktopHistory: (
+    past: readonly { readonly source: string; readonly returnPage: string }[],
+    future: readonly { readonly source: string; readonly returnPage: string }[],
+  ) =>
+    Effect.runSync(
+      SubscriptionRef.update(state, (current) => {
+        const fileId = current.directory.current.id;
+
+        const hydrate = (
+          entries: readonly { readonly source: string; readonly returnPage: string }[],
+        ): readonly HistoryEntry[] => {
+          const decoded: HistoryEntry[] = [];
+
+          for (const item of entries) {
+            const parsed = Effect.runSync(Effect.option(readDesign(item.source)));
+
+            if (Option.isNone(parsed)) continue;
+            decoded.push({
+              kind: "snapshot",
+              design: parsed.value,
+              fileId,
+              returnPage: PageId.make(item.returnPage),
+            });
+          }
+
+          return decoded;
+        };
+
+        return {
+          ...current,
+          past: hydrate(past),
+          future: hydrate(future),
+        };
+      }),
+    ),
   /** Apply a confirmed/rebased remote replica without touching undo history or local-file storage. */
   applyRemoteReplica: (replica: Replica, notice?: string) =>
     Effect.runSync(
@@ -1267,6 +1367,34 @@ export const session = {
     ),
   copyBranches: (layers: readonly Layer[]) => copySnapshot(encodeLayers(layers), "layers"),
   copyStyles: (layer: Layer) => copySnapshot(encodeStyles(layer), "styles"),
+  copyTheme: () =>
+    Effect.runPromise(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap(({ design }) => encodeTheme(design)),
+        Effect.flatMap(writeClipboardText),
+        Effect.flatMap(() => report("Copied theme")),
+        Effect.as(true),
+        Effect.catchTags({
+          ClipboardFailure: () =>
+            Effect.as(report("Clipboard unavailable. Theme not copied."), false),
+          ThemeTransferError: (error) => Effect.as(report(error.reason), false),
+        }),
+      ),
+    ),
+  pasteTheme: () =>
+    Effect.runPromise(
+      readClipboardText.pipe(
+        Effect.flatMap((text) => applyTheme(text)),
+        Effect.catchTags({
+          ClipboardFailure: () => report("Clipboard unavailable. Nothing pasted."),
+          ThemeTransferError: (error) => report(error.reason),
+        }),
+      ),
+    ),
+  pasteThemeText: (text: string) =>
+    Effect.runSync(
+      applyTheme(text).pipe(Effect.catchTag("ThemeTransferError", (error) => report(error.reason))),
+    ),
   readStyles: () =>
     Effect.runPromise(
       readClipboardText.pipe(

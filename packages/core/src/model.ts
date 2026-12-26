@@ -4,6 +4,7 @@ import { VectorPath } from "./path.ts";
 import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 import { Predicate, Schema, SchemaTransformation, Struct } from "effect";
 import { LayerFilter, migrateLegacyBlur } from "./filters.ts";
+import { OtherStyles } from "./other-styles.ts";
 import { Outline } from "./outline.ts";
 import { isShaderKind, ShaderFill } from "./shaders.ts";
 import { Typography, typographyOf } from "./typography.ts";
@@ -515,6 +516,7 @@ const layerFields = {
   textStroke: Schema.optionalKey(stroke),
   shadows: Schema.optionalKey(Schema.Array(shadow)),
   filters: Schema.optionalKey(Schema.Array(LayerFilter)),
+  otherStyles: Schema.optionalKey(OtherStyles),
   blendMode: Schema.optionalKey(Schema.Literals(blendModes)),
   group: Schema.optionalKey(Schema.Literal(true)),
   pins: Schema.optionalKey(Schema.NullOr(pins)),

@@ -164,6 +164,7 @@ export const optionalLayerFields = [
   "textStroke",
   "shadows",
   "filters",
+  "otherStyles",
   "outline",
   "flipX",
   "flipY",
@@ -281,6 +282,10 @@ export const LayerFieldSet = Schema.Union([
   Schema.Struct({ field: Schema.Literal("textStroke"), value: layerBodyFields.textStroke.schema }),
   Schema.Struct({ field: Schema.Literal("shadows"), value: layerBodyFields.shadows.schema }),
   Schema.Struct({ field: Schema.Literal("filters"), value: layerBodyFields.filters.schema }),
+  Schema.Struct({
+    field: Schema.Literal("otherStyles"),
+    value: layerBodyFields.otherStyles.schema,
+  }),
   Schema.Struct({ field: Schema.Literal("outline"), value: layerBodyFields.outline.schema }),
   Schema.Struct({ field: Schema.Literal("flipX"), value: layerBodyFields.flipX.schema }),
   Schema.Struct({ field: Schema.Literal("flipY"), value: layerBodyFields.flipY.schema }),

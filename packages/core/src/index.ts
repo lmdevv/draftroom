@@ -30,10 +30,16 @@ export {
   colorSpaceOf,
   toSrgbHex,
   toDisplayP3,
+  toOklch,
   displayP3,
+  oklch,
   isOutOfSrgbGamut,
+  isOutOfDisplayP3Gamut,
   formatCssColor,
+  type ColorSpace,
 } from "./color.ts";
+
+export { parseCssColor, parseOpaqueCssColor, type ParsedCssColor } from "./color-input.ts";
 
 export {
   changeComponent,
@@ -80,6 +86,15 @@ export { decodeLayers, encodeLayers, layerClipboardMarker } from "./transfer.ts"
 
 export { encodeStyles, pasteStyles } from "./style-transfer.ts";
 
+export {
+  encodeTheme,
+  pasteTheme,
+  themeClipboardMarker,
+  ThemeTransferError,
+  type ThemePasteResult,
+  type ThemePasteSummary,
+} from "./theme-transfer.ts";
+
 export { pasteAtTargets, type PasteMode } from "./paste-at.ts";
 
 export {
@@ -98,6 +113,19 @@ export {
   outlineOf,
   outlineOutset,
 } from "./outline.ts";
+
+export {
+  OtherStyles,
+  allowedOtherStyleProperties,
+  canvasExcludedOtherStyles,
+  isValidOtherStyle,
+  maxOtherStyleCount,
+  maxOtherStylesTotalChars,
+  maxOtherStyleValueLength,
+  normalizeOtherStyleProperty,
+  otherStyleReactKey,
+  parseOtherStyleDeclaration,
+} from "./other-styles.ts";
 
 export {
   paintEdits,
@@ -237,6 +265,7 @@ export {
   layerFlipCss,
   layerSvgTransform,
   parseLayerTransformCss,
+  transformOriginShift,
   type Matrix2D,
   type LayerTransform,
   type ParsedLayerTransform,
@@ -701,6 +730,12 @@ export function apply(doc: Sheet, command: Command): Sheet {
 
           if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
             return { ...layer, ...edit, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
+
+          if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0) {
+            const { otherStyles: _cleared, ...restEdit } = edit;
+
+            return { ...Struct.omit(layer, ["otherStyles"]), ...restEdit };
+          }
 
           return { ...layer, ...edit };
         }),

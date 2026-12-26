@@ -144,6 +144,7 @@ type View = {
   resizeSelection: (action: ResizeAction) => void;
   transfer: (action: TransferAction) => void;
   copySelection: (options: CopyOptions) => void;
+  copyLayerLink?: (id: LayerId) => void;
   commitCopies: (copy: CopyDrop) => void;
   onCommentClick?: (input: {
     readonly world: Point;
@@ -356,6 +357,7 @@ export function Canvas({
   setCamera,
   choose,
   copySelection,
+  copyLayerLink,
   commitCopies,
   transfer,
   resizeSelection,
@@ -1525,6 +1527,14 @@ export function Canvas({
           }}
           transfer={transfer}
           copySelection={copySelection}
+          {...(copyLayerLink !== undefined &&
+            selection.size === 1 && {
+              copyLink: () => {
+                const [id] = selection;
+
+                if (id !== undefined) copyLayerLink(id);
+              },
+            })}
         />
       )}
     </>

@@ -96,6 +96,8 @@ interface CollabSnapshot {
   readonly storageWarning: string | null;
   readonly unsyncedBackup: UnsyncedBackup | null;
   readonly accessError: CollabAccessError | null;
+  /** False until the room's document has arrived from the server or this browser's saved copy. */
+  readonly documentLoaded: boolean;
 }
 
 /** Callbacks supplied by the comment store to share the room WebSocket transport. */
@@ -332,6 +334,7 @@ export class CollabClient {
   private closed = false;
   private startGeneration = 0;
   private tabStorage: TabStorageSession | null = null;
+  private lastStorageWrite: Promise<unknown> = Promise.resolve();
   private handlers: CollabHandlers | null = null;
   private commentHooks: CollabCommentHooks | null = null;
   private readonly listeners = new Set<() => void>();
@@ -373,9 +376,17 @@ export class CollabClient {
   resolveAuthTokens(): ResolvedAuthTokens {
     if (this.config === null) return {};
 
-    const storedSession = getStoredMemberSession(this.config.httpUrl);
     const configToken = this.config.token;
     const configShareToken = this.config.shareToken;
+
+    // Preserve a tab's explicit member session token so two tabs on the same origin can hold separate identities.
+    if (configToken !== undefined && this.config.tokenKind === "member") {
+      return configShareToken !== undefined
+        ? { token: configToken, shareToken: configShareToken }
+        : { token: configToken };
+    }
+
+    const storedSession = getStoredMemberSession(this.config.httpUrl);
 
     if (storedSession !== null) {
       const secondaryShare =
@@ -626,6 +637,12 @@ export class CollabClient {
     this.sendMessage(ClientMessage.cases.AgentPresence.make({ agentId, presence }));
   }
 
+  /** Wait for any pending IndexedDB room snapshot or offline patch queue writes to complete. */
+  async flushStorage(): Promise<void> {
+    if (this.confirmedFlushTimer !== null) this.flushConfirmed();
+    await this.lastStorageWrite;
+  }
+
   /** Close the WebSocket, cancel reconnect timers, and release this tab's exclusive Web Lock. */
   stop(): void {
     if (this.confirmedFlushTimer !== null) this.flushConfirmed();
@@ -668,6 +685,7 @@ export class CollabClient {
       storageWarning: this.storageWarning,
       unsyncedBackup: this.unsyncedBackup,
       accessError: this.accessError,
+      documentLoaded: this.confirmed !== null,
     };
   }
 
@@ -725,10 +743,15 @@ export class CollabClient {
     const seq = this.nextOpSeq;
     const pendingCopy = [...this.pending];
 
-    void (async () => {
+    const write = (async () => {
       const result = await storage.saveTabQueue(seq, pendingCopy);
       this.handleStorageResult(result);
     })();
+
+    this.lastStorageWrite = this.lastStorageWrite.then(
+      () => write,
+      () => write,
+    );
   }
 
   private persistRoomSnapshot(): void {
@@ -737,10 +760,15 @@ export class CollabClient {
     const seq = this.lastSeq;
     const confirmed = this.confirmed;
 
-    void (async () => {
+    const write = (async () => {
       const result = await storage.saveRoomSnapshot(seq, confirmed);
       this.handleStorageResult(result);
     })();
+
+    this.lastStorageWrite = this.lastStorageWrite.then(
+      () => write,
+      () => write,
+    );
   }
 
   private clearTimers(): void {

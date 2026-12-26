@@ -4,6 +4,7 @@ import {
   type ComponentId,
   type DesignFile,
   type Layer,
+  type OtherStyles,
   toWorld,
   typographyOf,
   variantValue,
@@ -52,7 +53,7 @@ class NotAComponent extends Schema.TaggedError<NotAComponent, { readonly brand: 
   { nodeId: Schema.String },
 ) {}
 
-function renderedStyles(element: HTMLElement | undefined) {
+function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherStyles) {
   if (element === undefined) return null;
   const box = getComputedStyle(element);
   const overlay = element.querySelector(":scope > [data-border]");
@@ -119,6 +120,7 @@ function renderedStyles(element: HTMLElement | undefined) {
     textDecorationThickness: inner.textDecorationThickness,
     textUnderlineOffset: inner.textUnderlineOffset,
     textDecorationStyle: inner.textDecorationStyle,
+    ...(otherStyles !== undefined && { otherStyles }),
   };
 }
 
@@ -453,7 +455,11 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
     const tree = yield* inspectSource(source.id);
 
     if (reader === undefined) {
-      nodes.push({ id, pageId: source.id, styles: renderedStyles(tree.elements.get(id)) });
+      nodes.push({
+        id,
+        pageId: source.id,
+        styles: renderedStyles(tree.elements.get(id), layers.get(id)?.otherStyles),
+      });
     } else {
       nodes.push(reader.read(tree, layers.get(id) ?? { kind: "Page", id, name: source.name }));
     }

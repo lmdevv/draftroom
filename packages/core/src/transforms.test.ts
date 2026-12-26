@@ -1,4 +1,4 @@
-import { assert, it } from "@effect/vitest";
+import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import {
   LayerId,
@@ -16,6 +16,7 @@ import {
   normalizeAngle,
   parseLayerTransformCss,
   readDesign,
+  transformOriginShift,
   writeDesign,
   type Layer,
 } from "./index.ts";
@@ -132,4 +133,29 @@ it("preserves orthogonal algebra and CSS / SVG serialization round trips", () =>
   assert.closeTo(twice.b, m.b, 1e-9);
   assert.closeTo(twice.c, m.c, 1e-9);
   assert.closeTo(twice.d, m.d, 1e-9);
+});
+
+describe("transformOriginShift", () => {
+  const size = { width: 200, height: 100 };
+
+  it("moves a layer so turning it about its center matches the source's origin", () => {
+    // Turning 90 degrees about the top left corner carries the center from (100, 50) to (-50, 100).
+    assert.deepEqual(transformOriginShift("left top", size, { rotation: 90 }), { x: -150, y: 50 });
+    assert.deepEqual(transformOriginShift("0 0", size, { rotation: 90 }), { x: -150, y: 50 });
+    assert.deepEqual(transformOriginShift("top left", size, { rotation: 90 }), { x: -150, y: 50 });
+    assert.deepEqual(transformOriginShift("100% 50px", size, { rotation: 180 }), { x: 200, y: 0 });
+    assert.deepEqual(transformOriginShift("left", size, { rotation: 0, flipX: true }), {
+      x: -200,
+      y: 0,
+    });
+  });
+
+  it("leaves centered or untransformed layers in place and rejects origins it cannot resolve", () => {
+    assert.deepEqual(transformOriginShift("", size, { rotation: 30 }), { x: 0, y: 0 });
+    assert.deepEqual(transformOriginShift("center", size, { rotation: 30 }), { x: 0, y: 0 });
+    assert.deepEqual(transformOriginShift("50% 50% 0px", size, { rotation: 30 }), { x: 0, y: 0 });
+    assert.deepEqual(transformOriginShift("2em 0", size, { rotation: 0 }), { x: 0, y: 0 });
+    assert.isUndefined(transformOriginShift("2em 0", size, { rotation: 30 }));
+    assert.isUndefined(transformOriginShift("left right", size, { rotation: 30 }));
+  });
 });

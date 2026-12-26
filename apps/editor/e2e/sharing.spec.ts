@@ -352,6 +352,24 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
       await waitSynced(pageBob);
       await expect(pageBob.locator('[data-id="rect-a"]')).toBeVisible();
 
+      // A layer link holds no token. Bob's saved sign-in opens it at the layer in a new tab.
+      await pageBob.getByRole("button", { name: "Card A", exact: true }).click({ button: "right" });
+      await pageBob
+        .getByRole("dialog", { name: "Layer actions" })
+        .getByRole("button", { name: "Copy link" })
+        .click();
+      const layerLink = await pageBob.evaluate(() => navigator.clipboard.readText());
+      expect(layerLink).not.toContain("token=");
+
+      const linkedTab = await ctxBob.newPage();
+      await linkedTab.goto(layerLink);
+      await waitSynced(linkedTab);
+      await expect(linkedTab.getByRole("button", { name: "Card A", exact: true })).toHaveAttribute(
+        "aria-pressed",
+        "true",
+      );
+      await linkedTab.close();
+
       // Reusing Bob's one-time invite link in a third browser fails clearly!
       await pageReplay.goto(bobMail.inviteUrl);
       await expect(pageReplay.getByTestId("invite-error")).toContainText("already been used");

@@ -150,6 +150,34 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
     yield* check(path);
   });
 
+  const saveCopy = Effect.fn("desktop.saveCopy")(function* ({
+    path: raw,
+    source,
+    overwrite,
+  }: typeof DesktopRequest.cases.SaveCopy.Type) {
+    const path = yield* parsePath(raw);
+    yield* readDesign(source);
+    const current = yield* read(path);
+
+    if (current !== null && !overwrite) {
+      send(event.Exists.make({ path }));
+
+      return;
+    }
+
+    yield* disk("Could not save the document copy. Check folder permissions and free space.", () =>
+      atomicWrite(path, source),
+    );
+    yield* settings
+      .remember(path)
+      .pipe(
+        Effect.catchTag("DiskError", ({ message }) =>
+          Effect.sync(() => send(event.Warning.make({ message }))),
+        ),
+      );
+    send(event.SavedCopy.make({ path, recent: settings.current().recent }));
+  });
+
   function dispatch(command: typeof DesktopCommand.Type) {
     send(event.Command.make({ command }));
   }
@@ -174,6 +202,7 @@ export function documents(settings: Settings, send: (message: typeof DesktopEven
       Snapshot: () => Effect.void,
       Open: ({ path }) => open(path),
       Save: save,
+      SaveCopy: saveCopy,
       Keep: Effect.fn("desktop.keep")(function* ({ path }: typeof DesktopRequest.cases.Keep.Type) {
         if (active?.path !== path) return;
         active.source = yield* read(active.path);

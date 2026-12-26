@@ -13,6 +13,8 @@ import { CheckCircle2, Copy, Pencil, Plug, TriangleAlert, Unplug } from "lucide-
 import type { ClientInfo, SessionMode } from "./mcp-protocol.ts";
 import { formatClientSetup, mcpClientIds, mcpClients, type McpClientId } from "./mcp-clients.ts";
 import type { FontAccess } from "./mcp-local-fonts.ts";
+import { McpRelayPanel, type RelayPanelState } from "./mcp-relay-panel.tsx";
+import type { RelayControlAction } from "./mcp-relay-protocol.ts";
 
 /** Connection lifecycle state for a tab-scoped local MCP session. */
 type McpStatus = "off" | "connecting" | "connected" | "failed";
@@ -31,6 +33,9 @@ type McpControlsProps = {
   readonly disable: () => void;
   readonly copyToken: () => Promise<boolean>;
   readonly copySetup: (client: McpClientId) => Promise<boolean>;
+  readonly copyText?: ((text: string) => Promise<boolean>) | undefined;
+  readonly relay?: RelayPanelState | undefined;
+  readonly onRelayAction?: ((action: RelayControlAction) => void) | undefined;
   readonly endpoint: string;
 };
 
@@ -140,6 +145,9 @@ export function McpControls({
   disable,
   copyToken,
   copySetup,
+  copyText,
+  relay,
+  onRelayAction,
   endpoint,
 }: McpControlsProps): ReactElement {
   const panelId = useId();
@@ -171,6 +179,43 @@ export function McpControls({
   const canSwitch = browserAvailable && local && canEnable;
   const meta = describeStatus(status, mode);
   const activeCopyResult: CopyResult = status === "connected" ? copyResult : null;
+
+  const relayPending = relay?.sessions.some((entry) => entry.mode === "pending") ?? false;
+
+  const relayEditingHere =
+    relay?.sessions.some(
+      (entry) => entry.mode === "editing" && entry.editTabId === relay.currentTabId,
+    ) ?? false;
+
+  const relayConnected =
+    relay?.sessions.some((entry) => entry.mode === "read-only" || entry.mode === "editing") ??
+    false;
+
+  const triggerStatus: McpStatus =
+    status !== "off" ? status : relayPending ? "connecting" : relayConnected ? "connected" : "off";
+
+  const triggerMode: SessionMode =
+    status !== "off" ? mode : relayEditingHere ? "editing" : "read-only";
+
+  const triggerLabel =
+    activeEditing || (status === "off" && relayEditingHere)
+      ? "MCP · Edit"
+      : mode === "files"
+        ? "MCP · Files"
+        : status === "off" && relayPending
+          ? "MCP · Approve"
+          : "MCP";
+
+  const headerBadge =
+    status !== "off"
+      ? meta.badge
+      : relayEditingHere
+        ? "Editing"
+        : relayPending
+          ? "Pending"
+          : relayConnected
+            ? "Connected"
+            : meta.badge;
 
   function positionPanel() {
     const trigger = triggerRef.current;
@@ -214,7 +259,7 @@ export function McpControls({
     if (panel !== null && document.activeElement === document.body) {
       panel.focus({ preventScroll: true });
     }
-  }, [open, status, mode, choice, client, peer, activeCopyResult, fontAccess, showLocal]);
+  }, [open, status, mode, choice, client, peer, activeCopyResult, fontAccess, showLocal, relay]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -326,13 +371,14 @@ export function McpControls({
         aria-haspopup="dialog"
         popoverTarget={panelId}
         popoverTargetAction="toggle"
-        data-status={status}
-        data-mode={mode}
+        data-status={triggerStatus}
+        data-mode={triggerMode}
+        data-relay-pending={relayPending ? "true" : "false"}
         title={meta.title}
       >
         <span className="mcp-indicator" aria-hidden="true" />
         <span className="mcp-trigger-label" aria-hidden="true">
-          {activeEditing ? "MCP · Edit" : mode === "files" ? "MCP · Files" : "MCP"}
+          {triggerLabel}
         </span>
       </button>
 
@@ -353,9 +399,9 @@ export function McpControls({
             <Plug aria-hidden="true" />
             {canSwitch ? "MCP access" : showLocal ? "Local MCP" : "WebMCP"}
           </h2>
-          <span className="mcp-status-badge" data-status={status} data-mode={mode}>
+          <span className="mcp-status-badge" data-status={triggerStatus} data-mode={triggerMode}>
             <span className="mcp-indicator" aria-hidden="true" />
-            {meta.badge}
+            {headerBadge}
           </span>
         </div>
 
@@ -428,6 +474,19 @@ export function McpControls({
               editable layers and design tokens. Switching files disconnects the client.
             </p>
           </div>
+        ) : null}
+
+        {showLocal &&
+        relay !== undefined &&
+        onRelayAction !== undefined &&
+        copyText !== undefined ? (
+          <McpRelayPanel
+            open={open}
+            readOnly={readOnly}
+            relay={relay}
+            onAction={onRelayAction}
+            onCopyText={copyText}
+          />
         ) : null}
 
         {showLocal ? (

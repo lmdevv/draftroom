@@ -2,6 +2,7 @@ import { hasStack, stackStyle } from "./stack-style.ts";
 import { imageStyle } from "./image-fill.ts";
 import { shaderStyle } from "./shader-render.ts";
 import { borderStyle } from "./borders.ts";
+import { otherStyleCssProperties } from "./other-styles.ts";
 import { outlineCss } from "./outline.ts";
 import type { CSSProperties } from "react";
 import { Predicate } from "effect";
@@ -21,6 +22,7 @@ import { sizeStyle } from "./sizing.ts";
 type LayerStyleOptions = {
   readonly liveShader?: boolean;
   readonly pixelRatio?: number;
+  readonly canvas?: boolean;
 };
 
 /** Keep positioning, paint and layout consistent between the stage and standalone HTML. */
@@ -32,8 +34,10 @@ export function layerStyle(
   const free = flowAxis(parent, node) === undefined;
 
   const backdrop = formatFilterCss(node.filters, "backdrop");
+  const extras = otherStyleCssProperties(node.otherStyles, options.canvas === true);
 
   const placement: CSSProperties = {
+    ...extras,
     position: free ? "absolute" : "relative",
     ...sizeStyle(node, parent),
     zIndex: node.pins != null && axis(parent) !== undefined ? 1 : undefined,
