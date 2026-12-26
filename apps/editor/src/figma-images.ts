@@ -175,10 +175,6 @@ function fileExtensionForMime(contentType: string): string {
 
   if (lower.includes("gif")) return "gif";
 
-  if (lower.includes("heic")) return "heic";
-
-  if (lower.includes("heif")) return "heif";
-
   return "png";
 }
 

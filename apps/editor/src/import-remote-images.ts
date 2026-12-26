@@ -1,6 +1,5 @@
 import { Effect, Result, Schema } from "effect";
 import { ImageFill } from "@draftroom/core";
-import { decodeHeicBytes, isHeicDataUrl, parseHeicDataUrl } from "./heic.ts";
 import { isImportTag } from "./html-tags.ts";
 import { readImage } from "./import-image.ts";
 
@@ -12,16 +11,7 @@ const imageTimeoutMs = 8_000;
 
 const pasteDeadlineMs = 30_000;
 
-const allowedImageTypes = new Set([
-  "image/png",
-  "image/jpeg",
-  "image/webp",
-  "image/gif",
-  "image/heic",
-  "image/heif",
-  "image/heic-sequence",
-  "image/heif-sequence",
-]);
+const allowedImageTypes = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 /** Settled outcome for one image URL discovered in pasted HTML. */
 export type ResolvedRemoteImage =
@@ -48,7 +38,7 @@ export function normalizeImageUrl(raw: string): string | undefined {
   if (trimmed === "") return undefined;
 
   if (trimmed.toLowerCase().startsWith("data:image/"))
-    return Schema.is(ImageFill.fields.src)(trimmed) || isHeicDataUrl(trimmed) ? trimmed : undefined;
+    return Schema.is(ImageFill.fields.src)(trimmed) ? trimmed : undefined;
 
   let parsed: URL;
 
@@ -113,18 +103,6 @@ function extractHtmlImageUrls(source: string): readonly string[] {
 }
 
 async function decodeDataUrl(src: string): Promise<ResolvedRemoteImage> {
-  if (isHeicDataUrl(src)) {
-    const bytes = parseHeicDataUrl(src);
-
-    if (bytes === undefined) return { ok: false, reason: "Unsupported HEIC data URL" };
-
-    const result = await Effect.runPromise(Effect.result(decodeHeicBytes(bytes)));
-
-    return Result.isSuccess(result)
-      ? { ok: true, fill: result.success }
-      : { ok: false, reason: result.failure.reason };
-  }
-
   if (!Schema.is(ImageFill.fields.src)(src))
     return { ok: false, reason: "Unsupported image format" };
 
