@@ -16,11 +16,20 @@ import { basename, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
   desktopIpcChannels,
+  IpcCollabContinuationAction,
+  IpcPrepareCollabServerResult,
   IpcShellActionPayload,
   WindowBounds,
   type DesktopCommand,
+  type IpcCollabContinuationPayload,
+  type IpcHistorySnapshotEntry,
   type IpcSaveOutcome,
 } from "@draftroom/editor/desktop-protocol";
+import {
+  parseCollabServerOrigin,
+  parseCollabWsUrl,
+  type PersistedRoomTab,
+} from "./collab-servers.ts";
 import { electronDialogs, type DialogProvider } from "./dialogs.ts";
 import { startDesktop } from "./host.ts";
 import {
@@ -28,7 +37,10 @@ import {
   decodeConfirmPayload,
   decodeDialogPathPayload,
   decodeOpenExternalPayload,
+  decodePrepareCollabServerPayload,
   decodePrintPdfPayload,
+  decodeRemoveCollabServerPayload,
+  decodeRoomStatePayload,
   decodeSaveResultPayload,
   decodeShellActionPayload,
   decodeShellShortcutPayload,
@@ -73,6 +85,31 @@ export type ElectronAppOptions = {
 
 type SaveOutcome = typeof IpcSaveOutcome.Type;
 
+type StoredContinuationAction =
+  | {
+      readonly kind: "upload";
+      readonly httpUrl: string;
+      readonly wsUrl: string;
+      readonly ownerName: string;
+      readonly ownerEmail: string;
+      readonly linkAccess: "team" | "anyone";
+      readonly adminToken?: Redacted.Redacted;
+    }
+  | {
+      readonly kind: "join";
+      readonly rawLink: Redacted.Redacted;
+    }
+  | {
+      readonly kind: "invite";
+      readonly rawLink: Redacted.Redacted;
+    };
+
+type StoredContinuation = {
+  readonly past: readonly (typeof IpcHistorySnapshotEntry.Type)[];
+  readonly future: readonly (typeof IpcHistorySnapshotEntry.Type)[];
+  readonly action: StoredContinuationAction;
+};
+
 type TabEntry = {
   readonly id: string;
   webContentsId: number;
@@ -80,6 +117,7 @@ type TabEntry = {
   window: DesktopWindow;
   title: string;
   path: string;
+  room: PersistedRoomTab | null;
   dirty: boolean;
   dirtyRevision: number;
   hasSelection: boolean;
@@ -262,6 +300,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
   const tabsByWebContentsId = new Map<number, TabEntry>();
   const windowsByWebContentsId = new Map<number, DesktopWindow>();
   const pendingReloadFlushes = new Map<string, () => void>();
+  const pendingContinuations = new Map<string, StoredContinuation>();
   let closedTabs: readonly ClosedTabRecord[] = [];
   let lastFocusedWindow: DesktopWindow | undefined;
   let closed = false;
@@ -540,10 +579,11 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     return false;
   }
 
-  function destroyTab(tab: TabEntry) {
+  function destroyTab(tab: TabEntry, optionsForDispose?: { readonly preserveRoom?: boolean }) {
     resolveTabSaveWaiters(tab, "failed");
+    pendingContinuations.delete(tab.id);
     tabsByWebContentsId.delete(tab.webContentsId);
-    host.disposeTab(tab.id);
+    host.disposeTab(tab.id, optionsForDispose);
 
     if (!tab.window.win.isDestroyed()) {
       tab.window.win.contentView.removeChildView(tab.view);
@@ -605,7 +645,11 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     const nextActive = nextActiveTabAfterClose(currentIds, closingSet, dw.activeTabId);
 
     for (const tab of approved) {
-      closedTabs = pushClosedTab(closedTabs, { title: tab.title, path: tab.path });
+      closedTabs = pushClosedTab(closedTabs, {
+        title: tab.title,
+        path: tab.path,
+        ...(tab.room !== null && { room: tab.room }),
+      });
       destroyTab(tab);
     }
 
@@ -751,11 +795,22 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
 
       quitState = "confirmed";
 
+      // Flush IndexedDB offline queues in every open room tab before tearing down views.
+      const roomFlushes: Promise<void>[] = [];
+
+      for (const dw of windows) {
+        for (const tab of dw.tabs) {
+          if (tab.room !== null) roomFlushes.push(flushTabSnapshot(tab));
+        }
+      }
+
+      await Promise.all(roomFlushes);
+
       for (const dw of windows) {
         dw.forceClose = true;
 
         for (const tab of dw.tabs) {
-          host.disposeTab(tab.id);
+          host.disposeTab(tab.id, { preserveRoom: true });
         }
       }
 
@@ -854,10 +909,17 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     optionsForTab?: {
       readonly openPath?: string;
       readonly recovery?: RecoveryRecord;
+      readonly room?: PersistedRoomTab;
       readonly activate?: boolean;
     },
   ): Promise<TabEntry> {
-    const tabId = optionsForTab?.recovery?.tabId ?? crypto.randomUUID();
+    const seededRoom =
+      optionsForTab?.room !== undefined &&
+      host.isCollabServerApproved(optionsForTab.room.httpOrigin)
+        ? optionsForTab.room
+        : undefined;
+
+    const tabId = seededRoom?.tabId ?? optionsForTab?.recovery?.tabId ?? crypto.randomUUID();
     const view = makeTabView();
 
     const entry: TabEntry = {
@@ -865,10 +927,11 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       webContentsId: view.webContents.id,
       view,
       window: dw,
-      title: optionsForTab?.recovery?.title ?? "Untitled",
-      path: optionsForTab?.recovery?.path ?? "",
-      dirty: optionsForTab?.recovery?.dirty ?? false,
-      dirtyRevision: optionsForTab?.recovery?.dirty === true ? 1 : 0,
+      title: seededRoom?.title ?? optionsForTab?.recovery?.title ?? "Untitled",
+      path: seededRoom !== undefined ? "" : (optionsForTab?.recovery?.path ?? ""),
+      room: seededRoom ?? null,
+      dirty: seededRoom !== undefined ? false : (optionsForTab?.recovery?.dirty ?? false),
+      dirtyRevision: seededRoom !== undefined ? 0 : optionsForTab?.recovery?.dirty === true ? 1 : 0,
       hasSelection: false,
       saveWaiters: new Set(),
     };
@@ -878,7 +941,9 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     dw.win.contentView.addChildView(view);
     wireTabView(entry, view);
 
-    if (optionsForTab?.recovery !== undefined) {
+    if (seededRoom !== undefined) {
+      host.seedRoomTab(tabId, seededRoom);
+    } else if (optionsForTab?.recovery !== undefined) {
       host.seedRecoveredTab(tabId, optionsForTab.recovery);
     } else if (optionsForTab?.openPath !== undefined && optionsForTab.openPath.length > 0) {
       host.openFileInTab(tabId, optionsForTab.openPath);
@@ -921,6 +986,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
           active !== undefined &&
           targetWindow.tabs.length === 1 &&
           active.path.length === 0 &&
+          active.room === null &&
           !active.dirty
         ) {
           host.openFileInTab(active.id, filePath);
@@ -942,6 +1008,13 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     if (last === undefined) return;
     closedTabs = closedTabs.slice(0, -1);
     refreshMenu();
+
+    if (last.room !== undefined && host.isCollabServerApproved(last.room.httpOrigin)) {
+      await createTab(dw, { room: last.room });
+
+      return;
+    }
+
     await createTab(dw, last.path.length > 0 ? { openPath: last.path } : undefined);
   }
 
@@ -1013,6 +1086,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     readonly existingTab?: TabEntry;
     readonly openPaths?: readonly string[];
     readonly recoveries?: readonly RecoveryRecord[];
+    readonly roomTabs?: readonly PersistedRoomTab[];
     readonly offset?: boolean;
   }): Promise<DesktopWindow> {
     const baseBounds = host.bounds;
@@ -1091,15 +1165,18 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
       }
 
       if (quitState !== "confirmed") {
-        for (const tab of dw.tabs) destroyTab(tab);
+        const preserveRoom = windows.size === 1 && process.platform !== "darwin";
+
+        for (const tab of dw.tabs) destroyTab(tab, { preserveRoom });
         dw.tabs = [];
       }
     });
     win.on("closed", () => {
       for (const tab of dw.tabs) {
         resolveTabSaveWaiters(tab, "failed");
+        pendingContinuations.delete(tab.id);
         tabsByWebContentsId.delete(tab.webContentsId);
-        host.disposeTab(tab.id);
+        host.disposeTab(tab.id, { preserveRoom: quitState === "confirmed" });
       }
 
       dw.tabs = [];
@@ -1124,16 +1201,32 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     if (init?.existingTab !== undefined) {
       layoutWindow(dw);
       pushShellState(dw);
-    } else if (init?.recoveries !== undefined && init.recoveries.length > 0) {
-      const openRecoveredSequentially = async (index: number): Promise<void> => {
-        const record = init.recoveries?.[index];
+    } else if (
+      (init?.roomTabs !== undefined && init.roomTabs.length > 0) ||
+      (init?.recoveries !== undefined && init.recoveries.length > 0)
+    ) {
+      const roomTabs = init.roomTabs ?? [];
+      const roomIds = new Set(roomTabs.map((item) => item.tabId));
+      const localRecoveries = (init.recoveries ?? []).filter((item) => !roomIds.has(item.tabId));
 
-        if (record === undefined) return;
-        await createTab(dw, { recovery: record, activate: index === 0 });
-        await openRecoveredSequentially(index + 1);
+      const restoredSpecs: (
+        | { readonly room: PersistedRoomTab }
+        | { readonly recovery: RecoveryRecord }
+      )[] = [
+        ...roomTabs.map((room) => ({ room })),
+        ...localRecoveries.map((recovery) => ({ recovery })),
+      ];
+
+      const openRestoredSequentially = async (index: number): Promise<void> => {
+        const spec = restoredSpecs[index];
+
+        if (spec === undefined) return;
+        await createTab(dw, { ...spec, activate: index === 0 });
+        await openRestoredSequentially(index + 1);
       };
 
-      await openRecoveredSequentially(0);
+      if (restoredSpecs.length > 0) await openRestoredSequentially(0);
+      else await createTab(dw);
     } else if (init?.openPaths !== undefined && init.openPaths.length > 0) {
       const openSequentially = async (index: number): Promise<void> => {
         const filePath = init.openPaths?.[index];
@@ -1243,11 +1336,17 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     ipcMain.removeHandler(desktopIpcChannels.confirm);
     ipcMain.removeHandler(desktopIpcChannels.printPdf);
     ipcMain.removeHandler(desktopIpcChannels.mcpSetup);
+    ipcMain.removeHandler(desktopIpcChannels.collabServers);
+    ipcMain.removeHandler(desktopIpcChannels.prepareCollabServer);
+    ipcMain.removeHandler(desktopIpcChannels.removeCollabServer);
+    ipcMain.removeHandler(desktopIpcChannels.takeCollabContinuation);
     ipcMain.removeAllListeners(desktopIpcChannels.tabState);
     ipcMain.removeAllListeners(desktopIpcChannels.shellAction);
     ipcMain.removeAllListeners(desktopIpcChannels.shellShortcut);
     ipcMain.removeAllListeners(desktopIpcChannels.snapshot);
     ipcMain.removeAllListeners(desktopIpcChannels.saveResult);
+    ipcMain.removeAllListeners(desktopIpcChannels.roomState);
+    pendingContinuations.clear();
     await pendingBoundsSave;
     await Effect.runPromise(Scope.close(scope, Exit.void));
   };
@@ -1378,6 +1477,323 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     }
 
     return await handleMcpSetupIpc(payload, installedRelayCli ?? "");
+  });
+
+  ipcMain.handle(desktopIpcChannels.collabServers, (event) => {
+    if (navigationDecision(event.sender.getURL(), host.origin) !== "allow") return [];
+
+    return [...host.approvedCollabServers()];
+  });
+
+  ipcMain.handle(desktopIpcChannels.prepareCollabServer, async (event, payload: Schema.Json) => {
+    if (navigationDecision(event.sender.getURL(), host.origin) !== "allow") {
+      return IpcPrepareCollabServerResult.cases.Denied.make({
+        message: "Unauthorized desktop origin.",
+      });
+    }
+
+    const tab = tabsByWebContentsId.get(event.sender.id);
+
+    if (tab === undefined) {
+      return IpcPrepareCollabServerResult.cases.Denied.make({
+        message: "Active desktop tab not found.",
+      });
+    }
+
+    const decoded = await Effect.runPromise(
+      decodePrepareCollabServerPayload(payload).pipe(Effect.option),
+    );
+
+    if (Option.isNone(decoded)) {
+      return IpcPrepareCollabServerResult.cases.Invalid.make({
+        reason: "invalid",
+        message: "Invalid collaboration server request.",
+      });
+    }
+
+    const parsed = parseCollabServerOrigin(decoded.value.serverUrl);
+
+    if (!parsed.ok) {
+      return IpcPrepareCollabServerResult.cases.Invalid.make({
+        reason: parsed.reason,
+        message: parsed.message,
+      });
+    }
+
+    if (!host.isCollabServerApproved(parsed.httpOrigin)) {
+      const confirmed = await Effect.runPromise(
+        dialogs.confirm(tab.window.win, {
+          message: "Allow Draftroom to connect to this collaboration server?",
+          detail:
+            parsed.httpOrigin +
+            "\n\nThis allows the current tab to exchange document data with " +
+            parsed.httpOrigin +
+            " and " +
+            parsed.wsOrigin +
+            ". You can remove approved servers at any time from the Share dialog.",
+          confirmLabel: "Allow Server",
+          cancelLabel: "Cancel",
+        }),
+      );
+
+      if (!confirmed) {
+        return IpcPrepareCollabServerResult.cases.Denied.make({
+          message: "Connection to " + parsed.httpOrigin + " was canceled.",
+        });
+      }
+
+      const saved = await Effect.runPromise(
+        host.approveCollabServer(parsed.httpOrigin).pipe(
+          Effect.catchTag("DiskError", () =>
+            Effect.succeed({
+              ok: false as const,
+              reason: "invalid" as const,
+              message: "Could not save approved collaboration server.",
+            }),
+          ),
+        ),
+      );
+
+      if (!saved.ok) {
+        return IpcPrepareCollabServerResult.cases.Invalid.make({
+          reason: saved.reason,
+          message: saved.message,
+        });
+      }
+    }
+
+    if (host.getTabCollabOrigin(tab.id) === parsed.httpOrigin) {
+      return IpcPrepareCollabServerResult.cases.Ready.make({
+        httpOrigin: parsed.httpOrigin,
+        wsOrigin: parsed.wsOrigin,
+      });
+    }
+
+    const docState = decoded.value.document;
+
+    if (docState !== undefined) {
+      host.updateTabSnapshot(tab.id, {
+        title: tab.title,
+        path: docState.path,
+        source: docState.source,
+        dirty: docState.dirty,
+        conflict: docState.conflict,
+      });
+    }
+
+    const cont = decoded.value.continuation;
+
+    if (cont !== undefined) {
+      let storedAction: StoredContinuationAction;
+
+      if (IpcCollabContinuationAction.guards.Upload(cont)) {
+        storedAction = {
+          kind: "upload",
+          httpUrl: cont.httpUrl,
+          wsUrl: cont.wsUrl,
+          ownerName: cont.ownerName,
+          ownerEmail: cont.ownerEmail,
+          linkAccess: cont.linkAccess,
+          ...(cont.adminToken !== undefined && {
+            adminToken: Redacted.make(cont.adminToken),
+          }),
+        };
+      } else if (IpcCollabContinuationAction.guards.Join(cont)) {
+        storedAction = { kind: "join", rawLink: Redacted.make(cont.rawLink) };
+      } else {
+        storedAction = { kind: "invite", rawLink: Redacted.make(cont.rawLink) };
+      }
+
+      pendingContinuations.set(tab.id, {
+        past: docState?.past ?? [],
+        future: docState?.future ?? [],
+        action: storedAction,
+      });
+      host.setTabHasContinuation(tab.id, true);
+    }
+
+    if (!host.setTabCollabOrigin(tab.id, parsed.httpOrigin)) {
+      pendingContinuations.delete(tab.id);
+      host.setTabHasContinuation(tab.id, false);
+
+      return IpcPrepareCollabServerResult.cases.Denied.make({
+        message: "Collaboration server is not approved.",
+      });
+    }
+
+    // Reload after returning so the IPC promise settles cleanly before navigation.
+    setTimeout(() => {
+      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
+    }, 0);
+
+    return IpcPrepareCollabServerResult.cases.Reloading.make({
+      httpOrigin: parsed.httpOrigin,
+      wsOrigin: parsed.wsOrigin,
+    });
+  });
+
+  ipcMain.handle(desktopIpcChannels.takeCollabContinuation, (event) => {
+    if (navigationDecision(event.sender.getURL(), host.origin) !== "allow") return null;
+    const tab = tabsByWebContentsId.get(event.sender.id);
+
+    if (tab === undefined) return null;
+    const stored = pendingContinuations.get(tab.id);
+    pendingContinuations.delete(tab.id);
+    host.setTabHasContinuation(tab.id, false);
+
+    if (stored === undefined) return null;
+
+    let action: typeof IpcCollabContinuationAction.Type;
+
+    switch (stored.action.kind) {
+      case "upload":
+        action = IpcCollabContinuationAction.cases.Upload.make({
+          httpUrl: stored.action.httpUrl,
+          wsUrl: stored.action.wsUrl,
+          ownerName: stored.action.ownerName,
+          ownerEmail: stored.action.ownerEmail,
+          linkAccess: stored.action.linkAccess,
+          ...(stored.action.adminToken !== undefined && {
+            adminToken: Redacted.value(stored.action.adminToken),
+          }),
+        });
+        break;
+      case "join":
+        action = IpcCollabContinuationAction.cases.Join.make({
+          rawLink: Redacted.value(stored.action.rawLink),
+        });
+        break;
+      case "invite":
+        action = IpcCollabContinuationAction.cases.Invite.make({
+          rawLink: Redacted.value(stored.action.rawLink),
+        });
+        break;
+    }
+
+    const payload: typeof IpcCollabContinuationPayload.Type = {
+      past: [...stored.past],
+      future: [...stored.future],
+      action,
+    };
+
+    return payload;
+  });
+
+  ipcMain.handle(desktopIpcChannels.removeCollabServer, async (event, payload: Schema.Json) => {
+    if (navigationDecision(event.sender.getURL(), host.origin) !== "allow") {
+      return [...host.approvedCollabServers()];
+    }
+
+    const decoded = await Effect.runPromise(
+      decodeRemoveCollabServerPayload(payload).pipe(Effect.option),
+    );
+
+    if (Option.isNone(decoded)) return [...host.approvedCollabServers()];
+
+    const emptyTabs: string[] = [];
+
+    const affectedTabIds = await Effect.runPromise(
+      host
+        .removeCollabServer(decoded.value.serverUrl)
+        .pipe(Effect.catchTag("DiskError", () => Effect.succeed(emptyTabs))),
+    );
+
+    const affectedTabs: TabEntry[] = [];
+
+    for (const affectedTabId of affectedTabIds) {
+      const affectedTab = findTabById(affectedTabId);
+
+      if (affectedTab === undefined) continue;
+      pendingContinuations.delete(affectedTabId);
+      affectedTab.room = null;
+      affectedTab.dirty = false;
+      pushShellState(affectedTab.window);
+      affectedTabs.push(affectedTab);
+    }
+
+    await Promise.all(affectedTabs.map((affectedTab) => flushTabSnapshot(affectedTab)));
+
+    for (const affectedTab of affectedTabs) {
+      if (!affectedTab.view.webContents.isDestroyed()) {
+        setTimeout(() => {
+          if (!affectedTab.view.webContents.isDestroyed()) affectedTab.view.webContents.reload();
+        }, 0);
+      }
+    }
+
+    return [...host.approvedCollabServers()];
+  });
+
+  ipcMain.on(desktopIpcChannels.roomState, (event, payload: Schema.Json) => {
+    if (navigationDecision(event.sender.getURL(), host.origin) !== "allow") return;
+    const tab = tabsByWebContentsId.get(event.sender.id);
+
+    if (tab === undefined) return;
+
+    Effect.runFork(
+      decodeRoomStatePayload(payload).pipe(
+        Effect.flatMap((decoded) => {
+          if (decoded.room === null) {
+            tab.room = null;
+            host.setTabCollabOrigin(tab.id, null);
+
+            return host.setTabRoom(tab.id, null).pipe(
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  pushShellState(tab.window);
+
+                  if (decoded.reloadToTightenCsp === true) {
+                    if (decoded.localSource !== undefined) {
+                      host.updateTabSnapshot(tab.id, {
+                        title: tab.title,
+                        path: "",
+                        source: decoded.localSource,
+                        dirty: false,
+                        conflict: false,
+                      });
+                    }
+
+                    setTimeout(() => {
+                      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.reload();
+                    }, 0);
+                  }
+                }),
+              ),
+              Effect.catchTag("DiskError", () => Effect.void),
+            );
+          }
+
+          const originCheck = parseCollabServerOrigin(decoded.room.httpOrigin);
+
+          if (!originCheck.ok || !host.isCollabServerApproved(originCheck.httpOrigin)) {
+            return Effect.void;
+          }
+
+          const validatedWs = parseCollabWsUrl(decoded.room.wsUrl, originCheck.httpOrigin);
+
+          if (validatedWs === null) return Effect.void;
+
+          const persisted: PersistedRoomTab = {
+            tabId: tab.id,
+            roomId: decoded.room.roomId,
+            httpOrigin: originCheck.httpOrigin,
+            wsUrl: validatedWs,
+            title: decoded.room.title,
+            name: decoded.room.name,
+            color: decoded.room.color,
+          };
+
+          tab.room = persisted;
+          tab.path = "";
+          pushShellState(tab.window);
+
+          return host
+            .setTabRoom(tab.id, persisted)
+            .pipe(Effect.catchTag("DiskError", () => Effect.void));
+        }),
+        Effect.catchTag("SchemaError", () => Effect.void),
+      ),
+    );
   });
 
   ipcMain.on(desktopIpcChannels.tabState, (event, payload: Schema.Json) => {
@@ -1603,9 +2019,13 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
   }
 
   const launchPaths = pendingOpenPaths.splice(0);
+  const restoredRoomTabs = host.openRoomTabs();
 
-  if (restoredRecords.length > 0) {
-    const firstWindow = await createWindow({ recoveries: restoredRecords });
+  if (restoredRoomTabs.length > 0 || restoredRecords.length > 0) {
+    const firstWindow = await createWindow({
+      roomTabs: restoredRoomTabs,
+      recoveries: restoredRecords,
+    });
 
     if (launchPaths.length > 0) {
       const openLaunchSequentially = async (index: number): Promise<void> => {

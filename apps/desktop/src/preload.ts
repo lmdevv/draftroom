@@ -1,12 +1,16 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import {
   desktopIpcChannels,
+  IpcCollabContinuationPayload,
+  IpcPrepareCollabServerResult,
   IpcRenameDocumentPayload,
   IpcSaveDialogResult,
   type DesktopCommand,
   type DesktopPreload,
   type IpcConfirmPayload,
+  type IpcPrepareCollabServerPayload,
   type IpcPrintPdfPayload,
+  type IpcRoomStatePayload,
   type IpcSaveOutcome,
   type IpcShellShortcut,
   type IpcSnapshotPayload,
@@ -20,6 +24,12 @@ const decodeSaveResult = Schema.decodeUnknownOption(IpcSaveDialogResult);
 const decodeRename = Schema.decodeUnknownOption(IpcRenameDocumentPayload);
 
 const decodeMcpSetupResponse = Schema.decodeUnknownOption(IpcMcpSetupResponse);
+
+const decodeCollabServers = Schema.decodeUnknownOption(Schema.Array(Schema.NonEmptyString));
+
+const decodePrepareCollabResult = Schema.decodeUnknownOption(IpcPrepareCollabServerResult);
+
+const decodeCollabContinuation = Schema.decodeUnknownOption(IpcCollabContinuationPayload);
 
 const api: DesktopPreload = {
   platform: process.platform,
@@ -110,6 +120,47 @@ const api: DesktopPreload = {
       code: "InvalidRequest",
       message: "Unexpected response from Draftroom desktop setup handler.",
     });
+  },
+  listCollabServers: async () => {
+    const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.collabServers);
+    const parsed = decodeCollabServers(result);
+
+    return Option.isSome(parsed) ? parsed.value : [];
+  },
+  prepareCollabServer: async (payload: typeof IpcPrepareCollabServerPayload.Type) => {
+    const result: unknown = await ipcRenderer.invoke(
+      desktopIpcChannels.prepareCollabServer,
+      payload,
+    );
+
+    const parsed = decodePrepareCollabResult(result);
+
+    return Option.isSome(parsed)
+      ? parsed.value
+      : IpcPrepareCollabServerResult.cases.Invalid.make({
+          reason: "invalid",
+          message: "Could not authorize collaboration server.",
+        });
+  },
+  removeCollabServer: async (serverUrl: string) => {
+    const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.removeCollabServer, {
+      serverUrl,
+    });
+
+    const parsed = decodeCollabServers(result);
+
+    return Option.isSome(parsed) ? parsed.value : [];
+  },
+  takeCollabContinuation: async () => {
+    const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.takeCollabContinuation);
+
+    if (result === null || result === undefined) return null;
+    const parsed = decodeCollabContinuation(result);
+
+    return Option.isSome(parsed) ? parsed.value : null;
+  },
+  reportRoomState: (payload: typeof IpcRoomStatePayload.Type) => {
+    ipcRenderer.send(desktopIpcChannels.roomState, payload);
   },
 };
 

@@ -5,7 +5,10 @@ import {
   decodeConfirmPayload,
   decodeDialogPathPayload,
   decodeOpenExternalPayload,
+  decodePrepareCollabServerPayload,
   decodePrintPdfPayload,
+  decodeRemoveCollabServerPayload,
+  decodeRoomStatePayload,
   decodeSaveResultPayload,
   decodeShellActionPayload,
   decodeSnapshotPayload,
@@ -218,6 +221,68 @@ describe("desktop IPC decoding", () => {
         "/workspace",
       ),
     ).toEqual(["/workspace/relative/one.draftroom", "/abs/two.DRAFTROOM"]);
+  });
+
+  it("validates collaboration server approval, removal, and room-state IPC payloads", async () => {
+    const prep = await Effect.runPromise(
+      decodePrepareCollabServerPayload({
+        serverUrl: "https://collab.example.test",
+        continuation: { _tag: "Join", rawLink: "#room=r1&server=wss://collab.example.test/ws" },
+      }),
+    );
+
+    expect(prep.serverUrl).toBe("https://collab.example.test");
+
+    const remove = await Effect.runPromise(
+      decodeRemoveCollabServerPayload({ serverUrl: "https://collab.example.test" }),
+    );
+
+    expect(remove.serverUrl).toBe("https://collab.example.test");
+
+    const roomState = await Effect.runPromise(
+      decodeRoomStatePayload({
+        room: {
+          roomId: "room_1",
+          httpOrigin: "https://collab.example.test",
+          wsUrl: "wss://collab.example.test/ws",
+          title: "Board",
+          name: "Alice",
+          color: "#6346ed",
+        },
+      }),
+    );
+
+    expect(roomState.room?.roomId).toBe("room_1");
+
+    expect(
+      Exit.isFailure(
+        await Effect.runPromiseExit(decodePrepareCollabServerPayload({ serverUrl: "" })),
+      ),
+    ).toBe(true);
+    expect(
+      Exit.isFailure(
+        await Effect.runPromiseExit(
+          decodePrepareCollabServerPayload({ serverUrl: "https://a.test", extra: 1 }),
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      Exit.isFailure(
+        await Effect.runPromiseExit(decodeRemoveCollabServerPayload({ serverUrl: "" })),
+      ),
+    ).toBe(true);
+    expect(
+      Exit.isFailure(
+        await Effect.runPromiseExit(
+          decodeRoomStatePayload({ room: { roomId: "bad room!", httpOrigin: "x", wsUrl: "y" } }),
+        ),
+      ),
+    ).toBe(true);
+    expect(
+      Exit.isFailure(
+        await Effect.runPromiseExit(decodeRoomStatePayload({ room: null, extra: true })),
+      ),
+    ).toBe(true);
   });
 
   it("builds File, Edit, View, Window, Help menus without invented URLs and disables Copy Link for untitled tabs", () => {

@@ -3,7 +3,10 @@ import {
   IpcConfirmPayload,
   IpcDialogPathPayload,
   IpcOpenExternalPayload,
+  IpcPrepareCollabServerPayload,
   IpcPrintPdfPayload,
+  IpcRemoveCollabServerPayload,
+  IpcRoomStatePayload,
   IpcSaveResultPayload,
   IpcShellActionPayload,
   IpcShellShortcutPayload,
@@ -60,6 +63,23 @@ export const decodeSnapshotPayload = Schema.decodeUnknownEffect(IpcSnapshotPaylo
 
 /** Decode a renderer-to-main save settlement payload with excess properties rejected. */
 export const decodeSaveResultPayload = Schema.decodeUnknownEffect(IpcSaveResultPayload, {
+  onExcessProperty: "error",
+});
+
+/** Decode a renderer-to-main collaboration server approval/prepare payload. */
+export const decodePrepareCollabServerPayload = Schema.decodeUnknownEffect(
+  IpcPrepareCollabServerPayload,
+  { onExcessProperty: "error" },
+);
+
+/** Decode a renderer-to-main collaboration server removal payload. */
+export const decodeRemoveCollabServerPayload = Schema.decodeUnknownEffect(
+  IpcRemoveCollabServerPayload,
+  { onExcessProperty: "error" },
+);
+
+/** Decode a renderer-to-main tab room state synchronization payload. */
+export const decodeRoomStatePayload = Schema.decodeUnknownEffect(IpcRoomStatePayload, {
   onExcessProperty: "error",
 });
 

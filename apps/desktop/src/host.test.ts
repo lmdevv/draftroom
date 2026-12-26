@@ -7,6 +7,8 @@ import { WebSocket } from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { DesktopEvent, DesktopRequest } from "@draftroom/editor/desktop-protocol";
+import { RoomId } from "@draftroom/core";
+import { CollabHttpOrigin } from "./collab-servers.ts";
 import { startDesktop } from "./host.ts";
 import { atomicWrite, readText } from "./disk.ts";
 import { fixture } from "./host-fixture.ts";
@@ -433,6 +435,192 @@ it("mounts /api/fetch-image with SSRF guards and proxies /api/figma-images witho
   } finally {
     await app.close();
     await new Promise<void>((done) => imageServer.close(() => done()));
+    await temp.remove();
+  }
+});
+
+it("scopes collaboration CSP strictly per approved tab, persists approved servers and room tabs, supports SaveCopy without binding disk files, and strips CSP when removed", async () => {
+  const temp = await fixture();
+  const localCopy = join(temp.root, "RoomSnapshot.draftroom");
+  const collabOrigin = CollabHttpOrigin.make("http://127.0.0.1:45123");
+  const collabWs = "ws://127.0.0.1:45123/ws";
+  const roomId = RoomId.make("room_desktop_host_1");
+
+  const first = await start(temp.root, temp.dist);
+
+  try {
+    // Unapproved server cannot be bound to any tab's CSP or room state.
+    expect(first.host.setTabCollabOrigin("tab-room", collabOrigin)).toBe(false);
+    expect(
+      await Effect.runPromise(
+        first.host.setTabRoom("tab-room", {
+          tabId: "tab-room",
+          roomId,
+          httpOrigin: collabOrigin,
+          wsUrl: collabWs,
+          title: "Shared Board",
+          name: "Alice",
+          color: "#6346ed",
+        }),
+      ),
+    ).toBe(false);
+
+    // Reject remote plaintext http:// at the host boundary.
+    const insecure = await Effect.runPromise(
+      first.host.approveCollabServer("http://collab.example.test:4176"),
+    );
+
+    expect(insecure).toMatchObject({ ok: false, reason: "insecure" });
+    expect(first.host.approvedCollabServers()).toEqual([]);
+
+    // Approve exact loopback server, bind only tab-room -> tab-local keeps exact baseline CSP!
+    const approved = await Effect.runPromise(
+      first.host.approveCollabServer("http://127.0.0.1:45123/api/rooms"),
+    );
+
+    expect(approved).toEqual({
+      ok: true,
+      httpOrigin: collabOrigin,
+      wsOrigin: "ws://127.0.0.1:45123",
+    });
+
+    expect(
+      await Effect.runPromise(
+        first.host.setTabRoom("tab-room", {
+          tabId: "tab-room",
+          roomId,
+          httpOrigin: collabOrigin,
+          wsUrl: collabWs,
+          title: "Shared Board",
+          name: "Alice",
+          color: "#6346ed",
+        }),
+      ),
+    ).toBe(true);
+
+    const roomPage = await fetch(new URL("/?tab=tab-room", first.url));
+    const roomCsp = roomPage.headers.get("Content-Security-Policy") ?? "";
+    expect(roomCsp).toContain(
+      "connect-src 'self' blob: data: https://fonts.googleapis.com https://fonts.gstatic.com ws://" +
+        first.url.host +
+        " http://127.0.0.1:45123 ws://127.0.0.1:45123;",
+    );
+    expect(roomCsp).not.toContain("*");
+
+    const localPage = await fetch(new URL("/?tab=tab-local", first.url));
+    const localCsp = localPage.headers.get("Content-Security-Policy") ?? "";
+    expect(localCsp).toContain(
+      "connect-src 'self' blob: data: https://fonts.googleapis.com https://fonts.gstatic.com ws://" +
+        first.url.host +
+        ";",
+    );
+    expect(localCsp).not.toContain("127.0.0.1:45123");
+
+    // Reconnecting tab-room delivers Ready(activeCollabOrigin) + RoomRestored, and SaveCopy writes a standalone file without watching it.
+    const ws = connect(first.url, "/desktop?tab=tab-room");
+
+    const initialMessages = await new Promise<(typeof DesktopEvent.Type)[]>((done) => {
+      const items: (typeof DesktopEvent.Type)[] = [];
+
+      const onMsg = (data: Buffer | ArrayBuffer | Buffer[]) => {
+        if (Buffer.isBuffer(data)) items.push(parseEvent(data.toString("utf8")));
+
+        if (items.length >= 2) {
+          ws.off("message", onMsg);
+          done(items);
+        }
+      };
+
+      ws.on("message", onMsg);
+    });
+
+    expect(initialMessages[0]).toMatchObject({
+      _tag: "Ready",
+      activeCollabOrigin: collabOrigin,
+    });
+
+    expect(initialMessages[1]).toMatchObject({
+      _tag: "RoomRestored",
+      room: { roomId, httpOrigin: collabOrigin, wsUrl: collabWs, title: "Shared Board" },
+    });
+
+    // Room tabs never create recovery snapshots on disk.
+    ws.send(
+      JSON.stringify(
+        request.Snapshot.make({
+          path: "",
+          source: source("Room Snapshot"),
+          dirty: true,
+          conflict: false,
+        }),
+      ),
+    );
+    await Effect.runPromise(first.host.flushRecoveries());
+    const scan = await Effect.runPromise(first.host.scanRecoveries());
+    expect(scan.records).toEqual([]);
+
+    // SaveCopy writes the .draftroom file without binding it to the room tab or watching disk changes.
+    expect(
+      await exchange(
+        ws,
+        request.SaveCopy.make({
+          path: localCopy,
+          source: source("Exported Room"),
+          overwrite: false,
+        }),
+      ),
+    ).toMatchObject({ _tag: "SavedCopy", path: localCopy });
+    expect(await readText(localCopy)).toBe(source("Exported Room"));
+
+    // Updating the exported file on disk must NOT emit a Changed conflict event on the room tab.
+    let unexpectedChange = false;
+    ws.on("message", (data) => {
+      if (Buffer.isBuffer(data) && DesktopEvent.guards.Changed(parseEvent(data.toString("utf8")))) {
+        unexpectedChange = true;
+      }
+    });
+    await atomicWrite(localCopy, source("External Edit"));
+    await new Promise((done) => setTimeout(done, 80));
+    expect(unexpectedChange).toBe(false);
+
+    // Quit preserves persisted room tab metadata without secrets.
+    first.host.disposeTab("tab-room", { preserveRoom: true });
+    ws.close();
+  } finally {
+    await first.close();
+  }
+
+  // Restart with the same profile: approved server and persisted room tab survive restart.
+  const second = await start(temp.root, temp.dist);
+
+  try {
+    expect(second.host.approvedCollabServers()).toEqual([collabOrigin]);
+    const restoredRooms = second.host.openRoomTabs();
+    expect(restoredRooms).toHaveLength(1);
+    expect(restoredRooms[0]).toMatchObject({
+      tabId: "tab-room",
+      roomId,
+      httpOrigin: collabOrigin,
+      wsUrl: collabWs,
+    });
+
+    const restoredRoom = restoredRooms[0];
+
+    if (restoredRoom === undefined) throw new Error("Expected restored room tab");
+
+    expect(second.host.seedRoomTab("tab-room", restoredRoom)).toBe(true);
+
+    // Removing the approved server revokes CSP, clears openRoomTabs, and returns affected tabs.
+    const affected = await Effect.runPromise(second.host.removeCollabServer(collabOrigin));
+    expect(affected).toEqual(["tab-room"]);
+    expect(second.host.approvedCollabServers()).toEqual([]);
+    expect(second.host.openRoomTabs()).toEqual([]);
+
+    const afterRemovePage = await fetch(new URL("/?tab=tab-room", second.url));
+    const afterRemoveCsp = afterRemovePage.headers.get("Content-Security-Policy") ?? "";
+    expect(afterRemoveCsp).not.toContain("127.0.0.1:45123");
+  } finally {
+    await second.close();
     await temp.remove();
   }
 });

@@ -1,10 +1,12 @@
 import type { IpcShellShortcut } from "@draftroom/editor/desktop-protocol";
+import type { PersistedRoomTab } from "./collab-servers.ts";
 
 export type TabCloseScope = "single" | "others" | "right";
 
 export type ClosedTabRecord = {
   readonly title: string;
   readonly path: string;
+  readonly room?: PersistedRoomTab;
 };
 
 export type ShellShortcutAction =

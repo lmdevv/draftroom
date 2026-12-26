@@ -1,4 +1,4 @@
-import { LocalFamily } from "@draftroom/core";
+import { LocalFamily, RoomId } from "@draftroom/core";
 import { Schema } from "effect";
 import type { IpcMcpSetupRequest, IpcMcpSetupResponse } from "./mcp-relay-protocol.ts";
 
@@ -70,6 +70,11 @@ export const desktopIpcChannels = {
   snapshot: "desktop:snapshot",
   saveResult: "desktop:save-result",
   mcpSetup: "desktop:mcp-setup",
+  collabServers: "desktop:collab-servers",
+  prepareCollabServer: "desktop:prepare-collab-server",
+  removeCollabServer: "desktop:remove-collab-server",
+  takeCollabContinuation: "desktop:take-collab-continuation",
+  roomState: "desktop:room-state",
 } as const;
 
 /** Settlement outcome reported by the editor after a Save or Save As attempt. */
@@ -78,6 +83,95 @@ export const IpcSaveOutcome = Schema.Literals(["saved", "cancelled", "failed", "
 /** Validated renderer-to-main save settlement payload. */
 export const IpcSaveResultPayload = Schema.Struct({
   outcome: IpcSaveOutcome,
+});
+
+/** Serialized single-user history snapshot preserved in host memory across a CSP reload. */
+export const IpcHistorySnapshotEntry = Schema.Struct({
+  source: Schema.String,
+  returnPage: Schema.NonEmptyString,
+});
+
+/** In-memory local document state carried across a CSP reload (never written to URLs or disk). */
+export const IpcReloadDocumentState = Schema.Struct({
+  path: Schema.String,
+  source: Schema.String,
+  dirty: Schema.Boolean,
+  conflict: Schema.Boolean,
+  past: Schema.Array(IpcHistorySnapshotEntry),
+  future: Schema.Array(IpcHistorySnapshotEntry),
+});
+
+/** Pending user-initiated collaboration action resumed immediately after a CSP reload. */
+export const IpcCollabContinuationAction = Schema.TaggedUnion({
+  Upload: {
+    httpUrl: Schema.NonEmptyString,
+    wsUrl: Schema.NonEmptyString,
+    ownerName: Schema.String,
+    ownerEmail: Schema.String,
+    linkAccess: Schema.Literals(["team", "anyone"]),
+    adminToken: Schema.optionalKey(Schema.String),
+  },
+  Join: {
+    rawLink: Schema.NonEmptyString,
+  },
+  Invite: {
+    rawLink: Schema.NonEmptyString,
+  },
+});
+
+/** Validated renderer-to-main request to approve and/or activate a collaboration server in this tab. */
+export const IpcPrepareCollabServerPayload = Schema.Struct({
+  serverUrl: Schema.NonEmptyString,
+  document: Schema.optionalKey(IpcReloadDocumentState),
+  continuation: Schema.optionalKey(IpcCollabContinuationAction),
+});
+
+/** Structured host response to `prepareCollabServer`. */
+export const IpcPrepareCollabServerResult = Schema.TaggedUnion({
+  Ready: {
+    httpOrigin: Schema.NonEmptyString,
+    wsOrigin: Schema.NonEmptyString,
+  },
+  Reloading: {
+    httpOrigin: Schema.NonEmptyString,
+    wsOrigin: Schema.NonEmptyString,
+  },
+  Denied: {
+    message: Schema.String,
+  },
+  Invalid: {
+    reason: Schema.Literals(["invalid", "insecure"]),
+    message: Schema.String,
+  },
+});
+
+/** Validated renderer-to-main request to remove a remembered collaboration server. */
+export const IpcRemoveCollabServerPayload = Schema.Struct({
+  serverUrl: Schema.NonEmptyString,
+});
+
+/** One-shot in-memory continuation returned to a reloaded tab after CSP widens. */
+export const IpcCollabContinuationPayload = Schema.Struct({
+  past: Schema.Array(IpcHistorySnapshotEntry),
+  future: Schema.Array(IpcHistorySnapshotEntry),
+  action: IpcCollabContinuationAction,
+});
+
+/** Non-sensitive room metadata persisted for quit-and-reopen restoration (never contains tokens). */
+export const DesktopRoomInfo = Schema.Struct({
+  roomId: RoomId,
+  httpOrigin: Schema.NonEmptyString,
+  wsUrl: Schema.NonEmptyString,
+  title: Schema.String,
+  name: Schema.String,
+  color: Schema.String,
+});
+
+/** Validated renderer-to-main notification when a tab enters, updates, or leaves a room. */
+export const IpcRoomStatePayload = Schema.Struct({
+  room: Schema.NullOr(DesktopRoomInfo),
+  localSource: Schema.optionalKey(Schema.String),
+  reloadToTightenCsp: Schema.optionalKey(Schema.Boolean),
 });
 
 /** Validated renderer-to-main document snapshot payload used for reload and crash recovery. */
@@ -206,6 +300,13 @@ export type DesktopPreload = {
   readonly sendSnapshot: (payload: typeof IpcSnapshotPayload.Type) => void;
   readonly reportSaveResult: (outcome: typeof IpcSaveOutcome.Type) => void;
   readonly mcpSetup: (request: IpcMcpSetupRequest) => Promise<IpcMcpSetupResponse>;
+  readonly listCollabServers: () => Promise<readonly string[]>;
+  readonly prepareCollabServer: (
+    payload: typeof IpcPrepareCollabServerPayload.Type,
+  ) => Promise<typeof IpcPrepareCollabServerResult.Type>;
+  readonly removeCollabServer: (serverUrl: string) => Promise<readonly string[]>;
+  readonly takeCollabContinuation: () => Promise<typeof IpcCollabContinuationPayload.Type | null>;
+  readonly reportRoomState: (payload: typeof IpcRoomStatePayload.Type) => void;
 };
 
 /** Only the launched editor may send file operations. */
@@ -223,11 +324,16 @@ export const DesktopRequest = Schema.TaggedUnion({
   Open: { path: Schema.NonEmptyString },
   Keep: { path: Schema.NonEmptyString },
   Save: { path: Schema.NonEmptyString, source: Schema.String, overwrite: Schema.Boolean },
+  SaveCopy: { path: Schema.NonEmptyString, source: Schema.String, overwrite: Schema.Boolean },
 });
 
 /** An acknowledgement only applies to the revision the editor sent. */
 export const DesktopEvent = Schema.TaggedUnion({
-  Ready: { recent: Schema.Array(Schema.String), fonts: Schema.Array(DesktopFont) },
+  Ready: {
+    recent: Schema.Array(Schema.String),
+    fonts: Schema.Array(DesktopFont),
+    activeCollabOrigin: Schema.optionalKey(Schema.NonEmptyString),
+  },
   Restored: {
     path: Schema.String,
     source: Schema.String,
@@ -235,9 +341,15 @@ export const DesktopEvent = Schema.TaggedUnion({
     conflict: Schema.Boolean,
     recent: Schema.Array(Schema.String),
   },
+  RoomRestored: {
+    room: DesktopRoomInfo,
+    recent: Schema.Array(Schema.String),
+  },
+  ContinuationReady: {},
   Command: { command: DesktopCommand },
   Opened: { path: Schema.String, source: Schema.String, recent: Schema.Array(Schema.String) },
   Saved: { path: Schema.String, recent: Schema.Array(Schema.String) },
+  SavedCopy: { path: Schema.String, recent: Schema.Array(Schema.String) },
   Exists: { path: Schema.String },
   Changed: { path: Schema.String },
   SaveConflict: { path: Schema.String },

@@ -20,6 +20,14 @@ export const desktopKey =
 export const desktopPreload: DesktopPreload | undefined =
   desktopKey !== undefined && "window" in globalThis ? window.draftroomDesktop : undefined;
 
+/** Return the active desktop tab identifier from `?tab=...`, or `undefined` outside desktop. */
+export function desktopTabId(): string | undefined {
+  if (desktopKey === undefined || !("location" in globalThis)) return undefined;
+  const id = new URLSearchParams(location.search).get("tab");
+
+  return id !== null && id.length > 0 ? id : "default";
+}
+
 let activeDesktopFonts: readonly (typeof DesktopFont.Type)[] = [];
 
 /** Update the active desktop local font descriptors for vector PDF printing. */
