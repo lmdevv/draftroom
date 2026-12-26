@@ -123,6 +123,25 @@ export function useWheelSettings(): WheelSettings {
   return useLocalPreference(wheelPreference);
 }
 
+const navigationOptions = Schema.Struct({
+  rightClickPan: Schema.Boolean,
+  zoomCentersSelection: Schema.Boolean,
+  reduceAgentMotion: Schema.Boolean,
+});
+
+const navigationPreference: PreferenceOptions<typeof navigationOptions.Type> = {
+  key: "draftroom.navigation.v1",
+  codec: Schema.fromJsonString(navigationOptions),
+  defaultValue: { rightClickPan: false, zoomCentersSelection: false, reduceAgentMotion: false },
+  readWarning: "Could not read navigation settings. Using the defaults until you change one.",
+  saveWarning: "Could not save navigation settings. Changes apply to this tab only.",
+};
+
+/** Browser-persisted panning, zoom and agent motion settings, apart from every document. */
+export function useNavigationPreferences(): LocalPreference<typeof navigationOptions.Type> {
+  return useLocalPreference(navigationPreference);
+}
+
 const googleFontsPreference: PreferenceOptions<boolean> = {
   key: "draftroom.google-fonts.v1",
   codec: Schema.fromJsonString(Schema.Boolean),

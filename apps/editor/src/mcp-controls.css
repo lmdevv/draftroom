@@ -129,6 +129,10 @@
   }
 }
 
+:root[data-reduce-agent-motion] [data-status="connecting"] > .mcp-indicator {
+  animation: none;
+}
+
 .mcp-panel {
   position: fixed;
   inset: auto;
