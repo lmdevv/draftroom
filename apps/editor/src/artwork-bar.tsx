@@ -11,7 +11,7 @@ import {
 import { createPortal } from "react-dom";
 import { Effect, Schema, Predicate } from "effect";
 import { ArrowUp, Ellipsis, KeyRound, WandSparkles, X } from "lucide-react";
-import { flowAxis, type Layer, type LayerId, type Sheet } from "@draftroom/core";
+import { flowAxis, type ImageFill, type Layer, type LayerId, type Sheet } from "@draftroom/core";
 import { ArtworkSettings } from "./artwork-settings.tsx";
 import { choices, modelNames } from "./artwork-models.ts";
 import { connection, liveBatch } from "./live-artwork.ts";
@@ -25,7 +25,7 @@ import type { ImageTarget, Preview } from "./generate-image.ts";
 import { nextArtboardX } from "./artboard.ts";
 import { session } from "./session.ts";
 import { collab } from "./collab-client.ts";
-import { paintPatch } from "./fill-stack.ts";
+import { paintLayer, paintPatch } from "./fill-stack.ts";
 
 type Props = {
   readonly ref: Ref<GenerateHandle>;
@@ -43,7 +43,9 @@ type Mode = "image" | "svg";
 
 type Tool = "create" | "menu" | "cutout" | "trace" | readonly string[];
 
-function place(previews: readonly Preview[], sheet: Sheet, focus: Props["focus"]) {
+/** Place on the page as it is now, because it can change while a paid request runs. */
+function place(previews: readonly Preview[], focus: Props["focus"]) {
+  const { sheet } = session.get();
   let x = nextArtboardX(sheet.layers);
 
   const ids: LayerId[] = [];
@@ -60,6 +62,25 @@ function place(previews: readonly Preview[], sheet: Sheet, focus: Props["focus"]
   session.dispatch({ kind: "add", layers });
 
   if (session.get().sheet !== sheet) focus(ids);
+}
+
+/** Swap the image the request was made for. Returns false when it changed or was deleted meanwhile. */
+function replaceImage({ layer, index, image }: ImageTarget, fill: ImageFill): boolean {
+  const current = session.get().sheet.layers.find((item) => item.id === layer.id);
+
+  if (current === undefined) return false;
+  const paint = paintLayer(current, index).fill;
+
+  if (Predicate.isString(paint) || paint.kind !== "image" || paint.src !== image.src) return false;
+
+  const patch = paintPatch(current, index, {
+    fill: { ...paint, src: fill.src, width: fill.width, height: fill.height },
+  });
+
+  const { sheet } = session.get();
+  session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
+
+  return session.get().sheet !== sheet;
 }
 
 /** Only the explicit submit gesture may issue paid requests. Pending results never enter history. */
@@ -175,8 +196,8 @@ export function ArtworkBar({
       request.current = null;
       setPending(false);
 
-      if (session.get().file !== file || session.get().sheet !== sheet || collab.isReadOnly())
-        setError("Document changed. No artwork was placed.");
+      if (session.get().file !== file || collab.isReadOnly())
+        setError("This file can no longer be edited. No artwork was placed.");
       else done();
     }
 
@@ -221,20 +242,10 @@ export function ArtworkBar({
         ),
       ),
       ({ previews, failures }) => {
-        if (removing && target) {
-          const fill = previews[0]?.fill;
+        const cut = removing ? previews[0]?.fill : undefined;
 
-          if (fill) {
-            const { image, layer } = target;
-
-            const patch = paintPatch(layer, target.index, {
-              fill: { ...image, src: fill.src, width: fill.width, height: fill.height },
-            });
-
-            session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
-            setTool("create");
-          }
-        } else place(previews, sheet, focus);
+        if (cut && target && replaceImage(target, cut)) setTool("create");
+        else place(previews, focus);
         setError(failures.map(({ model, reason }) => modelNames[model] + " — " + reason).join(" "));
       },
     );

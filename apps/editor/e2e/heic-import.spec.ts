@@ -155,8 +155,8 @@ type QuadrantSamples = {
   readonly br: readonly [number, number, number];
 };
 
-/** Read all four quadrants of a PNG data URL. */
-async function samplePng(page: Page, source: string): Promise<QuadrantSamples> {
+/** Read all four quadrants of an image data URL. */
+async function sampleImage(page: Page, source: string): Promise<QuadrantSamples> {
   return page.evaluate(async (src) => {
     const img = new Image();
     img.src = src;
@@ -187,17 +187,17 @@ async function samplePng(page: Page, source: string): Promise<QuadrantSamples> {
   }, source);
 }
 
-/** Inspect the decoded PNG data URL stored on a layer's background image at all four quadrants. */
+/** Inspect the decoded JPEG data URL stored on a layer's background image at all four quadrants. */
 async function sampleLayerImage(page: Page, layerName: string): Promise<QuadrantSamples> {
   const locator = page.locator('[data-name="' + layerName + '"]');
   await expect(locator).toBeVisible();
   const background = await locator.evaluate((el) => getComputedStyle(el).backgroundImage);
-  const match = /data:image\/png;base64,[A-Za-z0-9+/]+=*/.exec(background);
+  const match = /data:image\/jpeg;base64,[A-Za-z0-9+/]+=*/.exec(background);
 
   if (match === null)
-    throw new Error("Expected decoded PNG image fill, got: " + background.slice(0, 80));
+    throw new Error("Expected a decoded JPEG image fill, got: " + background.slice(0, 80));
 
-  return samplePng(page, match[0]);
+  return sampleImage(page, match[0]);
 }
 
 function expectRotatedUpright(samples: QuadrantSamples) {
@@ -236,7 +236,7 @@ test("imports a HEIC photo upright, then undoes, reloads and exports it as PNG",
   await button(page, "Redo").click();
   expectRotatedUpright(await sampleLayerImage(page, "PortraitShot"));
 
-  // The stored picture is a PNG, so reopening the document needs no HEIC decoder.
+  // The stored picture is a JPEG, so reopening the document needs no HEIC decoder.
   await page.reload();
   expectRotatedUpright(await sampleLayerImage(page, "PortraitShot"));
   expect(await page.evaluate(() => globalThis.heicDecoderLog.codecs)).toEqual([]);
@@ -248,7 +248,7 @@ test("imports a HEIC photo upright, then undoes, reloads and exports it as PNG",
   const output = info.outputPath("PortraitShot.png");
   await (await pending).saveAs(output);
   const png = "data:image/png;base64," + (await readFile(output)).toString("base64");
-  expectRotatedUpright(await samplePng(page, png));
+  expectRotatedUpright(await sampleImage(page, png));
 });
 
 test("imports HEIC and HEIF via drag-and-drop, clipboard paste, and image fill replacement", async ({

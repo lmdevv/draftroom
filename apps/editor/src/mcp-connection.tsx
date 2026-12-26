@@ -22,7 +22,7 @@ import {
 import { formatClientSetup, type McpClientId } from "./mcp-clients.ts";
 import { describePages } from "./mcp-search.ts";
 import { tokenLists } from "./mcp-bindings.ts";
-import { planEdit } from "./mcp-edit.ts";
+import { planEdit, requestPaidArtwork } from "./mcp-edit.ts";
 import { finishWorking, workingAfterEdit } from "./mcp-activity.ts";
 import { requestLocalFaces, type FontAccess } from "./mcp-local-fonts.ts";
 import { indexFile, layoutsFor, reject } from "./mcp-pages.ts";
@@ -275,21 +275,24 @@ export function McpConnection(editor: LiveEditor) {
         }
 
         const lifetime = grantLifetime.current;
-        const batch = yield* planEdit(call, editor.design, stage);
+        const paid = yield* requestPaidArtwork(call, editor.design, stage);
+        // Paid artwork can take minutes. Plan on the file as it is now, not as it was before.
+        const before = paid === undefined ? editor : session.get();
+        const batch = yield* planEdit(call, before.design, stage, paid);
 
         if (grantLifetime.current !== lifetime || collab.isReadOnly()) return yield* new ReadOnly();
         const propagated = "propagated" in batch && batch.propagated;
 
         if (batch.kind === "layers" || batch.kind === "move") {
-          const settled = settleEdit(editor.design, batch.design, false);
+          const settled = settleEdit(before.design, batch.design, false);
 
-          if (findLostEdit(editor.design, batch.design, settled, batch) !== undefined)
+          if (findLostEdit(before.design, batch.design, settled, batch) !== undefined)
             return yield* reject(lostEditReason);
         }
 
         const { sheet: next, design } = yield* session.edit(
           grantFile,
-          editor.design,
+          before.design,
           batch.design,
           propagated ? { propagated: true } : undefined,
         );
@@ -299,7 +302,7 @@ export function McpConnection(editor: LiveEditor) {
             file: grantFile,
             boards: workingAfterEdit(
               current?.file === grantFile ? current.boards : new Set(),
-              editor.design,
+              before.design,
               design,
             ),
           }));
@@ -313,7 +316,7 @@ export function McpConnection(editor: LiveEditor) {
         }
 
         // A commit can precede React's layout pass. Only measure the exact committed revision.
-        if (next !== editor.sheet && rendered.current === editor.sheet)
+        if (next !== before.sheet && rendered.current === before.sheet)
           yield* Effect.callback<void>((resume) => {
             const notify = () => resume(Effect.void);
             waiting.current.add(notify);

@@ -368,6 +368,55 @@ test("a late response cannot populate a different file", async ({ page, provider
   await expect(roots(page)).toHaveCount(0);
 });
 
+test("edits made during a paid request do not discard its artwork", async ({ page, provider }) => {
+  await connect(page, provider.secret);
+  await model(page).selectOption({ label: "GPT Image Flare" });
+  await generate(page, "wait");
+  await expect.poll(() => provider.requests.length).toBe(1);
+  await button(page, "Rectangle").click();
+  await page.mouse.move(500, 200);
+  await page.mouse.down();
+  await page.mouse.move(600, 300);
+  await page.mouse.up();
+  await expect(roots(page)).toHaveCount(1);
+  provider.release();
+  await expect(roots(page)).toHaveCount(2);
+  await button(page, "Undo").click();
+  await expect(roots(page)).toHaveCount(1);
+});
+
+test("MCP places paid artwork on a file that changed meanwhile, and refuses without a key", async ({
+  page,
+  provider,
+}) => {
+  const { client } = await enable(page, true);
+  const request = { prompt: "wait", model: imagePack[0] };
+
+  try {
+    await page.keyboard.press("Escape");
+    const refused = await client.callTool({ name: "generate_image", arguments: request });
+    expect(refused.isError).toBe(true);
+    expect(JSON.stringify(refused.structuredContent)).toContain("Connect an OpenRouter key first.");
+    expect(provider.requests).toHaveLength(0);
+    await connect(page, provider.secret);
+    await button(page, "Close artwork bar").click();
+    page.once("dialog", (dialog) => void dialog.accept());
+    const result = invoke(client, "generate_image", request);
+    await expect.poll(() => provider.requests.length).toBe(1);
+    await button(page, "Rectangle").click();
+    await page.mouse.move(500, 200);
+    await page.mouse.down();
+    await page.mouse.move(600, 300);
+    await page.mouse.up();
+    await expect(roots(page)).toHaveCount(1);
+    provider.release();
+    expect(await result).toMatchObject({ nodes: [{ geometry: { width: 320, height: 256 } }] });
+    await expect(roots(page)).toHaveCount(2);
+  } finally {
+    await client.close();
+  }
+});
+
 test("unavailable host still offers the offline generator", async ({ page, provider }) => {
   await page.route("**/api/artwork", (route) => route.fulfill({ status: 404, body: "" }));
   await button(page, "Create image").click();

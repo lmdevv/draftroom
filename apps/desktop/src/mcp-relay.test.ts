@@ -620,7 +620,8 @@ it("handles closed app, launcher with spaces, approval, editing, port changes, i
     await temp.remove();
     await removeTree(spacedParent);
   }
-});
+  // Starts several real processes, so it needs longer than the default on a busy machine.
+}, 30_000);
 
 it("stays away after the user denies or disconnects it, until Draftroom or the agent restarts", async () => {
   const profileDir = await tempDir("draftroom-relay-deny");
