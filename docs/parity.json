@@ -1795,7 +1795,7 @@
       "id": "import.figma-clipboard",
       "area": "import",
       "title": "Import designs from Figma clipboard or file",
-      "status": "implemented",
+      "status": "verified",
       "scenario": "Importing frames from Figma translates hierarchy, auto-layout, fills, strokes, corner radii, and typography into native layers while reporting any unsupported features transparently.",
       "acceptanceCriteria": [
         "Imported frames preserve parent-child nesting, auto-layout direction/gap/padding, and visual styling.",
@@ -1804,9 +1804,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/figma-import.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-26-figma-paste.md"
       },
-      "notes": "Figma JSON exports and marked JSON/SVG clipboard payloads import as editable native layers in one undoable edit, preserving hierarchy, auto-layout, per-edge padding, typography, paints and vector paths with explicit omission diagnostics. Unit tests live in apps/editor/src/import-figma.test.ts. Binary clipboard payloads import as detached layers and support paste on top and paste to replace. Missing images can be fetched with a Figma token that is not saved. A copy from Figma's web editor was checked on 2026-12-26 in docs/comparisons/2026-12-26-figma-paste.md. Live component links remain unsupported. Direct Paper comparison remains pending."
+      "notes": "Figma JSON exports and marked JSON/SVG clipboard payloads import as editable native layers in one undoable edit, preserving hierarchy, auto-layout, per-edge padding, typography, paints and vector paths with explicit omission diagnostics. Unit tests live in apps/editor/src/import-figma.test.ts. Binary clipboard payloads import as detached layers and support paste on top and paste to replace. Missing images can be fetched with a Figma token that is not saved. A copy from Figma's web editor was pasted into Paper and Draftroom on 2026-12-26. Real copies with images, masks and variables are not checked. Live component links remain unsupported, as in Paper."
     },
     {
       "id": "import.web-snapshot",

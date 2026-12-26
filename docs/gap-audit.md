@@ -17,7 +17,7 @@ Started on 2026-12-26 by Claude Opus 5.6, using Paper's web editor in Chrome 159
 | `rendering.shadow-types`        | A shadow can follow the box or the drawn shape                                     |
 | `text.layout-settings`          | Text has automatic line height, wrapping modes, vertical alignment and filler text |
 | `output.export-shortcuts`       | Shift+Command+E exports. Option+Command+R exports video                            |
-| `history.selection-steps`       | Selection changes are undo steps and quick edits merge                             |
+| `history.selection-steps`       | Selection changes are undo steps and quick edits merge. The owner chose not to     |
 
 ## Smaller differences in existing scenarios
 
@@ -27,6 +27,8 @@ Started on 2026-12-26 by Claude Opus 5.6, using Paper's web editor in Chrome 159
 - `import.generate-images`: Paper offers seven aspect ratios. Draftroom has three presets and custom sizes.
 - `styles.theme-modes`: Paper offers a starter theme.
 - `text.underline-shortcut`: Command+Shift+S strikes text through in Draftroom's browser version. In the desktop app it is Save As.
+
+- `documents.layer-hierarchy`: Paper lists layers from back to front. Draftroom lists them from front to back.
 
 ## Checked and present
 

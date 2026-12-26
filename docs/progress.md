@@ -684,12 +684,12 @@ Undo, drawing, zoom, page keys, alignment keys and flex now follow behavior meas
 
 ## Next
 
-151 scenarios have a passing product test and 13 are open. None is verified. The open list is in the [inventory](parity.json).
+151 scenarios have a passing product test and 13 are open. One is verified: pasting from Figma. The open list is in the [inventory](parity.json).
 
 1. Import HEIC through the operating system's decoder. The earlier bundled decoder was reverted in `bbbaf09`.
 2. Connect image and SVG models through OpenRouter with the owner's key.
 3. Build the missing editor features from the gap audit.
-4. Copy a real selection from Figma and compare it. This needs a signed-in Figma account.
+4. List layers from back to front, as Paper does.
 5. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
 
 On 2026-12-26 the owner decided that selection changes stay out of undo, that different quick edits stay separate steps, and that the current defaults stay: agent sign-ins do not expire, Google Fonts are on, new files use version 2 and the desktop app recognizes approved agents by name.
