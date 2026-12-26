@@ -22,8 +22,22 @@ export function spawnElectron(
   return spawn(binary, args, { stdio, env });
 }
 
-/** Resolve the `node` executable on the current PATH when running inside Electron. */
+/**
+ * Resolve the `node` executable on the current PATH when running inside Electron.
+ *
+ * Node reports its own path, because PATH may hold a version manager's wrapper that fails in the
+ * bare environment an agent starts with.
+ */
 export async function locateNodeBinary(): Promise<string | undefined> {
+  try {
+    const { stdout } = await run("node", ["-p", "process.execPath"], { timeout: 2000 });
+    const path = stdout.trim();
+
+    if (path.length > 0) return path;
+  } catch {
+    // Windows can start only `node.exe` this way, so look the command up instead.
+  }
+
   const lookup = process.platform === "win32" ? "where" : "which";
 
   try {
