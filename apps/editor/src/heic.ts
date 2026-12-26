@@ -58,7 +58,14 @@ export function parseHeicDataUrl(value: string): Uint8Array | undefined {
   return Result.isSuccess(decoded) ? decoded.success : undefined;
 }
 
-function encodePng({ width, height, rgba }: RgbaImage): string {
+function isOpaque(rgba: Uint8ClampedArray): boolean {
+  for (let index = 3; index < rgba.length; index += 4) if (rgba[index] !== 255) return false;
+
+  return true;
+}
+
+/** Photos become JPEG, because a PNG of a 48-megapixel photo would fill the document. */
+function encodeImage({ width, height, rgba }: RgbaImage): string {
   if ("document" in globalThis) {
     const canvas = document.createElement("canvas");
     canvas.width = width;
@@ -67,9 +74,12 @@ function encodePng({ width, height, rgba }: RgbaImage): string {
 
     if (ctx !== null) {
       ctx.putImageData(new ImageData(rgba, width, height), 0, 0);
-      const uri = canvas.toDataURL("image/png");
 
-      if (uri.startsWith("data:image/png;base64,")) return uri;
+      const uri = isOpaque(rgba)
+        ? canvas.toDataURL("image/jpeg", 0.95)
+        : canvas.toDataURL("image/png");
+
+      if (uri.length > "data:,".length) return uri;
     }
   }
 
@@ -153,7 +163,7 @@ export const decodeHeicToRgba = Effect.fn("heic.decodeToRgba")(function* (
   );
 });
 
-/** Decode raw HEIC/HEIF bytes into a portable PNG `ImageFill` with orientation applied once. */
+/** Decode raw HEIC/HEIF bytes into a portable JPEG or PNG `ImageFill` with orientation applied once. */
 export const decodeHeicBytes = Effect.fn("heic.decodeBytes")(function* (
   bytes: Uint8Array,
   options: HeicDecodeOptions = {},
@@ -162,7 +172,7 @@ export const decodeHeicBytes = Effect.fn("heic.decodeBytes")(function* (
 
   return yield* Schema.decodeEffect(ImageFill)({
     kind: "image",
-    src: encodePng(decoded),
+    src: encodeImage(decoded),
     width: decoded.width,
     height: decoded.height,
     fit: "cover",
