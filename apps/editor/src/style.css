@@ -655,6 +655,17 @@ button[aria-pressed="true"]:not(.item):hover {
     bottom: 10px;
   }
 }
+.inline-text {
+  min-height: 100%;
+}
+.inline-lines {
+  position: relative;
+}
+.inline-paint {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
 textarea.inline,
 textarea.inline:focus-visible {
   position: absolute;
@@ -668,7 +679,9 @@ textarea.inline:focus-visible {
   background: transparent;
   outline: none;
   resize: none;
-  overflow: hidden;
+  /* A scrolling field would shift long text away from where the canvas draws it. */
+  overflow: clip;
+  overflow-clip-margin: 100000px;
   user-select: text;
   cursor: text;
   caret-color: currentColor;

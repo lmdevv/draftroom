@@ -15,6 +15,7 @@ import {
   resizeArtboardToWidth,
   sortBreakpoints,
   segmentText,
+  textWrapCss,
   typographyOf,
   variantValue,
   type ComponentId,
@@ -521,11 +522,17 @@ function render(
       }
 
       style(element, { margin: 0, fontSize: node.fontSize, ...typeStyle(type, node.runs) });
+
+      // CSS has no value for this multiple of the font size, so record that it was automatic.
+      if (target === "html" && type.lineHeight === "auto")
+        element.dataset.draftroomLineHeight = "auto";
+
       const copy = doc.createElement("span");
       style(copy, {
         display: "block",
         whiteSpace: "pre-wrap",
         overflowWrap: "break-word",
+        ...textWrapCss(node, type),
         ...textBox(type),
       });
 

@@ -19,11 +19,11 @@ import {
 } from "react";
 import {
   apply,
-  hasVisibleFilters,
   LayerId,
   editableRoots,
   toWorld,
   zoomAt,
+  layerFilterCss,
   type Camera,
   type Command,
   type Layer,
@@ -536,7 +536,7 @@ export function Canvas({
         ancestry(active, id).some(
           (layer) =>
             layer.opacity < 1 ||
-            hasVisibleFilters(layer.filters, "layer") ||
+            layerFilterCss(layer) !== undefined ||
             (layer.blendMode ?? "normal") !== "normal",
         )
       )

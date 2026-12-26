@@ -6,9 +6,11 @@ import {
   segmentText,
   styleRange,
   TextRun,
+  textWrapCss,
   toSrgbHex,
   typographyOf,
   validTextRuns,
+  verticalAlignCss,
   type Layer,
   type Patch,
   type TextStylePatch,
@@ -26,7 +28,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { hasStack } from "./stack-style.ts";
-import { runStyle, typeStyle } from "./typography.ts";
+import { copyStyle, runStyle, typeStyle } from "./typography.ts";
 import "./rich-text.css";
 
 /** Canvas links preview their styling without navigating away from the document. */
@@ -85,6 +87,10 @@ type Toggle = (typeof toggles)[number]["name"];
 
 type RangeDraft = { readonly key: string; readonly value: string };
 
+function isScrollable(element: HTMLElement) {
+  return element.dataset["overflow"] === "scroll";
+}
+
 function selection(input: HTMLTextAreaElement) {
   return { start: input.selectionStart, end: input.selectionEnd };
 }
@@ -106,7 +112,14 @@ export function InlineText({
   const { text, runs } = draft;
   const { start, end } = range;
   const type = typographyOf(layer);
-  const style = typeStyle(type, runs);
+
+  // The editor shows every line, so it leaves out the clipping that the sizing copy keeps.
+  const style = {
+    ...typeStyle(type, runs),
+    ...textWrapCss(layer, type),
+    ...(type.overflow === "ellipsis" && { whiteSpace: "pre" as const }),
+  };
+
   const visible = start < end;
 
   const selected = visible
@@ -145,12 +158,23 @@ export function InlineText({
 
     if (!field) return undefined;
     const update = () => syncRange(field);
+
+    // The browser scrolls clipped frames to reveal the caret, which would move their artwork.
+    const keepPlace = ({ target }: Event) => {
+      if (target instanceof HTMLElement && target.contains(field) && !isScrollable(target))
+        target.scrollTo(0, 0);
+    };
+
     field.addEventListener("selectionchange", update);
+    document.addEventListener("scroll", keepPlace, true);
     field.focus();
     field.select();
     syncRange(field);
 
-    return () => field.removeEventListener("selectionchange", update);
+    return () => {
+      field.removeEventListener("selectionchange", update);
+      document.removeEventListener("scroll", keepPlace, true);
+    };
   }, []);
 
   useLayoutEffect(() => {
@@ -266,60 +290,83 @@ export function InlineText({
 
   return (
     <>
-      <span
-        className="copy"
-        aria-hidden="true"
-        style={{ ...style, visibility: rich ? undefined : "hidden", pointerEvents: "none" }}
-      >
-        <RichText text={text} runs={runs} type={type} />
-        {"\u200b"}
-      </span>
-      <textarea
-        ref={input}
-        aria-label="Edit on canvas"
-        className="copy inline"
-        style={{
-          ...style,
-          color: rich ? "transparent" : accent ? "var(--accent)" : undefined,
-          caretColor: accent || !Predicate.isString(layer.fill) ? "var(--accent)" : layer.fill,
-        }}
-        value={text}
-        onFocus={(event) => syncRange(event.currentTarget)}
-        onSelect={(event) => syncRange(event.currentTarget)}
-        onChange={(event) => {
-          const field = event.currentTarget;
-          syncRange(field);
-          setDraft({
-            text: field.value,
-            runs: applyTextEdit(text, field.value, runs, field.selectionStart),
-          });
-        }}
-        onCopy={copy}
-        onCut={copy}
-        onPaste={(event) => {
-          const value = readClipboard(event.clipboardData.getData(clipboardType));
+      <div
+        className="inline-text"
+        style={{ alignContent: verticalAlignCss(layer) }}
+        onPointerDown={(event) => {
+          const field = input.current;
 
-          if (Option.isNone(value)) return;
+          if (field === null || event.target === field || event.button !== 0) return;
           event.preventDefault();
-          replace(event.currentTarget, value.value);
+          event.stopPropagation();
+          // Beside the text, continue at its nearest end.
+          const caret = event.clientY < field.getBoundingClientRect().top ? 0 : text.length;
+          field.focus();
+          field.setSelectionRange(caret, caret);
         }}
-        onKeyDown={(event) => {
-          if (event.nativeEvent.isComposing) return;
-          const command = event.ctrlKey || event.metaKey;
-          const shortcut = toggles.find((item) => item.code === event.code && item.code !== "");
+      >
+        <div className="inline-lines">
+          <span
+            className="copy"
+            aria-hidden="true"
+            data-final-line={text === "" || text.endsWith("\n") ? true : undefined}
+            style={{ ...copyStyle({ ...layer, runs }), visibility: "hidden" }}
+          >
+            <RichText text={text} runs={runs} type={type} />
+          </span>
+          {rich ? (
+            <span className="copy inline-paint" aria-hidden="true" style={style}>
+              <RichText text={text} runs={runs} type={type} />
+            </span>
+          ) : null}
+          <textarea
+            ref={input}
+            aria-label="Edit on canvas"
+            className="copy inline"
+            style={{
+              ...style,
+              color: rich ? "transparent" : accent ? "var(--accent)" : undefined,
+              caretColor: accent || !Predicate.isString(layer.fill) ? "var(--accent)" : layer.fill,
+            }}
+            value={text}
+            onFocus={(event) => syncRange(event.currentTarget)}
+            onSelect={(event) => syncRange(event.currentTarget)}
+            onChange={(event) => {
+              const field = event.currentTarget;
+              syncRange(field);
+              setDraft({
+                text: field.value,
+                runs: applyTextEdit(text, field.value, runs, field.selectionStart),
+              });
+            }}
+            onCopy={copy}
+            onCut={copy}
+            onPaste={(event) => {
+              const value = readClipboard(event.clipboardData.getData(clipboardType));
 
-          if (command && !event.altKey && !event.shiftKey && visible && shortcut) {
-            event.preventDefault();
-            event.stopPropagation();
-            toggle(shortcut.name);
-          } else if (event.key === "Escape" || (event.key === "Enter" && command)) {
-            event.preventDefault();
-            event.stopPropagation();
-            event.currentTarget.blur();
-          }
-        }}
-        onBlur={blur}
-      />
+              if (Option.isNone(value)) return;
+              event.preventDefault();
+              replace(event.currentTarget, value.value);
+            }}
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+              const command = event.ctrlKey || event.metaKey;
+              const shortcut = toggles.find((item) => item.code === event.code && item.code !== "");
+
+              if (command && !event.altKey && !event.shiftKey && visible && shortcut) {
+                event.preventDefault();
+                event.stopPropagation();
+                toggle(shortcut.name);
+              } else if (event.key === "Escape" || (event.key === "Enter" && command)) {
+                event.preventDefault();
+                event.stopPropagation();
+                event.currentTarget.blur();
+              }
+            }}
+            onBlur={blur}
+          />
+        </div>
+      </div>
       {visible &&
         first &&
         createPortal(

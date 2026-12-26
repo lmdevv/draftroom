@@ -1,5 +1,6 @@
 import {
   clampZoom,
+  dropShadows,
   totalLayerBlur,
   type Box,
   type Camera,
@@ -94,6 +95,30 @@ export function visibleWorldBounds(
 function paintedLayerBounds(layer: Layer): Box {
   const base = exportBounds(layer);
   const blurPad = totalLayerBlur(layer.filters) * 3;
+
+  // Filters run in order, so each drop shadow also follows the shadows before it.
+  if (layer.shadowType === "drop") {
+    let painted = base;
+
+    for (const shadow of dropShadows(layer)) {
+      const reach = shadow.blur * 3;
+
+      painted = mergeBounds(painted, {
+        x: painted.x + shadow.x - reach,
+        y: painted.y + shadow.y - reach,
+        width: painted.width + reach * 2,
+        height: painted.height + reach * 2,
+      });
+    }
+
+    return {
+      x: painted.x - blurPad,
+      y: painted.y - blurPad,
+      width: painted.width + blurPad * 2,
+      height: painted.height + blurPad * 2,
+    };
+  }
+
   let left = base.x - blurPad;
   let top = base.y - blurPad;
   let right = base.x + base.width + blurPad;

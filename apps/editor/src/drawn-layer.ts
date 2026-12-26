@@ -23,7 +23,7 @@ export function drawnLayer(
       typography: {
         ...typographyOf(layer),
         weight: 600,
-        lineHeight: "1.25",
+        lineHeight: "auto",
         letterSpacing: "0%",
       },
       widthSizing: hug,

@@ -1,7 +1,9 @@
 import {
+  automaticLineHeight,
   fontStack,
   googleFamilyName,
   isGoogleFamily,
+  textWrapCss,
   typeCss,
   typographyOf,
   underlineCss,
@@ -58,14 +60,22 @@ export function textBox(style: Typography): CSSProperties {
   return style.overflow satisfies never;
 }
 
-function adjustMetric(value: string, step: number, leading: boolean) {
+/** Every style of the element that holds a layer's text on the canvas. */
+export function copyStyle(layer: Layer): CSSProperties {
+  const type = typographyOf(layer);
+
+  return { ...typeStyle(type, layer.runs), ...textWrapCss(layer, type), ...textBox(type) };
+}
+
+function adjustMetric(saved: string, step: number, leading: boolean) {
+  const value = saved === "auto" ? String(automaticLineHeight) : saved;
   const percent = value.endsWith("%");
   const pixels = value.endsWith("px");
   const unit = percent ? "%" : pixels ? "px" : "";
   const increment = leading && unit === "" ? 0.1 : 1;
   const amount = Number.parseFloat(value) + step * increment;
 
-  if (leading && amount <= 0) return value;
+  if (leading && amount <= 0) return saved;
 
   return String(Number(amount.toFixed(6))) + unit;
 }
