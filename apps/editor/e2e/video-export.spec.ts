@@ -73,6 +73,13 @@ async function inspectVideoFile(
       video.muted = true;
       video.playsInline = true;
       video.preload = "auto";
+      video.style.position = "fixed";
+      video.style.left = "-9999px";
+      video.style.width = "1px";
+      video.style.height = "1px";
+      video.style.opacity = "0";
+      video.style.pointerEvents = "none";
+      document.body.append(video);
       video.src = url;
 
       try {
@@ -92,6 +99,30 @@ async function inspectVideoFile(
 
         const samples: DecodedFrameSample[] = [];
 
+        const drawPresentedFrame = async (): Promise<Uint8ClampedArray> => {
+          const readFrame = async (attempt: number): Promise<Uint8ClampedArray> => {
+            if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) {
+              await new Promise<void>((resolve) => {
+                video.addEventListener("canplay", () => resolve(), { once: true });
+              });
+            }
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(video, 0, 0);
+            const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+
+            if ((pixels[3] ?? 0) > 0 || attempt >= 30) return pixels;
+
+            await new Promise<void>((resolve) => {
+              requestAnimationFrame(() => resolve());
+            });
+
+            return readFrame(attempt + 1);
+          };
+
+          return readFrame(0);
+        };
+
         const captureAt = async (index: number): Promise<void> => {
           const t = probeTimes[index];
 
@@ -108,10 +139,7 @@ async function inspectVideoFile(
             });
           }
 
-          ctx.clearRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(video, 0, 0);
-
-          const img = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          const img = await drawPresentedFrame();
           let sumR = 0;
           let sumG = 0;
           let sumB = 0;
@@ -155,6 +183,7 @@ async function inspectVideoFile(
           samples,
         };
       } finally {
+        video.remove();
         URL.revokeObjectURL(url);
       }
     },
