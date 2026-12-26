@@ -672,10 +672,14 @@ Desktop tabs can share, join and accept invitations. The app asks before it conn
 
 ## Remote MCP server
 
-An agent can edit a shared file through the self-hosted server with no browser open. A member signs it in with a one-use code from the Share dialog, and access can be revoked there. 27 of the 36 tools run on the server. The rest need a browser and say so. The editor and the server now settle every edit with the same code, so an instance keeps an edited token value after it is shared. Older files are repaired when they open. Agent sign-ins do not expire until revoked. Moving or deleting layers inside an instance is reported to still answer with success but change nothing. The [remote MCP decision](decisions/0007-remote-mcp.md) explains the design. [Browser tests](../apps/editor/e2e/remote-mcp.spec.ts), a [comparison with the editor's tools](../apps/editor/e2e/mcp-parity.spec.ts) and [settle tests](../packages/core/src/settle.test.ts) cover it.
+An agent can edit a shared file through the self-hosted server with no browser open. A member signs it in with a one-use code from the Share dialog, and access can be revoked there. 27 of the 36 tools run on the server. The rest need a browser and say so. The editor and the server now settle every edit with the same code, so an instance keeps an edited token value after it is shared. Older files are repaired when they open. Agent sign-ins do not expire until revoked. An edit that an instance cannot store, such as moving or deleting one of its layers, is refused with an error. The [remote MCP decision](decisions/0007-remote-mcp.md) explains the design. [Browser tests](../apps/editor/e2e/remote-mcp.spec.ts), a [comparison with the editor's tools](../apps/editor/e2e/mcp-parity.spec.ts) and [settle tests](../packages/core/src/settle.test.ts) cover it.
+
+## Video export and vectorizing
+
+A frame with an animated shader or GIF exports as MP4 at a chosen length, size and frame rate. The browser encodes it, so WebCodecs is required, and there is no audio. An image fill can be traced into editable path layers with a preview first. Neighbouring colours are simplified separately, so thin gaps can show between them. Tests cover [video export](../apps/editor/e2e/video-export.spec.ts), [vectorizing](../apps/editor/e2e/vectorize.spec.ts) and the [traced outline](../apps/editor/src/vectorize.test.ts), which stays within 0.7 px of the source shape.
 
 ## Next
 
-148 scenarios have a passing product test, 4 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
+150 scenarios have a passing product test, 2 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
 
-Video export, HEIC images and vectorizing are in progress on a separate branch. Live AI models need a provider and a key. After that, compare each scenario with Paper and run the Mac checks.
+A HEIC decoder is written but was reverted in `bbbaf09` until its license and patents are decided. Live AI models need a provider and a key. After that, compare each scenario with Paper and run the Mac checks.

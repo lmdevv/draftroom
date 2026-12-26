@@ -2428,17 +2428,17 @@
       "id": "output.video-export",
       "area": "output",
       "title": "Export video",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Export a frame or animated shader as video.",
       "acceptanceCriteria": [
         "Duration, size and frame rate are honoured and the file plays.",
         "Tall and odd-sized frames export correctly."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/video-export.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Paper limits it to paid plans."
+      "notes": "Exports MP4 from 0.25 to 60 seconds at 24, 30 or 60 fps, up to 4096 x 2160. Odd sizes gain one pixel of padding. There is no audio, and the browser must support WebCodecs. Not compared with Paper, which limits it to paid plans."
     },
     {
       "id": "import.heic-images",
@@ -2459,16 +2459,16 @@
       "id": "import.vectorize",
       "area": "import",
       "title": "Turn an image into vector paths",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Vectorize a raster image fill.",
       "acceptanceCriteria": [
         "The result is an editable path layer that matches the source silhouette."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/vectorize.spec.ts",
         "parityComparison": null
       },
-      "notes": "Mentioned at https://paper.design/build-log."
+      "notes": "Traces an image into editable path layers in a worker, with a preview. Neighbouring colours are simplified separately, so thin gaps can show between them. Paper's algorithm is unknown and the results have not been compared."
     },
     {
       "id": "import.ai-providers",
