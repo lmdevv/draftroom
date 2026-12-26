@@ -4,10 +4,10 @@ import { heicFailure, type HeicFailure } from "./heic-failure.ts";
 /** Maximum single-edge HEIC/HEIF dimension, matching raster limits. */
 export const maxHeicDimension = 16_384;
 
-/** Maximum HEIC/HEIF pixel area, matching raster limits (64 MiB RGBA). */
-export const maxHeicPixels = 16 * 1024 * 1024;
+/** Maximum HEIC/HEIF pixel area. Phones take 48-megapixel photos, which need 192 MB of RGBA. */
+export const maxHeicPixels = 64 * 1024 * 1024;
 
-/** Maximum tiles in one image. A 16-megapixel photo needs 256 tiles even at 256 by 256 pixels. */
+/** Maximum tiles in one image. A 64-megapixel photo needs 1024 tiles at 256 by 256 pixels. */
 const maxTiles = 1024;
 
 /** Maximum entries read from any one table, so a forged count cannot exhaust memory. */

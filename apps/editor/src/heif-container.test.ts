@@ -13,7 +13,7 @@ import {
   type SyntheticHeif,
   type SyntheticItem,
 } from "./heic-fixture.ts";
-import { readHeifImage, type HevcImage } from "./heif-container.ts";
+import { maxHeicPixels, readHeifImage, type HevcImage } from "./heif-container.ts";
 
 function readHevc(bytes: Uint8Array): HevcImage {
   const image = Result.getOrThrow(readHeifImage(bytes));
@@ -184,9 +184,10 @@ describe("readHeifImage", () => {
 
   it("rejects a declared size over the limits before reading any image data", () => {
     expect(outcome(single([ispe(16_385, 1), hvcC]))).toBe("ImageTooLarge");
-    expect(outcome(single([ispe(8192, 8192), hvcC]))).toBe("ImageTooLarge");
+    expect(outcome(single([ispe(8193, 8192), hvcC]))).toBe("ImageTooLarge");
     expect(outcome(single([ispe(0xffffffff, 0xffffffff), hvcC]))).toBe("ImageTooLarge");
-    expect(outcome(single([ispe(4096, 4096), hvcC]))).toBe("hevc");
+    // A 48-megapixel phone photo.
+    expect(outcome(single([ispe(8064, 6048), hvcC]))).toBe("hevc");
   });
 
   it("rejects every truncation of a file", async () => {
@@ -216,7 +217,7 @@ describe("readHeifImage", () => {
             const { tiles, width, height } = result.success;
             const total = tiles.reduce((sum, tile) => sum + tile.data.length, 0);
 
-            if (total > file.length || width * height > 16 * 1024 * 1024)
+            if (total > file.length || width * height > maxHeicPixels)
               throw new Error("Corrupt byte " + String(index) + " escaped the limits");
           }
         }
