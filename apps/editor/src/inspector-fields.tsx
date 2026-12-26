@@ -151,6 +151,7 @@ export function NumberField({
   min = 0,
   max,
   integer = false,
+  percentage = false,
   label,
   value,
   onCommit,
@@ -160,6 +161,8 @@ export function NumberField({
   min?: number;
   max?: number;
   integer?: boolean;
+  /** The field holds a percentage, so "50%" is 50 instead of half the current value. */
+  percentage?: boolean;
   value: number | undefined;
   onCommit: (next: number) => void;
 }) {
@@ -169,7 +172,7 @@ export function NumberField({
       <NumberInput
         label={label}
         value={value}
-        unit="px"
+        {...(percentage ? { percentage } : { unit: "px" as const })}
         min={min}
         {...(max !== undefined && { max })}
         // Shader settings can be finer than the two decimals on display.

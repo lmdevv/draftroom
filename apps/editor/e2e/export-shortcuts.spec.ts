@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { defaultShaderFill, LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { encodeGif } from "../src/gif-encoder.ts";
 import { savedText } from "./menu.ts";
 
 const sail = {
@@ -37,14 +38,14 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 
 const status = (page: Page) => page.locator("output.status");
 
-async function open(page: Page) {
+async function open(page: Page, document = sheet) {
   await page.goto("/");
   await page.getByLabel("Open file").setInputFiles({
     name: "regatta.json",
     mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(sheet)),
+    buffer: Buffer.from(JSON.stringify(document)),
   });
-  await expect(button(page, "Buoy")).toBeVisible();
+  await expect(button(page, "Label")).toBeVisible();
 }
 
 async function pressForFile(page: Page, keys: string) {
@@ -128,6 +129,46 @@ test("Option+Command+R keeps aligning text to the right", async ({ page }) => {
   await button(page, "Label").click();
   await page.keyboard.press("Control+Alt+r");
   await expect(page.locator(".camera").getByText("Open sea")).toHaveCSS("text-align", "right");
+});
+
+test("Option+Command+R exports text that is filled with a moving GIF", async ({ page }) => {
+  const gif = encodeGif({
+    width: 8,
+    height: 8,
+    frames: 2,
+    delay: 200,
+    // The encoder writes a table of exactly eight colors.
+    palette: [
+      "#e02424",
+      "#1d4ed8",
+      "#000000",
+      "#000000",
+      "#000000",
+      "#000000",
+      "#000000",
+      "#000000",
+    ],
+    render: (index) => new Uint8Array(64).fill(index),
+  });
+
+  const src = "data:image/gif;base64," + Buffer.from(gif).toString("base64");
+  const fill = { kind: "image", src, width: 8, height: 8, fit: "fill" } as const;
+  await open(page, { version: 1, name: "Flicker", layers: [{ ...label, fill }] });
+  await button(page, "Label").click();
+  const pending = page.waitForEvent("download", { timeout: 45_000 });
+  await page.keyboard.press("Control+Alt+r");
+  expect((await pending).suggestedFilename()).toBe("Label.mp4");
+  await expect(page.locator(".camera").getByText("Open sea")).toHaveCSS("text-align", "left");
+});
+
+test("a failed export is not saved for the shortcut", async ({ page }) => {
+  await open(page);
+  await button(page, "Buoy").click();
+  await page.getByLabel("Export width").fill("90000");
+  await page.getByLabel("Export width").press("Enter");
+  await button(page, "Download PNG").click();
+  await expect(status(page)).toHaveText("Image too large. Reduce the scale or layer size.");
+  await expect(page.getByRole("region", { name: "Export" })).not.toContainText("again");
 });
 
 test("export shortcuts do nothing while text is edited", async ({ page }) => {

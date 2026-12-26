@@ -53,7 +53,7 @@ const limit = 200;
 
 /** Remember how each layer was last exported. The document itself never changes. */
 export function useExportMemory(file: string) {
-  const { value, update, warning } = useLocalPreference(memoryPreference);
+  const { value, change, warning } = useLocalPreference(memoryPreference);
 
   return {
     warning,
@@ -61,10 +61,10 @@ export function useExportMemory(file: string) {
       value.find((entry) => entry.layer === layer && entry.file === file)?.settings,
     /** Save one set of settings for every exported layer. */
     save: (layers: readonly LayerId[], next: SavedExport) =>
-      update(
+      change((current) =>
         [
           ...layers.map((layer) => ({ file, layer, settings: next })),
-          ...value.filter(
+          ...current.filter(
             (entry) => entry.file !== file || !layers.some((layer) => layer === entry.layer),
           ),
         ].slice(0, limit),

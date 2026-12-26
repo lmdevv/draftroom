@@ -10,7 +10,6 @@ import {
   type DesignFile,
   type TypographyToken,
   type Layer,
-  type LayerId,
   type Typography,
 } from "@draftroom/core";
 import { Predicate } from "effect";
@@ -304,7 +303,8 @@ export function TypographyControls({
 }: {
   layers: readonly Layer[];
   /** Layers at their laid-out size. */
-  rendered: ReadonlyMap<LayerId, Layer>;
+  /** The same layers at their rendered size. */
+  rendered: readonly Layer[];
   tokens: readonly TypographyToken[];
   design: DesignFile;
   googleFontsEnabled: boolean;
@@ -353,7 +353,7 @@ export function TypographyControls({
           if (text !== (content ?? "")) editLayers(layers, () => ({ text }));
         }}
       />
-      <FillerTextButton layers={layers} rendered={rendered} />
+      <FillerTextButton layers={rendered} />
       {layers.length > 1 ? (
         fields
       ) : (

@@ -1,6 +1,9 @@
+import { Struct } from "effect";
 import {
+  applyMatrix,
   clampZoom,
   dropShadows,
+  layerMatrix,
   totalLayerBlur,
   type Box,
   type Camera,
@@ -92,7 +95,33 @@ export function visibleWorldBounds(
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
+/** Effects are painted before the layer turns, so their offsets turn with it. */
 function paintedLayerBounds(layer: Layer): Box {
+  const painted = uprightBounds({ ...Struct.omit(layer, ["flipX", "flipY"]), rotation: 0 });
+
+  if (layer.rotation === 0 && layer.flipX !== true && layer.flipY !== true) return painted;
+  const matrix = layerMatrix(layer);
+  const center = { x: layer.x + layer.width / 2, y: layer.y + layer.height / 2 };
+
+  const corners = [
+    { x: painted.x, y: painted.y },
+    { x: painted.x + painted.width, y: painted.y },
+    { x: painted.x, y: painted.y + painted.height },
+    { x: painted.x + painted.width, y: painted.y + painted.height },
+  ].map((corner) => applyMatrix(matrix, { x: corner.x - center.x, y: corner.y - center.y }));
+
+  const left = Math.min(...corners.map(({ x }) => x));
+  const top = Math.min(...corners.map(({ y }) => y));
+
+  return {
+    x: center.x + left,
+    y: center.y + top,
+    width: Math.max(...corners.map(({ x }) => x)) - left,
+    height: Math.max(...corners.map(({ y }) => y)) - top,
+  };
+}
+
+function uprightBounds(layer: Layer): Box {
   const base = exportBounds(layer);
   const blurPad = totalLayerBlur(layer.filters) * 3;
 

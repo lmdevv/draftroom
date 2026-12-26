@@ -476,6 +476,15 @@ function collectLayerGifs(layer: Layer, urls: Set<string>): void {
   }
 }
 
+/** Whether any visible fill is a GIF. Only decoding it tells whether it moves. */
+export function hasGifFill(layers: readonly Layer[]): boolean {
+  const urls = new Set<string>();
+
+  for (const layer of layers) collectLayerGifs(layer, urls);
+
+  return urls.size > 0;
+}
+
 /** Decode all unique animated GIF fills present in `layers` once before video rendering. */
 export async function prepareAnimatedGifs(
   layers: readonly Layer[],

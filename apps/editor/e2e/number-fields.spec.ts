@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { LayerId, newLayer, type Layer } from "@draftroom/core";
 
 // The expected values were measured in Paper on 2026-12-26.
 const field = (page: Page, name: string) => page.getByRole("spinbutton", { name, exact: true });
@@ -129,4 +130,52 @@ test("the first click selects the whole number", async ({ page }) => {
   await page.keyboard.type("42");
   await page.keyboard.press("Enter");
   await expect(field(page, "x")).toHaveValue("42");
+});
+
+test("opacity fields read 50% as 50", async ({ page }) => {
+  for (const [text, result] of [
+    ["80", "80"],
+    ["50%", "50"],
+    ["50%", "50"],
+  ] as const) {
+    // Each entry starts from the one before it.
+    // oxlint-disable-next-line no-await-in-loop
+    await enter(page, "Fill opacity", text);
+    // oxlint-disable-next-line no-await-in-loop
+    await expect(field(page, "Fill opacity")).toHaveValue(result);
+  }
+});
+
+test("a layer that fills its parent uses its rendered size", async ({ page }) => {
+  const parent: Layer = {
+    ...newLayer(LayerId.make("pier"), "Frame", { x: 0, y: 0, width: 100, height: 300 }),
+    name: "Pier",
+  };
+
+  const rope: Layer = {
+    ...newLayer(LayerId.make("rope"), "Text", { x: 0, y: 0, width: 500, height: 40 }, parent.id),
+    name: "Rope",
+    text: "Rope",
+    widthSizing: { mode: "fill", min: null, max: null },
+  };
+
+  await page.getByLabel("Open file").setInputFiles({
+    name: "pier.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(
+      JSON.stringify({ version: 1, name: "Pier", layers: [parent, { ...rope, rotation: 90 }] }),
+    ),
+  });
+  await button(page, "Rope").click();
+  await expect(field(page, "x")).toHaveValue("70");
+  await expect(field(page, "y")).toHaveValue("-30");
+  await enter(page, "x", "80");
+  await expect(field(page, "x")).toHaveValue("80");
+  await expect(field(page, "y")).toHaveValue("-30");
+
+  await button(page, "Fill with placeholder text").click();
+  const copy = page.locator('[data-id="rope"] .copy');
+  await expect(copy).not.toHaveText("Rope");
+  const { height } = await copy.evaluate((node: HTMLElement) => ({ height: node.offsetHeight }));
+  expect(height).toBeLessThanOrEqual(40);
 });

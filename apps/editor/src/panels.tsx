@@ -53,7 +53,7 @@ import { LayerVisibility } from "./layer-visibility.tsx";
 import { editLayers, shared } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
-import { ResizeControls, RenderedSize } from "./resize-controls.tsx";
+import { ResizeControls, RenderedSize, useRenderedLayers } from "./resize-controls.tsx";
 import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
 import type { SampleTarget } from "./eyedropper.tsx";
@@ -835,6 +835,7 @@ export function Inspector({
   const { colorTokens, typographyTokens, numberVariables } = design;
   const first = layers[0];
   const [showCss, setShowCss] = useState(false);
+  const rendered = useRenderedLayers(layers, stage);
 
   const [selectedId] = selection;
   const target = selection.size === 1 && selectedId ? scene.byId.get(selectedId) : undefined;
@@ -1171,7 +1172,8 @@ export function Inspector({
 
   const inFlow = flowAxis(parent, first) !== undefined;
   const stackChildren = layers.filter((layer) => axis(parentOf(layer)) !== undefined);
-  const positioned = layers.filter((layer) => flowAxis(parentOf(layer), layer) === undefined);
+  const isPositioned = (layer: Layer) => flowAxis(parentOf(layer), layer) === undefined;
+  const positioned = layers.filter(isPositioned);
   const pinned = positioned.filter((layer) => layer.parent !== null);
   const sizingChoices = sizingOptions(layers.some(canHug), layers.some(canFill));
 
@@ -1307,19 +1309,29 @@ export function Inspector({
             {layers.length === 1 && inFlow && parent?.layout?.direction === "grid" ? (
               <GridCellControls key={first.id} layer={first} />
             ) : null}
-            <MetricInput label="X" field="x" layers={positioned} nudge={nudge.steps} />
-            <MetricInput label="Y" field="y" layers={positioned} nudge={nudge.steps} />
+            <MetricInput
+              label="X"
+              field="x"
+              layers={rendered.filter(isPositioned)}
+              nudge={nudge.steps}
+            />
+            <MetricInput
+              label="Y"
+              field="y"
+              layers={rendered.filter(isPositioned)}
+              nudge={nudge.steps}
+            />
             <MetricInput
               label="W"
               field="width"
               nudge={nudge.steps}
-              layers={layers.filter((layer) => modeFor(layer, "widthSizing") === "fixed")}
+              layers={rendered.filter((layer) => modeFor(layer, "widthSizing") === "fixed")}
             />
             <MetricInput
               label="H"
               field="height"
               nudge={nudge.steps}
-              layers={layers.filter((layer) => modeFor(layer, "heightSizing") === "fixed")}
+              layers={rendered.filter((layer) => modeFor(layer, "heightSizing") === "fixed")}
             />
             <SelectField
               label="Width sizing"
@@ -1396,7 +1408,7 @@ export function Inspector({
         {texts.length > 0 ? (
           <TypographyControls
             layers={texts}
-            rendered={scene.byId}
+            rendered={rendered.filter((layer) => layer.kind === "Text")}
             tokens={typographyTokens ?? []}
             design={design}
             googleFontsEnabled={googleFonts.enabled}

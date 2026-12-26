@@ -139,6 +139,7 @@ import { McpConnection, type McpActivity } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
 import {
   hasAnimatedLayers,
+  mayAnimate,
   isVideoExportSupported,
   type VideoExportOptions,
 } from "./export-video.ts";
@@ -358,7 +359,6 @@ function Editor() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [leftTab, setLeftTab] = useState<LeftTab>("design");
   const [exportRequest, setExportRequest] = useState<ExportSectionRequest | null>(null);
-  const exportMemory = useExportMemory(directory.current.id);
   const main = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const images = useRef<HTMLInputElement>(null);
@@ -373,12 +373,6 @@ function Editor() {
   useLayoutEffect(() => {
     document.documentElement.toggleAttribute("data-reduce-agent-motion", reduceAgentMotion);
   }, [reduceAgentMotion]);
-
-  const preferenceWarning = navigationPreferences.warning ?? exportMemory.warning;
-
-  useEffect(() => {
-    if (preferenceWarning !== null) session.reportNotice(preferenceWarning);
-  }, [preferenceWarning]);
 
   /** Any user-driven camera motion cancels viewport follow mode immediately. */
   const setCamera: typeof setCameraRaw = useCallback((next) => {
@@ -1080,14 +1074,14 @@ function Editor() {
   const canRemoveLayout = selection.size === 1 && axis(first) !== undefined;
 
   function exportSelection(request: ExportRequest) {
-    if (selection.size !== 1 && request.destination === "clipboard") return Promise.resolve();
+    if (selection.size !== 1 && request.destination === "clipboard") return Promise.resolve(false);
 
     // CSS keeps the authored flex and sizing constraints, even for a protected layer.
     if (request.format === "css" && selection.size === 1) {
       const [id] = selection;
       const layer = id === undefined ? undefined : tree.byId.get(id);
 
-      if (!layer || hasActiveGesture()) return Promise.resolve();
+      if (!layer || hasActiveGesture()) return Promise.resolve(false);
 
       return session.exportSelection(tree, [layer], request);
     }
@@ -1635,6 +1629,17 @@ function Editor() {
     },
   });
 
+  // Desktop files and rooms all use the same directory entry, so they need a key of their own.
+  const exportMemory = useExportMemory(
+    collabState.roomId ?? (desktop === null ? directory.current.id : "desktop:" + desktop.path),
+  );
+
+  const preferenceWarning = navigationPreferences.warning ?? exportMemory.warning;
+
+  useEffect(() => {
+    if (preferenceWarning !== null) session.reportNotice(preferenceWarning);
+  }, [preferenceWarning]);
+
   const { copyPageLink, copyLayerLink } = useDeepLink({
     design,
     directory,
@@ -1971,7 +1976,7 @@ function Editor() {
       // The same keys align text right, unless the selection moves.
       enabled: () =>
         !members.some((layer) => layer.kind === "Text") ||
-        (first !== undefined && hasAnimatedLayers(collectVisibleSubtree(tree, first), new Map())),
+        (first !== undefined && mayAnimate(collectVisibleSubtree(tree, first))),
     },
     "copy-png": {
       run: idle(() => {

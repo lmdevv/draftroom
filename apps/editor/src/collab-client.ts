@@ -61,7 +61,8 @@ export interface CollabAccessError {
     | "team_only"
     | "not_found"
     | "rate_limited"
-    | "superseded";
+    | "superseded"
+    | "outdated";
   readonly title: string;
   readonly message: string;
 }
@@ -783,6 +784,34 @@ export class CollabClient {
     }
   }
 
+  /** Skipping a message this version cannot read would let the document drift from the room. */
+  private stopOutdated(): void {
+    this.accessError = {
+      code: "outdated",
+      title: "Update needed",
+      message:
+        "This room uses a newer version of Draftroom. Reload to continue. Unsynced edits are kept.",
+    };
+
+    // The queue stays saved, because the updated version can still send it.
+    if (this.pending.length > 0 && this.confirmed !== null) {
+      this.unsyncedBackup ??= {
+        design: normalizeReplica(rebasePending(this.confirmed, this.pending)),
+        reason: this.accessError.message,
+      };
+    }
+
+    const socket = this.socket;
+    this.socket = null;
+    this.joined = false;
+    this.clearTimers();
+    socket?.close();
+    this.handlers?.onPeersSnapshot([]);
+    this.role = "viewer";
+    this.status = "access-denied";
+    this.emit();
+  }
+
   private readonly onBrowserOnline = (): void => {
     if (this.closed || this.config === null || this.accessError !== null) return;
 
@@ -979,7 +1008,11 @@ export class CollabClient {
   private handleRawMessage(raw: string): void {
     const parsed = decodeServerMessage(raw);
 
-    if (Option.isNone(parsed)) return;
+    if (Option.isNone(parsed)) {
+      this.stopOutdated();
+
+      return;
+    }
 
     ServerMessage.match(parsed.value, {
       Welcome: ({ role, principalId, displayName, isAnonymous, seq, snapshot, patches, peers }) => {

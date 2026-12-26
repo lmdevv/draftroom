@@ -40,6 +40,7 @@ export function PageFillControls({ page }: { readonly page: Page }): ReactElemen
         <NumberField
           label="Page opacity"
           caption="α %"
+          percentage
           value={current.opacity * 100}
           min={0}
           max={100}

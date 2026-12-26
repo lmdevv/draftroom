@@ -6,7 +6,7 @@ import {
   AlignVerticalJustifyStart,
   TextQuote,
 } from "lucide-react";
-import { cssDeclarations, typographyOf, type Layer, type LayerId } from "@draftroom/core";
+import { cssDeclarations, typographyOf, type Layer } from "@draftroom/core";
 import { borderInsets } from "./borders.ts";
 import { fillerSentence, fillerText } from "./filler-text.ts";
 import { editLayers, shared } from "./inspector-selection.ts";
@@ -91,10 +91,9 @@ function boxText(layer: Layer): string {
 /** Replace the text of each layer with placeholder writing that fits its rendered box. */
 export function FillerTextButton({
   layers,
-  rendered,
 }: {
+  /** Layers at their rendered size. */
   readonly layers: readonly Layer[];
-  readonly rendered: ReadonlyMap<LayerId, Layer>;
 }): ReactElement {
   return (
     <button
@@ -102,10 +101,9 @@ export function FillerTextButton({
       className="filler-text"
       onClick={() =>
         editLayers(layers, (layer) => {
-          const box = rendered.get(layer.id) ?? layer;
           const inset = borderInsets(layer.border);
-          const width = Math.max(1, box.width - inset.left - inset.right);
-          const height = Math.max(1, box.height - inset.top - inset.bottom);
+          const width = Math.max(1, layer.width - inset.left - inset.right);
+          const height = Math.max(1, layer.height - inset.top - inset.bottom);
           const text = boxText({ ...layer, width, height });
 
           if (text === layer.text) return {};

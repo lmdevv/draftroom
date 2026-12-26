@@ -3,7 +3,12 @@ import { isShaderFill, shaderDefinition, type Layer, type ShaderFill } from "@dr
 import { collectVisibleSubtree, renderBranch, standalone } from "./export-html.ts";
 import { imageDimensions, type ExportSize } from "./export-size.ts";
 import type { Scene } from "./geometry.ts";
-import { layerWithGifTime, prepareAnimatedGifs, type GifTimeline } from "./gif-frames.ts";
+import {
+  hasGifFill,
+  layerWithGifTime,
+  prepareAnimatedGifs,
+  type GifTimeline,
+} from "./gif-frames.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { createMp4Muxer, type Mp4VideoCodec } from "./mp4-muxer.ts";
 import { surfaceSvg } from "./raster.ts";
@@ -190,6 +195,11 @@ function isAnimatedShader(fill: ShaderFill): boolean {
   const def = shaderDefinition(fill.kind);
 
   return def.animated && !fill.paused && fill.speed > 0;
+}
+
+/** Whether a video export could find motion, before any GIF has been decoded. */
+export function mayAnimate(layers: readonly Layer[]): boolean {
+  return hasAnimatedLayers(layers, new Map()) || hasGifFill(layers);
 }
 
 /** Check whether any visible layer in `layers` has time-varying shader or GIF content. */

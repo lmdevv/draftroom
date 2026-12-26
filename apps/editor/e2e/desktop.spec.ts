@@ -2433,6 +2433,49 @@ test("Desktop collaboration restores room tabs across quit and reopen including 
   }
 });
 
+test("Desktop export settings stay with their own file", async () => {
+  const info = test.info();
+  const profile = info.outputPath("export-settings-profile");
+  const mill = info.outputPath("Mill.draftroom");
+  const copy = info.outputPath("Mill copy.draftroom");
+  await mkdir(profile, { recursive: true });
+  // Both files hold a layer with the same ID, as a copied file does.
+  await Promise.all([mill, copy].map((path) => writeFile(path, makeDoc("Mill"))));
+  const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
+
+  try {
+    const page = await firstEditorPage(electronApp);
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+
+    await page.evaluate((path) => {
+      localStorage.setItem(
+        "draftroom.export-settings.v1",
+        JSON.stringify([
+          { file: "desktop:" + path, layer: "sign", settings: { format: "webp", scale: 2 } },
+        ]),
+      );
+    }, mill);
+    await page.reload();
+    await expect(page.getByLabel("Draftroom menu")).toBeEnabled();
+    const exports = page.getByRole("region", { name: "Export" });
+
+    await queueOpen(electronApp, mill);
+    await button(page, "Open document").click();
+    await expect(page.getByLabel("Document name")).toHaveValue("Mill");
+    await button(page, "Sign").click();
+    await expect(exports).toContainText("exports WebP · 2× again");
+
+    await queueOpen(electronApp, copy);
+    await button(page, "Open document").click();
+    await expect(exports).toHaveCount(0);
+    await button(page, "Sign").click();
+    await expect(exports).toBeVisible();
+    await expect(exports).not.toContainText("again");
+  } finally {
+    await electronApp.close();
+  }
+});
+
 test("Desktop Save copy keeps edits the room refused, and only then forgets them", async () => {
   test.setTimeout(90_000);
   const info = test.info();

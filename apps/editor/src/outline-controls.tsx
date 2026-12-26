@@ -85,6 +85,7 @@ export function OutlineControls({
         <NumberField
           label="Outline opacity"
           caption="α %"
+          percentage
           value={shared(layers, (layer) => (outlineOf(layer.outline).opacity ?? 1) * 100)}
           min={0}
           max={100}

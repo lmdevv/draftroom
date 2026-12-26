@@ -48,6 +48,7 @@ export function GradientControls({
           <NumberField
             label="Gradient center X"
             caption="X %"
+            percentage
             value={gradient.x}
             max={100}
             onCommit={(x) => apply({ ...gradient, x })}
@@ -55,6 +56,7 @@ export function GradientControls({
           <NumberField
             label="Gradient center Y"
             caption="Y %"
+            percentage
             value={gradient.y}
             max={100}
             onCommit={(y) => apply({ ...gradient, y })}
@@ -108,6 +110,7 @@ export function GradientControls({
             <NumberField
               label={name + " position"}
               caption="%"
+              percentage
               value={stop.position}
               max={100}
               onCommit={(position) => edit(i, { position })}
@@ -115,6 +118,7 @@ export function GradientControls({
             <NumberField
               label={name + " opacity"}
               caption="α"
+              percentage
               value={stop.opacity * 100}
               max={100}
               onCommit={(opacity) => edit(i, { opacity: opacity / 100 })}

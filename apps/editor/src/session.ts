@@ -1714,6 +1714,7 @@ export const session = {
             }),
           ),
         ),
+  /** Export every layer. The result tells whether all of them succeeded. */
   exportSelection: (scene: Scene, layers: readonly Layer[], request: ExportRequest) =>
     Effect.runPromise(
       Effect.forEach(
@@ -1722,6 +1723,7 @@ export const session = {
           sendLayer(scene, scene.byId.get(layer.id) ?? layer, request).pipe(Effect.flatMap(report)),
         { discard: true },
       ).pipe(
+        Effect.as(true),
         Effect.catchTags({
           ClipboardFailure: () =>
             report(
@@ -1748,8 +1750,10 @@ export const session = {
             ),
           StorageFailure: (error) => report(error.reason),
         }),
+        Effect.map((done) => done === true),
       ),
     ),
+  /** Export videos. The result is false after a failure or when the person cancels. */
   exportVideoSelection: (scene: Scene, layers: readonly Layer[], options: VideoExportOptions) =>
     Effect.runPromise(
       Effect.forEach(
@@ -1773,6 +1777,7 @@ export const session = {
           ),
         { discard: true },
       ).pipe(
+        Effect.as(true),
         Effect.catchTags({
           VideoExportFailure: (error) => {
             if (error.reason === "Cancelled") return report("Video export cancelled.");
@@ -1793,6 +1798,7 @@ export const session = {
           },
           StorageFailure: (error) => report(error.reason),
         }),
+        Effect.map((done) => done === true),
       ),
     ),
   importTokens: (file: File) =>

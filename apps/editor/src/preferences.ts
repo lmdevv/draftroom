@@ -25,6 +25,7 @@ type PreferenceState<T> = {
 
 type LocalPreference<T> = PreferenceState<T> & {
   readonly update: (value: T) => void;
+  readonly change: (edit: (value: T) => T) => void;
 };
 
 const loadPreference = Effect.fn("preference.load")(function* <T>(
@@ -81,7 +82,18 @@ export function useLocalPreference<T>(options: PreferenceOptions<T>): LocalPrefe
     setState({ value, warning });
   }
 
-  return { ...state, update };
+  /** Edit the stored value, which another tab or a finished export may have changed since. */
+  function change(edit: (value: T) => T) {
+    const latest = Effect.runSync(
+      loadPreference(options.key, options.codec, options.defaultValue).pipe(
+        Effect.orElseSucceed(() => state.value),
+      ),
+    );
+
+    update(edit(state.warning === null ? latest : state.value));
+  }
+
+  return { ...state, update, change };
 }
 
 const deepSelectionPreference: PreferenceOptions<boolean> = {

@@ -129,6 +129,7 @@ export function ShadowControls({
               <NumberField
                 label={name + " opacity"}
                 caption="α %"
+                percentage
                 max={100}
                 value={shadow.opacity * 100}
                 onCommit={(value) => change({ opacity: value / 100 })}

@@ -68,7 +68,8 @@ const scales: readonly Choice<Scale>[] = [
 ];
 
 export type ExportControlsProps = ReturnType<typeof useExportSettings> & {
-  readonly onExport: (request: ExportRequest) => Promise<void>;
+  /** Resolves to false when the export fails. */
+  readonly onExport: (request: ExportRequest) => Promise<boolean>;
   readonly onExportVideo: VideoExportHandler;
   /** Settings of the selected layer's last download. */
   readonly saved: SavedExport | undefined;
@@ -225,14 +226,18 @@ export function ExportControls({
           : { format };
 
   async function send(options: ExportRequest) {
-    if (pending) return;
+    if (pending) return false;
     setPending(true);
 
     try {
-      await onExport(options);
+      return await onExport(options);
     } finally {
       setPending(false);
     }
+  }
+
+  async function sendDownload(chosen: Exclude<SavedExport, SavedVideo>) {
+    if (await send({ destination: "download", ...chosen })) save(chosen);
   }
 
   return (
@@ -299,8 +304,7 @@ export function ExportControls({
             disabled={pending}
             aria-busy={pending}
             onClick={() => {
-              save(download);
-              void send({ destination: "download", ...download });
+              void sendDownload(download);
             }}
           >
             <Download aria-hidden="true" />

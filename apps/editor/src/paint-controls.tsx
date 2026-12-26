@@ -280,6 +280,7 @@ export function PaintControls({
               <NumberField
                 label="Fill opacity"
                 caption="Fill %"
+                percentage
                 value={(first.fillOpacity ?? 1) * 100}
                 max={100}
                 onCommit={(value) => edit({ fillOpacity: value / 100 })}
@@ -614,6 +615,7 @@ function StrokeEditor({
         <NumberField
           label={text ? "Text stroke opacity" : path ? "Stroke opacity" : "Border opacity"}
           caption="α %"
+          percentage
           value={shared(layers, (layer) => (edgeOf(layer).opacity ?? 1) * 100)}
           max={100}
           onCommit={(value) => change({ opacity: value / 100 })}

@@ -48,7 +48,7 @@ test("tabs switch by click, keys and arrows, and keep their scroll and the selec
 }, info) => {
   await open(page);
   await expect(tab(page, "Design")).toHaveAttribute("aria-selected", "true");
-  await button(page, "Crate 2").click();
+  await button(page, "Crate 39").click();
   const saved = await savedText(page);
   const scrolled = () => panel(page, "Design").evaluate((element) => element.scrollTop);
   const before = await scrolled();
@@ -57,9 +57,9 @@ test("tabs switch by click, keys and arrows, and keep their scroll and the selec
 
   await tab(page, "Components").click();
   await expect(panel(page, "Components")).toBeVisible();
-  await expect(button(page, "Crate 2")).toBeHidden();
+  await expect(button(page, "Crate 39")).toBeHidden();
   await expect(panel(page, "Components")).toContainText("No components yet");
-  await expect(page.getByLabel("Layer name")).toHaveValue("Crate 2");
+  await expect(page.getByLabel("Layer name")).toHaveValue("Crate 39");
   await page.screenshot({ path: info.outputPath("components-tab.png") });
 
   await page.keyboard.press("Alt+3");
@@ -69,9 +69,9 @@ test("tabs switch by click, keys and arrows, and keep their scroll and the selec
   await page.keyboard.press("Alt+2");
   await expect(tab(page, "Components")).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Alt+1");
-  await expect(button(page, "Crate 2")).toBeVisible();
+  await expect(button(page, "Crate 39")).toBeVisible();
   expect(await scrolled()).toBe(before);
-  await expect(button(page, "Crate 2")).toHaveAttribute("aria-pressed", "true");
+  await expect(button(page, "Crate 39")).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".bounds")).toBeVisible();
   expect(await savedText(page)).toBe(saved);
 

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import { Expand, Shrink } from "lucide-react";
 import type { Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
@@ -8,6 +8,10 @@ const actions = [
   { action: "fit", name: "Fit content", key: "R", icon: Shrink },
   { action: "fill", name: "Fill container", key: "F", icon: Expand },
 ] as const;
+
+function isResponsive(layer: Layer): boolean {
+  return layer.widthSizing !== undefined || layer.heightSizing !== undefined;
+}
 
 export function ResizeControls({
   scene,
@@ -37,30 +41,63 @@ export function ResizeControls({
   });
 }
 
-/** Observe layout in local coordinates, independent of camera zoom and rotation. */
-export function useRenderedSize(layer: Layer, stage: RefObject<HTMLElement | null>) {
-  const [size, setSize] = useState<Pick<Layer, "id" | "width" | "height">>();
-  const responsive = layer.widthSizing !== undefined || layer.heightSizing !== undefined;
+type Size = Pick<Layer, "width" | "height">;
+
+/** Layers at their rendered size, measured in local coordinates, apart from zoom and rotation. */
+export function useRenderedLayers(
+  layers: readonly Layer[],
+  stage: RefObject<HTMLElement | null>,
+): readonly Layer[] {
+  const [sizes, setSizes] = useState<ReadonlyMap<string, Size>>(new Map());
+
   useLayoutEffect(() => {
-    if (!responsive) return undefined;
-    const id = layer.id;
-    const element = stage.current?.querySelector('.stage [data-id="' + CSS.escape(id) + '"]');
+    const observer = new ResizeObserver((entries) => {
+      setSizes((current) => {
+        const next = new Map(current);
 
-    if (!element) return undefined;
+        for (const { target, borderBoxSize } of entries) {
+          const id = target instanceof HTMLElement ? target.dataset.id : undefined;
+          const box = borderBoxSize[0];
 
-    const observer = new ResizeObserver(([entry]) => {
-      const bounds = entry?.borderBoxSize[0];
+          if (id === undefined || box === undefined) continue;
+          const { inlineSize: width, blockSize: height } = box;
+          const known = next.get(id);
 
-      if (bounds !== undefined && bounds.inlineSize > 0 && bounds.blockSize > 0)
-        setSize({ id, width: bounds.inlineSize, height: bounds.blockSize });
+          if (width <= 0 || height <= 0) continue;
+
+          if (known?.width !== width || known.height !== height) next.set(id, { width, height });
+        }
+
+        // Keep the old map when nothing moved, so measuring again cannot cause another render.
+        return [...next].every(([id, size]) => current.get(id) === size) ? current : next;
+      });
     });
 
-    observer.observe(element, { box: "border-box" });
+    for (const layer of layers) {
+      if (!isResponsive(layer)) continue;
+
+      const element = stage.current?.querySelector(
+        '.stage [data-id="' + CSS.escape(layer.id) + '"]',
+      );
+
+      if (element) observer.observe(element, { box: "border-box" });
+    }
 
     return () => observer.disconnect();
-  }, [layer, responsive, stage]);
+  }, [layers, stage]);
 
-  return responsive && size?.id === layer.id ? size : layer;
+  return layers.map((layer) => {
+    const size = isResponsive(layer) ? sizes.get(layer.id) : undefined;
+
+    return size === undefined ? layer : { ...layer, ...size };
+  });
+}
+
+/** One layer at its rendered size. */
+export function useRenderedSize(layer: Layer, stage: RefObject<HTMLElement | null>): Size {
+  const layers = useMemo(() => [layer], [layer]);
+
+  return useRenderedLayers(layers, stage)[0] ?? layer;
 }
 
 export function RenderedSize({

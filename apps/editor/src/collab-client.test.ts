@@ -739,7 +739,11 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
       }
 
       receive(message: ServerMessage): void {
-        this.dispatchEvent(new MessageEvent("message", { data: encodeServerMessage(message) }));
+        this.receiveText(encodeServerMessage(message));
+      }
+
+      receiveText(data: string): void {
+        this.dispatchEvent(new MessageEvent("message", { data }));
       }
     }
 
@@ -773,6 +777,18 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
       expect(FakeSocket.opened).toHaveLength(1);
       expect(client.getSnapshot().status).toBe("access-denied");
       expect(client.getSnapshot().accessError?.code).toBe("superseded");
+      client.stop();
+    });
+
+    it("stops at a message from a newer version instead of missing part of the document", async () => {
+      const { client, socket } = await connectClient("room_outdated");
+      socket.receiveText('{"_tag":"FromTheFuture"}');
+      socket.closeFromServer(1006);
+      vi.advanceTimersByTime(60_000);
+
+      expect(FakeSocket.opened).toHaveLength(1);
+      expect(client.getSnapshot().status).toBe("access-denied");
+      expect(client.getSnapshot().accessError?.code).toBe("outdated");
       client.stop();
     });
 

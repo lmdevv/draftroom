@@ -200,6 +200,17 @@ it("emits deterministic shader data URI fallback and configuration comment", () 
   expect(rule).toContain("border-radius: 24px;");
 });
 
+it("keeps a no-wrap layer on one line under every theme mode", () => {
+  const styled = css({
+    ...label,
+    typographyToken: TypographyTokenId.make("heading"),
+    textWrap: "none",
+  });
+
+  expect(styled).toContain("  white-space: pre;");
+  expect(styled).not.toContain("--type-heading-white-space");
+});
+
 it("emits Google family stacks, variable axes, OpenType features and underline declarations", () => {
   const family = googleFamilyOf("Roboto Flex");
 

@@ -25,7 +25,7 @@ const fpsChoices: readonly Choice<"24" | "30" | "60">[] = [
 const frameRates = { "24": 24, "30": 30, "60": 60 } as const;
 
 /** Callback contract for running a cancellable MP4 export from the inspector panel. */
-export type VideoExportHandler = (options: VideoExportOptions) => Promise<void>;
+export type VideoExportHandler = (options: VideoExportOptions) => Promise<boolean>;
 
 /** Video export settings, progress indicator, cancellation, and browser-support notice. */
 export function VideoExportControls({
@@ -68,7 +68,6 @@ export function VideoExportControls({
 
   async function start(settings: SavedVideo) {
     if (busy || !supported) return;
-    save(settings);
     const controller = new AbortController();
     abortRef.current = controller;
     setBusy(true);
@@ -79,7 +78,7 @@ export function VideoExportControls({
     });
 
     try {
-      await onExportVideo({
+      const done = await onExportVideo({
         scale: settings.scale,
         duration: settings.duration,
         fps: settings.fps,
@@ -88,6 +87,8 @@ export function VideoExportControls({
           if (!controller.signal.aborted) setProgress(next);
         },
       });
+
+      if (done) save(settings);
     } finally {
       if (abortRef.current === controller) abortRef.current = null;
       setBusy(false);

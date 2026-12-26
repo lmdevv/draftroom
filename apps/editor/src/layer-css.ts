@@ -290,7 +290,10 @@ export function layerCss(scene: Scene, layer: Layer): string {
 
   const lines = Array.from(declarations(properties), ([property, value]) => {
     const css =
-      layer.typographyToken !== undefined && tokenProperties.has(property)
+      layer.typographyToken !== undefined &&
+      tokenProperties.has(property) &&
+      // Themes set how a style wraps, but a layer that never wraps overrides every one of them.
+      !(property === "white-space" && layer.textWrap === "none")
         ? "var(--type-" +
           layer.typographyToken +
           "-" +
