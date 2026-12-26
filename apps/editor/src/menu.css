@@ -1,0 +1,110 @@
+.menu-layer {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+}
+
+.menu {
+  position: fixed;
+  min-width: 214px;
+  max-height: calc(100dvh - 12px);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+  color: #242429;
+  box-shadow:
+    0 12px 30px #15173324,
+    0 2px 6px #15173314;
+  outline: none;
+}
+
+.menu-group {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.menu-group + .menu-group {
+  margin-top: 5px;
+  padding-top: 5px;
+  border-top: 1px solid var(--line);
+}
+
+.menu button {
+  width: 100%;
+  height: 27px;
+  gap: 6px;
+  padding: 0 8px 0 4px;
+  border-radius: 6px;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: nowrap;
+  font-weight: 450;
+}
+
+.menu button:hover:not(:disabled) {
+  background: transparent;
+}
+
+.menu button:focus,
+.menu button[aria-expanded="true"] {
+  background: #eeeaff;
+  color: #4a2bc4;
+  outline: none;
+}
+
+.menu button[aria-disabled="true"] {
+  color: #8b8b97;
+  cursor: default;
+}
+
+.menu button[aria-disabled="true"]:focus {
+  background: var(--soft);
+}
+
+.menu button svg {
+  width: 14px;
+  height: 14px;
+}
+
+.menu-check {
+  display: flex;
+  width: 16px;
+}
+
+.menu-label {
+  margin-right: auto;
+}
+
+.menu small {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.menu kbd {
+  margin-left: 18px;
+  padding: 0;
+  background: none;
+  color: var(--muted);
+}
+
+.zoom-menu {
+  width: 18px;
+  padding: 0;
+  margin-left: -4px;
+}
+
+.zoom-menu svg {
+  width: 13px;
+  height: 13px;
+}
