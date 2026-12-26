@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Predicate, Redacted, Schema } from "effect";
 import { Model, Ratio, cutout, imagePack, artworkPath } from "../src/openrouter-protocol.ts";
-import { createArtworkHandler } from "./openrouter.ts";
+import { createArtworkHandler, type ArtworkKeyStore } from "./openrouter.ts";
 
 const call = Schema.Struct({
   model: Schema.String,
@@ -44,6 +44,7 @@ async function listen(handle: (req: IncomingMessage, res: ServerResponse) => voi
 export async function artworkFixture(
   reply: (body: typeof call.Type, res: ServerResponse) => void,
   timeoutMs = 5000,
+  store?: ArtworkKeyStore,
 ) {
   const secret = Redacted.make(crypto.randomUUID());
   const requests: (typeof call.Type)[] = [];
@@ -109,7 +110,11 @@ export async function artworkFixture(
   });
 
   const host = await listen(
-    createArtworkHandler({ baseUrl: upstream.origin + "/api/v1", timeoutMs }),
+    createArtworkHandler({
+      baseUrl: upstream.origin + "/api/v1",
+      timeoutMs,
+      ...(store && { store }),
+    }),
   );
 
   const url = host.origin + artworkPath;

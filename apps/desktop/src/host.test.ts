@@ -2,7 +2,7 @@ import { createServer as createHttpServer } from "node:http";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { Effect, Exit, Predicate, Redacted, Schema, Scope } from "effect";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -625,15 +625,21 @@ it("scopes collaboration CSP strictly per approved tab, persists approved server
   }
 });
 
-it("restores a desktop artwork connection from encrypted storage without disclosing the key", async () => {
+/** A desktop profile with a stand-in keyring, and a loopback provider that never bills. */
+async function artworkProfile() {
   const temp = await fixture();
-  const catalog = createHttpServer((_req, res) => res.end('{"data":[]}'));
-  await new Promise<void>((resolve) => catalog.listen(0, "127.0.0.1", resolve));
-  const address = catalog.address();
+  const billed: string[] = [];
+
+  const provider = createHttpServer((req, res) => {
+    if (req.method === "POST") billed.push(req.url ?? "");
+    res.end('{"data":[]}');
+  });
+
+  await new Promise<void>((resolve) => provider.listen(0, "127.0.0.1", resolve));
+  const address = provider.address();
 
   if (address === null || Predicate.isString(address)) throw new Error("Missing test port");
   const key = Redacted.make(crypto.randomUUID());
-  const ciphertext = Buffer.from(crypto.randomUUID());
 
   const options: NonNullable<Parameters<typeof startDesktop>[2]> = {
     preferredPort: 0,
@@ -641,49 +647,170 @@ it("restores a desktop artwork connection from encrypted storage without disclos
     artworkEncryption: {
       isAsyncEncryptionAvailable: async () => true,
       getSelectedStorageBackend: () => "gnome_libsecret",
-      encryptStringAsync: async () => ciphertext,
-      decryptStringAsync: async (bytes) => {
-        if (!bytes.equals(ciphertext)) throw new Error("Bad encrypted bytes.");
-
-        return { result: Redacted.value(key), shouldReEncrypt: false };
-      },
+      encryptStringAsync: async (value) => Buffer.from("sealed:" + value),
+      decryptStringAsync: async (bytes) => ({
+        result: bytes.toString("utf8").replace("sealed:", ""),
+        shouldReEncrypt: false,
+      }),
     },
   };
 
-  async function post(url: URL, action: string) {
-    const response = await fetch(new URL("/api/artwork", url), {
-      method: "POST",
-      headers: { "Content-Type": "application/json", origin: url.origin },
-      body: JSON.stringify({ action, key: action === "connect" ? Redacted.value(key) : undefined }),
-    });
+  return {
+    key,
+    billed,
+    start: () => start(temp.root, temp.dist, options),
+    stored: () => readText(join(temp.root, "openrouter.enc")),
+    remove: async () => {
+      provider.close();
+      await temp.remove();
+    },
+  };
+}
 
-    const raw = await response.text();
-    expect(raw.includes(Redacted.value(key))).toBe(false);
+function artworkRequest(
+  url: URL,
+  body: Schema.JsonObject,
+  authorization: string | undefined = "Bearer " + url.hash.slice(1),
+) {
+  return fetch(new URL("/api/artwork", url), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      origin: url.origin,
+      ...(authorization !== "" && { authorization }),
+    },
+    body: JSON.stringify(body),
+  });
+}
 
-    return Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ storage: Schema.String })))(raw)
-      .storage;
-  }
+async function artworkStorage(url: URL, body: Schema.JsonObject) {
+  const response = await artworkRequest(url, body);
+
+  return Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ storage: Schema.String })))(
+    await response.text(),
+  ).storage;
+}
+
+it("restores a desktop artwork connection from encrypted storage without disclosing the key", async () => {
+  const profile = await artworkProfile();
+  const { key } = profile;
 
   try {
-    const first = await start(temp.root, temp.dist, options);
+    const first = await profile.start();
 
     try {
-      expect(await post(first.url, "connect")).toBe("encrypted");
+      const connected = await artworkRequest(first.url, {
+        action: "connect",
+        key: Redacted.value(key),
+      });
+
+      const raw = await connected.text();
+      expect(raw.includes(Redacted.value(key))).toBe(false);
+      expect(raw).toContain('"storage":"encrypted"');
     } finally {
       await first.close();
     }
 
-    const reopened = await start(temp.root, temp.dist, options);
+    const reopened = await profile.start();
 
     try {
-      expect(await post(reopened.url, "status")).toBe("encrypted");
-      expect(await post(reopened.url, "remove")).toBe("none");
-      expect(await readText(join(temp.root, "openrouter.enc"))).toBeNull();
+      expect(await artworkStorage(reopened.url, { action: "status" })).toBe("encrypted");
+      expect(await artworkStorage(reopened.url, { action: "remove" })).toBe("none");
+      expect(await profile.stored()).toBeNull();
     } finally {
       await reopened.close();
     }
   } finally {
-    catalog.close();
-    await temp.remove();
+    await profile.remove();
+  }
+});
+
+it("refuses artwork requests that lack the desktop session credential", async () => {
+  const profile = await artworkProfile();
+  const app = await profile.start();
+
+  try {
+    const { url } = app;
+    const saved = { action: "connect", key: Redacted.value(profile.key) };
+    expect(await artworkStorage(url, saved)).toBe("encrypted");
+    const stored = await profile.stored();
+    const session = url.hash.slice(1);
+
+    const actions = [
+      { action: "status" },
+      { action: "connect", key: crypto.randomUUID() },
+      { action: "remove" },
+      {
+        action: "generate",
+        request: {
+          model: "openai/gpt-image-2.6-flare",
+          format: "png",
+          ratio: "1:1",
+          prompt: "Maple",
+        },
+      },
+    ];
+
+    const credentials = ["", session, "Bearer ", "Bearer " + crypto.randomUUID()];
+
+    await Promise.all(
+      actions.flatMap((body) =>
+        credentials.map(async (authorization) => {
+          const response = await artworkRequest(url, body, authorization);
+          expect(response.status).toBe(401);
+          expect(await response.text()).toBe("");
+        }),
+      ),
+    );
+
+    expect((await fetch(new URL("/api/artwork?key=" + session, url))).ok).toBe(false);
+    expect(profile.billed).toEqual([]);
+    expect(await profile.stored()).toBe(stored);
+    expect(await artworkStorage(url, { action: "status" })).toBe("encrypted");
+  } finally {
+    await app.close();
+    await profile.remove();
+  }
+});
+
+it("disconnects an environment key without deleting the key saved in the profile", async () => {
+  const profile = await artworkProfile();
+
+  try {
+    const first = await profile.start();
+
+    try {
+      await artworkStorage(first.url, { action: "connect", key: Redacted.value(profile.key) });
+    } finally {
+      await first.close();
+    }
+
+    const stored = await profile.stored();
+    expect(stored).not.toBeNull();
+    vi.stubEnv("OPENROUTER_API_KEY", crypto.randomUUID());
+
+    const second = await profile.start();
+
+    try {
+      expect(await artworkStorage(second.url, { action: "status" })).toBe("environment");
+      expect(await artworkStorage(second.url, { action: "remove" })).toBe("none");
+      // A second tab can still show the key as connected and ask again.
+      expect(await artworkStorage(second.url, { action: "remove" })).toBe("none");
+      expect(await profile.stored()).toBe(stored);
+    } finally {
+      await second.close();
+    }
+
+    vi.unstubAllEnvs();
+    const third = await profile.start();
+
+    try {
+      expect(await artworkStorage(third.url, { action: "status" })).toBe("encrypted");
+    } finally {
+      await third.close();
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    await profile.remove();
   }
 });

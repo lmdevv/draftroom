@@ -308,7 +308,9 @@ function credentials(store: ArtworkKeyStore | undefined) {
     return yield* Effect.tryPromise({
       try: async (): Promise<ConnectionState> => {
         if (action === "remove") {
-          await store?.remove();
+          // Disconnecting an environment or session key must not delete a different saved key.
+          // Before the first successful read, the saved key is the one the user wants removed.
+          if (current === undefined || current.storage === "encrypted") await store?.remove();
           current = { storage: "none" };
         } else if (key) {
           const storage = (await store?.write(key)) ?? "session";

@@ -203,3 +203,49 @@ it("keeps the host environment credential private and disconnects it for the ses
     vi.unstubAllEnvs();
   }
 });
+
+/** Holds one saved key. A write without a keyring keeps the new key in memory, as on desktop. */
+function profile(read: () => Promise<Redacted.Redacted>) {
+  let present = true;
+
+  return {
+    present: () => present,
+    store: {
+      read,
+      write: async () => "session" as const,
+      remove: async () => {
+        present = false;
+      },
+    },
+  };
+}
+
+it("removes only the saved key it is using", async () => {
+  const saved = Redacted.make(crypto.randomUUID());
+
+  const session = profile(async () => saved);
+  const sessionHost = await artworkFixture((_call, res) => res.end(), undefined, session.store);
+
+  try {
+    await sessionHost.post(JSON.stringify({ action: "connect", key: crypto.randomUUID() }));
+    expect(await (await sessionHost.post('{"action":"remove"}')).json()).toMatchObject({
+      storage: "none",
+    });
+    expect(session.present()).toBe(true);
+  } finally {
+    sessionHost.close();
+  }
+
+  const unreadable = profile(() => Promise.reject(new Error("Keyring locked")));
+  const lockedHost = await artworkFixture((_call, res) => res.end(), undefined, unreadable.store);
+
+  try {
+    expect(await (await lockedHost.post('{"action":"status"}')).json()).toEqual({
+      error: "storage",
+    });
+    expect((await lockedHost.post('{"action":"remove"}')).ok).toBe(true);
+    expect(unreadable.present()).toBe(false);
+  } finally {
+    lockedHost.close();
+  }
+});

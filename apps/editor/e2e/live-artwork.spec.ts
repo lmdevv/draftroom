@@ -2,6 +2,7 @@ import { text } from "node:stream/consumers";
 import { expect, test as base, type Page } from "@playwright/test";
 import { Redacted } from "effect";
 import { artworkFixture } from "../server/artwork-fixture.ts";
+import { DesktopEvent } from "../src/desktop-protocol.ts";
 import { imagePack, cutout } from "../src/openrouter-protocol.ts";
 import { generateGif } from "../src/generate-gif.ts";
 import { defaults } from "../src/artwork.ts";
@@ -426,4 +427,48 @@ test("unavailable host still offers the offline generator", async ({ page, provi
     "Generated locally",
   );
   expect(provider.requests).toHaveLength(0);
+});
+
+test("the desktop app proves its session with a header, and the browser editor sends none", async ({
+  page,
+  provider,
+}) => {
+  const session = crypto.randomUUID();
+  const sent: { readonly url: string; readonly authorization: string | undefined }[] = [];
+
+  page.on("request", (request) => {
+    if (request.url().includes("/api/artwork"))
+      sent.push({ url: request.url(), authorization: request.headers().authorization });
+  });
+
+  await connect(page, provider.secret);
+  expect(sent.length).toBeGreaterThan(1);
+  expect(sent.every((call) => call.authorization === undefined)).toBe(true);
+  sent.length = 0;
+
+  await page.route(
+    (url) => url.pathname === "/",
+    async (route) => {
+      const response = await route.fetch();
+      const html = await response.text();
+      await route.fulfill({
+        response,
+        body: html.replace("<head>", '<head><meta name="draftroom-desktop" content="1">'),
+      });
+    },
+  );
+  await page.routeWebSocket(/\/(desktop|mcp\/relay-tab)/, (socket) => {
+    if (socket.url().includes("/desktop"))
+      socket.send(JSON.stringify(DesktopEvent.cases.Ready.make({ fonts: [], recent: [] })));
+  });
+  await page.goto("about:blank");
+  await page.goto("/#" + session);
+  await page.keyboard.press("Control+Shift+i");
+  await expect(bar(page)).toContainText("Your account is charged");
+  expect(sent).not.toHaveLength(0);
+
+  for (const { url, authorization } of sent) {
+    expect(authorization).toBe("Bearer " + session);
+    expect(url).not.toContain(session);
+  }
 });

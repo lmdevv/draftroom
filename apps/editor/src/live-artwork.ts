@@ -46,7 +46,11 @@ const submit = Effect.fn("artwork.submit")(function* (body: string) {
     try: async (signal) => {
       const response = await fetch(artworkPath, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          // The desktop host refuses callers that do not know its session credential.
+          ...(desktopKey && { Authorization: "Bearer " + Redacted.value(desktopKey) }),
+        },
         body,
         signal,
         redirect: "error",
