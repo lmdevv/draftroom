@@ -1409,6 +1409,7 @@ export function Inspector({
           layers={layers}
           selection={selection}
           swap={swap}
+          focusLayer={focusLayer}
         />
         <SelectionColorsControls scene={scene} roots={layers} colorTokens={colorTokens} />
         {layers.length === 1 && kind === "Text" ? (

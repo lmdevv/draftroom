@@ -1010,6 +1010,33 @@ function copySnapshot(
   );
 }
 
+const vectorizeTargetLayer = Effect.fn("document.vectorize")(function* (
+  targetId: LayerId,
+  replacement: readonly Layer[],
+) {
+  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+    Effect.gen(function* () {
+      const [editable] = editableRoots(current.sheet.layers, new Set([targetId]));
+      const root = replacement[0];
+
+      if (editable === undefined || root === undefined) return yield* new StaleDocument();
+
+      const withVectors = yield* commit(current.sheet, {
+        kind: "add",
+        layers: replacement,
+        before: targetId,
+      });
+
+      const finalSheet = yield* commit(withVectors, {
+        kind: "remove",
+        ids: new Set([targetId]),
+      });
+
+      return [root.id, yield* replace(current, finalSheet)] as const;
+    }),
+  );
+});
+
 const applyStyles = Effect.fn("document.applyStyles")(function* (
   text: string,
   selection: ReadonlySet<LayerId>,
@@ -1234,6 +1261,16 @@ export const session = {
           SvgImportError: (error) => report(error.reason),
           StorageFailure: (error) => report(error.reason),
           SchemaError: () => report("Invalid image. No layers changed."),
+        }),
+      ),
+    ),
+  /** Replace one image layer with vectorized path layers in a single undoable commit. */
+  vectorizeLayer: (targetId: LayerId, replacement: readonly Layer[]) =>
+    Effect.runPromise(
+      vectorizeTargetLayer(targetId, replacement).pipe(
+        Effect.catchTags({
+          StaleDocument: () => report("Layer changed or is locked. Vectorize again."),
+          SchemaError: () => report("Invalid vector paths. No layers changed."),
         }),
       ),
     ),
