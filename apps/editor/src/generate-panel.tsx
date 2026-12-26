@@ -172,6 +172,7 @@ export function GeneratePanel({ fresh, target, commit }: Props): ReactElement {
               <label>
                 Aspect ratio
                 <select
+                  aria-label="Aspect ratio"
                   value={preset?.label ?? ""}
                   onChange={(event) => {
                     const size = sizes.find((item) => item.label === event.currentTarget.value);
@@ -229,7 +230,7 @@ export function GeneratePanel({ fresh, target, commit }: Props): ReactElement {
             <div hidden={animated}>
               <label>
                 Style
-                <select name="style">
+                <select aria-label="Style" name="style">
                   <option value="poster">Gradient poster</option>
                   <option value="flat">Flat color</option>
                   <option value="ink">Monochrome</option>
@@ -239,7 +240,7 @@ export function GeneratePanel({ fresh, target, commit }: Props): ReactElement {
             <div hidden={!animated}>
               <label>
                 Motion
-                <select name="motion">
+                <select aria-label="Motion" name="motion">
                   <option value="auto">From prompt</option>
                   <option value="orbit">Orbit</option>
                   <option value="tide">Tide</option>
@@ -292,11 +293,11 @@ export function GeneratePanel({ fresh, target, commit }: Props): ReactElement {
             <p>
               {width} × {height} px · {format.toUpperCase()} · Generated locally
             </p>
-            {editable && (
+            {editable ? (
               <button type="button" disabled={!preview} onClick={() => apply(editable)}>
                 Replace selected image
               </button>
-            )}
+            ) : null}
             <button
               type="button"
               disabled={!preview}
