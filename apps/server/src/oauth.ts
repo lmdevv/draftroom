@@ -9,6 +9,9 @@ const DEFAULT_CODE_TTL_MS = 60_000;
 
 const DEFAULT_MAX_CLIENTS = 256;
 
+/** Leaves time to finish a sign-in before an unused registration can be removed. */
+const CLIENT_IDLE_MS = 60 * 60 * 1000;
+
 const loopbackRedirectHosts = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
 const pkceChallengePattern = /^[A-Za-z0-9_-]{43}$/;
@@ -248,6 +251,21 @@ export function openOAuthStore(
 
   const stmtCountClients = db.prepare("SELECT COUNT(*) AS count FROM oauth_clients");
 
+  // Anyone can register a client, so registrations without live access must not fill the table.
+  const stmtDeleteIdleClients = db.prepare(
+    `DELETE FROM oauth_clients
+     WHERE created_at < ?
+       AND NOT EXISTS (
+         SELECT 1
+         FROM oauth_codes o
+         LEFT JOIN agent_credentials a ON a.oauth_code_hash = o.code_hash
+         WHERE o.client_id = oauth_clients.client_id
+           AND ((o.used_at IS NULL AND o.expires_at > ?)
+             OR (a.credential_id IS NOT NULL AND a.revoked_at IS NULL
+               AND (a.expires_at IS NULL OR a.expires_at > ?)))
+       )`,
+  );
+
   const stmtInsertClient = db.prepare(
     "INSERT INTO oauth_clients (client_id, client_name, redirect_uris_json, created_at) VALUES (?, ?, ?, ?)",
   );
@@ -326,7 +344,14 @@ export function openOAuthStore(
       }
     }
 
-    const countRaw = yield* sqlEffect("countOAuthClients", () => stmtCountClients.get());
+    const ts = now();
+
+    const countRaw = yield* sqlEffect("countOAuthClients", () => {
+      stmtDeleteIdleClients.run(ts - CLIENT_IDLE_MS, ts, ts);
+
+      return stmtCountClients.get();
+    });
+
     const countRow = yield* decodeStorage("decodeOAuthClientCount", decodeCountRow(countRaw));
 
     if (countRow.count >= maxClients) {
@@ -334,7 +359,6 @@ export function openOAuthStore(
     }
 
     const clientId = "cl_" + randomBytes(12).toString("base64url");
-    const ts = now();
 
     yield* sqlEffect("insertOAuthClient", () => {
       stmtInsertClient.run(clientId, cleanName, JSON.stringify(deduped), ts);

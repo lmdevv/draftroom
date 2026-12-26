@@ -1,10 +1,10 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { expect, test, type Page, type TestInfo } from "@playwright/test";
-import { Effect, Redacted } from "effect";
+import { Effect, Redacted, Schema } from "effect";
 import { fromSheet, LayerId, newLayer, writeDesign, type DesignFile } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "@draftroom/server";
-import { createE2eDb, mirrorE2eShot } from "./collab-fixture.ts";
+import { createE2eDb, mirrorE2eShot, startOAuthCallback } from "./collab-fixture.ts";
 
 const documentStorageKey = "draftroom.document.v1";
 
@@ -39,6 +39,55 @@ async function seedLocalDoc(page: Page, design: DesignFile): Promise<void> {
   );
   await page.reload();
   await expect(page.locator('[data-id="card-1"]')).toBeVisible();
+}
+
+const decodeRegistration = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ client_id: Schema.NonEmptyString })),
+);
+
+const decodeRoom = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({ roomId: Schema.NonEmptyString, sessionToken: Schema.NonEmptyString }),
+  ),
+);
+
+/** Create a shared file over HTTP and return its owner's session. */
+async function shareRoomAsAlice(server: CollabServer) {
+  if (server.adminToken === null) throw new Error("Expected the server admin credential");
+
+  const created = await fetch(server.url + "/api/rooms", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: "Bearer " + Redacted.value(server.adminToken),
+    },
+    body: JSON.stringify({
+      design: starterDoc(),
+      teamName: "OAuth Team",
+      ownerName: "Alice Admin",
+      ownerEmail: "alice.oauth@example.test",
+    }),
+  });
+
+  return decodeRoom(await created.text());
+}
+
+function roomUrl(server: CollabServer, roomId: string, token: string): string {
+  const params = new URLSearchParams({
+    room: roomId,
+    token,
+    server: server.wsUrl,
+    name: "Alice Admin",
+    color: "#6346ed",
+  });
+
+  return "/#" + params.toString();
+}
+
+async function pkceChallenge(verifier: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+
+  return Buffer.from(digest).toString("base64url");
 }
 
 async function captureShot(page: Page, info: TestInfo, name: string): Promise<void> {
@@ -193,6 +242,69 @@ test.describe("remote MCP agent credentials in the Share dialog", () => {
       }
     } finally {
       await context.close();
+    }
+  });
+
+  test("signs an MCP client in through the browser and names where access is sent", async ({
+    page,
+  }, info) => {
+    const room = await shareRoomAsAlice(server);
+    const verifier = "v".repeat(64);
+    const callback = await startOAuthCallback();
+
+    try {
+      const registered = await fetch(server.url + "/oauth/register", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ client_name: "Claude", redirect_uris: [callback.url] }),
+      });
+
+      const { client_id: clientId } = decodeRegistration(await registered.text());
+      const authorize = new URL(server.url + "/oauth/authorize");
+
+      authorize.search = new URLSearchParams({
+        response_type: "code",
+        client_id: clientId,
+        redirect_uri: callback.url,
+        code_challenge: await pkceChallenge(verifier),
+        code_challenge_method: "S256",
+        scope: "mcp:read",
+        state: "browser-state",
+      }).toString();
+
+      await page.goto(roomUrl(server, room.roomId, room.sessionToken));
+      await page.getByTestId("share-button").click();
+      await page.getByRole("button", { name: "Get sign-in code" }).click();
+      const code = await page.getByTestId("agent-sign-in-code").locator("code").innerText();
+      await captureShot(page, info, "remote-mcp-sign-in-code.png");
+
+      await page.goto(authorize.href);
+      await page.getByLabel("Sign-in code").fill(code);
+      await page.getByRole("button", { name: "Continue" }).click();
+
+      // Anyone can register a client called "Claude". The address is what the person can check.
+      await expect(page.getByText(new URL(callback.url).host)).toBeVisible();
+      await captureShot(page, info, "remote-mcp-consent.png");
+      await page.getByRole("button", { name: "Approve access" }).click();
+      await expect(page.getByText("Signed in. You can close this page.")).toBeVisible();
+
+      const returned = new URL(page.url());
+      expect(returned.searchParams.get("state")).toBe("browser-state");
+
+      const exchanged = await fetch(server.url + "/oauth/token", {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "authorization_code",
+          code: returned.searchParams.get("code") ?? "",
+          redirect_uri: callback.url,
+          client_id: clientId,
+          code_verifier: verifier,
+        }),
+      });
+
+      expect(exchanged.status).toBe(200);
+    } finally {
+      await callback.close();
     }
   });
 });

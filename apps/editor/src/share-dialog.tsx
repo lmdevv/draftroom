@@ -62,6 +62,7 @@ import { session } from "./session.ts";
 import {
   acceptInvitation,
   createAgentCredential,
+  createAgentSignInCode,
   createSharedRoom,
   fetchAgentCredentials,
   fetchRoomSharing,
@@ -687,6 +688,7 @@ function RoomShareContent({
   } | null>(null);
 
   const [copiedAgentToken, setCopiedAgentToken] = useState(false);
+  const [signInCode, setSignInCode] = useState<Redacted.Redacted | null>(null);
 
   const effectiveRoleCheck = state?.currentUser.role ?? role;
   const isAdmin = canManageAccessRole(effectiveRoleCheck);
@@ -1159,6 +1161,33 @@ function RoomShareContent({
     );
 
     if (ok) setTimeout(() => setCopiedAgentToken(false), 2000);
+  }
+
+  async function handleCreateSignInCode() {
+    const auth = collab.resolveAuthTokens();
+
+    if (!canManageAgents || auth.token === undefined || busy) return;
+    setBusy(true);
+    setError(null);
+    setFeedback(null);
+    const result = await createAgentSignInCode({ httpUrl, roomId, token: auth.token });
+    setBusy(false);
+
+    if (!result.ok) {
+      setError(result.error.message);
+
+      return;
+    }
+
+    setSignInCode(result.code);
+  }
+
+  async function handleCopySignInCode(code: Redacted.Redacted) {
+    const ok = await copyToClipboard(Redacted.value(code));
+
+    setFeedback(
+      ok ? "Sign-in code copied to clipboard." : "Copy failed; select the code to copy it.",
+    );
   }
 
   async function handleRevokeAgentCredential(credentialId: AgentCredentialId, name: string) {
@@ -1761,6 +1790,44 @@ function RoomShareContent({
                   onClick={() => setRevealedAgentToken(null)}
                 >
                   Dismiss
+                </button>
+              </div>
+            </output>
+          ) : null}
+
+          <div className="share-row">
+            <p className="share-hint">
+              Some agents open a sign-in page instead of taking a token. Enter a code there.
+            </p>
+            <button
+              type="button"
+              className="share-btn share-btn-secondary"
+              disabled={busy}
+              onClick={() => {
+                void handleCreateSignInCode();
+              }}
+            >
+              Get sign-in code
+            </button>
+          </div>
+
+          {signInCode !== null ? (
+            <output className="share-agent-reveal" data-testid="agent-sign-in-code">
+              <div className="share-agent-reveal-header">
+                <strong>Sign-in code</strong>
+                <span>Works once, for 10 minutes.</span>
+              </div>
+              <div className="share-row">
+                <code className="share-agent-token-code">{Redacted.value(signInCode)}</code>
+                <button
+                  type="button"
+                  className="share-btn share-btn-primary share-btn-icon"
+                  onClick={() => {
+                    void handleCopySignInCode(signInCode);
+                  }}
+                >
+                  <Copy size={13} aria-hidden="true" />
+                  Copy code
                 </button>
               </div>
             </output>

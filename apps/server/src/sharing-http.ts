@@ -21,6 +21,7 @@ import type * as Access from "./access.ts";
 import { AgentCredentialRole, roleRank, type AgentCredentialsStore } from "./agent-credentials.ts";
 import type { InvitationStore } from "./invitations.ts";
 import type { MailSenderInterface } from "./mail-sink.ts";
+import type { SignInCodes } from "./sign-in-codes.ts";
 import type { ActiveShareLinkInfo, MembersStore } from "./members.ts";
 import { clientAddress, type SlidingWindowLimiter } from "./rate-limit.ts";
 import type { RoomStore } from "./storage.ts";
@@ -167,6 +168,7 @@ export interface SharingHttpContext {
   readonly members: MembersStore;
   readonly invitations: InvitationStore;
   readonly agentCredentials: AgentCredentialsStore;
+  readonly signInCodes: SignInCodes;
   readonly mailSender: MailSenderInterface;
   readonly authLimiter: SlidingWindowLimiter;
   readonly inviteLimiter: SlidingWindowLimiter;
@@ -1028,6 +1030,25 @@ export async function handleSharingHttpRequest(
           status: created.credential.status,
           canRevoke: true,
         },
+      });
+
+      return true;
+    }
+
+    // POST /api/rooms/:roomId/agent-credentials/sign-in-code
+    if (agentCredentialItemMatch?.[1] === "sign-in-code" && req.method === "POST") {
+      const sessionToken = ctx.parseBearer(req.headers.authorization);
+
+      if (sessionToken === undefined) {
+        sendJsonResponse(res, 401, { error: "Unauthorized" });
+
+        return true;
+      }
+
+      const issued = ctx.signInCodes.issue({ memberId: callerMemberId, sessionToken, roomId });
+      sendJsonResponse(res, 201, {
+        code: Redacted.value(issued.code),
+        expiresAt: issued.expiresAt,
       });
 
       return true;

@@ -1,3 +1,4 @@
+import { createServer as createHttpServer } from "node:http";
 import { existsSync } from "node:fs";
 import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -26,4 +27,29 @@ export async function mirrorE2eShot(sourcePath: string, filename: string): Promi
   const shotsDir = join(cloudLogsDir, "shots");
   await mkdir(shotsDir, { recursive: true });
   await copyFile(sourcePath, join(shotsDir, filename));
+}
+
+/** Stand in for the local page an MCP client opens to receive its sign-in code. */
+export async function startOAuthCallback(): Promise<{
+  readonly url: string;
+  readonly close: () => Promise<void>;
+}> {
+  const server = createHttpServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<p>Signed in. You can close this page.</p>");
+  });
+
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const address = server.address();
+
+  if (!(address instanceof Object)) throw new Error("Expected a TCP address");
+
+  return {
+    url: "http://127.0.0.1:" + String(address.port) + "/callback",
+    close: () =>
+      new Promise((done) => {
+        server.close(() => done());
+        server.closeAllConnections();
+      }),
+  };
 }

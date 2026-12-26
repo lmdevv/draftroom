@@ -568,18 +568,21 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
             const patch = diffReplica(replica, plan.design, { clientId: opClientId, seq: opSeq });
 
             if (patch.ops.length > 0) {
-              const committed = yield* ctx.store.commitPatch(authResult.roomId, patch);
-
-              yield* ctx.agentCredentials.recordIdempotency({
-                roomId: authResult.roomId,
-                credentialId: authResult.credentialId,
-                idempotencyKey,
-                requestDigest,
-                opClientId,
-                opSeq,
-                serverSeq: committed.confirmed.serverSeq,
-                responseJson: encodeStoredToolResult({ isError: false, data: plan.data }),
-              });
+              const committed = yield* ctx.store.commitPatch(
+                authResult.roomId,
+                patch,
+                (confirmed) =>
+                  ctx.agentCredentials.recordIdempotency({
+                    roomId: authResult.roomId,
+                    credentialId: authResult.credentialId,
+                    idempotencyKey,
+                    requestDigest,
+                    opClientId,
+                    opSeq,
+                    serverSeq: confirmed.serverSeq,
+                    responseJson: encodeStoredToolResult({ isError: false, data: plan.data }),
+                  }),
+              );
 
               ctx.onAfterCommitBeforeBroadcast?.(committed.confirmed);
 

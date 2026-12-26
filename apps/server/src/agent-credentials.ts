@@ -233,6 +233,7 @@ export interface AgentCredentialsStore {
     credentialId: AgentCredentialId,
     idempotencyKey: string,
   ) => Effect.Effect<McpIdempotencyRecord | undefined, StorageError>;
+  /** Call only from inside the patch's transaction, so an edit and its reply are saved together. */
   readonly recordIdempotency: (input: {
     readonly roomId: RoomId;
     readonly credentialId: AgentCredentialId;
@@ -242,7 +243,7 @@ export interface AgentCredentialsStore {
     readonly opSeq: OperationSeq;
     readonly serverSeq: ServerSeq;
     readonly responseJson: string;
-  }) => Effect.Effect<void, StorageError>;
+  }) => void;
 }
 
 /** Initialize additive `agent_credentials` and `mcp_idempotency` tables on the shared SQLite handle. */
@@ -689,32 +690,19 @@ export function openAgentCredentialsStore(
     } satisfies McpIdempotencyRecord;
   });
 
-  const recordIdempotency = Effect.fn("agentCredentials.recordIdempotency")(function* (input: {
-    readonly roomId: RoomId;
-    readonly credentialId: AgentCredentialId;
-    readonly idempotencyKey: string;
-    readonly requestDigest: string;
-    readonly opClientId: ClientId;
-    readonly opSeq: OperationSeq;
-    readonly serverSeq: ServerSeq;
-    readonly responseJson: string;
-  }) {
-    const ts = now();
-
-    yield* sqlEffect("insertIdempotency", () => {
-      stmtInsertIdempotency.run(
-        input.roomId,
-        input.credentialId,
-        input.idempotencyKey,
-        input.requestDigest,
-        input.opClientId,
-        input.opSeq,
-        input.serverSeq,
-        input.responseJson,
-        ts,
-      );
-    });
-  });
+  const recordIdempotency: AgentCredentialsStore["recordIdempotency"] = (input) => {
+    stmtInsertIdempotency.run(
+      input.roomId,
+      input.credentialId,
+      input.idempotencyKey,
+      input.requestDigest,
+      input.opClientId,
+      input.opSeq,
+      input.serverSeq,
+      input.responseJson,
+      now(),
+    );
+  };
 
   return {
     createCredential: (input) => store.exclusive(createCredential(input)),
@@ -729,6 +717,6 @@ export function openAgentCredentialsStore(
     allocateOpSeq: (credentialId) => store.exclusive(allocateOpSeq(credentialId)),
     lookupIdempotency: (roomId, credentialId, key) =>
       store.exclusive(lookupIdempotency(roomId, credentialId, key)),
-    recordIdempotency: (input) => store.exclusive(recordIdempotency(input)),
+    recordIdempotency,
   };
 }

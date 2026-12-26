@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, assert, describe, it } from "vitest";
-import { Effect, Option, Predicate, Redacted, Schema } from "effect";
+import { Effect, Option, Predicate, Redacted, Result, Schema } from "effect";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { WebSocket } from "ws";
@@ -20,9 +20,16 @@ import {
   tools,
   type DesignFile,
   type PresencePayload,
+  OperationSeq,
+  diffReplica,
+  normalizeReplica,
 } from "@draftroom/core";
+import { openAgentCredentialsStore } from "./agent-credentials.ts";
 import type { InviteMailMessage, MailSenderInterface } from "./mail-sink.ts";
+import { openMembersStore } from "./members.ts";
+import { openOAuthStore } from "./oauth.ts";
 import { startCollabServer, type CollabServer } from "./server.ts";
+import { openRoomStore } from "./storage.ts";
 import { createTempDb } from "./temp-db.ts";
 
 const encodeClientMessage = Schema.encodeSync(Schema.fromJsonString(ClientMessage));
@@ -183,6 +190,23 @@ async function createTeamRoom(server: CollabServer, design: DesignFile = starter
   assert.strictEqual(res.status, 201);
 
   return decodeCreateRoom(decodeJson(await res.text()));
+}
+
+/** Get a sign-in code the way the Share dialog does. */
+async function requestSignInCode(
+  server: CollabServer,
+  room: { readonly roomId: RoomId; readonly sessionToken: string },
+): Promise<string> {
+  const res = await fetch(
+    server.url + "/api/rooms/" + room.roomId + "/agent-credentials/sign-in-code",
+    { method: "POST", headers: { Authorization: "Bearer " + room.sessionToken } },
+  );
+
+  assert.strictEqual(res.status, 201);
+
+  return Schema.decodeUnknownSync(Schema.Struct({ code: Schema.NonEmptyString }))(
+    decodeJson(await res.text()),
+  ).code;
 }
 
 async function inviteAndAccept(
@@ -1631,7 +1655,22 @@ describe("remote MCP server over Streamable HTTP", () => {
     if (csrfMatch?.[1] === undefined) throw new Error("Expected csrf nonce");
     const csrf = csrfMatch[1];
 
-    // Step 1: submit member session token via POST body -> returns consent page + HttpOnly cookie.
+    const signInCode = await requestSignInCode(server, room);
+
+    // A page on another site cannot submit this form.
+    const forged = await fetch(asm.authorization_endpoint, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded",
+        Origin: "http://127.0.0.1:49999",
+      },
+      body: new URLSearchParams({ csrf, step: "signin", sign_in_code: signInCode }).toString(),
+    });
+
+    assert.strictEqual(forged.status, 403);
+
+    // Step 1: submit a one-use sign-in code. No credential goes into a cookie, because browsers
+    // send cookies for 127.0.0.1 to every local port, including the client's own callback page.
     const consentRes = await fetch(asm.authorization_endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -1639,19 +1678,18 @@ describe("remote MCP server over Streamable HTTP", () => {
         csrf,
         step: "signin",
         decision: "signin",
-        session_token: room.sessionToken,
+        sign_in_code: signInCode,
       }).toString(),
       redirect: "manual",
     });
 
     assert.strictEqual(consentRes.status, 200);
-    const setCookie = consentRes.headers.get("set-cookie");
-    assert.ok(setCookie !== null && setCookie.includes("HttpOnly"));
-    const cookiePair = setCookie.split(";")[0] ?? "";
+    assert.strictEqual(consentRes.headers.get("set-cookie"), null);
 
     const consentHtml = await consentRes.text();
     assert.ok(consentHtml.includes("Cloud &lt;Agent&gt;"));
     assert.ok(consentHtml.includes("Remote MCP Deck"));
+    assert.ok(consentHtml.includes("an app on this computer (127.0.0.1:49876)"));
     assert.ok(consentHtml.includes("Editor (read &amp; edit)"));
     assert.ok(consentHtml.includes("Viewer (read-only)"));
 
@@ -1660,7 +1698,6 @@ describe("remote MCP server over Streamable HTTP", () => {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        Cookie: cookiePair,
       },
       body: new URLSearchParams({
         csrf,
@@ -1770,21 +1807,33 @@ describe("remote MCP server over Streamable HTTP", () => {
     await oauthMcp.client.close().catch(() => undefined);
 
     // 7. Expired authorization code is rejected!
-    const expAuthRes = await fetch(authUrl, {
-      headers: { Cookie: cookiePair },
-      redirect: "manual",
-    });
-
-    const expConsentHtml = await expAuthRes.text();
-    const expCsrf = /name='csrf' value='([^']+)'/.exec(expConsentHtml)?.[1];
+    const expAuthRes = await fetch(authUrl, { redirect: "manual" });
+    const expCsrf = /name='csrf' value='([^']+)'/.exec(await expAuthRes.text())?.[1];
 
     if (expCsrf === undefined) throw new Error("Expected csrf for expiry check");
+
+    const signIn = async (entered: string) => {
+      const res = await fetch(asm.authorization_endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          csrf: expCsrf,
+          step: "signin",
+          sign_in_code: entered,
+        }).toString(),
+      });
+
+      return res.status;
+    };
+
+    // The first code was already used.
+    assert.strictEqual(await signIn(signInCode), 401);
+    assert.strictEqual(await signIn(await requestSignInCode(server, room)), 200);
 
     const expApprove = await fetch(asm.authorization_endpoint, {
       method: "POST",
       headers: {
         "Content-Type": "application/x-www-form-urlencoded",
-        Cookie: cookiePair,
       },
       body: new URLSearchParams({
         csrf: expCsrf,
@@ -1816,5 +1865,70 @@ describe("remote MCP server over Streamable HTTP", () => {
     });
 
     assert.strictEqual(expiredTokenRes.status, 400);
+  });
+
+  it("removes unused client registrations instead of refusing new ones", async () => {
+    const tmp = await createTempDb();
+    cleanups.push(tmp.remove);
+    let ts = 1_000_000;
+    const store = openRoomStore({ dbPath: tmp.dbPath });
+    openMembersStore(store, () => ts);
+
+    const oauth = openOAuthStore(
+      store,
+      openAgentCredentialsStore(store, () => ts),
+      {
+        now: () => ts,
+        maxClients: 2,
+      },
+    );
+
+    const register = () =>
+      Effect.runPromise(
+        Effect.result(
+          oauth.registerClient({
+            clientName: "Agent",
+            redirectUris: ["https://agent.example.test/callback"],
+          }),
+        ),
+      );
+
+    try {
+      assert.ok(Result.isSuccess(await register()));
+      assert.ok(Result.isSuccess(await register()));
+      assert.ok(Result.isFailure(await register()));
+      ts += 2 * 60 * 60 * 1000;
+      assert.ok(Result.isSuccess(await register()));
+    } finally {
+      store.close();
+    }
+  });
+
+  it("undoes an edit when the reply for its retry cannot be saved with it", async () => {
+    const tmp = await createTempDb();
+    cleanups.push(tmp.remove);
+    const server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: tmp.dbPath });
+    cleanups.push(() => server.close());
+    const room = await createTeamRoom(server);
+    const before = await Effect.runPromise(server.store.currentReplica(room.roomId));
+    const design = normalizeReplica(before);
+
+    const patch = diffReplica(
+      before,
+      { ...design, name: "Half saved" },
+      { clientId: ClientId.make("mcp:test"), seq: OperationSeq.make(1) },
+    );
+
+    const outcome = await Effect.runPromise(
+      Effect.result(
+        server.store.commitPatch(room.roomId, patch, () => {
+          throw new Error("disk full");
+        }),
+      ),
+    );
+
+    assert.ok(Result.isFailure(outcome));
+    const after = await Effect.runPromise(server.store.currentReplica(room.roomId));
+    assert.strictEqual(normalizeReplica(after).name, design.name);
   });
 });

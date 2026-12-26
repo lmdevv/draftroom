@@ -12,9 +12,8 @@ import { AgentCredentialRole, roleRank } from "./agent-credentials.ts";
 import type { MembersStore } from "./members.ts";
 import { isValidPkceChallenge, type OAuthClientRecord, type OAuthStore } from "./oauth.ts";
 import { clientAddress, type SlidingWindowLimiter } from "./rate-limit.ts";
+import type { SignInCodes } from "./sign-in-codes.ts";
 import type { RoomStore } from "./storage.ts";
-
-const OAUTH_COOKIE_NAME = "draftroom_oauth_session";
 
 const PENDING_AUTH_TTL_MS = 10 * 60 * 1000;
 
@@ -56,6 +55,8 @@ type PendingAuthRequest = {
   readonly state: string | null;
   readonly resource: string | null;
   readonly requestedRoomId: RoomIdType | null;
+  /** Set once a member enters a sign-in code. Kept here, never in a cookie. */
+  readonly sessionToken: Redacted.Redacted | null;
   readonly expiresAt: number;
 };
 
@@ -68,7 +69,7 @@ export interface OAuthHttpContext {
   readonly publicUrl: string;
   readonly trustProxy: boolean;
   readonly now: () => number;
-  readonly parseBearer: (header: string | undefined) => Redacted.Redacted | undefined;
+  readonly signInCodes: SignInCodes;
   readonly readBody: (req: IncomingMessage, maxBytes: number) => Promise<string | null>;
   readonly disconnectAgentCredentials: (credentialIds: readonly AgentCredentialId[]) => void;
 }
@@ -92,13 +93,15 @@ function sendJson(res: ServerResponse, status: number, body: Schema.Json): void 
 function sendHtml(res: ServerResponse, status: number, html: string): void {
   res.setHeader("Cache-Control", "no-store");
   res.setHeader("Pragma", "no-cache");
+  // No `form-action`: browsers also apply it to the redirect back to the client after approval.
   res.setHeader(
     "Content-Security-Policy",
-    "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'",
+    "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
   );
   res.setHeader("X-Frame-Options", "DENY");
   res.setHeader("X-Content-Type-Options", "nosniff");
-  res.setHeader("Referrer-Policy", "no-referrer");
+  // `no-referrer` would make the page's own forms arrive with `Origin: null`.
+  res.setHeader("Referrer-Policy", "same-origin");
   res.writeHead(status, { "Content-Type": "text/html; charset=utf-8" });
   res.end(html);
 }
@@ -109,26 +112,6 @@ function sendRateLimitedJson(res: ServerResponse, retryAfterMs: number): void {
     error: "temporarily_unavailable",
     error_description: "Too many attempts. Please wait and try again.",
   });
-}
-
-function readCookie(req: IncomingMessage, name: string): Redacted.Redacted | undefined {
-  const header = req.headers.cookie;
-
-  if (header === undefined) return undefined;
-
-  for (const part of header.split(";")) {
-    const eq = part.indexOf("=");
-
-    if (eq < 0) continue;
-    const key = part.slice(0, eq).trim();
-
-    if (key !== name) continue;
-    const value = part.slice(eq + 1).trim();
-
-    return value.length > 0 ? Redacted.make(value) : undefined;
-  }
-
-  return undefined;
 }
 
 function buildRedirectUrl(
@@ -144,6 +127,14 @@ function buildRedirectUrl(
   }
 
   return url.toString();
+}
+
+/** Name the place that receives the access token, which the client cannot fake. */
+function describeRedirectTarget(redirectUri: string): string {
+  const { protocol, host } = new URL(redirectUri);
+
+  // Registration allows plain HTTP only for loopback addresses.
+  return protocol === "http:" ? "an app on this computer (" + host + ")" : host;
 }
 
 function renderHtmlShell(title: string, body: string): string {
@@ -183,15 +174,15 @@ function renderSignInPage(input: {
     "<h1>Sign in to authorize " +
       escapeHtml(input.clientName) +
       "</h1>" +
-      "<p>Enter your Draftroom team member session token to choose a shared document and role for this MCP client.</p>" +
+      "<p>In Draftroom, open the shared file, choose Share, then Get sign-in code under Remote MCP agents. Enter that code here.</p>" +
       errorHtml +
       "<form method='post' action='/oauth/authorize'>" +
       "<input type='hidden' name='csrf' value='" +
       escapeHtml(input.csrf) +
       "'/>" +
       "<input type='hidden' name='step' value='signin'/>" +
-      "<label for='session_token'>Member session token</label>" +
-      "<input id='session_token' name='session_token' type='password' autocomplete='off' required/>" +
+      "<label for='sign_in_code'>Sign-in code</label>" +
+      "<input id='sign_in_code' name='sign_in_code' type='text' autocomplete='off' spellcheck='false' required/>" +
       "<div class='row'>" +
       "<button class='secondary' type='submit' name='decision' value='deny' formnovalidate>Deny</button>" +
       "<button class='primary' type='submit' name='decision' value='signin'>Continue</button>" +
@@ -202,6 +193,7 @@ function renderSignInPage(input: {
 function renderConsentPage(input: {
   readonly csrf: string;
   readonly clientName: string;
+  readonly redirectUri: string;
   readonly memberName: string;
   readonly memberRole: "editor" | "admin";
   readonly rooms: readonly { readonly roomId: RoomIdType; readonly name: string }[];
@@ -265,6 +257,9 @@ function renderConsentPage(input: {
       escapeHtml(input.clientName) +
       "</h1>" +
       "<p>Grant this MCP client access to one Draftroom document. You can revoke access at any time from the Share dialog.</p>" +
+      "<p>Any app can choose its own name. Access will be sent to <strong>" +
+      escapeHtml(describeRedirectTarget(input.redirectUri)) +
+      "</strong>. Deny this if you did not start it.</p>" +
       errorHtml +
       docSummary +
       "<form method='post' action='/oauth/authorize'>" +
@@ -285,6 +280,15 @@ function renderConsentPage(input: {
       "<button class='primary' type='submit' name='decision' value='approve'>Approve access</button>" +
       "</div></form>",
   );
+}
+
+/** Browsers always label form posts, so only non-browser callers arrive without either header. */
+function isOwnForm(req: IncomingMessage, issuer: string): boolean {
+  const site = req.headers["sec-fetch-site"];
+
+  if (site !== undefined) return site === "same-origin";
+
+  return req.headers.origin === undefined || req.headers.origin === new URL(issuer).origin;
 }
 
 /** Create the OAuth 2.1 + PKCE HTTP route handler bound to one collaboration server. */
@@ -349,20 +353,6 @@ export function createOAuthHttpHandler(ctx: OAuthHttpContext) {
 
   function mcpResourceUrl(): string {
     return ctx.publicUrl.replace(/\/+$/, "") + "/mcp";
-  }
-
-  function isHttpsPublic(): boolean {
-    return ctx.publicUrl.startsWith("https://");
-  }
-
-  function cookieHeader(sessionToken: Redacted.Redacted): string {
-    return (
-      OAUTH_COOKIE_NAME +
-      "=" +
-      Redacted.value(sessionToken) +
-      "; HttpOnly; SameSite=Lax; Path=/oauth" +
-      (isHttpsPublic() ? "; Secure" : "")
-    );
   }
 
   async function handleRequest(
@@ -591,69 +581,8 @@ export function createOAuthHttpHandler(ctx: OAuthHttpContext) {
         state,
         resource: requestedResource ?? resource,
         requestedRoomId,
+        sessionToken: null,
       });
-
-      const sessionToken =
-        ctx.parseBearer(req.headers.authorization) ?? readCookie(req, OAUTH_COOKIE_NAME);
-
-      if (sessionToken !== undefined) {
-        const session = await Effect.runPromise(
-          ctx.members.lookupSession(sessionToken).pipe(Effect.orElseSucceed(() => undefined)),
-        );
-
-        if (session !== undefined && session.status === "active") {
-          if (!canEditRole(session.member.role)) {
-            sendHtml(
-              res,
-              403,
-              renderHtmlShell(
-                "Permission required",
-                "<h1>Permission required</h1><p>Only Editors and Admins can authorize MCP agents for shared documents.</p>",
-              ),
-            );
-
-            return true;
-          }
-
-          const rooms = await loadTeamRoomSummaries(session.member.teamId);
-
-          if (rooms.length === 0) {
-            sendHtml(
-              res,
-              400,
-              renderHtmlShell(
-                "No shared documents",
-                "<h1>No shared documents</h1><p>Your team does not have any shared documents available to authorize.</p>",
-              ),
-            );
-
-            return true;
-          }
-
-          const selectedRoomId =
-            requestedRoomId !== null && rooms.some((r) => r.roomId === requestedRoomId)
-              ? requestedRoomId
-              : (rooms[0]?.roomId ?? null);
-
-          const defaultRole: AgentCredentialRole = scope.includes("mcp:edit") ? "editor" : "viewer";
-
-          sendHtml(
-            res,
-            200,
-            renderConsentPage({
-              csrf,
-              clientName: client.clientName,
-              memberName: session.member.displayName,
-              memberRole: session.member.role === "admin" ? "admin" : "editor",
-              rooms,
-              selectedRoomId,
-              defaultRole,
-            }),
-          );
-
-          return true;
-        }
-      }
 
       sendHtml(res, 200, renderSignInPage({ csrf, clientName: client.clientName }));
 
@@ -662,6 +591,19 @@ export function createOAuthHttpHandler(ctx: OAuthHttpContext) {
 
     // OAuth 2.1 Authorization Endpoint (POST: sign-in step or Approve/Deny consent)
     if (req.method === "POST" && pathname === "/oauth/authorize") {
+      if (!isOwnForm(req, issuer)) {
+        sendHtml(
+          res,
+          403,
+          renderHtmlShell(
+            "Request blocked",
+            "<h1>Request blocked</h1><p>This form was not sent from the sign-in page.</p>",
+          ),
+        );
+
+        return true;
+      }
+
       const raw = await ctx.readBody(req, MAX_OAUTH_BODY_BYTES);
 
       if (raw === null) {
@@ -711,18 +653,19 @@ export function createOAuthHttpHandler(ctx: OAuthHttpContext) {
 
       if (step === "signin") {
         const rateKey = clientAddress(req, ctx.trustProxy);
-        const rawSessionToken = (form.get("session_token") ?? "").trim();
+        const rawCode = (form.get("sign_in_code") ?? "").trim();
+        const signIn = ctx.signInCodes.redeem(Redacted.make(rawCode));
 
         const session =
-          rawSessionToken.length > 0
+          signIn !== undefined
             ? await Effect.runPromise(
                 ctx.members
-                  .lookupSession(Redacted.make(rawSessionToken))
+                  .lookupSession(signIn.sessionToken)
                   .pipe(Effect.orElseSucceed(() => undefined)),
               )
             : undefined;
 
-        if (session === undefined || session.status !== "active") {
+        if (signIn === undefined || session === undefined || session.status !== "active") {
           const limit = ctx.authLimiter.consume(rateKey);
 
           if (!limit.allowed) {
@@ -744,7 +687,8 @@ export function createOAuthHttpHandler(ctx: OAuthHttpContext) {
             renderSignInPage({
               csrf,
               clientName: authReq.clientName,
-              error: "Invalid or expired member session token.",
+              error:
+                "That sign-in code is wrong, used or expired. Get a new one from the Share dialog.",
             }),
           );
 
@@ -781,17 +725,16 @@ export function createOAuthHttpHandler(ctx: OAuthHttpContext) {
           return true;
         }
 
+        const wantedRoomId = authReq.requestedRoomId ?? signIn.roomId;
+
         const selectedRoomId =
-          authReq.requestedRoomId !== null &&
-          rooms.some((room) => room.roomId === authReq.requestedRoomId)
-            ? authReq.requestedRoomId
-            : (rooms[0]?.roomId ?? null);
+          rooms.find((room) => room.roomId === wantedRoomId)?.roomId ?? rooms[0]?.roomId ?? null;
 
         const defaultRole: AgentCredentialRole = authReq.scope.includes("mcp:edit")
           ? "editor"
           : "viewer";
 
-        res.setHeader("Set-Cookie", cookieHeader(Redacted.make(rawSessionToken)));
+        pending.set(csrf, { ...authReq, sessionToken: signIn.sessionToken });
 
         sendHtml(
           res,
@@ -799,6 +742,7 @@ export function createOAuthHttpHandler(ctx: OAuthHttpContext) {
           renderConsentPage({
             csrf,
             clientName: authReq.clientName,
+            redirectUri: authReq.redirectUri,
             memberName: session.member.displayName,
             memberRole: session.member.role === "admin" ? "admin" : "editor",
             rooms,
@@ -823,17 +767,16 @@ export function createOAuthHttpHandler(ctx: OAuthHttpContext) {
         return true;
       }
 
-      const sessionToken =
-        ctx.parseBearer(req.headers.authorization) ?? readCookie(req, OAUTH_COOKIE_NAME);
+      const { sessionToken } = authReq;
 
-      if (sessionToken === undefined) {
+      if (sessionToken === null) {
         sendHtml(
           res,
           401,
           renderSignInPage({
             csrf,
             clientName: authReq.clientName,
-            error: "Sign in with a valid member session token first.",
+            error: "Enter a sign-in code first.",
           }),
         );
 

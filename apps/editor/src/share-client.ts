@@ -804,6 +804,24 @@ export async function createAgentCredential(input: {
   };
 }
 
+/** Get a one-use code for the page an MCP client opens to sign in. */
+export async function createAgentSignInCode(input: {
+  readonly httpUrl: string;
+  readonly roomId: RoomId;
+  readonly token: Redacted.Redacted;
+}) {
+  const result = await requestJson(
+    serverOriginKey(input.httpUrl) +
+      "/api/rooms/" +
+      encodeURIComponent(input.roomId) +
+      "/agent-credentials/sign-in-code",
+    { method: "POST", headers: { Authorization: "Bearer " + Redacted.value(input.token) } },
+    Schema.Struct({ code: Schema.NonEmptyString, expiresAt: Schema.Int }),
+  );
+
+  return result.ok ? { ok: true as const, code: Redacted.make(result.data.code) } : result;
+}
+
 /** Revoke a remote MCP agent credential immediately. */
 export function revokeAgentCredential(input: {
   readonly httpUrl: string;

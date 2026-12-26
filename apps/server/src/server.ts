@@ -29,6 +29,7 @@ import { openMembersStore, type MembersStore } from "./members.ts";
 import { openOAuthStore, type OAuthStore } from "./oauth.ts";
 import { createOAuthHttpHandler } from "./oauth-http.ts";
 import { clientAddress, createRateLimiter } from "./rate-limit.ts";
+import { makeSignInCodes } from "./sign-in-codes.ts";
 import { sharingAccessLayer } from "./sharing.ts";
 import { handleSharingHttpRequest, type LiveAccessEnforcer } from "./sharing-http.ts";
 import { openRoomStore, type RoomStore, type StorageError } from "./storage.ts";
@@ -1367,6 +1368,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     }),
   });
 
+  const signInCodes = makeSignInCodes(clock);
+
   const oauthHttp = createOAuthHttpHandler({
     store,
     members: memberStore,
@@ -1377,7 +1380,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     },
     trustProxy,
     now: clock,
-    parseBearer,
+    signInCodes,
     readBody,
     disconnectAgentCredentials: (ids) => remoteMcp.disconnectCredentials(ids),
   });
@@ -1388,7 +1391,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   const httpServer = createServer((req, res) => {
     res.setHeader("Cache-Control", "no-store");
 
-    if (!applyCors(req, res)) {
+    const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+
+    // The sign-in page posts to its own server, which need not be an allowed editor origin.
+    if (pathname !== "/oauth/authorize" && !applyCors(req, res)) {
       res.writeHead(403).end();
 
       return;
@@ -1399,8 +1405,6 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
       return;
     }
-
-    const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
 
     if (req.method === "GET" && pathname === "/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -1426,6 +1430,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
         members: memberStore,
         invitations,
         agentCredentials,
+        signInCodes,
         mailSender,
         authLimiter,
         inviteLimiter,
