@@ -90,7 +90,7 @@ function sameBranchLayers(first: Scene, second: Scene, id: LayerId): boolean {
 }
 
 /** A drop shadow would also follow the outline that the canvas draws around an artboard. */
-const plainArtboard = { "--artboard-shadow": "0 0 transparent" };
+const plainArtboard = { "--artboard-shadow": "initial" };
 
 type LayerBranchProps = {
   readonly scene: Scene;
