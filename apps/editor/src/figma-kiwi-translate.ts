@@ -13,6 +13,7 @@ import {
   type FigmaKiwiPaint,
   type FigmaKiwiStyleOverride,
 } from "./figma-clipboard-schema.ts";
+import { arcOutline, arrowhead, polygonOutline } from "./figma-outlines.ts";
 import {
   FigmaImportError,
   importFigmaRoots,
@@ -99,7 +100,7 @@ function decodeCommandsBlob(bytes: Uint8Array): string | undefined {
   return parts.length > 0 ? parts.join(" ") : undefined;
 }
 
-type NetVertex = { readonly x: number; readonly y: number };
+type NetVertex = { readonly x: number; readonly y: number; readonly styleID: number };
 
 type NetSegment = {
   readonly start: number;
@@ -109,6 +110,46 @@ type NetSegment = {
   readonly endTx: number;
   readonly endTy: number;
 };
+
+/** How open line ends are drawn. `capOf` reads the style of a single point. */
+type LineEnds = {
+  readonly strokeWeight: number;
+  readonly capOf: (styleID: number) => string | undefined;
+};
+
+/** Arrowheads for points that end exactly one segment. */
+function arrowheads(
+  vertices: readonly NetVertex[],
+  segments: readonly NetSegment[],
+  { strokeWeight, capOf }: LineEnds,
+): string[] {
+  const uses = new Map<number, number>();
+
+  for (const { start, end } of segments) {
+    uses.set(start, (uses.get(start) ?? 0) + 1);
+    uses.set(end, (uses.get(end) ?? 0) + 1);
+  }
+
+  return segments.flatMap((segment) => {
+    const tips = [
+      { tip: segment.start, other: segment.end, x: segment.startTx, y: segment.startTy },
+      { tip: segment.end, other: segment.start, x: segment.endTx, y: segment.endTy },
+    ];
+
+    return tips.flatMap(({ tip, other, x, y }) => {
+      const at = vertices[tip];
+      const from = vertices[other];
+
+      if (at === undefined || from === undefined || uses.get(tip) !== 1) return [];
+
+      if (capOf(at.styleID) !== "ARROW_LINES") return [];
+      const direction = x === 0 && y === 0 ? { x: from.x - at.x, y: from.y - at.y } : { x, y };
+      const head = arrowhead(at, direction, strokeWeight);
+
+      return head === undefined ? [] : [head];
+    });
+  });
+}
 
 type DecodedPathEntry = { readonly path: string; readonly windingRule?: string };
 
@@ -150,6 +191,7 @@ function decodeVectorNetworkBlob(
   bytes: Uint8Array,
   scaleX: number,
   scaleY: number,
+  ends?: LineEnds,
 ): readonly DecodedPathEntry[] | undefined {
   if (bytes.byteLength < 12) return undefined;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -170,12 +212,13 @@ function decodeVectorNetworkBlob(
   const vertices: NetVertex[] = [];
 
   for (let i = 0; i < vertexCount; i += 1) {
+    const styleID = view.getUint32(offset, true);
     const x = view.getFloat32(offset + 4, true) * scaleX;
     const y = view.getFloat32(offset + 8, true) * scaleY;
     offset += 12;
 
     if (!Number.isFinite(x) || !Number.isFinite(y)) return undefined;
-    vertices.push({ x, y });
+    vertices.push({ x, y, styleID });
   }
 
   const segments: NetSegment[] = [];
@@ -336,6 +379,8 @@ function decodeVectorNetworkBlob(
 
   if (openPaths.length === 0) return undefined;
 
+  if (ends !== undefined) openPaths.push(...arrowheads(vertices, segments, ends));
+
   return [{ path: openPaths.join(" "), windingRule: "NONZERO" }];
 }
 
@@ -436,10 +481,40 @@ function parseFontStyle(style: string | undefined) {
   return { weight: 400, italic };
 }
 
+// Inter's own line height, used when the copy has no measured lines.
+const naturalLineHeight = 1.21;
+
+/** Line height as a percentage of the font size. */
+function relativeLineHeight(
+  lineHeight: NonNullable<FigmaKiwiNodeChange["lineHeight"]>,
+  { fontSize, derivedTextData }: MeasuredText,
+) {
+  if (lineHeight.value <= 0) return undefined;
+
+  if (lineHeight.units === "RAW") return lineHeight.value * 100;
+
+  // PERCENT is relative to the font's natural line height, so 100 means automatic.
+  if (lineHeight.units !== "PERCENT") return undefined;
+
+  const measured = (derivedTextData?.baselines ?? []).flatMap((line) =>
+    line.lineHeight !== undefined && line.lineHeight > 0 ? [line.lineHeight] : [],
+  );
+
+  return measured.length > 0 && fontSize !== undefined && fontSize > 0
+    ? Math.round((Math.min(...measured) / fontSize) * 1_000_000) / 10_000
+    : Math.round(lineHeight.value * naturalLineHeight * 10_000) / 10_000;
+}
+
+type MeasuredText = {
+  readonly fontSize?: number;
+  readonly derivedTextData?: FigmaKiwiNodeChange["derivedTextData"];
+};
+
 function translateTextStyle(source: {
   readonly fontName?: FigmaKiwiStyleOverride["fontName"];
   readonly fontSize?: number;
   readonly lineHeight?: FigmaKiwiStyleOverride["lineHeight"];
+  readonly derivedTextData?: FigmaKiwiNodeChange["derivedTextData"];
   readonly letterSpacing?: FigmaKiwiStyleOverride["letterSpacing"];
   readonly textAlignHorizontal?: string;
   readonly textCase?: string;
@@ -457,15 +532,7 @@ function translateTextStyle(source: {
       : undefined;
 
   const lineHeightPercentFontSize =
-    source.lineHeight !== undefined &&
-    source.lineHeight.units === "PERCENT" &&
-    source.lineHeight.value > 0
-      ? source.lineHeight.value
-      : source.lineHeight !== undefined &&
-          source.lineHeight.units === "RAW" &&
-          source.lineHeight.value > 0
-        ? source.lineHeight.value * 100
-        : undefined;
+    source.lineHeight === undefined ? undefined : relativeLineHeight(source.lineHeight, source);
 
   const fills = translatePaints(source.fillPaints);
 
@@ -497,6 +564,38 @@ function normalizeWinding(rule: string | undefined): string | undefined {
   if (rule === "NONZERO") return "NONZERO";
 
   return undefined;
+}
+
+function parametricOutline(node: FigmaKiwiNodeChange, width: number, height: number) {
+  if (node.type === "STAR")
+    return polygonOutline(width, height, node.count, node.starInnerScale ?? 0.382);
+
+  if (node.type === "REGULAR_POLYGON") return polygonOutline(width, height, node.count);
+
+  return node.type === "ELLIPSE" ? arcOutline(width, height, node.arcData) : undefined;
+}
+
+/** One name for the layer's line ends. A point's own arrow style wins, so it can be reported. */
+function lineEnd(node: FigmaKiwiNodeChange): string {
+  const own = node.vectorData?.styleOverrideTable?.find(
+    ({ strokeCap }) => strokeCap !== undefined && strokeCap !== "NONE",
+  );
+
+  return own?.strokeCap ?? node.strokeCap ?? "NONE";
+}
+
+function lineOutline(node: FigmaKiwiNodeChange, width: number): DecodedPathEntry {
+  const line = "M0 0 L" + formatNum(width) + " 0";
+
+  if (node.strokeCap !== "ARROW_LINES") return { path: line, windingRule: "NONZERO" };
+  const weight = node.strokeWeight ?? 1;
+
+  const heads = [
+    arrowhead({ x: 0, y: 0 }, { x: 1, y: 0 }, weight),
+    arrowhead({ x: width, y: 0 }, { x: -1, y: 0 }, weight),
+  ];
+
+  return { path: [line, ...heads].join(" "), windingRule: "NONZERO" };
 }
 
 function translateGeometry(
@@ -534,14 +633,25 @@ function translateGeometry(
       const norm = node.vectorData.normalizedSize;
       const scaleX = norm !== undefined && norm.x > 0 ? width / norm.x : 1;
       const scaleY = norm !== undefined && norm.y > 0 ? height / norm.y : 1;
-      const decoded = decodeVectorNetworkBlob(blob.bytes, scaleX, scaleY);
+
+      const caps = new Map(
+        node.vectorData.styleOverrideTable?.map(({ styleID, strokeCap }) => [styleID, strokeCap]),
+      );
+
+      const decoded = decodeVectorNetworkBlob(blob.bytes, scaleX, scaleY, {
+        strokeWeight: node.strokeWeight ?? 1,
+        capOf: (styleID) => caps.get(styleID) ?? node.strokeCap,
+      });
 
       if (decoded !== undefined) fillGeometry = decoded;
     }
   }
 
-  if (fillGeometry === undefined && strokeGeometry === undefined && node.type === "LINE") {
-    strokeGeometry = [{ path: "M0 0 L" + formatNum(width) + " 0", windingRule: "NONZERO" }];
+  if (fillGeometry === undefined && strokeGeometry === undefined) {
+    const outline = parametricOutline(node, width, height);
+
+    if (outline !== undefined) fillGeometry = [outline];
+    else if (node.type === "LINE") strokeGeometry = [lineOutline(node, width)];
   }
 
   return { fillGeometry, strokeGeometry };
@@ -831,7 +941,7 @@ const translateFigmaArchive = Effect.fn("figma.translateArchive")(function* (
         childNodes = built;
       }
 
-      const type = translateNodeType(effective);
+      const nodeType = translateNodeType(effective);
       const rawWidth = effective.size?.x;
       const rawHeight = effective.size?.y;
 
@@ -840,14 +950,14 @@ const translateFigmaArchive = Effect.fn("figma.translateArchive")(function* (
       const width =
         rawWidth !== undefined && rawWidth > 0
           ? rawWidth
-          : type === "LINE" || type === "VECTOR"
+          : nodeType === "LINE" || nodeType === "VECTOR"
             ? minDim
             : rawWidth;
 
       const height =
         rawHeight !== undefined && rawHeight > 0
           ? rawHeight
-          : type === "LINE" || type === "VECTOR"
+          : nodeType === "LINE" || nodeType === "VECTOR"
             ? minDim
             : rawHeight;
 
@@ -855,6 +965,15 @@ const translateFigmaArchive = Effect.fn("figma.translateArchive")(function* (
         width !== undefined && height !== undefined
           ? translateGeometry(effective, blobs, width, height)
           : { fillGeometry: undefined, strokeGeometry: undefined };
+
+      // A pie or ring needs its own outline. A plain ellipse stays an ellipse.
+      const isArc =
+        nodeType === "ELLIPSE" &&
+        width !== undefined &&
+        height !== undefined &&
+        arcOutline(width, height, effective.arcData) !== undefined;
+
+      const type = isArc ? "VECTOR" : nodeType;
 
       const matrix = effective.transform;
 
@@ -991,6 +1110,11 @@ const translateFigmaArchive = Effect.fn("figma.translateArchive")(function* (
         ...(strokes !== undefined && { strokes }),
         ...(effective.strokeWeight !== undefined && { strokeWeight: effective.strokeWeight }),
         ...(effective.strokeAlign !== undefined && { strokeAlign: effective.strokeAlign }),
+        strokeCap: lineEnd(effective),
+        strokeJoin: effective.strokeJoin ?? "MITER",
+        ...(effective.booleanOperation !== undefined && {
+          booleanOperation: effective.booleanOperation,
+        }),
         ...(individualStrokeWeights !== undefined && { individualStrokeWeights }),
         ...(effective.dashPattern !== undefined && { strokeDashes: effective.dashPattern }),
         ...(strokesIncluded !== undefined && { strokesIncludedInLayout: strokesIncluded }),

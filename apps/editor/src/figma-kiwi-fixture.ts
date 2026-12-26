@@ -102,6 +102,27 @@ enum WindingRule {
   EVENODD = 2;
 }
 
+enum StrokeCap {
+  NONE = 0;
+  ROUND = 1;
+  SQUARE = 2;
+  ARROW_LINES = 3;
+  ARROW_EQUILATERAL = 4;
+}
+
+enum StrokeJoin {
+  MITER = 0;
+  BEVEL = 1;
+  ROUND = 2;
+}
+
+enum BooleanOperation {
+  UNION = 0;
+  INTERSECT = 1;
+  SUBTRACT = 2;
+  XOR = 3;
+}
+
 enum StackMode {
   NONE = 0;
   HORIZONTAL = 1;
@@ -278,6 +299,26 @@ message PathGeometry {
 message VectorData {
   uint vectorNetworkBlob = 1;
   Vector normalizedSize = 2;
+  VectorStyle[] styleOverrideTable = 3;
+}
+
+message VectorStyle {
+  uint styleID = 1;
+  StrokeCap strokeCap = 2;
+}
+
+message ArcData {
+  float startingAngle = 1;
+  float endingAngle = 2;
+  float innerRadius = 3;
+}
+
+message TextBaseline {
+  float lineHeight = 1;
+}
+
+message DerivedTextData {
+  TextBaseline[] baselines = 1;
 }
 
 message GUIDPath {
@@ -376,6 +417,13 @@ message NodeChange {
   GUIDPath guidPath = 78;
   uint styleID = 79;
   bool isSlot = 80;
+  uint count = 81;
+  float starInnerScale = 82;
+  ArcData arcData = 83;
+  BooleanOperation booleanOperation = 84;
+  StrokeCap strokeCap = 85;
+  StrokeJoin strokeJoin = 86;
+  DerivedTextData derivedTextData = 87;
 }
 
 message Blob {

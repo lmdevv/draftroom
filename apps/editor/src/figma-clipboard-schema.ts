@@ -180,6 +180,11 @@ const FigmaKiwiPathGeometry = Schema.Struct({
 const FigmaKiwiVectorData = Schema.Struct({
   vectorNetworkBlob: optional(Schema.Int),
   normalizedSize: optional(FigmaKiwiVector),
+  styleOverrideTable: optional(
+    Schema.Array(
+      Schema.Struct({ styleID: optional(Schema.Int), strokeCap: optional(Schema.String) }),
+    ),
+  ),
 });
 
 const FigmaKiwiGuidPath = Schema.Struct({
@@ -240,6 +245,8 @@ const commonNodeFields = {
   strokePaints: optional(Schema.Array(FigmaKiwiPaint)),
   strokeWeight: optional(finite),
   strokeAlign: optional(Schema.String),
+  strokeCap: optional(Schema.String),
+  strokeJoin: optional(Schema.String),
   borderStrokeWeightsIndependent: optional(Schema.Boolean),
   borderTopWeight: optional(finite),
   borderRightWeight: optional(finite),
@@ -285,6 +292,21 @@ const commonNodeFields = {
   textDecoration: optional(Schema.String),
   hyperlink: optional(FigmaKiwiHyperlink),
   textData: optional(FigmaKiwiTextData),
+  derivedTextData: optional(
+    Schema.Struct({
+      baselines: optional(Schema.Array(Schema.Struct({ lineHeight: optional(finite) }))),
+    }),
+  ),
+  count: optional(Schema.Int),
+  starInnerScale: optional(finite),
+  arcData: optional(
+    Schema.Struct({
+      startingAngle: optional(finite),
+      endingAngle: optional(finite),
+      innerRadius: optional(finite),
+    }),
+  ),
+  booleanOperation: optional(Schema.String),
   fillGeometry: optional(Schema.Array(FigmaKiwiPathGeometry)),
   strokeGeometry: optional(Schema.Array(FigmaKiwiPathGeometry)),
   vectorData: optional(FigmaKiwiVectorData),

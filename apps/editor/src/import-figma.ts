@@ -179,6 +179,9 @@ const node = Schema.Struct({
   strokes: optional(Schema.Array(paint)),
   strokeWeight: number,
   strokeAlign: string,
+  strokeCap: string,
+  strokeJoin: string,
+  booleanOperation: string,
   individualStrokeWeights: optional(
     Schema.Struct({
       top: Schema.Finite,
@@ -965,6 +968,25 @@ function vectorGeometry(input: Node) {
   return (input.fillGeometry?.length ?? 0) > 0 ? input.fillGeometry : input.strokeGeometry;
 }
 
+const lineCaps = new Map([
+  ["NONE", "butt"],
+  ["ROUND", "round"],
+  ["SQUARE", "square"],
+  // The arrowhead is part of the outline.
+  ["ARROW_LINES", "butt"],
+] as const);
+
+const lineJoins = new Map([
+  ["MITER", "miter"],
+  ["ROUND", "round"],
+  ["BEVEL", "bevel"],
+] as const);
+
+/** Read a value whose key comes from outside data. */
+function lookup<T>(table: ReadonlyMap<string, T>, key: string | undefined): T | undefined {
+  return key === undefined ? undefined : table.get(key);
+}
+
 function vector(input: Node, base: Layer, omitted: Omissions): Layer | undefined {
   const paths =
     input.vectorPaths && input.vectorPaths.length > 0
@@ -989,11 +1011,26 @@ function vector(input: Node, base: Layer, omitted: Omissions): Layer | undefined
   if (paths.some((path) => path.windingRule !== paths[0]?.windingRule))
     omitted.add("mixed winding rules");
   const fillRule = paths[0]?.windingRule === "EVENODD" ? "evenodd" : "nonzero";
+  const lineCap = lookup(lineCaps, input.strokeCap);
+  const lineJoin = lookup(lineJoins, input.strokeJoin);
+
+  if (input.strokeCap !== undefined && lineCap === undefined) omitted.add("line end shapes");
+
+  if ((input.type === "STAR" || input.type === "REGULAR_POLYGON") && (input.cornerRadius ?? 0) > 0)
+    omitted.add("rounded corners on stars and polygons");
 
   return {
     ...base,
     kind: "Path",
-    path: { width: base.width, height: base.height, ...first, subpaths, fillRule },
+    path: {
+      width: base.width,
+      height: base.height,
+      ...first,
+      subpaths,
+      fillRule,
+      ...(lineCap !== undefined && { lineCap }),
+      ...(lineJoin !== undefined && { lineJoin }),
+    },
   };
 }
 
@@ -1095,6 +1132,55 @@ function poseOf(
   };
 }
 
+const combinable = new Set([
+  "RECTANGLE",
+  "ROUNDED_RECTANGLE",
+  "ELLIPSE",
+  "VECTOR",
+  "LINE",
+  "STAR",
+  "REGULAR_POLYGON",
+  "TEXT",
+  "BOOLEAN_OPERATION",
+]);
+
+/** A copied boolean shape has no outline of its own, only its pieces. */
+function isUnresolvedBoolean(input: Node) {
+  return (
+    input.type === "BOOLEAN_OPERATION" &&
+    (input.vectorPaths?.length ?? 0) === 0 &&
+    (vectorGeometry(input)?.length ?? 0) === 0 &&
+    (input.children?.length ?? 0) > 0
+  );
+}
+
+/** Paint a piece like the combined shape. Figma ignores the piece's own paint. */
+function booleanPiece(input: Node, piece: Node, index: number): Node {
+  if (!combinable.has(piece.type)) return piece;
+  // Without an outline, leaving out the cut is closer than painting the cutter.
+  const cut = input.booleanOperation === "SUBTRACT" && index > 0;
+
+  return {
+    ...piece,
+    fills: input.fills ?? [],
+    strokes: [],
+    effects: [],
+    opacity: 1,
+    blendMode: "NORMAL",
+    visible: !cut && piece.visible !== false,
+  };
+}
+
+/** Keep a boolean shape as a group in the right place, with editable pieces. */
+function booleanGroup(input: Node, omitted: Omissions): Node {
+  if (input.booleanOperation !== "UNION") omitted.add("subtracted, intersected or excluded shapes");
+
+  if (input.strokes?.some((stroke) => stroke.visible !== false) === true)
+    omitted.add("strokes on combined shapes");
+
+  return { ...input, type: "GROUP", fills: [], strokes: [] };
+}
+
 type PendingEntry = {
   readonly input: Node;
   readonly parent?: Parent;
@@ -1130,7 +1216,9 @@ const pageLayers = Effect.fn("figma.layers")(function* (
     const entry = pending.pop();
 
     if (!entry) break;
-    const { input, parent, hiddenByMask } = entry;
+    const { input: source, parent, hiddenByMask } = entry;
+    const unresolved = isUnresolvedBoolean(source);
+    const input = unresolved ? booleanGroup(source, omitted) : source;
     const kind = kinds.get(input.type);
     let nextParent = parent;
 
@@ -1204,7 +1292,11 @@ const pageLayers = Effect.fn("figma.layers")(function* (
       decodeNode(child),
     );
 
-    for (const queued of queueChildren(decodedChildren, nextParent)) {
+    const children = unresolved
+      ? decodedChildren.map((piece, index) => booleanPiece(source, piece, index))
+      : decodedChildren;
+
+    for (const queued of queueChildren(children, nextParent)) {
       pending.push(queued);
     }
   }
