@@ -1,12 +1,8 @@
-import { LayerId, designSchema, type DesignFile } from "@draftroom/core";
+import { FileId, LayerId, designSchema, type DesignFile } from "@draftroom/core";
 import { Schema, Struct } from "effect";
 import { archivedFolders, FolderId, Folders } from "./file-folders.ts";
 
-/** Stable within a browser library, independent of document contents. */
-export const FileId = Schema.NonEmptyString.pipe(Schema.brand("FileId"));
-
-/** Identifies one local copy across editor sessions. */
-export type FileId = typeof FileId.Type;
+export { FileId };
 
 const location = {
   id: FileId,

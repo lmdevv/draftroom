@@ -12,6 +12,8 @@ import {
   type Sheet,
   type PageId,
   type Camera,
+  getCommentThread,
+  listCommentThreads,
 } from "@draftroom/core";
 import { tokenLists } from "./mcp-bindings.ts";
 import { loadGoogleFontCatalog } from "./google-fonts-catalog.ts";
@@ -25,7 +27,7 @@ import { findNodes, SearchScopeNotFound } from "./mcp-search.ts";
 import { describeShaders } from "./mcp-shaders.ts";
 import { pdfPageLimit, type ReadCall } from "./mcp-protocol.ts";
 import { inspectPage, treeReader } from "./mcp-tree.ts";
-import { getCommentThread, listCommentThreads } from "./mcp-comments.ts";
+import { sceneOverrideForPage } from "./comment-geometry.ts";
 import { commentStore } from "./comment-store.ts";
 import { indexScene } from "./geometry.ts";
 
@@ -151,7 +153,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
         design,
         commentStore.getSnapshot().threads,
         call.arguments,
-        indexScene(view.sheet, stage),
+        sceneOverrideForPage(design.activePageId, indexScene(view.sheet, stage)),
       ),
     };
   }
@@ -162,7 +164,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
         design,
         commentStore.getSnapshot().threads,
         call.arguments,
-        indexScene(view.sheet, stage),
+        sceneOverrideForPage(design.activePageId, indexScene(view.sheet, stage)),
       ),
     };
   }

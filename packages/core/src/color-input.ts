@@ -428,3 +428,42 @@ export function parseOpaqueCssColor(
 
   return parsed.color;
 }
+
+const systemColors: ReadonlySet<string> = new Set([
+  "accentcolor",
+  "accentcolortext",
+  "activetext",
+  "buttonborder",
+  "buttonface",
+  "buttontext",
+  "canvas",
+  "canvastext",
+  "field",
+  "fieldtext",
+  "graytext",
+  "highlight",
+  "highlighttext",
+  "linktext",
+  "mark",
+  "marktext",
+  "selecteditem",
+  "selecteditemtext",
+  "visitedtext",
+]);
+
+const colorFunction =
+  /(?:^|[\s,])(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix|light-dark)\((?:[^()]|\([^()]*\))*\)/g;
+
+/**
+ * Whether a CSS value contains a color that {@link parseCssColor} leaves to a browser: a system
+ * color, or a function such as `hwb()`, `color-mix()` or one with out-of-range channels.
+ */
+export function needsColorEngine(value: string): boolean {
+  const lower = value.trim().toLowerCase();
+
+  if (lower.split(/[\s,()/]+/).some((word) => systemColors.has(word))) return true;
+
+  return Array.from(lower.matchAll(colorFunction)).some(
+    ([color]) => parseCssColor(color.replace(/^[\s,]/, "")) === undefined,
+  );
+}

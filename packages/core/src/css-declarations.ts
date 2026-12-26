@@ -29,3 +29,14 @@ export function cssDeclaration(name: string, value: number | string) {
 
   return [css, String(value) + unit] as const;
 }
+
+/** Style object keyed by camel-case property names, as renderers and exporters build it. */
+type CssProperties = Readonly<Record<string, string | number | undefined>>;
+
+/** Normalize the renderer’s React properties for CSS and Tailwind output. */
+export function* cssDeclarations(properties: CssProperties) {
+  for (const [name, value] of Object.entries(properties)) {
+    if (value === undefined) continue;
+    yield cssDeclaration(name, value);
+  }
+}

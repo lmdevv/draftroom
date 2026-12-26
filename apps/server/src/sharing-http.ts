@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { Effect, Match, Option, Predicate, Redacted, Schema } from "effect";
 import {
   AccessRole,
+  AgentCredentialId,
+  canEditRole,
   canManageAccessRole,
   designSchema,
   EmailAddress,
@@ -16,8 +18,10 @@ import {
   type TeamId,
 } from "@draftroom/core";
 import type * as Access from "./access.ts";
+import { AgentCredentialRole, roleRank, type AgentCredentialsStore } from "./agent-credentials.ts";
 import type { InvitationStore } from "./invitations.ts";
 import type { MailSenderInterface } from "./mail-sink.ts";
+import type { SignInCodes } from "./sign-in-codes.ts";
 import type { ActiveShareLinkInfo, MembersStore } from "./members.ts";
 import { clientAddress, type SlidingWindowLimiter } from "./rate-limit.ts";
 import type { RoomStore } from "./storage.ts";
@@ -27,6 +31,28 @@ const decodeRoomId = Schema.decodeUnknownOption(RoomId);
 const decodeMemberId = Schema.decodeUnknownOption(MemberId);
 
 const decodeInvitationId = Schema.decodeUnknownOption(InvitationId);
+
+const decodeAgentCredentialId = Schema.decodeUnknownOption(AgentCredentialId);
+
+const CreateAgentCredentialBody = Schema.Struct({
+  name: Schema.NonEmptyString.check(Schema.isMaxLength(80)),
+  role: AccessRole,
+  expiresInMs: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Int.check(
+        Schema.isGreaterThanOrEqualTo(1_000),
+        Schema.isLessThanOrEqualTo(365 * 86_400_000),
+      ),
+    ),
+  ),
+});
+
+const decodeCreateAgentCredentialBody = Schema.decodeUnknownOption(
+  Schema.fromJsonString(CreateAgentCredentialBody),
+  { onExcessProperty: "error" },
+);
+
+const decodeAgentRole = Schema.decodeUnknownOption(AgentCredentialRole);
 
 const CreateRoomBody = Schema.Struct({
   roomId: Schema.optionalKey(RoomId),
@@ -130,6 +156,9 @@ export interface LiveAccessEnforcer {
     message: string,
     closeCode: number,
   ) => void;
+  readonly disconnectAgentCredential: (credentialId: AgentCredentialId) => void;
+  readonly disconnectMemberAgentCredentials: (memberId: MemberId) => void;
+  readonly handleMemberRoleChangedForAgents: (memberId: MemberId, newRole: AccessRole) => void;
 }
 
 /** Shared runtime dependencies passed from `server.ts` into the sharing HTTP handler. */
@@ -138,6 +167,8 @@ export interface SharingHttpContext {
   readonly access: Access.Interface;
   readonly members: MembersStore;
   readonly invitations: InvitationStore;
+  readonly agentCredentials: AgentCredentialsStore;
+  readonly signInCodes: SignInCodes;
   readonly mailSender: MailSenderInterface;
   readonly authLimiter: SlidingWindowLimiter;
   readonly inviteLimiter: SlidingWindowLimiter;
@@ -774,12 +805,16 @@ export async function handleSharingHttpRequest(
   const memberMatch = /^members\/([^/]+)$/.exec(subpath);
   const isInvitationsRoot = subpath === "invitations";
   const invitationItemMatch = /^invitations\/([^/]+)$/.exec(subpath);
+  const isAgentCredentialsRoot = subpath === "agent-credentials";
+  const agentCredentialItemMatch = /^agent-credentials\/([^/]+)$/.exec(subpath);
 
   if (
     !isSharingPath &&
     memberMatch === null &&
     !isInvitationsRoot &&
-    invitationItemMatch === null
+    invitationItemMatch === null &&
+    !isAgentCredentialsRoot &&
+    agentCredentialItemMatch === null
   ) {
     return false;
   }
@@ -862,6 +897,207 @@ export async function handleSharingHttpRequest(
         expiresAt: item.expiresAt,
       })),
     });
+
+    return true;
+  }
+
+  // Agent credentials routes: /api/rooms/:roomId/agent-credentials[/:credentialId]
+  // Editors and Admins may list/create credentials (with role <= their own) and revoke credentials.
+  if (isAgentCredentialsRoot || agentCredentialItemMatch !== null) {
+    if (
+      sharing === undefined ||
+      grant.authSource.kind !== "member" ||
+      grant.teamId !== sharing.teamId ||
+      !canEditRole(grant.role)
+    ) {
+      sendJsonResponse(res, 403, {
+        error: "EditorRequired",
+        message: "Only team Editors and Admins can manage agent credentials for this document.",
+      });
+
+      return true;
+    }
+
+    const callerMemberId = grant.authSource.memberId;
+    const callerIsAdmin = canManageAccessRole(grant.role);
+    const mcpUrl = ctx.publicUrl.replace(/\/+$/, "") + "/mcp";
+
+    // GET /api/rooms/:roomId/agent-credentials
+    if (isAgentCredentialsRoot && req.method === "GET") {
+      const credentials = await Effect.runPromise(ctx.agentCredentials.listRoomCredentials(roomId));
+
+      sendJsonResponse(res, 200, {
+        roomId,
+        mcpUrl,
+        credentials: credentials.map((item) => ({
+          credentialId: item.credentialId,
+          roomId: item.roomId,
+          name: item.name,
+          role: item.role,
+          grantedRole: item.grantedRole,
+          createdByMemberId: item.createdByMemberId,
+          createdByName: item.createdByName,
+          createdAt: item.createdAt,
+          expiresAt: item.expiresAt,
+          lastUsedAt: item.lastUsedAt,
+          revokedAt: item.revokedAt,
+          status: item.status,
+          canRevoke: callerIsAdmin || item.createdByMemberId === callerMemberId,
+        })),
+      });
+
+      return true;
+    }
+
+    // POST /api/rooms/:roomId/agent-credentials
+    if (isAgentCredentialsRoot && req.method === "POST") {
+      const raw = await ctx.readBody(req, 16 * 1024);
+
+      if (raw === null) {
+        sendJsonResponse(res, 413, { error: "PayloadTooLarge" });
+
+        return true;
+      }
+
+      const parsed = decodeCreateAgentCredentialBody(raw);
+
+      if (Option.isNone(parsed)) {
+        sendJsonResponse(res, 400, {
+          error: "InvalidAgentCredentialPayload",
+          message: "Provide a non-empty name, valid role, and optional expiry.",
+        });
+
+        return true;
+      }
+
+      const cleanName = parsed.value.name.trim();
+
+      if (cleanName.length === 0) {
+        sendJsonResponse(res, 400, {
+          error: "InvalidAgentCredentialPayload",
+          message: "Agent credential name cannot be blank.",
+        });
+
+        return true;
+      }
+
+      const agentRole = decodeAgentRole(parsed.value.role);
+
+      if (Option.isNone(agentRole)) {
+        sendJsonResponse(res, 403, {
+          error: "RoleNotAllowed",
+          message: "Agent credentials may only be granted Viewer or Editor access.",
+        });
+
+        return true;
+      }
+
+      if (roleRank(agentRole.value) > roleRank(grant.role)) {
+        sendJsonResponse(res, 403, {
+          error: "RoleExceedsCaller",
+          message: "You cannot create an agent credential with a role higher than your own.",
+        });
+
+        return true;
+      }
+
+      const created = await Effect.runPromise(
+        ctx.agentCredentials.createCredential({
+          roomId,
+          teamId: sharing.teamId,
+          name: cleanName,
+          role: agentRole.value,
+          createdByMemberId: callerMemberId,
+          ...(parsed.value.expiresInMs !== undefined && { expiresInMs: parsed.value.expiresInMs }),
+        }),
+      );
+
+      sendJsonResponse(res, 201, {
+        mcpUrl,
+        token: Redacted.value(created.token),
+        credential: {
+          credentialId: created.credential.credentialId,
+          roomId: created.credential.roomId,
+          name: created.credential.name,
+          role: created.credential.role,
+          grantedRole: created.credential.grantedRole,
+          createdByMemberId: created.credential.createdByMemberId,
+          createdByName: created.credential.createdByName,
+          createdAt: created.credential.createdAt,
+          expiresAt: created.credential.expiresAt,
+          lastUsedAt: created.credential.lastUsedAt,
+          revokedAt: created.credential.revokedAt,
+          status: created.credential.status,
+          canRevoke: true,
+        },
+      });
+
+      return true;
+    }
+
+    // POST /api/rooms/:roomId/agent-credentials/sign-in-code
+    if (agentCredentialItemMatch?.[1] === "sign-in-code" && req.method === "POST") {
+      const sessionToken = ctx.parseBearer(req.headers.authorization);
+
+      if (sessionToken === undefined) {
+        sendJsonResponse(res, 401, { error: "Unauthorized" });
+
+        return true;
+      }
+
+      const issued = ctx.signInCodes.issue({ memberId: callerMemberId, sessionToken, roomId });
+      sendJsonResponse(res, 201, {
+        code: Redacted.value(issued.code),
+        expiresAt: issued.expiresAt,
+      });
+
+      return true;
+    }
+
+    // DELETE /api/rooms/:roomId/agent-credentials/:credentialId
+    if (agentCredentialItemMatch !== null && req.method === "DELETE") {
+      const decodedSegment = safeDecodeUriSegment(agentCredentialItemMatch[1]);
+
+      const parsedCredId =
+        decodedSegment !== null ? decodeAgentCredentialId(decodedSegment) : Option.none();
+
+      if (Option.isNone(parsedCredId)) {
+        sendJsonResponse(res, 400, { error: "InvalidCredentialId" });
+
+        return true;
+      }
+
+      const meta = await Effect.runPromise(
+        ctx.agentCredentials.getCredentialMeta(roomId, parsedCredId.value),
+      );
+
+      if (meta === undefined) {
+        sendJsonResponse(res, 404, {
+          error: "CredentialNotFound",
+          message: "Agent credential not found.",
+        });
+
+        return true;
+      }
+
+      if (!callerIsAdmin && meta.createdByMemberId !== callerMemberId) {
+        sendJsonResponse(res, 403, {
+          error: "Forbidden",
+          message: "You can only revoke agent credentials you created unless you are an Admin.",
+        });
+
+        return true;
+      }
+
+      await Effect.runPromise(ctx.agentCredentials.revokeCredential(roomId, parsedCredId.value));
+
+      ctx.enforcer.disconnectAgentCredential(parsedCredId.value);
+      sendJsonResponse(res, 200, { ok: true, credentialId: parsedCredId.value });
+
+      return true;
+    }
+
+    sendJsonResponse(res, 405, { error: "MethodNotAllowed" });
 
     return true;
   }
@@ -1090,6 +1326,8 @@ export async function handleSharingHttpRequest(
       "Your role was changed to " + roleLabel + ".",
     );
 
+    ctx.enforcer.handleMemberRoleChangedForAgents(updated.member.memberId, updated.member.role);
+
     sendJsonResponse(res, 200, {
       member: {
         memberId: updated.member.memberId,
@@ -1165,6 +1403,8 @@ export async function handleSharingHttpRequest(
 
     const teamRooms = await Effect.runPromise(ctx.members.listTeamRooms(sharing.teamId));
 
+    await Effect.runPromise(ctx.agentCredentials.revokeMemberCredentials(removed.value.memberId));
+
     ctx.enforcer.disconnectMember(
       teamRooms,
       removed.value.memberId,
@@ -1172,6 +1412,8 @@ export async function handleSharingHttpRequest(
       "You were removed from this team.",
       4403,
     );
+
+    ctx.enforcer.disconnectMemberAgentCredentials(removed.value.memberId);
 
     sendJsonResponse(res, 200, { ok: true, memberId: removed.value.memberId });
 

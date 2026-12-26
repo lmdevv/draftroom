@@ -181,6 +181,8 @@ export interface RoomStore {
   readonly commitPatch: (
     roomId: RoomId,
     patch: SyncPatch,
+    /** Runs inside the patch's transaction, so its writes commit or roll back with the patch. */
+    alongside?: (confirmed: ConfirmedPatch) => void,
   ) => Effect.Effect<CommitResult, RoomNotFound | InvalidPatchError | StorageError>;
   readonly evictRoom: (roomId: RoomId) => void;
   readonly isRoomCached: (roomId: RoomId) => boolean;
@@ -438,6 +440,7 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
   const commitPatch = Effect.fn("roomStore.commitPatch")(function* (
     roomId: RoomId,
     patch: SyncPatch,
+    alongside?: (confirmed: ConfirmedPatch) => void,
   ) {
     yield* sqlEffect("beginTransaction", () => {
       db.exec("BEGIN IMMEDIATE");
@@ -530,6 +533,11 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
       }
 
       const confirmed: ConfirmedPatch = { serverSeq: nextSeq, patch };
+
+      if (alongside !== undefined) {
+        yield* sqlEffect("writeAlongsidePatch", () => alongside(confirmed));
+      }
+
       const validationCache = buildValidationCache(nextReplica, normalized);
 
       return {
@@ -617,7 +625,7 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
     createRoom: (roomId, initialDesign) => exclusive(createRoom(roomId, initialDesign)),
     loadRoom: (roomId, sinceSeq) => exclusive(loadRoom(roomId, sinceSeq)),
     currentReplica: (roomId) => exclusive(currentReplica(roomId)),
-    commitPatch: (roomId, patch) => exclusive(commitPatch(roomId, patch)),
+    commitPatch: (roomId, patch, alongside) => exclusive(commitPatch(roomId, patch, alongside)),
     evictRoom: (roomId: RoomId) => {
       activeCache.delete(roomId);
     },

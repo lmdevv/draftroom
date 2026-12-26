@@ -39,7 +39,12 @@ export {
   type ColorSpace,
 } from "./color.ts";
 
-export { parseCssColor, parseOpaqueCssColor, type ParsedCssColor } from "./color-input.ts";
+export {
+  needsColorEngine,
+  parseCssColor,
+  parseOpaqueCssColor,
+  type ParsedCssColor,
+} from "./color-input.ts";
 
 export {
   changeComponent,
@@ -53,7 +58,7 @@ export { VectorPath, type Anchor } from "./path.ts";
 
 export { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 
-export { constrained } from "./resize.ts";
+export { constrained, fixedDimensions, freezeFill } from "./resize.ts";
 
 export { importTokens, exportTokens } from "./token-file.ts";
 
@@ -112,7 +117,45 @@ export {
   visibleOutline,
   outlineOf,
   outlineOutset,
+  outlineCss,
 } from "./outline.ts";
+
+export { expandedCorners, parseRadius, radiusStyle } from "./corners.ts";
+
+export { gradientCss, isGradient, paintColor, shadowCss, type Gradient } from "./paint-css.ts";
+
+export { borderInsets, borderOutsets, borderSpace, paintedBorder } from "./borders.ts";
+
+export {
+  hasStack,
+  imageStyle,
+  orderedFills,
+  paintSurface,
+  primaryIndex,
+  stackStyle,
+  stackSurface,
+  type PaintSurface,
+  type ShaderSurface,
+} from "./fill-css.ts";
+
+export {
+  axis,
+  flowAxis,
+  frameStyle,
+  layerStyle,
+  savedStyles,
+  type StyleHost,
+} from "./layer-style.ts";
+
+export { fontStack, typeCss, underlineCss } from "./type-style.ts";
+
+export { cssDeclaration, cssDeclarations } from "./css-declarations.ts";
+
+export { InvalidStyle, stylePatch } from "./style-patch.ts";
+
+export { settleEdit } from "./settle.ts";
+
+export { readBreakText, type BreakText } from "./html-text.ts";
 
 export {
   OtherStyles,
@@ -309,6 +352,7 @@ export {
 
 export {
   AccessRole,
+  AgentCredentialId,
   ClientId,
   ClientMessage,
   CommentMutation,
@@ -412,6 +456,13 @@ export {
 } from "./comments.ts";
 
 export {
+  CommentThreadNotFound,
+  getCommentThread,
+  listCommentThreads,
+  UNTRUSTED_COMMENT_NOTICE,
+} from "./mcp-comments.ts";
+
+export {
   defaultDisplayNameFromEmail,
   isMultipleInviteInput,
   parseBulkInviteText,
@@ -442,6 +493,35 @@ export {
 } from "./collab-replica.ts";
 
 export {
+  artworkFields,
+  BridgeCall,
+  ClientInfo,
+  describeMcpToolSpec,
+  EditCall,
+  editTools,
+  FileCall,
+  FileId,
+  fileTools,
+  FolderId,
+  Greeting,
+  isEditToolName,
+  mcpInstructions,
+  mcpPaths,
+  McpServerMessage,
+  mcpServerInfo,
+  pdfPageLimit,
+  PdfQuality,
+  Query,
+  ReadCall,
+  Reply,
+  sanitizeClientField,
+  ToolCall,
+  toolResult,
+  tools,
+  type SessionMode,
+} from "./mcp-protocol.ts";
+
+export {
   LocalFamily,
   GoogleFamily,
   isGoogleFamily,
@@ -457,6 +537,9 @@ export {
   underlineBounds,
   TextUnderline,
   webFontFamilies,
+  webFontFor,
+  webFonts,
+  type WebFamily,
   genericFontFamilies,
   typographyOf,
   isTypeMetric,

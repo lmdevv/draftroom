@@ -6,9 +6,10 @@ import {
   ShaderFillStruct,
   shaderPrimaryColors,
   validShaderFill,
+  type PaintSurface,
   type ShaderFill,
+  type ShaderSurface,
 } from "@draftroom/core";
-import type { CSSProperties } from "react";
 import { onShaderAssetReady, renderShaderGl } from "./shader-gl.ts";
 
 type Rgb = readonly [number, number, number];
@@ -528,7 +529,7 @@ export function shaderStyle(
   height: number,
   opacity = 1,
   pixelRatio = 1,
-): CSSProperties {
+): PaintSurface {
   return {
     backgroundImage: 'url("' + shaderDataUrl(fill, width, height, opacity, pixelRatio) + '")',
     backgroundSize: "100% 100%",
@@ -536,6 +537,11 @@ export function shaderStyle(
     backgroundPosition: "center",
     backgroundOrigin: "border-box",
   };
+}
+
+/** Rasterize shader paints at a pixel density for the shared layer styles. */
+export function shaderSurface(pixelRatio = 1): ShaderSurface {
+  return (fill, size, opacity) => shaderStyle(fill, size.width, size.height, opacity, pixelRatio);
 }
 
 const metadataOpacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));

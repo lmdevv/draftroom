@@ -1,4 +1,4 @@
-import { validComponents, propagateComponents } from "./components.ts";
+import { validComponents, dropLostOverrideTokens, propagateComponents } from "./components.ts";
 import { validAliases } from "./aliases.ts";
 import { PageFill, samePageFill } from "./page-fill.ts";
 import { Array as Arr, Effect, Predicate, Schema, Struct } from "effect";
@@ -309,7 +309,8 @@ export const readDesignWithComments = Effect.fn("design.readWithComments")(funct
 
   const { comments, ...designOnly } = file;
 
-  return { design: designOnly, comments: comments ?? [] };
+  // Files saved by older versions can hold overrides that a shared room would revert.
+  return { design: dropLostOverrideTokens(designOnly), comments: comments ?? [] };
 });
 
 export const readDesign = Effect.fn("design.read")(function* (encoded: string) {

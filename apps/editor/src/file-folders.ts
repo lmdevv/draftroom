@@ -1,10 +1,7 @@
+import { FolderId } from "@draftroom/core";
 import { Schema, Struct } from "effect";
 
-/** Branded identifier for a dashboard file folder. */
-export const FolderId = Schema.NonEmptyString.pipe(Schema.brand("FolderId"));
-
-/** Branded identifier for a dashboard file folder. */
-export type FolderId = typeof FolderId.Type;
+export { FolderId };
 
 /** Dashboard folder with a trimmed nonblank name, optional parent folder and optional archive flag. */
 export const Folder = Schema.Struct({

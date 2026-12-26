@@ -41,6 +41,31 @@ export async function mirrorE2eShot(sourcePath: string, filename: string): Promi
   await copyFile(sourcePath, join(shotsDir, filename));
 }
 
+/** Stand in for the local page an MCP client opens to receive its sign-in code. */
+export async function startOAuthCallback(): Promise<{
+  readonly url: string;
+  readonly close: () => Promise<void>;
+}> {
+  const server = createHttpServer((_req, res) => {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end("<p>Signed in. You can close this page.</p>");
+  });
+
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  const address = server.address();
+
+  if (!(address instanceof Object)) throw new Error("Expected a TCP address");
+
+  return {
+    url: "http://127.0.0.1:" + String(address.port) + "/callback",
+    close: () =>
+      new Promise((done) => {
+        server.close(() => done());
+        server.closeAllConnections();
+      }),
+  };
+}
+
 /** Serve the built web editor from `apps/editor/dist` on a loopback port for browser-vs-desktop E2E tests. */
 export async function startStaticEditorServer(): Promise<{
   readonly url: string;

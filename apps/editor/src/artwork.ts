@@ -1,15 +1,5 @@
+import { artworkFields } from "@draftroom/core";
 import { Schema } from "effect";
-
-const dimension = Schema.Int.check(Schema.isBetween({ minimum: 16, maximum: 2048 }));
-
-/** Shared limits for the local generator and the file-scoped tool. */
-export const artworkFields = {
-  prompt: Schema.NonEmptyString.check(Schema.isPattern(/\S/), Schema.isMaxLength(600)),
-  format: Schema.Literals(["png", "svg", "gif"]),
-  width: dimension,
-  height: dimension,
-  seed: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 4294967295 })),
-};
 
 /** Bound animation work by total pixels, independent of the frame aspect ratio. */
 export const Artwork = Schema.Struct({

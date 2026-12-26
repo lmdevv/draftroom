@@ -3,6 +3,7 @@ import {
   colorSpaceOf,
   defaultShaderFill,
   displayP3,
+  isGradient,
   isShaderFill,
   isShaderKind,
   oklch,
@@ -12,47 +13,14 @@ import {
   toOklch,
   toSrgbHex,
   type DefaultShaderOptions,
-  type ImageFill,
+  type Gradient,
   type Layer,
-  type ShaderFill,
   type ShaderKind,
 } from "@draftroom/core";
-import { paintColor } from "./paint-css.ts";
 
-/** Only stop-based paints can be edited with the gradient handles. */
-export type Gradient = Exclude<Layer["fill"], string | ImageFill | ShaderFill>;
-
-/** Narrow a layer paint before reading gradient geometry or stops. */
-export function isGradient(fill: Layer["fill"]): fill is Gradient {
-  return (
-    !Predicate.isString(fill) &&
-    (fill.kind === "linear" || fill.kind === "radial" || fill.kind === "conic")
-  );
-}
+export { gradientCss, isGradient, type Gradient } from "@draftroom/core";
 
 export type ColorStop = Gradient["stops"][number];
-
-function geometry(gradient: Gradient) {
-  if (gradient.kind === "linear") return String(gradient.angle) + "deg";
-  const center = " at " + String(gradient.x) + "% " + String(gradient.y) + "%";
-
-  return gradient.kind === "radial"
-    ? gradient.contour + center
-    : "from " + String(gradient.angle) + "deg" + center;
-}
-
-/** Use the same CSS for the stage, gradient controls and standalone output. */
-export function gradientCss(gradient: Gradient, opacity = 1): string {
-  const stops = gradient.stops.map(
-    (stop) =>
-      paintColor({ color: stop.color, opacity: stop.opacity * opacity }) +
-      " " +
-      String(stop.position) +
-      "%",
-  );
-
-  return gradient.kind + "-gradient(" + [geometry(gradient), ...stops].join(", ") + ")";
-}
 
 function isLightColor(color: string): boolean {
   const parsed = parseColor(color);

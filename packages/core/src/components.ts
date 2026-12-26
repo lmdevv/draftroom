@@ -429,6 +429,77 @@ export function propagateComponents(file: DesignFile, previous: DesignFile): Des
   return validComponents(next.pages) ? next : previous;
 }
 
+function withoutLostToken(value: SlotOverrides, layer: Layer): SlotOverrides {
+  const { fill, typography } = value;
+  let next = value;
+
+  if (fill?.fillToken !== undefined && layer.fillToken === undefined)
+    next = { ...next, fill: Struct.omit(fill, ["fillToken"]) };
+
+  if (typography?.typographyToken !== undefined && layer.typographyToken === undefined)
+    next = { ...next, typography: Struct.omit(typography, ["typographyToken"]) };
+
+  return next;
+}
+
+/**
+ * Drop token links from overrides whose layer no longer has them.
+ *
+ * An override is captured before a changed value is detached from its token, so it can still name
+ * the token. A shared room rebuilds instances from overrides and trusts tokens over saved values,
+ * so such an override would put the token's value back.
+ */
+export function dropLostOverrideTokens(file: DesignFile): DesignFile {
+  const roots = file.pages.flatMap((page) =>
+    page.layers.filter((layer) =>
+      Object.values(layer.overrides ?? {}).some(
+        ({ fill, typography }) =>
+          fill?.fillToken !== undefined || typography?.typographyToken !== undefined,
+      ),
+    ),
+  );
+
+  if (roots.length === 0) return file;
+  const branch = indexBranches(file);
+
+  const mains = new Map(
+    file.pages.flatMap((page) => page.layers.map((layer) => [layer.componentId, layer.id])),
+  );
+
+  const repaired = new Map<LayerId, Overrides>();
+
+  for (const root of roots) {
+    const slots = new Map(branch(root.id)?.map((layer) => [layer.sourceNodeId, layer]));
+    // The root's own override is stored under its main component's layer ID.
+    slots.set(mains.get(root.instanceOf), root);
+    let changed = false;
+    const next: Record<LayerId, SlotOverrides> = {};
+
+    for (const [key, value] of Object.entries(root.overrides ?? {})) {
+      const slot = LayerId.make(key);
+      const layer = slots.get(slot);
+      const kept = layer === undefined ? value : withoutLostToken(value, layer);
+      next[slot] = kept;
+      changed ||= kept !== value;
+    }
+
+    if (changed) repaired.set(root.id, next);
+  }
+
+  if (repaired.size === 0) return file;
+
+  const pages = Arr.map(file.pages, (page) => ({
+    ...page,
+    layers: page.layers.map((layer) => {
+      const overrides = repaired.get(layer.id);
+
+      return overrides === undefined ? layer : { ...layer, overrides };
+    }),
+  }));
+
+  return { ...file, pages };
+}
+
 /** Mutations address frames by layer ID. New frames are placed on the active page. */
 export type ComponentCommand =
   | { kind: "promote" | "detach"; id: LayerId }

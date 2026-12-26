@@ -1,3 +1,4 @@
+import type { DimensionPatch } from "./index.ts";
 import type { Layer, LayerId } from "./model.ts";
 
 function pinnedAxis(
@@ -125,4 +126,38 @@ export function updateLayers(source: readonly Layer[], update: (layer: Layer) =>
 
     return next;
   });
+}
+
+/** A manual resize fixes only changed axes and retains the limits. */
+export function fixedDimensions(
+  layer: Layer,
+  width: number | undefined,
+  height: number | undefined,
+): DimensionPatch {
+  let patch: DimensionPatch = {};
+
+  if (width !== undefined) {
+    patch = { width };
+
+    if (layer.widthSizing !== undefined)
+      patch = { ...patch, widthSizing: { ...layer.widthSizing, mode: "fixed" } };
+  }
+
+  if (height !== undefined) {
+    patch = { ...patch, height };
+
+    if (layer.heightSizing !== undefined)
+      patch = { ...patch, heightSizing: { ...layer.heightSizing, mode: "fixed" } };
+  }
+
+  return patch;
+}
+
+/** A new containing block would resolve percentages against a different size. */
+export function freezeFill(layer: Layer): DimensionPatch {
+  return fixedDimensions(
+    layer,
+    layer.widthSizing?.mode === "fill" ? layer.width : undefined,
+    layer.heightSizing?.mode === "fill" ? layer.height : undefined,
+  );
 }

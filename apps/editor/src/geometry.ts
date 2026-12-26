@@ -34,21 +34,7 @@ export type Scene = {
   readonly scroll: ReadonlyMap<LayerId, Point>;
 };
 
-/** Returns the flow axis for direct children, or undefined for free positioning. */
-export function axis(frame: Layer | undefined): "row" | "column" | undefined {
-  const layout = frame?.layout;
-
-  if (layout?.direction === "grid")
-    return layout.grid.autoFlow.startsWith("column") ? "column" : "row";
-  const direction = layout?.direction;
-
-  return direction === "free" ? undefined : direction;
-}
-
-/** Pinned children use parent coordinates even in a flow container. */
-export function flowAxis(parent: Layer | undefined, child: Layer): "row" | "column" | undefined {
-  return child.pins == null ? axis(parent) : undefined;
-}
+export { axis, flowAxis } from "@draftroom/core";
 
 /** Layout guides and CSS gradients both span the area inside the visible border. */
 export function paddingBox(layer: Layer) {

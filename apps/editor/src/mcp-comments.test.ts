@@ -7,21 +7,19 @@ import {
   CommentAuthorId,
   CommentMessageId,
   CommentThreadId,
+  getCommentThread,
   LayerId,
+  listCommentThreads,
   newLayer,
   PageId,
+  UNTRUSTED_COMMENT_NOTICE,
   type CommentAuthorSnapshot,
   type CommentThread,
   type DesignFile,
 } from "@draftroom/core";
 import { CommentStore } from "./comment-store.ts";
 import { FileId } from "./file-directory.ts";
-import {
-  getCommentThread,
-  listCommentThreads,
-  setCommentThreadStatus,
-  UNTRUSTED_COMMENT_NOTICE,
-} from "./mcp-comments.ts";
+import { setCommentThreadStatus } from "./mcp-comments.ts";
 import { EditCall, ReadCall } from "./mcp-protocol.ts";
 
 const VALID_PNG_DATA_URL =

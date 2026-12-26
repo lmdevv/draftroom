@@ -1,23 +1,7 @@
-import type { FillPaint, Layer, Patch } from "@draftroom/core";
+import { orderedFills, primaryIndex, type Layer, type Patch } from "@draftroom/core";
 import { Struct } from "effect";
 
-/** Position of the original paint, which may be bound to a document color. */
-export function primaryIndex(layer: Layer) {
-  return layer.fillStack?.above.length ?? 0;
-}
-
-/** CSS and the inspector both list the frontmost paint first. */
-export function orderedFills(layer: Layer): FillPaint[] {
-  const primary = {
-    fill: layer.fill,
-    fillEnabled: layer.fillEnabled ?? true,
-    fillOpacity: layer.fillOpacity ?? 1,
-  };
-
-  return layer.fillStack
-    ? [...layer.fillStack.above, primary, ...layer.fillStack.below]
-    : [primary];
-}
+export { orderedFills, primaryIndex } from "@draftroom/core";
 
 /** Present the requested row to single-paint tools without moving its document binding. */
 export function paintLayer(layer: Layer, index: number | undefined): Layer {

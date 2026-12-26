@@ -1,4 +1,4 @@
-import { parseCssColor, type Layer } from "@draftroom/core";
+import { parseCssColor, type Layer, type ParsedCssColor } from "@draftroom/core";
 
 // CSS declarations are already parsed. Normalize their colors with the browser’s CSS parser.
 let colorContext: OffscreenCanvasRenderingContext2D | null = null;
@@ -10,17 +10,14 @@ const firstProbe = "#010203";
 const secondProbe = "#040506";
 
 /** Preserve the authored color space and channel values when normalizing translucent CSS paints. */
-export function importColor(
-  value: string,
-): { readonly color: string; readonly opacity: number } | undefined {
+export function importColor(value: string): ParsedCssColor | undefined {
+  const parsed = parseCssColor(value);
+
+  if (parsed !== undefined) return parsed;
   const trimmed = value.trim();
-  const lower = trimmed.toLowerCase();
 
-  if (lower === "" || lower === "currentcolor") return undefined;
-
-  const direct = parseCssColor(trimmed);
-
-  if (direct !== undefined) return direct;
+  // Canvas would resolve currentcolor to black.
+  if (trimmed === "" || trimmed.toLowerCase() === "currentcolor") return undefined;
 
   if (!("OffscreenCanvas" in globalThis)) return undefined;
 

@@ -100,6 +100,14 @@ export const ShareLinkId = Schema.NonEmptyString.check(
 
 export type ShareLinkId = typeof ShareLinkId.Type;
 
+/** Stable identifier for a revocable room-scoped MCP agent credential. */
+export const AgentCredentialId = Schema.NonEmptyString.check(
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^[A-Za-z0-9_-]+$/),
+).pipe(Schema.brand("AgentCredentialId"));
+
+export type AgentCredentialId = typeof AgentCredentialId.Type;
+
 /** Normalized lowercase email address for team membership and invitations. */
 export const EmailAddress = Schema.NonEmptyString.check(
   Schema.isMaxLength(254),

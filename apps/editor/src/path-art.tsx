@@ -1,8 +1,8 @@
-import { visibleStroke, type Layer, type VectorPath } from "@draftroom/core";
+import { hasStack, stackStyle, visibleStroke, type Layer, type VectorPath } from "@draftroom/core";
 import { memo, type CSSProperties } from "react";
 import { Predicate } from "effect";
 import { pathData, sizedContours } from "./path-geometry.ts";
-import { hasStack, stackStyle } from "./stack-style.ts";
+import { shaderSurface } from "./shader-render.ts";
 
 /** Resolved native SVG path geometry, paint attributes, and optional rich-fill clip surface. */
 export type PathArtwork = {
@@ -45,7 +45,7 @@ export function pathArtwork(layer: Layer, path: VectorPath): PathArtwork {
 
   const surface = rich
     ? {
-        ...stackStyle(layer),
+        ...stackStyle(layer, shaderSurface()),
         width: "100%",
         height: "100%",
         clipPath: (path.fillRule === "evenodd" ? 'path(evenodd, "' : 'path("') + d + '")',

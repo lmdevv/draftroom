@@ -1,6 +1,6 @@
 import { Predicate } from "effect";
 import type { Expression, ObjectExpression, PropertyKey } from "oxc-parser";
-import { cssDeclaration } from "../src/react-css.ts";
+import { cssDeclaration } from "@draftroom/core";
 
 const camelCase = /^(?:[a-z]|(?:Webkit|Moz|Ms|O)[A-Z])[a-zA-Z]*$/;
 

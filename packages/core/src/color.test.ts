@@ -12,7 +12,7 @@ import {
   toOklch,
   toSrgbHex,
 } from "./color.ts";
-import { parseCssColor, parseOpaqueCssColor } from "./color-input.ts";
+import { needsColorEngine, parseCssColor, parseOpaqueCssColor } from "./color-input.ts";
 
 const byte = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 255 }));
 
@@ -132,6 +132,29 @@ it("parses OKLCH, OKLab, LCH, Lab, Display P3, RGB, HSL and named CSS colors wit
     "oklch(0.5 0.2 120); color: red",
   ])
     assert.isUndefined(parseCssColor(invalid), invalid);
+});
+
+it("separates colors that only a browser can evaluate from values that are no color", () => {
+  for (const value of [
+    "Canvas",
+    "hwb(120 0% 0%)",
+    "rgb(300, 0, 0)",
+    "color(srgb 1 0 0)",
+    "2px dashed color-mix(in srgb, red, rgb(0 0 255))",
+  ])
+    assert.isTrue(needsColorEngine(value), value);
+
+  for (const value of [
+    "",
+    "currentcolor",
+    "nope",
+    "#12",
+    "url(x)",
+    "2px solid red",
+    "2px dashed oklch(60% 0.15 50)",
+    "rgba(0, 0, 0, 0.5) 0px 1px 2px, hsl(0 100% 50%) 0px 1px 2px",
+  ])
+    assert.isFalse(needsColorEngine(value), value);
 });
 
 it("rejects malformed, translucent and out-of-range stored colors", () => {

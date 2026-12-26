@@ -7,18 +7,18 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import {
-  mcpInstructions,
-  mcpPermissions,
-  mcpServerInfo,
-  sanitizeClientField,
-} from "../src/mcp-manifest.ts";
-import {
   Reply,
   toolResult,
   mcpPaths,
   type BridgeCall,
   type SessionMode,
 } from "../src/mcp-protocol.ts";
+import {
+  mcpInstructions,
+  mcpPermissions,
+  mcpServerInfo,
+  sanitizeClientField,
+} from "../src/mcp-manifest.ts";
 import { staticJsx } from "./static-jsx.ts";
 
 const decodeReply = Schema.decodeUnknownOption(Schema.fromJsonString(Reply));
