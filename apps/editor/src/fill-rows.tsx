@@ -1,8 +1,8 @@
-import { colorSpaceOf, type Layer } from "@draftroom/core";
+import { colorSpaceOf, paintSurface, type Layer } from "@draftroom/core";
 import { Predicate } from "effect";
 import { ArrowDown, ArrowUp, Eye, EyeOff, Minus } from "lucide-react";
 import { changeStack, orderedFills, paintPatch, primaryIndex } from "./fill-stack.ts";
-import { paintSurface } from "./stack-style.ts";
+import { shaderSurface } from "./shader-render.ts";
 import { update } from "./inspector-fields.tsx";
 import "./fill-rows.css";
 
@@ -49,7 +49,7 @@ export function FillRows({
               onClick={() => select(i)}
             >
               <span className="fill-chip">
-                <span style={paintSurface(row)} />
+                <span style={paintSurface(row, shaderSurface())} />
               </span>
               <span>{label}</span>
               <small>{Math.round(fillOpacity * 100)}%</small>

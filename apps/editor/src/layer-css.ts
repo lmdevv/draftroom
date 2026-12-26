@@ -1,15 +1,16 @@
 import { orderedFills } from "./fill-stack.ts";
-import { hasStack, stackStyle } from "./stack-style.ts";
-import { shaderCssComment } from "./shader-render.ts";
+import { shaderCssComment, shaderSurface } from "./shader-render.ts";
 import { borderOverlay } from "./borders.ts";
 import { Predicate, Struct } from "effect";
 import type { CSSProperties } from "react";
 import {
   colorSpaceOf,
+  hasStack,
   isBreakpointArtboard,
   isShaderFill,
   resizeArtboardToWidth,
   sortBreakpoints,
+  stackStyle,
   typographyOf,
   typeStyleOf,
   type Layer,
@@ -155,7 +156,7 @@ function layerProperties(layer: Layer, parent: Layer | undefined): CSSProperties
           String(alpha * 100) +
           "%, transparent)";
 
-    if (hasStack(layer)) Object.assign(base, stackStyle(layer, paint));
+    if (hasStack(layer)) Object.assign(base, stackStyle(layer, shaderSurface(), paint));
     else if (layer.kind === "Text") base.color = paint;
     else base.backgroundColor = paint;
   }

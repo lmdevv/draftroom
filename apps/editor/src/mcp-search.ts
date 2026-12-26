@@ -1,20 +1,16 @@
-import { paintedBorder } from "./borders.ts";
 import { Effect, Schema } from "effect";
 import {
-  visibleStroke,
   LayerId,
   pageList,
-  typographyOf,
+  savedStyles,
   type ComponentId,
   type DesignFile,
   type Layer,
 } from "@draftroom/core";
 import { bindingReader } from "./mcp-bindings.ts";
-import { declarations } from "./export-html.ts";
-import { frameStyle, layerStyle } from "./layer-style.ts";
-import { typeStyle } from "./typography.ts";
+import { cssFontFamily } from "./typography.ts";
 import { importColor } from "./import-paint.ts";
-import { paintColor } from "./paint-css.ts";
+import { shaderSurface } from "./shader-render.ts";
 import type { ReadCall } from "./mcp-protocol.ts";
 
 type Search = Extract<ReadCall, { name: "find_nodes" }>["arguments"];
@@ -72,44 +68,6 @@ function matches(pattern: string, value: string) {
   return offset + end.length <= target.length;
 }
 
-function properties(node: Layer, parent: Layer | undefined) {
-  const base = layerStyle(node, parent);
-
-  const styles = new Map(declarations(base));
-
-  if (node.kind === "Text") {
-    const type = { fontSize: node.fontSize, ...typeStyle(typographyOf(node)) };
-
-    for (const [key, value] of declarations(type)) styles.set(key, value);
-  }
-
-  if (node.kind === "Frame") {
-    for (const [key, value] of declarations(frameStyle(node))) styles.set(key, value);
-  }
-
-  const border = visibleStroke(node.border);
-
-  if (border !== undefined) {
-    if (border.placement === "center" || border.placement === "outside") {
-      styles.delete("border-width");
-      styles.delete("border-style");
-
-      for (const [key, value] of declarations(paintedBorder(border))) styles.set(key, value);
-    }
-
-    styles.set("border-color", paintColor(border));
-
-    if (border.sides) {
-      styles.set("border-top-color", paintColor(border));
-
-      for (const [key, edge] of Object.entries(border.sides))
-        styles.set("border-" + key + "-color", paintColor(edge));
-    }
-  }
-
-  return styles;
-}
-
 function prepareFilter(filter: NonNullable<Search["filters"]>[number]) {
   const key = (filter.styleName ?? "*").replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase());
   const value = filter.styleValue ?? "*";
@@ -128,7 +86,11 @@ function matchingStyles(
   node: Layer,
   parent: Layer | undefined,
 ) {
-  const candidates = properties(node, parent);
+  const candidates = savedStyles(node, parent, {
+    shader: shaderSurface(),
+    fontFamily: cssFontFamily,
+  });
+
   const found = new Map<string, string>();
 
   for (const { key, value, color } of filters) {

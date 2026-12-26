@@ -35,6 +35,7 @@ import {
   diffReplica,
   normalizeReplica,
   reconcileTokens,
+  settleEdit,
   changeTypographyToken,
   fromSheet,
   readDesign,
@@ -776,13 +777,7 @@ const edit = Effect.fn("document.edit")(function* (
       const next =
         design === before
           ? current
-          : yield* record(
-              current,
-              reconcileTokens(
-                options?.propagated === true ? design : propagateComponents(design, before),
-                before,
-              ),
-            );
+          : yield* record(current, settleEdit(before, design, options?.propagated === true));
 
       return [{ sheet: next.sheet, design: next.design }, next] as const;
     }),

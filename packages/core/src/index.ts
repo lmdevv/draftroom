@@ -47,7 +47,7 @@ export { VectorPath, type Anchor } from "./path.ts";
 
 export { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 
-export { constrained } from "./resize.ts";
+export { constrained, fixedDimensions, freezeFill } from "./resize.ts";
 
 export { importTokens, exportTokens } from "./token-file.ts";
 
@@ -97,7 +97,47 @@ export {
   visibleOutline,
   outlineOf,
   outlineOutset,
+  outlineCss,
 } from "./outline.ts";
+
+export { expandedCorners, parseRadius, radiusStyle } from "./corners.ts";
+
+export { needsColorEngine, parseCssColor, type ImportedColor } from "./css-color.ts";
+
+export { gradientCss, isGradient, paintColor, shadowCss, type Gradient } from "./paint-css.ts";
+
+export { borderInsets, borderOutsets, borderSpace, paintedBorder } from "./borders.ts";
+
+export {
+  hasStack,
+  imageStyle,
+  orderedFills,
+  paintSurface,
+  primaryIndex,
+  stackStyle,
+  stackSurface,
+  type PaintSurface,
+  type ShaderSurface,
+} from "./fill-css.ts";
+
+export {
+  axis,
+  flowAxis,
+  frameStyle,
+  layerStyle,
+  savedStyles,
+  type StyleHost,
+} from "./layer-style.ts";
+
+export { fontStack, typeCss, underlineCss } from "./type-style.ts";
+
+export { cssDeclaration, cssDeclarations } from "./css-declarations.ts";
+
+export { InvalidStyle, stylePatch } from "./style-patch.ts";
+
+export { detachEditedTokens, settleEdit } from "./settle.ts";
+
+export { readBreakText, type BreakText } from "./html-text.ts";
 
 export {
   paintEdits,
@@ -396,6 +436,9 @@ export {
   underlineBounds,
   TextUnderline,
   webFontFamilies,
+  webFontFor,
+  webFonts,
+  type WebFamily,
   genericFontFamilies,
   typographyOf,
   isTypeMetric,

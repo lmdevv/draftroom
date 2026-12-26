@@ -1,92 +1,9 @@
-import { FillPaint, ImageFill, isShaderFill, type Layer } from "@draftroom/core";
+import { FillPaint, ImageFill, isShaderFill, stackSurface, type Layer } from "@draftroom/core";
 import { Option, Predicate, Schema } from "effect";
-import type { CSSProperties } from "react";
 import { orderedFills, primaryIndex } from "./fill-stack.ts";
-import { gradientCss, isGradient } from "./gradients.ts";
-import { imageStyle } from "./image-fill.ts";
-import { shaderStyle } from "./shader-render.ts";
-import { paintColor } from "./paint-css.ts";
+import { shaderSurface } from "./shader-render.ts";
 
-type SurfaceSize = { readonly width: number; readonly height: number };
-
-const defaultSurfaceSize: SurfaceSize = { width: 128, height: 128 };
-
-/** Render a paint as an image so solid colors can also appear between other fills. */
-export function paintSurface(
-  { fill, fillOpacity }: FillPaint,
-  variable?: string,
-  size: SurfaceSize = defaultSurfaceSize,
-  pixelRatio = 1,
-) {
-  if (Predicate.isString(fill)) {
-    const ink = variable ?? paintColor({ color: fill, opacity: fillOpacity });
-
-    return {
-      backgroundImage: "linear-gradient(" + ink + ", " + ink + ")",
-      backgroundSize: "auto",
-      backgroundOrigin: "border-box",
-    };
-  }
-
-  if (isGradient(fill))
-    return {
-      backgroundImage: gradientCss(fill, fillOpacity),
-      backgroundSize: "auto",
-      backgroundOrigin: "padding-box",
-    };
-
-  if (isShaderFill(fill))
-    return shaderStyle(fill, size.width, size.height, fillOpacity, pixelRatio);
-
-  return imageStyle(fill, fillOpacity);
-}
-
-function composite(
-  rows: readonly FillPaint[],
-  primary?: number,
-  variable?: string,
-  size: SurfaceSize = defaultSurfaceSize,
-  pixelRatio = 1,
-) {
-  const surfaces = rows.flatMap((row, index) =>
-    row.fillEnabled
-      ? [paintSurface(row, index === primary ? variable : undefined, size, pixelRatio)]
-      : [],
-  );
-
-  if (surfaces.length === 0) return { backgroundImage: "none" };
-
-  return {
-    backgroundImage: surfaces.map((item) => item.backgroundImage).join(", "),
-    backgroundSize: surfaces.map((item) => item.backgroundSize).join(", "),
-    backgroundOrigin: surfaces.map((item) => item.backgroundOrigin).join(", "),
-    backgroundPosition: "center",
-    backgroundRepeat: "no-repeat",
-  };
-}
-
-/** Keep paint ordering identical across canvas, raster, web and CSS token output. */
-export function stackStyle(node: Layer, variable?: string, pixelRatio = 1): CSSProperties {
-  const surface = composite(
-    orderedFills(node),
-    primaryIndex(node),
-    variable,
-    { width: node.width, height: node.height },
-    pixelRatio,
-  );
-
-  return node.kind === "Text"
-    ? { ...surface, color: "transparent", backgroundClip: "text" }
-    : surface;
-}
-
-/** An empty stack remains a normal single fill after the last extra row is removed. */
-export function hasStack(node: Layer) {
-  return (
-    node.fillStack !== undefined &&
-    (node.fillStack.above.length > 0 || node.fillStack.below.length > 0)
-  );
-}
+export { hasStack } from "@draftroom/core";
 
 const wirePaint = Schema.Struct({
   ...FillPaint.fields,
@@ -166,10 +83,10 @@ export function importStack(element: HTMLElement) {
   const size =
     Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0
       ? { width, height }
-      : defaultSurfaceSize;
+      : undefined;
 
   const style = document.createElement("div").style;
-  style.backgroundImage = composite(rows, undefined, undefined, size).backgroundImage;
+  style.backgroundImage = stackSurface(rows, shaderSurface(), size).backgroundImage;
 
   if (!style.backgroundImage || style.backgroundImage !== element.style.backgroundImage)
     return undefined;

@@ -1,0 +1,236 @@
+import { Predicate } from "effect";
+import { borderStyle, paintedBorder } from "./borders.ts";
+import { radiusStyle } from "./corners.ts";
+import { hasStack, imageStyle, stackStyle, type ShaderSurface } from "./fill-css.ts";
+import { formatFilterCss } from "./filters.ts";
+import { cssDeclarations } from "./css-declarations.ts";
+import { isShaderFill, type Layer } from "./model.ts";
+import { outlineCss } from "./outline.ts";
+import { gradientCss, isGradient, paintColor, shadowCss } from "./paint-css.ts";
+import { visibleStroke } from "./paints.ts";
+import { layerTransformCss } from "./transforms.ts";
+import { typeCss } from "./type-style.ts";
+import { typographyOf, type Typography } from "./typography.ts";
+
+/** Returns the flow axis for direct children, or undefined for free positioning. */
+export function axis(frame: Layer | undefined): "row" | "column" | undefined {
+  const layout = frame?.layout;
+
+  if (layout?.direction === "grid")
+    return layout.grid.autoFlow.startsWith("column") ? "column" : "row";
+  const direction = layout?.direction;
+
+  return direction === "free" ? undefined : direction;
+}
+
+/** Pinned children use parent coordinates even in a flow container. */
+export function flowAxis(parent: Layer | undefined, child: Layer): "row" | "column" | undefined {
+  return child.pins == null ? axis(parent) : undefined;
+}
+
+/** Flex growth is meaningful only along the parent's main axis. */
+function sizeStyle(layer: Layer, parent: Layer | undefined) {
+  const flow = flowAxis(parent, layer);
+  const intrinsic = layer.kind === "Text" || axis(layer) !== undefined;
+  const width = layer.widthSizing;
+  const height = layer.heightSizing;
+  const fillX = parent !== undefined && width?.mode === "fill";
+  const fillY = parent !== undefined && height?.mode === "fill";
+  const grid = flow !== undefined && parent?.layout?.direction === "grid";
+  const grow = flow === "row" ? fillX : flow === "column" && fillY;
+  const stretch = flow === "row" ? fillY : flow === "column" && fillX;
+  const fillSize = flow === undefined ? "100%" : "auto";
+
+  return {
+    flex: grid ? undefined : grow ? "1 1 0px" : "none",
+    gridColumn: grid ? layer.gridCell?.column : undefined,
+    gridRow: grid ? layer.gridCell?.row : undefined,
+    justifySelf: grid && fillX ? "stretch" : undefined,
+    alignSelf: (grid ? fillY : stretch) ? "stretch" : undefined,
+    width: fillX ? fillSize : intrinsic && width?.mode === "hug" ? "max-content" : layer.width,
+    height: fillY ? fillSize : intrinsic && height?.mode === "hug" ? "max-content" : layer.height,
+    minWidth: width?.min ?? 1,
+    minHeight: height?.min ?? 1,
+    maxWidth: width?.max ?? undefined,
+    maxHeight: height?.max ?? undefined,
+  };
+}
+
+/**
+ * Keep positioning, paint and layout consistent between the stage and standalone HTML.
+ *
+ * @param liveShader - Leave out a shader fill that a mounted component paints by itself.
+ */
+export function layerStyle(
+  node: Layer,
+  parent: Layer | undefined,
+  shader: ShaderSurface,
+  liveShader = false,
+) {
+  const free = flowAxis(parent, node) === undefined;
+
+  const backdrop = formatFilterCss(node.filters, "backdrop");
+
+  const placement = {
+    position: free ? ("absolute" as const) : ("relative" as const),
+    ...sizeStyle(node, parent),
+    zIndex: node.pins != null && axis(parent) !== undefined ? 1 : undefined,
+    left: free ? node.x : undefined,
+    top: free ? node.y : undefined,
+    transform: layerTransformCss(node),
+    opacity: node.opacity,
+    filter: formatFilterCss(node.filters, "layer"),
+    backdropFilter: backdrop,
+    WebkitBackdropFilter: backdrop,
+    mixBlendMode: node.blendMode,
+    ...outlineCss(node.outline),
+  };
+
+  if (node.path) return placement;
+  const glyphs = visibleStroke(node.textStroke);
+  const text = node.kind === "Text";
+  const stacked = hasStack(node);
+  const fill = stacked || node.fillEnabled === false || node.group === true ? undefined : node.fill;
+
+  const gradient =
+    fill !== undefined && isGradient(fill) ? gradientCss(fill, node.fillOpacity) : undefined;
+
+  const image =
+    fill !== undefined && !Predicate.isString(fill) && fill.kind === "image" ? fill : undefined;
+
+  const raster =
+    fill !== undefined && isShaderFill(fill) && (text || !liveShader)
+      ? shader(fill, { width: node.width, height: node.height }, node.fillOpacity ?? 1)
+      : undefined;
+
+  const solid = Predicate.isString(fill)
+    ? paintColor({ color: fill, opacity: node.fillOpacity ?? 1 })
+    : undefined;
+
+  return {
+    ...placement,
+    boxShadow: shadowCss(node.shadows),
+    ...borderStyle(node.border),
+    color: text ? (solid ?? "transparent") : undefined,
+    backgroundImage: gradient,
+    ...(image && imageStyle(image, node.fillOpacity)),
+    ...raster,
+    backgroundClip:
+      text && (image || raster || gradient !== undefined) ? ("text" as const) : undefined,
+    ...(stacked && stackStyle(node, shader)),
+    paintOrder: glyphs === undefined ? undefined : "stroke",
+    WebkitTextStrokeWidth: glyphs === undefined ? undefined : String(glyphs.width) + "px",
+    WebkitTextStrokeColor: glyphs ? paintColor(glyphs) : undefined,
+    borderRadius: node.kind === "Ellipse" ? "50%" : radiusStyle(node.radius),
+    backgroundColor: text ? undefined : solid,
+  };
+}
+
+/** Inner layout shared by live frames and exported containers. */
+export function frameStyle(node: Layer) {
+  const direction = axis(node);
+  const layout = node.layout;
+  const sides = layout?.paddingSides;
+
+  const padding =
+    layout && sides
+      ? [layout.padding, sides.right, sides.bottom, sides.left]
+          .map((value) => String(value) + "px")
+          .join(" ")
+      : layout?.padding;
+
+  const overflow = node.overflow === "scroll" ? "auto" : (node.overflow ?? "hidden");
+
+  if (layout?.direction === "grid") {
+    const { grid } = layout;
+
+    return {
+      display: "grid",
+      overflow,
+      padding,
+      gridTemplateColumns: grid.columns,
+      gridTemplateRows: grid.rows,
+      gridAutoFlow: grid.autoFlow,
+      gridAutoColumns: grid.autoColumns,
+      gridAutoRows: grid.autoRows,
+      gap: String(grid.rowGap) + "px " + String(layout.gap) + "px",
+      alignItems: layout.align,
+      justifyContent: grid.packColumns ?? "stretch",
+      alignContent: grid.packRows ?? "stretch",
+    } as const;
+  }
+
+  const wrap = direction !== undefined && layout?.wrap?.enabled === true ? layout.wrap : undefined;
+  const gap = layout?.gap;
+
+  const spacing =
+    wrap && gap !== undefined
+      ? (direction === "row" ? [wrap.gap, gap] : [gap, wrap.gap])
+          .map((value) => String(value) + "px")
+          .join(" ")
+      : gap;
+
+  return {
+    overflow,
+    display: direction === undefined ? undefined : "flex",
+    flexDirection: direction,
+    padding: direction === undefined ? undefined : padding,
+    flexWrap: wrap ? "wrap" : undefined,
+    alignContent: wrap?.align,
+    gap: spacing,
+    alignItems: node.layout?.align,
+    justifyContent: node.layout?.justify,
+  } as const;
+}
+
+/** Parts of a layer's saved CSS that depend on what the host can load or rasterize. */
+export type StyleHost = {
+  readonly shader: ShaderSurface;
+  readonly fontFamily: (family: Typography["family"]) => string;
+};
+
+/**
+ * List the CSS declarations that `find_nodes` searches, by kebab-case property name.
+ *
+ * Centered and outside borders paint on an overlay, so the search reports the painted border
+ * instead of the transparent space reserved on the layer.
+ */
+export function savedStyles(
+  node: Layer,
+  parent: Layer | undefined,
+  host: StyleHost,
+): ReadonlyMap<string, string> {
+  const styles = new Map(cssDeclarations(layerStyle(node, parent, host.shader)));
+
+  const add = (declarations: Iterable<readonly [string, string]>) => {
+    for (const [name, value] of declarations) styles.set(name, value);
+  };
+
+  if (node.kind === "Text") {
+    add(cssDeclarations({ fontSize: node.fontSize }));
+    add(cssDeclarations(typeCss(typographyOf(node), host.fontFamily)));
+  }
+
+  if (node.kind === "Frame") add(cssDeclarations(frameStyle(node)));
+
+  const border = visibleStroke(node.border);
+
+  if (border === undefined) return styles;
+
+  if (border.placement === "center" || border.placement === "outside") {
+    styles.delete("border-width");
+    styles.delete("border-style");
+    add(cssDeclarations(paintedBorder(border)));
+  }
+
+  styles.set("border-color", paintColor(border));
+
+  if (border.sides) {
+    styles.set("border-top-color", paintColor(border));
+
+    for (const [side, edge] of Object.entries(border.sides))
+      styles.set("border-" + side + "-color", paintColor(edge));
+  }
+
+  return styles;
+}

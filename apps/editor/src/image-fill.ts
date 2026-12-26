@@ -1,6 +1,5 @@
 import { Option, Schema } from "effect";
-import { ImageFill, type Point } from "@draftroom/core";
-import type { CSSProperties } from "react";
+import { ImageFill, imageStyle, type Point } from "@draftroom/core";
 
 type Size = { readonly width: number; readonly height: number };
 
@@ -41,44 +40,6 @@ export function cropImage(fill: ImageFill, before: Size, after: Size, offset: Po
       width: box.width / after.width,
       height: box.height / after.height,
     },
-  };
-}
-
-/** A normalized SVG viewport clips only the raster and leaves children and borders opaque. */
-function source(fill: ImageFill, opacity: number) {
-  if (!fill.crop && opacity === 1) return fill.src;
-  const box = fill.crop ?? { x: 0, y: 0, width: 1, height: 1 };
-
-  const start =
-    '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="' +
-    String(fill.width) +
-    '" height="' +
-    String(fill.height) +
-    '" viewBox="0 0 1 1" preserveAspectRatio="none"><image x="' +
-    String(box.x) +
-    '" y="' +
-    String(box.y) +
-    '" width="' +
-    String(box.width) +
-    '" height="' +
-    String(box.height) +
-    '" preserveAspectRatio="none" opacity="' +
-    String(opacity) +
-    '" xlink:href="';
-
-  return (
-    "data:image/svg+xml," + encodeURIComponent(start) + fill.src + encodeURIComponent('"/></svg>')
-  );
-}
-
-/** Share sizing and clipping across the editor, clipboard and downloadable artwork. */
-export function imageStyle(fill: ImageFill, opacity = 1): CSSProperties {
-  return {
-    backgroundImage: 'url("' + source(fill, opacity) + '")',
-    backgroundSize: fill.crop || fill.fit === "fill" ? "100% 100%" : fill.fit,
-    backgroundRepeat: "no-repeat",
-    backgroundPosition: "center",
-    backgroundOrigin: "border-box",
   };
 }
 

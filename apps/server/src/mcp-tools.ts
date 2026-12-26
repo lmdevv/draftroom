@@ -1,62 +1,61 @@
-import { Array as Arr, Effect, Equal, Option, Predicate, Schema, Struct } from "effect";
+import { Array as Arr, Effect, Equal, Predicate, Schema } from "effect";
 import {
   applyMatrix,
   applyShaderPreset,
   arrangePages,
-  blurFilter,
+  borderInsets,
   changeColorToken,
   changeComponent,
   changeNumberVariable,
   changePage,
   changeTypographyToken,
-  Color,
   ColorTokenId,
   commit,
   decomposeOrthogonal,
   defaultShaderFill,
   descendants,
-  displayP3,
+  detachEditedTokens,
   DividerId,
-  FontAxes,
-  FontFeatures,
+  fontStack,
+  freezeFill,
   genericFontFamilies,
+  googleFamilyName,
   googleFamilyOf,
   identityMatrix,
   indexBranches,
   invertOrthogonal,
+  isGoogleFamily,
   isShaderFill,
   LayerId,
   layerMatrix,
   layerModes,
-  LocalFamily,
   movableLayer,
   mulMatrix,
+  needsColorEngine,
   newLayer,
   nextPageName,
   numberProperties,
   NumberVariableId,
-  outlineOf,
-  outlineStyles,
   PageId,
   pageList,
-  parseFilterCss,
-  parseLayerTransformCss,
+  parseCssColor,
   patchShaderFill,
+  readBreakText,
+  savedStyles,
+  settleEdit,
   shaderDefinition,
   shaderGroupLabels,
   shaderGroups,
   shaderPrimaryColors,
   shaderRegistry,
+  stylePatch,
   tokenValue,
   typographyOf,
   TypographyTokenId,
-  underlineBounds,
-  underlineStyles,
   updatePages,
   variantValue,
-  visibleStroke,
-  webFontFamilies,
-  type Border,
+  webFontFor,
+  webFonts,
   type Box,
   type ColorToken,
   type Command,
@@ -64,12 +63,9 @@ import {
   type ComponentId,
   type DesignFile,
   type EditCall,
-  type FilterTarget,
   type Layer,
-  type LayerFilter,
   type ModeValue,
   type NumberVariable,
-  type Outline,
   type Patch,
   type Point,
   type ReadCall,
@@ -79,10 +75,9 @@ import {
   type ShaderPresetDef,
   type Sheet,
   type SlotOverrides,
-  type TextUnderline,
+  type StyleHost,
   type ThemeModeId,
   type TokenCommand,
-  type Typography,
   type TypographyToken,
 } from "@draftroom/core";
 
@@ -153,23 +148,7 @@ type PureScene = {
   readonly byId: ReadonlyMap<LayerId, Layer>;
 };
 
-const webFontSpecs = {
-  "Inter Variable": { label: "Inter", min: 100, max: 900 },
-  "Source Serif 4 Variable": { label: "Source Serif 4", min: 200, max: 900 },
-  "JetBrains Mono Variable": { label: "JetBrains Mono", min: 100, max: 800 },
-} as const;
-
 const genericFontSet = new Set<string>(genericFontFamilies);
-
-const underlineStyleSet = new Set<string>(underlineStyles);
-
-function webFontFor(name: string) {
-  const key = name.trim().toLowerCase();
-
-  return webFontFamilies.find(
-    (family) => family.toLowerCase() === key || webFontSpecs[family].label.toLowerCase() === key,
-  );
-}
 
 function reject(reason: string): RemoteInvalidEdit {
   return new RemoteInvalidEdit({ reason });
@@ -264,32 +243,6 @@ function ancestry(scene: PureScene, parent: LayerId | null): Layer[] {
   }
 
   return ancestors;
-}
-
-function borderInsets(border: Border | undefined) {
-  const stroke = visibleStroke(border);
-
-  if (stroke === undefined || stroke.placement === "outside") {
-    return { top: 0, right: 0, bottom: 0, left: 0 };
-  }
-
-  const width = (edge: number) =>
-    stroke.placement === "center" ? Math.floor(edge / 2) : Math.max(0, edge);
-
-  const sides = stroke.sides;
-
-  if (sides === undefined) {
-    const inset = width(stroke.width);
-
-    return { top: inset, right: inset, bottom: inset, left: inset };
-  }
-
-  return {
-    top: width(stroke.width),
-    right: width(sides.right.width),
-    bottom: width(sides.bottom.width),
-    left: width(sides.left.width),
-  };
 }
 
 function contentOffset(layer: Layer): Point {
@@ -593,163 +546,39 @@ function wildcardMatches(pattern: string, value: string): boolean {
   return offset + end.length <= target.length;
 }
 
-function parseHexColor(
-  lower: string,
-): { readonly color: string; readonly opacity: number } | undefined {
-  if (/^#[0-9a-f]{6}$/.test(lower)) return { color: lower, opacity: 1 };
+// Stands in for pixels that only a browser can rasterize.
+const unrenderedShader = 'url("data:image/png;base64,';
 
-  if (/^#[0-9a-f]{3}$/.test(lower)) {
-    const r = lower.charAt(1);
-    const g = lower.charAt(2);
-    const b = lower.charAt(3);
+const savedStyleHost: StyleHost = {
+  shader: () => ({
+    backgroundImage: unrenderedShader,
+    backgroundSize: "100% 100%",
+    backgroundRepeat: "no-repeat",
+    backgroundPosition: "center",
+    backgroundOrigin: "border-box",
+  }),
+  fontFamily: (family) =>
+    isGoogleFamily(family) ? '"' + googleFamilyName(family) + '"' : fontStack(family),
+};
 
-    return { color: "#" + r + r + g + g + b + b, opacity: 1 };
-  }
+/**
+ * The part of a saved value that is certain without a browser. Undefined means all of it is.
+ * An installed copy of a Google family and the catalog's fallback both change its stack.
+ */
+function certainPrefix(node: Layer, name: string, value: string): string | undefined {
+  if (name === "font-family" && isGoogleFamily(typographyOf(node).family)) return '"';
 
-  if (/^#[0-9a-f]{8}$/.test(lower)) {
-    return { color: lower.slice(0, 7), opacity: Number.parseInt(lower.slice(7, 9), 16) / 255 };
-  }
+  const shader = name === "background-image" ? value.indexOf(unrenderedShader) : -1;
 
-  if (/^#[0-9a-f]{4}$/.test(lower)) {
-    const r = lower.charAt(1);
-    const g = lower.charAt(2);
-    const b = lower.charAt(3);
-    const a = lower.charAt(4);
-
-    return {
-      color: "#" + r + r + g + g + b + b,
-      opacity: Number.parseInt(a + a, 16) / 255,
-    };
-  }
-
-  return undefined;
+  return shader < 0 ? undefined : value.slice(0, shader + unrenderedShader.length);
 }
 
-function byteHex(channel: number): string {
-  return Math.round(channel).toString(16).padStart(2, "0");
-}
+/** Whether a pattern can match some completion of a partly known value. */
+function mayMatch(pattern: string, prefix: string): boolean {
+  const known = prefix.toLowerCase();
+  const start = pattern.toLowerCase().split("*")[0] ?? "";
 
-function importPureColor(
-  value: string,
-): { readonly color: string; readonly opacity: number } | undefined {
-  const lower = value.trim().toLowerCase();
-
-  if (lower === "" || lower === "currentcolor") return undefined;
-
-  if (lower === "transparent") return { color: "#000000", opacity: 0 };
-
-  if (lower.startsWith("#")) return parseHexColor(lower);
-
-  const comma =
-    /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})(?:\s*,\s*(\d+(?:\.\d+)?|\.\d+)(%?))?\s*\)$/.exec(
-      lower,
-    );
-
-  const spaced =
-    comma ??
-    /^rgba?\(\s*(\d{1,3})\s+(\d{1,3})\s+(\d{1,3})(?:\s*\/\s*(\d+(?:\.\d+)?|\.\d+)(%?))?\s*\)$/.exec(
-      lower,
-    );
-
-  if (spaced !== null) {
-    const r = Number(spaced[1]);
-    const g = Number(spaced[2]);
-    const b = Number(spaced[3]);
-    const rawAlpha = spaced[4] === undefined ? 1 : Number(spaced[4]);
-    const opacity = spaced[5] === "%" ? rawAlpha / 100 : rawAlpha;
-
-    if (r > 255 || g > 255 || b > 255 || !Number.isFinite(opacity) || opacity < 0 || opacity > 1) {
-      return undefined;
-    }
-
-    return { color: "#" + byteHex(r) + byteHex(g) + byteHex(b), opacity };
-  }
-
-  if (lower.startsWith("color(display-p3 ")) {
-    const match =
-      /^color\(display-p3 ([\d.e+-]+) ([\d.e+-]+) ([\d.e+-]+)(?: \/ ([\d.e+-]+))?\)$/.exec(lower);
-
-    if (match === null) return undefined;
-    const r = Number(match[1]);
-    const g = Number(match[2]);
-    const b = Number(match[3]);
-    const opacity = Number(match[4] ?? 1);
-
-    if (![r, g, b, opacity].every((component) => component >= 0 && component <= 1)) {
-      return undefined;
-    }
-
-    return { color: displayP3([r, g, b]), opacity };
-  }
-
-  return undefined;
-}
-
-function savedLayerStyleMap(node: Layer): Map<string, string> {
-  const map = new Map<string, string>();
-  map.set("width", String(node.width) + "px");
-  map.set("height", String(node.height) + "px");
-  map.set("left", String(node.x) + "px");
-  map.set("top", String(node.y) + "px");
-  map.set("opacity", String(node.opacity));
-
-  if (Predicate.isString(node.fill) && node.fillEnabled !== false) {
-    map.set(node.kind === "Text" ? "color" : "background-color", node.fill);
-  }
-
-  if (node.kind === "Text") {
-    const type = typographyOf(node);
-    map.set("font-size", String(node.fontSize) + "px");
-    map.set("font-family", type.family);
-    map.set("font-weight", String(type.weight));
-    map.set("font-style", type.italic === true ? "italic" : "normal");
-    map.set("text-align", type.align);
-    map.set("text-transform", type.transform);
-    map.set("text-decoration", type.decoration);
-  }
-
-  if (node.kind === "Frame" && node.layout !== undefined) {
-    const dir = node.layout.direction;
-
-    if (dir === "row" || dir === "column") {
-      map.set("display", "flex");
-      map.set("flex-direction", dir);
-      map.set("gap", String(node.layout.gap) + "px");
-    } else if (dir === "grid") {
-      map.set("display", "grid");
-      map.set("gap", String(node.layout.gap) + "px");
-    }
-  }
-
-  const border = visibleStroke(node.border);
-
-  if (border !== undefined) {
-    map.set("border-color", border.color);
-    map.set("border-width", String(border.width) + "px");
-    map.set("border-style", border.style ?? "solid");
-    map.set(
-      "border",
-      String(border.width) + "px " + (border.style ?? "solid") + " " + border.color,
-    );
-  }
-
-  if (Predicate.isNumber(node.radius)) {
-    map.set("border-radius", String(node.radius) + "px");
-  } else {
-    map.set(
-      "border-radius",
-      String(node.radius.topLeft) +
-        "px " +
-        String(node.radius.topRight) +
-        "px " +
-        String(node.radius.bottomRight) +
-        "px " +
-        String(node.radius.bottomLeft) +
-        "px",
-    );
-  }
-
-  return map;
+  return start.startsWith(known) || (pattern.includes("*") && known.startsWith(start));
 }
 
 function describeShaderParam(param: ShaderParamDef): Schema.JsonObject {
@@ -832,7 +661,7 @@ function describeShaders(
   return { groups, shaders };
 }
 
-function describeFontFamilyServer(family: string): Schema.JsonObject {
+const describeFontFamily = Effect.fnUntraced(function* (family: string) {
   const raw = family
     .trim()
     .replace(/^(["'])(.*)\1$/, "$2")
@@ -843,36 +672,35 @@ function describeFontFamilyServer(family: string): Schema.JsonObject {
   const canonical = webFontFor(requested);
 
   if (canonical !== undefined) {
-    const spec = webFontSpecs[canonical];
-    const weightRange = String(spec.min) + " " + String(spec.max);
+    const { min, max } = webFonts[canonical];
+    const weight = String(min) + " " + String(max);
 
     return {
       family: canonical,
       source: "web",
       faces: [
-        { style: "normal", weight: weightRange },
-        { style: "italic", weight: weightRange },
+        { style: "normal", weight },
+        { style: "italic", weight },
       ],
       localFontsChecked: false,
     };
   }
 
   if (genericFontSet.has(key)) {
-    return {
-      family: key,
-      source: "generic",
-      faces: [],
-      localFontsChecked: false,
-    };
+    return { family: key, source: "generic", faces: [], localFontsChecked: false };
   }
 
-  return {
-    family: requested,
-    source: "missing",
-    faces: [],
-    localFontsChecked: false,
-  };
-}
+  if (googleFamilyOf(requested) !== undefined) {
+    return yield* new BrowserRequired({
+      tool: "get_font_family_info",
+      requires: "Google Fonts catalog",
+      message:
+        "Only an open editor carries the Google Fonts catalog. The server knows the bundled and generic families. Setting fontFamily to a Google family name still works here.",
+    });
+  }
+
+  return { family: requested, source: "missing", faces: [], localFontsChecked: false };
+});
 
 /**
  * Execute any read-only MCP tool against a normalized `DesignFile` with no browser open.
@@ -929,7 +757,7 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
           "get_jsx_component requires a browser DOM environment and layout measurement to emit accurate TSX component modules.",
       });
     case "get_font_family_info":
-      return { data: describeFontFamilyServer(call.arguments.family) };
+      return { data: yield* describeFontFamily(call.arguments.family) };
     case "list_shaders":
       return { data: describeShaders(call.arguments) };
     case "get_tokens": {
@@ -1016,6 +844,20 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
           ? bindingReader(design)
           : undefined;
 
+      const engineColor = query.filters?.find(
+        ({ styleValue }) =>
+          styleValue !== undefined && !styleValue.includes("*") && needsColorEngine(styleValue),
+      );
+
+      if (engineColor !== undefined) {
+        return yield* new BrowserRequired({
+          tool: "find_nodes",
+          requires: "browser CSS color parser",
+          message:
+            "Matching this color requires a browser CSS parser. Search for its hexadecimal value instead.",
+        });
+      }
+
       const preparedFilters = query.filters?.map((filter) => {
         const key = (filter.styleName ?? "*").replace(
           /[A-Z]/g,
@@ -1023,7 +865,7 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
         );
 
         const value = filter.styleValue ?? "*";
-        const paint = value.includes("*") ? undefined : importPureColor(value);
+        const paint = value.includes("*") ? undefined : parseCssColor(value);
 
         return {
           key,
@@ -1114,7 +956,12 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
           const matchedStyles: Schema.JsonObject[] = [];
 
           if (preparedFilters !== undefined) {
-            const candidates = savedLayerStyleMap(item);
+            const candidates = savedStyles(
+              item,
+              item.parent === null ? undefined : byId.get(item.parent),
+              savedStyleHost,
+            );
+
             const found = new Map<string, string>();
             let allMatched = true;
 
@@ -1123,6 +970,19 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
 
               for (const [name, raw] of candidates) {
                 if (!wildcardMatches(key, name)) continue;
+                const prefix = certainPrefix(item, name, raw);
+
+                if (prefix !== undefined) {
+                  if (!mayMatch(value, prefix)) continue;
+
+                  return yield* new BrowserRequired({
+                    tool: "find_nodes",
+                    requires: "browser renderer",
+                    message:
+                      "This filter could match a rendered shader image or a Google font stack, which only an open editor resolves. Name another styleName, or a styleValue that excludes them.",
+                  });
+                }
+
                 const fragment = name === "border" ? candidates.get("border-color") : raw;
 
                 if (wildcardMatches(value, raw)) {
@@ -1330,820 +1190,49 @@ export const executeServerReadTool = Effect.fn("mcp.server.read")(function* (
   return call satisfies never;
 });
 
-/* ---------- Pure style patching (mirrors apps/editor/src/mcp-style.ts) ---------- */
+/* ---------- Style and text planning ---------- */
 
-type StyleProperty =
-  | "width"
-  | "height"
-  | "left"
-  | "top"
-  | "fontSize"
-  | "opacity"
-  | "backgroundColor"
-  | "color"
-  | "transform"
-  | "fontFamily"
-  | "fontWeight"
-  | "fontStyle"
-  | "fontOpticalSizing"
-  | "fontVariationSettings"
-  | "fontFeatureSettings"
-  | "textDecoration"
-  | "textDecorationColor"
-  | "textDecorationThickness"
-  | "textUnderlineOffset"
-  | "textDecorationStyle";
+/** Apply the shared style rules, reporting colors that only a browser can evaluate. */
+function serverStylePatch(tool: string, layer: Layer, styles: Parameters<typeof stylePatch>[1]) {
+  return stylePatch(layer, styles, parseCssColor).pipe(
+    Effect.mapError(({ property }) => {
+      const value = styles[property];
 
-type StyleValue = string | number;
-
-const styleProperties: ReadonlyMap<string, StyleProperty> = new Map([
-  ["width", "width"],
-  ["height", "height"],
-  ["left", "left"],
-  ["top", "top"],
-  ["fontSize", "fontSize"],
-  ["font-size", "fontSize"],
-  ["opacity", "opacity"],
-  ["backgroundColor", "backgroundColor"],
-  ["background-color", "backgroundColor"],
-  ["color", "color"],
-  ["fontFamily", "fontFamily"],
-  ["font-family", "fontFamily"],
-  ["fontWeight", "fontWeight"],
-  ["font-weight", "fontWeight"],
-  ["transform", "transform"],
-  ["fontStyle", "fontStyle"],
-  ["font-style", "fontStyle"],
-  ["fontOpticalSizing", "fontOpticalSizing"],
-  ["font-optical-sizing", "fontOpticalSizing"],
-  ["fontVariationSettings", "fontVariationSettings"],
-  ["font-variation-settings", "fontVariationSettings"],
-  ["fontFeatureSettings", "fontFeatureSettings"],
-  ["font-feature-settings", "fontFeatureSettings"],
-  ["textDecoration", "textDecoration"],
-  ["text-decoration", "textDecoration"],
-  ["textDecorationLine", "textDecoration"],
-  ["text-decoration-line", "textDecoration"],
-  ["textDecorationColor", "textDecorationColor"],
-  ["text-decoration-color", "textDecorationColor"],
-  ["textDecorationThickness", "textDecorationThickness"],
-  ["text-decoration-thickness", "textDecorationThickness"],
-  ["textUnderlineOffset", "textUnderlineOffset"],
-  ["text-underline-offset", "textUnderlineOffset"],
-  ["textDecorationStyle", "textDecorationStyle"],
-  ["text-decoration-style", "textDecorationStyle"],
-]);
-
-type Corner = keyof Exclude<Layer["radius"], number>;
-
-const radiusProperties: ReadonlyMap<string, Corner | "all"> = new Map([
-  ["borderRadius", "all"],
-  ["border-radius", "all"],
-  ["borderTopLeftRadius", "topLeft"],
-  ["border-top-left-radius", "topLeft"],
-  ["borderTopRightRadius", "topRight"],
-  ["border-top-right-radius", "topRight"],
-  ["borderBottomRightRadius", "bottomRight"],
-  ["border-bottom-right-radius", "bottomRight"],
-  ["borderBottomLeftRadius", "bottomLeft"],
-  ["border-bottom-left-radius", "bottomLeft"],
-]);
-
-type OutlineProperty =
-  | "outline"
-  | "outlineWidth"
-  | "outlineStyle"
-  | "outlineColor"
-  | "outlineOffset";
-
-const outlineProperties: ReadonlyMap<string, OutlineProperty> = new Map([
-  ["outline", "outline"],
-  ["outlineWidth", "outlineWidth"],
-  ["outline-width", "outlineWidth"],
-  ["outlineStyle", "outlineStyle"],
-  ["outline-style", "outlineStyle"],
-  ["outlineColor", "outlineColor"],
-  ["outline-color", "outlineColor"],
-  ["outlineOffset", "outlineOffset"],
-  ["outline-offset", "outlineOffset"],
-]);
-
-type FilterInput = { readonly target: FilterTarget; readonly legacyBlur: boolean };
-
-const filterProperties: ReadonlyMap<string, FilterInput> = new Map([
-  ["filter", { target: "layer", legacyBlur: false }],
-  ["backdropFilter", { target: "backdrop", legacyBlur: false }],
-  ["backdrop-filter", { target: "backdrop", legacyBlur: false }],
-  ["WebkitBackdropFilter", { target: "backdrop", legacyBlur: false }],
-  ["-webkit-backdrop-filter", { target: "backdrop", legacyBlur: false }],
-  ["blur", { target: "layer", legacyBlur: true }],
-  ["backdropBlur", { target: "backdrop", legacyBlur: true }],
-]);
-
-const pixelPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i;
-
-const decimalPattern = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/;
-
-const isColor = Schema.is(Color);
-
-const isLocalFamily = Schema.is(LocalFamily);
-
-const decodeAxes = Schema.decodeUnknownOption(FontAxes);
-
-const decodeFeatures = Schema.decodeUnknownOption(FontFeatures);
-
-const weightPattern = /^[1-9]\d*$/;
-
-function normalizeZero(value: number): number {
-  return Object.is(value, -0) ? 0 : value;
+      return /^outline(?:-?color)?$/i.test(property) &&
+        Predicate.isString(value) &&
+        needsColorEngine(value)
+        ? new BrowserRequired({
+            tool,
+            requires: "browser CSS color parser",
+            message:
+              "Evaluating this color requires a browser CSS parser. Pass a hexadecimal, rgb(), display-p3 or named color instead.",
+          })
+        : new RemoteInvalidStyle({ property });
+    }),
+  );
 }
 
-function parsePixel(value: StyleValue): number | undefined {
-  if (Predicate.isNumber(value)) return Number.isFinite(value) ? normalizeZero(value) : undefined;
-  const match = pixelPattern.exec(value.trim());
+const serverTextContent = Effect.fnUntraced(function* (html: string) {
+  const content = readBreakText(html);
 
-  if (match?.[1] === undefined) return undefined;
-  const parsed = Number.parseFloat(match[1]);
-
-  return Number.isFinite(parsed) ? normalizeZero(parsed) : undefined;
-}
-
-function parseRadius(parts: readonly (string | number)[]): Layer["radius"] | undefined {
-  if (parts.length < 1 || parts.length > 4) return undefined;
-  const values: number[] = [];
-
-  for (const part of parts) {
-    const px = parsePixel(part);
-
-    if (px === undefined || px < 0) return undefined;
-    values.push(px);
+  switch (content.kind) {
+    case "text":
+      return content.text;
+    case "markup":
+      return yield* reject("Use escaped text and br elements");
+    case "unknownEntity":
+      return yield* new BrowserRequired({
+        tool: "set_text_content",
+        requires: "browser HTML parser",
+        message:
+          "Resolving the character reference &" +
+          content.name +
+          "; requires a browser HTML parser. Write the character itself, or escape a literal ampersand as &amp;.",
+      });
   }
 
-  const [a, b, c, d] = values;
-
-  if (a === undefined) return undefined;
-
-  if (values.length === 1) return a;
-
-  const topRight = b ?? a;
-  const bottomRight = c ?? a;
-  const bottomLeft = d ?? topRight;
-
-  if (a === topRight && a === bottomRight && a === bottomLeft) return a;
-
-  return { topLeft: a, topRight, bottomRight, bottomLeft };
-}
-
-function expandedCorners(radius: Layer["radius"]): Exclude<Layer["radius"], number> {
-  if (Predicate.isNumber(radius)) {
-    return { topLeft: radius, topRight: radius, bottomRight: radius, bottomLeft: radius };
-  }
-
-  return radius;
-}
-
-function parseOutlineShorthand(raw: string): Outline | null | undefined {
-  const trimmed = raw.trim();
-
-  if (trimmed === "" || trimmed.toLowerCase() === "none") return null;
-
-  const tokens = trimmed.split(/\s+/);
-  let width: number | undefined;
-  let style: Outline["style"] | undefined;
-  let color: { readonly color: string; readonly opacity: number } | undefined;
-
-  for (const token of tokens) {
-    const lower = token.toLowerCase();
-
-    if (lower === "none") return null;
-
-    if (style === undefined) {
-      const matchedStyle = outlineStyles.find((candidate) => candidate === lower);
-
-      if (matchedStyle !== undefined) {
-        style = matchedStyle;
-        continue;
-      }
-    }
-
-    if (width === undefined) {
-      const px = parsePixel(token);
-
-      if (px !== undefined && px >= 0) {
-        width = px;
-        continue;
-      }
-    }
-
-    if (color === undefined) {
-      const parsedColor = importPureColor(token);
-
-      if (parsedColor !== undefined) {
-        color = parsedColor;
-        continue;
-      }
-    }
-
-    return undefined;
-  }
-
-  if (width === undefined && style === undefined && color === undefined) return undefined;
-  const finalWidth = width ?? 1;
-
-  return {
-    width: finalWidth,
-    style: style ?? "solid",
-    color: color?.color ?? "#000000",
-    opacity: color?.opacity ?? 1,
-    enabled: finalWidth > 0,
-  };
-}
-
-function fixedDimensions(
-  layer: Layer,
-  width: number | undefined,
-  height: number | undefined,
-): Patch {
-  let patch: Patch = {};
-
-  if (width !== undefined) {
-    patch = { ...patch, width };
-
-    if (layer.widthSizing !== undefined) {
-      patch = { ...patch, widthSizing: { ...layer.widthSizing, mode: "fixed" } };
-    }
-  }
-
-  if (height !== undefined) {
-    patch = { ...patch, height };
-
-    if (layer.heightSizing !== undefined) {
-      patch = { ...patch, heightSizing: { ...layer.heightSizing, mode: "fixed" } };
-    }
-  }
-
-  return patch;
-}
-
-function freezeFill(
-  layer: Layer,
-): Partial<Pick<Layer, "width" | "height" | "widthSizing" | "heightSizing">> {
-  let patch: Partial<Pick<Layer, "width" | "height" | "widthSizing" | "heightSizing">> = {};
-
-  if (layer.widthSizing?.mode === "fill") {
-    patch = { ...patch, width: layer.width, widthSizing: { ...layer.widthSizing, mode: "fixed" } };
-  }
-
-  if (layer.heightSizing?.mode === "fill") {
-    patch = {
-      ...patch,
-      height: layer.height,
-      heightSizing: { ...layer.heightSizing, mode: "fixed" },
-    };
-  }
-
-  return patch;
-}
-
-function parseOpacity(value: StyleValue): number | undefined {
-  let parsed: number;
-
-  if (Predicate.isNumber(value)) {
-    parsed = value;
-  } else {
-    const trimmed = value.trim();
-
-    if (!decimalPattern.test(trimmed)) return undefined;
-    parsed = Number.parseFloat(trimmed);
-  }
-
-  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) return undefined;
-
-  return normalizeZero(parsed);
-}
-
-function parsePaint(value: StyleValue): string | undefined {
-  if (Predicate.isNumber(value)) return undefined;
-  const trimmed = value.trim();
-
-  if (!isColor(trimmed)) return undefined;
-
-  return trimmed.toLowerCase();
-}
-
-function parseFontFamily(value: StyleValue): Typography["family"] | undefined {
-  if (Predicate.isNumber(value)) return undefined;
-
-  const trimmed = value
-    .trim()
-    .replace(/^(['"])(.*)\1$/, "$2")
-    .trim();
-
-  if (trimmed === "") return undefined;
-
-  const web = webFontFor(trimmed);
-
-  if (web !== undefined) return web;
-  const lower = trimmed.toLowerCase();
-
-  for (const generic of genericFontFamilies) {
-    if (generic === lower && genericFontSet.has(lower)) return generic;
-  }
-
-  if (isLocalFamily(trimmed)) return trimmed;
-
-  return googleFamilyOf(trimmed);
-}
-
-function parseFontWeight(value: StyleValue): number | undefined {
-  if (Predicate.isNumber(value)) {
-    return Number.isInteger(value) && value >= 1 && value <= 1000 ? value : undefined;
-  }
-
-  const trimmed = value.trim().toLowerCase();
-
-  if (trimmed === "normal") return 400;
-
-  if (trimmed === "bold") return 700;
-
-  if (!weightPattern.test(trimmed)) return undefined;
-  const parsed = Number.parseInt(trimmed, 10);
-
-  return Number.isInteger(parsed) && parsed >= 1 && parsed <= 1000 ? parsed : undefined;
-}
-
-function parseVariationSettings(value: StyleValue) {
-  if (Predicate.isNumber(value)) return undefined;
-  const trimmed = value.trim();
-
-  if (trimmed.toLowerCase() === "normal") return { kind: "clear" } as const;
-
-  if (trimmed === "") return undefined;
-  const record: Record<string, number> = {};
-
-  for (const part of trimmed.split(",")) {
-    const match = /^\s*["']([^"']{4})["']\s+([+-]?(?:\d+(?:\.\d+)?|\.\d+))\s*$/.exec(part);
-
-    if (match?.[1] === undefined || match[2] === undefined) return undefined;
-    const num = Number.parseFloat(match[2]);
-
-    if (!Number.isFinite(num)) return undefined;
-    record[match[1]] = normalizeZero(num);
-  }
-
-  if (Object.keys(record).length === 0) return undefined;
-  const decoded = decodeAxes(record);
-
-  return Option.isSome(decoded) ? ({ kind: "set", axes: decoded.value } as const) : undefined;
-}
-
-function parseFeatureSettings(value: StyleValue) {
-  if (Predicate.isNumber(value)) return undefined;
-  const trimmed = value.trim();
-
-  if (trimmed.toLowerCase() === "normal") return { kind: "clear" } as const;
-
-  if (trimmed === "") return undefined;
-  const record: Record<string, number> = {};
-
-  for (const part of trimmed.split(",")) {
-    const match = /^\s*["']([^"']{4})["'](?:\s+(on|off|\d+))?\s*$/i.exec(part);
-
-    if (match?.[1] === undefined) return undefined;
-    const rawVal = match[2]?.toLowerCase();
-
-    const num =
-      rawVal === undefined || rawVal === "on"
-        ? 1
-        : rawVal === "off"
-          ? 0
-          : Number.parseInt(rawVal, 10);
-
-    if (!Number.isInteger(num)) return undefined;
-    record[match[1]] = num;
-  }
-
-  if (Object.keys(record).length === 0) return undefined;
-  const decoded = decodeFeatures(record);
-
-  return Option.isSome(decoded) ? ({ kind: "set", features: decoded.value } as const) : undefined;
-}
-
-function updateUnderline(
-  current: Typography,
-  updater: (underline: TextUnderline) => TextUnderline,
-): Patch {
-  const next = updater(current.underline ?? {});
-  const base = Struct.omit(current, ["underline"]);
-
-  return {
-    typography: Object.keys(next).length > 0 ? { ...base, underline: next } : base,
-  };
-}
-
-function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Patch | undefined {
-  if (key === "color" || key === "backgroundColor") {
-    if ((key === "color") !== (layer.kind === "Text") || layer.group === true) return undefined;
-    const fill = parsePaint(value);
-
-    if (fill === undefined) return undefined;
-
-    return layer.fillEnabled === false ? { fill, fillEnabled: true } : { fill };
-  }
-
-  if (key === "opacity") {
-    const opacity = parseOpacity(value);
-
-    return opacity === undefined ? undefined : { opacity };
-  }
-
-  if (key === "fontFamily") {
-    const family = parseFontFamily(value);
-
-    if (layer.kind !== "Text" || family === undefined) return undefined;
-
-    return { typography: { ...typographyOf(layer), family } };
-  }
-
-  if (key === "fontWeight") {
-    const weight = parseFontWeight(value);
-
-    if (layer.kind !== "Text" || weight === undefined) return undefined;
-
-    return { bold: weight >= 700, typography: { ...typographyOf(layer), weight } };
-  }
-
-  if (key === "transform") {
-    if (Predicate.isNumber(value)) return undefined;
-    const parsed = parseLayerTransformCss(value);
-
-    return parsed === undefined
-      ? undefined
-      : { rotation: parsed.rotation, flipX: parsed.flipX, flipY: parsed.flipY };
-  }
-
-  if (key === "fontStyle") {
-    if (layer.kind !== "Text" || Predicate.isNumber(value)) return undefined;
-    const trimmed = value.trim().toLowerCase();
-
-    if (trimmed !== "normal" && trimmed !== "italic") return undefined;
-
-    return { typography: { ...typographyOf(layer), italic: trimmed === "italic" } };
-  }
-
-  if (key === "fontOpticalSizing") {
-    if (layer.kind !== "Text" || Predicate.isNumber(value)) return undefined;
-    const trimmed = value.trim().toLowerCase();
-
-    if (trimmed !== "auto" && trimmed !== "none") return undefined;
-
-    return { typography: { ...typographyOf(layer), opticalSizing: trimmed } };
-  }
-
-  if (key === "fontVariationSettings") {
-    const parsed = parseVariationSettings(value);
-
-    if (layer.kind !== "Text" || parsed === undefined) return undefined;
-    const base = Struct.omit(typographyOf(layer), ["axes"]);
-
-    return { typography: parsed.kind === "clear" ? base : { ...base, axes: parsed.axes } };
-  }
-
-  if (key === "fontFeatureSettings") {
-    const parsed = parseFeatureSettings(value);
-
-    if (layer.kind !== "Text" || parsed === undefined) return undefined;
-    const base = Struct.omit(typographyOf(layer), ["features"]);
-
-    return { typography: parsed.kind === "clear" ? base : { ...base, features: parsed.features } };
-  }
-
-  if (key === "textDecoration") {
-    if (layer.kind !== "Text" || Predicate.isNumber(value)) return undefined;
-    const trimmed = value.trim().toLowerCase();
-
-    if (trimmed !== "none" && trimmed !== "underline" && trimmed !== "line-through") {
-      return undefined;
-    }
-
-    return { typography: { ...typographyOf(layer), decoration: trimmed } };
-  }
-
-  if (key === "textDecorationColor") {
-    if (layer.kind !== "Text" || Predicate.isNumber(value)) return undefined;
-    const trimmed = value.trim().toLowerCase();
-
-    if (trimmed === "auto" || trimmed === "currentcolor") {
-      return updateUnderline(typographyOf(layer), (u) => Struct.omit(u, ["color"]));
-    }
-
-    const color = parsePaint(value);
-
-    if (color === undefined) return undefined;
-
-    return updateUnderline(typographyOf(layer), (u) => ({ ...u, color }));
-  }
-
-  if (key === "textDecorationThickness") {
-    if (layer.kind !== "Text") return undefined;
-
-    if (Predicate.isString(value) && value.trim().toLowerCase() === "auto") {
-      return updateUnderline(typographyOf(layer), (u) => Struct.omit(u, ["thickness"]));
-    }
-
-    const px = parsePixel(value);
-
-    if (
-      px === undefined ||
-      px < underlineBounds.thicknessMin ||
-      px > underlineBounds.thicknessMax
-    ) {
-      return undefined;
-    }
-
-    return updateUnderline(typographyOf(layer), (u) => ({ ...u, thickness: px }));
-  }
-
-  if (key === "textUnderlineOffset") {
-    if (layer.kind !== "Text") return undefined;
-
-    if (Predicate.isString(value) && value.trim().toLowerCase() === "auto") {
-      return updateUnderline(typographyOf(layer), (u) => Struct.omit(u, ["offset"]));
-    }
-
-    const px = parsePixel(value);
-
-    if (px === undefined || px < underlineBounds.offsetMin || px > underlineBounds.offsetMax) {
-      return undefined;
-    }
-
-    return updateUnderline(typographyOf(layer), (u) => ({ ...u, offset: px }));
-  }
-
-  if (key === "textDecorationStyle") {
-    if (layer.kind !== "Text" || Predicate.isNumber(value)) return undefined;
-    const trimmed = value.trim().toLowerCase();
-
-    const matched = underlineStyles.find(
-      (item) => item === trimmed && underlineStyleSet.has(trimmed),
-    );
-
-    if (matched === undefined) return undefined;
-
-    return updateUnderline(typographyOf(layer), (u) => ({ ...u, style: matched }));
-  }
-
-  const px = parsePixel(value);
-
-  if (px === undefined) return undefined;
-
-  switch (key) {
-    case "width":
-      return px > 0 ? fixedDimensions(layer, px, undefined) : undefined;
-    case "height":
-      return px > 0 ? fixedDimensions(layer, undefined, px) : undefined;
-    case "left":
-      return { x: px };
-    case "top":
-      return { y: px };
-    case "fontSize":
-      return layer.kind === "Text" && px > 0 ? { fontSize: px } : undefined;
-  }
-
-  return key satisfies never;
-}
-
-function parseFilterUpdate(
-  raw: StyleValue,
-  input: FilterInput,
-): readonly LayerFilter[] | undefined {
-  if (input.legacyBlur) {
-    const px = parsePixel(raw);
-
-    if (px === undefined || px < 0) return undefined;
-
-    return px > 0 ? [blurFilter(px, input.target, true)] : [];
-  }
-
-  if (Predicate.isNumber(raw)) return undefined;
-  const parsed = parseFilterCss(raw, input.target);
-
-  if (parsed === undefined || parsed.unsupported) return undefined;
-
-  return parsed.filters;
-}
-
-function stylePatch(
-  layer: Layer,
-  styles: Readonly<Record<string, StyleValue>>,
-): Effect.Effect<Patch, RemoteInvalidStyle> {
-  const seen = new Set<StyleProperty>();
-  const corners = new Set<Corner | "all">();
-  const filterTargetsSeen = new Set<FilterTarget>();
-  const outlinePropsSeen = new Set<OutlineProperty>();
-  const patch: Patch = {};
-
-  for (const [property, raw] of Object.entries(styles)) {
-    const outlineProp = outlineProperties.get(property);
-
-    if (outlineProp !== undefined) {
-      if (layer.group === true || outlinePropsSeen.has(outlineProp)) {
-        return Effect.fail(new RemoteInvalidStyle({ property }));
-      }
-
-      const current = patch.outline ?? outlineOf(layer.outline);
-
-      if (outlineProp === "outline") {
-        if (Predicate.isNumber(raw)) return Effect.fail(new RemoteInvalidStyle({ property }));
-        const parsed = parseOutlineShorthand(raw);
-
-        if (parsed === undefined) return Effect.fail(new RemoteInvalidStyle({ property }));
-
-        let next: Outline = parsed ?? { ...current, width: 0, enabled: false };
-
-        if (parsed !== null && current.offset !== undefined && current.offset !== 0) {
-          next = { ...next, offset: current.offset };
-        }
-
-        Object.assign(patch, { outline: next });
-      } else if (outlineProp === "outlineWidth") {
-        const px = parsePixel(raw);
-
-        if (px === undefined || px < 0) return Effect.fail(new RemoteInvalidStyle({ property }));
-        Object.assign(patch, { outline: { ...current, width: px, enabled: px > 0 } });
-      } else if (outlineProp === "outlineStyle") {
-        if (Predicate.isNumber(raw)) return Effect.fail(new RemoteInvalidStyle({ property }));
-        const lower = raw.trim().toLowerCase();
-
-        if (lower === "none") {
-          Object.assign(patch, { outline: { ...current, enabled: false } });
-        } else {
-          const matched = outlineStyles.find((candidate) => candidate === lower);
-
-          if (matched === undefined) return Effect.fail(new RemoteInvalidStyle({ property }));
-          Object.assign(patch, { outline: { ...current, style: matched } });
-        }
-      } else if (outlineProp === "outlineColor") {
-        if (Predicate.isNumber(raw)) return Effect.fail(new RemoteInvalidStyle({ property }));
-        const parsed = importPureColor(raw);
-
-        if (parsed === undefined) return Effect.fail(new RemoteInvalidStyle({ property }));
-        Object.assign(patch, {
-          outline: { ...current, color: parsed.color, opacity: parsed.opacity },
-        });
-      } else {
-        const px = parsePixel(raw);
-
-        if (px === undefined) return Effect.fail(new RemoteInvalidStyle({ property }));
-        Object.assign(patch, { outline: { ...current, offset: px } });
-      }
-
-      outlinePropsSeen.add(outlineProp);
-      continue;
-    }
-
-    const filterInput = filterProperties.get(property);
-
-    if (filterInput !== undefined) {
-      if (layer.group === true || filterTargetsSeen.has(filterInput.target)) {
-        return Effect.fail(new RemoteInvalidStyle({ property }));
-      }
-
-      const parsed = parseFilterUpdate(raw, filterInput);
-
-      if (parsed === undefined) return Effect.fail(new RemoteInvalidStyle({ property }));
-      const existing = patch.filters ?? layer.filters ?? [];
-      const preserved = existing.filter((entry) => entry.target !== filterInput.target);
-      Object.assign(patch, { filters: [...preserved, ...parsed] });
-      filterTargetsSeen.add(filterInput.target);
-      continue;
-    }
-
-    const corner = radiusProperties.get(property);
-
-    if (corner !== undefined) {
-      const parts = Predicate.isNumber(raw) ? [raw] : raw.trim().split(/\s+/);
-      const radius = parseRadius(parts);
-
-      if (
-        layer.kind === "Path" ||
-        layer.kind === "Ellipse" ||
-        layer.kind === "Text" ||
-        layer.group === true ||
-        corners.has("all") ||
-        corners.has(corner) ||
-        radius === undefined
-      ) {
-        return Effect.fail(new RemoteInvalidStyle({ property }));
-      }
-
-      if (corner === "all") {
-        if (corners.size > 0) return Effect.fail(new RemoteInvalidStyle({ property }));
-        Object.assign(patch, { radius });
-      } else {
-        if (parts.length !== 1 || !Predicate.isNumber(radius)) {
-          return Effect.fail(new RemoteInvalidStyle({ property }));
-        }
-
-        Object.assign(patch, {
-          radius: { ...expandedCorners(patch.radius ?? layer.radius), [corner]: radius },
-        });
-      }
-
-      corners.add(corner);
-      continue;
-    }
-
-    const key = styleProperties.get(property);
-
-    if (key === undefined || seen.has(key))
-      return Effect.fail(new RemoteInvalidStyle({ property }));
-    const change = propertyPatch({ ...layer, ...patch }, key, raw);
-
-    if (change === undefined) return Effect.fail(new RemoteInvalidStyle({ property }));
-    Object.assign(patch, change);
-    seen.add(key);
-  }
-
-  if (
-    seen.size === 0 &&
-    corners.size === 0 &&
-    filterTargetsSeen.size === 0 &&
-    outlinePropsSeen.size === 0
-  ) {
-    return Effect.fail(new RemoteInvalidStyle({ property: "styles" }));
-  }
-
-  return Effect.succeed(patch);
-}
-
-/* ---------- Pure escaped HTML + <br> text parser ---------- */
-
-const htmlNamedEntities: ReadonlyMap<string, string> = new Map([
-  ["amp", "&"],
-  ["lt", "<"],
-  ["gt", ">"],
-  ["quot", '"'],
-  ["apos", "'"],
-  ["nbsp", "\u00a0"],
-]);
-
-function decodeHtmlEntities(raw: string): string {
-  return raw.replace(/&(?:#x([0-9a-fA-F]+)|#(\d+)|([a-zA-Z]+));/g, (full, hex, dec, named) => {
-    if (Predicate.isString(hex)) {
-      const code = Number.parseInt(hex, 16);
-
-      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : full;
-    }
-
-    if (Predicate.isString(dec)) {
-      const code = Number.parseInt(dec, 10);
-
-      return Number.isFinite(code) && code >= 0 && code <= 0x10ffff
-        ? String.fromCodePoint(code)
-        : full;
-    }
-
-    if (Predicate.isString(named)) {
-      return htmlNamedEntities.get(named) ?? full;
-    }
-
-    return full;
-  });
-}
-
-function parsePureTextHtml(html: string): Effect.Effect<string, RemoteInvalidEdit> {
-  const tagPattern = /<[^>]*>/g;
-  let result = "";
-  let lastIndex = 0;
-
-  for (const match of html.matchAll(tagPattern)) {
-    const index = match.index;
-    const textChunk = html.slice(lastIndex, index);
-
-    if (textChunk.includes("<")) return Effect.fail(reject("Use escaped text and br elements"));
-    result += decodeHtmlEntities(textChunk);
-
-    const tag = match[0];
-
-    if (/^<br\s*\/?>$/i.test(tag)) {
-      result += "\n";
-    } else {
-      return Effect.fail(reject("Use escaped text and br elements"));
-    }
-
-    lastIndex = index + tag.length;
-  }
-
-  const tail = html.slice(lastIndex);
-
-  if (tail.includes("<")) return Effect.fail(reject("Use escaped text and br elements"));
-  result += decodeHtmlEntities(tail);
-
-  return Effect.succeed(result);
-}
+  return content satisfies never;
+});
 
 /* ---------- Pure token, shader, component, and move planners ---------- */
 
@@ -2486,6 +1575,11 @@ function topArtboardsFor(design: DesignFile, ids: readonly LayerId[]): readonly 
   return [...boards];
 }
 
+/** Settle an edit into a document that survives the room's normalization unchanged. */
+function settlePlan(before: DesignFile, design: DesignFile): DesignFile {
+  return design === before ? before : settleEdit(before, detachEditedTokens(before, design), false);
+}
+
 function summarizeChangedNodes(
   design: DesignFile,
   changed: readonly LayerId[],
@@ -2583,7 +1677,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
   }
 
   if (call.name === "create_tokens" || call.name === "set_tokens") {
-    const design = yield* planServerTokens(file, call);
+    const design = settlePlan(file, yield* planServerTokens(file, call));
 
     return {
       kind: "commit",
@@ -2597,7 +1691,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
   if (call.name === "create_page") {
     const pageId = PageId.make(crypto.randomUUID());
 
-    const design = changePage(file, {
+    const planned = changePage(file, {
       kind: "add",
       id: pageId,
       focus: "preserve",
@@ -2605,7 +1699,8 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       name: call.arguments.name ?? nextPageName(file.pages),
     });
 
-    if (design === file) return yield* reject("Could not add page");
+    if (planned === file) return yield* reject("Could not add page");
+    const design = settlePlan(file, planned);
 
     return {
       kind: "commit",
@@ -2617,9 +1712,11 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
   }
 
   if (call.name === "update_pages") {
-    const design = yield* updatePages(file, call.arguments.updates).pipe(
+    const planned = yield* updatePages(file, call.arguments.updates).pipe(
       Effect.mapError(({ reason }) => reject(reason)),
     );
+
+    const design = settlePlan(file, planned);
 
     return {
       kind: "commit",
@@ -2635,9 +1732,11 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       Predicate.isString(entry) ? entry : { ...entry, id: DividerId.make(crypto.randomUUID()) },
     );
 
-    const design = yield* arrangePages(file, order, call.arguments.removeDividerIds ?? []).pipe(
+    const planned = yield* arrangePages(file, order, call.arguments.removeDividerIds ?? []).pipe(
       Effect.mapError(({ reason }) => reject(reason)),
     );
+
+    const design = settlePlan(file, planned);
 
     return {
       kind: "commit",
@@ -2749,12 +1848,14 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       if (!changed.includes(update.nodeId)) changed.push(update.nodeId);
     }
 
+    const design = settleEdit(file, current, true);
+
     return {
       kind: "commit",
-      design: current,
-      data: { nodes: summarizeChangedNodes(current, changed), removed: [], measured: false },
-      activePageId: current.activePageId,
-      touchedBoards: topArtboardsFor(current, changed),
+      design,
+      data: { nodes: summarizeChangedNodes(design, changed), removed: [], measured: false },
+      activePageId: design.activePageId,
+      touchedBoards: topArtboardsFor(design, changed),
     } satisfies ServerEditPlan;
   }
 
@@ -2832,12 +1933,14 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       if (!changed.includes(nodeId)) changed.push(nodeId);
     }
 
+    const design = settleEdit(file, current, true);
+
     return {
       kind: "commit",
-      design: current,
-      data: { nodes: summarizeChangedNodes(current, changed), removed: [], measured: false },
-      activePageId: current.activePageId,
-      touchedBoards: topArtboardsFor(current, changed),
+      design,
+      data: { nodes: summarizeChangedNodes(design, changed), removed: [], measured: false },
+      activePageId: design.activePageId,
+      touchedBoards: topArtboardsFor(design, changed),
     } satisfies ServerEditPlan;
   }
 
@@ -2855,13 +1958,15 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
         owned.layer.componentLink !== undefined &&
         Equal.equals(owned.layer.componentLink, call.arguments.link));
 
-    const design = unchanged
+    const planned = unchanged
       ? file
       : yield* changeComponent(file, {
           kind: "link",
           id: owned.layer.id,
           link: call.arguments.link,
         }).pipe(Effect.mapError(({ reason }) => reject(reason)));
+
+    const design = settleEdit(file, planned, true);
 
     return {
       kind: "commit",
@@ -2946,6 +2051,10 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
                   children: new Map([...originScene.children, ...destScene.children]),
                 };
 
+          const grabbed = movableLayer(scene.byId, id, parent);
+
+          if (grabbed === undefined) return yield* reject("Invalid parent");
+
           if (needsLayoutMeasurementForReparent(scene, layer, parent)) {
             return yield* new BrowserRequired({
               tool: "move_nodes",
@@ -2955,9 +2064,6 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
             });
           }
 
-          const grabbed = movableLayer(scene.byId, id, parent);
-
-          if (grabbed === undefined) return yield* reject("Invalid parent");
           const anchor = relativePose(scene, grabbed, parent, { x: 0, y: 0 });
 
           const placements = new Map<LayerId, ReparentPlacement>([
@@ -3017,19 +2123,20 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
     });
 
     const changedIds = [...changed];
+    const settled = settlePlan(file, design);
 
     return {
       kind: "commit",
-      design,
+      design: settled,
       data: {
-        nodes: summarizeChangedNodes(design, changedIds),
+        nodes: summarizeChangedNodes(settled, changedIds),
         removed: [],
         measured: false,
         moves: resolved,
         affectedParents,
       },
-      activePageId: design.activePageId,
-      touchedBoards: topArtboardsFor(design, changedIds),
+      activePageId: settled.activePageId,
+      touchedBoards: topArtboardsFor(settled, changedIds),
     } satisfies ServerEditPlan;
   }
 
@@ -3099,7 +2206,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       }
 
       const frame = newLayer(freshLayerId(), "Frame", { x: 0, y: 0, width: 1, height: 1 });
-      const style = yield* stylePatch(frame, styles);
+      const style = yield* serverStylePatch(call.name, frame, styles);
 
       const hasResponsiveRoot = sheet.layers.some(
         (root) =>
@@ -3145,7 +2252,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
         const layer = yield* lookup(nodeId);
 
         if (layer.kind !== "Text") return yield* reject("Expected a text layer");
-        edits.set(nodeId, { text: yield* parsePureTextHtml(html) });
+        edits.set(nodeId, { text: yield* serverTextContent(html) });
       }
 
       commands = [{ kind: "change", edits }];
@@ -3161,7 +2268,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
         for (const id of nodeIds) {
           const layer = yield* lookup(id);
           const previous = edits.get(id);
-          const patch = yield* stylePatch({ ...layer, ...previous }, styles);
+          const patch = yield* serverStylePatch(call.name, { ...layer, ...previous }, styles);
           edits.set(id, { ...previous, ...patch });
         }
       }
@@ -3226,15 +2333,17 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
     };
   }
 
+  const settled = settlePlan(file, nextDesign);
+
   return {
     kind: "commit",
-    design: nextDesign,
+    design: settled,
     data: {
-      nodes: summarizeChangedNodes(nextDesign, changed),
+      nodes: summarizeChangedNodes(settled, changed),
       removed: [...removed],
       measured: false,
     },
     activePageId: firstPage.id,
-    touchedBoards: topArtboardsFor(nextDesign, changed),
+    touchedBoards: topArtboardsFor(settled, changed),
   } satisfies ServerEditPlan;
 });

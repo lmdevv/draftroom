@@ -1,4 +1,3 @@
-import { cssDeclaration } from "./react-css.ts";
 import { pathElement } from "./path-art.tsx";
 import { hasStack, stackMetadata } from "./stack-style.ts";
 import { imageMetadata } from "./image-fill.ts";
@@ -8,6 +7,7 @@ import type { LiveShaderBinding } from "./shader-react.ts";
 import { borderOverlay } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
+  cssDeclarations,
   googleFamilyName,
   isBreakpointArtboard,
   isGoogleFamily,
@@ -63,11 +63,8 @@ class HtmlFailure extends Schema.TaggedError<HtmlFailure, { readonly brand: uniq
 ) {}
 
 /** Normalize the renderer’s React properties for CSS and Tailwind output. */
-export function* declarations(properties: CSSProperties) {
-  for (const [name, value] of Object.entries<string | number | undefined>({ ...properties })) {
-    if (value === undefined) continue;
-    yield cssDeclaration(name, value);
-  }
+export function declarations(properties: CSSProperties) {
+  return cssDeclarations({ ...properties });
 }
 
 type Target = "html" | "jsx" | "image" | "tsx";
