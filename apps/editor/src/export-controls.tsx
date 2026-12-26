@@ -1,6 +1,6 @@
 import { Predicate } from "effect";
 import "./export-controls.css";
-import { useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import { Download } from "lucide-react";
 import type { Layer } from "@draftroom/core";
 import { imageDimensions, sizeLabel, type ExportSize } from "./export-size.ts";
@@ -9,6 +9,7 @@ import { exportBounds } from "./hierarchy.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import type { ExportOptions, ExportRequest } from "./export-layer.ts";
 import { VideoExportControls, type VideoExportHandler } from "./video-export-controls.tsx";
+import { isVectorPdfHostAvailable, pdfQualityPresets, type PdfQualityValue } from "./pdf-vector.ts";
 
 type Format = ExportOptions["format"] | "mp4";
 
@@ -19,10 +20,17 @@ const formats: readonly Choice<Format>[] = [
   { value: "webp", label: "WebP" },
   { value: "avif", label: "AVIF" },
   { value: "mp4", label: "MP4 Video" },
+  { value: "pdf", label: "PDF" },
   { value: "tsx", label: "React TSX" },
   { value: "tailwind", label: "Tailwind TSX" },
   { value: "html", label: "HTML" },
   { value: "css", label: "CSS" },
+];
+
+const pdfQualities: readonly Choice<PdfQualityValue>[] = [
+  { value: "high", label: pdfQualityPresets.high.label },
+  { value: "medium", label: pdfQualityPresets.medium.label },
+  { value: "low", label: pdfQualityPresets.low.label },
 ];
 
 export const codeChoices = [
@@ -125,9 +133,28 @@ export function ExportControls({
   onExportVideo,
 }: ExportControlsProps & Selection) {
   const [format, setFormat] = useState<Format>("png");
+  const [pdfQuality, setPdfQuality] = useState<PdfQualityValue>("high");
+  const [vectorPdfAvailable, setVectorPdfAvailable] = useState<boolean | null>(null);
   const [liveShaders, setLiveShaders] = useState(false);
   const [pending, setPending] = useState(false);
   const video = format === "mp4";
+
+  useEffect(() => {
+    if (format !== "pdf") return undefined;
+    let cancelled = false;
+
+    async function probe() {
+      const available = await isVectorPdfHostAvailable();
+
+      if (!cancelled) setVectorPdfAvailable(available);
+    }
+
+    void probe();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [format]);
   const fileType = format === "tailwind" ? "tsx" : format;
   const image = format === "png" || format === "jpeg" || format === "webp" || format === "avif";
   const reactFormat = format === "tsx" || format === "tailwind";
@@ -136,9 +163,11 @@ export function ExportControls({
     ? undefined
     : image
       ? { format, scale }
-      : reactFormat
-        ? { format, liveShaders }
-        : { format };
+      : format === "pdf"
+        ? { format, quality: pdfQuality }
+        : reactFormat
+          ? { format, liveShaders }
+          : { format };
 
   async function send(request: ExportRequest) {
     if (pending) return;
@@ -166,6 +195,22 @@ export function ExportControls({
             scale={scale}
             onExportVideo={onExportVideo}
           />
+        ) : null}
+        {format === "pdf" ? (
+          <>
+            <SelectField
+              label="PDF quality"
+              value={pdfQuality}
+              options={pdfQualities}
+              onChange={setPdfQuality}
+            />
+            {vectorPdfAvailable === false ? (
+              <output className="export-fallback-note">
+                Raster PDF (browser fallback): vector PDF printing requires the desktop app or local
+                host.
+              </output>
+            ) : null}
+          </>
         ) : null}
         {reactFormat ? (
           <label className="canvas-option">

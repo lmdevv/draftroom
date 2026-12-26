@@ -1,22 +1,33 @@
 {
   "name": "@draftroom/desktop",
+  "version": "0.1.0",
   "private": true,
+  "description": "Draftroom desktop design editor",
+  "author": "Draftroom",
   "type": "module",
+  "main": "dist/main.mjs",
   "scripts": {
-    "start": "node src/main.ts",
+    "build": "node src/build.ts",
+    "package": "electron-builder --config electron-builder.yml --publish never",
+    "package:linux": "electron-builder --config electron-builder.yml --linux AppImage --publish never",
+    "package:mac": "electron-builder --config electron-builder.yml --mac dmg dir --publish never",
+    "postinstall": "node -e \"if (!process.env.ELECTRON_OVERRIDE_DIST_PATH && !process.env.ELECTRON_SKIP_BINARY_DOWNLOAD && !require('node:fs').existsSync('/etc/NIXOS')) require('node:child_process').execFileSync(process.execPath, [require.resolve('electron/install.js')], { stdio: 'inherit' });\"",
+    "start": "node src/launch.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@draftroom/core": "workspace:*",
     "@draftroom/editor": "workspace:*",
-    "@effect/platform-node": "4.0.3",
     "effect": "catalog:",
+    "oxc-parser": "0.153.0",
     "ws": "8.23.4"
   },
   "devDependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
-    "@types/chrome": "0.0.315",
     "@types/ws": "8.18.2",
+    "electron": "45.4.1",
+    "electron-builder": "26.8.1",
+    "vite": "8.2.2",
     "vitest": "5.0.3"
   }
 }

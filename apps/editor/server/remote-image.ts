@@ -52,7 +52,8 @@ type DnsRecord = {
 
 type DnsLookup = (hostname: string) => Promise<readonly DnsRecord[]>;
 
-type RemoteImageOptions = {
+/** Injectable SSRF and streaming options for the `/api/fetch-image` handler. */
+export type RemoteImageOptions = {
   readonly addressGuard?: AddressGuard;
   readonly lookup?: DnsLookup;
   readonly maxBytes?: number;

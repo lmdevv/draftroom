@@ -1,20 +1,37 @@
-import { createContext, useEffect, useEffectEvent, useRef, useState } from "react";
+import {
+  createContext,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Effect, Option, Redacted, Schema } from "effect";
 import {
   fromSheet,
-  readDesign,
-  writeDesign,
+  readDesignWithComments,
+  writeDesignWithComments,
   type DesignFile,
   type LocalFamily,
 } from "@draftroom/core";
-import { desktopKey } from "./desktop-access.ts";
+import { commentStore } from "./comment-store.ts";
+import { collab } from "./collab-client.ts";
+import type { RoomConfig } from "./collab-config.ts";
+import { desktopKey, desktopPreload, desktopTabId, setDesktopFonts } from "./desktop-access.ts";
 import {
   DesktopEvent,
   DesktopRequest,
   DesktopCommand,
   type DesktopFont,
+  type IpcCollabContinuationPayload,
+  type IpcConfirmPayload,
+  type IpcReloadDocumentState,
+  type IpcSaveDialogResult,
+  type IpcSaveOutcome,
+  type IpcShellShortcut,
 } from "./desktop-protocol.ts";
 import { session } from "./session.ts";
+import { clearTabRoomAuth, getTabRoomAuth, saveTabRoomAuth } from "./share-client.ts";
 
 type Command = typeof DesktopCommand.Type;
 
@@ -40,6 +57,8 @@ const shortcuts = new Map<string, Command>([
 export const DesktopFonts = createContext<readonly Family[]>([]);
 
 function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
+  setDesktopFonts(fonts);
+
   const faces = fonts.map((font) => {
     const face = new FontFace(font.family, 'url("/fonts/' + font.id + '")', {
       style: font.italic ? "italic" : "normal",
@@ -52,6 +71,8 @@ function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
   });
 
   return () => {
+    setDesktopFonts([]);
+
     for (const face of faces) document.fonts.delete(face);
   };
 }
@@ -61,16 +82,142 @@ type EditorActions = {
   zoom: (factor: number) => void;
   scale: number;
   busy: () => boolean;
+  hasSelection: boolean;
+  openDashboard: () => void;
+  renameSelection: () => void;
+  pasteReplace: () => void;
+  renameDocument: (name: string) => void;
+  onCollabContinuation?: (continuation: typeof IpcCollabContinuationPayload.Type) => void;
 };
 
-function confirmDiscard() {
-  return window.confirm("Discard unsaved changes to this document?");
+async function confirmDialog(options: typeof IpcConfirmPayload.Type): Promise<boolean> {
+  if (desktopPreload !== undefined) return await desktopPreload.confirm(options);
+
+  const text =
+    options.detail !== undefined ? options.message + "\n\n" + options.detail : options.message;
+
+  return window.confirm(text);
+}
+
+function confirmDiscard(): Promise<boolean> {
+  return confirmDialog({
+    message: "Discard unsaved changes to this document?",
+    confirmLabel: "Discard",
+    cancelLabel: "Cancel",
+  });
+}
+
+function desktopSocketPath(): string {
+  const tabId = new URLSearchParams(location.search).get("tab");
+
+  if (tabId !== null && tabId.length > 0) return "/desktop?tab=" + encodeURIComponent(tabId);
+
+  return "/desktop";
+}
+
+const digitShortcuts = new Map<string, typeof IpcShellShortcut.Type>([
+  ["Digit1", "tab-1"],
+  ["Digit2", "tab-2"],
+  ["Digit3", "tab-3"],
+  ["Digit4", "tab-4"],
+  ["Digit5", "tab-5"],
+  ["Digit6", "tab-6"],
+  ["Digit7", "tab-7"],
+  ["Digit8", "tab-8"],
+  ["Digit9", "tab-9"],
+  ["1", "tab-1"],
+  ["2", "tab-2"],
+  ["3", "tab-3"],
+  ["4", "tab-4"],
+  ["5", "tab-5"],
+  ["6", "tab-6"],
+  ["7", "tab-7"],
+  ["8", "tab-8"],
+  ["9", "tab-9"],
+]);
+
+function matchRendererShellShortcut(
+  e: KeyboardEvent,
+  hasSelection: boolean,
+): typeof IpcShellShortcut.Type | undefined {
+  const isMac = desktopPreload?.platform === "darwin";
+  const primary = isMac ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey;
+  const key = e.key.toLowerCase();
+
+  if (e.ctrlKey && !e.metaKey && !e.altKey && (key === "tab" || e.code === "Tab")) {
+    return e.shiftKey ? "previous-tab" : "next-tab";
+  }
+
+  if (primary && e.altKey && !e.shiftKey) {
+    if (key === "arrowright" || e.code === "ArrowRight") return "next-tab";
+
+    if (key === "arrowleft" || e.code === "ArrowLeft") return "previous-tab";
+
+    return undefined;
+  }
+
+  if (!primary || e.altKey) return undefined;
+
+  if (e.shiftKey) {
+    if (key === "t" || e.code === "KeyT") return "reopen-closed-tab";
+
+    if (key === "n" || e.code === "KeyN") return "new-window";
+
+    if (key === "w" || e.code === "KeyW") return "close-window";
+
+    if (key === "d" || e.code === "KeyD") return "dashboard";
+
+    if ((key === "r" || e.code === "KeyR") && !hasSelection) return "force-reload";
+
+    return undefined;
+  }
+
+  if (key === "t" || e.code === "KeyT") return "new-tab";
+
+  if (key === "w" || e.code === "KeyW") return "close-tab";
+
+  if ((key === "r" || e.code === "KeyR") && !hasSelection) return "reload";
+
+  return digitShortcuts.get(e.code) ?? digitShortcuts.get(key);
+}
+
+const ROOM_IMAGE_WAIT_MS = 5_000;
+
+/** The desktop host waits 400 ms for a snapshot before it reloads the tab. */
+const RELOAD_IMAGE_WAIT_MS = 200;
+
+/** Comments with their room images, or without the images that did not load in `waitMs`. */
+async function roomThreads(waitMs: number) {
+  const threads = commentStore.getThreadsForExport();
+
+  const missingImages = new Set(
+    threads.flatMap((thread) =>
+      thread.messages.flatMap((message) =>
+        message.attachments.flatMap((item) => (item.dataUrl === undefined ? [item.id] : [])),
+      ),
+    ),
+  ).size;
+
+  return await Effect.runPromise(
+    Effect.promise(() => commentStore.loadThreadsForExport()).pipe(
+      Effect.timeoutOption(waitMs),
+      Effect.map(Option.getOrElse(() => ({ threads, missingImages }))),
+    ),
+  );
 }
 
 /** The disk baseline remains independent of undo history and browser autosave. */
 export function useDesktop(design: DesignFile, actions: EditorActions) {
+  const collabState = useSyncExternalStore(collab.subscribe, collab.getSnapshot);
+  const inRoom = collabState.status !== "local";
   const socket = useRef<WebSocket | null>(null);
   const pending = useRef<DesignFile | null>(null);
+  const pendingSaveCopy = useRef(false);
+  const pendingMissingImages = useRef(0);
+  const leavingRoom = useRef(false);
+  const saveInFlight = useRef(false);
+  const dialogActive = useRef(false);
+  const initialDesign = useRef(design);
   const [saved, setSaved] = useState<DesignFile | null>(desktopKey ? design : null);
   const [path, setPath] = useState("");
   const [error, setError] = useState("");
@@ -78,16 +225,47 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   const [ready, setReady] = useState(false);
   const [recent, setRecent] = useState<readonly string[]>([]);
   const [families, setFamilies] = useState<readonly Family[]>([]);
-  const dirty = saved !== design;
+  const pendingComments = useRef(commentStore.getThreadsForExport());
+  const comments = useSyncExternalStore(commentStore.subscribe, commentStore.getSnapshot);
+  const [activeCollabOrigin, setActiveCollabOrigin] = useState<string | undefined>(undefined);
 
-  function send(message: typeof DesktopRequest.Type) {
-    if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message));
-    else setError("Desktop disconnected. Download a copy before closing.");
+  // Room tabs sync through IndexedDB + the collaboration server; only mark dirty when offline durability failed or a backup awaits download.
+  const dirty = inRoom
+    ? collabState.storageWarning !== null || collabState.unsyncedBackup !== null
+    : saved !== design || comments.unsaved;
+
+  function settleSave(outcome: typeof IpcSaveOutcome.Type) {
+    if (!saveInFlight.current) return;
+    saveInFlight.current = false;
+    desktopPreload?.reportSaveResult(outcome);
+  }
+
+  function send(message: typeof DesktopRequest.Type): boolean {
+    if (socket.current?.readyState === WebSocket.OPEN) {
+      socket.current.send(JSON.stringify(message));
+
+      return true;
+    }
+
+    setError("Desktop disconnected. Download a copy before closing.");
+
+    return false;
   }
 
   function command(next: Command) {
     if (!actions.busy()) send(request.Command.make({ command: next }));
   }
+
+  const captureShellShortcut = useEffectEvent((e: KeyboardEvent) => {
+    if (desktopPreload === undefined || e.defaultPrevented || e.isComposing || e.key === "Process")
+      return;
+    const shellAction = matchRendererShellShortcut(e, actions.hasSelection);
+
+    if (shellAction === undefined) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    desktopPreload.sendShortcut(shellAction);
+  });
 
   function shortcut(e: KeyboardEvent) {
     if (e.altKey || !(e.ctrlKey || e.metaKey)) return false;
@@ -98,7 +276,11 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         ? "Save As"
         : e.shiftKey && key === "z"
           ? "Redo"
-          : shortcuts.get(key);
+          : e.shiftKey && key === "d"
+            ? "Dashboard"
+            : e.shiftKey
+              ? undefined
+              : shortcuts.get(key);
 
     if (!next) return false;
     e.preventDefault();
@@ -107,54 +289,217 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     return true;
   }
 
-  function open(target: string) {
-    if (!target || pending.current || (dirty && !confirmDiscard())) return;
+  async function open(target: string) {
+    if (!target || pending.current || dialogActive.current) return;
+
+    if (dirty) {
+      dialogActive.current = true;
+
+      try {
+        if (!(await confirmDiscard())) return;
+      } finally {
+        dialogActive.current = false;
+      }
+    }
+
     pending.current = session.get().design;
     send(request.Open.make({ path: target }));
   }
 
   function save(target: string, overwrite: boolean) {
     const current = session.get().design;
-    const encoded = Effect.runSync(Effect.option(writeDesign(current)));
+
+    const encoded = Effect.runSync(
+      Effect.option(writeDesignWithComments(current, commentStore.getThreadsForExport())),
+    );
 
     if (Option.isNone(encoded)) {
       setError("Could not encode this document.");
+      settleSave("failed");
 
       return;
     }
 
     pending.current = current;
-    send(request.Save.make({ path: target, source: encoded.value, overwrite }));
+    pendingComments.current = commentStore.getThreadsForExport();
+    pendingSaveCopy.current = false;
+
+    if (!send(request.Save.make({ path: target, source: encoded.value, overwrite }))) {
+      pending.current = null;
+      settleSave("failed");
+    }
   }
 
-  function perform(next: Command) {
-    if (actions.busy() || pending.current) return;
+  async function saveCopy(target: string, overwrite: boolean) {
+    // Edits the room refused are no longer on the canvas, so the copy must come from the backup.
+    const current = collab.getSnapshot().unsyncedBackup?.design ?? session.get().design;
+    pending.current = current;
+    pendingSaveCopy.current = true;
+    const { threads, missingImages } = await roomThreads(ROOM_IMAGE_WAIT_MS);
+    pendingMissingImages.current = missingImages;
+
+    // Losing the desktop connection while the images load settles this save as failed.
+    if (!saveInFlight.current) return;
+    const encoded = Effect.runSync(Effect.option(writeDesignWithComments(current, threads)));
+
+    if (Option.isNone(encoded)) {
+      pending.current = null;
+      pendingSaveCopy.current = false;
+      setError("Could not encode this document.");
+      settleSave("failed");
+
+      return;
+    }
+
+    if (!send(request.SaveCopy.make({ path: target, source: encoded.value, overwrite }))) {
+      pending.current = null;
+      pendingSaveCopy.current = false;
+      settleSave("failed");
+    }
+  }
+
+  async function perform(next: Command) {
+    if (next === "Dashboard") {
+      actions.openDashboard();
+
+      return;
+    }
+
+    if (next === "RenameSelection") {
+      actions.renameSelection();
+
+      return;
+    }
+
+    if (next === "PasteReplace") {
+      actions.pasteReplace();
+
+      return;
+    }
+
+    if (next === "Save" || next === "Save As") {
+      // Reuse the in-flight save's settlement if one is already running.
+      if (saveInFlight.current) return;
+
+      if (actions.busy() || pending.current !== null || dialogActive.current) {
+        desktopPreload?.reportSaveResult("failed");
+
+        return;
+      }
+
+      setError("");
+      saveInFlight.current = true;
+
+      if (!inRoom && next === "Save" && path) {
+        save(path, false);
+
+        return;
+      }
+
+      if (desktopPreload === undefined) {
+        setError("Native file dialogs require the Draftroom desktop app.");
+        settleSave("failed");
+
+        return;
+      }
+
+      dialogActive.current = true;
+
+      let chosen: typeof IpcSaveDialogResult.Type = {
+        path: null,
+        overwrite: false,
+      };
+
+      try {
+        const defaultPath =
+          (!inRoom ? path : "") ||
+          (session.get().design.name.trim() || "Untitled").replaceAll(/[/\\:*?"<>|]/g, "-") +
+            ".draftroom";
+
+        chosen = await desktopPreload.chooseSaveFile(defaultPath);
+      } catch {
+        settleSave("failed");
+
+        return;
+      } finally {
+        dialogActive.current = false;
+      }
+
+      if (chosen.path !== null) {
+        const targetPath = /\.draftroom$/i.test(chosen.path)
+          ? chosen.path
+          : chosen.path + ".draftroom";
+
+        if (inRoom) await saveCopy(targetPath, chosen.overwrite);
+        else save(targetPath, chosen.overwrite);
+      } else {
+        settleSave("cancelled");
+      }
+
+      return;
+    }
+
+    if (actions.busy() || pending.current || dialogActive.current) return;
     setError("");
 
     switch (next) {
       case "New": {
-        if (dirty && !confirmDiscard()) return;
+        if (inRoom) {
+          session.reportNotice(
+            "Leave the collaborative room before opening, creating, or switching files.",
+          );
+          break;
+        }
+
+        if (dirty) {
+          dialogActive.current = true;
+
+          try {
+            if (!(await confirmDiscard())) return;
+          } finally {
+            dialogActive.current = false;
+          }
+        }
+
         const blank = fromSheet({ version: 1, name: "Untitled", layers: [] });
         send(request.Detach.make({}));
         setPath("");
         setConflict(false);
         setSaved(blank);
         session.loadDesktop(blank);
+        commentStore.loadOpenedFileComments(session.get().directory.current.id, []);
         break;
       }
 
-      case "Open":
-        open(window.prompt("Open a .draftroom file by absolute path", path) ?? "");
-        break;
-      case "Save":
-      case "Save As": {
-        const target =
-          next === "Save" && path
-            ? path
-            : window.prompt("Save to an absolute .draftroom path", path);
+      case "Open": {
+        if (inRoom) {
+          session.reportNotice(
+            "Leave the collaborative room before opening, creating, or switching files.",
+          );
+          break;
+        }
 
-        if (target !== null && target.length > 0)
-          save(/\.draftroom$/i.test(target) ? target : target + ".draftroom", false);
+        if (desktopPreload === undefined) {
+          setError("Native file dialogs require the Draftroom desktop app.");
+          break;
+        }
+
+        dialogActive.current = true;
+
+        let chosen: string | null = null;
+
+        try {
+          if (dirty && !(await confirmDiscard())) return;
+          chosen = await desktopPreload.chooseOpenFile(path || undefined);
+        } finally {
+          dialogActive.current = false;
+        }
+
+        if (chosen !== null) {
+          pending.current = session.get().design;
+          send(request.Open.make({ path: chosen }));
+        }
+
         break;
       }
 
@@ -181,52 +526,179 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       Ready: (next) => {
         setFamilies([...new Set(next.fonts.map((font) => font.family))]);
         setRecent(next.recent);
-        send(request.Detach.make({}));
+        setActiveCollabOrigin(next.activeCollabOrigin);
         setReady(true);
       },
-      Command: ({ command: next }) => perform(next),
-      Opened: (next) => {
-        const expected = pending.current;
-        pending.current = null;
-        const parsed = Effect.runSync(Effect.option(readDesign(next.source)));
+      Restored: (next) => {
+        const parsed = Effect.runSync(Effect.option(readDesignWithComments(next.source)));
 
-        if (Option.isNone(parsed) || (session.get().design !== expected && !confirmDiscard())) {
-          send(request.Detach.make({}));
-          setPath("");
-          setSaved(null);
-          setError("Open canceled. Save a copy of your changes.");
+        if (Option.isNone(parsed)) {
+          setError("Could not restore tab document.");
 
           return;
         }
 
+        pending.current = null;
         setPath(next.path);
-        setSaved(parsed.value);
+        setSaved(next.dirty ? null : parsed.value.design);
+        setRecent(next.recent);
+        setConflict(next.conflict);
+        setError("");
+        session.loadDesktop(parsed.value.design);
+        commentStore.loadOpenedFileComments(
+          session.get().directory.current.id,
+          parsed.value.comments,
+        );
+      },
+      RoomRestored: (next) => {
+        pending.current = null;
+        pendingSaveCopy.current = false;
+        setPath("");
+        setSaved(null);
         setRecent(next.recent);
         setConflict(false);
         setError("");
-        session.loadDesktop(parsed.value);
+        const tabId = desktopTabId();
+
+        const tabAuth =
+          tabId !== undefined
+            ? getTabRoomAuth(tabId, next.room.httpOrigin, next.room.roomId)
+            : null;
+
+        const roomConfig: RoomConfig = {
+          roomId: next.room.roomId,
+          httpUrl: next.room.httpOrigin,
+          wsUrl: next.room.wsUrl,
+          name: next.room.name,
+          color: next.room.color,
+          ...(tabAuth?.token !== undefined && { token: tabAuth.token }),
+          ...(tabAuth?.tokenKind !== undefined && { tokenKind: tabAuth.tokenKind }),
+          ...(tabAuth?.shareToken !== undefined && { shareToken: tabAuth.shareToken }),
+        };
+
+        void collab.openRoom(roomConfig);
+      },
+      ContinuationReady: () => {
+        if (desktopPreload === undefined) return;
+        const preload = desktopPreload;
+
+        void (async () => {
+          const continuation = await preload.takeCollabContinuation();
+
+          if (continuation !== null) actions.onCollabContinuation?.(continuation);
+        })();
+      },
+      Command: ({ command: next }) => {
+        void perform(next);
+      },
+      Opened: (next) => {
+        const expected = pending.current;
+        pending.current = null;
+        const parsed = Effect.runSync(Effect.option(readDesignWithComments(next.source)));
+
+        const applyOpen = async () => {
+          if (Option.isNone(parsed)) {
+            send(request.Detach.make({}));
+            setPath("");
+            setSaved(null);
+            setError("Open canceled. Save a copy of your changes.");
+
+            return;
+          }
+
+          if (expected !== null && session.get().design !== expected && !(await confirmDiscard())) {
+            send(request.Detach.make({}));
+            setPath("");
+            setSaved(null);
+            setError("Open canceled. Save a copy of your changes.");
+
+            return;
+          }
+
+          setPath(next.path);
+          setSaved(parsed.value.design);
+          setRecent(next.recent);
+          setConflict(false);
+          setError("");
+          session.loadDesktop(parsed.value.design);
+          commentStore.loadOpenedFileComments(
+            session.get().directory.current.id,
+            parsed.value.comments,
+          );
+        };
+
+        void applyOpen();
       },
       Exists: (next) => {
+        const wasCopy = pendingSaveCopy.current;
         pending.current = null;
+        pendingSaveCopy.current = false;
 
-        if (window.confirm("Replace the existing document at " + next.path + "?"))
-          save(next.path, true);
+        const askOverwrite = async () => {
+          try {
+            const accepted = await confirmDialog({
+              message: "Replace the existing document?",
+              detail: next.path,
+              confirmLabel: "Replace",
+              cancelLabel: "Cancel",
+            });
+
+            if (accepted) {
+              if (wasCopy) await saveCopy(next.path, true);
+              else save(next.path, true);
+            } else settleSave("cancelled");
+          } catch {
+            settleSave("failed");
+          }
+        };
+
+        void askOverwrite();
       },
       Saved: (next) => {
         session.clearMessage();
-        send(request.Dirty.make({ dirty: pending.current !== session.get().design }));
+        commentStore.markSaved(pendingComments.current);
+
+        const stillDirty =
+          pending.current !== session.get().design || commentStore.getSnapshot().unsaved;
+
+        send(request.Dirty.make({ dirty: stillDirty }));
         setSaved(pending.current);
         pending.current = null;
+        pendingSaveCopy.current = false;
         setPath(next.path);
         setRecent(next.recent);
         setConflict(false);
+        settleSave(stillDirty ? "dirty" : "saved");
+      },
+      SavedCopy: (next) => {
+        const backup = collab.getSnapshot().unsyncedBackup;
+        const savedBackup = backup !== null && backup.design === pending.current;
+        pending.current = null;
+        pendingSaveCopy.current = false;
+        setRecent(next.recent);
+
+        if (savedBackup) collab.clearUnsyncedBackup();
+        const missing = pendingMissingImages.current;
+
+        session.reportNotice(
+          (savedBackup ? "Saved copy with your unsynced edits" : "Saved copy") +
+            (missing === 0
+              ? ""
+              : ", but " +
+                String(missing) +
+                (missing === 1 ? " comment image" : " comment images") +
+                " could not be loaded from the server"),
+        );
+        settleSave("saved");
       },
       Changed: (next) => {
-        if (next.path === path) setConflict(true);
+        if (!inRoom && next.path === path) setConflict(true);
       },
       SaveConflict: () => {
         pending.current = null;
+        pendingSaveCopy.current = false;
         setConflict(true);
+        settleSave("failed");
       },
       Warning: (next) => setError(next.message),
       Kept: () => {
@@ -236,27 +708,62 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
       },
       Error: (next) => {
         pending.current = null;
+        pendingSaveCopy.current = false;
         setError(next.message);
+        settleSave("failed");
       },
     });
   });
 
-  const nativeCommand = useEffectEvent((event: Event) => {
-    if (!(event instanceof CustomEvent)) return;
-    const item = Schema.decodeUnknownOption(DesktopCommand)(event.detail);
+  const nativeCommand = useEffectEvent((detail: string) => {
+    const item = Schema.decodeUnknownOption(DesktopCommand)(detail);
 
-    if (Option.isSome(item)) command(item.value);
+    if (Option.isSome(item)) void perform(item.value);
+  });
+
+  const nativeRename = useEffectEvent((nextName: string) => {
+    actions.renameDocument(nextName);
+  });
+
+  const handlePrepareReload = useEffectEvent((requestId: string) => {
+    if (desktopPreload === undefined) return;
+
+    void (async () => {
+      if (collab.isCollaborative()) {
+        await collab.flushStorage();
+      }
+
+      const { threads } = await roomThreads(RELOAD_IMAGE_WAIT_MS);
+      const current = session.get().design;
+      const encoded = Effect.runSync(Effect.option(writeDesignWithComments(current, threads)));
+
+      if (Option.isNone(encoded)) return;
+      desktopPreload.sendSnapshot({
+        requestId,
+        path: collab.isCollaborative() ? "" : path,
+        source: encoded.value,
+        dirty,
+        conflict: collab.isCollaborative() ? false : conflict,
+      });
+    })();
   });
 
   useEffect(() => {
     if (!desktopKey) return undefined;
-    const ws = new WebSocket("ws://" + location.host + "/desktop", Redacted.value(desktopKey));
+
+    const ws = new WebSocket(
+      "ws://" + location.host + desktopSocketPath(),
+      Redacted.value(desktopKey),
+    );
+
     socket.current = ws;
     let unregister = () => {};
 
     let last = "";
 
     function bounds() {
+      if (desktopPreload !== undefined) return;
+
       if (ws.readyState !== WebSocket.OPEN || window.outerWidth <= 0 || window.outerHeight <= 0)
         return;
 
@@ -291,15 +798,22 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     function disconnected() {
       setReady(false);
       setError("Desktop disconnected. Download a copy before closing.");
+      settleSave("failed");
     }
 
     ws.addEventListener("close", disconnected);
     const timer = window.setInterval(bounds, 500);
     window.addEventListener("pagehide", bounds);
-    document.addEventListener("draftroom-command", nativeCommand);
+    window.addEventListener("keydown", captureShellShortcut, true);
+    const unsubscribeCommand = desktopPreload?.onCommand(nativeCommand);
+    const unsubscribeRename = desktopPreload?.onRenameDocument(nativeRename);
+    const unsubscribePrepareReload = desktopPreload?.onPrepareReload(handlePrepareReload);
 
     return () => {
-      document.removeEventListener("draftroom-command", nativeCommand);
+      window.removeEventListener("keydown", captureShellShortcut, true);
+      unsubscribePrepareReload?.();
+      unsubscribeRename?.();
+      unsubscribeCommand?.();
       window.removeEventListener("pagehide", bounds);
       window.clearInterval(timer);
       unregister();
@@ -314,7 +828,14 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     if (ready) send(request.Dirty.make({ dirty }));
     document.title = (dirty ? "• " : "") + design.name + " — Draftroom";
 
-    if (!dirty) return undefined;
+    desktopPreload?.reportTabState({
+      title: design.name,
+      path,
+      dirty,
+      hasSelection: actions.hasSelection,
+    });
+
+    if (!dirty || desktopPreload !== undefined) return undefined;
 
     function protect(event: BeforeUnloadEvent) {
       event.preventDefault();
@@ -323,9 +844,141 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     window.addEventListener("beforeunload", protect);
 
     return () => window.removeEventListener("beforeunload", protect);
-  }, [dirty, ready, design.name]);
+  }, [dirty, ready, design.name, path, actions.hasSelection]);
+
+  useEffect(() => {
+    if (!desktopKey || !ready || inRoom) return undefined;
+
+    if (design === initialDesign.current && path.length === 0 && !dirty && !conflict) {
+      return undefined;
+    }
+
+    const pushSnapshot = () => {
+      const encoded = Effect.runSync(
+        Effect.option(writeDesignWithComments(design, commentStore.getThreadsForExport())),
+      );
+
+      if (Option.isNone(encoded)) return;
+      send(request.Snapshot.make({ path, source: encoded.value, dirty, conflict }));
+    };
+
+    const timer = window.setTimeout(pushSnapshot, 120);
+
+    return () => window.clearTimeout(timer);
+  }, [design, comments.threads, path, dirty, conflict, ready, inRoom]);
+
+  useEffect(() => {
+    if (!desktopKey || !ready || !inRoom) return;
+
+    if (collabState.roomId === null || collabState.httpUrl === null || collabState.wsUrl === null) {
+      return;
+    }
+
+    desktopPreload?.reportRoomState({
+      room: {
+        roomId: collabState.roomId,
+        httpOrigin: collabState.httpUrl,
+        wsUrl: collabState.wsUrl,
+        title: design.name,
+        name: collabState.name,
+        color: collabState.color,
+      },
+    });
+  }, [
+    ready,
+    inRoom,
+    collabState.roomId,
+    collabState.httpUrl,
+    collabState.wsUrl,
+    collabState.name,
+    collabState.color,
+    design.name,
+  ]);
 
   if (!desktopKey) return null;
+
+  function captureReloadDocument(): typeof IpcReloadDocumentState.Type | undefined {
+    const current = session.get().design;
+
+    const encoded = Effect.runSync(
+      Effect.option(writeDesignWithComments(current, commentStore.getThreadsForExport())),
+    );
+
+    if (Option.isNone(encoded)) return undefined;
+    const history = session.exportDesktopHistory();
+
+    return {
+      path: inRoom ? "" : path,
+      source: encoded.value,
+      dirty,
+      conflict: inRoom ? false : conflict,
+      past: [...history.past],
+      future: [...history.future],
+    };
+  }
+
+  function enterRoom(config: RoomConfig) {
+    if (ready) send(request.Detach.make({}));
+    pending.current = null;
+    pendingSaveCopy.current = false;
+    setPath("");
+    setConflict(false);
+    setError("");
+    setSaved(null);
+
+    const tabId = desktopTabId();
+
+    if (tabId !== undefined) {
+      saveTabRoomAuth(tabId, {
+        httpUrl: config.httpUrl,
+        roomId: config.roomId,
+        ...(config.token !== undefined && { token: config.token }),
+        ...(config.tokenKind !== undefined && { tokenKind: config.tokenKind }),
+        ...(config.shareToken !== undefined && { shareToken: config.shareToken }),
+      });
+    }
+
+    desktopPreload?.reportRoomState({
+      room: {
+        roomId: config.roomId,
+        httpOrigin: config.httpUrl,
+        wsUrl: config.wsUrl,
+        title: session.get().design.name,
+        name: config.name,
+        color: config.color,
+      },
+    });
+  }
+
+  async function leaveRoom() {
+    if (leavingRoom.current) return;
+    leavingRoom.current = true;
+
+    // Leaving reloads the tab as a local file, so its comments and their images go with it.
+    const { threads } = await roomThreads(ROOM_IMAGE_WAIT_MS);
+    leavingRoom.current = false;
+    const tabId = desktopTabId();
+
+    if (tabId !== undefined) clearTabRoomAuth(tabId);
+    const current = session.get().design;
+    const encoded = Effect.runSync(Effect.option(writeDesignWithComments(current, threads)));
+    collab.leaveRoom();
+    session.leaveRoom();
+    setSaved(current);
+    setPath("");
+    setConflict(false);
+
+    desktopPreload?.reportRoomState({
+      room: null,
+      ...(Option.isSome(encoded) && { localSource: encoded.value }),
+      reloadToTightenCsp: activeCollabOrigin !== undefined,
+    });
+  }
+
+  function releaseUnusedCollabOrigin() {
+    if (collab.isCollaborative() || activeCollabOrigin === undefined) return;
+    desktopPreload?.reportRoomState({ room: null, reloadToTightenCsp: false });
+  }
 
   return {
     ready,
@@ -335,10 +988,19 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
     families,
     error,
     conflict,
+    activeCollabOrigin,
     command,
     shortcut,
-    open,
+    open: (target: string) => {
+      void open(target);
+    },
     keep: () => send(request.Keep.make({ path })),
     dismiss: () => setError(""),
+    captureReloadDocument,
+    enterRoom,
+    leaveRoom: () => {
+      void leaveRoom();
+    },
+    releaseUnusedCollabOrigin,
   };
 }

@@ -4,6 +4,7 @@ import {
   Color,
   FontAxisTag,
   FontFeatureTag,
+  toSrgbHex,
   underlineBounds,
   type underlineStyles,
   type FontAxes,
@@ -340,7 +341,7 @@ export function UnderlineSection({
             type="color"
             aria-label="Underline color"
             key={colorValue}
-            defaultValue={colorValue.startsWith("#") ? colorValue : "#22222a"}
+            defaultValue={toSrgbHex(colorValue)}
             onChange={(event) => {
               const next = event.currentTarget.value.toLowerCase();
 

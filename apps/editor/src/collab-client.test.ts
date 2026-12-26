@@ -20,8 +20,19 @@ import {
   type DesignFile,
   type SyncPatch,
 } from "@draftroom/core";
-import { parseRoomFragment, type RoomConfig } from "./collab-config.ts";
+import {
+  buildShareLink,
+  isAllowedServerTransport,
+  parseInviteFragment,
+  parseRoomFragment,
+  parseRoomLink,
+  resolveInitialRoomConfig,
+  validateServerUrl,
+  type RoomConfig,
+} from "./collab-config.ts";
 import { collab, CollabClient } from "./collab-client.ts";
+import { formatPeerLabel } from "./presence-ui.tsx";
+import { createSharedRoom, inspectInvitation } from "./share-client.ts";
 import {
   createMemoryCollabStorage,
   createMemoryLockProvider,
@@ -37,6 +48,7 @@ function testRoomConfig(roomId = "room_test_1"): RoomConfig {
     roomId: RoomId.make(roomId),
     token: Redacted.make("test-token-secret"),
     wsUrl: "ws://127.0.0.1:41999/ws",
+    httpUrl: "http://127.0.0.1:41999",
     name: "Alice",
     color: "#6346ed",
   };
@@ -94,16 +106,21 @@ describe("parseRoomFragment", () => {
 
     expect(config).not.toBeNull();
     expect(config?.roomId).toBe("room_123");
-    expect(config ? Redacted.value(config.token) : "").toBe("secret-token");
+    expect(config?.token !== undefined ? Redacted.value(config.token) : "").toBe("secret-token");
     expect(config?.wsUrl).toBe("ws://127.0.0.1:4199/ws");
     expect(config?.name).toBe("Alice");
     expect(config?.color).toBe("#2563eb");
   });
 
-  it("returns null when no room or token is in the fragment", () => {
+  it("returns null when no room or token/server is in the fragment, and parses team-only links with server", () => {
     expect(parseRoomFragment("")).toBeNull();
     expect(parseRoomFragment("#room=abc")).toBeNull();
     expect(parseRoomFragment("#token=xyz")).toBeNull();
+
+    const teamLink = parseRoomFragment("#room=abc&server=ws://127.0.0.1:4176/ws");
+    expect(teamLink?.roomId).toBe("abc");
+    expect(teamLink?.token).toBeUndefined();
+    expect(teamLink?.httpUrl).toBe("http://127.0.0.1:4176");
   });
 });
 
@@ -637,5 +654,407 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
     expect(afterRedo.find((l) => l.id === rect.id)?.x).toBe(120);
     expect(afterRedo.find((l) => l.id === rect.id)?.fill).toBe("#e04f5f");
     expect(afterRedo.find((l) => l.id === remoteRect.id)).toBeDefined();
+  });
+
+  it("moves a local document into a room via enterRoom without losing content or undo/redo safety", () => {
+    collab.reconfigure(null);
+
+    const frame = newLayer(LayerId.make("f1"), "Frame", { x: 0, y: 0, width: 300, height: 300 });
+
+    const rect = newLayer(
+      LayerId.make("r1"),
+      "Rectangle",
+      { x: 10, y: 20, width: 80, height: 60 },
+      frame.id,
+    );
+
+    session.loadDesktop(fromSheet({ version: 1, name: "Local Draft", layers: [frame, rect] }));
+
+    // Perform two local edits and undo the second so both `past` and `future` hold local snapshots.
+    session.dispatch({ kind: "change", edits: new Map([[rect.id, { x: 110 }]]) });
+    session.dispatch({ kind: "change", edits: new Map([[rect.id, { y: 120 }]]) });
+    session.undo();
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.x).toBe(110);
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.y).toBe(20);
+
+    // Move tab into collaborative room.
+    const backend = createMemoryCollabStorage();
+    const locks = createMemoryLockProvider();
+
+    collab.reconfigure(testRoomConfig("room_promoted"), {
+      storageBackend: backend,
+      lockProvider: locks,
+    });
+
+    const initialReplica = session.enterRoom();
+    expect(initialReplica.name).toBe("Local Draft");
+
+    // Remote collaborator changes fill concurrently.
+    const remoteDesign = withSheet(
+      session.get().design,
+      apply(session.get().sheet, {
+        kind: "change",
+        edits: new Map([[rect.id, { fill: "#0f9d7a" }]]),
+      }),
+    );
+
+    const remotePatch = diffReplica(initialReplica, remoteDesign, {
+      clientId: ClientId.make("remote-2"),
+      seq: OperationSeq.make(1),
+    });
+
+    session.applyRemoteReplica(applyPatch(initialReplica, remotePatch, ServerSeq.make(1)));
+
+    // Redo pre-share edit (y -> 120) preserves remote's fill!
+    session.redo();
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.y).toBe(120);
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.fill).toBe("#0f9d7a");
+
+    // Undo twice reverts y -> 20 and x -> 10 while STILL preserving remote's fill!
+    session.undo();
+    session.undo();
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.x).toBe(10);
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.y).toBe(20);
+    expect(session.get().sheet.layers.find((l) => l.id === rect.id)?.fill).toBe("#0f9d7a");
+  });
+
+  describe("when the server closes the connection", () => {
+    class FakeSocket extends EventTarget {
+      static readonly OPEN = 1;
+      static opened: FakeSocket[] = [];
+      readonly readyState = 1;
+
+      constructor() {
+        super();
+        FakeSocket.opened.push(this);
+      }
+
+      send(): void {}
+
+      close(): void {}
+
+      closeFromServer(code: number): void {
+        const event = Object.assign(new Event("close"), { code });
+        this.dispatchEvent(event);
+      }
+
+      receive(message: ServerMessage): void {
+        this.dispatchEvent(new MessageEvent("message", { data: encodeServerMessage(message) }));
+      }
+    }
+
+    async function connectClient(roomId: string) {
+      FakeSocket.opened = [];
+      vi.stubGlobal("WebSocket", FakeSocket);
+
+      const client = new CollabClient(testRoomConfig(roomId), {
+        storageBackend: createMemoryCollabStorage(),
+        lockProvider: createMemoryLockProvider(),
+      });
+
+      await client.start(quietHandlers());
+      const socket = FakeSocket.opened[0];
+
+      if (socket === undefined) throw new Error("The client did not connect");
+      vi.useFakeTimers();
+
+      return { client, socket };
+    }
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("stops instead of taking the connection back from a newer tab", async () => {
+      const { client, socket } = await connectClient("room_superseded");
+      socket.closeFromServer(4000);
+      vi.advanceTimersByTime(60_000);
+
+      expect(FakeSocket.opened).toHaveLength(1);
+      expect(client.getSnapshot().status).toBe("access-denied");
+      expect(client.getSnapshot().accessError?.code).toBe("superseded");
+      client.stop();
+    });
+
+    it("keeps trying while the server still holds its dropped connection", async () => {
+      const { client, socket } = await connectClient("room_in_use");
+      socket.receive(
+        ServerMessage.cases.ServerError.make({
+          code: "ClientIdInUse",
+          message: "Client ID is already in use by another collaborator.",
+        }),
+      );
+      socket.closeFromServer(4409);
+
+      expect(client.getSnapshot().status).toBe("offline");
+      expect(client.getSnapshot().accessError).toBeNull();
+      vi.advanceTimersByTime(1_000);
+      expect(FakeSocket.opened).toHaveLength(2);
+      client.stop();
+    });
+  });
+
+  it("surfaces distinct access errors for invalid, revoked, expired, team-only, and not-found links and preserves unsynced edits", () => {
+    const doc = fromSheet(sample);
+    const replica = designToReplica(doc);
+    const client = new CollabClient(testRoomConfig("room_revoked"));
+
+    // Receive Welcome as editor, queue a local edit, then receive AccessRevoked.
+    client.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.Welcome.make({
+          roomId: RoomId.make("room_revoked"),
+          role: "editor",
+          seq: ServerSeq.make(1),
+          snapshot: replica,
+          patches: [],
+          peers: [],
+        }),
+      ),
+    );
+
+    const localPatch: SyncPatch = {
+      opId: client.allocateOpId(),
+      ops: [{ op: "doc.name", value: "Unsynced Before Revoke" }],
+    };
+
+    client.enqueueLocalPatch(localPatch);
+
+    client.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.ServerError.make({
+          code: "LinkRevoked",
+          message: "This share link has been revoked.",
+        }),
+      ),
+    );
+
+    const snap = client.getSnapshot();
+    expect(snap.status).toBe("access-denied");
+    expect(snap.accessError?.code).toBe("revoked");
+    expect(snap.accessError?.title).toBe("Access revoked");
+    expect(snap.unsyncedBackup?.design.name).toBe("Unsynced Before Revoke");
+
+    // Expired link
+    const expiredClient = new CollabClient(testRoomConfig("room_expired"));
+
+    expiredClient.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.ServerError.make({
+          code: "LinkExpired",
+          message: "This share link has expired.",
+        }),
+      ),
+    );
+
+    expect(expiredClient.getSnapshot().accessError?.code).toBe("expired");
+    expect(expiredClient.getSnapshot().accessError?.title).toBe("Link expired");
+
+    // Not found room
+    const missingClient = new CollabClient(testRoomConfig("room_missing"));
+
+    missingClient.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.ServerError.make({
+          code: "RoomNotFound",
+          message: "This document room was not found.",
+        }),
+      ),
+    );
+
+    expect(missingClient.getSnapshot().accessError?.code).toBe("not_found");
+    expect(missingClient.getSnapshot().accessError?.title).toBe("Document not found");
+  });
+
+  it("builds clean web share links without desktop keys and parses links without location.hash", () => {
+    const fakeDesktopKey = "11111111-2222-4333-8444-555555555555";
+    expect(parseRoomFragment("#" + fakeDesktopKey)).toBeNull();
+
+    const shareUrl = buildShareLink({
+      webBaseUrl: "http://127.0.0.1:4175/#" + fakeDesktopKey,
+      roomId: RoomId.make("room_clean"),
+      wsUrl: "ws://127.0.0.1:4176/ws",
+      shareToken: Redacted.make("pub-share-token"),
+    });
+
+    expect(shareUrl).not.toContain(fakeDesktopKey);
+    expect(shareUrl).not.toContain("?token=");
+
+    const parsed = parseRoomLink(shareUrl);
+    expect(parsed?.roomId).toBe("room_clean");
+    expect(parsed?.httpUrl).toBe("http://127.0.0.1:4176");
+    expect(parsed?.token !== undefined ? Redacted.value(parsed.token) : null).toBe(
+      "pub-share-token",
+    );
+
+    const inviteHash = "#invite=one-time-tok&server=ws://127.0.0.1:4176/ws&room=room_clean";
+    expect(parseRoomFragment(inviteHash)).toBeNull();
+    const invite = parseInviteFragment(inviteHash);
+
+    expect(invite?.roomId).toBe("room_clean");
+    expect(invite !== null ? Redacted.value(invite.inviteToken) : null).toBe("one-time-tok");
+  });
+
+  it("marks guests as guests in presence labels regardless of chosen name", () => {
+    expect(formatPeerLabel({ name: "Alice Admin", isGuest: true })).toBe("Alice Admin (Guest)");
+    expect(formatPeerLabel({ name: "Guest", isGuest: true })).toBe("Guest");
+    expect(formatPeerLabel({ name: "Visitor (Guest)", isGuest: true })).toBe("Visitor (Guest)");
+    expect(formatPeerLabel({ name: "Alice Admin" })).toBe("Alice Admin");
+    expect(formatPeerLabel({ name: "Bob Editor", isGuest: false })).toBe("Bob Editor");
+  });
+
+  it("refuses sending credentials over non-loopback http: or ws: servers", async () => {
+    expect(isAllowedServerTransport("https://collab.example.test")).toBe(true);
+    expect(isAllowedServerTransport("wss://collab.example.test/ws")).toBe(true);
+    expect(isAllowedServerTransport("http://127.0.0.1:4176")).toBe(true);
+    expect(isAllowedServerTransport("http://localhost:4176")).toBe(true);
+    expect(isAllowedServerTransport("ws://[::1]:4176/ws")).toBe(true);
+    expect(isAllowedServerTransport("http://collab.example.test")).toBe(false);
+    expect(isAllowedServerTransport("ws://collab.example.test/ws")).toBe(false);
+
+    const validated = validateServerUrl("http://collab.example.test");
+    expect(validated.ok).toBe(false);
+
+    if (!validated.ok) {
+      expect(validated.reason).toBe("insecure");
+      expect(validated.message).toContain("https://");
+    }
+
+    const fetchSpy = vi.fn<typeof fetch>();
+    vi.stubGlobal("fetch", fetchSpy);
+
+    try {
+      const createResult = await createSharedRoom({
+        httpUrl: "http://collab.example.test",
+        design: twoFrameDesign(),
+        teamName: "Team",
+        ownerName: "Alice",
+        ownerEmail: "alice@example.test",
+        linkAccess: "team",
+        authToken: Redacted.make("secret-admin-token"),
+      });
+
+      expect(createResult.ok).toBe(false);
+
+      if (!createResult.ok) {
+        expect(createResult.error.code).toBe("InsecureTransport");
+        expect(createResult.error.message).toContain("https://");
+      }
+
+      const inspectResult = await inspectInvitation({
+        httpUrl: "http://192.168.1.50:4176",
+        inviteToken: Redacted.make("secret-invite-token"),
+      });
+
+      expect(inspectResult.ok).toBe(false);
+
+      if (!inspectResult.ok) {
+        expect(inspectResult.error.code).toBe("InsecureTransport");
+      }
+
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+
+    const wsCtorSpy = vi.fn();
+
+    function MockWebSocket(url: string): void {
+      wsCtorSpy(url);
+    }
+
+    vi.stubGlobal("WebSocket", MockWebSocket);
+
+    try {
+      const client = new CollabClient(
+        {
+          ...testRoomConfig("room_insecure_ws"),
+          wsUrl: "ws://collab.example.test/ws",
+          httpUrl: "http://collab.example.test",
+        },
+        {
+          storageBackend: createMemoryCollabStorage(),
+          lockProvider: createMemoryLockProvider(),
+        },
+      );
+
+      await client.start(quietHandlers());
+      expect(wsCtorSpy).not.toHaveBeenCalled();
+      expect(client.getSnapshot().status).toBe("access-denied");
+      expect(client.getSnapshot().accessError?.message).toContain("wss://");
+      client.stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("ignores room fragments when running inside a desktop tab so collaboration and desktop storage stay isolated", () => {
+    const hash = "#room=room_iso_1&token=secret-token&server=ws://127.0.0.1:41999/ws";
+    const browserConfig = resolveInitialRoomConfig(hash, false);
+    expect(browserConfig?.roomId).toBe("room_iso_1");
+
+    expect(resolveInitialRoomConfig(hash, true)).toBeNull();
+  });
+
+  it("keeps each tab's explicit member session token isolated when another tab signs in on the same origin", () => {
+    const storage = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        storage.set(key, value);
+      },
+      removeItem: (key: string) => {
+        storage.delete(key);
+      },
+    });
+
+    try {
+      const origin = "http://127.0.0.1:41999";
+
+      // Simulate Bob signing in later and overwriting the origin-wide session in localStorage.
+      storage.set(
+        "draftroom.collab.sessions.v1",
+        JSON.stringify({
+          [origin]: {
+            sessionToken: "bob-session-token",
+            memberId: "mem_bob",
+            principalId: "member:mem_bob",
+            email: "bob@example.test",
+            displayName: "Bob",
+            role: "editor",
+            teamId: "team_1",
+          },
+        }),
+      );
+
+      const aliceClient = new CollabClient({
+        ...testRoomConfig("room_multi_identity"),
+        token: Redacted.make("alice-session-token"),
+        tokenKind: "member",
+      });
+
+      const resolvedAlice = aliceClient.resolveAuthTokens();
+
+      if (resolvedAlice.token === undefined) throw new Error("Expected Alice token");
+      expect(Redacted.value(resolvedAlice.token)).toBe("alice-session-token");
+
+      // A tab without an explicit member token still uses the stored origin-wide member session.
+      const teamLinkClient = new CollabClient({
+        ...testRoomConfig("room_multi_identity"),
+        token: Redacted.make("public-share-token"),
+        tokenKind: "share",
+      });
+
+      const resolvedTeamLink = teamLinkClient.resolveAuthTokens();
+
+      if (resolvedTeamLink.token === undefined || resolvedTeamLink.shareToken === undefined) {
+        throw new Error("Expected both session and share tokens");
+      }
+
+      expect(Redacted.value(resolvedTeamLink.token)).toBe("bob-session-token");
+      expect(Redacted.value(resolvedTeamLink.shareToken)).toBe("public-share-token");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

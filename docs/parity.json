@@ -1435,7 +1435,7 @@
         "productTest": "apps/editor/e2e/mcp-pdf.spec.ts",
         "parityComparison": null
       },
-      "notes": "Atlas checks export_combined_pdf from the selected frames and explicit IDs, both canvas and request order, inactive pages, media sizes and image colors at three raster scales. Each page embeds a PNG. Direct comparison of order, size and vector support remains pending."
+      "notes": "In the desktop app and on the local server, PDFs keep selectable text and vector shapes, embed fonts and use the exact page size. Areas behind a background blur are drawn as images. Rotated, flipped and some nested cases are exported without the blur and reported. Other browsers fall back to an image PDF and say so. Direct Paper comparison remains pending."
     },
     {
       "id": "styles.transfer",
@@ -1628,7 +1628,7 @@
       "id": "collaboration.canvas-comments",
       "area": "collaboration",
       "title": "Anchored canvas comment threads",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Collaborators can place comment pins on canvas coordinates or layers, reply in threads, and resolve or reopen discussions while pins stay anchored across pan and zoom.",
       "acceptanceCriteria": [
         "Comment pins remain visually anchored to their target world coordinates or parent artboard across pan/zoom.",
@@ -1636,16 +1636,16 @@
         "Filtering resolved vs. open comments shows/hides pins predictably."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/comments.spec.ts",
         "parityComparison": null
       },
-      "notes": "After version one."
+      "notes": "Threads pin to a canvas point or a layer and follow it through pan, zoom and layer moves. Replies, images, mentions and resolved state sync live and are saved with local files. Guests using a public link can read comments but not write them. Direct Paper comparison remains pending."
     },
     {
       "id": "collaboration.share-and-permissions",
       "area": "collaboration",
       "title": "Document sharing links and role permissions",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Sharing a document supports distinct viewer and editor access levels so read-only viewers can pan, zoom, inspect CSS, and export assets without being able to mutate document state.",
       "acceptanceCriteria": [
         "Read-only sessions block local and server-side document mutations cleanly.",
@@ -1653,26 +1653,26 @@
         "Revoking or downgrading a share permission takes effect without requiring manual data repair."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/sharing.spec.ts",
         "parityComparison": null
       },
-      "notes": "After version one."
+      "notes": "Admin, Editor and Viewer roles, revocable view-only links and live downgrade or removal are enforced by the server. Anonymous visitors are always read-only. The desktop app cannot open a shared file yet. Direct comparison with Paper is pending."
     },
     {
       "id": "collaboration.bulk-invite",
       "area": "collaboration",
       "title": "Invite teammates in a batch",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Paste multiple addresses and preview invitations on an isolated test team.",
       "acceptanceCriteria": [
         "Review parsed recipients and permissions, including malformed and duplicate entries.",
         "Use a test mail sink to verify the intended recipients and no duplicate invitations."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/sharing.spec.ts",
         "parityComparison": null
       },
-      "notes": "After version one. Documented at https://paper.design/build-log. Verify on original fixtures in an isolated session."
+      "notes": "Checked with a local file mail sink and example.test addresses. No real mail service is connected, so invitations are not delivered by email yet. Documented at https://paper.design/build-log. Direct comparison with Paper is pending."
     },
     {
       "id": "import.svg-paste-and-drop",
@@ -1993,17 +1993,17 @@
       "id": "mcp.comment-threads",
       "area": "mcp",
       "title": "Read and resolve feedback",
-      "status": "open",
+      "status": "implemented",
       "scenario": "An agent follows a comment thread from search through resolution.",
       "acceptanceCriteria": [
         "Filter comments by page, author and status and fetch a thread including replies.",
         "Resolve and reopen a thread without changing other threads or their messages."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/comments.spec.ts",
         "parityComparison": null
       },
-      "notes": "After version one. Paper MCP advertises list_comment_threads, get_comment_thread and set_comment_thread_status. Live comparison pending."
+      "notes": "MCP lists threads by page, author and status, reads a thread with its replies and images, and resolves or reopens it. Direct Paper comparison remains pending."
     },
     {
       "id": "mcp.font-lookup",
@@ -2181,7 +2181,7 @@
         "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": "apps/desktop launches an offline Chromium app window via pnpm desktop, persists signed window bounds across restarts, wires context-menu and keyboard commands to the active editor session, and prompts on unsaved close. Unit tests live in apps/desktop/src/host.test.ts. Direct Paper comparison remains pending."
+      "notes": "apps/desktop is an Electron app started with pnpm desktop. It has native menus and file dialogs, keeps its window size and local address between launches, and focuses the running app on a second launch. Packaging is configured for a Linux AppImage and a macOS app and DMG. Only the AppImage has been built, and nothing has run on macOS. Direct Paper comparison remains pending."
     },
     {
       "id": "desktop.local-files",
@@ -2198,7 +2198,7 @@
         "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": "Desktop file persistence writes atomically via temp file and rename, maintains persisted recent file paths, detects external disk edits with non-destructive reload/keep conflict prompts, and rejects stale writes. Unit tests live in apps/desktop/src/host.test.ts. Direct Paper comparison remains pending."
+      "notes": "Files open and save through native dialogs with atomic writes, recent files and a prompt when a file changes on disk. Unsaved work survives a reload, a tab crash and an app crash through recovery copies that never touch the user's file. Unit tests live in apps/desktop/src. Direct Paper comparison remains pending."
     },
     {
       "id": "desktop.local-fonts",
@@ -2304,17 +2304,17 @@
       "id": "rendering.oklch-colors",
       "area": "rendering",
       "title": "OKLCH picker and wider colour input",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Enter and edit colours in OKLCH, LCH, Lab and named CSS formats.",
       "acceptanceCriteria": [
         "The picker edits OKLCH channels.",
         "Pasted LCH, Lab, OKLCH and named colours are parsed without losing gamut."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/oklch-colors.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending."
     },
     {
       "id": "canvas.flip-and-rotate",
@@ -2491,54 +2491,54 @@
       "id": "styles.theme-copy",
       "area": "styles",
       "title": "Copy a theme between files",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Copy the tokens of one file and paste them into another.",
       "acceptanceCriteria": [
         "Every token and mode arrives, name conflicts are resolved predictably and undo removes the paste."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/theme-copy.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending."
     },
     {
       "id": "documents.layer-links",
       "area": "documents",
       "title": "Links to pages and layers",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Copy a link to a layer and open it.",
       "acceptanceCriteria": [
         "Opening the link selects the page and the layer.",
         "A link to a deleted layer opens the file with a message."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/layer-links.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. The layer menu has Copy link."
+      "notes": "Seen in the Paper web editor on 2026-12-25. The layer menu has Copy link. A link to a shared file carries no access, and a link to a local file works only in the browser that holds it."
     },
     {
       "id": "documents.other-styles",
       "area": "documents",
       "title": "Show styles without a control",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Inspect CSS that an agent added and the inspector cannot edit.",
       "acceptanceCriteria": [
         "The panel lists each extra declaration and lets the user remove it.",
         "The declarations render and export."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/other-styles.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log."
+      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending."
     },
     {
       "id": "mcp.stdio-relay",
       "area": "mcp",
       "title": "Command-line MCP relay",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Connect an agent through a stdio command while the desktop app is closed.",
       "acceptanceCriteria": [
         "The command lists tools and instructions without the app running.",
@@ -2546,10 +2546,10 @@
         "The app can write the setup for supported agents after confirmation."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/mcp-relay.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/docs/mcp."
+      "notes": "Documented at https://paper.design/docs/mcp. Tested on Linux from a local build. Not yet run from an AppImage, a macOS app or on Windows."
     },
     {
       "id": "mcp.remote-server",
@@ -2571,17 +2571,17 @@
       "id": "desktop.tabs",
       "area": "desktop",
       "title": "Tabs and several windows",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Open several files at once in the desktop app.",
       "acceptanceCriteria": [
         "Tabs can be opened, closed, reopened, reordered and moved to a new window.",
         "An agent can edit a file in a background tab."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. The desktop shell exposes the matching menu commands."
+      "notes": "Tabs open, close, reopen, reorder and move to a new window, and an agent can edit a file in a background tab. Quitting asks about every unsaved tab. Tested with Electron on Linux only. Direct Paper comparison remains pending."
     },
     {
       "id": "collaboration.follow-and-chat",

@@ -1,3 +1,4 @@
+import { createConnection } from "node:net";
 import { afterEach, assert, describe, it } from "vitest";
 import { Effect, Option, Predicate, Redacted, Scheduler, Schema } from "effect";
 import { WebSocket } from "ws";
@@ -38,8 +39,15 @@ const decodeServerMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Ser
 
 const CreatedRoomResponse = Schema.Struct({
   roomId: RoomId,
-  editorToken: Schema.NonEmptyString,
-  viewerToken: Schema.NonEmptyString,
+  teamId: Schema.NonEmptyString,
+  linkAccess: Schema.Literals(["team", "anyone"]),
+  shareLink: Schema.Struct({
+    linkId: Schema.NonEmptyString,
+    token: Schema.NonEmptyString,
+    createdAt: Schema.Int,
+    expiresAt: Schema.NullOr(Schema.Int),
+  }),
+  sessionToken: Schema.optionalKey(Schema.NonEmptyString),
 });
 
 const decodeCreatedRoom = Schema.decodeUnknownSync(CreatedRoomResponse);
@@ -237,6 +245,33 @@ describe("Draftroom collaboration server", () => {
     await Promise.all(sockets.splice(0).map((sock) => sock.close()));
     await Promise.all(servers.splice(0).map((srv) => srv.close()));
     await Promise.all(cleanups.splice(0).map((fn) => fn()));
+  });
+
+  it("answers malformed request targets without stopping", async () => {
+    const server = await spawn({ dbPath: await tempDb() });
+
+    const statusLine = (extraHeaders: string) =>
+      new Promise<string>((resolve, reject) => {
+        const socket = createConnection(server.port, "127.0.0.1", () => {
+          socket.write("GET // HTTP/1.1\r\nHost: 127.0.0.1\r\n" + extraHeaders + "\r\n");
+        });
+
+        socket.once("data", (chunk) => {
+          resolve(chunk.toString("utf8").split("\r\n")[0] ?? "");
+          socket.destroy();
+        });
+        socket.once("error", reject);
+      });
+
+    assert.strictEqual(await statusLine("Connection: close\r\n"), "HTTP/1.1 400 Bad Request");
+    assert.strictEqual(
+      await statusLine(
+        "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\n" +
+          "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n",
+      ),
+      "HTTP/1.1 404 Not Found",
+    );
+    assert.strictEqual((await fetch(server.url + "/health")).status, 200);
   });
 
   it("converges concurrent edits over real sockets and enforces viewer read-only access", async () => {
@@ -653,18 +688,31 @@ describe("Draftroom collaboration server", () => {
     assert.strictEqual(r2.confirmed.serverSeq, 2);
     assert.strictEqual(r3.confirmed.serverSeq, 3);
 
-    // HTTP POST /api/rooms creates a new room with editor & viewer tokens.
-    const resp = await fetch(server.url + "/api/rooms", {
+    // HTTP POST /api/rooms requires server admin credentials and creates a shared room.
+    const unauthResp = await fetch(server.url + "/api/rooms", {
       method: "POST",
       headers: { Origin: "http://127.0.0.1:4175", "Content-Type": "application/json" },
+      body: JSON.stringify({ design: initial }),
+    });
+
+    assert.strictEqual(unauthResp.status, 401);
+    assert.isNotNull(server.adminToken);
+
+    const resp = await fetch(server.url + "/api/rooms", {
+      method: "POST",
+      headers: {
+        Origin: "http://127.0.0.1:4175",
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + Redacted.value(server.adminToken),
+      },
       body: JSON.stringify({ design: initial }),
     });
 
     assert.strictEqual(resp.status, 201);
 
     const created = decodeCreatedRoom(await resp.json());
-    assert.isTrue(created.editorToken.length >= 32);
-    assert.isTrue(created.viewerToken.length >= 32);
+    assert.isTrue(created.shareLink.token.length >= 32);
+    assert.isTrue((created.sessionToken ?? "").length >= 32);
 
     assert.isNotNull(designToReplica(initial));
   });

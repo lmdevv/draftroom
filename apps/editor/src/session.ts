@@ -6,8 +6,11 @@ import { remapMissingFigmaImages, type PendingFigmaImages } from "./figma-images
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
-import { Effect, Fiber, Predicate, Schema, Stream, SubscriptionRef } from "effect";
+import { Effect, Fiber, Option, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
+  ClientId,
+  OperationSeq,
+  PageId,
   type ComponentCommand,
   changeComponent,
   propagateComponents,
@@ -15,7 +18,9 @@ import {
   newLayer,
   encodeLayers,
   encodeStyles,
+  encodeTheme,
   pasteStyles,
+  pasteTheme,
   decodeLayers,
   pasteAtTargets,
   type PasteMode,
@@ -36,14 +41,15 @@ import {
   changeTypographyToken,
   fromSheet,
   readDesign,
+  readDesignWithComments,
   withSheet,
   writeDesign,
+  writeDesignWithComments,
   importTokens,
   exportTokens,
   type BreakpointCommand,
   type DesignFile,
   type PageCommand,
-  type PageId,
   type RegisterDelta,
   type Replica,
   type Sheet,
@@ -80,6 +86,7 @@ import { sample } from "./sample.ts";
 import { FileId, changeFile, firstFile, type Directory, type FileEntry } from "./file-directory.ts";
 import { StorageFailure, loadFiles, saveFiles } from "./local-files.ts";
 import { collab } from "./collab-client.ts";
+import { commentStore } from "./comment-store.ts";
 
 const ROOM_FILE_SWITCH_NOTICE =
   "Leave the collaborative room before opening, creating, or switching files.";
@@ -136,12 +143,16 @@ const sendLayer = Effect.fn("layer.send")(function* (
 ) {
   if (request.destination === "clipboard") return yield* copyLayer(scene, layer, request);
 
-  const { name, blob, missingFonts } = yield* exportLayer(scene, layer, request);
-  yield* download(blob, name);
+  const exported = yield* exportLayer(scene, layer, request);
+  yield* download(exported.blob, exported.name);
+  const warnings = "warnings" in exported ? exported.warnings : undefined;
 
-  return missingFonts.length > 0
-    ? "Downloaded " + name + " (missing fonts: " + missingFonts.join(", ") + ")"
-    : "Downloaded " + name;
+  const base =
+    exported.missingFonts.length > 0
+      ? "Downloaded " + exported.name + " (missing fonts: " + exported.missingFonts.join(", ") + ")"
+      : "Downloaded " + exported.name;
+
+  return warnings !== undefined && warnings.length > 0 ? base + " · " + warnings.join(" ") : base;
 });
 
 const initial = desktopKey
@@ -262,6 +273,10 @@ function record(current: State, design: DesignFile, fileChange = false, syncFrom
       },
       current,
     );
+  }
+
+  if (collab.isReadOnly()) {
+    return Effect.succeed({ ...current, message: "View-only access: edits are disabled." });
   }
 
   const baseReplica = current.replica ?? designToReplica(current.design);
@@ -481,6 +496,10 @@ function step(forward: boolean) {
           },
           current,
         );
+      }
+
+      if (collab.isReadOnly()) {
+        return Effect.succeed({ ...current, message: "View-only access: edits are disabled." });
       }
 
       const baseReplica = current.replica ?? designToReplica(current.design);
@@ -830,18 +849,24 @@ const openFile = Effect.fn("document.open")(function* (file: File, fresh: () => 
   const source = yield* readFile(file);
 
   const imported = figmaJson(source)
-    ? yield* importFigma(source, fresh)
+    ? { ...(yield* importFigma(source, fresh)), comments: [] as const }
     : {
-        design: yield* readDesign(source),
+        ...(yield* readDesignWithComments(source)),
         omissions: [],
         missingImages: noMissingImages,
       };
 
-  yield* SubscriptionRef.updateEffect(state, (current) =>
+  const nextFileId = yield* SubscriptionRef.modifyEffect(state, (current) =>
     record(current, imported.design, true).pipe(
-      Effect.map((next) => withOmissions(next, imported.omissions)),
+      Effect.map((next) => {
+        const final = withOmissions(next, imported.omissions);
+
+        return [final.directory.current.id, final] as const;
+      }),
     ),
   );
+
+  commentStore.loadOpenedFileComments(nextFileId, imported.comments);
 
   return imported.missingImages;
 });
@@ -1037,6 +1062,43 @@ const vectorizeTargetLayer = Effect.fn("document.vectorize")(function* (
   );
 });
 
+const applyTheme = Effect.fn("document.applyTheme")(function* (text: string) {
+  yield* SubscriptionRef.updateEffect(state, (current) =>
+    Effect.gen(function* () {
+      const { design, summary } = yield* pasteTheme(current.design, text);
+      const next = yield* record(current, design);
+      const parts: string[] = [];
+
+      if (summary.colorTokens > 0)
+        parts.push(
+          String(summary.colorTokens) + (summary.colorTokens === 1 ? " color" : " colors"),
+        );
+
+      if (summary.numberVariables > 0)
+        parts.push(
+          String(summary.numberVariables) +
+            (summary.numberVariables === 1 ? " number" : " numbers"),
+        );
+
+      if (summary.typographyTokens > 0)
+        parts.push(
+          String(summary.typographyTokens) +
+            (summary.typographyTokens === 1 ? " type token" : " type tokens"),
+        );
+
+      if (summary.modesAdded > 0)
+        parts.push(String(summary.modesAdded) + (summary.modesAdded === 1 ? " mode" : " modes"));
+
+      const detail = parts.length > 0 ? " (" + parts.join(", ") + ")" : "";
+      const renamed = summary.renamed > 0 ? " · " + String(summary.renamed) + " renamed" : "";
+
+      return next.autosave === "failed"
+        ? next
+        : { ...next, message: "Pasted theme" + detail + renamed };
+    }),
+  );
+});
+
 const applyStyles = Effect.fn("document.applyStyles")(function* (
   text: string,
   selection: ReadonlySet<LayerId>,
@@ -1104,9 +1166,131 @@ const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCa
   );
 });
 
+type ConvertedRoomHistory = {
+  readonly past: readonly HistoryEntry[];
+  readonly future: readonly HistoryEntry[];
+};
+
+function convertHistoryForRoom(current: State): ConvertedRoomHistory {
+  const fileId = current.directory.current.id;
+  const syntheticClient = ClientId.make("local-pre-share");
+  let seq = 1;
+
+  const nextOpId = () => ({ clientId: syntheticClient, seq: OperationSeq.make(seq++) });
+
+  const convertedPastReversed: HistoryEntry[] = [];
+  let afterDesign = current.design;
+
+  for (let i = current.past.length - 1; i >= 0; i -= 1) {
+    const entry = current.past[i];
+
+    if (entry === undefined || entry.fileId !== fileId) break;
+
+    if (entry.kind === "patch") {
+      convertedPastReversed.push(entry);
+      continue;
+    }
+
+    const rBefore = designToReplica(entry.design);
+    const patch = diffReplica(rBefore, afterDesign, nextOpId());
+    const deltas = captureUndoEntry(rBefore, patch);
+
+    convertedPastReversed.push({
+      kind: "patch",
+      fileId,
+      returnPage: afterDesign.activePageId,
+      beforePage: entry.design.activePageId,
+      deltas,
+    });
+
+    afterDesign = entry.design;
+  }
+
+  const convertedFutureReversed: HistoryEntry[] = [];
+  let prevDesign = current.design;
+
+  for (let i = current.future.length - 1; i >= 0; i -= 1) {
+    const entry = current.future[i];
+
+    if (entry === undefined || entry.fileId !== fileId) break;
+
+    if (entry.kind === "patch") {
+      convertedFutureReversed.push(entry);
+      continue;
+    }
+
+    const rTarget = designToReplica(entry.design);
+    const reversePatch = diffReplica(rTarget, prevDesign, nextOpId());
+    const deltas = captureUndoEntry(rTarget, reversePatch);
+
+    convertedFutureReversed.push({
+      kind: "patch",
+      fileId,
+      returnPage: prevDesign.activePageId,
+      beforePage: entry.design.activePageId,
+      deltas,
+    });
+
+    prevDesign = entry.design;
+  }
+
+  return {
+    past: convertedPastReversed.toReversed(),
+    future: convertedFutureReversed.toReversed(),
+  };
+}
+
+function serializeDesktopHistory(entries: readonly HistoryEntry[]) {
+  const encoded: { readonly source: string; readonly returnPage: string }[] = [];
+
+  for (const entry of entries) {
+    if (entry.kind !== "snapshot") continue;
+    const json = Effect.runSync(Effect.option(writeDesign(entry.design)));
+
+    if (Option.isSome(json)) {
+      encoded.push({ source: json.value, returnPage: entry.returnPage });
+    }
+  }
+
+  return encoded;
+}
+
 export const session = {
   clearMessage: () => Effect.runSync(report("")),
   reportNotice: (message: string) => Effect.runSync(report(message)),
+  /**
+   * Transition the current local document into a collaborative room without losing the
+   * document state or undo safety: same-file snapshot history entries become operation-based
+   * register deltas so post-share undo never reverts another collaborator's edits.
+   */
+  enterRoom: (): Replica =>
+    Effect.runSync(
+      SubscriptionRef.modify(state, (current) => {
+        const replica = current.replica ?? designToReplica(current.design);
+        const converted = convertHistoryForRoom(current);
+
+        return [
+          replica,
+          {
+            ...current,
+            replica,
+            past: converted.past,
+            future: converted.future,
+            message: "",
+          },
+        ] as const;
+      }),
+    ),
+  /** Exit collaborative room mode cleanly while keeping the current document visible locally. */
+  leaveRoom: () =>
+    Effect.runSync(
+      SubscriptionRef.update(state, (current) => ({
+        ...current,
+        replica: null,
+        past: [],
+        future: [],
+      })),
+    ),
   /** Opening a disk document starts a new history and revokes the old editing capability. */
   loadDesktop: (design: DesignFile) =>
     Effect.runSync(
@@ -1120,6 +1304,51 @@ export const session = {
         future: [],
         message: "",
       })),
+    ),
+  /** Export single-user snapshot history so a desktop CSP reload preserves undo safety. */
+  exportDesktopHistory: () => {
+    const current = Effect.runSync(SubscriptionRef.get(state));
+
+    return {
+      past: serializeDesktopHistory(current.past),
+      future: serializeDesktopHistory(current.future),
+    };
+  },
+  /** Restore single-user snapshot history after a desktop CSP reload. */
+  restoreDesktopHistory: (
+    past: readonly { readonly source: string; readonly returnPage: string }[],
+    future: readonly { readonly source: string; readonly returnPage: string }[],
+  ) =>
+    Effect.runSync(
+      SubscriptionRef.update(state, (current) => {
+        const fileId = current.directory.current.id;
+
+        const hydrate = (
+          entries: readonly { readonly source: string; readonly returnPage: string }[],
+        ): readonly HistoryEntry[] => {
+          const decoded: HistoryEntry[] = [];
+
+          for (const item of entries) {
+            const parsed = Effect.runSync(Effect.option(readDesign(item.source)));
+
+            if (Option.isNone(parsed)) continue;
+            decoded.push({
+              kind: "snapshot",
+              design: parsed.value,
+              fileId,
+              returnPage: PageId.make(item.returnPage),
+            });
+          }
+
+          return decoded;
+        };
+
+        return {
+          ...current,
+          past: hydrate(past),
+          future: hydrate(future),
+        };
+      }),
     ),
   /** Apply a confirmed/rebased remote replica without touching undo history or local-file storage. */
   applyRemoteReplica: (replica: Replica, notice?: string) =>
@@ -1166,6 +1395,34 @@ export const session = {
     ),
   copyBranches: (layers: readonly Layer[]) => copySnapshot(encodeLayers(layers), "layers"),
   copyStyles: (layer: Layer) => copySnapshot(encodeStyles(layer), "styles"),
+  copyTheme: () =>
+    Effect.runPromise(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap(({ design }) => encodeTheme(design)),
+        Effect.flatMap(writeClipboardText),
+        Effect.flatMap(() => report("Copied theme")),
+        Effect.as(true),
+        Effect.catchTags({
+          ClipboardFailure: () =>
+            Effect.as(report("Clipboard unavailable. Theme not copied."), false),
+          ThemeTransferError: (error) => Effect.as(report(error.reason), false),
+        }),
+      ),
+    ),
+  pasteTheme: () =>
+    Effect.runPromise(
+      readClipboardText.pipe(
+        Effect.flatMap((text) => applyTheme(text)),
+        Effect.catchTags({
+          ClipboardFailure: () => report("Clipboard unavailable. Nothing pasted."),
+          ThemeTransferError: (error) => report(error.reason),
+        }),
+      ),
+    ),
+  pasteThemeText: (text: string) =>
+    Effect.runSync(
+      applyTheme(text).pipe(Effect.catchTag("ThemeTransferError", (error) => report(error.reason))),
+    ),
   readStyles: () =>
     Effect.runPromise(
       readClipboardText.pipe(
@@ -1350,14 +1607,19 @@ export const session = {
     ),
   undo: () => step(false),
   redo: () => step(true),
-  empty: () =>
-    Effect.runSync(
-      SubscriptionRef.updateEffect(state, (current) =>
+  empty: () => {
+    const nextFileId = Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
         collab.isCollaborative()
-          ? Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE })
-          : record(current, fromSheet({ version: 1, name: "Untitled", layers: [] }), true),
+          ? Effect.succeed([null, { ...current, message: ROOM_FILE_SWITCH_NOTICE }] as const)
+          : record(current, fromSheet({ version: 1, name: "Untitled", layers: [] }), true).pipe(
+              Effect.map((next) => [next.directory.current.id, next] as const),
+            ),
       ),
-    ),
+    );
+
+    if (nextFileId !== null) commentStore.loadOpenedFileComments(nextFileId, []);
+  },
   open: (file: File, fresh: () => LayerId) =>
     collab.isCollaborative()
       ? Effect.runPromise(report(ROOM_FILE_SWITCH_NOTICE))
@@ -1383,6 +1645,7 @@ export const session = {
             ),
           VectorFailure: () => report("Could not export SVG."),
           HtmlFailure: (error) => report(error.reason),
+          PdfFailure: () => report("Could not export PDF."),
           ShaderAssetFailure: ({ reason }) =>
             report(
               reason === "AssetTimeout"
@@ -1501,16 +1764,29 @@ export const session = {
         }),
       ),
     ),
-  download: () =>
-    Effect.runSync(
-      SubscriptionRef.get(state).pipe(
-        Effect.flatMap(({ design }) =>
-          writeDesign(design).pipe(
+  download: () => {
+    const { design } = Effect.runSync(SubscriptionRef.get(state));
+
+    // Comments in a room refer to images on the server. Load them before writing the copy.
+    void Effect.runPromise(
+      Effect.promise(() => commentStore.loadThreadsForExport()).pipe(
+        Effect.flatMap(({ threads, missingImages }) =>
+          writeDesignWithComments(design, threads).pipe(
             Effect.flatMap((json) =>
               download(
                 new Blob([json], { type: "application/json" }),
                 design.name + ".draftroom.json",
               ),
+            ),
+            Effect.tap(() =>
+              missingImages === 0
+                ? Effect.void
+                : report(
+                    "Downloaded, but " +
+                      String(missingImages) +
+                      (missingImages === 1 ? " comment image" : " comment images") +
+                      " could not be loaded from the server",
+                  ),
             ),
           ),
         ),
@@ -1519,5 +1795,6 @@ export const session = {
           SchemaError: () => report("Could not encode document"),
         }),
       ),
-    ),
+    );
+  },
 };

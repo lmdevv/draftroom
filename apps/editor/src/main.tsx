@@ -38,12 +38,14 @@ import {
   Globe,
   Layers as Stack,
   Maximize,
+  MessageCircle,
   ScanSearch,
   Minus,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
   Redo2,
+  Share2,
   Undo2,
   Grid2X2,
   Magnet,
@@ -53,13 +55,18 @@ import {
   activePage,
   defaultShaderFill,
   editableRoots,
+  isCommentThreadUnread,
   newLayer,
   shaderDefinition,
   swapPaints,
+  themeClipboardMarker,
   toWorld,
   zoomAt,
   type Camera,
   type ClientId,
+  type CommentAnchor,
+  type CommentAttachment,
+  type CommentThreadId,
   type Layer,
   type LayerId,
   type LayerOrder,
@@ -123,7 +130,25 @@ import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
 import { DesktopMenu } from "./desktop-menu.tsx";
 import { session, type OpacityEntry } from "./session.ts";
 import { collab } from "./collab-client.ts";
+import { commentStore } from "./comment-store.ts";
+import { createCanvasCommentAnchor, resolveCanvasCommentAnchor } from "./comment-geometry.ts";
+import {
+  CommentOverlay,
+  type PendingCommentComposer,
+  type ResolvedCommentToast,
+} from "./comment-overlay.tsx";
+import { CommentPanel, type CommentPanelFilters } from "./comment-panel.tsx";
+import { parseInviteFragment, parseRoomLink, type InviteLinkConfig } from "./collab-config.ts";
+import { desktopKey } from "./desktop-access.ts";
+import { IpcCollabContinuationAction } from "./desktop-protocol.ts";
 import { presence } from "./presence.ts";
+import {
+  AcceptInviteDialog,
+  CollabAccessBanner,
+  ShareDialog,
+  type DesktopShareContext,
+  type PendingDesktopUpload,
+} from "./share-dialog.tsx";
 import {
   CursorChatInput,
   followedCamera,
@@ -138,6 +163,7 @@ import {
 } from "./figma-images.ts";
 import { FigmaImagesDialog, type FigmaImagesSubmission } from "./figma-images-dialog.tsx";
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
+import { useDeepLink } from "./use-deep-link.ts";
 
 const initialFolds: FoldState = new Map();
 
@@ -145,6 +171,7 @@ const collabStatusLabels = {
   synced: "Synced",
   syncing: "Syncing",
   offline: "Offline",
+  "access-denied": "Access denied",
 } as const;
 
 const emptyLayerIds: ReadonlySet<LayerId> = new Set();
@@ -160,7 +187,9 @@ const offsets = new Map([
 
 function isEditing(target: EventTarget | null) {
   return (
-    (target instanceof Element && target.closest("dialog.generate") !== null) ||
+    (target instanceof Element &&
+      (target.closest("dialog.generate") !== null ||
+        target.closest("dialog.share-dialog") !== null)) ||
     target instanceof HTMLSelectElement ||
     target instanceof HTMLInputElement ||
     target instanceof HTMLTextAreaElement ||
@@ -182,6 +211,7 @@ function Editor() {
   } = useSyncExternalStore(session.subscribe, session.get);
 
   const collabState = useSyncExternalStore(collab.subscribe, collab.getSnapshot);
+  const commentsState = useSyncExternalStore(commentStore.subscribe, commentStore.getSnapshot);
   const presenceState = useSyncExternalStore(presence.subscribe, presence.getSnapshot);
   const nudge = useNudgeSettings();
   const deepSelection = useDeepSelection();
@@ -199,6 +229,16 @@ function Editor() {
   const [snapshotDialog, setSnapshotDialog] = useState(false);
   const [shaderMenuOpen, setShaderMenuOpen] = useState(false);
   const [figmaImagesDialog, setFigmaImagesDialog] = useState(false);
+  const [shareDialog, setShareDialog] = useState(false);
+
+  const [pendingDesktopUpload, setPendingDesktopUpload] = useState<PendingDesktopUpload | null>(
+    null,
+  );
+
+  const [pendingInvite, setPendingInvite] = useState<InviteLinkConfig | null>(() =>
+    desktopKey === undefined ? parseInviteFragment(window.location.hash) : null,
+  );
+
   const [pendingFigmaImages, setPendingFigmaImages] = useState<PendingFigmaImages | null>(null);
   const [direct, setDirect] = useState(false);
   const [selection, setSelection] = useState(new Set<LayerId>());
@@ -228,6 +268,62 @@ function Editor() {
     readonly at: Point;
     readonly text: string;
   } | null>(null);
+
+  const [commentsPanelOpen, setCommentsPanelOpen] = useState(false);
+  const [commentsHidden, setCommentsHidden] = useState(false);
+
+  const [commentFilters, setCommentFilters] = useState<CommentPanelFilters>({
+    search: "",
+    author: "",
+    pageFilter: "all",
+    showResolved: false,
+    sort: "newest",
+  });
+
+  const [activeThreadId, setActiveThreadId] = useState<CommentThreadId | null>(null);
+  const [pendingComposer, setPendingComposer] = useState<PendingCommentComposer | null>(null);
+  const [resolvedToast, setResolvedToast] = useState<ResolvedCommentToast | null>(null);
+  const resolvedToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const unreadCommentCount = useMemo(() => {
+    let count = 0;
+
+    for (const thread of commentsState.threads) {
+      if (
+        thread.status === "open" &&
+        isCommentThreadUnread(
+          thread,
+          commentsState.readTimestamps.get(thread.id),
+          commentsState.selfAuthorId,
+        )
+      ) {
+        count += 1;
+      }
+    }
+
+    return count;
+  }, [commentsState.threads, commentsState.readTimestamps, commentsState.selfAuthorId]);
+
+  const selectTool = useCallback(
+    (next: Tool) => {
+      if (next === "Comment" && !commentsState.canComment) return;
+      choose(next);
+
+      if (next === "Comment") {
+        setCommentsHidden(false);
+      } else {
+        setPendingComposer(null);
+      }
+    },
+    [commentsState.canComment],
+  );
+
+  useEffect(() => {
+    if (!commentsState.canComment && tool === "Comment") {
+      choose("Select");
+      setPendingComposer(null);
+    }
+  }, [commentsState.canComment, tool]);
 
   const [interfaceMode, setInterfaceMode] = useState<InterfaceMode>("full");
   const [navigation, navigateWithKey] = useReducer(navigationKeys, null);
@@ -321,31 +417,157 @@ function Editor() {
   }, [activeFile, design.activePageId]);
 
   useEffect(() => {
-    if (!collab.isCollaborative()) return undefined;
+    if (collabState.roomId === null) return undefined;
 
-    void collab.start({
-      onRemoteReplica: (replica, notice) => {
+    void commentStore.startCollab(collab);
+
+    return () => {
+      commentStore.stopCollab();
+    };
+  }, [collabState.roomId]);
+
+  useEffect(() => {
+    const handlers = {
+      onRemoteReplica: (
+        replica: Parameters<typeof session.applyRemoteReplica>[0],
+        notice?: string,
+      ) => {
         session.applyRemoteReplica(replica, notice);
       },
-      onPeersSnapshot: (peers) => {
+      onPeersSnapshot: (peers: readonly PeerPresence[]) => {
         presence.setRemotePeers(peers);
         presence.resyncLocalAgent();
       },
-      onPeerUpdate: (peer) => {
+      onPeerUpdate: (peer: PeerPresence) => {
         presence.upsertRemotePeer(peer);
       },
-      onPeerLeft: (clientId) => {
+      onPeerLeft: (clientId: ClientId) => {
         presence.removeRemotePeer(clientId);
       },
       getInitialPresence: () => presence.buildLocalPayload(),
-      onNotice: (notice) => {
+      onNotice: (notice: string) => {
         session.reportNotice(notice);
       },
-    });
+    };
+
+    collab.attachHandlers(handlers);
+
+    if (collab.isCollaborative()) {
+      void collab.start(handlers);
+    }
 
     return () => {
       collab.stop();
     };
+  }, []);
+
+  useEffect(() => {
+    if (collabState.roomId !== null) return;
+    commentStore.setActiveLocalFile(directory.current.id);
+  }, [collabState.roomId, directory.current.id]);
+
+  useEffect(
+    () => () => {
+      if (resolvedToastTimer.current !== null) clearTimeout(resolvedToastTimer.current);
+    },
+    [],
+  );
+
+  const openCommentThread = useCallback(
+    (threadId: CommentThreadId) => {
+      const currentDesign = session.get().design;
+      const thread = commentStore.getSnapshot().threads.find((item) => item.id === threadId);
+
+      if (thread === undefined) return;
+      const stage = main.current;
+
+      const resolved = resolveCanvasCommentAnchor(
+        currentDesign,
+        thread.anchor,
+        stage === null ? undefined : indexScene(session.get().sheet, stage),
+      );
+
+      if (resolved.pageId !== currentDesign.activePageId) {
+        if (viewer) flushSync(() => session.viewPage(resolved.pageId));
+        else flushSync(() => session.pageCommand({ kind: "select", id: resolved.pageId }));
+      }
+
+      if (stage !== null) {
+        const sx = resolved.x * camera.zoom + camera.x;
+        const sy = resolved.y * camera.zoom + camera.y;
+        const pad = 48;
+
+        if (sx < pad || sx > stage.clientWidth - pad || sy < pad || sy > stage.clientHeight - pad) {
+          setCamera({
+            zoom: camera.zoom,
+            x: stage.clientWidth / 2 - resolved.x * camera.zoom,
+            y: stage.clientHeight / 2 - resolved.y * camera.zoom,
+          });
+        }
+      }
+
+      setCommentsHidden(false);
+      setPendingComposer(null);
+      setActiveThreadId(threadId);
+      commentStore.markThreadRead(threadId);
+    },
+    [camera.x, camera.y, camera.zoom, setCamera, viewer],
+  );
+
+  const handleCommentCanvasClick = useCallback(
+    (click: {
+      readonly world: Point;
+      readonly screen: Point;
+      readonly layerId: LayerId | null;
+      readonly scene: Scene;
+    }) => {
+      const anchor = createCanvasCommentAnchor(
+        session.get().design,
+        click.world,
+        click.layerId,
+        click.scene,
+      );
+
+      setCommentsHidden(false);
+      setActiveThreadId(null);
+      setPendingComposer({ anchor, screen: click.screen });
+    },
+    [],
+  );
+
+  const handleSubmitComposer = useCallback(
+    (anchor: CommentAnchor, body: string, attachments: readonly CommentAttachment[]) => {
+      const result = commentStore.createThread({ anchor, body, attachments });
+
+      if (!result.ok) return result;
+      setCommentsHidden(false);
+      setPendingComposer(null);
+      setActiveThreadId(result.threadId);
+
+      return { ok: true as const };
+    },
+    [],
+  );
+
+  const handleThreadResolved = useCallback((threadId: CommentThreadId) => {
+    setActiveThreadId(null);
+    setResolvedToast({ threadId });
+
+    if (resolvedToastTimer.current !== null) clearTimeout(resolvedToastTimer.current);
+    resolvedToastTimer.current = setTimeout(() => {
+      resolvedToastTimer.current = null;
+      setResolvedToast(null);
+    }, 8_000);
+  }, []);
+
+  const handleUndoResolved = useCallback((threadId: CommentThreadId) => {
+    if (resolvedToastTimer.current !== null) {
+      clearTimeout(resolvedToastTimer.current);
+      resolvedToastTimer.current = null;
+    }
+
+    setResolvedToast(null);
+    commentStore.setThreadStatus(threadId, "open");
   }, []);
 
   useEffect(() => {
@@ -1060,12 +1282,16 @@ function Editor() {
 
     if (viewer || data === null) return;
     pendingTransfer.current = null;
+    const plain = data.getData("text/plain");
 
-    const source = layerSource(
-      data.getData("text/plain"),
-      data.getData("text/html"),
-      data.getData("image/svg+xml"),
-    );
+    if (plain.startsWith(themeClipboardMarker)) {
+      event.preventDefault();
+      session.pasteThemeText(plain);
+
+      return;
+    }
+
+    const source = layerSource(plain, data.getData("text/html"), data.getData("image/svg+xml"));
 
     if ((source.format === "html" || source.format === "unsupported") && data.files.length > 0) {
       event.preventDefault();
@@ -1088,12 +1314,122 @@ function Editor() {
     void addHtml(source.text, stage);
   });
 
+  const desktopActionsRef = useRef<Pick<
+    NonNullable<ReturnType<typeof useDesktop>>,
+    "enterRoom"
+  > | null>(null);
+
   const desktop = useDesktop(design, {
     step,
     zoom,
     scale: camera.zoom,
     busy: () => sample !== null || hasActiveGesture(),
+    hasSelection: !viewer && !dashboard && !snapshotDialog && selection.size > 0,
+    openDashboard: () => {
+      if (!hasActiveGesture()) setDashboard((current) => !current);
+    },
+    renameSelection: () => {
+      if (
+        !viewer &&
+        !dashboard &&
+        !snapshotDialog &&
+        !hasActiveGesture() &&
+        !isEditing(document.activeElement) &&
+        selection.size === 1 &&
+        layerName.current !== null
+      ) {
+        showInterface("full");
+        layerName.current.focus();
+        layerName.current.select();
+      }
+    },
+    pasteReplace: () => {
+      if (
+        !viewer &&
+        !dashboard &&
+        !snapshotDialog &&
+        !hasActiveGesture() &&
+        !isEditing(document.activeElement) &&
+        selection.size > 0
+      ) {
+        void transfer("replace");
+      }
+    },
+    renameDocument: (nextName: string) => {
+      if (viewer) return;
+      const trimmed = nextName.trim() || "Untitled";
+
+      if (trimmed !== sheet.name) session.dispatch({ kind: "rename", name: trimmed });
+    },
+    onCollabContinuation: (continuation) => {
+      if (continuation.past.length > 0 || continuation.future.length > 0) {
+        session.restoreDesktopHistory(continuation.past, continuation.future);
+      }
+
+      IpcCollabContinuationAction.match(continuation.action, {
+        Upload: (upload) => {
+          setPendingDesktopUpload(upload);
+          setShareDialog(true);
+        },
+        Join: ({ rawLink }) => {
+          const parsedRoom = parseRoomLink(rawLink);
+
+          if (parsedRoom === null) return;
+          desktopActionsRef.current?.enterRoom(parsedRoom);
+          void collab.openRoom(parsedRoom);
+        },
+        Invite: ({ rawLink }) => {
+          const hashPart = rawLink.includes("#") ? rawLink.slice(rawLink.indexOf("#")) : rawLink;
+          const invite = parseInviteFragment(hashPart);
+
+          if (invite !== null) setPendingInvite(invite);
+        },
+      });
+    },
   });
+
+  const { copyPageLink, copyLayerLink } = useDeepLink({
+    design,
+    directory,
+    room:
+      collabState.roomId === null || collabState.wsUrl === null
+        ? null
+        : { id: collabState.roomId, wsUrl: collabState.wsUrl },
+    roomLoaded: collabState.documentLoaded,
+    desktopReady: desktop === null ? null : desktop.ready,
+    onExpandPage: (pageId) => fold({ kind: "expand", page: pageId }),
+    onSelect: setSelection,
+    onCenter: center,
+  });
+
+  desktopActionsRef.current = desktop;
+
+  const leaveActiveRoom = useCallback(() => {
+    if (desktop !== null) {
+      desktop.leaveRoom();
+
+      return;
+    }
+
+    collab.leaveRoom();
+    session.leaveRoom();
+
+    if (desktopKey === undefined) {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    }
+  }, [desktop]);
+
+  const desktopShareContext: DesktopShareContext | undefined =
+    desktop === null
+      ? undefined
+      : {
+          dirty: desktop.dirty,
+          activeCollabOrigin: desktop.activeCollabOrigin,
+          captureReloadDocument: desktop.captureReloadDocument,
+          onEnterRoom: desktop.enterRoom,
+          onLeaveRoom: desktop.leaveRoom,
+          onReleaseUnusedCollabOrigin: desktop.releaseUnusedCollabOrigin,
+        };
 
   const pageFonts = usePageGoogleFonts(sheet, {
     enabled: googleFonts.enabled,
@@ -1154,7 +1490,7 @@ function Editor() {
     }
 
     if (viewer) {
-      if (!desktop && command && e.shiftKey && !e.altKey && e.code === "KeyD") {
+      if (command && e.shiftKey && !e.altKey && e.code === "KeyD") {
         e.preventDefault();
 
         if (!e.repeat && !hasActiveGesture()) setDashboard(true);
@@ -1282,7 +1618,9 @@ function Editor() {
         else if (key === "s") session.download();
         else return;
       } else if (key === "escape" || key === "\\" || (key === "enter" && e.shiftKey)) {
-        if (tool !== "Select") clear();
+        if (pendingComposer !== null) setPendingComposer(null);
+        else if (activeThreadId !== null) setActiveThreadId(null);
+        else if (tool !== "Select") clear();
         else setSelection(navigate(tree, selection, "parent"));
       } else if (key === "enter" && selection.size > 0 && tool === "Select") {
         const children = navigate(tree, selection, "children");
@@ -1293,8 +1631,9 @@ function Editor() {
 
         if (nextSelection.size === 0) return;
         setSelection(nextSelection);
-      } else if (key === "v") choose("Select");
-      else if (key === "h") choose("Hand");
+      } else if (key === "v") selectTool("Select");
+      else if (key === "h") selectTool("Hand");
+      else if (key === "c" && collabViewer && commentsState.canComment) selectTool("Comment");
       else if (key === "backspace" || key === "delete") {
         // Prevent Safari/WebKit from navigating back in history when Backspace is pressed on canvas.
       } else return;
@@ -1304,7 +1643,7 @@ function Editor() {
       return;
     }
 
-    if (!desktop && command && e.shiftKey && !e.altKey && e.code === "KeyD") {
+    if (command && e.shiftKey && !e.altKey && e.code === "KeyD") {
       e.preventDefault();
 
       if (!e.repeat && !hasActiveGesture()) setDashboard(true);
@@ -1608,7 +1947,9 @@ function Editor() {
       const next = keys.get(key);
 
       if (key === "escape" || key === "\\" || (key === "enter" && e.shiftKey)) {
-        if (tool !== "Select") clear();
+        if (pendingComposer !== null) setPendingComposer(null);
+        else if (activeThreadId !== null) setActiveThreadId(null);
+        else if (tool !== "Select") clear();
         else setSelection(navigate(tree, selection, "parent"));
       } else if (key === "enter" && selection.size > 0 && tool === "Select") {
         const children = navigate(tree, selection, "children");
@@ -1624,7 +1965,7 @@ function Editor() {
         if (!e.repeat && !hasActiveGesture()) setShaderMenuOpen((open) => !open);
       } else if (next !== undefined) {
         setShaderMenuOpen(false);
-        choose(next);
+        selectTool(next);
       } else return;
     }
 
@@ -1719,6 +2060,36 @@ function Editor() {
           close={() => setFigmaImagesDialog(false)}
         />
       )}
+      {shareDialog && (
+        <ShareDialog
+          design={design}
+          close={() => setShareDialog(false)}
+          onOpenInviteLink={(invite) => setPendingInvite(invite)}
+          onLeaveRoom={leaveActiveRoom}
+          desktop={desktopShareContext}
+          initialUpload={pendingDesktopUpload}
+          onConsumeInitialUpload={() => setPendingDesktopUpload(null)}
+        />
+      )}
+      {pendingInvite !== null && (
+        <AcceptInviteDialog
+          invite={pendingInvite}
+          close={() => setPendingInvite(null)}
+          desktop={desktopShareContext}
+        />
+      )}
+      {collabState.accessError !== null && (
+        <CollabAccessBanner
+          error={collabState.accessError}
+          hasUnsyncedBackup={collabState.unsyncedBackup !== null}
+          onDownloadBackup={() => {
+            const backup = collabState.unsyncedBackup;
+
+            if (backup !== null) session.downloadDesign(backup.design, ".unsynced");
+          }}
+          onLeaveRoom={leaveActiveRoom}
+        />
+      )}
       <header>
         {desktop ? (
           <DesktopMenu desktop={desktop} design={design} />
@@ -1760,10 +2131,20 @@ function Editor() {
         >
           {desktop
             ? message ||
-              (desktop.dirty ? "Unsaved changes" : desktop.path ? "Saved" : "Local document")
+              (commentsState.notice ??
+                (collabState.status !== "local"
+                  ? (collabState.storageWarning ?? collabState.unsyncedBackup?.reason ?? "")
+                  : desktop.dirty
+                    ? "Unsaved changes"
+                    : desktop.path
+                      ? "Saved"
+                      : "Local document"))
             : message !== ""
               ? message
-              : (collabState.storageWarning ?? collabState.unsyncedBackup?.reason ?? "")}
+              : (commentsState.notice ??
+                collabState.storageWarning ??
+                collabState.unsyncedBackup?.reason ??
+                "")}
         </output>
         {collabState.unsyncedBackup === null ? null : (
           <button
@@ -1794,10 +2175,14 @@ function Editor() {
           <output
             className="collab-status"
             data-collab-status={collabState.status}
-            aria-label={"Collaboration status: " + collabStatusLabels[collabState.status]}
+            data-access-error={collabState.accessError?.code}
+            aria-label={
+              "Collaboration status: " +
+              (collabState.accessError?.title ?? collabStatusLabels[collabState.status])
+            }
           >
             <span className="collab-dot" aria-hidden="true" />
-            <span>{collabStatusLabels[collabState.status]}</span>
+            <span>{collabState.accessError?.title ?? collabStatusLabels[collabState.status]}</span>
           </output>
         )}
         <PresenceAvatars
@@ -1805,29 +2190,62 @@ function Editor() {
           followingId={followingId}
           onToggleFollow={toggleFollow}
         />
+        <button
+          type="button"
+          className="comments-toggle"
+          data-testid="comments-panel-toggle"
+          aria-label="Comments"
+          aria-pressed={commentsPanelOpen}
+          title="Comments panel (C to add comment)"
+          onClick={() => setCommentsPanelOpen((open) => !open)}
+        >
+          <MessageCircle size={15} aria-hidden="true" />
+          <span>Comments</span>
+          {unreadCommentCount > 0 ? (
+            <span
+              className="comments-unread-badge"
+              data-testid="comments-unread-badge"
+              aria-label={String(unreadCommentCount) + " unread comments"}
+            >
+              {unreadCommentCount}
+            </span>
+          ) : null}
+        </button>
+        <button
+          type="button"
+          className="share-trigger"
+          data-testid="share-button"
+          aria-label="Share"
+          title="Share document"
+          onClick={() => setShareDialog(true)}
+        >
+          <Share2 size={14} aria-hidden="true" />
+          <span>Share</span>
+        </button>
+        <McpConnection
+          readOnly={viewer}
+          workingBoards={activity?.file === activeFile ? activity.boards : undefined}
+          setActivity={setActivity}
+          design={design}
+          file={activeFile}
+          busy={() =>
+            dashboard ||
+            snapshotDialog ||
+            figmaImagesDialog ||
+            shareDialog ||
+            pendingInvite !== null ||
+            sample !== null ||
+            isEditing(document.activeElement) ||
+            hasActiveGesture()
+          }
+          removeFromSelection={(removed) => setSelection((current) => current.difference(removed))}
+          sheet={sheet}
+          selection={selection}
+          camera={camera}
+          stage={main}
+        />
         {viewer ? null : (
           <>
-            <McpConnection
-              workingBoards={activity?.file === activeFile ? activity.boards : undefined}
-              setActivity={setActivity}
-              design={design}
-              file={activeFile}
-              busy={() =>
-                dashboard ||
-                snapshotDialog ||
-                figmaImagesDialog ||
-                sample !== null ||
-                isEditing(document.activeElement) ||
-                hasActiveGesture()
-              }
-              removeFromSelection={(removed) =>
-                setSelection((current) => current.difference(removed))
-              }
-              sheet={sheet}
-              selection={selection}
-              camera={camera}
-              stage={main}
-            />
             <div className="group">
               <button
                 title="Undo"
@@ -1963,11 +2381,15 @@ function Editor() {
         {desktop?.ready === true ? (
           <button
             className="download"
-            aria-label="Save document"
-            title={desktop.path || "Save document"}
-            onClick={() => desktop.command("Save")}
+            aria-label={collabState.status !== "local" ? "Save copy" : "Save document"}
+            title={
+              collabState.status !== "local"
+                ? "Save a local .draftroom copy"
+                : desktop.path || "Save document"
+            }
+            onClick={() => desktop.command(collabState.status !== "local" ? "Save As" : "Save")}
           >
-            Save
+            {collabState.status !== "local" ? "Save copy" : "Save"}
           </button>
         ) : (
           <button
@@ -2001,6 +2423,7 @@ function Editor() {
         <Pages
           design={design}
           readOnly={viewer}
+          onCopyLink={copyPageLink}
           change={
             viewer
               ? (command) => {
@@ -2044,12 +2467,14 @@ function Editor() {
             selected={selection}
             select={select}
             reparent={reparent}
+            onCopyLink={copyLayerLink}
           />
         )}
       </aside>
       <main
         ref={main}
         data-viewer-mode={viewer ? "true" : undefined}
+        data-comment-tool={tool === "Comment" ? "true" : undefined}
         data-cursors-hidden={cursorsHidden ? "true" : undefined}
         data-sampling={sample === null ? undefined : true}
         data-interface={
@@ -2075,7 +2500,15 @@ function Editor() {
             void exportSelection({ destination: "clipboard", ...options });
           }}
           doc={sheet}
-          tool={viewer ? (tool === "Hand" ? "Hand" : "Select") : tool}
+          tool={
+            viewer
+              ? tool === "Hand"
+                ? "Hand"
+                : collabViewer && commentsState.canComment && tool === "Comment"
+                  ? "Comment"
+                  : "Select"
+              : tool
+          }
           camera={camera}
           temporaryNavigation={temporaryNavigation}
           snapPixels={snapPixels}
@@ -2087,7 +2520,9 @@ function Editor() {
           selection={selection}
           setSelection={setSelection}
           setCamera={setCamera}
-          choose={choose}
+          copyLayerLink={copyLayerLink}
+          choose={selectTool}
+          onCommentClick={handleCommentCanvasClick}
         />
         {showGrid && sample === null && camera.zoom >= pixelGridThreshold ? (
           <PixelGrid camera={camera} />
@@ -2099,6 +2534,25 @@ function Editor() {
           camera={camera}
           stage={main.current}
           cursorsHidden={cursorsHidden}
+        />
+        <CommentOverlay
+          design={design}
+          sheet={sheet}
+          camera={camera}
+          stage={main.current}
+          commentsState={commentsState}
+          commentsHidden={commentsHidden}
+          showResolved={commentFilters.showResolved}
+          activeThreadId={activeThreadId}
+          pendingComposer={pendingComposer}
+          resolvedToast={resolvedToast}
+          onSelectThread={openCommentThread}
+          onCloseThread={() => setActiveThreadId(null)}
+          onSubmitComposer={handleSubmitComposer}
+          onCancelComposer={() => setPendingComposer(null)}
+          onThreadResolved={handleThreadResolved}
+          onUndoResolved={handleUndoResolved}
+          onDismissToast={() => setResolvedToast(null)}
         />
         {cursorChat === null ? null : (
           <CursorChatInput
@@ -2218,13 +2672,25 @@ function Editor() {
                 {interfaceMode === "full" ? <PanelLeftClose /> : <PanelLeftOpen />}
               </button>
             </div>
-            {collabViewer ? null : (
+            {collabViewer ? (
+              commentsState.canComment ? (
+                <button
+                  type="button"
+                  aria-label="Comment"
+                  aria-pressed={tool === "Comment"}
+                  title="Comment (C)"
+                  onClick={() => selectTool(tool === "Comment" ? "Select" : "Comment")}
+                >
+                  <MessageCircle size={15} aria-hidden="true" />
+                </button>
+              ) : null
+            ) : (
               <button
                 type="button"
                 className="viewer-edit-button"
                 onClick={() => {
                   setViewerMode("edit");
-                  choose("Select");
+                  selectTool("Select");
                 }}
               >
                 Switch to editing
@@ -2301,7 +2767,7 @@ function Editor() {
               tool={temporaryNavigation === "pan" ? "Hand" : tool}
               choose={(next) => {
                 setShaderMenuOpen(false);
-                choose(next);
+                selectTool(next);
               }}
               shadersOpen={shaderMenuOpen}
               onToggleShaders={() => setShaderMenuOpen((open) => !open)}
@@ -2310,8 +2776,24 @@ function Editor() {
         )}
       </main>
       {sample === null ? null : <Eyedropper request={sample} dismiss={() => setSample(null)} />}
-      {!viewer && tool === "Frame" ? (
-        <ArtboardPresets create={addArtboard} cancel={() => choose("Select")} />
+      {commentsPanelOpen ? (
+        <CommentPanel
+          design={design}
+          activeScene={tree}
+          threads={commentsState.threads}
+          filters={commentFilters}
+          commentsHidden={commentsHidden}
+          activeThreadId={activeThreadId}
+          selfAuthorId={commentsState.selfAuthorId}
+          canComment={commentsState.canComment}
+          readTimestamps={commentsState.readTimestamps}
+          onChangeFilters={setCommentFilters}
+          onToggleHidden={() => setCommentsHidden((hidden) => !hidden)}
+          onSelectThread={openCommentThread}
+          onClose={() => setCommentsPanelOpen(false)}
+        />
+      ) : !viewer && tool === "Frame" ? (
+        <ArtboardPresets create={addArtboard} cancel={() => selectTool("Select")} />
       ) : (
         <DesktopFonts value={desktop?.families ?? []}>
           <Inspector

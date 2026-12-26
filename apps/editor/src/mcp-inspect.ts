@@ -4,6 +4,7 @@ import {
   type ComponentId,
   type DesignFile,
   type Layer,
+  type OtherStyles,
   toWorld,
   typographyOf,
   variantValue,
@@ -24,6 +25,9 @@ import { findNodes, SearchScopeNotFound } from "./mcp-search.ts";
 import { describeShaders } from "./mcp-shaders.ts";
 import { pdfPageLimit, type ReadCall } from "./mcp-protocol.ts";
 import { inspectPage, treeReader } from "./mcp-tree.ts";
+import { getCommentThread, listCommentThreads } from "./mcp-comments.ts";
+import { commentStore } from "./comment-store.ts";
+import { indexScene } from "./geometry.ts";
 
 export type Inspection = {
   localFonts: readonly LocalFace[] | null;
@@ -49,7 +53,7 @@ class NotAComponent extends Schema.TaggedError<NotAComponent, { readonly brand: 
   { nodeId: Schema.String },
 ) {}
 
-function renderedStyles(element: HTMLElement | undefined) {
+function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherStyles) {
   if (element === undefined) return null;
   const box = getComputedStyle(element);
   const overlay = element.querySelector(":scope > [data-border]");
@@ -116,6 +120,7 @@ function renderedStyles(element: HTMLElement | undefined) {
     textDecorationThickness: inner.textDecorationThickness,
     textUnderlineOffset: inner.textUnderlineOffset,
     textDecorationStyle: inner.textDecorationStyle,
+    ...(otherStyles !== undefined && { otherStyles }),
   };
 }
 
@@ -139,6 +144,28 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
   if (call.name === "list_shaders") return { data: describeShaders(call.arguments) };
 
   if (call.name === "find_nodes") return yield* findNodes(design, call.arguments);
+
+  if (call.name === "list_comment_threads") {
+    return {
+      data: listCommentThreads(
+        design,
+        commentStore.getSnapshot().threads,
+        call.arguments,
+        indexScene(view.sheet, stage),
+      ),
+    };
+  }
+
+  if (call.name === "get_comment_thread") {
+    return {
+      data: yield* getCommentThread(
+        design,
+        commentStore.getSnapshot().threads,
+        call.arguments,
+        indexScene(view.sheet, stage),
+      ),
+    };
+  }
 
   const identity = { name: design.name, version: design.version };
 
@@ -223,7 +250,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
   });
 
   if (call.name === "export_combined_pdf") {
-    const { order = "canvas", scale = 1 } = call.arguments;
+    const { order = "canvas", scale = 1, quality = "high" } = call.arguments;
     const ids = call.arguments.nodeIds ?? [...selection];
 
     if (!ids.length) return yield* new InvalidPdfExport({ reason: "NoArtboards" });
@@ -240,7 +267,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
 
     const targets = yield* Effect.forEach(ids, target);
 
-    return yield* combineArtboards(design, targets, order, scale);
+    return yield* combineArtboards(design, targets, order, scale, quality);
   }
 
   if (call.name === "get_jsx_component") {
@@ -428,7 +455,11 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
     const tree = yield* inspectSource(source.id);
 
     if (reader === undefined) {
-      nodes.push({ id, pageId: source.id, styles: renderedStyles(tree.elements.get(id)) });
+      nodes.push({
+        id,
+        pageId: source.id,
+        styles: renderedStyles(tree.elements.get(id), layers.get(id)?.otherStyles),
+      });
     } else {
       nodes.push(reader.read(tree, layers.get(id) ?? { kind: "Page", id, name: source.name }));
     }

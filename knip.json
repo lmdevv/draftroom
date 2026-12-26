@@ -1,5 +1,5 @@
 {
-  "ignoreDependencies": ["@effect/language-service"],
+  "ignoreDependencies": ["@effect/language-service", "oxc-parser"],
   "ignore": ["tools/oxlint/**"],
   "workspaces": {
     ".": {},
@@ -14,7 +14,13 @@
     },
     "apps/desktop": {
       "project": ["src/**/*.ts"],
-      "entry": ["extension/menu.js"]
+      "entry": [
+        "src/electron-main.ts",
+        "src/test-entry.ts",
+        "src/mcp-relay-cli.ts",
+        "src/preload.ts",
+        "src/preload-shell.ts"
+      ]
     }
   }
 }

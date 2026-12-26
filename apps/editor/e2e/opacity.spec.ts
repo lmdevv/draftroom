@@ -6,6 +6,16 @@ const ink = (page: Page) => page.locator('[data-id="FORMA"]');
 
 const field = (page: Page) => page.getByRole("spinbutton", { name: "opacity", exact: true });
 
+/** Two digits count as a pair within 750 ms, so a busy machine must not add time between them. */
+async function setKeyTime(page: Page, at: number) {
+  await page.evaluate((time) => {
+    Object.defineProperty(KeyboardEvent.prototype, "timeStamp", {
+      configurable: true,
+      get: () => time,
+    });
+  }, at);
+}
+
 test.beforeEach(async ({ page }) => {
   await page.goto("/");
   await button(page, "FORMA").click();
@@ -14,6 +24,7 @@ test.beforeEach(async ({ page }) => {
 test("a digit updates immediately, each pair undoes once, and leading zeros survive reload", async ({
   page,
 }, info) => {
+  await setKeyTime(page, 10_000);
   await page.keyboard.press("5");
   await expect(ink(page)).toHaveCSS("opacity", "0.5");
   await expect(field(page)).toHaveValue("50");
@@ -31,6 +42,7 @@ test("a digit updates immediately, each pair undoes once, and leading zeros surv
   await button(page, "Redo").click();
   await button(page, "Redo").click();
   await page.reload();
+  await setKeyTime(page, 10_000);
   await expect(ink(page)).toHaveCSS("opacity", "0.05");
   await button(page, "FORMA").click();
   await page.keyboard.press("0");
@@ -44,13 +56,16 @@ test("a digit updates immediately, each pair undoes once, and leading zeros surv
 test("slow presses start new entries, repeats are ignored, selection and focus end a pair", async ({
   page,
 }) => {
+  await setKeyTime(page, 10_000);
   await page.keyboard.down("4");
   await page.keyboard.down("4");
   await page.keyboard.up("4");
   await expect(field(page)).toHaveValue("40");
   await page.keyboard.press("7");
   await expect(field(page)).toHaveValue("47");
-  await page.keyboard.press("6", { delay: 1000 });
+  await page.keyboard.press("6");
+  await expect(field(page)).toHaveValue("60");
+  await setKeyTime(page, 11_000);
   await page.keyboard.press("8");
   await expect(field(page)).toHaveValue("80");
   await button(page, "Orbit 2").click();
@@ -99,6 +114,7 @@ test("numeric input stays in fields and inline text, modified numbers retain zoo
 test("multi-selection edits skip protected layers and target each selected subtree only once", async ({
   page,
 }, info) => {
+  await setKeyTime(page, 10_000);
   await page.keyboard.type("25");
   await button(page, "Orbit 2").click({ modifiers: ["Shift"] });
   await expect(field(page)).toHaveAttribute("placeholder", "Mixed");

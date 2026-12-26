@@ -84,6 +84,7 @@ export function LayerPicker({
   exportScale,
   choose,
   copySelection,
+  copyLink,
   transfer,
   dismiss,
 }: {
@@ -93,6 +94,7 @@ export function LayerPicker({
   readonly choose: (id: LayerId) => void;
   readonly transfer: (action: TransferAction) => void;
   readonly copySelection: (options: CopyOptions) => void;
+  readonly copyLink?: () => void;
   readonly dismiss: () => void;
 }) {
   const ref = useRef<HTMLFieldSetElement>(null);
@@ -225,6 +227,19 @@ export function LayerPicker({
           >
             <span>Clone tag</span>
           </button>
+          {copyLink !== undefined ? (
+            <button
+              type="button"
+              aria-label="Copy link"
+              onKeyDown={onKeyDown}
+              onClick={() => {
+                dismiss();
+                copyLink();
+              }}
+            >
+              <span>Copy link</span>
+            </button>
+          ) : null}
           <h2>Layers</h2>
           {(picker.styles ? allChoices : transferChoices).map(
             ({ action, label, keys, shortcut }) => (

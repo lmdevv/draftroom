@@ -1479,3 +1479,64 @@ it("syncs flips and the outline as separate layer registers", () => {
   assert.isTrue(rect.flipY);
   assert.deepEqual(rect.outline, outline);
 });
+
+it("syncs, merges, unsets, and undoes otherStyles independently of sibling layer registers", () => {
+  const base = starterDesign();
+  const page = base.pages[0];
+  const rectId = LayerId.make("rect-1");
+
+  const extraStyles = {
+    "text-shadow": "0 2px 4px rgba(0, 0, 0, 0.25)",
+    "aspect-ratio": "16 / 9",
+  };
+
+  // Peer A sets otherStyles while Peer B concurrently renames the same layer.
+  const peerADesign: DesignFile = {
+    ...base,
+    pages: [
+      {
+        ...page,
+        layers: page.layers.map((layer) =>
+          layer.id === rectId ? Object.assign({}, layer, { otherStyles: extraStyles }) : layer,
+        ),
+      },
+    ],
+  };
+
+  const peerBDesign: DesignFile = {
+    ...base,
+    pages: [
+      {
+        ...page,
+        layers: page.layers.map((layer) =>
+          layer.id === rectId ? Object.assign({}, layer, { name: "Renamed Card" }) : layer,
+        ),
+      },
+    ],
+  };
+
+  const r0 = designToReplica(base);
+  const patchA = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerADesign, makeOpId("a", 1))));
+  const patchB = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerBDesign, makeOpId("b", 1))));
+  const undoDeltasA = captureUndoEntry(r0, patchA);
+
+  const mergedReplica = applyPatch(applyPatch(r0, patchA), patchB);
+
+  const mergedRect = normalizeReplica(mergedReplica).pages[0].layers.find(
+    (layer) => layer.id === rectId,
+  );
+
+  assert.strictEqual(mergedRect?.name, "Renamed Card");
+  assert.deepEqual(mergedRect?.otherStyles, extraStyles);
+
+  // Undoing Peer A's patch removes otherStyles via layer.unset while preserving Peer B's rename.
+  const { patch: undoPatch } = buildUndoPatch(mergedReplica, undoDeltasA, makeOpId("a", 2));
+  assert.isTrue(undoPatch.ops.some((op) => op.op === "layer.unset" && op.field === "otherStyles"));
+
+  const afterUndo = normalizeReplica(applyPatch(mergedReplica, undoPatch)).pages[0].layers.find(
+    (layer) => layer.id === rectId,
+  );
+
+  assert.strictEqual(afterUndo?.name, "Renamed Card");
+  assert.isUndefined(afterUndo?.otherStyles);
+});

@@ -4,7 +4,12 @@
   "type": "module",
   "exports": {
     "./server/mcp": "./server/mcp.ts",
-    "./desktop-protocol": "./src/desktop-protocol.ts"
+    "./server/remote-image": "./server/remote-image.ts",
+    "./desktop-protocol": "./src/desktop-protocol.ts",
+    "./mcp-manifest": "./src/mcp-manifest.ts",
+    "./mcp-protocol": "./src/mcp-protocol.ts",
+    "./mcp-relay-protocol": "./src/mcp-relay-protocol.ts",
+    "./pdf-pages": "./src/pdf-pages.ts"
   },
   "scripts": {
     "dev": "vite",
