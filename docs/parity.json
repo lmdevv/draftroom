@@ -2555,17 +2555,17 @@
       "id": "mcp.remote-server",
       "area": "mcp",
       "title": "Remote MCP server",
-      "status": "open",
+      "status": "implemented",
       "scenario": "Edit a shared file from a cloud agent while no editor is open.",
       "acceptanceCriteria": [
         "An authorised agent can read and edit through the collaboration server.",
         "Revoking access stops the agent."
       ],
       "evidence": {
-        "productTest": null,
+        "productTest": "apps/editor/e2e/remote-mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/docs/mcp."
+      "notes": "27 of 36 tools run on the server with no browser open; the other 9 answer BrowserRequired. apps/editor/e2e/mcp-parity.spec.ts compares the stored result with the editor tools."
     },
     {
       "id": "desktop.tabs",

@@ -670,8 +670,12 @@ An agent can start Draftroom's MCP server as a command, even while the desktop a
 
 Desktop tabs can share, join and accept invitations. The app asks before it connects to a new server and allows only that server in that tab. Comments and their images go with the file when it is shared, saved as a copy or taken out of its room. Shared tabs return after a restart with offline edits. The [desktop rooms decision](decisions/0006-desktop-collaboration.md) explains the design. The [desktop tests](../apps/editor/e2e/desktop.spec.ts) cover it with servers on the same computer.
 
+## Remote MCP server
+
+An agent can edit a shared file through the self-hosted server with no browser open. A member signs it in with a one-use code from the Share dialog, and access can be revoked there. 27 of the 36 tools run on the server. The rest need a browser and say so. The editor and the server now settle every edit with the same code, so an instance keeps an edited token value after it is shared. Older files are repaired when they open. Agent sign-ins do not expire until revoked. Moving or deleting layers inside an instance is reported to still answer with success but change nothing. The [remote MCP decision](decisions/0007-remote-mcp.md) explains the design. [Browser tests](../apps/editor/e2e/remote-mcp.spec.ts), a [comparison with the editor's tools](../apps/editor/e2e/mcp-parity.spec.ts) and [settle tests](../packages/core/src/settle.test.ts) cover it.
+
 ## Next
 
-147 scenarios have a passing product test, 5 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
+148 scenarios have a passing product test, 4 are open and none has been compared side by side with Paper. The open list is in the [inventory](parity.json).
 
-The remote MCP server is built and in final testing. Video export, HEIC images and vectorizing are in progress on a separate branch. Live AI models need a provider and a key. After that, compare each scenario with Paper and run the Mac checks.
+Video export, HEIC images and vectorizing are in progress on a separate branch. Live AI models need a provider and a key. After that, compare each scenario with Paper and run the Mac checks.
