@@ -30,10 +30,10 @@ test("temporary zoom anchors the pointer, preserves selection and returns to dra
   await page.keyboard.down("z");
   await expect(stage).toHaveCSS("cursor", "zoom-in");
   await page.mouse.click(x, y);
-  await expect(button(page, "Actual size")).toHaveText("125%");
+  await expect(button(page, "Actual size")).toHaveText("200%");
   const after = await box(frame);
-  expect((x - after.x) / 1.25).toBeCloseTo(100, 1);
-  expect((y - after.y) / 1.25).toBeCloseTo(132, 1);
+  expect((x - after.x) / 2).toBeCloseTo(100, 1);
+  expect((y - after.y) / 2).toBeCloseTo(132, 1);
   await page.keyboard.down("Alt");
   await expect(stage).toHaveCSS("cursor", "zoom-out");
   await page.mouse.click(x, y);
@@ -79,7 +79,7 @@ test("temporary zoom handles layout-specific keys, Ctrl+Space, blur and text edi
   } else {
     await expect(stage).toHaveCSS("cursor", "zoom-in");
     await page.mouse.dblclick(x, y);
-    await expect(button(page, "Actual size")).toHaveText("156%");
+    await expect(button(page, "Actual size")).toHaveText("400%");
     await expect(page.locator(".camera textarea")).toHaveCount(0);
     await expect(page.locator(".bounds")).toHaveCount(0);
     await page.keyboard.up("Control");
@@ -270,7 +270,7 @@ test("an active drag finishes at its original scale and zoom works over resize h
   await page.mouse.up();
   await page.keyboard.up("z");
   await page.keyboard.up("Alt");
-  await expect(button(page, "Actual size")).toHaveText("80%");
+  await expect(button(page, "Actual size")).toHaveText("50%");
   await expect(grip).toHaveCSS("cursor", "nwse-resize");
   await expect(rectangle).toHaveCSS("width", "84px");
   await expect(rectangle).toHaveCSS("height", "92px");

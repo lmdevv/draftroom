@@ -407,6 +407,8 @@ function Editor() {
     cameras: new Map<PageId, Camera>(),
   });
 
+  const restoredSelection = useRef<Set<LayerId> | null>(null);
+
   const restoreView = useEffectEvent(() => {
     const previous = views.current;
 
@@ -425,6 +427,9 @@ function Editor() {
 
     setBreakpointPreview(new Set());
     clear();
+
+    // Undo can return to another page or file and brings its selection along.
+    if (restoredSelection.current !== null) setSelection(restoredSelection.current);
   });
 
   useLayoutEffect(() => {
@@ -585,7 +590,10 @@ function Editor() {
     commentStore.setThreadStatus(threadId, "open");
   }, []);
 
-  useLayoutEffect(() => session.select(selection), [selection]);
+  useLayoutEffect(() => {
+    restoredSelection.current = null;
+    session.select(selection);
+  }, [selection]);
 
   useEffect(() => {
     const stage = main.current;
@@ -821,8 +829,10 @@ function Editor() {
 
     if (restored === undefined) return;
     const present = new Set(session.get().sheet.layers.map((layer) => layer.id));
+    const kept = new Set(restored.filter((id) => present.has(id)));
     clear();
-    setSelection(new Set(restored.filter((id) => present.has(id))));
+    setSelection(kept);
+    restoredSelection.current = kept;
   }
 
   function setAbsolute(layer: Layer, mode: "flow" | "absolute") {
@@ -962,11 +972,13 @@ function Editor() {
       else session.pageCommand({ kind: "select", id: target.id });
     } else {
       const artboards = tree.children.get(null)?.filter(isVisibleArtboard) ?? [];
-      const current = first && ancestry(tree, first.id).at(-1);
+      // A locked artboard can be selected, so look past the editable layers.
+      const chosen = sheet.layers.find((layer) => selection.has(layer.id));
+      const current = chosen && ancestry(tree, chosen.id).at(-1);
 
       const next = neighbor(
         artboards,
-        artboards.find((item) => item.id === (current?.id ?? first?.id)),
+        artboards.find((item) => item.id === (current?.id ?? chosen?.id)),
         command === "next-artboard" ? 1 : -1,
       );
 
@@ -1418,6 +1430,7 @@ function Editor() {
 
   const desktop = useDesktop(design, {
     step,
+    stepZoom,
     zoom,
     scale: camera.zoom,
     busy: () => sample !== null || hasActiveGesture(),
@@ -2040,7 +2053,7 @@ function Editor() {
         const edits = arrowEdits(scene, members, command ? "resize" : "move", delta);
 
         if (edits.size > 0) {
-          const burst = (command ? "resize " : "nudge ") + [...edits.keys()].join(" ");
+          const burst = (command ? "resize " : "nudge ") + JSON.stringify([...edits.keys()]);
           session.dispatch({ kind: "change", edits }, burst);
         }
       }

@@ -264,8 +264,9 @@ export function addAutoLayout(scene: Scene, frame: Layer): Command | null {
   if (frame.kind !== "Frame" || axis(frame) !== undefined || frame.locked || frame.hidden)
     return null;
 
+  // A locked child keeps its pins, so it stays outside the flow.
   const children = (scene.children.get(frame.id) ?? [])
-    .filter((child) => !child.hidden)
+    .filter((child) => !child.hidden && !(child.locked && child.pins != null))
     .map((child) => scene.byId.get(child.id) ?? child);
 
   if (children.length === 0)

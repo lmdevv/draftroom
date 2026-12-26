@@ -2643,7 +2643,8 @@ function captureTokenUndoDelta<Id extends string, Value>(
 
 /**
  * Joins two consecutive undo entries that only set layer fields. The first restore value and the
- * last expected value survive for each field. Returns undefined when either entry does more.
+ * last expected value survive for each field. Returns undefined when either entry does more, or when
+ * someone else changed a field in between, because the joined entry would undo their edit too.
  */
 export function mergeUndoEntries(
   first: readonly RegisterDelta[],
@@ -2657,6 +2658,12 @@ export function mergeUndoEntries(
     if (delta.kind !== "layer.field") return undefined;
     const key = delta.id + "/" + delta.field;
     const earlier = merged.get(key);
+
+    if (
+      earlier !== undefined &&
+      canonicalJson(earlier.expected ?? null) !== canonicalJson(delta.restore ?? null)
+    )
+      return undefined;
     merged.set(key, earlier === undefined ? delta : { ...delta, restore: earlier.restore });
   }
 

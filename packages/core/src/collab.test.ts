@@ -1579,6 +1579,11 @@ it("undoes joined nudges in one step and leaves another person's edit alone", ()
   const other = move(second.next, start + 40, 5).next;
   const late = buildUndoPatch(other, joined, makeOpId("a", 6));
   assert.strictEqual(x(applyPatch(other, late.patch)), start + 40);
+
+  // Someone else moved it between two nudges, so each nudge keeps its own undo step.
+  const between = move(first.next, start + 40, 7).next;
+  const third = move(between, start + 41, 8);
+  assert.isUndefined(mergeUndoEntries(first.entry, third.entry));
 });
 
 it("does not join undo entries that do more than set layer fields", () => {

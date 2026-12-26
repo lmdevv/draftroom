@@ -24,6 +24,7 @@ type Mode =
       parent: LayerId | null;
       nodes: readonly Anchor[];
       source: Sheet["layers"];
+      previous: ReadonlySet<LayerId>;
     }
   | {
       kind: "edit";
@@ -168,6 +169,8 @@ export function usePen({
   function finishDrawing(closed: boolean) {
     if (mode?.kind !== "draw" || nodes.length < (closed ? 3 : 2)) return;
     const id = fresh();
+    // Drawing cleared the selection, but undo should bring back what was selected before.
+    session.select(mode.previous);
     session.dispatch({ kind: "add", layers: [drawPath(id, mode.parent, { nodes, closed })] });
     reset();
     select(new Set([id]));
@@ -211,7 +214,7 @@ export function usePen({
 
     if (!mode) {
       select(new Set());
-      setMode({ kind: "draw", scene, parent, nodes: [], source: doc.layers });
+      setMode({ kind: "draw", scene, parent, nodes: [], source: doc.layers, previous: selection });
     }
 
     const point = (frame ?? drawing(scene, parent)).toLocal(world);
@@ -291,7 +294,8 @@ export function usePen({
       return true;
     }
 
-    return false;
+    // Leaving the page would drop the unfinished path without an undo step.
+    return mode.kind === "draw" && nodes.length > 0 && (e.key === "PageDown" || e.key === "PageUp");
   }
 
   function doubleClick(target: Element) {

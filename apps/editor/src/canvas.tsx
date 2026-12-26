@@ -45,7 +45,7 @@ import {
 import { flowInsertion } from "./flow-insertion.ts";
 import { transformSelection, type TransformHandle } from "./handle-motion.ts";
 import { TransformHandles, handleAt } from "./transform-handles.tsx";
-import { selectionBounds, visibleRootIds, visibleWorldBounds } from "./viewport.ts";
+import { nextZoom, selectionBounds, visibleRootIds, visibleWorldBounds } from "./viewport.ts";
 import { drawnLayer } from "./drawn-layer.ts";
 import { gradientDrag } from "./gradient-handles.tsx";
 import { flexLayoutOf, type SpacingHandleKind } from "./spacing-handles.ts";
@@ -63,7 +63,7 @@ import type { TransferAction } from "./layer-transfer.ts";
 import type { CopyOptions } from "./copy-layer.ts";
 import { LayerPicker, layersAt, type Picker } from "./layer-picker.tsx";
 import { renderTree, type InlineTextEditor } from "./render-tree.tsx";
-import { temporaryZoomFactor, type TemporaryNavigationMode } from "./temporary-navigation.ts";
+import type { TemporaryNavigationMode } from "./temporary-navigation.ts";
 import { wheelCamera, type WheelInput, type WheelOptions } from "./wheel.ts";
 import { prepareCopies, type CopyDrop } from "./drag-copy.ts";
 import { session } from "./session.ts";
@@ -71,6 +71,8 @@ import { session } from "./session.ts";
 export function fresh() {
   return LayerId.make(crypto.randomUUID());
 }
+
+const zoomDirections = { "zoom-in": "in", "zoom-out": "out", pan: null } as const;
 
 type Gesture =
   | { kind: "gradient"; drag: NonNullable<ReturnType<typeof gradientDrag>> }
@@ -420,7 +422,7 @@ export function Canvas({
   const [editing, setEditing] = useState<
     | { kind: "title" | "text"; id: LayerId }
     // New text stays out of the document and its history until it has content.
-    | { kind: "text"; id: LayerId; draft: Layer }
+    | { kind: "text"; id: LayerId; draft: Layer; previous: ReadonlySet<LayerId> }
     | null
   >(null);
 
@@ -447,6 +449,7 @@ export function Canvas({
                     const text = patch?.text ?? "";
 
                     if (text !== "") {
+                      session.select(editing.previous);
                       session.dispatch({ kind: "add", layers: [{ ...editing.draft, ...patch }] });
                       setSelection(new Set([layer.id]));
                     }
@@ -467,7 +470,8 @@ export function Canvas({
   );
 
   const active = useMemo(() => indexScene(previewDoc), [previewDoc]);
-  const zoomFactor = temporaryZoomFactor(temporaryNavigation);
+
+  const zoomDirection = temporaryNavigation === null ? null : zoomDirections[temporaryNavigation];
 
   const panning =
     temporaryNavigation === "pan" || (temporaryNavigation === null && tool === "Hand");
@@ -786,10 +790,10 @@ export function Canvas({
       return;
     const point = location(e);
 
-    if (zoomFactor !== undefined && e.button !== 1) {
+    if (zoomDirection !== null && e.button !== 1) {
       if (e.button === 0) {
         e.preventDefault();
-        setCamera(zoomAt(camera, point, zoomFactor));
+        setCamera(zoomAt(camera, point, nextZoom(camera.zoom, zoomDirection) / camera.zoom));
       }
 
       return;
@@ -1185,7 +1189,7 @@ export function Canvas({
 
         if (draft !== undefined) {
           setSelection(new Set());
-          setEditing({ kind: "text", id: draft.id, draft });
+          setEditing({ kind: "text", id: draft.id, draft, previous: selection });
           choose("Select");
         }
 

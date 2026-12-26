@@ -54,12 +54,3 @@ export function navigationKeys(current: HeldKeys, event: Key | null): HeldKeys {
 
   return { space, zoomCode, mode };
 }
-
-/** Use the same scale steps as the zoom toolbar in either direction. */
-export function temporaryZoomFactor(mode: TemporaryNavigationMode) {
-  if (mode === "zoom-in") return 1.25;
-
-  if (mode === "zoom-out") return 0.8;
-
-  return undefined;
-}

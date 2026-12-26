@@ -187,6 +187,17 @@ it("stacks children in the given order with their branches and leaves other laye
   assert.isNull(next.layers[4]?.pins);
   assert.isTrue(validTree(next));
 
+  const held = sheet([
+    frame("board"),
+    rect("fixed", id("board"), { pins, locked: true }),
+    rect("second", id("board")),
+    rect("first", id("board")),
+  ]);
+
+  const kept = apply(held, { ...command, children: [id("first"), id("second"), id("fixed")] });
+  assert.deepEqual(idsOf(kept), ["board", "fixed", "first", "second"]);
+  assert.deepEqual(kept.layers[1], held.layers[1]);
+
   const locked = sheet([frame("board", null, { locked: true })]);
   assert.strictEqual(apply(locked, command), locked);
 });

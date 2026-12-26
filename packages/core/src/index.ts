@@ -743,11 +743,14 @@ function stack(doc: Sheet, command: Extract<Command, { kind: "stack" }>): Sheet 
   const layers = doc.layers.map((layer) => {
     if (layer.id === id) return { ...layer, ...patch };
 
-    return layer.parent === id && listed.has(layer.id) ? { ...layer, pins: null } : layer;
+    return layer.parent === id && listed.has(layer.id) && !layer.locked
+      ? { ...layer, pins: null }
+      : layer;
   });
 
+  // Locked children keep their pins and their place in the order.
   const owned = children.filter((child) =>
-    layers.some((layer) => layer.id === child && layer.parent === id),
+    layers.some((layer) => layer.id === child && layer.parent === id && !layer.locked),
   );
 
   return { ...doc, layers: sortBranches(layers, owned) };

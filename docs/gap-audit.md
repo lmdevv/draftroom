@@ -24,12 +24,13 @@ Started on 2026-12-26 by Claude Opus 5.6, using Paper's web editor in Chrome 159
 - `artboards.presets-and-creation`: Paper also has presentation, smartwatch and paper sizes.
 - `documents.cover-and-icons`: Paper sets a layer as the file's cover from its menu.
 - `rendering.box-shadows`: a new shadow in Paper is 0, 2, 3, 0 with black at 20%.
+- `import.generate-images`: Paper offers seven aspect ratios. Draftroom has three presets and custom sizes.
 - `styles.theme-modes`: Paper offers a starter theme.
 - `text.underline-shortcut`: Command+Shift+S strikes text through in Draftroom's browser version. In the desktop app it is Save As.
 
 ## Checked and present
 
-Both editors list 30 shaders. Draftroom also has cursor chat, file duplication, video export and seven artwork aspect ratios.
+Both editors list 30 shaders. Draftroom also has cursor chat, file duplication, video export, a **Copy as** menu on right-click and one opacity field for mixed selections.
 
 ## Not yet audited
 

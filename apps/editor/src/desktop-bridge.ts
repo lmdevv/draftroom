@@ -79,6 +79,7 @@ function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
 
 type EditorActions = {
   step: (forward: boolean) => void;
+  stepZoom: (direction: "in" | "out") => void;
   zoom: (factor: number) => void;
   scale: number;
   busy: () => boolean;
@@ -510,10 +511,10 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
         actions.step(true);
         break;
       case "Zoom In":
-        actions.zoom(1.25);
+        actions.stepZoom("in");
         break;
       case "Zoom Out":
-        actions.zoom(0.8);
+        actions.stepZoom("out");
         break;
       case "Zoom Reset":
         actions.zoom(1 / actions.scale);

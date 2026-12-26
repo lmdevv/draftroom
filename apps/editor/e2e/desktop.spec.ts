@@ -280,7 +280,7 @@ test("Electron desktop opens, saves, watches conflicts, loads local fonts and se
     });
     await expect(button(page, "Actual size")).toHaveText("100%");
     await menu.selectOption("Zoom In");
-    await expect(button(page, "Actual size")).toHaveText("125%");
+    await expect(button(page, "Actual size")).toHaveText("200%");
     await menu.selectOption("Zoom Out");
     await expect(button(page, "Actual size")).toHaveText("100%");
 

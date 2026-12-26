@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { LayerId, newLayer, type Layer } from "@draftroom/core";
 
 // Expected values were read from Paper's editor on 2026-12-26 with the same actions.
 
@@ -225,4 +226,89 @@ test("text keys strike through and justify, and the artwork keys choose the form
     "aria-pressed",
     "true",
   );
+});
+
+test("undo brings back the selection that drawing text or a path cleared", async ({ page }) => {
+  await draw(page, "r", [400, 300], [600, 420]);
+  await page.keyboard.press("t");
+  await page.mouse.click(700, 500);
+  await page.keyboard.type("Quay");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+z");
+  await expect(layers(page)).toHaveCount(1);
+  await expect(field(page, "width")).toHaveValue("200");
+
+  await page.keyboard.press("p");
+  await page.mouse.click(700, 300);
+  await page.mouse.click(760, 360);
+  await page.keyboard.press("Enter");
+  await expect(layers(page)).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await expect(layers(page)).toHaveCount(1);
+  await expect(field(page, "width")).toHaveValue("200");
+});
+
+test("a page key leaves an unfinished path in place", async ({ page }) => {
+  await page.getByRole("button", { name: "Add page" }).click();
+  await page.keyboard.press("p");
+  await page.mouse.click(700, 300);
+  await page.mouse.click(760, 360);
+  await page.keyboard.press("PageUp");
+  await page.keyboard.press("Enter");
+  await expect(layers(page)).toHaveCount(1);
+  await page.keyboard.press("PageUp");
+  await expect(layers(page)).toHaveCount(0);
+});
+
+test("undo from another page returns with the selection", async ({ page }) => {
+  await draw(page, "r", [400, 300], [600, 420]);
+  const x = Number(await field(page, "x").inputValue());
+  await page.keyboard.press("ArrowRight");
+  await page.getByRole("button", { name: "Add page" }).click();
+  await expect(layers(page)).toHaveCount(0);
+  await page.keyboard.press("Control+z");
+  await expect(layers(page)).toHaveCount(1);
+  await expect(field(page, "x")).toHaveValue(String(x + 1));
+});
+
+async function open(page: Page, content: readonly Layer[]) {
+  await page.getByLabel("Open file").setInputFiles({
+    name: "shapes.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ version: 1, name: "Shapes", layers: content })),
+  });
+  await expect(layers(page)).toHaveCount(content.length);
+}
+
+const board = (name: string, x: number, locked: boolean) => ({
+  ...newLayer(LayerId.make(name), "Frame", { x, y: 0, width: 200, height: 100 }),
+  name,
+  locked,
+});
+
+const tile = (id: string, y: number) => ({
+  ...newLayer(LayerId.make(id), "Rectangle", { x: 0, y, width: 40, height: 40 }),
+  name: "Tile " + id,
+});
+
+test("artboard keys move past a locked artboard", async ({ page }) => {
+  await open(page, [board("North", 0, true), board("South", 400, false)]);
+  const chosen = page.locator('.item[aria-pressed="true"]');
+  await page.keyboard.press("n");
+  await expect(chosen).toHaveText("North");
+  await page.keyboard.press("n");
+  await expect(chosen).toHaveText("South");
+});
+
+test("nudges of different layers never share an undo step", async ({ page }) => {
+  await open(page, [tile("a b", 0), tile("a", 60), tile("b", 120)]);
+  const row = (id: string) => page.getByRole("button", { name: "Tile " + id, exact: true });
+  await row("a b").click();
+  await page.keyboard.press("ArrowRight");
+  await row("a").click();
+  await row("b").click({ modifiers: ["Shift"] });
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Control+z");
+  await row("a b").click();
+  await expect(field(page, "x")).toHaveValue("1");
 });

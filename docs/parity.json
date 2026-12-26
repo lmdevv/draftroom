@@ -2485,7 +2485,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. Paper offers several raster models, one GIF model and one SVG model. Paper runs the models on its own servers. Draftroom will use the owner's OpenRouter key."
+      "notes": "Seen in the Paper web editor on 2026-12-25. Paper offers several raster models, one GIF model and one SVG model. Paper asks for no key and its plans list an image allowance. No image was generated there, so how it runs the models is unknown. Draftroom will use the owner's OpenRouter key."
     },
     {
       "id": "styles.theme-copy",
@@ -2630,7 +2630,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26. Draftroom has only a picker for overlapping layers."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Draftroom has a Copy as menu for one selected layer and a picker for overlapping layers."
     },
     {
       "id": "documents.panel-tabs",
@@ -2662,7 +2662,7 @@
         "productTest": null,
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Draftroom already edits a mixed opacity and the colors of a selection."
     },
     {
       "id": "canvas.size-label",
