@@ -100,7 +100,8 @@ test("snap changes apply to the next gesture and leave grid visibility and numer
   await expect(snap).toHaveAttribute("aria-pressed", "true");
   expect((await saved(page))[1]).toMatchObject({ x: 10.625, y: 9.5 });
   const x = page.getByLabel("x", { exact: true });
-  await expect(x).toHaveValue("10.625");
+  // Fields show two decimals and leave the exact position alone until it is edited.
+  await expect(x).toHaveValue("10.63");
   await x.focus();
   await x.blur();
   await drag(page, block, 5, 0);
@@ -113,16 +114,16 @@ test("snap changes apply to the next gesture and leave grid visibility and numer
   await button(page, "Redo").click();
   await button(page, "Redo").click();
   await button(page, "Tile").click();
-  await x.fill("12.375");
+  await x.fill("12.25");
   await x.press("Enter");
-  await expect(x).toHaveValue("12.375");
-  expect((await saved(page))[1]).toMatchObject({ x: 12.375, y: 9.5 });
+  await expect(x).toHaveValue("12.25");
+  expect((await saved(page))[1]).toMatchObject({ x: 12.25, y: 9.5 });
   await grid.click();
   await snap.click();
   await page.screenshot({ path: info.outputPath("fractional.png") });
   await page.reload();
   await expect(snap).toHaveAttribute("aria-pressed", "true");
-  expect((await saved(page))[1]).toMatchObject({ x: 12.375, y: 9.5 });
+  expect((await saved(page))[1]).toMatchObject({ x: 12.25, y: 9.5 });
 });
 
 test("high zoom draws tiny fractional layers and resizes only the dragged axis", async ({

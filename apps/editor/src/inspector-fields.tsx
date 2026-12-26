@@ -2,6 +2,7 @@ import type { Layer, LayerId, Patch } from "@draftroom/core";
 import { useId } from "react";
 import { editLayers, shared } from "./inspector-selection.ts";
 import { limitNumber, wrapDegrees } from "./number-entry.ts";
+import type { NudgeSettings } from "./nudge.ts";
 import { NumberInput } from "./number-input.tsx";
 import { session } from "./session.ts";
 import { placeCorner, resizeFromCorner, turnedCorner } from "./turned-corner.ts";
@@ -63,10 +64,13 @@ export function MetricInput({
   label,
   field,
   layers,
+  nudge,
 }: {
   label: string;
   field: Metric;
   layers: readonly Layer[];
+  /** Position and size step by the same distances as the arrow keys on the canvas. */
+  nudge?: NudgeSettings["steps"];
 }) {
   if (layers.length === 0) return null;
 
@@ -99,6 +103,7 @@ export function MetricInput({
         value={shared(layers, read)}
         unit={field === "rotation" ? "deg" : "px"}
         {...(size && { min: 1 })}
+        {...(nudge && { steps: [nudge.small, nudge.large] as const })}
         {...(field === "rotation" && { settle: wrapDegrees, steps: [1, 15] as const })}
         onCommit={(next) => editLayers(layers, (layer) => write(layer, next))}
       />

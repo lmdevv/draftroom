@@ -1379,16 +1379,18 @@ export function Inspector({
             {layers.length === 1 && inFlow && parent?.layout?.direction === "grid" ? (
               <GridCellControls key={first.id} layer={first} />
             ) : null}
-            <MetricInput label="X" field="x" layers={positioned} />
-            <MetricInput label="Y" field="y" layers={positioned} />
+            <MetricInput label="X" field="x" layers={positioned} nudge={nudge.steps} />
+            <MetricInput label="Y" field="y" layers={positioned} nudge={nudge.steps} />
             <MetricInput
               label="W"
               field="width"
+              nudge={nudge.steps}
               layers={layers.filter((layer) => modeFor(layer, "widthSizing") === "fixed")}
             />
             <MetricInput
               label="H"
               field="height"
+              nudge={nudge.steps}
               layers={layers.filter((layer) => modeFor(layer, "heightSizing") === "fixed")}
             />
             <SelectField

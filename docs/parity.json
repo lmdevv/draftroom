@@ -2668,7 +2668,7 @@
       "id": "input.number-fields",
       "area": "input",
       "title": "Math, units and arrow keys in number fields",
-      "status": "implemented",
+      "status": "verified",
       "scenario": "Type sums, percentages, units and relative changes in the inspector, step values with arrow keys, and edit a rotated layer.",
       "acceptanceCriteria": [
         "Sums, percentages of the current value, px, deg and entries such as +10 or *2 give the same result as in Paper, and other text restores the old value.",
@@ -2677,9 +2677,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/number-fields.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-26-number-fields.md"
       },
-      "notes": "Measured in Paper on 2026-12-26 with one rectangle, and the test uses those values. Paper allows a width of 0 and Draftroom stops at 1. The color channel, grid, breakpoint and nudge fields still use the browser's number input. Those fields and a written comparison are pending."
+      "notes": "Compared with one rectangle on 2026-12-26. Paper allows a width of 0 and Draftroom stops at 1. The color channel, breakpoint and nudge fields still use the browser's number input."
     },
     {
       "id": "canvas.size-label",

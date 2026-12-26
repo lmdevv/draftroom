@@ -43,6 +43,11 @@ test("number fields accept math, percentages, units and relative entries", async
     ["abc", "120"],
     ["", "120"],
     ["2rem", "120"],
+    ["10,5", "120"],
+    ["1.5e2", "120"],
+    ["2^3", "120"],
+    ["/2", "60"],
+    ["-10", "-10"],
     ["10.456", "10.46"],
     ["120px", "120"],
   ] as const) {
@@ -69,7 +74,7 @@ test("Escape and Tab keep the entry, arrows apply at once and values stay in ran
   await x.press("ArrowUp");
   await expect(x).toHaveValue("89");
   await x.press("Shift+ArrowUp");
-  await expect(x).toHaveValue("99");
+  await expect(x).toHaveValue("97");
   await expect(x).toBeFocused();
   await x.press("Enter");
   await button(page, "Undo").click();
@@ -82,6 +87,18 @@ test("Escape and Tab keep the entry, arrows apply at once and values stay in ran
   await enter(page, "rotation", "45deg");
   await field(page, "rotation").press("Shift+ArrowUp");
   await expect(field(page, "rotation")).toHaveValue("60");
+  await enter(page, "radius", "15");
+  await enter(page, "radius", "50%");
+  await expect(field(page, "radius")).toHaveValue("7.5");
+  await enter(page, "radius", "9999");
+  await expect(field(page, "radius")).toHaveValue("9999");
+  await enter(page, "radius", "-4");
+  await expect(field(page, "radius")).toHaveValue("0");
+  await enter(page, "opacity", "99");
+  await field(page, "opacity").press("Shift+ArrowDown");
+  await expect(field(page, "opacity")).toHaveValue("89");
+  await enter(page, "opacity", "50%");
+  await expect(field(page, "opacity")).toHaveValue("50");
   await enter(page, "opacity", "150");
   await expect(field(page, "opacity")).toHaveValue("100");
   await enter(page, "opacity", "33.337");

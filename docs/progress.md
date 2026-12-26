@@ -696,7 +696,7 @@ The inspector edits every selected layer at once and shows a dash where values d
 
 ## Next
 
-158 scenarios have a passing product test and 7 are open. One is verified: pasting from Figma. The open list is in the [inventory](parity.json).
+158 scenarios have a passing product test and 7 are open. Two are verified: pasting from Figma and number fields. The open list is in the [inventory](parity.json).
 
 1. Make one small live OpenRouter request with the owner's key.
 2. Build the missing editor features from the gap audit.

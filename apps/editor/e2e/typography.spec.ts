@@ -318,7 +318,7 @@ test("a delayed variable face resizes the title and its hug frame and keeps exac
     await pickFont(page, "Source Serif 4", "Source Serif 4 Variable");
     await requested;
     await expect(weight).toHaveValue("475");
-    await expect(weight).toHaveAttribute("min", "200");
+    await expect(weight).toHaveAttribute("aria-valuemin", "200");
     fallback = await dimensions(item);
     expect((await dimensions(frame)).width).toBe(fallback.width + 2 * placard.layout.padding);
   } finally {
