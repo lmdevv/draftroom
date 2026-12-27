@@ -1,14 +1,26 @@
-import { Effect, Equal, Predicate, Schema } from "effect";
+import { Effect, Equal, Option, Predicate, Result, Schema } from "effect";
 import { aliasRoots, type Token } from "./aliases.ts";
-import { ColorToken, NumberVariable, ThemeMode, ThemeModeId, TypographyToken } from "./model.ts";
+import {
+  ColorToken,
+  NumberVariable,
+  ThemeMode,
+  ThemeModeId,
+  ThemeToken,
+  themeTokenKinds,
+  TypographyToken,
+  type ThemeTokenKind,
+} from "./model.ts";
 import { isDesign, type DesignFile } from "./pages.ts";
 import {
   decodeColor,
   decodeDimension,
+  decodeThemeValue,
   decodeTypography,
   encodeColor,
   encodeDimension,
+  encodeThemeValue,
   encodeTypography,
+  mergeTypography,
 } from "./token-values.ts";
 
 class TokenFileError extends Schema.TaggedError<
@@ -28,19 +40,39 @@ const metadata = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.NonEmptyString,
   order: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  kind: Schema.optionalKey(Schema.Literals(themeTokenKinds)),
+  rawValue: Schema.optionalKey(Schema.Union([Schema.String, Schema.Finite])),
   overrides: Schema.optionalKey(Schema.Array(Schema.Unknown)),
   style: Schema.optionalKey(TypographyToken.fields.value),
 });
+
+const themeTokenGroupNames: Readonly<Record<ThemeTokenKind, string>> = {
+  opacity: "Opacity",
+  radius: "Radius",
+  spacing: "Spacing",
+  container: "Container",
+  breakpoint: "Breakpoint",
+  fontFamily: "FontFamily",
+  fontWeight: "FontWeight",
+  fontSize: "FontSize",
+  lineHeight: "LineHeight",
+  letterSpacing: "LetterSpacing",
+};
 
 function segment(name: string) {
   return name.trim().replace(/[%.$}{]/g, (char) => "%" + char.charCodeAt(0).toString(16)) || "%";
 }
 
-function encodeGroup<Value>(
-  items: readonly Token<string, Value>[],
+type GroupExtra = {
+  readonly kind: ThemeTokenKind;
+  readonly rawValue?: ThemeToken["value"];
+};
+
+function encodeGroup<Item extends Token<string, unknown>>(
+  items: readonly Item[],
   family: string,
-  type: string,
-  encode: (value: Value) => object,
+  encode: (item: Item) => { readonly type: string; readonly value: Schema.Json },
+  extra?: (item: Item) => GroupExtra,
 ) {
   const paths = new Map<string, string>();
   const root = new Map<string, unknown>();
@@ -89,17 +121,24 @@ function encodeGroup<Value>(
 
   for (const { item, order, parent, leaf } of entries) {
     const { id, name, alias, value, overrides } = item;
+    const extraMeta = extra?.(item);
+    const encoded = encode(item);
+
     parent.set(leaf, {
-      $type: type,
-      $value: alias === undefined ? encode(value) : "{" + paths.get(alias) + "}",
+      $type: encoded.type,
+      $value: alias === undefined ? encoded.value : "{" + paths.get(alias) + "}",
       $extensions: {
         [namespace]: {
           id,
           name,
           order,
+          ...(extraMeta !== undefined && {
+            kind: extraMeta.kind,
+            ...(extraMeta.rawValue !== undefined && { rawValue: extraMeta.rawValue }),
+          }),
           ...(alias === undefined && {
             ...(overrides && { overrides }),
-            ...(type === "typography" && { style: value }),
+            ...(encoded.type === "typography" && { style: value }),
           }),
         },
       },
@@ -114,19 +153,46 @@ function encodeGroup<Value>(
 
 /** Standard values and aliases remain usable without the extension for modes and editor-only type settings. */
 export function exportTokens(file: DesignFile) {
+  const typedGroups: [string, ReturnType<typeof encodeGroup>][] = [];
+
+  for (const kind of themeTokenKinds) {
+    const items = file.themeTokens?.filter((token) => token.kind === kind) ?? [];
+
+    if (items.length === 0) continue;
+    const group = themeTokenGroupNames[kind];
+
+    typedGroups.push([
+      group,
+      encodeGroup(items, group, encodeThemeValue, (item) => ({
+        kind,
+        ...(item.alias === undefined && { rawValue: item.value }),
+      })),
+    ]);
+  }
+
   return Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))({
     $extensions: {
       [namespace]: { version: 1, themeModes: file.themeModes, themeMode: file.themeMode },
     },
     ...(file.colorTokens && {
-      Colors: encodeGroup(file.colorTokens, "Colors", "color", encodeColor),
+      Colors: encodeGroup(file.colorTokens, "Colors", ({ value }) => ({
+        type: "color",
+        value: encodeColor(value),
+      })),
     }),
     ...(file.numberVariables && {
-      Dimensions: encodeGroup(file.numberVariables, "Dimensions", "dimension", encodeDimension),
+      Dimensions: encodeGroup(file.numberVariables, "Dimensions", ({ value }) => ({
+        type: "dimension",
+        value: encodeDimension(value),
+      })),
     }),
     ...(file.typographyTokens && {
-      Typography: encodeGroup(file.typographyTokens, "Typography", "typography", encodeTypography),
+      Typography: encodeGroup(file.typographyTokens, "Typography", ({ value }) => ({
+        type: "typography",
+        value: encodeTypography(value),
+      })),
     }),
+    ...Object.fromEntries(typedGroups),
   });
 }
 
@@ -247,6 +313,175 @@ function merge<T extends { id: string; name: string }>(
   return Effect.succeed(additions.length ? [...before, ...additions] : before);
 }
 
+function mergeThemeTokenList(
+  before: readonly ThemeToken[] = [],
+  incoming: readonly ThemeToken[] = [],
+) {
+  const existing = new Map(before.map((item) => [item.id, item]));
+  const namesByKind = new Map<string, Set<string>>();
+
+  for (const item of before) {
+    let names = namesByKind.get(item.kind);
+
+    if (names === undefined) {
+      names = new Set<string>();
+      namesByKind.set(item.kind, names);
+    }
+
+    names.add(item.name.toLowerCase());
+  }
+
+  const seen = new Set<string>();
+  const additions: ThemeToken[] = [];
+
+  for (const item of incoming) {
+    if (seen.has(item.id)) return Effect.fail("Duplicate token or mode ID.");
+    seen.add(item.id);
+    const old = existing.get(item.id);
+
+    if (old && Equal.equals(item, old)) continue;
+    let names = namesByKind.get(item.kind);
+
+    if (names === undefined) {
+      names = new Set<string>();
+      namesByKind.set(item.kind, names);
+    }
+
+    if (old || names.has(item.name.toLowerCase()))
+      return Effect.fail("Token or mode already exists: " + item.name);
+    names.add(item.name.toLowerCase());
+    additions.push(item);
+  }
+
+  return Effect.succeed(additions.length ? [...before, ...additions] : before);
+}
+
+const decodeStored = Schema.decodeUnknownOption(ThemeToken);
+
+/** The value that Draftroom exported, unless another tool has edited the standard one since. */
+const readThemeValue = Effect.fn("tokens.readThemeValue")(function* (
+  kind: ThemeTokenKind,
+  root: Entry,
+) {
+  const stored = Option.getOrUndefined(
+    decodeStored({ id: "stored", name: "Stored", kind, value: root.meta?.rawValue }),
+  );
+
+  if (stored !== undefined && Equal.equals(encodeThemeValue(stored).value, root.value))
+    return stored.value;
+
+  return yield* decodeThemeValue(kind, root.value);
+});
+
+/** The format has one type for every plain number, so its name says what the number means. */
+function numberKind(id: string): ThemeTokenKind | undefined {
+  if (/opacity|alpha/i.test(id)) return "opacity";
+
+  if (/line[-_ ]?height|leading/i.test(id)) return "lineHeight";
+
+  return /weight/i.test(id) ? "fontWeight" : undefined;
+}
+
+function themeKindOf(entry: Entry): ThemeTokenKind | undefined {
+  if (entry.meta?.kind !== undefined) return entry.meta.kind;
+
+  if (entry.type === "fontFamily" || entry.type === "fontWeight") return entry.type;
+
+  return entry.type === "number" ? numberKind(entry.id) : undefined;
+}
+
+type DecodedToken =
+  | { readonly family: "color"; readonly token: ColorToken }
+  | { readonly family: "number"; readonly token: NumberVariable }
+  | { readonly family: "typography"; readonly token: TypographyToken }
+  | { readonly family: "theme"; readonly token: ThemeToken };
+
+const strict = { onExcessProperty: "error" } as const;
+
+/** Fails with a reason when Draftroom has no token that can hold the value. */
+const decodeEntry = Effect.fn("tokens.decodeEntry")(function* (
+  entry: Entry,
+  root: Entry,
+  alias: string | undefined,
+): Effect.fn.Return<DecodedToken, string> {
+  const fields = {
+    id: entry.tokenId,
+    name: entry.name,
+    ...(alias !== undefined && { alias }),
+    ...(root.meta?.overrides && { overrides: root.meta.overrides }),
+  };
+
+  const invalid = Effect.mapError(() => "Invalid token or overrides.");
+  const kind = themeKindOf(root);
+
+  if (kind !== undefined) {
+    const value = yield* readThemeValue(kind, root);
+
+    return {
+      family: "theme",
+      token: yield* Schema.decodeUnknownEffect(
+        ThemeToken,
+        strict,
+      )({ ...fields, kind, value }).pipe(invalid),
+    };
+  }
+
+  switch (root.type) {
+    case "color": {
+      const value = yield* decodeColor(root.value);
+
+      return {
+        family: "color",
+        token: yield* Schema.decodeUnknownEffect(
+          ColorToken,
+          strict,
+        )({ ...fields, value }).pipe(invalid),
+      };
+    }
+
+    case "number":
+    case "dimension": {
+      const value = root.type === "number" ? root.value : yield* decodeDimension(root.value);
+
+      return {
+        family: "number",
+        token: yield* Schema.decodeUnknownEffect(
+          NumberVariable,
+          strict,
+        )({
+          ...fields,
+          value,
+        }).pipe(invalid),
+      };
+    }
+
+    case "typography": {
+      const style = root.meta?.style;
+
+      const value = yield* style === undefined
+        ? decodeTypography(root.value)
+        : mergeTypography(style, root.value);
+
+      return {
+        family: "typography",
+        token: yield* Schema.decodeUnknownEffect(
+          TypographyToken,
+          strict,
+        )({
+          ...fields,
+          value,
+        }).pipe(invalid),
+      };
+    }
+
+    default:
+      return yield* Effect.fail("Unsupported token type.");
+  }
+});
+
+/** One token that the file has and Draftroom cannot hold. */
+type SkippedToken = { readonly path: string; readonly reason: string };
+
 const decodeFile = Effect.fn("tokens.decode")(function* (file: DesignFile, source: string) {
   const tree = yield* Schema.decodeEffect(Schema.fromJsonString(Schema.JsonObject))(source).pipe(
     Effect.mapError(() => "Choose a design tokens JSON object."),
@@ -263,75 +498,58 @@ const decodeFile = Effect.fn("tokens.decode")(function* (file: DesignFile, sourc
   const colors: ColorToken[] = [];
   const numbers: NumberVariable[] = [];
   const styles: TypographyToken[] = [];
+  const typed: ThemeToken[] = [];
+  const skipped: SkippedToken[] = [];
 
   for (const entry of entries) {
     const root = roots.get(entry.id);
+    const kind = entry.meta?.kind;
 
-    if (!root || (entry.type !== undefined && entry.type !== root.type))
+    if (
+      !root ||
+      (kind === undefined
+        ? entry.type !== undefined && entry.type !== root.type
+        : kind !== themeKindOf(root))
+    )
       return yield* Effect.fail("Alias type mismatch at " + entry.id + ".");
 
-    const fields = {
-      id: entry.tokenId,
-      name: entry.name,
-      ...(entry.alias !== undefined && { alias: ids.get(entry.alias) }),
-      ...(root.meta?.overrides && { overrides: root.meta.overrides }),
-    };
+    if (root.meta?.style !== undefined && root.type !== "typography")
+      return yield* Effect.fail("Invalid token or overrides at " + entry.id + ".");
 
-    const invalid = () => "Invalid token or overrides at " + entry.id + ".";
-    const style = root.meta?.style;
+    const decoded = yield* Effect.result(
+      decodeEntry(entry, root, entry.alias === undefined ? undefined : ids.get(entry.alias)),
+    );
 
-    if (style && (root.type !== "typography" || !Equal.equals(encodeTypography(style), root.value)))
-      return yield* Effect.fail(invalid());
-
-    switch (root.type) {
-      case "color": {
-        const value = yield* decodeColor(root.value);
-        colors.push(
-          yield* Schema.decodeUnknownEffect(ColorToken, { onExcessProperty: "error" })({
-            ...fields,
-            value,
-          }).pipe(Effect.mapError(invalid)),
-        );
-        break;
-      }
-
-      case "dimension": {
-        const value = yield* decodeDimension(root.value);
-        numbers.push(
-          yield* Schema.decodeUnknownEffect(NumberVariable, { onExcessProperty: "error" })({
-            ...fields,
-            value,
-          }).pipe(Effect.mapError(invalid)),
-        );
-        break;
-      }
-
-      case "typography": {
-        const value = style ?? (yield* decodeTypography(root.value));
-        styles.push(
-          yield* Schema.decodeUnknownEffect(TypographyToken, { onExcessProperty: "error" })({
-            ...fields,
-            value,
-          }).pipe(Effect.mapError(invalid)),
-        );
-        break;
-      }
-
-      default:
-        return yield* Effect.fail("Unsupported token type at " + entry.id + ".");
+    if (Result.isFailure(decoded)) {
+      skipped.push({ path: entry.id, reason: decoded.failure });
+      continue;
     }
+
+    const { success } = decoded;
+
+    if (success.family === "color") colors.push(success.token);
+    else if (success.family === "number") numbers.push(success.token);
+    else if (success.family === "typography") styles.push(success.token);
+    else typed.push(success.token);
   }
+
+  const [first] = skipped;
+
+  if (first !== undefined && skipped.length === entries.length)
+    return yield* Effect.fail("No token could be read. " + first.path + ": " + first.reason);
 
   const themeModes = yield* merge(file.themeModes, settings?.themeModes);
   const colorTokens = yield* merge(file.colorTokens, colors);
   const numberVariables = yield* merge(file.numberVariables, numbers);
   const typographyTokens = yield* merge(file.typographyTokens, styles);
+  const themeTokens = yield* mergeThemeTokenList(file.themeTokens, typed);
 
   const empty = ![
     file.themeModes,
     file.colorTokens,
     file.numberVariables,
     file.typographyTokens,
+    file.themeTokens,
   ].some((items) => (items?.length ?? 0) > 0);
 
   const next = {
@@ -341,6 +559,7 @@ const decodeFile = Effect.fn("tokens.decode")(function* (file: DesignFile, sourc
     ...(colorTokens.length && { colorTokens }),
     ...(numberVariables.length && { numberVariables }),
     ...(typographyTokens.length && { typographyTokens }),
+    ...(themeTokens.length && { themeTokens }),
   };
 
   if (
@@ -350,10 +569,15 @@ const decodeFile = Effect.fn("tokens.decode")(function* (file: DesignFile, sourc
   )
     return yield* Effect.fail("Invalid theme or token definitions.");
 
-  return Equal.equals(file, next) ? file : next;
+  return { design: Equal.equals(file, next) ? file : next, skipped };
 });
 
-/** Merge an entire library atomically. Existing definitions and the artwork remain intact. */
+/**
+ * Merge a library atomically. Existing definitions and the artwork remain intact.
+ *
+ * Tokens whose type or value Draftroom cannot hold are left out and listed. A broken reference or a
+ * conflicting name still refuses the whole file, since a partial library would look complete.
+ */
 export const importTokens = Effect.fn("tokens.import")(function* (
   file: DesignFile,
   source: string,

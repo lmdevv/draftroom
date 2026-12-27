@@ -2,6 +2,7 @@ import {
   apply,
   copyLayers,
   descendants,
+  inTreeOrder,
   type Command,
   type Layer,
   type LayerId,
@@ -25,7 +26,7 @@ export function prepareCopies(
   fresh: () => LayerId,
 ) {
   const included = descendants(doc, new Set(moving.keys()));
-  const source = doc.layers.filter((item) => included.has(item.id));
+  const source = inTreeOrder(doc.layers).filter((item) => included.has(item.id));
   const sources = source.filter((item) => moving.has(item.id));
 
   const { layers, roots } = copyLayers(source, fresh, ({ parent, x, y, pins }) => ({
@@ -51,7 +52,21 @@ export function prepareCopies(
     if (rootIds.has(layer.id)) positions.set(layer.id, index);
   }
 
+  /** A new slot in a stack moves only the layers that flow in it. A copy of any other would cover its source. */
+  function copiedBy(motion: Command): readonly { original: Layer; id: LayerId }[] {
+    const stack = motion.kind === "insert" ? moving.get(motion.id)?.parent : undefined;
+
+    return sources.flatMap((original, index) => {
+      const id = roots[index];
+      const stays = stack !== undefined && (original.parent !== stack || original.pins != null);
+
+      return id === undefined || stays ? [] : [{ original, id }];
+    });
+  }
+
   function place(motion: Command): CopyDrop | null {
+    const copied = copiedBy(motion);
+    const branches = descendants({ ...doc, layers }, new Set(copied.map((copy) => copy.id)));
     const placed = [...layers];
     let marker = motion;
 
@@ -61,26 +76,35 @@ export function prepareCopies(
         ? new Map(apply(doc, motion).layers.map((item) => [item.id, item]))
         : undefined;
 
-    for (const [index, original] of sources.entries()) {
+    for (const { original, id } of copied) {
       const root = moved === undefined ? original : moved.get(original.id);
-      const id = roots[index];
 
-      if (id === undefined || root === undefined) return null;
+      if (root === undefined) return null;
       const at = positions.get(id);
 
       if (at === undefined) return null;
       const edit = motion.kind === "change" ? motion.edits.get(root.id) : undefined;
       placed[at] = { ...root, ...edit, id };
 
-      if (motion.kind === "insert") marker = { ...motion, id };
+      if (motion.kind === "insert" && motion.id === original.id) marker = { ...motion, id };
     }
+
+    const added = placed.filter((layer) => branches.has(layer.id));
 
     const command: CopyCommit["command"] =
       motion.kind === "insert"
-        ? { kind: "add", layers: placed, before: motion.before }
-        : { kind: "duplicate", layers: placed, sources: origins };
+        ? { kind: "add", layers: added, before: motion.before }
+        : motion.kind === "reparent" && motion.before !== undefined
+          ? { kind: "add", layers: added, before: motion.before }
+          : { kind: "duplicate", layers: added, sources: origins };
 
-    return { kind: "copy", command, marker, roots, sources };
+    return {
+      kind: "copy",
+      command,
+      marker,
+      roots: copied.map((copy) => copy.id),
+      sources: copied.map((copy) => copy.original),
+    };
   }
 
   return { rootIds, place };

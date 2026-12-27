@@ -124,7 +124,7 @@ function formatKey(event: KeyboardEvent, layer: Layer): Patch | undefined {
     }
   }
 
-  if (command && shiftKey && !altKey && code === "KeyS")
+  if (command && shiftKey && !altKey && (code === "KeyS" || code === "KeyX"))
     return {
       typography: {
         ...style,

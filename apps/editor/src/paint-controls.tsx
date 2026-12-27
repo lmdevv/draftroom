@@ -32,6 +32,7 @@ import { blendModeChoices } from "./blend-modes.ts";
 import { FilterControls } from "./filter-controls.tsx";
 import { paddingBox } from "./geometry.ts";
 import { OutlineControls } from "./outline-controls.tsx";
+import { TokenBindingSelect } from "./token-binding-select.tsx";
 import { TokenControls } from "./token-controls.tsx";
 import { stopActivationKeys } from "./activation-keys.ts";
 import { ShadowControls } from "./shadow-controls.tsx";
@@ -105,6 +106,7 @@ function applyColor(targets: readonly Layer[], channel: PaintChannel, color: str
 export function PaintControls({
   visibility,
   colorTokens,
+  themeTokens,
   paintMode,
   styles,
   layers,
@@ -118,6 +120,7 @@ export function PaintControls({
 }: {
   visibility: ReactNode;
   colorTokens: DesignFile["colorTokens"];
+  themeTokens?: DesignFile["themeTokens"];
   paintMode: PaintMode;
   styles: (action: StyleAction) => void;
   layers: readonly Layer[];
@@ -367,6 +370,15 @@ export function PaintControls({
               )}
             />
           ) : null}
+          {single && primary ? (
+            <TokenBindingSelect
+              layerId={first.id}
+              property="fillOpacity"
+              label="Fill opacity token"
+              binding={first.tokenBindings?.fillOpacity}
+              tokens={themeTokens}
+            />
+          ) : null}
           <div className="wrap-actions">
             {styleCommands.map(({ action, label, key }) => (
               <button
@@ -423,6 +435,15 @@ export function PaintControls({
           {visibility}
           <OpacityInput layers={layers} selection={selection} />
         </div>
+        {layers.length === 1 ? (
+          <TokenBindingSelect
+            layerId={layer.id}
+            property="opacity"
+            label="Layer opacity token"
+            binding={layer.tokenBindings?.opacity}
+            tokens={themeTokens}
+          />
+        ) : null}
       </section>
       {editable ? (
         filters === undefined ? (

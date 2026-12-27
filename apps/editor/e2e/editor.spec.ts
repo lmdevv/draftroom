@@ -28,6 +28,13 @@ async function drag(page: Page, x: number, y: number, dx: number, dy: number) {
   await page.mouse.up();
 }
 
+async function middleDrag(page: Page, x: number, y: number) {
+  await page.mouse.move(x, y);
+  await page.mouse.down({ button: "middle" });
+  await page.mouse.move(x + 30, y, { steps: 2 });
+  await page.mouse.up({ button: "middle" });
+}
+
 async function wheel(page: Page, turns: number, deltaY: number): Promise<void> {
   if (turns === 0) return;
   await page.mouse.wheel(0, deltaY);
@@ -206,7 +213,8 @@ test("inline text entry stays aligned and commits once on exit", async ({
   context,
 }, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const title = page.locator('[data-name="FORMA"]');
+  // Its name follows the text while it is edited.
+  const title = page.locator('[data-id="FORMA"]');
   const before = await box(title);
   await title.dblclick();
   const input = page.getByRole("textbox", { name: "Edit on canvas" });
@@ -240,17 +248,21 @@ test("middle mouse, wheel and temporary hand pan without changing the drawing to
   const frame = page.locator('[data-kind="Frame"]');
   const before = await box(frame);
   await button(page, "Rectangle").click();
+  await expect(button(page, "Rectangle")).toHaveAttribute("aria-pressed", "true");
   await page.mouse.move(before.x + 100, before.y + 130);
   await page.mouse.down({ button: "middle" });
   await page.mouse.move(before.x + 126, before.y + 155, { steps: 3 });
   await page.mouse.up({ button: "middle" });
   expect((await box(frame)).x - before.x).toBeCloseTo(26, 1);
+  await expect(button(page, "Rectangle")).toHaveAttribute("aria-pressed", "true");
   await page.mouse.wheel(22, 36);
   await expect.poll(async () => (await box(frame)).y - before.y).toBeCloseTo(-29, 1);
+  await expect(button(page, "Rectangle")).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.down("Space");
   await drag(page, before.x + 220, before.y + 210, 35, 40);
   await page.keyboard.up("Space");
   expect((await box(frame)).x - before.x).toBeCloseTo(28, 1);
+  await expect(button(page, "Hand")).toHaveAttribute("aria-pressed", "false");
   await expect(button(page, "Rectangle")).toHaveAttribute("aria-pressed", "true");
   await expect(button(page, "Undo")).toBeDisabled();
   await page.keyboard.down("Control");
@@ -260,6 +272,30 @@ test("middle mouse, wheel and temporary hand pan without changing the drawing to
   await wheel(page, 21, 8000);
   await expect(button(page, "Actual size")).toHaveText("2%");
   await page.keyboard.up("Control");
+});
+
+test("the middle mouse button does not paste the selected text as a layer", async ({ page }) => {
+  await page.locator('[data-id="FORMA"]').dblclick();
+  const input = page.getByRole("textbox", { name: "Edit on canvas" });
+  await expect(input).toBeFocused();
+  await input.press("ControlOrMeta+a");
+  await input.press("Escape");
+  await expect(input).toHaveCount(0);
+  const layers = page.locator("[data-id]");
+  const count = await layers.count();
+  await page.evaluate(() => {
+    window.addEventListener("paste", () => (document.title = "Pasted"));
+  });
+  const canvas = await box(page.getByTestId("canvas"));
+
+  await middleDrag(page, canvas.x + 200, canvas.y + 300);
+  // The toolbar is not part of the canvas.
+  await middleDrag(page, canvas.x + 300, 20);
+
+  await page.locator('[data-id="FORMA"]').click();
+  await expect(button(page, "Undo")).toBeDisabled();
+  await expect(layers).toHaveCount(count);
+  expect(await page.title()).not.toBe("Pasted");
 });
 
 test("a group drag moves both siblings and undoes together", async ({ page }) => {

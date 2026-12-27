@@ -530,6 +530,81 @@ describe("remote calls that need a browser", () => {
     assert.strictEqual(JSON.stringify(nodes).includes('"align":"last baseline"'), true);
   });
 
+  it("lists, creates, updates, deletes, and validates all 11 Tailwind v4 token kinds via MCP", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const base = yield* fixture;
+
+        const created = yield* edit(base, "create_tokens", {
+          tokens: [
+            { kind: "color", name: "Emerald", value: "#10b981" },
+            { kind: "opacity", name: "muted", value: 50 },
+            { kind: "radius", name: "md", value: 8 },
+            { kind: "spacing", name: "md", value: 16 },
+            { kind: "container", name: "md", value: 448 },
+            { kind: "breakpoint", name: "md", value: 768 },
+            { kind: "fontFamily", name: "sans", value: "Inter Variable" },
+            { kind: "fontWeight", name: "semibold", value: 600 },
+            { kind: "fontSize", name: "lg", value: 18 },
+            { kind: "lineHeight", name: "normal", value: "1.5" },
+            { kind: "letterSpacing", name: "tight", value: "-2%" },
+          ],
+        });
+
+        const readCall = yield* decodeRead({ name: "get_tokens", arguments: {} });
+        assert(readCall.name === "get_tokens");
+        const listed = yield* executeServerReadTool(readCall, created);
+
+        const opacityToken = created.themeTokens?.find((t) => t.kind === "opacity");
+        const bpToken = created.themeTokens?.find((t) => t.kind === "breakpoint");
+        assert(opacityToken !== undefined && bpToken !== undefined);
+
+        const updated = yield* edit(created, "set_tokens", {
+          updates: [
+            { kind: "opacity", id: opacityToken.id, name: "subtle", value: 25 },
+            { kind: "breakpoint", id: bpToken.id, delete: true },
+          ],
+        });
+
+        const badOpacity = yield* Effect.flip(
+          decodeEdit({
+            name: "create_tokens",
+            arguments: { tokens: [{ kind: "opacity", name: "too-high", value: 150 }] },
+          }),
+        );
+
+        const badWeight = yield* Effect.flip(
+          decodeEdit({
+            name: "create_tokens",
+            arguments: { tokens: [{ kind: "fontWeight", name: "bad", value: 0 }] },
+          }),
+        );
+
+        const dupName = yield* Effect.flip(
+          edit(created, "create_tokens", {
+            tokens: [{ kind: "spacing", name: "MD", value: 20 }],
+          }),
+        );
+
+        return { created, listed, updated, badOpacity, badWeight, dupName };
+      }),
+    );
+
+    assert.strictEqual(result.created.themeTokens?.length, 10);
+    assert.strictEqual(result.created.colorTokens?.length, 2);
+    const listedThemeTokens = result.listed.data.themeTokens;
+    assert(Array.isArray(listedThemeTokens));
+    assert.strictEqual(listedThemeTokens.length, 10);
+    assert.strictEqual(result.updated.themeTokens?.length, 9);
+    const updatedOpacity = result.updated.themeTokens?.find((t) => t.kind === "opacity");
+    assert.strictEqual(updatedOpacity?.name, "subtle");
+    assert.strictEqual(updatedOpacity?.value, 25);
+    assert.isUndefined(result.updated.themeTokens?.find((t) => t.kind === "breakpoint"));
+    assert.isDefined(result.badOpacity);
+    assert.isDefined(result.badWeight);
+    assert.instanceOf(result.dupName, RemoteInvalidEdit);
+  });
+
   it("updates, inspects and searches per-fill blend modes and per-side border visibility", async () => {
     const result = await Effect.runPromise(
       Effect.gen(function* () {
@@ -846,5 +921,28 @@ describe("remote edits of a component instance", () => {
     assert.strictEqual(layerIn(plain, "copy").radius, 30);
     assert.strictEqual(layerIn(plain, "copy").numberBindings?.radius, "space");
     assert.isUndefined(layerIn(plain, "copy").overrides);
+  });
+
+  it("follows a typed token set through an override, and names no token of another kind", async () => {
+    const { linked, wrongKind } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const design = yield* edit(yield* flowing, "create_tokens", {
+          tokens: [{ kind: "spacing", name: "roomy", value: 18 }],
+        });
+
+        const gap = design.themeTokens?.[0]?.id ?? "";
+        const link = (key: string) => slotProps("pill", { tokenBindings: { [key]: gap } });
+
+        return {
+          linked: yield* edit(design, "update_props", link("gap")),
+          wrongKind: yield* Effect.isFailure(edit(design, "update_props", link("radius"))),
+        };
+      }),
+    );
+
+    assert.strictEqual(layerIn(linked, "copy").layout?.gap, 18);
+    assert.isDefined(layerIn(linked, "copy").tokenBindings?.gap);
+    assert.isUndefined(layerIn(linked, "pill").tokenBindings);
+    assert.isTrue(wrongKind);
   });
 });

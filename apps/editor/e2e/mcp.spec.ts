@@ -585,6 +585,17 @@ test("MCP edits an artboard, reports rendered bounds and undoes each batch in on
     });
 
     expect(relocated).toMatchObject({ nodes: [{ parent: artboard }] });
+
+    const rejoined = await invoke(client, "move_nodes", {
+      moves: [{ nodeId: badge.id, parentId: stack.id, index: 0 }],
+    });
+
+    expect(rejoined).toMatchObject({
+      measured: true,
+      nodes: [{ id: badge.id, parent: stack.id, geometry: { x: 20, width: 64 } }],
+    });
+    await expect(flag).toHaveCSS("position", "relative");
+    await page.keyboard.press("Control+z");
     await page.keyboard.press("Control+z");
 
     const replacement = await invoke(client, "write_html", {
@@ -794,7 +805,7 @@ test("MCP respects active edits, locked descendants and surviving selections", a
 
     expect(blocked.isError).toBe(true);
     await expect(label).toBeVisible();
-    await button(page, "FORMA").click();
+    await button(page, "Draft").click();
     await button(page, "Orbit 2").click({ modifiers: ["ControlOrMeta"] });
     await invoke(client, "delete_nodes", { nodeIds: ["ring1"] });
     await expect(page.getByLabel("Export format")).toBeVisible();
@@ -1465,7 +1476,7 @@ test("mixed-page batches reject partial changes and undo text, styles and deleti
     });
 
     expect(renamed).toMatchObject({ nodes: [{ name: "Departure" }, { name: "Pier" }] });
-    await button(page, "FORMA").click();
+    await button(page, "PIER").click();
     const beforeDelete = await saved();
     await invoke(client, "delete_nodes", { nodeIds: ["FORMA", mark] });
     await expect(copy).toHaveCount(0);
@@ -1910,7 +1921,7 @@ test("hover measurements stay outside MCP captures of the surrounding artboard",
     await page.locator('[data-id="DESIGN & SOUND"]').hover();
     await page.keyboard.down("Alt");
     const guides = page.getByRole("img", { name: "Layer measurements" });
-    await expect(guides.locator("text")).toHaveText(["9"]);
+    await expect(guides.locator("text")).toHaveText(["7", "213", "9"]);
     expect((await capture(client, "poster")).equals(original)).toBe(true);
     await expect(guides).toBeVisible();
     await page.keyboard.up("Alt");
@@ -2599,6 +2610,7 @@ test("MCP creates unbound tokens, edits by ID and protects the saved library on 
 
     const expected = {
       colorTokens: [{ id: leaf, name: "Grove / Leaf", value: "#3e6953" }],
+      themeTokens: [],
       numberVariables: [{ id: gap, name: "Grove / Gap", value: 16 }],
       typographyTokens: [{ id: copy, name: "Grove / Copy", value: type }],
     };
@@ -2650,6 +2662,7 @@ test("MCP creates unbound tokens, edits by ID and protects the saved library on 
 
     const edited = {
       colorTokens: [{ id: leaf, name: "Grove / Fern", value: "#238966" }],
+      themeTokens: [],
       numberVariables: [],
       typographyTokens: [{ id: copy, name: "Grove / Copy", value: type }],
     };

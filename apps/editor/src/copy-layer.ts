@@ -2,11 +2,12 @@ import { figmaJson, figmaMarkup } from "./import-figma.ts";
 import { svgMarkup } from "./import-svg.ts";
 import type { ExportSize } from "./export-size.ts";
 import { Effect, Schema } from "effect";
-import { layerClipboardMarker, type Layer } from "@draftroom/core";
+import { layerClipboardMarker, type ComponentId, type Layer } from "@draftroom/core";
+import { formatCopiedCode } from "./code-export.ts";
 import type { Scene } from "./geometry.ts";
+import { isJsxComponentSource } from "./import-jsx.ts";
 import { layerCss } from "./layer-css.ts";
-import { collectVisibleSubtree, renderBranch } from "./export-html.ts";
-import { exportJsx } from "./export-jsx.ts";
+import { collectVisibleSubtree, type LinkedComponentTarget } from "./export-html.ts";
 import { encodeImage } from "./raster.ts";
 import { prepareShaderAssets } from "./shader-gl.ts";
 
@@ -45,6 +46,8 @@ export function layerSource(plain: string, html = "", svg = ""): LayerSource {
   if (svgMarkup(svg)) return { format: "svg", text: svg };
 
   if (svgMarkup(plain)) return { format: "svg", text: plain };
+
+  if (isJsxComponentSource(plain)) return { format: "html", text: plain };
 
   if (/^\s*<(?:!doctype\s+html|[a-z][\w-]*[\s>])/i.test(plain))
     return { format: "html", text: plain };
@@ -120,11 +123,18 @@ export type CopyOptions =
   | { readonly format: "clone" | "css" }
   | { readonly format: "png"; readonly scale: ExportSize };
 
+/** Optional document metadata supplied when copying idiomatic React/Tailwind code. */
+export type CopyCodeContext = {
+  readonly link?: string;
+  readonly linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>;
+};
+
 /** Copy one measured branch to the clipboard without modifying editor state or undo history. */
 export const copyLayer = Effect.fn("layer.copy")(function* (
   scene: Scene,
   node: Layer,
   options: CopyOptions,
+  context?: CopyCodeContext,
 ) {
   switch (options.format) {
     case "css": {
@@ -150,19 +160,24 @@ export const copyLayer = Effect.fn("layer.copy")(function* (
 
     case "tailwind":
     case "react": {
-      const { selected, props, liveShaders } = yield* renderBranch(scene, node, "tsx", {
-        liveShaders: options.liveShaders === true,
-      });
+      if (options.liveShaders !== true) {
+        yield* prepareShaderAssets(collectVisibleSubtree(scene, node));
+      }
 
-      const jsx = exportJsx(
-        selected,
-        props,
+      const { code } = formatCopiedCode(
+        scene,
+        node,
         options.format === "react" ? "inline" : "tailwind",
-        undefined,
-        options.liveShaders === true ? liveShaders : undefined,
+        {
+          liveShaders: options.liveShaders === true,
+          ...(context?.link !== undefined && { link: context.link }),
+          ...(context?.linkedComponents !== undefined && {
+            linkedComponents: context.linkedComponents,
+          }),
+        },
       );
 
-      yield* writeClipboardText(jsx);
+      yield* writeClipboardText(code);
 
       return options.format === "react" ? "Copied React" : "Copied Tailwind";
     }

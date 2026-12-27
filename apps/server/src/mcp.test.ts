@@ -2075,6 +2075,7 @@ describe("remote MCP server over Streamable HTTP", () => {
           color: "#6346ed",
           role: "editor",
           canComment: true,
+          identity: "personal",
         },
         {
           opId: { clientId: ClientId.make("alice-tab"), seq: OperationSeq.make(1) },

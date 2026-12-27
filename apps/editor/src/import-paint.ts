@@ -15,12 +15,39 @@ const firstProbe = "#010203";
 
 const secondProbe = "#040506";
 
+/** Extract the fallback paint from `var(--color-..., fallback)` or `color-mix(..., var(...), transparent)`. */
+function parseTokenColorFallback(value: string): ParsedCssColor | undefined {
+  const mixMatch =
+    /^color-mix\(\s*in\s+[a-z0-9-]+\s*,\s*var\(\s*--color-[a-z0-9-]+\s*,([^)]+)\)\s+([0-9.]+)%\s*,\s*transparent\s*\)$/i.exec(
+      value,
+    );
+
+  if (mixMatch?.[1] !== undefined && mixMatch[2] !== undefined) {
+    const base = parseCssColor(mixMatch[1].trim());
+    const pct = Number.parseFloat(mixMatch[2]);
+
+    if (base !== undefined && Number.isFinite(pct) && pct >= 0 && pct <= 100) {
+      return { color: base.color, opacity: base.opacity * (pct / 100) };
+    }
+  }
+
+  const varMatch = /^var\(\s*--color-[a-z0-9-]+\s*,(.+)\)$/i.exec(value);
+
+  if (varMatch?.[1] !== undefined) return parseCssColor(varMatch[1].trim());
+
+  return undefined;
+}
+
 /** Preserve the authored color space and channel values when normalizing translucent CSS paints. */
 export function importColor(value: string): ParsedCssColor | undefined {
   const parsed = parseCssColor(value);
 
   if (parsed !== undefined) return parsed;
   const trimmed = value.trim();
+
+  const tokenFallback = parseTokenColorFallback(trimmed);
+
+  if (tokenFallback !== undefined) return tokenFallback;
 
   // Canvas would resolve currentcolor to black.
   if (trimmed === "" || trimmed.toLowerCase() === "currentcolor") return undefined;

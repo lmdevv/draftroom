@@ -20,6 +20,10 @@ const attributeName = /[^\s/<>{}()"'`,;.]+/y;
 
 const word = /[\p{ID_Continue}$\\\u200c\u200d]+/uy;
 
+const importLine = /import\s[^;'"]*(?:"[^"\n]*"|'[^'\n]*')/y;
+
+const exportedFunction = /export\s+default\s+function(?=[\s(/])/y;
+
 const punctuation = /\.\.\.|[()[\]:.+-]/y;
 
 type Scanner = {
@@ -197,11 +201,38 @@ function nextTag(scan: Scanner): "tag" | { readonly problem: string | undefined 
   }
 }
 
+/** Step into the component that copied code wraps around its JSX. */
+function enterComponent(scan: Scanner): "bare" | "wrapped" | "other" {
+  let imports = 0;
+
+  while (scan.take(importLine) !== undefined) {
+    imports += 1;
+    scan.skipTrivia();
+    scan.eat(";");
+    scan.skipTrivia();
+  }
+
+  if (scan.take(exportedFunction) === undefined) return imports === 0 ? "bare" : "other";
+  scan.skipTrivia();
+  scan.take(word);
+
+  for (const part of ["(", ")", "{", "return"]) {
+    scan.skipTrivia();
+
+    if (!scan.eat(part)) return "other";
+  }
+
+  scan.skipTrivia();
+
+  return "wrapped";
+}
+
 /**
  * Find nesting that the native JSX parser cannot survive. It recurses once per level, and running
  * out of stack ends the whole process, which no `catch` can prevent. This scan does not recurse.
  *
- * It only follows the syntax that `staticJsx` accepts: one JSX tree with plain values in braces.
+ * It only follows the syntax that `staticJsx` accepts: one JSX tree with plain values in braces,
+ * alone or returned by the component that copied code exports.
  * Other code can nest in ways the scan would miss, so it is refused here and never parsed.
  *
  * @returns Why the source is refused, or undefined when it is safe to parse.
@@ -212,6 +243,9 @@ export function jsxNestingProblem(source: string): string | undefined {
   let elements = 0;
 
   scan.skipTrivia();
+  const component = enterComponent(scan);
+
+  if (component === "other") return reasons.root;
 
   while (scan.eat("(")) {
     parentheses += 1;
@@ -246,11 +280,14 @@ export function jsxNestingProblem(source: string): string | undefined {
     if (next !== "tag") return next.problem;
   }
 
+  let mayClose = component === "wrapped";
+
   for (;;) {
     scan.skipTrivia();
 
     if (scan.done()) return undefined;
 
-    if (!scan.eat(")") && !scan.eat(";")) return reasons.root;
+    if (mayClose && scan.eat("}")) mayClose = false;
+    else if (!scan.eat(")") && !scan.eat(";")) return reasons.root;
   }
 }

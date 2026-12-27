@@ -1,0 +1,41 @@
+import { CommentAction, ROOM_VERSION, type PatchOp, type RoomVersion } from "@draftroom/core";
+
+/** Name what a comment action changes, for a message about changes that cannot be shared. */
+export function commentActionKind(action: CommentAction): string {
+  return CommentAction.match(action, {
+    CreateThread: () => "new comments",
+    AddReply: () => "replies",
+    EditMessage: () => "edited comments",
+    DeleteMessage: () => "deleted comments",
+    DeleteThread: () => "deleted comment threads",
+    ToggleReaction: () => "reactions",
+    SetThreadStatus: () => "resolved or reopened comments",
+    UpdateAnchorFallback: () => "comment positions",
+  });
+}
+
+function designChangeKind(op: PatchOp): string {
+  if (op.op.startsWith("layer.override.")) return "component overrides";
+
+  if (op.op.startsWith("layer.")) return "layer changes";
+
+  if (op.op.startsWith("page.") || op.op.startsWith("divider.")) return "page changes";
+
+  if (op.op.startsWith("doc.")) return "document settings";
+
+  return "theme and variable changes";
+}
+
+/** Name what a design edit changes, for a message about changes that cannot be shared. */
+export function designChangeKinds(ops: readonly PatchOp[]): string {
+  return [...new Set(ops.map(designChangeKind))].join(" and ");
+}
+
+/** Say that the room's server cannot store this kind of change. */
+export function cannotShare(kind: string, serverVersion: RoomVersion | null): string {
+  return serverVersion !== null && serverVersion >= ROOM_VERSION
+    ? "This room's server could not read " + kind + ", so they cannot be shared here."
+    : "This room's server runs an older version of Draftroom, so " +
+        kind +
+        " cannot be shared here until its owner updates it.";
+}

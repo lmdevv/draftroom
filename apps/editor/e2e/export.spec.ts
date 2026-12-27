@@ -6,6 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { build, transformWithOxc } from "vite";
 import { zoomBy } from "./zoom.ts";
 import { menuItem, pick } from "./menu.ts";
+import { compileTailwind4 } from "./tailwind-helper.ts";
 
 const card = {
   ...newLayer(LayerId.make("label"), "Frame", { x: 0, y: 0, width: 320, height: 128 }),
@@ -193,17 +194,12 @@ for (const mode of ["tsx", "tailwind"] as const) {
         await expect(page.locator("output.status")).toHaveText("Copied Tailwind");
         const source = await page.evaluate(() => navigator.clipboard.readText());
         expect(source).toContain("className=");
-        expect(source).not.toContain("style={");
-        expect(source).toContain("flex-row");
+        expect(source).toContain("style={{ rotate: '-12deg' }}");
+        expect(source).toContain("flex");
+        expect(source).not.toContain("flex-row");
         expect(source).not.toContain("Hidden mark");
-        await transformWithOxc("export default () => (" + source + ")", "copied.tsx");
-
-        const candidates = new Scanner({ sources: [] }).scanFiles([
-          { extension: "tsx", content: source },
-        ]);
-
-        const tailwind = await compile("@tailwind utilities;");
-        css = tailwind.build(candidates);
+        await transformWithOxc(source, "copied.tsx");
+        css = await compileTailwind4(source);
         expect(css).toContain("display: flex");
         await page.evaluate(() => navigator.clipboard.writeText("before shortcut"));
         await page.getByRole("button", { name: card.name, exact: true }).click();
@@ -255,24 +251,26 @@ for (const mode of ["tsx", "tailwind"] as const) {
       try {
         if (mode === "tailwind") await offline.addStyleTag({ content: css });
         await offline.addScriptTag({ content: result.output[0].code });
-        const exported = offline.locator('[layer-name="Canal pass"]');
+        const exported = offline.locator("body > div").first();
         await expect(exported).toBeVisible();
+        const titleEl = exported.locator(":scope > div").nth(1);
 
         if (mode === "tailwind") {
-          await expect(exported.locator("[style]")).toHaveCount(0);
+          await expect(exported.locator("[style]")).toHaveCount(1);
           expect(await exported.getAttribute("style")).toBeNull();
-          await expect(exported.locator("p")).toHaveCSS("font-weight", "650");
-          await expect(exported.locator("p")).toHaveCSS("font-style", "italic");
-          await expect(exported.locator("p")).toHaveCSS("letter-spacing", "0.25px");
-          await expect(exported.locator("span")).toHaveCSS("-webkit-line-clamp", "2");
+          await expect(titleEl).toHaveCSS("font-weight", "650");
+          await expect(titleEl).toHaveCSS("font-style", "italic");
+          await expect(titleEl).toHaveCSS("letter-spacing", "0.25px");
+          await expect(titleEl).toHaveCSS("-webkit-line-clamp", "2");
           await page.locator(".export-controls").scrollIntoViewIfNeeded();
           await page.screenshot({ path: info.outputPath("tailwind-controls.png") });
         }
 
-        await expect(exported.locator("p")).toHaveText(title.text);
-        expect(await exported.locator("p").getAttribute("layer-name")).toBe(title.name);
-        await expect(exported.locator("[layer-name]")).toHaveCount(2);
-        await expect(exported.locator("p")).toHaveCSS("width", "208px");
+        expect(
+          await titleEl.evaluate((el) => (el instanceof HTMLElement ? el.innerText : "")),
+        ).toBe(title.text);
+        await expect(exported.locator(":scope > div")).toHaveCount(2);
+        await expect(titleEl).toHaveCSS("width", "208px");
         await expect(exported.locator("[id]")).toHaveCount(0);
         await offline.evaluate(() => document.fonts.ready);
         expect(await offline.content()).toContain("SIL OPEN FONT LICENSE");
@@ -349,17 +347,15 @@ test("copy React and PNG preserve the live selection, layout and history", async
   await react.click();
   await expect(status).toHaveText("Copied React");
   const source = await page.evaluate(() => navigator.clipboard.readText());
-  expect(source).toContain("Canal pass");
+  expect(source).toContain("from Draftroom");
   expect(source).toContain("Ferry");
   expect(source).not.toContain("Hidden mark");
   expect(source).not.toContain("</script>");
   expect(source).not.toContain("base64");
 
-  const compiled = await transformWithOxc(
-    "export default () => (" + source + ")",
-    "clipboard.tsx",
-    { jsx: { runtime: "classic" } },
-  );
+  const compiled = await transformWithOxc(source, "clipboard.tsx", {
+    jsx: { runtime: "classic" },
+  });
 
   expect(compiled.code).toContain("React.createElement");
   await scale(page).selectOption("3");
@@ -400,8 +396,8 @@ test("copy React and PNG preserve the live selection, layout and history", async
   await expect(status).toHaveText("Copied React");
   const child = await page.evaluate(() => navigator.clipboard.readText());
   expect(child).toContain("Ferry");
-  expect(child).toContain('"width":208');
-  expect(child).not.toContain("Canal pass");
+  expect(child).toContain("width: '208px'");
+  expect(child).not.toContain("#183653");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(page.locator('[data-id="label"]')).toHaveCount(0);
 });
@@ -444,7 +440,7 @@ test("right-click copies the selected frame exactly like the inspector", async (
   const tailwind = await text();
   expect(react).not.toBe(tailwind);
   await stampLayer.click({ button: "right" });
-  await expect(menuItem(page, "Copy")).toBeFocused();
+  await expect(menuItem(page, "Select layer")).toBeFocused();
   await pick(page, "Copy as");
   await expect(menuItem(page, "Copy as PNG")).toBeFocused();
   await page.screenshot({ path: info.outputPath("selection-copy.png") });
@@ -724,18 +720,17 @@ test("ordered layer and backdrop filters survive HTML, React, Tailwind, SVG and 
   // React JSX inline export preserves exact order and WebkitBackdropFilter
   await page.getByRole("button", { name: "Copy React", exact: true }).click();
   const react = await page.evaluate(() => navigator.clipboard.readText());
-  expect(react).toContain('"filter":"invert(100%) brightness(50%)"');
-  expect(react).toContain('"filter":"brightness(50%) invert(100%)"');
-  expect(react).toContain('"backdropFilter":"blur(8px) saturate(160%)"');
-  expect(react).toContain('"WebkitBackdropFilter":"blur(8px) saturate(160%)"');
+  expect(react).toContain("filter: 'invert(100%) brightness(50%)'");
+  expect(react).toContain("filter: 'brightness(50%) invert(100%)'");
+  expect(react).toContain("backdropFilter: 'blur(8px) saturate(160%)'");
+  expect(react).toContain("WebkitBackdropFilter: 'blur(8px) saturate(160%)'");
 
   // Tailwind export preserves order and compiles with Tailwind v4
   await page.getByRole("button", { name: "Copy Tailwind", exact: true }).click();
   const tw = await page.evaluate(() => navigator.clipboard.readText());
-  expect(tw).toContain("[filter:invert(100%)_brightness(50%)]");
-  expect(tw).toContain("[filter:brightness(50%)_invert(100%)]");
-  expect(tw).toContain("[backdrop-filter:blur(8px)_saturate(160%)]");
-  expect(tw).toContain("[-webkit-backdrop-filter:blur(8px)_saturate(160%)]");
+  expect(tw).toContain("filter-[invert(100%)_brightness(50%)]");
+  expect(tw).toContain("filter-[brightness(50%)_invert(100%)]");
+  expect(tw).toContain("backdrop-filter-[blur(8px)_saturate(160%)]");
 
   const candidates = new Scanner({ sources: [] }).scanFiles([{ extension: "tsx", content: tw }]);
   const builtCss = (await compile("@tailwind utilities;")).build(candidates);

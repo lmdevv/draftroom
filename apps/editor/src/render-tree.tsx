@@ -2,7 +2,7 @@ import { RichText } from "./rich-text.tsx";
 import { PathArt } from "./path-art.tsx";
 import { ShaderFillCanvas } from "./shader-fill.tsx";
 import { hasStack } from "./stack-style.ts";
-import { borderOverlay } from "./borders.ts";
+import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
 import { memo, type ReactNode } from "react";
 import {
   dropShadows,
@@ -13,7 +13,7 @@ import {
   type LayerId,
   isHollow,
 } from "@draftroom/core";
-import { axis, flowAxis, type Scene } from "./geometry.ts";
+import { axis, flowAxis, paddingBox, type Scene } from "./geometry.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
 import { copyStyle } from "./typography.ts";
 
@@ -51,9 +51,10 @@ function ancestorFlags(
 
   const pendingTargets = new Set<LayerId>();
 
-  if (pending?.kind === "reparent" && pending.parent !== null)
+  if (pending?.kind === "reparent" && pending.parent !== null) {
+    if (pending.before !== undefined) pendingTargets.add(pending.parent);
     addAncestors(pendingTargets, scene, pending.parent);
-  else if (pending?.kind === "insert") addAncestors(pendingTargets, scene, pending.id);
+  } else if (pending?.kind === "insert") addAncestors(pendingTargets, scene, pending.id);
 
   return { edited, pending: pendingTargets };
 }
@@ -83,13 +84,17 @@ function sameBranchLayers(first: Scene, second: Scene, id: LayerId): boolean {
 /** A drop shadow would also follow the outline that the canvas draws around an artboard. */
 const plainArtboard = { "--artboard-shadow": "initial" };
 
+type Insertion = "row" | "column" | "row-end" | "column-end";
+
+const endInsertion = { row: "row-end", column: "column-end" } as const;
+
 type LayerBranchProps = {
   readonly scene: Scene;
   readonly node: Layer;
   readonly container: Layer | undefined;
   readonly editor: InlineTextEditor | null;
   readonly dropTarget: boolean;
-  readonly insertion: "row" | "column" | undefined;
+  readonly insertion: Insertion | undefined;
   readonly pending: Command | null;
   readonly ancestors: AncestorFlags;
 };
@@ -173,9 +178,9 @@ const LayerBranch = memo(function LayerBranch({
       {liveShader ? (
         <ShaderFillCanvas
           fill={liveShader}
-          width={node.width}
-          height={node.height}
+          {...paddingBox(node)}
           opacity={node.fillOpacity ?? 1}
+          radius={innerRadius(node)}
         />
       ) : null}
       {node.path ? <PathArt path={node.path} layer={node} /> : null}
@@ -199,6 +204,8 @@ const LayerBranch = memo(function LayerBranch({
             position: direction === undefined ? "absolute" : "relative",
             height:
               direction === undefined || node.heightSizing?.mode === "hug" ? undefined : "100%",
+            minHeight: direction === undefined ? undefined : innerMinHeight(node),
+            borderRadius: innerRadius(node),
             ...frameStyle(node),
           }}
         >
@@ -222,6 +229,15 @@ function renderChildren(
 
   if (siblings === undefined) return null;
   const container = parent === null ? undefined : scene.byId.get(parent);
+
+  const reparentBefore =
+    pending?.kind === "reparent" && pending.parent === parent ? pending.before : undefined;
+
+  const lastFlowId =
+    reparentBefore === null
+      ? siblings.findLast((item) => !item.hidden && item.pins == null)?.id
+      : undefined;
+
   const items: ReactNode[] = [];
 
   for (const node of siblings) {
@@ -234,8 +250,18 @@ function renderChildren(
 
     const dropTarget = pending?.kind === "reparent" && pending.parent === node.id;
 
-    const insertion =
-      pending?.kind === "insert" && pending.id === node.id ? flowAxis(container, node) : undefined;
+    let insertion: Insertion | undefined;
+
+    if (pending?.kind === "insert" && pending.id === node.id) {
+      insertion = flowAxis(container, node);
+    } else if (reparentBefore !== undefined) {
+      if (reparentBefore !== null && reparentBefore === node.id) {
+        insertion = flowAxis(container, node);
+      } else if (reparentBefore === null && lastFlowId === node.id) {
+        const flow = flowAxis(container, node);
+        insertion = flow === undefined ? undefined : endInsertion[flow];
+      }
+    }
 
     const subtreePending = ancestors.pending.has(node.id) ? pending : null;
 

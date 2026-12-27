@@ -5,6 +5,7 @@ import { borderInsets, borderSpace } from "./borders.ts";
 import { layerFlipCss, layerTransformCss, type Layer, type LayerId } from "@draftroom/core";
 import { radiusStyle } from "./corners.ts";
 import { axis, type Scene } from "./geometry.ts";
+import { pinLines } from "./pin-lines.ts";
 import { GradientHandles } from "./gradient-handles.tsx";
 import { LayoutGuides } from "./guide-overlay.tsx";
 import { TransformHandles } from "./transform-handles.tsx";
@@ -45,6 +46,32 @@ function SelectionBounds({
   );
 }
 
+/** Dashed lines from the only selected layer to the sides of its frame that hold it. */
+function PinLines({ layer, frame, zoom }: { layer: Layer; frame: Layer; zoom: number }) {
+  const inset = borderInsets(frame.border);
+
+  const inside = {
+    width: frame.width - inset.left - inset.right,
+    height: frame.height - inset.top - inset.bottom,
+  };
+
+  return (
+    <svg className="pin-lines" aria-hidden="true">
+      {pinLines(layer, inside, zoom).map(({ from, to }) => (
+        <line
+          key={[from.x, from.y, to.x, to.y].join(" ")}
+          x1={from.x}
+          y1={from.y}
+          x2={to.x}
+          y2={to.y}
+          strokeWidth={1 / zoom}
+          strokeDasharray={3 / zoom}
+        />
+      ))}
+    </svg>
+  );
+}
+
 function renderBranch(
   scene: Scene,
   parent: LayerId | null,
@@ -77,6 +104,17 @@ function renderBranch(
     const node = scene.byId.get(child.id);
 
     if (node === undefined || node.hidden) continue;
+
+    const pinned = node.pins != null || axis(container) === undefined;
+
+    if (
+      isSelected &&
+      handles === "transform" &&
+      container !== undefined &&
+      container.group !== true &&
+      pinned
+    )
+      items.push(<PinLines key="pins" layer={node} frame={container} zoom={zoom} />);
 
     items.push(
       <div

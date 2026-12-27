@@ -20,6 +20,8 @@ This comparison continues [clipboard and layer list](2026-12-27-clipboard-and-la
 | Command+Option+G on one rectangle       | A new frame around it                                                                     | The same                     |
 | Name of a rectangle that gets a picture | The picture's file name                                                                   | "Rectangle"                  |
 | Icons in the layer list                 | A stack shows its direction and a picture shows a picture icon                            | One frame and one shape icon |
+| Alignment of a stack                    | A grid of nine cells. A double-click spreads the children out                             | A menu for each axis         |
+| Text left empty after editing           | The layer is removed. One undo brings it back                                             | An invisible layer stayed    |
 
 ## The same
 
@@ -29,10 +31,13 @@ This comparison continues [clipboard and layer list](2026-12-27-clipboard-and-la
 
 ## Different, still being built
 
-- Every fill except the lowest has its own blend mode in Paper.
-- One side of a border can be hidden without losing its settings.
 - Width and height can be relative, as a percentage of the parent.
 - A pin can stretch a layer in proportion to its frame.
+
+## Built since
+
+- Every fill except the lowest has its own blend mode.
+- One side of a border can be hidden without losing its settings.
 
 ## Kept different
 
@@ -40,7 +45,8 @@ This comparison continues [clipboard and layer list](2026-12-27-clipboard-and-la
 - Paper rounds the width of fitted text up to a whole pixel. Draftroom keeps the fraction, so the box matches the letters.
 - An empty name stays empty in Paper. Draftroom goes back to the last name.
 - A picture layer that gets a plain color again is renamed "Rectangle" in Paper. Draftroom keeps the picture's name.
-- Paper sets the alignment of a stack in a grid of nine cells. Draftroom has a menu for each axis, with the same choices.
+- Draftroom shows the alignment menus below the grid too. They also offer the baseline choices.
+- Text inside a component instance can stay empty in Draftroom, because the instance follows its main component's layers.
 - Paper draws small icons in the proportions of each rectangle. Draftroom uses one icon.
 
 ## Not measured

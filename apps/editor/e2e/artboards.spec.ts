@@ -117,7 +117,7 @@ test("a title drag over a second artboard moves the whole branch without nesting
   await expect(page.locator(".camera > [data-id]")).toHaveCount(2);
 });
 
-test("title editing selects the name and keeps Escape, clipboard and empty edits out of history", async ({
+test("title editing selects the name, keeps it on Escape and leaves clipboard and empty edits out of history", async ({
   page,
   context,
 }, info) => {
@@ -135,6 +135,8 @@ test("title editing selects the name and keeps Escape, clipboard and empty edits
   await expect(field).toHaveValue("Temporary");
   await field.press("Escape");
   await expect(field).toHaveCount(0);
+  await expect(title(page, "Temporary")).toBeVisible();
+  await button(page, "Undo").click();
   await expect(heading).toBeVisible();
   await heading.dblclick();
   await field.fill("  ");
@@ -288,7 +290,7 @@ test("the title is a selection and context target but stays out of copied markup
   await pick(page, "Copy as", "Copy as React CSS");
   await expect(page.locator("output.status")).toHaveText("Copied React");
   const jsx = await page.evaluate(() => navigator.clipboard.readText());
-  expect(jsx).toContain("Mint");
+  expect(jsx).toContain("#329B83");
   expect(jsx).not.toContain("caption");
   expect(jsx).not.toContain(">North<");
   await expect(page.locator(".camera [data-id]")).toHaveCount(5);

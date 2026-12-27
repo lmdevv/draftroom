@@ -1,12 +1,12 @@
-import { useLayoutEffect, useRef, type Ref } from "react";
+import { useLayoutEffect, useRef } from "react";
 import type { Layer } from "@draftroom/core";
 import { update } from "./inspector-fields.tsx";
 
 type NameField =
-  | { readonly kind: "inspector"; readonly input: Ref<HTMLInputElement> }
+  | { readonly kind: "inspector" }
   | { readonly kind: "caption"; readonly finish: () => void };
 
-/** Both rename surfaces commit on blur. Escape restores the unedited value first. */
+/** Both rename surfaces commit on blur. In the inspector, Escape restores the unedited value first. */
 export function LayerName({ layer, field }: { layer: Layer; field: NameField }) {
   const inline = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -16,10 +16,9 @@ export function LayerName({ layer, field }: { layer: Layer; field: NameField }) 
 
   return (
     <input
-      ref={field.kind === "caption" ? inline : field.input}
+      ref={field.kind === "caption" ? inline : undefined}
       className={field.kind === "caption" ? "caption-input" : "wide"}
       aria-label={field.kind === "caption" ? "Artboard name" : "Layer name"}
-      aria-keyshortcuts={field.kind === "inspector" ? "Control+R Meta+R" : undefined}
       defaultValue={layer.name}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || (event.key !== "Enter" && event.key !== "Escape"))
@@ -27,7 +26,8 @@ export function LayerName({ layer, field }: { layer: Layer; field: NameField }) 
         event.preventDefault();
         event.stopPropagation();
 
-        if (event.key === "Escape") event.currentTarget.value = layer.name;
+        if (event.key === "Escape" && field.kind === "inspector")
+          event.currentTarget.value = layer.name;
         event.currentTarget.blur();
       }}
       onBlur={(event) => {

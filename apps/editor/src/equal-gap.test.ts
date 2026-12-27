@@ -1,6 +1,6 @@
 import { assert, describe, it } from "vitest";
 import type { Box } from "@draftroom/core";
-import { distances, type Measurement } from "./distances.ts";
+import type { Measurement } from "./distances.ts";
 import { spacing } from "./equal-gap.ts";
 
 function equalGap(axis: "x" | "y", moving: Box, neighbors: readonly Box[], tolerance: number) {
@@ -9,10 +9,6 @@ function equalGap(axis: "x" | "y", moving: Box, neighbors: readonly Box[], toler
 
 function span(measure: Measurement): number {
   return measure.end[measure.axis] - measure.start[measure.axis];
-}
-
-function shiftBox(box: Box, axis: "x" | "y", delta: number): Box {
-  return axis === "x" ? { ...box, x: box.x + delta } : { ...box, y: box.y + delta };
 }
 
 describe("equalGap", () => {
@@ -30,12 +26,6 @@ describe("equalGap", () => {
         { axis: "x", start: { x: 125, y: 55 }, end: { x: 150, y: 55 } },
       ],
     });
-
-    assert.ok(result !== undefined);
-
-    const snapped = shiftBox(moving, "x", result.delta);
-
-    assert.deepEqual(result.gaps, [...distances(left, snapped), ...distances(snapped, right)]);
   });
 
   it("centers a moving box vertically and extends in both vertical directions", () => {

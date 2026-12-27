@@ -17,7 +17,7 @@ it("rotates a single layer by 90 degrees and returns to 0 after four turns", () 
 
   let doc = makeDoc([rect]);
 
-  for (const expected of [90, 180, 270, 0]) {
+  for (const expected of [270, 180, 90, 0]) {
     const scene = indexScene(doc);
     const current = scene.byId.get(rect.id);
     assert.isDefined(current);
@@ -65,7 +65,7 @@ it("flips a single rotated layer horizontally and vertically and restores on dou
   assert.equal(flippedV.layers[0]?.rotation, 330);
 });
 
-it("rotates and flips a multiple selection about its shared center in one change map", () => {
+it("turns layers about their own centers and flips a selection about its shared center", () => {
   const left = newLayer(LayerId.make("left"), "Rectangle", { x: 0, y: 0, width: 40, height: 20 });
 
   const right = newLayer(LayerId.make("right"), "Rectangle", {
@@ -92,18 +92,16 @@ it("rotates and flips a multiple selection about its shared center in one change
   assert.closeTo(flipH.layers[1]?.y ?? 0, 80, 1e-6);
   assert.equal(flipH.layers[1]?.flipX, true);
 
-  // Rotate 90 degrees clockwise about (100, 50):
-  // Left center (20, 10) -> offset (-80, -40) -> rotated (+40, -80) -> (140, -30) => x=120, y=-40.
   const turned = apply(doc, {
     kind: "change",
     edits: rotateSelectionQuarter(indexScene(doc), [left, right]),
   });
 
-  assert.closeTo(turned.layers[0]?.x ?? 0, 120, 1e-6);
-  assert.closeTo(turned.layers[0]?.y ?? 0, -40, 1e-6);
-  assert.equal(turned.layers[0]?.rotation, 90);
-  // Right center (180, 90) -> offset (+80, +40) -> rotated (-40, +80) -> (60, 130) => x=40, y=120.
-  assert.closeTo(turned.layers[1]?.x ?? 0, 40, 1e-6);
-  assert.closeTo(turned.layers[1]?.y ?? 0, 120, 1e-6);
-  assert.equal(turned.layers[1]?.rotation, 90);
+  assert.deepEqual(
+    turned.layers.map(({ x, y, rotation }) => ({ x, y, rotation })),
+    [
+      { x: 0, y: 0, rotation: 270 },
+      { x: 160, y: 80, rotation: 270 },
+    ],
+  );
 });

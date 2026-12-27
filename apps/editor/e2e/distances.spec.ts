@@ -63,7 +63,8 @@ test("Alt measures gaps and parent insets without changing the document or selec
   await expect(overlay).toHaveAccessibleDescription("Horizontal 82.5 px");
   await page.screenshot({ path: info.outputPath("measure-gap.png") });
   await page.locator('[data-id="footer"]').hover();
-  await expect(overlay.locator("text")).toHaveText(["72"]);
+  // Beside each other, the edges that do not line up are measured too.
+  await expect(overlay.locator("text")).toHaveText(["180", "72"]);
   await page.locator('[data-id="card"]').hover({ position: { x: 12, y: 12 } });
   await expect(overlay.locator("text")).toHaveCount(4);
   expect((await overlay.locator("text").allTextContents()).toSorted()).toEqual([
@@ -125,7 +126,7 @@ test("measure the whole selection and clear on exit, zoom or a pointer gesture",
   const foot = page.locator('[data-id="footer"]');
   await foot.hover();
   await page.keyboard.down("Alt");
-  await expect(overlay.locator("text")).toHaveText(["36"]);
+  await expect(overlay.locator("text")).toHaveText(["2.5", "36"]);
   await page.locator('[data-id="card"]').hover({ position: { x: 10, y: 10 } });
   await expect(overlay.locator("text")).toHaveCount(4);
   expect((await overlay.locator("text").allTextContents()).toSorted()).toEqual([
