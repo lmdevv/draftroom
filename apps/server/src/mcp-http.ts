@@ -58,7 +58,7 @@ import { patchDeletesLayers, reconcileDeletedLayerAnchors } from "./comments-han
 import type { CommentStore } from "./comments-store.ts";
 import { executeServerReadTool, planServerEditTool } from "./mcp-tools.ts";
 import { clientAddress, type SlidingWindowLimiter } from "./rate-limit.ts";
-import type { RoomNotFound, RoomStore, StorageError } from "./storage.ts";
+import type { NewCommit, RoomNotFound, RoomStore, StorageError } from "./storage.ts";
 
 const DEFAULT_MAX_MCP_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -165,6 +165,7 @@ export interface McpHttpContext {
   readonly parseBearer: (header: string | undefined) => Redacted.Redacted | undefined;
   readonly readBody: (req: IncomingMessage, maxBytes: number) => Promise<string | null>;
   readonly broadcastRoomMessage: (roomId: RoomId, message: ServerMessage) => void;
+  readonly broadcastPatch: (roomId: RoomId, committed: NewCommit) => void;
   readonly setRemoteAgentPresence: (
     roomId: RoomId,
     agentId: ClientId,
@@ -734,10 +735,7 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
               ctx.onAfterCommitBeforeBroadcast?.(committed.confirmed);
 
               if (!committed.deduplicated) {
-                ctx.broadcastRoomMessage(
-                  authResult.roomId,
-                  ServerMessage.cases.PatchAccepted.make({ confirmed: committed.confirmed }),
-                );
+                ctx.broadcastPatch(authResult.roomId, committed);
 
                 // Comments pinned to a deleted layer keep their last place on the page.
                 if (patchDeletesLayers(patch)) {

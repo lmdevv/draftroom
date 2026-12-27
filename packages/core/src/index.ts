@@ -703,6 +703,7 @@ export {
   canonicalJson,
   canReadPatch,
   canReadReplica,
+  withoutDeletedSlots,
   captureUndoEntry,
   mergeUndoEntries,
   designToReplica,

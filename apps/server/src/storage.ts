@@ -4,6 +4,7 @@ import { Effect, Redacted, Schema, Semaphore } from "effect";
 import {
   AccessRole,
   applyPatch,
+  canReadReplica,
   canonicalJson,
   designToReplica,
   fromSheet,
@@ -14,6 +15,7 @@ import {
   RoomId,
   ServerSeq,
   SyncPatch,
+  UNSTATED_ROOM_VERSION,
   type ConfirmedPatch,
   type DesignFile,
   type Layer,
@@ -118,10 +120,16 @@ export type LoadedRoom = {
 };
 
 export type CommitResult = {
-  readonly deduplicated: boolean;
   readonly confirmed: ConfirmedPatch;
   readonly compacted: boolean;
-};
+} & (
+  | { readonly deduplicated: true }
+  /** `slots` tells whether the room has content slots now, which an older app cannot read. */
+  | { readonly deduplicated: false; readonly slots: boolean }
+);
+
+/** A patch that is new to the room, so everybody in it needs it. */
+export type NewCommit = Extract<CommitResult, { readonly deduplicated: false }>;
 
 export type RoomStoreOptions = {
   readonly dbPath: string;
@@ -552,7 +560,12 @@ export function openRoomStore(options: RoomStoreOptions): RoomStore {
       const validationCache = buildValidationCache(nextReplica, normalized);
 
       return {
-        result: { deduplicated: false, confirmed, compacted } satisfies CommitResult,
+        result: {
+          deduplicated: false,
+          confirmed,
+          compacted,
+          slots: !canReadReplica(UNSTATED_ROOM_VERSION, nextReplica),
+        } satisfies CommitResult,
         nextCache: {
           snapshotSeq: nextSnapshotSeq,
           replica: nextReplica,

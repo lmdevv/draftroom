@@ -5270,6 +5270,21 @@ export function canReadPatch(version: RoomVersion, patch: SyncPatch): boolean {
   return !patch.ops.some(patchOpUsesContentSlots);
 }
 
+/** Leave out what an older app cannot read. Only for a replica that {@link canReadReplica} accepts. */
+export function withoutDeletedSlots(replica: Replica): Replica {
+  const slots = Object.values(replica.layers).filter(({ fields }) => hasSlotFields(fields));
+
+  if (slots.length === 0) return replica;
+  const layers = { ...replica.layers };
+
+  for (const record of slots) {
+    const fields = Struct.omit(record.fields, ["contentSlot", "contentSlotCleared"]);
+    layers[record.id] = { ...record, fields };
+  }
+
+  return { ...replica, layers };
+}
+
 /** True when a room side at `version` can safely read and normalize `replica`. */
 export function canReadReplica(version: RoomVersion, replica: Replica): boolean {
   if (version >= CONTENT_SLOTS_ROOM_VERSION) return true;

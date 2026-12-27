@@ -4,6 +4,7 @@ import type { Duplex } from "node:stream";
 import { Effect, Option, Predicate, Redacted, Schema, type Layer } from "effect";
 import { WebSocket, WebSocketServer } from "ws";
 import {
+  applyPatch,
   canEditRole,
   canReadCommentAction,
   canReadPatch,
@@ -16,7 +17,9 @@ import {
   RoomId,
   roomVersionParameter,
   ServerMessage,
+  ServerSeq,
   UNSTATED_ROOM_VERSION,
+  withoutDeletedSlots,
   type AccessRole,
   type ClientId,
   type CommentThread,
@@ -55,7 +58,13 @@ import { clientAddress, createRateLimiter } from "./rate-limit.ts";
 import { makeSignInCodes } from "./sign-in-codes.ts";
 import { sharingAccessLayer } from "./sharing.ts";
 import { handleSharingHttpRequest, type LiveAccessEnforcer } from "./sharing-http.ts";
-import { openRoomStore, type RoomStore, type StorageError } from "./storage.ts";
+import {
+  openRoomStore,
+  type LoadedRoom,
+  type NewCommit,
+  type RoomStore,
+  type StorageError,
+} from "./storage.ts";
 
 const decodeClientMessage = Schema.decodeUnknownOption(Schema.fromJsonString(ClientMessage), {
   onExcessProperty: "error",
@@ -553,16 +562,18 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     } else if (!client.revoked) sendJson(client.socket, message);
   }
 
-  function broadcast(roomId: RoomId, message: ServerMessage, except?: RoomClient): void {
+  /** An app that `canReadDesign` refuses leaves the room, because it would miss a change. */
+  function broadcast(
+    roomId: RoomId,
+    message: ServerMessage,
+    except?: RoomClient,
+    canReadDesign: (version: RoomVersion) => boolean = () => true,
+  ): void {
     const encoded = encodeServerMessage(message);
 
     const canReadComment = (version: RoomVersion): boolean =>
       !Predicate.isTagged(message, "CommentAccepted") ||
       canReadCommentAction(version, message.event.action);
-
-    const canReadDesign = (version: RoomVersion): boolean =>
-      !Predicate.isTagged(message, "PatchAccepted") ||
-      canReadPatch(version, message.confirmed.patch);
 
     // `Welcome` lists the current peers, so a joiner only needs the other messages it missed.
     if (
@@ -604,6 +615,53 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       else void resendComments(member);
     }
   }
+
+  /** A patch can bring back a slot without naming one, so the room as it is now decides, too. */
+  function broadcastPatch(roomId: RoomId, { confirmed, slots }: NewCommit): void {
+    broadcast(
+      roomId,
+      ServerMessage.cases.PatchAccepted.make({ confirmed }),
+      undefined,
+      (version) =>
+        canReadPatch(version, confirmed.patch) && (version >= CONTENT_SLOTS_ROOM_VERSION || !slots),
+    );
+  }
+
+  /**
+   * Prepare a room for an app that may not know content slots.
+   *
+   * @returns The room, or `undefined` when it has slots that the app cannot read. An older app gets
+   *   a room without its deleted slots, as a full copy when a change it missed names one.
+   */
+  const makeReadable = Effect.fn("server.makeReadable")(function* (
+    loaded: LoadedRoom,
+    roomVersion: RoomVersion,
+  ) {
+    if (roomVersion >= CONTENT_SLOTS_ROOM_VERSION) return loaded;
+    const current = yield* store.currentReplica(loaded.roomId);
+
+    if (!canReadReplica(roomVersion, current)) return undefined;
+
+    if (
+      (loaded.snapshot === null || withoutDeletedSlots(loaded.snapshot) === loaded.snapshot) &&
+      loaded.patches.every((entry) => canReadPatch(roomVersion, entry.patch))
+    )
+      return loaded;
+
+    const full =
+      loaded.snapshot === null ? yield* store.loadRoom(loaded.roomId, ServerSeq.make(0)) : loaded;
+
+    if (full.snapshot === null) return undefined;
+
+    const replica = full.patches.reduce(
+      (state, entry) => applyPatch(state, entry.patch, entry.serverSeq),
+      full.snapshot,
+    );
+
+    return canReadReplica(roomVersion, replica)
+      ? { ...full, snapshot: withoutDeletedSlots(replica), patches: [] }
+      : undefined;
+  });
 
   function listPeers(roomId: RoomId, except?: RoomClient): PeerPresence[] {
     const members = rooms.get(roomId);
@@ -1009,9 +1067,10 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
             const loadedResult = await Effect.runPromise(
               store.loadRoom(roomId, lastSeq).pipe(
+                Effect.flatMap((room) => makeReadable(room, roomVersion)),
                 Effect.match({
                   onFailure: (error) => ({ ok: false as const, error }),
-                  onSuccess: (loaded) => ({ ok: true as const, loaded }),
+                  onSuccess: (room) => ({ ok: true as const, loaded: room }),
                 }),
               ),
             );
@@ -1035,15 +1094,11 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               return;
             }
 
-            const loadedHasUnsupportedSlots =
-              (loadedResult.loaded.snapshot !== null &&
-                !canReadReplica(roomVersion, loadedResult.loaded.snapshot)) ||
-              loadedResult.loaded.patches.some(
-                (entry) => !canReadPatch(roomVersion, entry.patch),
-              ) ||
-              joinBacklog.requiresUpdate;
+            const { loaded } = loadedResult;
 
-            if (loadedHasUnsupportedSlots) {
+            const needsUpdate = loaded === undefined || joinBacklog.requiresUpdate;
+
+            if (needsUpdate) {
               aborted = true;
               sendServerError(
                 socket,
@@ -1260,9 +1315,9 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
                 principalId: client.identity.principalId,
                 displayName: client.identity.displayName,
                 isAnonymous: client.identity.isAnonymous,
-                seq: loadedResult.loaded.seq,
-                snapshot: loadedResult.loaded.snapshot,
-                patches: [...loadedResult.loaded.patches],
+                seq: loaded.seq,
+                snapshot: loaded.snapshot,
+                patches: [...loaded.patches],
                 peers,
                 ...(roomVersion > UNSTATED_ROOM_VERSION && {
                   roomVersion: ROOM_VERSION,
@@ -1348,7 +1403,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               !canReadPatch(client.roomVersion, patch) ||
               (Option.isSome(currentRep) && !canReadReplica(client.roomVersion, currentRep.value))
             ) {
-              sendReject(socket, patch.opId, "InvalidPatch");
+              // A rejection would make the app drop this edit. Without one it offers all its unsent
+              // edits as a copy, and keeps them for when it is up to date.
               aborted = true;
               client.revoked = true;
               sendServerError(
@@ -1408,15 +1464,16 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             return;
           }
 
-          const { deduplicated, confirmed } = committed.result;
-          options.onAfterCommitBeforeBroadcast?.(confirmed);
+          const { result } = committed;
+          options.onAfterCommitBeforeBroadcast?.(result.confirmed);
 
-          const accepted = ServerMessage.cases.PatchAccepted.make({ confirmed });
-
-          if (deduplicated) {
-            sendJson(socket, accepted);
+          if (result.deduplicated) {
+            sendJson(
+              socket,
+              ServerMessage.cases.PatchAccepted.make({ confirmed: result.confirmed }),
+            );
           } else {
-            broadcast(client.roomId, accepted);
+            broadcastPatch(client.roomId, result);
 
             if (Option.isSome(preReplicaOption)) {
               const postReplicaOption = await Effect.runPromise(
@@ -1716,6 +1773,7 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     parseBearer,
     readBody,
     broadcastRoomMessage: (roomId, message) => broadcast(roomId, message),
+    broadcastPatch,
     setRemoteAgentPresence,
     ...(options.onAfterCommitBeforeBroadcast !== undefined && {
       onAfterCommitBeforeBroadcast: options.onAfterCommitBeforeBroadcast,
