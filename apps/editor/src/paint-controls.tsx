@@ -28,6 +28,7 @@ import {
   LayerId,
 } from "@draftroom/core";
 import { FilterControls } from "./filter-controls.tsx";
+import { paddingBox } from "./geometry.ts";
 import { OutlineControls } from "./outline-controls.tsx";
 import { TokenControls } from "./token-controls.tsx";
 import { ShadowControls } from "./shadow-controls.tsx";
@@ -136,6 +137,7 @@ export function PaintControls({
   const layer = surfaces[0] ?? layers[0];
 
   if (!layer) return null;
+  const paintSize = paddingBox(rendered ?? layer);
   const editable = surfaces.length > 0;
   const single = layers.length === 1 && editable;
   const primary = paintMode.index === primaryIndex(layer);
@@ -243,7 +245,7 @@ export function PaintControls({
                 options={fills}
                 onChange={(kind) => {
                   if (kind === "image") picker.current?.click();
-                  else edit({ fill: changeFill(first.fill, kind), fillEnabled: true });
+                  else edit({ fill: changeFill(first.fill, kind, paintSize), fillEnabled: true });
                 }}
               />
             ) : null}
@@ -336,6 +338,7 @@ export function PaintControls({
                 ) : null}
                 <GradientControls
                   gradient={first.fill}
+                  size={paintSize}
                   apply={(gradient) => edit({ fill: gradient, fillEnabled: true })}
                 />
               </>

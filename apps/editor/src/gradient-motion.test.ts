@@ -782,3 +782,175 @@ describe("zero sizes and no-ops", () => {
     }
   });
 });
+
+describe("sized radial handles and hinted stop drags", () => {
+  const sizedRadial: Gradient = {
+    kind: "radial",
+    radius: { x: 33.3333, y: 50 },
+    x: 50,
+    y: 50,
+    mix: "oklab",
+    stops: [
+      { position: 0, color: "#112233", opacity: 1, hint: 28.91 },
+      { position: 100, color: "#ffd680", opacity: 1 },
+    ],
+  };
+
+  it("matches Paper radial handle math on a 120x80 box while keeping free horizontal center movement", () => {
+    const track = gradientTrack(sizedRadial, 120, 80, 1);
+    assert.isDefined(track.radiusX);
+    assert.isDefined(track.radiusY);
+    assert.closeTo(track.center.x, 60, 1e-3);
+    assert.closeTo(track.center.y, 40, 1e-3);
+    assert.closeTo(track.radiusX.x, 20, 1e-2);
+    assert.closeTo(track.radiusX.y, 40, 1e-3);
+    assert.closeTo(track.radiusY.x, 60, 1e-3);
+    assert.closeTo(track.radiusY.y, 80, 1e-3);
+
+    // Left end 20 px outward -> width only (50% x 50%).
+    const wide = dragGradient(
+      sizedRadial,
+      120,
+      80,
+      1,
+      { kind: "radius-x" },
+      { x: track.radiusX.x - 20, y: track.radiusX.y + 30 },
+      defaultOptions,
+    );
+
+    assert.isTrue(wide.fill.kind === "radial" && "radius" in wide.fill);
+
+    if (wide.fill.kind === "radial" && "radius" in wide.fill) {
+      assert.closeTo(wide.fill.radius.x, 50, 1e-2);
+      assert.strictEqual(wide.fill.radius.y, 50);
+    }
+
+    // Bottom end 20 px down -> both radii scale by 1.5x (50% x 75%).
+    const scaled = dragGradient(
+      sizedRadial,
+      120,
+      80,
+      1,
+      { kind: "radius-y" },
+      { x: track.radiusY.x, y: track.radiusY.y + 20 },
+      defaultOptions,
+    );
+
+    assert.isTrue(scaled.fill.kind === "radial" && "radius" in scaled.fill);
+
+    if (scaled.fill.kind === "radial" && "radius" in scaled.fill) {
+      assert.closeTo(scaled.fill.radius.x, 50, 1e-2);
+      assert.closeTo(scaled.fill.radius.y, 75, 1e-2);
+    }
+
+    // Bottom end moved sideways -> nothing changes.
+    const sideways = dragGradient(
+      sizedRadial,
+      120,
+      80,
+      1,
+      { kind: "radius-y" },
+      { x: track.radiusY.x + 25, y: track.radiusY.y },
+      defaultOptions,
+    );
+
+    assert.strictEqual(sideways.fill, sizedRadial);
+
+    // Center 25 px up -> bottom end stays at 80 px, both radii scale (54.17% x 81.25% at 50% 18.75%).
+    const lifted = dragGradient(
+      sizedRadial,
+      120,
+      80,
+      1,
+      { kind: "center" },
+      { x: track.center.x, y: track.center.y - 25 },
+      { shift: false, free: true },
+    );
+
+    assert.isTrue(lifted.fill.kind === "radial" && "radius" in lifted.fill);
+
+    if (lifted.fill.kind === "radial" && "radius" in lifted.fill) {
+      assert.strictEqual(lifted.fill.x, 50);
+      assert.closeTo(lifted.fill.y, 18.75, 1e-2);
+      assert.closeTo(lifted.fill.radius.x, 54.1667, 1e-2);
+      assert.closeTo(lifted.fill.radius.y, 81.25, 1e-2);
+    }
+
+    // Center moved sideways -> x updates freely while radii stay unchanged.
+    const shifted = dragGradient(
+      sizedRadial,
+      120,
+      80,
+      1,
+      { kind: "center" },
+      { x: track.center.x + 18, y: track.center.y },
+      { shift: false, free: true },
+    );
+
+    assert.isTrue(shifted.fill.kind === "radial" && "radius" in shifted.fill);
+
+    if (shifted.fill.kind === "radial" && "radius" in shifted.fill) {
+      assert.closeTo(shifted.fill.x, 65, 1e-2);
+      assert.strictEqual(shifted.fill.y, 50);
+      assert.deepStrictEqual(shifted.fill.radius, sizedRadial.radius);
+    }
+  });
+
+  it("handles one zero radius and rescales hints when dragging stops on canvas", () => {
+    const zeroY: Gradient = {
+      kind: "radial",
+      radius: { x: 40, y: 0 },
+      x: 50,
+      y: 50,
+      stops: [
+        { position: 0, color: "#ff0000", opacity: 1, hint: 25 },
+        { position: 100, color: "#0000ff", opacity: 1 },
+      ],
+    };
+
+    const zeroTrack = gradientTrack(zeroY, 120, 80, 1);
+    assertAllFinite(zeroTrack);
+    assert.isDefined(zeroTrack.radiusY);
+
+    const expanded = dragGradient(
+      zeroY,
+      120,
+      80,
+      1,
+      { kind: "radius-y" },
+      { x: zeroTrack.radiusY.x, y: zeroTrack.radiusY.y + 20 },
+      defaultOptions,
+    );
+
+    assert.isTrue(expanded.fill.kind === "radial" && "radius" in expanded.fill);
+
+    if (expanded.fill.kind === "radial" && "radius" in expanded.fill) {
+      assert.strictEqual(expanded.fill.radius.x, 40);
+      assert.strictEqual(expanded.fill.radius.y, 25);
+    }
+
+    // Dragging stop 0 past its old hint rescales the hint proportionally inside the new span.
+    const linearHinted: Gradient = {
+      kind: "linear",
+      angle: 90,
+      mix: "oklab",
+      stops: [
+        { position: 0, color: "#ff0000", opacity: 1, hint: 25 },
+        { position: 100, color: "#0000ff", opacity: 1 },
+      ],
+    };
+
+    const moved = dragGradient(
+      linearHinted,
+      200,
+      100,
+      1,
+      { kind: "stop", index: 0 },
+      { x: 100, y: 50 },
+      defaultOptions,
+    );
+
+    assert.strictEqual(moved.fill.stops[0]?.position, 50);
+    assert.strictEqual(moved.fill.stops[0]?.hint, 62.5);
+  });
+});

@@ -1,10 +1,12 @@
-import type { Point } from "@draftroom/core";
-import type { Gradient } from "./gradients.ts";
+import { isSizedRadial, type Point } from "@draftroom/core";
+import { moveStopPosition, type Gradient } from "./gradients.ts";
 
 /** Interactive handle on an on-canvas gradient track. */
 export type GradientHandle =
   | { readonly kind: "angle" }
   | { readonly kind: "center" }
+  | { readonly kind: "radius-x" }
+  | { readonly kind: "radius-y" }
   | { readonly kind: "stop"; readonly index: number };
 
 type GradientTrack = {
@@ -12,8 +14,12 @@ type GradientTrack = {
   end: Point;
   center: Point;
   angle: Point | undefined;
+  radiusX: Point | undefined;
+  radiusY: Point | undefined;
   stops: readonly Point[];
   radius: number;
+  rx: number;
+  ry: number;
 };
 
 type GradientDrag = {
@@ -260,11 +266,67 @@ export function gradientTrack(
       return pointAt(start.x + dx * t, start.y + dy * t);
     });
 
-    return { start, end, center, angle, stops, radius: 0 };
+    return {
+      start,
+      end,
+      center,
+      angle,
+      radiusX: undefined,
+      radiusY: undefined,
+      stops,
+      radius: 0,
+      rx: 0,
+      ry: 0,
+    };
   }
 
   if (fill.kind === "radial") {
     const center = pointAt((fill.x / 100) * w, (fill.y / 100) * h);
+
+    if (isSizedRadial(fill)) {
+      const rx = cleanZero((fill.radius.x / 100) * w);
+      const ry = cleanZero((fill.radius.y / 100) * h);
+      const radiusX = pointAt(center.x - rx, center.y);
+      const radiusY = pointAt(center.x, center.y + ry);
+      const start = center;
+      const end = ry > 0 ? radiusY : rx > 0 ? radiusX : center;
+      const dx = end.x - start.x;
+      const dy = end.y - start.y;
+      const length = Math.hypot(dx, dy);
+
+      if (length <= 0) {
+        return {
+          start,
+          end,
+          center,
+          angle: undefined,
+          radiusX,
+          radiusY,
+          stops: fill.stops.map(() => center),
+          radius: 0,
+          rx,
+          ry,
+        };
+      }
+
+      const normal = pointAt(dy / length, -dx / length);
+      const offsetPx = RADIAL_STOP_OFFSET_PX / scale;
+      const nearLimit = Math.min(offsetPx, length * 0.25);
+
+      const stops = fill.stops.map((stop) => {
+        const t = stop.position / 100;
+        const along = t * length;
+        const distFromEnd = Math.min(along, length - along);
+
+        const offset =
+          nearLimit > 0 && distFromEnd < nearLimit ? offsetPx * (1 - distFromEnd / nearLimit) : 0;
+
+        return pointAt(start.x + dx * t + normal.x * offset, start.y + dy * t + normal.y * offset);
+      });
+
+      return { start, end, center, angle: undefined, radiusX, radiusY, stops, radius: 0, rx, ry };
+    }
+
     const start = center;
     const end = pointAt(center.x <= w / 2 ? w : 0, center.y <= h / 2 ? h : 0);
     const dx = end.x - start.x;
@@ -277,8 +339,12 @@ export function gradientTrack(
         end,
         center,
         angle: undefined,
+        radiusX: undefined,
+        radiusY: undefined,
         stops: fill.stops.map(() => center),
         radius: 0,
+        rx: 0,
+        ry: 0,
       };
     }
 
@@ -295,7 +361,18 @@ export function gradientTrack(
       return pointAt(start.x + dx * t + normal.x * offset, start.y + dy * t + normal.y * offset);
     });
 
-    return { start, end, center, angle: undefined, stops, radius: 0 };
+    return {
+      start,
+      end,
+      center,
+      angle: undefined,
+      radiusX: undefined,
+      radiusY: undefined,
+      stops,
+      radius: 0,
+      rx: 0,
+      ry: 0,
+    };
   }
 
   const center = pointAt((fill.x / 100) * w, (fill.y / 100) * h);
@@ -312,8 +389,12 @@ export function gradientTrack(
       end,
       center,
       angle,
+      radiusX: undefined,
+      radiusY: undefined,
       stops: fill.stops.map(() => center),
       radius: 0,
+      rx: 0,
+      ry: 0,
     };
   }
 
@@ -333,7 +414,18 @@ export function gradientTrack(
     return pointAt(center.x + dir.x * stopRadius, center.y + dir.y * stopRadius);
   });
 
-  return { start, end, center, angle, stops, radius };
+  return {
+    start,
+    end,
+    center,
+    angle,
+    radiusX: undefined,
+    radiusY: undefined,
+    stops,
+    radius,
+    rx: 0,
+    ry: 0,
+  };
 }
 
 /**
@@ -370,7 +462,59 @@ export function dragGradient(
 
     if (nextX.percent === fill.x && nextY.percent === fill.y) return { fill, snapped };
 
+    if (isSizedRadial(fill) && nextY.percent !== fill.y && h > 0) {
+      // Moving the center vertically keeps the bottom radius handle anchored and scales both radii.
+      const bottomY = track.center.y + track.ry;
+      const newCy = (nextY.percent / 100) * h;
+      const newRyPx = Math.max(0, bottomY - newCy);
+      const nextRy = cleanZero((newRyPx / h) * 100);
+
+      const nextRx =
+        fill.radius.y > 0 ? cleanZero(fill.radius.x * (nextRy / fill.radius.y)) : fill.radius.x;
+
+      return {
+        fill: {
+          ...fill,
+          x: nextX.percent,
+          y: nextY.percent,
+          radius: { x: nextRx, y: nextRy },
+        },
+        snapped,
+      };
+    }
+
     return { fill: { ...fill, x: nextX.percent, y: nextY.percent }, snapped };
+  }
+
+  if (handle.kind === "radius-x") {
+    if (!isSizedRadial(fill) || w <= 0) return { fill, snapped: false };
+    const origin = track.radiusX;
+
+    if (origin === undefined || Math.abs(point.x - origin.x) <= REST_EPSILON)
+      return { fill, snapped: false };
+    const nextRxPx = Math.max(0, track.center.x - point.x);
+    const nextRx = cleanZero((nextRxPx / w) * 100);
+
+    if (nextRx === fill.radius.x) return { fill, snapped: false };
+
+    return { fill: { ...fill, radius: { x: nextRx, y: fill.radius.y } }, snapped: false };
+  }
+
+  if (handle.kind === "radius-y") {
+    if (!isSizedRadial(fill) || h <= 0) return { fill, snapped: false };
+    const origin = track.radiusY;
+
+    if (origin === undefined || Math.abs(point.y - origin.y) <= REST_EPSILON)
+      return { fill, snapped: false };
+    const nextRyPx = Math.max(0, point.y - track.center.y);
+    const nextRy = cleanZero((nextRyPx / h) * 100);
+
+    const nextRx =
+      fill.radius.y > 0 ? cleanZero(fill.radius.x * (nextRy / fill.radius.y)) : fill.radius.x;
+
+    if (nextRx === fill.radius.x && nextRy === fill.radius.y) return { fill, snapped: false };
+
+    return { fill: { ...fill, radius: { x: nextRx, y: nextRy } }, snapped: false };
   }
 
   if (handle.kind === "angle") {
@@ -438,9 +582,7 @@ export function dragGradient(
 
   if (next.position === stop.position) return { fill, snapped: next.snapped };
 
-  const stops = fill.stops.map((item, idx) =>
-    idx === handle.index ? { ...item, position: next.position } : item,
-  );
+  const stops = moveStopPosition(fill.stops, handle.index, next.position);
 
   return { fill: { ...fill, stops }, snapped: next.snapped };
 }
