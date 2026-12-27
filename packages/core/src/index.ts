@@ -83,7 +83,9 @@ export {
   parseColorNotation,
   parseCssColor,
   parseOpaqueCssColor,
+  parseTokenColor,
   readColorEdit,
+  type ColorTokenLookup,
   type ParsedCssColor,
 } from "./color-input.ts";
 
@@ -204,6 +206,7 @@ export {
   hasPageColorLink,
   keepColorLinks,
   keepPageColorLink,
+  layerColorBindings,
   sameTokenColor,
   unusedColorTokens,
   usedColorTokens,

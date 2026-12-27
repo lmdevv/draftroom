@@ -1333,3 +1333,89 @@ export function unusedColorTokens(file: DesignFile): readonly ColorToken[] {
 
   return file.colorTokens.filter((token) => !used.has(token.id));
 }
+
+function collectFillColorBindings(
+  prefix: string,
+  fill: Fill,
+  entries: [string, ColorTokenId][],
+): void {
+  if (isGradient(fill)) {
+    for (const [index, stop] of fill.stops.entries()) {
+      if (stop.colorToken !== undefined)
+        entries.push([prefix + ".stops[" + String(index) + "]", stop.colorToken]);
+    }
+  } else if (isShaderFill(fill) && fill.colorTokens !== undefined) {
+    for (const [slot, id] of Object.entries(fill.colorTokens)) {
+      entries.push([prefix + ".shader." + slot, id]);
+    }
+  }
+}
+
+/**
+ * List every color token binding on `layer` as `[propertyKey, tokenId]` pairs in deterministic order
+ * for MCP `get_node_info` and `find_nodes`.
+ */
+export function layerColorBindings(layer: Layer): readonly (readonly [string, ColorTokenId])[] {
+  const entries: [string, ColorTokenId][] = [];
+
+  if (layer.fillToken !== undefined) entries.push(["fill", layer.fillToken]);
+  collectFillColorBindings("fill", layer.fill, entries);
+
+  if (layer.fillStack !== undefined) {
+    for (const [index, row] of layer.fillStack.above.entries()) {
+      const key = "fillStack.above[" + String(index) + "]";
+
+      if (row.fillToken !== undefined) entries.push([key, row.fillToken]);
+      collectFillColorBindings(key, row.fill, entries);
+    }
+
+    for (const [index, row] of layer.fillStack.below.entries()) {
+      const key = "fillStack.below[" + String(index) + "]";
+
+      if (row.fillToken !== undefined) entries.push([key, row.fillToken]);
+      collectFillColorBindings(key, row.fill, entries);
+    }
+  }
+
+  if (layer.border !== undefined) {
+    if (layer.border.sides === undefined) {
+      if (layer.border.colorToken !== undefined) entries.push(["border", layer.border.colorToken]);
+    } else {
+      if (layer.border.colorToken !== undefined)
+        entries.push(["border.top", layer.border.colorToken]);
+
+      if (layer.border.sides.right.colorToken !== undefined)
+        entries.push(["border.right", layer.border.sides.right.colorToken]);
+
+      if (layer.border.sides.bottom.colorToken !== undefined)
+        entries.push(["border.bottom", layer.border.sides.bottom.colorToken]);
+
+      if (layer.border.sides.left.colorToken !== undefined)
+        entries.push(["border.left", layer.border.sides.left.colorToken]);
+    }
+  }
+
+  if (layer.outline?.colorToken !== undefined) entries.push(["outline", layer.outline.colorToken]);
+
+  if (layer.textStroke?.colorToken !== undefined)
+    entries.push(["textStroke", layer.textStroke.colorToken]);
+
+  if (layer.shadows !== undefined) {
+    for (const [index, shadow] of layer.shadows.entries()) {
+      if (shadow.colorToken !== undefined)
+        entries.push(["shadows[" + String(index) + "]", shadow.colorToken]);
+    }
+  }
+
+  if (layer.typography?.underline?.colorToken !== undefined)
+    entries.push(["underline", layer.typography.underline.colorToken]);
+
+  if (layer.runs !== undefined) {
+    for (const [index, run] of layer.runs.entries()) {
+      if (run.colorToken !== undefined)
+        entries.push(["runs[" + String(index) + "]", run.colorToken]);
+    }
+  }
+
+  return entries;
+}

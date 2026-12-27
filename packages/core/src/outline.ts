@@ -149,6 +149,7 @@ export function parseOutlineShorthand(
   let result: Outline = {
     width: finalWidth,
     color: color?.color ?? "#000000",
+    ...(color?.colorToken !== undefined && { colorToken: color.colorToken }),
     enabled: true,
   };
 

@@ -11,6 +11,7 @@ import {
   NumberVariable,
   numberProperties,
   tokenBindingProperties,
+  tokenValue,
   validNumberBinding,
   validTokenBinding,
   storedDocumentSchema,
@@ -609,10 +610,30 @@ export const updatePages = Effect.fn("pages.update")(function* (
   file: DesignFile,
   updates: readonly (typeof PageUpdate.Type)[],
 ) {
-  const changes = new Map(updates.map((update) => [update.pageId, update]));
+  const colorTokens = new Map((file.colorTokens ?? []).map((token) => [token.id, token]));
+  const docMode = file.themeMode ?? null;
+  const changes = new Map<PageId, typeof PageUpdate.Type>();
 
-  if (changes.size !== updates.length)
-    return yield* new InvalidPageEdit({ reason: "Duplicate page update" });
+  for (const update of updates) {
+    if (changes.has(update.pageId))
+      return yield* new InvalidPageEdit({ reason: "Duplicate page update" });
+
+    if (update.fill?.colorToken !== undefined) {
+      const token = colorTokens.get(update.fill.colorToken);
+
+      if (token === undefined)
+        return yield* new InvalidPageEdit({
+          reason: "Unknown color token: " + update.fill.colorToken,
+        });
+
+      changes.set(update.pageId, {
+        ...update,
+        fill: { ...update.fill, color: tokenValue(token, docMode) },
+      });
+    } else {
+      changes.set(update.pageId, update);
+    }
+  }
 
   const pages = Arr.map(file.pages, (item) => {
     const update = changes.get(item.id);

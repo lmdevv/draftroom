@@ -3,6 +3,7 @@ import {
   blendModes,
   isShaderFill,
   type BlendMode,
+  type ColorTokenId,
   type FillPaint,
   type ImageFill,
   type Layer,
@@ -227,7 +228,9 @@ export function parseBackgroundBlendMode(raw: string): readonly BlendMode[] | un
 /** Recognize a constant-color `linear-gradient(C, C)` used to layer solid colors in CSS backgrounds. */
 export function solidFromGradient(
   gradient: Gradient,
-): { readonly color: string; readonly opacity: number } | undefined {
+):
+  | { readonly color: string; readonly opacity: number; readonly colorToken?: ColorTokenId }
+  | undefined {
   if (gradient.kind !== "linear" || gradient.angle !== 180 || gradient.mix !== undefined)
     return undefined;
 
@@ -242,11 +245,16 @@ export function solidFromGradient(
     first.hint !== undefined ||
     second.hint !== undefined ||
     first.color.toLowerCase() !== second.color.toLowerCase() ||
+    first.colorToken !== second.colorToken ||
     first.opacity !== second.opacity
   )
     return undefined;
 
-  return { color: first.color, opacity: first.opacity };
+  return {
+    color: first.color,
+    opacity: first.opacity,
+    ...(first.colorToken !== undefined && { colorToken: first.colorToken }),
+  };
 }
 
 /** Keep paint ordering identical across canvas, raster, web and CSS token output. */

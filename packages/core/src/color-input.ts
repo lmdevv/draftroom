@@ -7,9 +7,54 @@ import {
   type ColorNotation,
 } from "./color.ts";
 import { namedCssColors } from "./named-colors.ts";
+import type { ColorTokenId } from "./token-ids.ts";
 
-/** Parsed CSS color with its opaque document paint and separate [0, 1] alpha channel. */
-export type ParsedCssColor = { readonly color: Color; readonly opacity: number };
+/** Parsed CSS color with its opaque document paint, separate [0, 1] alpha channel, and optional color token ID. */
+export type ParsedCssColor = {
+  readonly color: Color;
+  readonly opacity: number;
+  readonly colorToken?: ColorTokenId;
+};
+
+/** Lookup returning a color token's branded ID and mode-resolved color, or undefined if absent. */
+export type ColorTokenLookup = (
+  id: string,
+) => { readonly id: ColorTokenId; readonly color: Color } | undefined;
+
+const tokenVarPattern = /^var\(\s*--color-([a-z0-9-]+)(?:\s*,([^)]+))?\s*\)$/i;
+
+const tokenMixPattern =
+  /^color-mix\(\s*in\s+[a-z0-9-]+\s*,\s*var\(\s*--color-([a-z0-9-]+)(?:\s*,([^)]+))?\s*\)\s+([0-9.]+)%\s*,\s*transparent\s*\)$/i;
+
+/** Parse `var(--color-<id>[, fallback])` or `color-mix(..., var(--color-<id>[, fallback]) <pct>%, transparent)` against document color tokens. */
+export function parseTokenColor(
+  value: string,
+  lookup: ColorTokenLookup,
+): ParsedCssColor | undefined {
+  const trimmed = value.trim();
+  const mix = tokenMixPattern.exec(trimmed);
+
+  if (mix?.[1] !== undefined && mix[3] !== undefined) {
+    const found = lookup(mix[1]);
+    const pct = Number.parseFloat(mix[3]);
+
+    if (found === undefined || !Number.isFinite(pct) || pct < 0 || pct > 100) return undefined;
+
+    return { color: found.color, opacity: pct / 100, colorToken: found.id };
+  }
+
+  const direct = tokenVarPattern.exec(trimmed);
+
+  if (direct?.[1] !== undefined) {
+    const found = lookup(direct[1]);
+
+    if (found === undefined) return undefined;
+
+    return { color: found.color, opacity: 1, colorToken: found.id };
+  }
+
+  return undefined;
+}
 
 const numberToken = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?$/i;
 
