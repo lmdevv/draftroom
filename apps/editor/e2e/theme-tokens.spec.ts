@@ -72,8 +72,8 @@ test("creates all 11 token kinds from the menu, binds every bindable kind, follo
   await openBoard(page);
   await showTab(page, "Theme");
 
-  // Empty state: token count 0, Create token, Use starter theme, Search, and + button.
-  await expect(page.getByTestId("token-count")).toHaveText("0");
+  // Empty state: "No tokens", Create token, Use starter theme, Search, and + button.
+  await expect(page.getByTestId("token-count")).toHaveText("No tokens");
   await expect(button(page, "Create token")).toBeVisible();
   await expect(button(page, "Use starter theme")).toBeVisible();
   await expect(button(page, "Search tokens")).toBeVisible();
@@ -143,7 +143,7 @@ test("creates all 11 token kinds from the menu, binds every bindable kind, follo
     await field(page, "Token value").fill("4%");
   });
 
-  await expect(page.getByTestId("token-count")).toHaveText("11");
+  await expect(page.getByTestId("token-count")).toHaveText("11 tokens");
   await page.screenshot({ path: info.outputPath("theme-panel-filled-11.png") });
 
   // Bind every bindable kind in the inspector.
@@ -203,10 +203,10 @@ test("creates all 11 token kinds from the menu, binds every bindable kind, follo
   // Edit tokens in Theme panel and verify bound layers follow in one undo step!
   await showTab(page, "Theme");
 
-  // Color edit + single undo/redo
-  await panel(page, "Theme").locator('[data-token-kind="color"] .theme-token-main').click();
+  // Color edit + single undo/redo (popover saves when closed)
+  await panel(page, "Theme").locator('[data-token-kind="color"].theme-token-row').click();
   await enterValue(page, "Token value hex", "#c2410c");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(card).toHaveCSS("background-color", "rgb(194, 65, 12)");
   await button(page, "Undo").click();
   await expect(card).toHaveCSS("background-color", "rgb(31, 122, 90)");
@@ -214,73 +214,76 @@ test("creates all 11 token kinds from the menu, binds every bindable kind, follo
   await expect(card).toHaveCSS("background-color", "rgb(194, 65, 12)");
 
   // Opacity edit
-  await panel(page, "Theme").locator('[data-token-kind="opacity"] .theme-token-main').click();
+  await panel(page, "Theme").locator('[data-token-kind="opacity"].theme-token-row').click();
   await enterValue(page, "Token value", "40");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(badge).toHaveCSS("opacity", "0.4");
 
   // Radius edit
-  await panel(page, "Theme").locator('[data-token-kind="radius"] .theme-token-main').click();
+  await panel(page, "Theme").locator('[data-token-kind="radius"].theme-token-row').click();
   await enterValue(page, "Token value", "28");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(card).toHaveCSS("border-radius", "28px");
 
   // Spacing edit
-  await panel(page, "Theme").locator('[data-token-kind="spacing"] .theme-token-main').click();
+  await panel(page, "Theme").locator('[data-token-kind="spacing"].theme-token-row').click();
   await enterValue(page, "Token value", "32");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(card.locator(":scope > .contents")).toHaveCSS("padding", "32px");
   await expect(card.locator(":scope > .contents")).toHaveCSS("row-gap", "32px");
 
   // Container edit
-  await panel(page, "Theme").locator('[data-token-kind="container"] .theme-token-main').click();
+  await panel(page, "Theme").locator('[data-token-kind="container"].theme-token-row').click();
   await enterValue(page, "Token value", "420");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(card).toHaveCSS("width", "420px");
 
   // Font family, weight, size, line height, letter spacing edits
-  await panel(page, "Theme").locator('[data-token-kind="fontFamily"] .theme-token-main').click();
-  await panel(page, "Theme").getByRole("button", { name: "Font family", exact: true }).click();
+  await panel(page, "Theme").locator('[data-token-kind="fontFamily"].theme-token-row').click();
+  await page
+    .getByRole("dialog", { name: "Font family" })
+    .getByRole("button", { name: "Font family", exact: true })
+    .click();
   await page.getByRole("combobox", { name: "Search fonts" }).fill("JetBrains");
   await page
     .locator('[role="menuitemradio"][data-family="JetBrains Mono Variable"]')
     .first()
     .click();
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(heading).toHaveCSS("font-family", /JetBrains Mono/);
 
-  await panel(page, "Theme").locator('[data-token-kind="fontWeight"] .theme-token-main').click();
+  await panel(page, "Theme").locator('[data-token-kind="fontWeight"].theme-token-row').click();
   await enterValue(page, "Token value", "500");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(heading).toHaveCSS("font-weight", "500");
 
-  await panel(page, "Theme").locator('[data-token-kind="fontSize"] .theme-token-main').click();
+  await panel(page, "Theme").locator('[data-token-kind="fontSize"].theme-token-row').click();
   await enterValue(page, "Token value", "34");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(heading).toHaveCSS("font-size", "34px");
 
-  await panel(page, "Theme").locator('[data-token-kind="lineHeight"] .theme-token-main').click();
+  await panel(page, "Theme").locator('[data-token-kind="lineHeight"].theme-token-row').click();
   await field(page, "Token value").fill("1.8");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
 
-  await panel(page, "Theme").locator('[data-token-kind="letterSpacing"] .theme-token-main').click();
+  await panel(page, "Theme").locator('[data-token-kind="letterSpacing"].theme-token-row').click();
   await field(page, "Token value").fill("2px");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(heading).toHaveCSS("letter-spacing", "2px");
 
   // Delete in-use opacity token: Badge keeps visible opacity 0.4, undo restores it.
-  await panel(page, "Theme").locator('[data-token-kind="opacity"] .theme-token-main').click();
+  await panel(page, "Theme").locator('[data-token-kind="opacity"].theme-token-row').click();
   await button(page, "Delete token").click();
   await expect(badge).toHaveCSS("opacity", "0.4");
-  await expect(page.getByTestId("token-count")).toHaveText("10");
+  await expect(page.getByTestId("token-count")).toHaveText("10 tokens");
   await button(page, "Undo").click();
-  await expect(page.getByTestId("token-count")).toHaveText("11");
+  await expect(page.getByTestId("token-count")).toHaveText("11 tokens");
 
   // Reload and verify all 11 tokens and bound layer appearance persist.
   const beforeReload = await saved(page);
   await page.reload();
   await showTab(page, "Theme");
-  await expect(page.getByTestId("token-count")).toHaveText("11");
+  await expect(page.getByTestId("token-count")).toHaveText("11 tokens");
   expect(await saved(page)).toEqual(beforeReload);
   await expect(card).toHaveCSS("background-color", "rgb(194, 65, 12)");
   await expect(card).toHaveCSS("border-radius", "28px");
@@ -297,11 +300,11 @@ test("starter theme fills all 11 kinds without overwriting user tokens, search f
   await showTab(page, "Theme");
 
   // Create custom colliding tokens before running Use starter theme.
-  await createToken(page, "create", "color", "Accent", async () => {
+  await createToken(page, "create", "color", "blue-500", async () => {
     await enterValue(page, "Token value hex", "#ff0055");
   });
-  await createToken(page, "plus", "spacing", "md", () => enterValue(page, "Token value", "44"));
-  await expect(page.getByTestId("token-count")).toHaveText("2");
+  await createToken(page, "plus", "radius", "md", () => enterValue(page, "Token value", "44"));
+  await expect(page.getByTestId("token-count")).toHaveText("2 tokens");
 
   // Apply starter theme via the + menu.
   await button(page, "Add token").click();
@@ -309,27 +312,29 @@ test("starter theme fills all 11 kinds without overwriting user tokens, search f
 
   const afterStarter = await saved(page);
   // Existing user tokens were preserved without overwriting.
-  expect(afterStarter.colorTokens?.find((t) => t.name === "Accent")?.value).toBe("#ff0055");
-  expect(
-    afterStarter.themeTokens?.find((t) => t.kind === "spacing" && t.name === "md")?.value,
-  ).toBe(44);
-  // All 10 typed kinds + color are present.
-  expect(new Set(afterStarter.themeTokens?.map((t) => t.kind)).size).toBe(10);
+  expect(afterStarter.colorTokens?.find((t) => t.name === "blue-500")?.value).toBe("#ff0055");
+  expect(afterStarter.themeTokens?.find((t) => t.kind === "radius" && t.name === "md")?.value).toBe(
+    44,
+  );
+  expect((afterStarter.colorTokens?.length ?? 0) + (afterStarter.themeTokens?.length ?? 0)).toBe(
+    84,
+  );
 
   await page.screenshot({ path: info.outputPath("theme-panel-starter.png") });
 
-  // Search filters across kinds and updates the count badge.
+  // Search filters across kinds and updates the match badge.
   await button(page, "Search tokens").click();
   await field(page, "Filter tokens").fill("breakpoint");
-  await expect(panel(page, "Theme").locator('[data-token-kind="breakpoint"]')).toBeVisible();
-  await expect(panel(page, "Theme").locator('[data-token-kind="color"]')).toHaveCount(0);
-  await expect(page.getByTestId("token-count")).toContainText("5 /");
+  await expect(panel(page, "Theme").locator('[data-token-group="breakpoint"]')).toBeVisible();
+  await expect(panel(page, "Theme").locator('[data-token-group="color"]')).toHaveCount(0);
+  await expect(page.getByTestId("token-count")).toContainText("5 / 84");
   await button(page, "Clear search").click();
-  await expect(panel(page, "Theme").locator('[data-token-kind="color"]')).toBeVisible();
+  await button(page, "Close search").click();
+  await expect(panel(page, "Theme").locator('[data-token-group="color"]')).toBeVisible();
 
   // Single Undo removes the entire starter theme addition while keeping the 2 user tokens.
   await button(page, "Undo").click();
-  await expect(page.getByTestId("token-count")).toHaveText("2");
+  await expect(page.getByTestId("token-count")).toHaveText("2 tokens");
 
   // Open an old v2 file with an untyped number variable bound to padding: no kind guessed, user can convert it.
   const pageId = PageId.make("canvas");
@@ -362,16 +367,22 @@ test("starter theme fills all 11 kinds without overwriting user tokens, search f
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(legacyFile)),
   });
-  await expect(panel(page, "Theme").locator('[data-token-kind="number"]')).toBeVisible();
+  await expect(
+    panel(page, "Theme").locator('[data-token-kind="number"].theme-token-row'),
+  ).toBeVisible();
   expect((await saved(page)).themeTokens).toBeUndefined();
 
   // Convert legacy number variable to Spacing in the Theme panel.
-  await panel(page, "Theme").locator('[data-token-kind="number"] .theme-token-main').click();
+  await panel(page, "Theme").locator('[data-token-kind="number"].theme-token-row').click();
   await field(page, "Token kind").selectOption("spacing");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
 
-  await expect(panel(page, "Theme").locator('[data-token-kind="number"]')).toHaveCount(0);
-  await expect(panel(page, "Theme").locator('[data-token-kind="spacing"]')).toBeVisible();
+  await expect(
+    panel(page, "Theme").locator('[data-token-kind="number"].theme-token-row'),
+  ).toHaveCount(0);
+  await expect(
+    panel(page, "Theme").locator('[data-token-kind="spacing"].theme-token-row'),
+  ).toBeVisible();
   const converted = await saved(page);
   expect(converted.numberVariables).toBeUndefined();
   expect(converted.themeTokens?.[0]).toMatchObject({

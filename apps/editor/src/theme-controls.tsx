@@ -10,7 +10,8 @@ import {
 } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { SelectField } from "./inspector-fields.tsx";
-import { ActiveMode, tokenId } from "./token-controls.tsx";
+import { ActiveMode } from "./token-controls.tsx";
+import { tokenId } from "./token-id.ts";
 import { session } from "./session.ts";
 
 /** Only walk the selected layer's ancestors when drawing the inspector. */
@@ -34,7 +35,15 @@ function focusName(input: HTMLInputElement | null) {
   input?.select();
 }
 
-export function ThemeControls({ design, frame }: { design: DesignFile; frame?: Layer }) {
+export function ThemeControls({
+  design,
+  frame,
+  readOnly = false,
+}: {
+  design: DesignFile;
+  frame?: Layer;
+  readOnly?: boolean;
+}) {
   const picker = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<Draft>();
   const [error, setError] = useState<string>();
@@ -73,13 +82,15 @@ export function ThemeControls({ design, frame }: { design: DesignFile; frame?: L
     else close();
   }
 
+  if (readOnly && !hasTheme) return null;
+
   return (
-    <section className="theme-controls">
+    <section className="theme-controls theme-controls-dock">
       <div className="fill-head">
         <h2>Theme</h2>
         {!draft ? (
           <>
-            {active ? (
+            {!readOnly && active ? (
               <button
                 type="button"
                 className="fill-toggle"
@@ -90,28 +101,32 @@ export function ThemeControls({ design, frame }: { design: DesignFile; frame?: L
                 <Pencil />
               </button>
             ) : null}
-            <input
-              type="file"
-              hidden
-              ref={picker}
-              accept=".json,application/json"
-              aria-label="Token JSON file"
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                event.currentTarget.value = "";
+            {readOnly ? null : (
+              <>
+                <input
+                  type="file"
+                  hidden
+                  ref={picker}
+                  accept=".json,application/json"
+                  aria-label="Token JSON file"
+                  onChange={(event) => {
+                    const file = event.currentTarget.files?.[0];
+                    event.currentTarget.value = "";
 
-                if (file) void session.importTokens(file);
-              }}
-            />
-            <button
-              type="button"
-              className="fill-toggle"
-              title="Import tokens JSON"
-              aria-label="Import tokens JSON"
-              onClick={() => picker.current?.click()}
-            >
-              <Upload />
-            </button>
+                    if (file) void session.importTokens(file);
+                  }}
+                />
+                <button
+                  type="button"
+                  className="fill-toggle"
+                  title="Import tokens JSON"
+                  aria-label="Import tokens JSON"
+                  onClick={() => picker.current?.click()}
+                >
+                  <Upload />
+                </button>
+              </>
+            )}
             {hasTokens ? (
               <>
                 <button
@@ -134,15 +149,17 @@ export function ThemeControls({ design, frame }: { design: DesignFile; frame?: L
                 </button>
               </>
             ) : null}
-            <button
-              type="button"
-              className="fill-toggle"
-              title="Create theme mode"
-              aria-label="Create theme mode"
-              onClick={() => setDraft({ kind: "create", name: "" })}
-            >
-              <Plus />
-            </button>
+            {readOnly ? null : (
+              <button
+                type="button"
+                className="fill-toggle"
+                title="Create theme mode"
+                aria-label="Create theme mode"
+                onClick={() => setDraft({ kind: "create", name: "" })}
+              >
+                <Plus />
+              </button>
+            )}
           </>
         ) : null}
       </div>
@@ -213,7 +230,7 @@ export function ThemeControls({ design, frame }: { design: DesignFile; frame?: L
             </button>
           </div>
         </form>
-      ) : modes.length > 0 ? (
+      ) : !readOnly && modes.length > 0 ? (
         <div className="theme-fields">
           <SelectField<ThemeModeId | "base">
             label="Document mode"
@@ -250,9 +267,11 @@ export function ThemeControls({ design, frame }: { design: DesignFile; frame?: L
           <button type="button" disabled={!hasTheme} onClick={() => void session.copyTheme()}>
             Copy theme
           </button>
-          <button type="button" onClick={() => void session.pasteTheme()}>
-            Paste theme
-          </button>
+          {readOnly ? null : (
+            <button type="button" onClick={() => void session.pasteTheme()}>
+              Paste theme
+            </button>
+          )}
           {hasTailwindTokens ? (
             <button
               type="button"

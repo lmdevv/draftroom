@@ -26,35 +26,30 @@ export type LeftTab = (typeof tabs)[number]["id"];
 export function LeftPanel({
   tab,
   choose,
-  readOnly,
   design,
   components,
   theme,
 }: {
   readonly tab: LeftTab;
   readonly choose: (tab: LeftTab) => void;
-  /** Viewers can inspect layers and browse/search components, but not edit or open Theme tools. */
-  readonly readOnly: boolean;
   readonly design: ReactNode;
   readonly components: ReactNode;
   readonly theme: ReactNode;
 }) {
   const [visited, setVisited] = useState<ReadonlySet<LeftTab>>(new Set(["design"]));
-  const available = readOnly ? tabs.filter((item) => item.id !== "theme") : tabs;
-  const activeTab: LeftTab = readOnly && tab === "theme" ? "design" : tab;
 
-  if (!visited.has(activeTab)) setVisited(new Set([...visited, activeTab]));
+  if (!visited.has(tab)) setVisited(new Set([...visited, tab]));
 
   const contents = { design, components, theme };
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    const at = available.findIndex((item) => item.id === activeTab);
+    const at = tabs.findIndex((item) => item.id === tab);
 
     const target = new Map([
-      ["ArrowRight", available[(at + 1) % available.length]],
-      ["ArrowLeft", available.at(at - 1)],
-      ["Home", available[0]],
-      ["End", available.at(-1)],
+      ["ArrowRight", tabs[(at + 1) % tabs.length]],
+      ["ArrowLeft", tabs.at(at - 1)],
+      ["Home", tabs[0]],
+      ["End", tabs.at(-1)],
     ]).get(event.key);
 
     // The editor would use these keys for the selected layers instead of this button.
@@ -69,9 +64,9 @@ export function LeftPanel({
   }
 
   return (
-    <aside className="left left-tabbed" data-tab={activeTab}>
+    <aside className="left left-tabbed" data-tab={tab}>
       <div role="tablist" aria-label="Left panel" className="left-tabs">
-        {available.map(({ id, label, command }) => {
+        {tabs.map(({ id, label, command }) => {
           const shortcut = describeCommand(command);
 
           return (
@@ -80,9 +75,9 @@ export function LeftPanel({
               id={"left-tab-" + id}
               type="button"
               role="tab"
-              aria-selected={activeTab === id}
+              aria-selected={tab === id}
               aria-controls={"left-panel-" + id}
-              tabIndex={activeTab === id ? 0 : -1}
+              tabIndex={tab === id ? 0 : -1}
               title={
                 label + (shortcut === undefined ? "" : " (" + shortcutLabel(shortcut, isMac) + ")")
               }
@@ -95,16 +90,16 @@ export function LeftPanel({
         })}
       </div>
       <div className="left-panels">
-        {available.map(({ id }) => (
+        {tabs.map(({ id }) => (
           <div
             key={id}
             id={"left-panel-" + id}
             role="tabpanel"
             aria-labelledby={"left-tab-" + id}
             className="left-panel"
-            data-open={activeTab === id}
+            data-open={tab === id}
           >
-            {visited.has(id) || activeTab === id ? contents[id] : null}
+            {visited.has(id) || tab === id ? contents[id] : null}
           </div>
         ))}
       </div>
@@ -196,8 +191,15 @@ export function ThemePanel({
   target,
   editable,
   googleFontsEnabled,
-}: Selected & { readonly googleFontsEnabled: boolean }) {
-  const frame = editable && target?.kind === "Frame" && target.group !== true ? target : undefined;
+  visible,
+  readOnly = false,
+}: Selected & {
+  readonly googleFontsEnabled: boolean;
+  readonly visible: boolean;
+  readonly readOnly?: boolean;
+}) {
+  const frame =
+    !readOnly && editable && target?.kind === "Frame" && target.group !== true ? target : undefined;
 
   // Without a frame, the panel shows and edits the document's mode.
   const active =
@@ -207,12 +209,21 @@ export function ThemePanel({
 
   return (
     <ActiveMode value={active}>
-      <ThemeControls key={frame?.id} design={design} {...(frame && { frame })} />
-      <ThemeTokensSection
-        design={design}
-        activeMode={active}
-        googleFontsEnabled={googleFontsEnabled}
-      />
+      <div className="theme-panel-shell">
+        <ThemeTokensSection
+          design={design}
+          activeMode={active}
+          googleFontsEnabled={googleFontsEnabled}
+          visible={visible}
+          readOnly={readOnly}
+        />
+        <ThemeControls
+          key={frame?.id}
+          design={design}
+          readOnly={readOnly}
+          {...(frame && { frame })}
+        />
+      </div>
     </ActiveMode>
   );
 }

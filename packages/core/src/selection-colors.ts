@@ -5,6 +5,7 @@ import {
   isShaderFill,
   type BorderEdge,
   type ColorToken,
+  type ColorTokenId,
   type Fill,
   type FillPaint,
   type Layer,
@@ -12,7 +13,8 @@ import {
 } from "./model.ts";
 import { visibleOutline } from "./outline.ts";
 import { edgeVisible, visibleStroke } from "./paints.ts";
-import { shaderDefinition, type ShaderFill, type ShaderParamValue } from "./shaders.ts";
+import { shaderColors, withShaderColor } from "./shader-colors.ts";
+import type { ShaderFill } from "./shaders.ts";
 import { isUnderlineVisible, typographyOf, visibleUnderlinePaint } from "./typography.ts";
 
 /** One distinct color used across a selection, with its layer count, owners, shared opacity and bound tokens. */
@@ -43,15 +45,12 @@ function isGradient(fill: Fill): fill is Extract<Fill, { readonly stops: unknown
 /** A shader color can end in two digits for transparency. */
 const opaqueLength = 7;
 
-function shaderColor(value: ShaderParamValue | undefined): Color | undefined {
-  if (!Predicate.isString(value) || value.toLowerCase().slice(opaqueLength) === "00")
-    return undefined;
-
-  return value.slice(0, opaqueLength);
+function shaderColor(value: string): Color | undefined {
+  return value.slice(opaqueLength) === "00" ? undefined : value.slice(0, opaqueLength);
 }
 
-function shaderOpacity(value: ShaderParamValue | undefined): number {
-  if (!Predicate.isString(value) || value.length < opaqueLength + 2) return 1;
+function shaderOpacity(value: string): number {
+  if (value.length < opaqueLength + 2) return 1;
   const parsed = Number.parseInt(value.slice(opaqueLength, opaqueLength + 2), 16);
 
   return Number.isFinite(parsed) ? parsed / 255 : 1;
@@ -67,12 +66,6 @@ function withShaderOpacity(hex: string, opacity: number): string {
     .padStart(2, "0");
 
   return hex + byte;
-}
-
-function shaderColorKeys(fill: ShaderFill): readonly string[] {
-  return shaderDefinition(fill.kind)
-    .params.filter((param) => param.type === "color")
-    .map((param) => param.key);
 }
 
 /** An underline color shows only where the text or one of its runs is underlined and the color is visible. */
@@ -137,7 +130,8 @@ type Border = NonNullable<Layer["border"]>;
 
 type Paint = { readonly color: Color; readonly opacity: number };
 
-type Visit = (paint: Paint, place: string) => Paint;
+/** `token` is the one that a shader color is linked to. */
+type Visit = (paint: Paint, place: string, token?: ColorTokenId) => Paint;
 
 /** Visit an item that holds a color and an opacity, where a missing opacity means opaque. */
 function visitItem<Item extends { readonly color: Color; readonly opacity?: number }>(
@@ -163,38 +157,24 @@ function visitItems<Item>(
   return next.some((item, index) => item !== items[index]) ? next : items;
 }
 
+/** Visit the colors of a shader. A new color drops the token link that it had. */
 function visitShader(fill: ShaderFill, place: string, visit: Visit): ShaderFill {
-  const repaint = (value: string, name: string) => {
+  return shaderColors(fill).reduce((shader, { slot, color: value, token }) => {
     const color = shaderColor(value);
 
-    if (color === undefined) return value;
+    if (color === undefined) return shader;
     const opacity = shaderOpacity(value);
-    const next = visit({ color, opacity }, place + "/shader/" + name);
+    const next = visit({ color, opacity }, place + "/shader/" + slot, token);
     const hex = next.color === color ? color : toSrgbHex(next.color);
 
-    return next.opacity === opacity
-      ? hex + value.slice(opaqueLength)
-      : withShaderOpacity(hex, next.opacity);
-  };
-
-  const colors =
-    fill.colors && visitItems(fill.colors, (value, index) => repaint(value, String(index)));
-
-  const params = { ...fill.params };
-
-  for (const key of shaderColorKeys(fill)) {
-    const value = params[key];
-
-    if (Predicate.isString(value)) params[key] = repaint(value, key);
-  }
-
-  if (
-    colors === fill.colors &&
-    shaderColorKeys(fill).every((key) => params[key] === fill.params[key])
-  )
-    return fill;
-
-  return colors === undefined ? { ...fill, params } : { ...fill, params, colors };
+    return withShaderColor(
+      shader,
+      slot,
+      next.opacity === opacity
+        ? hex + value.slice(opaqueLength)
+        : withShaderOpacity(hex, next.opacity),
+    );
+  }, fill);
 }
 
 type Filling = Pick<FillPaint, "fill" | "fillOpacity">;
@@ -399,7 +379,7 @@ export function collectSelectionColors(
     const fillToken = layer.fillToken === undefined ? undefined : tokenById.get(layer.fillToken);
     const solid = Predicate.isString(layer.fill);
 
-    visitLayer(layer, (paint, place) => {
+    visitLayer(layer, (paint, place, shaderToken) => {
       const { color, opacity } = paint;
       const bucket = buckets.get(colorKey(color)) ?? { color, uses: [] };
       buckets.set(colorKey(color), bucket);
@@ -407,7 +387,12 @@ export function collectSelectionColors(
         key: useKey(layer, place),
         layerId: layer.id,
         opacity: Math.max(0, Math.min(1, opacity)),
-        token: solid && place === "fill" ? fillToken : undefined,
+        token:
+          shaderToken !== undefined
+            ? tokenById.get(shaderToken)
+            : solid && place === "fill"
+              ? fillToken
+              : undefined,
       });
 
       return paint;

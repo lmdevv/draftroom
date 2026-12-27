@@ -151,23 +151,29 @@ To reuse a solid fill or text color, select the layer and click **Create color t
 
 Choose **Detach** from the token list to keep the current color on just that layer. Picking another raw color also breaks its link. Deleting a token keeps the last color on every linked layer. Draftroom JSON preserves the links. **Copy CSS** includes a stable custom property with a fallback color, so the rule works before you define the variable.
 
-The left panel has three tabs: **Design** for pages and layers, **Components** and **Theme**. Switch with Alt or Option and 1, 2 or 3. An empty **Theme** tab offers a small starter set of tokens. In small windows, open the tabs from **Left panel** in the zoom menu.
+The left panel has three tabs: **Design** for pages and layers, **Components** and **Theme**. Switch with Alt or Option and 1, 2 or 3. In small windows, open the tabs from **Left panel** in the zoom menu.
 
 The **Components** tab lists every component in the file. Click a row, or press Enter, to add an instance in the middle of the visible canvas. Drag a row to place it in a frame or stack. Escape cancels the drag. Press Shift+Enter, or choose **Add to selected frame** from the row’s menu, to add it to the selected frame. F2 renames a component. **Delete** keeps the main frame and its instances as ordinary layers.
 
-In the **Theme** tab, use **+** beside **Theme** on an empty selection to create a document mode. On a frame the same action assigns the new mode to that frame. Choose **Inherit** to follow the nearest enclosing frame or the document. Choose **Base** to use the original token values even inside a themed frame.
+The **Theme** tab lists all tokens of the file in foldable groups. Use the magnifier to search and **+** to add a token. An empty tab offers a starter theme with 84 tokens. Click a row, or press Enter, to edit the token in a window beside it. Closing the window saves, also with Escape, and undo reverts the change. If a value is not valid, the window stays open and offers **Discard changes**.
+
+Select several rows with Shift, or with Command or Control. Right-click them to cut, copy, paste, paste over, duplicate, move or delete. Copied tokens are CSS variables with a comment that keeps names, links, modes and type styles. If you edit the CSS lines, your edits win. Variables in a `:root` or `@theme` block paste as tokens too. **Paste over** changes the values of the selected tokens and reports what it skipped. Colors with transparency are refused. Viewers can browse and copy tokens.
+
+At the bottom of the **Theme** tab, use **+** beside **Theme** on an empty selection to create a document mode. On a frame the same action assigns the new mode to that frame. Choose **Inherit** to follow the nearest enclosing frame or the document. Choose **Base** to use the original token values even inside a themed frame.
 
 With a mode active, the pencil beside a linked color, number or type style edits its value for that mode across pages. **Reset to Base** removes that override. Names and token deletion apply across modes. Use the pencil beside **Theme** to rename or delete the active mode. Deleting a mode returns its frames to inheritance.
 
 ### Exchange design tokens
 
-Use a slash in a name such as `Ocean / Deep` to group tokens. To link two tokens of the same kind, edit one with the pencil and choose the source under **Alias of**. Saving replaces the token’s values in every mode. Choose **Independent** and save to keep a copy of those values. Deleting the source also leaves a copy.
+Use a slash in a name such as `Ocean / Deep` to group tokens. To link two tokens of the same kind, edit one in the **Theme** tab and choose the source under **Alias of**. Saving replaces the token’s values in every mode. Choose **Independent** to keep a copy of those values. Deleting the source also leaves a copy.
 
 With a frame selected or nothing selected, use **Export tokens JSON** beside **Theme**. **Import tokens JSON** merges definitions in one undo step. An empty library adopts the imported document mode. Existing libraries keep their current mode. An identical import makes no changes. Conflicting names or IDs, broken references and unsupported token values cancel the import.
 
 Draftroom supports a subset of the [Design Tokens Format 2025.10](https://www.designtokens.org/TR/2025.10/format/). It reads opaque sRGB colors, nonnegative pixel dimensions, typography with supported font families and numeric weights, and whole-token aliases. It rounds imported color channels to eight bits. The `org.draftroom` extension stores names, IDs, order, mode overrides and exact type settings. Keep it for round trips. Descriptions and third-party extensions do not transfer.
 
 **Download theme CSS** saves all token values. Use the stylesheet with copied layer CSS. The document default applies at `:root`. Paste the displayed `data-theme` attribute on any container to change its subtree. Use `data-theme="base"` to reset it. Renaming keeps the attribute stable.
+
+Press S to open the shader gallery with 30 shaders and image filters. Search or use the arrow keys, then press Enter to place one. The panel offers presets, sliders and colors. A color can follow a color token. The dropper takes all colors from a picture or shader, or one color from anything else on the canvas.
 
 In **Layer effects**, choose a blend mode and set opacity for the entire layer. **Blur** softens the layer, including its children and shadows. **Backdrop blur** softens what shows through a translucent fill. Use pixel values for both. HTML import accepts one `blur()` each on `filter` and `backdrop-filter`. Unsupported chains trigger an omission notice. Export a common parent to include the artwork behind the layer.
 

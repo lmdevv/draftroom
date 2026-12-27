@@ -150,6 +150,7 @@ export function ColorPanelProvider({
       }
 
       sessions.current += 1;
+      target.onOpen?.();
       show({
         id: target.id,
         session: sessions.current,

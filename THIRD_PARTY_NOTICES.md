@@ -44,12 +44,37 @@ The editor uses [Inter](https://github.com/rsms/inter) from `@fontsource-variabl
   - Powered by Paper Shaders: https://shaders.paper.design
 - **Usage:** Pinned dependency providing the 30 WebGL2 fragment shaders, color parsing, noise texture, sizing options, and logo preprocessing helpers; the shared WebGL2 renderer in `apps/editor/src/shader-gl.ts` implements the matching `#version 300 es` sizing vertex shader contract.
 
+## @paper-design/shaders-react (vendored preset data)
+
+- **Package:** `@paper-design/shaders-react@0.0.84`
+- **Source:** https://github.com/paper-design/shaders
+- **License:** Apache-2.0 (`packages/core/src/vendor/paper-shaders-presets/LICENSE`, `packages/core/src/vendor/paper-shaders-presets/NOTICE`)
+- **Copyright / NOTICE:**
+  - Paper Shaders
+  - Copyright 2026 Paper
+  - Powered by Paper Shaders: https://shaders.paper.design
+- **Provenance & deviations:** `packages/core/src/vendor/paper-shaders-presets/UPSTREAM.md`
+- **Usage:** Static preset data for all 30 shaders vendored in `packages/core/src/vendor/paper-shaders-presets/presets.ts` without adding `@paper-design/shaders-react` as a runtime dependency.
+
 ## Google Brotli (RFC 7932 static dictionary)
 
 - **Source:** https://github.com/google/brotli (IETF RFC 7932 Appendix A)
 - **License:** MIT
 - **Copyright:** Copyright (c) 2009, 2010, 2013-2016 by the Brotli Authors
 - **Scope:** `apps/editor/src/brotli-dict.ts` embeds the 122,784-byte RFC 7932 Appendix A static dictionary (deflate-raw compressed) and Section 8 static transform table for client-side WOFF2 decompression when `DecompressionStream("brotli")` is unavailable. `apps/editor/src/brotli-decode.ts` was written from scratch directly from RFC 7932 and was not adapted from existing code.
+
+> Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+>
+> The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+>
+> THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+## Tailwind CSS v4 (Starter Theme Token Values)
+
+- **Source:** https://github.com/tailwindlabs/tailwindcss (`packages/tailwindcss/theme.css`)
+- **License:** MIT
+- **Copyright:** Copyright (c) Tailwind Labs, Inc.
+- **Scope:** `apps/editor/src/starter-theme.ts` uses the Tailwind CSS v4 default scale values (gray and blue color ramps, corner radii, container widths, responsive breakpoints, font weights, font sizes, line heights, and letter spacing) for the 84-token starter theme.
 
 > Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
 >

@@ -23,7 +23,7 @@ export function shared<Item, T>(items: readonly Item[], read: (item: Item) => T)
 export function layerEdits(
   layers: readonly Layer[],
   patch: (layer: Layer) => Patch,
-): Map<LayerId, Patch> {
+): ReadonlyMap<LayerId, Patch> {
   const edits = new Map<LayerId, Patch>();
 
   for (const layer of layers) {

@@ -320,10 +320,14 @@ export {
   applyShaderPreset,
   defaultShaderFill,
   isShaderKind,
+  legacyShaderDefaultFit,
   legacyShaderKinds,
   LegacyShaderFillStruct,
   migrateLegacyShaderFill,
+  migrateOmittedShaderDefaults,
   patchShaderFill,
+  setShaderColorSlot,
+  shaderColorSlotValue,
   shaderDefinition,
   ShaderFill,
   ShaderFillStruct,
@@ -344,6 +348,7 @@ export {
   shaderSeedBounds,
   shaderSpeedBounds,
   validShaderFill,
+  withShaderColorToken,
   type DefaultShaderOptions,
   type LegacyShaderFill,
   type LegacyShaderKind,
@@ -356,9 +361,11 @@ export {
   type ShaderFillPatch,
   type ShaderImageProcessor,
   type ShaderNumberParam,
+  type ShaderNumberUnit,
   type ShaderParamDef,
   type ShaderParamValue,
   type ShaderPresetDef,
+  type ShaderRange,
 } from "./shaders.ts";
 
 export {
@@ -497,11 +504,41 @@ export {
   type NumberConversionEdit,
   InvalidThemeToken,
   isValidThemeTokenValue,
+  mergeTypeStyle,
+  tokenChange,
   type TokenCommand,
+  type TokenFields,
   type ColorTokenCommand,
   type TypographyTokenCommand,
   type ThemeTokenCommand,
 } from "./tokens.ts";
+
+export {
+  deleteTokens,
+  duplicateTokens,
+  reorderTokens,
+  type DuplicateTokensResult,
+  type TokenMoveDirection,
+  type TokenRef,
+} from "./token-batch.ts";
+
+export {
+  classifyCssTokenPaste,
+  CssTokenPasteError,
+  cssTokenPasteErrorCodes,
+  formatTokensCss,
+  isCompleteTokenCss,
+  maxCssTokenPasteChars,
+  maxCssTokenPasteCount,
+  parseCssTokens,
+  pasteCssTokens,
+  pasteOverCssTokens,
+  type CssTokenKind,
+  type CssTokenPasteErrorCode,
+  type CssTokenPasteOverResult,
+  type CssTokenPasteResult,
+  type ParsedCssToken,
+} from "./token-clipboard.ts";
 
 export { assignNumber, assignTokenValues, reconcileTokens } from "./token-links.ts";
 
@@ -622,8 +659,24 @@ export {
   sharedRoomVersion,
   storesFillNames,
   RoomVersion,
+  shaderLinkVersion,
   UNSTATED_ROOM_VERSION,
 } from "./room-version.ts";
+
+export {
+  changeShaderColor,
+  shaderColors,
+  withShaderColor,
+  type ShaderColorRef,
+} from "./shader-colors.ts";
+
+export {
+  canReadPatch,
+  patchForOlderApp,
+  patchFromOlderApp,
+  replicaForOlderApp,
+  type RoomChange,
+} from "./older-app.ts";
 
 export {
   applyCommentAction,

@@ -1,6 +1,7 @@
 import { parseSync } from "oxc-parser";
 import { expect, it } from "vitest";
 import {
+  ColorTokenId,
   defaultShaderFill,
   LayerId,
   migrateLegacyShaderFill,
@@ -8,6 +9,7 @@ import {
   patchShaderFill,
   shaderDefinition,
   shaderKinds,
+  withShaderColorToken,
   type LegacyShaderFill,
   type Sheet,
 } from "@draftroom/core";
@@ -179,4 +181,56 @@ it("round-trips modern and legacy shader HTML metadata", () => {
 
   const importedLegacy = importShaderPaint(legacyStub);
   expect(importedLegacy).toEqual({ fill: migrateLegacyShaderFill(legacy), opacity: 0.7 });
+
+  // Old exported HTML without sizing fields preserves old implicit defaults on re-import.
+  const paperDef = defaultShaderFill("paper-texture");
+
+  const {
+    scale: _s,
+    rotation: _r,
+    offsetX: _ox,
+    offsetY: _oy,
+    fit: _f,
+    ...oldHtmlPaper
+  } = paperDef;
+
+  const oldHtmlStub = {
+    getAttribute: (name: string) =>
+      name === "data-draftroom-shader" ? JSON.stringify({ ...oldHtmlPaper, opacity: 1 }) : null,
+    style: { backgroundImage: 'url("' + dataUrl + '")' },
+  };
+
+  const importedOldHtml = importShaderPaint(oldHtmlStub);
+  expect(importedOldHtml?.fill.scale).toBe(1);
+  expect(importedOldHtml?.fill.fit).toBe("cover");
+
+  // React JSX export emits explicit sizing props when an unmigrated old fill differs from new defaults.
+  const oldProps = new Map(
+    shaderReactProps(oldHtmlPaper).map((entry) => [entry.name, entry.value]),
+  );
+
+  expect(oldProps.get("scale")).toBe(1);
+  expect(oldProps.get("fit")).toBe("cover");
+});
+
+it("keeps shader color links in the settings of copied code and names them in live code", () => {
+  const ink = ColorTokenId.make("ink");
+  const plain = defaultShaderFill("mesh-gradient");
+  const linked = withShaderColorToken(plain, "colors.0", ink);
+
+  const pasted = importShaderPaint({
+    getAttribute: (name) => (name === "data-draftroom-shader" ? shaderMetadata(linked) : null),
+    style: { backgroundImage: 'url("' + samplePng + '")' },
+  });
+
+  expect(pasted?.fill.colorTokens).toEqual({ "colors.0": ink });
+
+  // The live component takes plain colors, so the code says which ones followed a token.
+  const live = (fill: typeof plain) =>
+    formatShaderReactElement("MeshGradient", { fill, opacity: 1, radius: "0px" });
+
+  expect(live(linked)).toContain("follow color tokens in Draftroom, but not here: colors.0 */}");
+  expect(live(plain)).not.toContain("{/*");
+  const code = "export default () => <div>" + live(linked) + "</div>;";
+  expect(parseSync("live.tsx", code).errors).toEqual([]);
 });

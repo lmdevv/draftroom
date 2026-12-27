@@ -56,7 +56,8 @@ import { TokenControls } from "./token-controls.tsx";
 import { stopActivationKeys } from "./activation-keys.ts";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
-import { ShaderControls } from "./shader-controls.tsx";
+import { ShaderControls, ShaderInspector, topShaderKind } from "./shader-controls.tsx";
+import type { PaintSlot } from "./shader-color-target.ts";
 import { shaderStyle } from "./shader-render.ts";
 import { changeFill, gradientCss, isGradient, type Gradient } from "./gradients.ts";
 import { NumberInput } from "./number-input.tsx";
@@ -106,9 +107,6 @@ function PaintToggle({
     </button>
   );
 }
-
-/** Names the fill that holds a color, and what else is in its list. */
-type PaintSlot = { readonly id: string; readonly others: unknown };
 
 /** Selected inspector paint and its optional canvas handles. */
 export type PaintMode = {
@@ -177,6 +175,7 @@ export function PaintControls({
   const text = surfaces.every((item) => item.kind === "Text");
 
   const common = commonFills(surfaces);
+  const topShader = topShaderKind(surfaces, paintMode.index);
 
   const shadows = shared(surfaces, (item) => item.shadows ?? []);
   const filters = shared(surfaces, (item) => item.filters ?? []);
@@ -245,9 +244,86 @@ export function PaintControls({
     paintMode.select(primaryIndex(layer));
   };
 
+  const compositing = (
+    <section className="compositing">
+      <h2>{topShader !== undefined ? "Blending" : "Layer effects"}</h2>
+      <div className="fields">
+        <SelectField
+          label="Blend mode"
+          options={blendModeChoices}
+          value={shared(layers, (item) => item.blendMode ?? "normal")}
+          onChange={(blendMode) => editLayers(layers, () => ({ blendMode }))}
+        />
+        {visibility}
+        <OpacityInput layers={layers} selection={selection} />
+      </div>
+      {layers.length === 1 ? (
+        <TokenBindingSelect
+          layerId={layer.id}
+          property="opacity"
+          label="Layer opacity token"
+          binding={layer.tokenBindings?.opacity}
+          tokens={design.themeTokens}
+        />
+      ) : null}
+    </section>
+  );
+
+  const fillOpacityToken =
+    single && primary ? (
+      <TokenBindingSelect
+        layerId={first.id}
+        property="fillOpacity"
+        label="Fill opacity token"
+        binding={first.tokenBindings?.fillOpacity}
+        tokens={design.themeTokens}
+      />
+    ) : null;
+
   return (
     <>
-      {editable ? (
+      {editable && topShader !== undefined ? (
+        <>
+          {compositing}
+          <ShaderInspector
+            surfaces={surfaces}
+            layer={layer}
+            stacked={stacked}
+            common={common}
+            text={text}
+            fillEnabled={shared(surfaces, (item) => paintLayer(item, 0).fillEnabled !== false)}
+            fillOpacity={shared(surfaces, (item) => paintLayer(item, 0).fillOpacity ?? 1)}
+            slot={slot}
+            colorTokens={design.colorTokens ?? []}
+            fillChoices={fills}
+            onChangeFillType={(kind) => {
+              const picked = fills.find((choice) => choice.value === kind);
+
+              if (picked === undefined) return;
+              editEach((item) => ({
+                fill:
+                  picked.value === "image"
+                    ? sampleImage
+                    : changeFill(paintLayer(item, 0).fill, picked.value, paintSize(item)),
+                fillEnabled: true,
+              }));
+            }}
+            onToggleFill={() => {
+              const enabled = shared(surfaces, (item) => paintLayer(item, 0).fillEnabled !== false);
+              edit({ fillEnabled: enabled !== true });
+            }}
+            onAddFill={add}
+            onCommitFillOpacity={(fillOpacity) => edit({ fillOpacity })}
+            fillOpacityToken={fillOpacityToken}
+            paintIndex={paintMode.index}
+            selectPaint={paintMode.select}
+            sample={() => sample("fill")}
+            styles={styles}
+            singleSelection={selection.size === 1}
+          />
+        </>
+      ) : null}
+      {editable && topShader === undefined ? (
         <section>
           <div className="fill-head">
             <h2>{text ? "Color" : "Fill"}</h2>
@@ -406,8 +482,10 @@ export function PaintControls({
               <ShaderControls
                 slot={slot}
                 shader={first.fill}
-                preview={(shader) => previewEach(() => ({ fill: shader, fillEnabled: true }))}
-                apply={(shader, mergeKey) => edit({ fill: shader, fillEnabled: true }, mergeKey)}
+                layers={surfaces}
+                index={paintMode.index}
+                colorTokens={design.colorTokens ?? []}
+                sample={() => sample("fill")}
               />
             ) : null}
             {common && isGradient(first.fill) ? (
@@ -463,15 +541,7 @@ export function PaintControls({
               )}
             />
           ) : null}
-          {single && primary ? (
-            <TokenBindingSelect
-              layerId={first.id}
-              property="fillOpacity"
-              label="Fill opacity token"
-              binding={first.tokenBindings?.fillOpacity}
-              tokens={design.themeTokens}
-            />
-          ) : null}
+          {fillOpacityToken}
           <div className="wrap-actions">
             {styleCommands.map(({ action, label, key }) => (
               <button
@@ -516,28 +586,7 @@ export function PaintControls({
           setColor={(channel, color) => applyColor(surfaces, channel, color)}
         />
       ) : null}
-      <section className="compositing">
-        <h2>Layer effects</h2>
-        <div className="fields">
-          <SelectField
-            label="Blend mode"
-            options={blendModeChoices}
-            value={shared(layers, (item) => item.blendMode ?? "normal")}
-            onChange={(blendMode) => editLayers(layers, () => ({ blendMode }))}
-          />
-          {visibility}
-          <OpacityInput layers={layers} selection={selection} />
-        </div>
-        {layers.length === 1 ? (
-          <TokenBindingSelect
-            layerId={layer.id}
-            property="opacity"
-            label="Layer opacity token"
-            binding={layer.tokenBindings?.opacity}
-            tokens={design.themeTokens}
-          />
-        ) : null}
-      </section>
+      {topShader === undefined ? compositing : null}
       {editable ? (
         filters === undefined ? (
           <section>

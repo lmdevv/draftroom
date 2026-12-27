@@ -250,7 +250,8 @@ test("component list stays visible across selections, filters by name, updates p
   // Editing the main component updates its thumbnail preview.
   await showTab(page, "Design");
   await button(page, "Primary Button").click();
-  await field(page, "Color").fill("#15803d");
+  await field(page, "Fill hex").fill("#15803d");
+  await field(page, "Fill hex").press("Enter");
   await showTab(page, "Components");
   await expect(
     panel.locator('[data-component-layer="pill"] .component-thumb .object').first(),
@@ -496,7 +497,8 @@ test("selected instance uses pink selection, hexagon icon, and inspector header 
   await expect(page.locator('[data-row="' + instance.id + '"] svg.lucide-hexagon')).toBeVisible();
 
   // Override the instance fill -> Reset instance icon button appears in the inspector header.
-  await field(page, "Color").fill("#0f766e");
+  await field(page, "Fill hex").fill("#0f766e");
+  await field(page, "Fill hex").press("Enter");
   await expect(header.getByRole("button", { name: "Reset instance", exact: true })).toBeVisible();
   await inspector.evaluate((element) => {
     element.scrollTop = 0;

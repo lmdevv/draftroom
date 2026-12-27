@@ -15,7 +15,13 @@ export const UNSTATED_ROOM_VERSION = RoomVersion.make(1);
  * Version of this build. Message schemas are strict, so raise it with every new message, field or
  * operation, and send those only to a side that states at least that version.
  */
-export const ROOM_VERSION = RoomVersion.make(3);
+export const ROOM_VERSION = RoomVersion.make(4);
+
+/**
+ * First version that reads shader colors with a token link and shader values beyond their former
+ * ranges, such as a speed above 4 or below 0. See `older-app.ts`.
+ */
+export const shaderLinkVersion = RoomVersion.make(4);
 
 /** Address parameter in which an app states its version. */
 export const roomVersionParameter = "roomVersion";

@@ -608,6 +608,18 @@ export function ownFillUnset(field: LayerFieldSet["field"]): FillWrite | undefin
     : undefined;
 }
 
+/** One paint of a layer by its identity, also after someone removed it. */
+export function paintOf(record: LayerRecord, id: FillId): StoredFill | undefined {
+  return everyFill(record).find((entry) => entry.id === id)?.paint;
+}
+
+/** The paints of a layer, followed by the removed ones that a room still keeps. */
+export function everyFill(record: LayerRecord): readonly FillRow[] {
+  const { rows, removed } = readRows(record);
+
+  return [...rows, ...removed];
+}
+
 /** The layer's fields with its first paint in the fill fields, even after another took its place. */
 export function firstFillFields(record: LayerRecord): LayerFieldsRecord {
   const { rows, primary, removed } = readRows(record);

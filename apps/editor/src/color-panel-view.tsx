@@ -352,11 +352,16 @@ function sidePanel(anchor: HTMLElement | null) {
   return left == null ? undefined : ({ side: "left", box: boxOf(left) } as const);
 }
 
-/** Things that use Escape themselves while the picker is open beside them. */
+/**
+ * Things that use Escape themselves while the picker is open beside them. The token window closes
+ * after its picker.
+ */
 function usesEscape(target: EventTarget | null): boolean {
   return (
-    document.querySelector("dialog[open]:not(.color-popover), :popover-open") !== null ||
+    document.querySelector("dialog[open]:not(.color-popover, .theme-popover), :popover-open") !==
+      null ||
     (target instanceof Element &&
+      target.closest(".theme-popover") === null &&
       target.closest("input, textarea, select, [contenteditable=true], [role=menu], dialog") !==
         null)
   );

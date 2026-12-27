@@ -28,6 +28,11 @@ export function TokenColorField({
       value={value}
       panel={{
         id: "token:" + label,
+        // The window of the Theme tab first, because the picker stands right beside it.
+        avoid: () => [
+          ...document.querySelectorAll(".theme-popover"),
+          ...document.querySelectorAll("aside"),
+        ],
         onPreview: ({ color }) => {
           if (color !== undefined && token !== undefined)
             colorPreview.setLayers(tokenColorEdits(design, token, color));

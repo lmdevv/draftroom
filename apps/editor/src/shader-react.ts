@@ -1,5 +1,10 @@
 import { Predicate } from "effect";
-import { shaderDefinition, type ShaderFill, type ShaderParamValue } from "@draftroom/core";
+import {
+  legacyShaderDefaultFit,
+  shaderDefinition,
+  type ShaderFill,
+  type ShaderParamValue,
+} from "@draftroom/core";
 
 /** React component package for live shader exports. */
 export const shaderReactPackage = "@paper-design/shaders-react";
@@ -70,15 +75,25 @@ export function shaderReactProps(fill: ShaderFill): readonly ShaderReactProp[] {
     if (fill.frame !== undefined) props.push({ name: "frame", value: fill.frame });
   }
 
-  if (fill.scale !== undefined) props.push({ name: "scale", value: fill.scale });
+  const scale = fill.scale ?? 1;
+  const rotation = fill.rotation ?? 0;
+  const offsetX = fill.offsetX ?? 0;
+  const offsetY = fill.offsetY ?? 0;
+  const fit = fill.fit ?? legacyShaderDefaultFit(fill.kind);
 
-  if (fill.rotation !== undefined) props.push({ name: "rotation", value: fill.rotation });
+  if (fill.scale !== undefined || scale !== def.defaultScale)
+    props.push({ name: "scale", value: scale });
 
-  if (fill.offsetX !== undefined) props.push({ name: "offsetX", value: fill.offsetX });
+  if (fill.rotation !== undefined || rotation !== def.defaultRotation)
+    props.push({ name: "rotation", value: rotation });
 
-  if (fill.offsetY !== undefined) props.push({ name: "offsetY", value: fill.offsetY });
+  if (fill.offsetX !== undefined || offsetX !== def.defaultOffsetX)
+    props.push({ name: "offsetX", value: offsetX });
 
-  if (fill.fit !== undefined) props.push({ name: "fit", value: fill.fit });
+  if (fill.offsetY !== undefined || offsetY !== def.defaultOffsetY)
+    props.push({ name: "offsetY", value: offsetY });
+
+  if (fill.fit !== undefined || fit !== def.defaultFit) props.push({ name: "fit", value: fit });
 
   return props;
 }
@@ -110,5 +125,15 @@ export function formatShaderReactElement(localName: string, binding: LiveShaderB
 
   parts.push("style={" + safeJson(styleProp) + "}");
 
-  return "<" + localName + " " + parts.join(" ") + " />";
+  const linked = Object.keys(binding.fill.colorTokens ?? {});
+
+  // The component takes plain colors only, so the code says which ones followed a token.
+  const note =
+    linked.length === 0
+      ? ""
+      : "{/* These colors follow color tokens in Draftroom, but not here: " +
+        linked.join(", ") +
+        " */}";
+
+  return note + "<" + localName + " " + parts.join(" ") + " />";
 }

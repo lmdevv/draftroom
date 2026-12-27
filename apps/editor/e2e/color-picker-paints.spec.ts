@@ -518,22 +518,24 @@ test("edits the page fill with live preview and one undo step", async ({ page })
   await expect(stage).toHaveCSS("background-color", before);
 });
 
-test("previews a token while its color is dragged, and changes the layers on save", async ({
+test("previews a token while its color is dragged, and changes the layers when its window closes", async ({
   page,
 }, info) => {
   const linked = canvasLayer(page, "Linked");
   const original = await backgroundOf(linked);
   await showTab(page, "Theme");
-  const row = page.locator('[data-token-kind="color"] .theme-token-main');
+  const row = page.locator('[data-token-kind="color"].theme-token-row');
   await row.click();
   await openPicker(page, "Token value color");
 
-  // The picker stands beside the panel that holds the form, and hides neither.
-  const [frame, side] = await Promise.all([
+  // The picker stands beside the token window, and hides neither it nor the panel.
+  const [frame, form, side] = await Promise.all([
     picker(page).boundingBox(),
+    page.locator("dialog.theme-popover").boundingBox(),
     page.locator("aside.left").boundingBox(),
   ]);
 
+  expect(frame?.x).toBeGreaterThanOrEqual((form?.x ?? 0) + (form?.width ?? Infinity));
   expect(frame?.x).toBeGreaterThanOrEqual((side?.x ?? 0) + (side?.width ?? Infinity));
   await holdSlider(page, area, [0.3, 0.3], [0.8, 0.5]);
   await expect.poll(() => backgroundOf(linked)).not.toBe(original);
@@ -542,7 +544,7 @@ test("previews a token while its color is dragged, and changes the layers on sav
   await page.mouse.up();
   await expect.poll(() => backgroundOf(linked)).toBe(original);
 
-  // The released color waits in the form until it is saved.
+  // The released color waits in the window until it closes.
   await holdSlider(page, area, [0.3, 0.3], [0.8, 0.5]);
   const recolored = await backgroundOf(linked);
   expect(recolored).not.toBe(original);
@@ -550,7 +552,7 @@ test("previews a token while its color is dragged, and changes the layers on sav
   await expect.poll(() => backgroundOf(linked)).toBe(original);
   expect((await savedDesign(page)).colorTokens?.[0]?.value).toBe("#10b981");
   await expect(picker(page)).toBeVisible();
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(picker(page)).toHaveCount(0);
   await expect.poll(() => backgroundOf(linked)).toBe(recolored);
   const layer = await savedLayer(page, "Linked");

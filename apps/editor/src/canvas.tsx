@@ -218,8 +218,12 @@ type Gesture =
         }
     ));
 
-/** An edit that the canvas shows before it is saved, and the scene it started from. */
-export type ResizePreview = { readonly command: Command; readonly scene: Scene };
+/** An edit in the panel that the canvas shows before it is saved. */
+export type PanelPreview = {
+  readonly command: Command;
+  /** The canvas at the start of the drag. */
+  readonly scene: Scene;
+};
 
 type View = {
   readOnly?: boolean;
@@ -228,7 +232,7 @@ type View = {
   /** Shows what a marquee would select while it is dragged. */
   previewSelection: (ids: ReadonlySet<LayerId> | null) => void;
   /** A size that is being dragged in the inspector. */
-  resizing: ResizePreview | null;
+  panelPreview: PanelPreview | null;
   pageFill: PageFill | undefined;
   working: ReadonlySet<LayerId> | undefined;
   dropImages: (files: readonly File[], point: Point) => Promise<void>;
@@ -455,7 +459,7 @@ export function Canvas({
   readOnly = false,
   lastText,
   previewSelection,
-  resizing,
+  panelPreview,
   pageFill,
   working,
   dropImages,
@@ -551,7 +555,7 @@ export function Canvas({
     [editing],
   );
 
-  const pending = drop?.motion ?? pen.preview ?? typing ?? resizing?.command ?? null;
+  const pending = drop?.motion ?? pen.preview ?? typing ?? panelPreview?.command ?? null;
 
   const editor: InlineTextEditor | null = useMemo(
     () =>
@@ -588,7 +592,7 @@ export function Canvas({
     [editing, setSelection],
   );
 
-  const held = gesture !== null && "scene" in gesture ? gesture.scene : resizing?.scene;
+  const held = gesture !== null && "scene" in gesture ? gesture.scene : panelPreview?.scene;
 
   const previewDoc = useMemo(() => {
     if (pending === null) return doc;
@@ -602,7 +606,7 @@ export function Canvas({
   const active = useMemo(() => indexScene(previewDoc), [previewDoc]);
 
   const gestureName =
-    gesture?.kind ?? (pen.dragging ? "pen" : resizing === null ? undefined : "size");
+    gesture?.kind ?? (pen.dragging ? "pen" : panelPreview === null ? undefined : "size");
 
   const zoomDirection = temporaryNavigation === null ? null : zoomDirections[temporaryNavigation];
 

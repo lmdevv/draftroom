@@ -51,6 +51,8 @@ export type ColorPanelTarget = {
   /** Ends a preview that the canvas preview does not hold. */
   readonly onCancelPreview?: () => void;
   readonly onCommit: (next: ColorPanelChange, mergeKey?: string) => void;
+  /** Called when the picker opens for this swatch. */
+  readonly onOpen?: () => void;
   /** Remembers the paints for Previous. Without it, Previous commits the first color again. */
   readonly capture?: () => SavedPaints;
   readonly onRestore?: (saved: SavedPaints) => void;
