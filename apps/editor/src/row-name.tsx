@@ -45,6 +45,20 @@ export function nextRenameTarget(
   return rows[(index + step + rows.length) % rows.length] ?? null;
 }
 
+/** Room for a short name in a deep row, which the list then scrolls to. */
+const MIN_FIELD_WIDTH = 96;
+
+/** A row is as wide as the whole list, so a field that fills it would scroll the list sideways. */
+function fitBesideButtons(input: HTMLInputElement) {
+  const panel = input.closest(".left-panel")?.getBoundingClientRect();
+
+  if (panel === undefined) return;
+  const buttons = input.closest(".row")?.querySelector<HTMLElement>(".row-actions");
+  const start = Math.max(input.getBoundingClientRect().left, panel.left);
+  const space = panel.right - (buttons?.offsetWidth ?? 0) - start;
+  input.style.maxWidth = String(Math.max(MIN_FIELD_WIDTH, space)) + "px";
+}
+
 /**
  * Inline layer rename field inside the layer list. Enter, Escape and blur all keep the typed name
  * (falling back to the old name when empty), and Tab / Shift+Tab advances to the adjacent visible
@@ -67,6 +81,7 @@ export function RowName({
     const input = inputRef.current;
 
     if (input === null) return;
+    fitBesideButtons(input);
     input.scrollIntoView({ block: "nearest" });
     input.focus({ preventScroll: true });
     input.select();

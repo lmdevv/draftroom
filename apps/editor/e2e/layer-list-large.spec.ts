@@ -36,6 +36,11 @@ function tile(name: string, index: number, parent: LayerId | null = null): Layer
 const tiles = (count: number) =>
   Array.from({ length: count }, (_, index) => tile("t" + String(index), index));
 
+const withWideRow = (count: number) => [
+  { ...tile("wide", 0), name: "WWW mmm — Überschrift für große Köpfe 漢字 🙂 AVAVA To" },
+  ...tiles(count - 1),
+];
+
 async function open(page: Page, layers: readonly Layer[]) {
   await page.goto("/");
   await page.getByLabel("Open file", { exact: true }).setInputFiles({
@@ -171,6 +176,19 @@ for (const count of [60, 400]) {
       await expect
         .poll(async () => (await saved(page)).find((layer) => layer.id === "t2")?.name)
         .toBe("Typed name kept");
+    });
+
+    test("a rename in a wide list stays between the icon and the row buttons", async ({ page }) => {
+      await open(page, withWideRow(count));
+      const name = await boxOf(page, '[data-row="t2"] .layer-label');
+      await page.mouse.dblclick(name.x + 10, name.y + name.height / 2);
+      await expect(renameField(page)).toBeFocused();
+      expect((await offsets(page)).left).toBe(0);
+      const field = await boxOf(page, '[aria-label="Rename layer"]');
+      const buttons = await boxOf(page, '.row:has([data-row="t2"]) .row-actions');
+      expect(field.x).toBeLessThanOrEqual(name.x);
+      expect(field.x + field.width).toBeLessThanOrEqual(buttons.x);
+      expect(field.width).toBeGreaterThan(90);
     });
 
     test("Tab renames row after row beyond the visible part", async ({ page }) => {
@@ -450,11 +468,6 @@ for (const count of [60, 400]) {
     });
   });
 }
-
-const withWideRow = (count: number) => [
-  { ...tile("wide", 0), name: "WWW mmm — Überschrift für große Köpfe 漢字 🙂 AVAVA To" },
-  ...tiles(count - 1),
-];
 
 test("the list has the same size with 99 rows and with 100", async ({ page }) => {
   await open(page, withWideRow(99));
