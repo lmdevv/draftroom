@@ -1,4 +1,4 @@
-import { Effect, Option, Predicate, Schema } from "effect";
+import { Effect, Option, Predicate, Schema, Struct } from "effect";
 import {
   dropShadows,
   flattenGradientStops,
@@ -787,14 +787,24 @@ const flattenBackdropFilters = Effect.fn("pdf.flattenBackdropFilters")(function*
     const cleaned = stripBackdropFilters(liveLayer);
     const existingStack = cleaned.fillStack;
 
+    // A dormant blend mode on the previous bottom fill must not activate against the baked backdrop.
+    const existingBelow = existingStack?.below ?? [];
+
+    const clearedBelow =
+      existingBelow.length > 0
+        ? existingBelow.map((row, idx) =>
+            idx === existingBelow.length - 1 ? Struct.omit(row, ["fillBlendMode"]) : row,
+          )
+        : existingBelow;
+
+    const clearedLayer =
+      existingBelow.length === 0 ? Struct.omit(cleaned, ["fillBlendMode"]) : cleaned;
+
     const withBackdrop: Layer = {
-      ...cleaned,
+      ...clearedLayer,
       fillStack: {
         above: existingStack?.above ?? [],
-        below: [
-          ...(existingStack?.below ?? []),
-          { fill: baked, fillEnabled: true, fillOpacity: 1 },
-        ],
+        below: [...clearedBelow, { fill: baked, fillEnabled: true, fillOpacity: 1 }],
       },
     };
 

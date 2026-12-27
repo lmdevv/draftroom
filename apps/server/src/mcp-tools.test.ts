@@ -530,18 +530,58 @@ describe("remote calls that need a browser", () => {
     assert.strictEqual(JSON.stringify(nodes).includes('"align":"last baseline"'), true);
   });
 
+  it("updates, inspects and searches per-fill blend modes and per-side border visibility", async () => {
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        const base = yield* fixture;
+
+        const blended = yield* edit(
+          base,
+          "update_styles",
+          style("pill", {
+            backgroundImage: "linear-gradient(#ff8080, #ff8080), linear-gradient(#80c0ff, #80c0ff)",
+            backgroundBlendMode: "multiply, normal",
+            borderTop: "6px solid #112233",
+            borderBottom: "4px dashed #445566",
+            borderLeft: "2px dotted #778899",
+          }),
+        );
+
+        const hiddenTop = yield* edit(
+          blended,
+          "update_styles",
+          style("pill", { borderTop: "none" }),
+        );
+
+        const foundBlend = yield* readFrom(hiddenTop, "find_nodes", {
+          filters: [{ styleName: "backgroundBlendMode", styleValue: "multiply, normal" }],
+        });
+
+        const foundTopColor = yield* readFrom(hiddenTop, "find_nodes", {
+          filters: [{ styleName: "borderTopColor", styleValue: "#112233" }],
+        });
+
+        const foundBottomColor = yield* readFrom(hiddenTop, "find_nodes", {
+          filters: [{ styleName: "borderBottomColor", styleValue: "#445566" }],
+        });
+
+        return { blended, hiddenTop, foundBlend, foundTopColor, foundBottomColor };
+      }),
+    );
+
+    const pill = layerIn(result.hiddenTop, "pill");
+    const copy = layerIn(result.hiddenTop, "copy");
+    assert.strictEqual(pill.fillBlendMode, "multiply");
+    assert.strictEqual(copy.fillBlendMode, "multiply");
+    assert.strictEqual(pill.border?.visible, false);
+    assert.strictEqual(pill.border?.width, 6);
+    assert.strictEqual(copy.border?.visible, false);
+    assert.strictEqual(result.foundBlend.data.total, 2);
+    assert.strictEqual(result.foundTopColor.data.total, 0);
+    assert.strictEqual(result.foundBottomColor.data.total, 2);
+  });
+
   it("reads, sets, and resets border, radius, outline, shadows, filters, and layout overrides on instances", async () => {
-    const readFrom = Effect.fnUntraced(function* (
-      design: DesignFile,
-      name: string,
-      args: Schema.Json,
-    ) {
-      const call = yield* decodeRead({ name, arguments: args });
-      assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
-
-      return yield* executeServerReadTool(call, design);
-    });
-
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         let current = yield* fixture;

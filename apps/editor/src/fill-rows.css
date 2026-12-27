@@ -5,7 +5,7 @@
 }
 .fill-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) repeat(4, 23px);
+  grid-template-columns: minmax(0, 1fr) repeat(5, 22px);
   padding: 2px;
   border-radius: 7px;
   align-items: center;
@@ -14,28 +14,35 @@
   background: #eeeaff;
   color: #5433cd;
 }
-.fill-row button {
+.fill-row > button {
   height: 28px;
   min-width: 0;
   padding: 0;
   color: inherit;
   border-radius: 5px;
 }
-.fill-row button:enabled:hover {
+.fill-row > button:enabled:hover {
   background: rgb(55 42 91 / 8%);
 }
-.fill-row svg {
+.fill-row > button svg {
   width: 14px;
   height: 14px;
 }
 .fill-row .fill-pick {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   justify-content: flex-start;
   font-size: 11px;
   text-transform: capitalize;
   padding-left: 3px;
+  overflow: hidden;
+}
+.fill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .fill-pick small {
   margin-left: auto;
@@ -68,4 +75,69 @@
 }
 .fill-row[data-visible="false"] .fill-pick {
   opacity: 0.55;
+}
+.fill-blend-empty {
+  width: 22px;
+  height: 28px;
+}
+.fill-row .fill-blend-trigger[data-blended="true"] {
+  color: #5433cd;
+  background: #e2dbff;
+}
+.fill-row .fill-blend-trigger[data-blended="true"]:hover {
+  background: #d5cbff;
+}
+.fill-blend-menu {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: 164px;
+  max-height: min(360px, calc(100vh - 24px));
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+  color: #242429;
+  box-shadow:
+    0 8px 24px #14122c1a,
+    0 2px 6px #14122c0d;
+}
+.fill-blend-menu:popover-open {
+  display: grid;
+  gap: 1px;
+}
+.fill-blend-menu .fill-blend-option {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  width: 100%;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.fill-blend-menu .fill-blend-option:hover {
+  background: var(--soft);
+}
+.fill-blend-menu .fill-blend-option[data-selected="true"] {
+  background: #eeeaff;
+  color: #5433cd;
+  font-weight: 550;
+}
+.fill-blend-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+.fill-blend-check svg {
+  width: 13px;
+  height: 13px;
 }

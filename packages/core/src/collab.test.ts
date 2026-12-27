@@ -1738,3 +1738,119 @@ it.effect(
       assert.strictEqual(instAfterUndo?.layout?.align, "baseline");
     }),
 );
+
+it("merges two collaborators editing different fills on the same layer and isolates undo", () => {
+  const rectId = LayerId.make("rect-1");
+  const starter = starterDesign();
+  const basePage = starter.pages[0];
+  const aboveFill = { fill: "#ff8080", fillEnabled: true, fillOpacity: 1 };
+  const belowFirst = { fill: "#80c0ff", fillEnabled: true, fillOpacity: 1 };
+  const belowSecond = { fill: "#223344", fillEnabled: true, fillOpacity: 1 };
+
+  const startBorder = {
+    width: 6,
+    color: "#112233",
+    sides: {
+      right: { width: 0, color: "#112233" },
+      bottom: { width: 4, color: "#112233" },
+      left: { width: 4, color: "#112233" },
+    },
+  };
+
+  const base: DesignFile = {
+    ...starter,
+    pages: [
+      {
+        ...basePage,
+        layers: basePage.layers.map((layer) =>
+          layer.id === rectId
+            ? Object.assign({}, layer, {
+                fill: "#336699",
+                fillStack: { above: [aboveFill], below: [belowFirst, belowSecond] },
+                border: startBorder,
+              })
+            : layer,
+        ),
+      },
+    ],
+  };
+
+  // Peer A sets blend mode on fillStack.above[0] to multiply and hides Top border side.
+  const peerADesign: DesignFile = {
+    ...base,
+    pages: [
+      {
+        ...base.pages[0],
+        layers: base.pages[0].layers.map((layer) =>
+          layer.id === rectId
+            ? Object.assign({}, layer, {
+                fillStack: {
+                  above: [{ ...aboveFill, fillBlendMode: "multiply" as const }],
+                  below: [belowFirst, belowSecond],
+                },
+                border: { ...startBorder, visible: false },
+              })
+            : layer,
+        ),
+      },
+    ],
+  };
+
+  // Peer B concurrently edits primary fillBlendMode and fillStack.below[0] color + opacity.
+  const peerBDesign: DesignFile = {
+    ...base,
+    pages: [
+      {
+        ...base.pages[0],
+        layers: base.pages[0].layers.map((layer) =>
+          layer.id === rectId
+            ? Object.assign({}, layer, {
+                fillBlendMode: "screen" as const,
+                fillStack: {
+                  above: [aboveFill],
+                  below: [{ fill: "#44aa88", fillEnabled: true, fillOpacity: 0.75 }, belowSecond],
+                },
+              })
+            : layer,
+        ),
+      },
+    ],
+  };
+
+  const r0 = designToReplica(base);
+  const patchA = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerADesign, makeOpId("a", 1))));
+  const patchB = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerBDesign, makeOpId("b", 1))));
+  const undoDeltasA = captureUndoEntry(r0, patchA);
+
+  assert.isTrue(patchA.ops.some((op) => op.op === "layer.fillSlot" && op.section === "above"));
+  assert.isTrue(patchB.ops.some((op) => op.op === "layer.fillSlot" && op.section === "below"));
+
+  // Both delivery orders converge byte-for-byte with every fill edit and border visibility preserved.
+  const mergedAB = applyPatch(applyPatch(r0, patchA, ServerSeq.make(1)), patchB, ServerSeq.make(2));
+
+  const mergedBA = applyPatch(applyPatch(r0, patchB, ServerSeq.make(1)), patchA, ServerSeq.make(2));
+
+  const designAB = normalizeReplica(mergedAB);
+  const designBA = normalizeReplica(mergedBA);
+  assert.isTrue(isDesign(designAB));
+  assert.strictEqual(canonicalDesignJson(designAB), canonicalDesignJson(designBA));
+
+  const mergedRect = designAB.pages[0].layers.find((layer) => layer.id === rectId);
+  assert.strictEqual(mergedRect?.fillBlendMode, "screen");
+  assert.strictEqual(mergedRect?.fillStack?.above[0]?.fillBlendMode, "multiply");
+  assert.deepEqual(mergedRect?.fillStack?.below[0], {
+    fill: "#44aa88",
+    fillEnabled: true,
+    fillOpacity: 0.75,
+  });
+  assert.strictEqual(mergedRect?.border?.visible, false);
+
+  // Undoing Peer A's patch reverts only above[0].fillBlendMode and border, keeping Peer B's fills.
+  const { patch: undoPatchA } = buildUndoPatch(mergedAB, undoDeltasA, makeOpId("a", 2));
+  const afterUndo = normalizeReplica(applyPatch(mergedAB, undoPatchA, ServerSeq.make(3)));
+  const undoneRect = afterUndo.pages[0].layers.find((layer) => layer.id === rectId);
+  assert.isUndefined(undoneRect?.fillStack?.above[0]?.fillBlendMode);
+  assert.isUndefined(undoneRect?.border?.visible);
+  assert.strictEqual(undoneRect?.fillBlendMode, "screen");
+  assert.strictEqual(undoneRect?.fillStack?.below[0]?.fill, "#44aa88");
+});

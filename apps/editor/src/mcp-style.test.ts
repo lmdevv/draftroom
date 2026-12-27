@@ -852,4 +852,61 @@ describe("stylePatch text layout and shadow updates", () => {
     assert.equal(failStyle(rect, { alignItems: "baseline" }).property, "alignItems");
     assert.equal(failStyle(group, { alignItems: "baseline" }).property, "alignItems");
   });
+
+  it("updates multi-layer backgroundImage, backgroundBlendMode, and per-side border visibility", () => {
+    const stacked = succeedPatch(rect, {
+      backgroundImage: "linear-gradient(#ff8080, #ff8080), linear-gradient(#80c0ff, #80c0ff)",
+      backgroundBlendMode: "multiply, normal",
+    });
+
+    assert.equal(stacked.fill, "#ff8080");
+    assert.equal(stacked.fillBlendMode, "multiply");
+    assert.deepEqual(stacked.fillStack, {
+      above: [],
+      below: [{ fill: "#80c0ff", fillEnabled: true, fillOpacity: 1 }],
+    });
+
+    const withStack: Layer = { ...rect, ...stacked };
+    const updatedMode = succeedPatch(withStack, { "background-blend-mode": "screen, normal" });
+    assert.equal(updatedMode.fillBlendMode, "screen");
+
+    const resetMode = succeedPatch(withStack, { backgroundBlendMode: "normal, normal" });
+    assert.equal(resetMode.fillBlendMode, "normal");
+
+    assert.equal(
+      failStyle(withStack, { backgroundBlendMode: "bogus, normal" }).property,
+      "backgroundBlendMode",
+    );
+
+    const bordered = succeedPatch(rect, {
+      borderTop: "6px solid #112233",
+      borderBottom: "4px dashed #445566",
+      borderLeft: "2px dotted #778899",
+    });
+
+    assert.equal(bordered.border?.width, 6);
+    assert.equal(bordered.border?.sides?.bottom.width, 4);
+    assert.equal(bordered.border?.sides?.bottom.style, "dashed");
+    assert.equal(bordered.border?.sides?.left.width, 2);
+
+    const withBorder: Layer = { ...rect, ...bordered };
+    const hiddenTop = succeedPatch(withBorder, { "border-top": "none" });
+    assert.equal(hiddenTop.border?.visible, false);
+    assert.equal(hiddenTop.border?.width, 6);
+    assert.equal(hiddenTop.border?.color, "#112233");
+    assert.equal(hiddenTop.border?.sides?.bottom.width, 4);
+
+    const restoredTop = succeedPatch(
+      { ...withBorder, ...hiddenTop },
+      { borderTop: "6px solid #112233" },
+    );
+
+    assert.equal(restoredTop.border?.visible, undefined);
+    assert.equal(restoredTop.border?.width, 6);
+
+    assert.equal(
+      failStyle(withBorder, { border: "2px solid #000000", borderTop: "none" }).property,
+      "borderTop",
+    );
+  });
 });

@@ -2,6 +2,7 @@ import { Schema } from "effect";
 import {
   ColorToken,
   ColorTokenId,
+  FillPaint,
   Layer,
   LayerId,
   LayoutOverrides,
@@ -169,6 +170,7 @@ export const optionalLayerFields = [
   "fillStack",
   "fillEnabled",
   "fillOpacity",
+  "fillBlendMode",
   "fillToken",
   "themeMode",
   "numberBindings",
@@ -293,6 +295,10 @@ export const LayerFieldSet = Schema.Union([
   Schema.Struct({
     field: Schema.Literal("fillOpacity"),
     value: layerBodyFields.fillOpacity.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("fillBlendMode"),
+    value: layerBodyFields.fillBlendMode.schema,
   }),
   Schema.Struct({ field: Schema.Literal("fillToken"), value: layerBodyFields.fillToken.schema }),
   Schema.Struct({ field: Schema.Literal("themeMode"), value: layerBodyFields.themeMode.schema }),
@@ -522,6 +528,24 @@ export const allLayerOverrideFields = verifiedOverrideKeys(
   layerOverrideFieldKeys,
 );
 
+/** Section of a layer's `fillStack` addressed by an in-place per-fill write. */
+export const FillSlotSection = Schema.Literals(["above", "below"]);
+
+export type FillSlotSection = typeof FillSlotSection.Type;
+
+/** Single-field write targeting one paint slot inside `Layer.fillStack`. */
+export const FillSlotWrite = Schema.Union([
+  Schema.Struct({ field: Schema.Literal("fill"), value: FillPaint.fields.fill }),
+  Schema.Struct({ field: Schema.Literal("fillEnabled"), value: FillPaint.fields.fillEnabled }),
+  Schema.Struct({ field: Schema.Literal("fillOpacity"), value: FillPaint.fields.fillOpacity }),
+  Schema.Struct({
+    field: Schema.Literal("fillBlendMode"),
+    value: Schema.NullOr(FillPaint.fields.fillBlendMode.schema),
+  }),
+]);
+
+export type FillSlotWrite = typeof FillSlotWrite.Type;
+
 /** One atomic LWW register write or entity lifecycle mutation in a `SyncPatch`. */
 export const PatchOp = Schema.Union([
   // Document metadata registers
@@ -712,6 +736,13 @@ export const PatchOp = Schema.Union([
     id: LayerId,
     slot: LayerId,
     field: LayerOverrideFieldKeySchema,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("layer.fillSlot"),
+    id: LayerId,
+    section: FillSlotSection,
+    index: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    write: FillSlotWrite,
   }),
 ]);
 

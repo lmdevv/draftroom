@@ -10,7 +10,7 @@ import { isShaderFill, type Layer } from "./model.ts";
 import { otherStyleCssProperties } from "./other-style-css.ts";
 import { outlineCss } from "./outline.ts";
 import { gradientCss, isGradient, paintColor } from "./paint-css.ts";
-import { visibleStroke } from "./paints.ts";
+import { edgeVisible, visibleStroke } from "./paints.ts";
 import { layerTransformCss } from "./transforms.ts";
 import { typeCss } from "./type-style.ts";
 import { typographyOf, type Typography } from "./typography.ts";
@@ -245,13 +245,19 @@ export function savedStyles(
     add(cssDeclarations(paintedBorder(border)));
   }
 
-  styles.set("border-color", paintColor(border));
+  if (!border.sides) {
+    styles.set("border-color", paintColor(border));
 
-  if (border.sides) {
+    return styles;
+  }
+
+  if (edgeVisible(border)) {
+    styles.set("border-color", paintColor(border));
     styles.set("border-top-color", paintColor(border));
+  }
 
-    for (const [side, edge] of Object.entries(border.sides))
-      styles.set("border-" + side + "-color", paintColor(edge));
+  for (const [side, edge] of Object.entries(border.sides)) {
+    if (edgeVisible(edge)) styles.set("border-" + side + "-color", paintColor(edge));
   }
 
   return styles;

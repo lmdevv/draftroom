@@ -83,6 +83,7 @@ function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherSty
     boxShadow: box.getPropertyValue("--layer-shadow").trim() || "none",
     backgroundColor: box.backgroundColor,
     backgroundImage: box.backgroundImage,
+    backgroundBlendMode: box.backgroundBlendMode,
     backgroundClip: box.backgroundClip,
     border: stroke.border,
     borderTop: stroke.borderTop,

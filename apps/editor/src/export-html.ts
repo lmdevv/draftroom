@@ -368,6 +368,7 @@ function render(
 
   const props = new Map<HTMLElement, CSSProperties>();
   const webkitBackdrops = new Map<HTMLElement, string>();
+  const preservedBlends = new Map<HTMLElement, string>();
   const bindings = new Map<Element, { prop: ComponentProp; hidden: boolean }>();
   const linked = new Map<Element, LinkedInstance>();
   const liveShaderBindings = new Map<Element, LiveShaderBinding>();
@@ -386,6 +387,13 @@ function render(
 
       if (target === "html" && Predicate.isString(properties.WebkitBackdropFilter))
         webkitBackdrops.set(element, properties.WebkitBackdropFilter);
+
+      if (
+        target === "html" &&
+        Predicate.isString(properties.backgroundBlendMode) &&
+        element.style.getPropertyValue("background-blend-mode") === ""
+      )
+        preservedBlends.set(element, properties.backgroundBlendMode);
     }
   }
 
@@ -667,6 +675,18 @@ function render(
       element.setAttribute(
         "style",
         (current === "" ? "" : current + separator) + "-webkit-backdrop-filter: " + value + ";",
+      );
+    }
+  }
+
+  for (const [element, value] of preservedBlends) {
+    const current = element.getAttribute("style") ?? "";
+
+    if (!current.includes("background-blend-mode:")) {
+      const separator = current === "" || current.trimEnd().endsWith(";") ? " " : "; ";
+      element.setAttribute(
+        "style",
+        (current === "" ? "" : current + separator) + "background-blend-mode: " + value + ";",
       );
     }
   }

@@ -3,6 +3,7 @@ import { aliasRoots, type Token } from "./aliases.ts";
 import { dropImpossibleOverrides, propagateComponents, validComponents } from "./components.ts";
 import {
   canSize,
+  Fill,
   layerModes,
   numberProperties,
   numberValue,
@@ -18,6 +19,7 @@ import {
   type ComponentId,
   type ComponentProp,
   type ComponentPropId,
+  type FillPaint,
   type Layer,
   type LayerId,
   type LayoutOverrides,
@@ -44,6 +46,7 @@ import { validTextRuns } from "./rich-text.ts";
 import {
   allLayerFields,
   allLayerOverrideFields,
+  FillSlotWrite,
   LayerFieldSet,
   LayerOverrideFieldSet,
   NumberVariableRecord,
@@ -52,6 +55,7 @@ import {
   TypographyTokenRecord,
   type ColorTokenRecord,
   type DividerRecord,
+  type FillSlotSection,
   type LayerFieldsRecord,
   type LayerOverrideFieldKey,
   type LayerRecord,
@@ -104,6 +108,10 @@ export function canonicalDesignJson(design: DesignFile): string {
 const equalLayerFieldSet = Schema.toEquivalence(LayerFieldSet);
 
 const equalLayerOverrideFieldSet = Schema.toEquivalence(LayerOverrideFieldSet);
+
+const equalFillSlotWrite = Schema.toEquivalence(FillSlotWrite);
+
+const equalFillValue = Schema.toEquivalence(Fill);
 
 const equalColorValue = (a: ColorToken["value"], b: ColorToken["value"]): boolean => a === b;
 
@@ -738,6 +746,8 @@ const layerFieldReaders: LayerFieldReaders = {
     f.fillEnabled === undefined ? undefined : { field: "fillEnabled", value: f.fillEnabled },
   fillOpacity: (f) =>
     f.fillOpacity === undefined ? undefined : { field: "fillOpacity", value: f.fillOpacity },
+  fillBlendMode: (f) =>
+    f.fillBlendMode === undefined ? undefined : { field: "fillBlendMode", value: f.fillBlendMode },
   fillToken: (f) =>
     f.fillToken === undefined ? undefined : { field: "fillToken", value: f.fillToken },
   themeMode: (f) =>
@@ -863,6 +873,8 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, fillEnabled: set.value };
     case "fillOpacity":
       return { ...fields, fillOpacity: set.value };
+    case "fillBlendMode":
+      return { ...fields, fillBlendMode: set.value };
     case "fillToken":
       return { ...fields, fillToken: set.value };
     case "themeMode":
@@ -924,6 +936,93 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
   }
 
   return set satisfies never;
+}
+
+function readFillSlotField(row: FillPaint, field: FillSlotWrite["field"]): FillSlotWrite {
+  switch (field) {
+    case "fill":
+      return { field: "fill", value: row.fill };
+    case "fillEnabled":
+      return { field: "fillEnabled", value: row.fillEnabled };
+    case "fillOpacity":
+      return { field: "fillOpacity", value: row.fillOpacity };
+    case "fillBlendMode":
+      return { field: "fillBlendMode", value: row.fillBlendMode ?? null };
+  }
+
+  return field satisfies never;
+}
+
+function writeFillSlotField(row: FillPaint, write: FillSlotWrite): FillPaint {
+  switch (write.field) {
+    case "fill":
+      return { ...row, fill: write.value };
+    case "fillEnabled":
+      return { ...row, fillEnabled: write.value };
+    case "fillOpacity":
+      return { ...row, fillOpacity: write.value };
+    case "fillBlendMode":
+      return write.value === null
+        ? Struct.omit(row, ["fillBlendMode"])
+        : { ...row, fillBlendMode: write.value };
+  }
+
+  return write satisfies never;
+}
+
+function diffFillStackSection(
+  id: LayerId,
+  section: FillSlotSection,
+  prevRows: readonly FillPaint[],
+  nextRows: readonly FillPaint[],
+  ops: PatchOp[],
+): void {
+  for (let index = 0; index < nextRows.length; index++) {
+    const prevRow = prevRows[index];
+    const nextRow = nextRows[index];
+
+    if (prevRow === undefined || nextRow === undefined) continue;
+
+    if (!equalFillValue(prevRow.fill, nextRow.fill)) {
+      ops.push({
+        op: "layer.fillSlot",
+        id,
+        section,
+        index,
+        write: { field: "fill", value: nextRow.fill },
+      });
+    }
+
+    if (prevRow.fillEnabled !== nextRow.fillEnabled) {
+      ops.push({
+        op: "layer.fillSlot",
+        id,
+        section,
+        index,
+        write: { field: "fillEnabled", value: nextRow.fillEnabled },
+      });
+    }
+
+    if (prevRow.fillOpacity !== nextRow.fillOpacity) {
+      ops.push({
+        op: "layer.fillSlot",
+        id,
+        section,
+        index,
+        write: { field: "fillOpacity", value: nextRow.fillOpacity },
+      });
+    }
+
+    if ((prevRow.fillBlendMode ?? null) !== (nextRow.fillBlendMode ?? null)) {
+      ops.push({
+        op: "layer.fillSlot",
+        id,
+        section,
+        index,
+        write: { field: "fillBlendMode", value: nextRow.fillBlendMode ?? null },
+      });
+    }
+  }
 }
 
 function unsetLayerField(fields: LayerFieldsRecord, field: OptionalLayerField): LayerFieldsRecord {
@@ -1466,6 +1565,30 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
           }
 
           if (prevVal === undefined || !equalLayerFieldSet(prevVal, nextVal)) {
+            if (
+              field === "fillStack" &&
+              prev.fields.fillStack !== undefined &&
+              nextFields.fillStack !== undefined &&
+              prev.fields.fillStack.above.length === nextFields.fillStack.above.length &&
+              prev.fields.fillStack.below.length === nextFields.fillStack.below.length
+            ) {
+              diffFillStackSection(
+                layer.id,
+                "above",
+                prev.fields.fillStack.above,
+                nextFields.fillStack.above,
+                ops,
+              );
+              diffFillStackSection(
+                layer.id,
+                "below",
+                prev.fields.fillStack.below,
+                nextFields.fillStack.below,
+                ops,
+              );
+              continue;
+            }
+
             ops.push({ op: "layer.set", id: layer.id, set: nextVal });
           }
         }
@@ -1771,6 +1894,29 @@ export function applyPatch(
 
         break;
       }
+
+      case "layer.fillSlot": {
+        const cur = layers[op.id];
+        const stack = cur?.fields.fillStack;
+        const rows = stack?.[op.section];
+        const row = rows?.[op.index];
+
+        if (cur !== undefined && stack !== undefined && rows !== undefined && row !== undefined) {
+          const updated = rows.map((entry, idx) =>
+            idx === op.index ? writeFillSlotField(entry, op.write) : entry,
+          );
+
+          layers[op.id] = {
+            ...cur,
+            fields: {
+              ...cur.fields,
+              fillStack: { ...stack, [op.section]: updated },
+            },
+          };
+        }
+
+        break;
+      }
     }
   }
 
@@ -2046,6 +2192,7 @@ const nonTextKeys = [
 
 const groupKeys = [
   "fillToken",
+  "fillBlendMode",
   "fillStack",
   "shadows",
   "shadowType",
@@ -2984,6 +3131,14 @@ export type RegisterDelta =
       readonly field: LayerOverrideFieldKey;
       readonly expected: LayerOverrideFieldSet | null;
       readonly restore: LayerOverrideFieldSet | null;
+    }
+  | {
+      readonly kind: "layer.fillSlot";
+      readonly id: LayerId;
+      readonly section: FillSlotSection;
+      readonly index: number;
+      readonly expected: FillSlotWrite;
+      readonly restore: FillSlotWrite;
     };
 
 function captureTokenUndoDelta<Id extends string, Value>(
@@ -3422,6 +3577,23 @@ export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly Re
             field: op.field,
             expected: null,
             restore: readLayerOverrideField(cur.fields, op.slot, op.field) ?? null,
+          });
+        }
+
+        break;
+      }
+
+      case "layer.fillSlot": {
+        const prevRow = before.layers[op.id]?.fields.fillStack?.[op.section][op.index];
+
+        if (prevRow !== undefined) {
+          deltas.push({
+            kind: "layer.fillSlot",
+            id: op.id,
+            section: op.section,
+            index: op.index,
+            expected: op.write,
+            restore: readFillSlotField(prevRow, op.write.field),
           });
         }
 
@@ -3935,6 +4107,33 @@ export function buildUndoPatch(
           id: delta.id,
           slot: delta.slot,
           field: delta.field,
+          expected: delta.restore,
+          restore: delta.expected,
+        });
+
+        break;
+      }
+
+      case "layer.fillSlot": {
+        const curRow = current.layers[delta.id]?.fields.fillStack?.[delta.section][delta.index];
+
+        if (curRow === undefined) break;
+        const currentWrite = readFillSlotField(curRow, delta.expected.field);
+
+        if (!equalFillSlotWrite(currentWrite, delta.expected)) break;
+
+        ops.push({
+          op: "layer.fillSlot",
+          id: delta.id,
+          section: delta.section,
+          index: delta.index,
+          write: delta.restore,
+        });
+        inverse.push({
+          kind: "layer.fillSlot",
+          id: delta.id,
+          section: delta.section,
+          index: delta.index,
           expected: delta.restore,
           restore: delta.expected,
         });
