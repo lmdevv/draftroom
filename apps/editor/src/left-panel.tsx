@@ -166,8 +166,13 @@ export function ThemePanel({
   target,
   editable,
   googleFontsEnabled,
+  visible,
   readOnly = false,
-}: Selected & { readonly googleFontsEnabled: boolean; readonly readOnly?: boolean }) {
+}: Selected & {
+  readonly googleFontsEnabled: boolean;
+  readonly visible: boolean;
+  readonly readOnly?: boolean;
+}) {
   const frame =
     !readOnly && editable && target?.kind === "Frame" && target.group !== true ? target : undefined;
 
@@ -184,6 +189,7 @@ export function ThemePanel({
           design={design}
           activeMode={active}
           googleFontsEnabled={googleFontsEnabled}
+          visible={visible}
           readOnly={readOnly}
         />
         <ThemeControls

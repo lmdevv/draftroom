@@ -93,6 +93,7 @@ import {
   type LayerId,
   type Point,
 } from "@draftroom/core";
+import { saveOpenEdit } from "./open-edit.ts";
 import { tokenId } from "./token-id.ts";
 import { pasteMessage, pasteOverMessage, tokenCount } from "./token-messages.ts";
 import { tailwindThemeCss, themeCss } from "./theme-css.ts";
@@ -1053,6 +1054,8 @@ const openFile = Effect.fn("document.open")(function* (file: File, fresh: () => 
         missingImages: noMissingImages,
       };
 
+  yield* Effect.sync(saveOpenEdit);
+
   const nextFileId = yield* SubscriptionRef.modifyEffect(state, (current) =>
     record(current, imported.design, true).pipe(
       Effect.map((next) => {
@@ -1349,6 +1352,9 @@ function libraryHistory(current: State, directory: Directory) {
 }
 
 const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCall) {
+  if (call.name !== "list_files" && call.name !== "list_resources")
+    yield* Effect.sync(saveOpenEdit);
+
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
       const readOnlyLibraryCall = call.name === "list_files" || call.name === "list_resources";
@@ -1540,6 +1546,7 @@ export const session = {
     ),
   /** Opening a disk document starts a new history and revokes the old editing capability. */
   loadDesktop: (design: DesignFile) => {
+    saveOpenEdit();
     Effect.runSync(
       SubscriptionRef.update(state, (current) => ({
         ...current,
@@ -2066,6 +2073,8 @@ export const session = {
       ),
     ),
   manageFiles: (directory: Directory, target?: FileEntry) => {
+    if (target !== undefined) saveOpenEdit();
+
     return Effect.runSync(
       SubscriptionRef.modifyEffect(state, (current) => {
         if (collab.isCollaborative()) {
@@ -2119,6 +2128,8 @@ export const session = {
   undo: () => step(false),
   redo: () => step(true),
   empty: () => {
+    saveOpenEdit();
+
     const nextFileId = Effect.runSync(
       SubscriptionRef.modifyEffect(state, (current) =>
         collab.isCollaborative()

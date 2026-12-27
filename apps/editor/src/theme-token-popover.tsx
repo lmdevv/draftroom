@@ -6,16 +6,20 @@ import {
   useMemo,
   useRef,
   useState,
+  type ClipboardEvent,
+  type RefObject,
 } from "react";
 import { createPortal } from "react-dom";
 import { Copy, Trash2, X } from "lucide-react";
-import { Equal, Predicate, Schema } from "effect";
+import { Predicate, Schema } from "effect";
 import {
   ColorTokenId,
   isLineHeight,
   isTypeMetric,
+  mergeTypeStyle,
   NumberVariableId,
   ThemeTokenId,
+  tokenChange,
   tokenValue,
   Typography,
   type ColorToken,
@@ -31,11 +35,13 @@ import {
   TypographyTokenId,
   type TypographyToken,
 } from "@draftroom/core";
+import { stopLayerKeys } from "./activation-keys.ts";
 import { ColorPicker } from "./color-picker.tsx";
 import { DesktopFonts } from "./desktop-bridge.ts";
 import { FontMenu } from "./font-menu.tsx";
 import { collectFileFamilies } from "./font-menu-model.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
+import { holdOpenEdit } from "./open-edit.ts";
 import { session } from "./session.ts";
 import { descriptorByKind, type MenuTokenKind } from "./theme-panel-model.ts";
 import { tokenId } from "./token-id.ts";
@@ -200,7 +206,7 @@ export function draftFromRef(
 
 type EditDraft = Extract<TokenDraft, { readonly mode: "edit" }>;
 
-function refOfEditDraft(draft: EditDraft): TokenRef {
+export function refOfEditDraft(draft: EditDraft): TokenRef {
   if (draft.kind === "color") return { family: "color", id: draft.id };
 
   if (draft.kind === "typography") return { family: "typography", id: draft.id };
@@ -210,39 +216,132 @@ function refOfEditDraft(draft: EditDraft): TokenRef {
   return { family: "theme", kind: draft.kind, id: draft.id };
 }
 
-function isEditDirty(draft: EditDraft): boolean {
-  const trimmed = draft.name.trim();
+/** Saved text fields have no spaces around them. */
+function cleanDraft(draft: TokenDraft): TokenDraft {
+  if (draft.kind === "typography") {
+    const { fontSize, typography } = draft.value;
 
-  if (trimmed !== draft.initialName) return true;
-
-  if (draft.alias !== draft.initialAlias) return true;
-
-  if (draft.kind === "number" && draft.targetKind !== "number") return true;
-
-  if (draft.kind === "lineHeight" || draft.kind === "letterSpacing") {
-    return String(draft.value).trim() !== String(draft.shown).trim();
+    return {
+      ...draft,
+      value: {
+        fontSize,
+        typography: {
+          ...typography,
+          lineHeight: typography.lineHeight.trim(),
+          letterSpacing: typography.letterSpacing.trim(),
+        },
+      },
+    };
   }
 
-  return !Equal.equals(draft.value, draft.shown);
+  return draft.kind === "lineHeight" || draft.kind === "letterSpacing"
+    ? { ...draft, value: String(draft.value).trim() }
+    : draft;
 }
 
-function saveCommand<Id extends string, Value>(
-  draft: EditState<Id, Value>,
-  name: string,
-  value: Value,
-) {
-  const { id, alias, hadAlias, shown, theme } = draft;
+/** The command for what the person changed. Undefined when the token stays as it was. */
+function changeOf<Id extends string, Value>(draft: EditState<Id, Value>) {
+  return tokenChange(
+    draft.id,
+    {
+      name: draft.initialName,
+      value: draft.shown,
+      alias: draft.initialAlias === "" ? null : draft.initialAlias,
+    },
+    { name: draft.name, value: draft.value, alias: draft.alias === "" ? null : draft.alias },
+    draft.theme?.id,
+  );
+}
 
-  if (alias !== "" || hadAlias || Equal.equals(value, shown))
-    return { kind: "alias", id, name, target: alias === "" ? null : alias } as const;
+function isEditDirty(draft: EditDraft): boolean {
+  if (draft.kind === "color") return changeOf(draft) !== undefined;
 
-  return {
-    kind: "edit",
-    id,
-    name,
-    value,
-    ...(theme !== undefined && { modeId: theme.id }),
-  } as const;
+  if (draft.kind === "typography") return changeOf(draft) !== undefined;
+
+  if (draft.kind === "number")
+    return draft.targetKind !== "number" || changeOf(draft) !== undefined;
+
+  return changeOf(draft) !== undefined;
+}
+
+function tokenExists(ref: TokenRef): boolean {
+  const { colorTokens, numberVariables, themeTokens, typographyTokens } = session.get().design;
+
+  const tokens = {
+    color: colorTokens,
+    number: numberVariables,
+    theme: themeTokens,
+    typography: typographyTokens,
+  }[ref.family];
+
+  return tokens?.some((token) => token.id === ref.id) === true;
+}
+
+/** Say why a value cannot be saved. The other fields only offer valid values. */
+function valueProblem(draft: TokenDraft): string | undefined {
+  const { lineHeight, letterSpacing } =
+    draft.kind === "typography"
+      ? draft.value.typography
+      : {
+          lineHeight: draft.kind === "lineHeight" ? String(draft.value) : "auto",
+          letterSpacing: draft.kind === "letterSpacing" ? String(draft.value) : "0%",
+        };
+
+  if (!isLineHeight(lineHeight)) return "Enter auto or a positive line height (number, px, or %).";
+
+  return isTypeMetric("letterSpacing", letterSpacing)
+    ? undefined
+    : "Enter a valid letter spacing (px or %).";
+}
+
+/** Save an edit and return the problem, if any. Other people's changes to the token stay. */
+function saveEdit(draft: EditDraft): string | undefined {
+  if (draft.kind === "color") {
+    const command = changeOf(draft);
+
+    return command && session.colorToken(command);
+  }
+
+  if (draft.kind === "typography") {
+    const command = changeOf(draft);
+
+    if (command?.kind !== "edit") return command && session.typographyToken(command);
+    const current = session.get().design.typographyTokens?.find((token) => token.id === draft.id);
+
+    return session.typographyToken({
+      ...command,
+      value:
+        current === undefined
+          ? command.value
+          : mergeTypeStyle(draft.shown, command.value, tokenValue(current, draft.theme?.id)),
+    });
+  }
+
+  if (draft.kind === "number") {
+    const { id, name, initialName, value, shown, theme, targetKind } = draft;
+
+    if (targetKind === "number") {
+      const command = changeOf(draft);
+
+      return command && session.numberVariable(command);
+    }
+
+    const current = session.get().design.numberVariables?.find((token) => token.id === id);
+
+    return session.convertNumberVariableKind({
+      kind: "convert",
+      id,
+      targetKind,
+      name: name.trim() === initialName ? (current?.name ?? initialName) : name.trim(),
+      ...(value !== shown && {
+        edit: { value, ...(theme !== undefined && { modeId: theme.id }) },
+      }),
+    });
+  }
+
+  const command = changeOf(draft);
+
+  return command && session.themeToken(command);
 }
 
 function buildDefineCommand(
@@ -315,111 +414,44 @@ type CommitOutcome =
   | { readonly ok: true; readonly createdRef?: TokenRef }
   | { readonly ok: false; readonly error: string };
 
-function commitDraft(draft: TokenDraft, allowEmptyCreateDismiss: boolean): CommitOutcome {
-  const trimmed = draft.name.trim();
+function commitDraft(entered: TokenDraft, allowEmptyCreateDismiss: boolean): CommitOutcome {
+  const draft = cleanDraft(entered);
+  const name = draft.name.trim();
 
-  if (draft.mode === "create" && trimmed === "" && allowEmptyCreateDismiss) {
-    return { ok: true };
-  }
-
-  if (trimmed === "") return { ok: false, error: "Enter a token name." };
+  if (draft.mode === "create" && name === "" && allowEmptyCreateDismiss) return { ok: true };
 
   if (draft.mode === "edit" && !isEditDirty(draft)) return { ok: true };
 
+  if (name === "") return { ok: false, error: "Enter a token name." };
+
+  const invalid = valueProblem(draft);
+
+  if (invalid !== undefined) return { ok: false, error: invalid };
+
+  if (draft.mode === "edit") {
+    const problem = saveEdit(draft);
+
+    return problem === undefined ? { ok: true } : { ok: false, error: problem };
+  }
+
   if (draft.kind === "color") {
-    if (draft.mode === "create") {
-      const id = ColorTokenId.make(tokenId(trimmed));
-
-      const problem = session.colorToken({
-        kind: "define",
-        id,
-        name: trimmed,
-        value: draft.value,
-      });
-
-      return problem === undefined
-        ? { ok: true, createdRef: { family: "color", id } }
-        : { ok: false, error: problem };
-    }
-
-    const problem = session.colorToken(saveCommand(draft, trimmed, draft.value));
-
-    return problem === undefined ? { ok: true } : { ok: false, error: problem };
-  }
-
-  if (draft.kind === "typography") {
-    if (!isLineHeight(draft.value.typography.lineHeight.trim())) {
-      return { ok: false, error: "Enter auto or a positive line height (number, px, or %)." };
-    }
-
-    if (!isTypeMetric("letterSpacing", draft.value.typography.letterSpacing.trim())) {
-      return { ok: false, error: "Enter a valid letter spacing (px or %)." };
-    }
-
-    const nextValue: TypographyToken["value"] = {
-      fontSize: draft.value.fontSize,
-      typography: {
-        ...draft.value.typography,
-        lineHeight: draft.value.typography.lineHeight.trim(),
-        letterSpacing: draft.value.typography.letterSpacing.trim(),
-      },
-    };
-
-    const problem = session.typographyToken(saveCommand(draft, trimmed, nextValue));
-
-    return problem === undefined ? { ok: true } : { ok: false, error: problem };
-  }
-
-  if (draft.kind === "number") {
-    const { id, value, shown, theme, targetKind } = draft;
-
-    const problem =
-      targetKind === "number"
-        ? session.numberVariable(saveCommand(draft, trimmed, value))
-        : session.convertNumberVariableKind({
-            kind: "convert",
-            id,
-            targetKind,
-            name: trimmed,
-            ...(value !== shown && {
-              edit: { value, ...(theme !== undefined && { modeId: theme.id }) },
-            }),
-          });
-
-    return problem === undefined ? { ok: true } : { ok: false, error: problem };
-  }
-
-  if (draft.kind === "lineHeight" && !isLineHeight(String(draft.value).trim())) {
-    return { ok: false, error: "Enter auto or a positive line height (number, px, or %)." };
-  }
-
-  if (
-    draft.kind === "letterSpacing" &&
-    !isTypeMetric("letterSpacing", String(draft.value).trim())
-  ) {
-    return { ok: false, error: "Enter a valid letter spacing (px or %)." };
-  }
-
-  const cleanValue =
-    draft.kind === "lineHeight" || draft.kind === "letterSpacing"
-      ? String(draft.value).trim()
-      : draft.value;
-
-  if (draft.mode === "create") {
-    const id = ThemeTokenId.make(tokenId(trimmed));
-    const command = buildDefineCommand(draft.kind, id, trimmed, cleanValue);
-
-    if (command === undefined) return { ok: false, error: "Enter a valid token value." };
-    const problem = session.themeToken(command);
+    const id = ColorTokenId.make(tokenId(name));
+    const problem = session.colorToken({ kind: "define", id, name, value: draft.value });
 
     return problem === undefined
-      ? { ok: true, createdRef: { family: "theme", kind: draft.kind, id } }
+      ? { ok: true, createdRef: { family: "color", id } }
       : { ok: false, error: problem };
   }
 
-  const problem = session.themeToken(saveCommand(draft, trimmed, cleanValue));
+  const id = ThemeTokenId.make(tokenId(name));
+  const command = buildDefineCommand(draft.kind, id, name, draft.value);
 
-  return problem === undefined ? { ok: true } : { ok: false, error: problem };
+  if (command === undefined) return { ok: false, error: "Enter a valid token value." };
+  const problem = session.themeToken(command);
+
+  return problem === undefined
+    ? { ok: true, createdRef: { family: "theme", kind: draft.kind, id } }
+    : { ok: false, error: problem };
 }
 
 function clampPopoverPosition(anchor: PopoverAnchor, width: number, height: number) {
@@ -438,6 +470,19 @@ function focusNameInput(input: HTMLInputElement | null) {
   input?.select();
 }
 
+/** The native list of a select closes on Escape by itself. Older browsers cannot tell. */
+function hasOpenList(root: HTMLElement): boolean {
+  return (
+    root.querySelector('[aria-haspopup][aria-expanded="true"]') !== null ||
+    (CSS.supports("selector(select:open)") && root.querySelector("select:open") !== null)
+  );
+}
+
+/** Clipboard keys outside a text field would copy, cut or paste canvas layers. */
+function stopLayerClipboard(event: ClipboardEvent<HTMLElement>) {
+  event.stopPropagation();
+}
+
 /**
  * Small floating editing window opened next to a clicked token row (or + menu trigger).
  * Saves automatically on close when anything changed and adds nothing to history when unchanged.
@@ -447,18 +492,19 @@ export function ThemeTokenPopover({
   initialDraft,
   anchor,
   googleFontsEnabled,
+  ref: rootRef,
   onClose,
   onDuplicated,
-  onDeleted,
   onCreated,
 }: {
   readonly design: DesignFile;
   readonly initialDraft: TokenDraft;
   readonly anchor: PopoverAnchor;
   readonly googleFontsEnabled: boolean;
-  readonly onClose: () => void;
+  readonly ref: RefObject<HTMLDialogElement | null>;
+  /** Called once. The focus goes back to the list unless the person went somewhere else. */
+  readonly onClose: (returnFocus: boolean) => void;
   readonly onDuplicated: (ref: TokenRef) => void;
-  readonly onDeleted: () => void;
   readonly onCreated: (ref: TokenRef) => void;
 }) {
   const localFamilies = useContext(DesktopFonts);
@@ -467,7 +513,7 @@ export function ThemeTokenPopover({
   const [draft, setDraftState] = useState<TokenDraft>(initialDraft);
   const [error, setError] = useState<string>();
   const draftRef = useRef<TokenDraft>(initialDraft);
-  const rootRef = useRef<HTMLDialogElement>(null);
+  const settledRef = useRef(false);
 
   function updateDraft(next: TokenDraft) {
     draftRef.current = next;
@@ -483,19 +529,76 @@ export function ThemeTokenPopover({
     }
   }
 
-  function saveAndClose(allowEmptyCreateDismiss: boolean) {
+  /** Close without saving again. */
+  function close(returnFocus = true) {
+    settledRef.current = true;
+    onClose(returnFocus);
+  }
+
+  /** Close when somebody else deleted the token. Nothing can be saved then. */
+  function closeDeleted(returnFocus: boolean): boolean {
+    const latest = cleanDraft(draftRef.current);
+
+    if (latest.mode === "create" || tokenExists(refOfEditDraft(latest))) return false;
+
+    if (isEditDirty(latest))
+      session.reportNotice("“" + latest.initialName + "” was deleted. Your change was not saved.");
+    close(returnFocus);
+
+    return true;
+  }
+
+  function saveAndClose({ dismissEmpty = true, returnFocus = true } = {}): boolean {
     flushFocusedInput();
-    const outcome = commitDraft(draftRef.current, allowEmptyCreateDismiss);
+
+    if (closeDeleted(returnFocus)) return true;
+    const outcome = commitDraft(draftRef.current, dismissEmpty);
 
     if (!outcome.ok) {
       setError(outcome.error);
 
-      return;
+      return false;
     }
 
+    // The new token takes the focus from here.
+    close(returnFocus && outcome.createdRef === undefined);
+
     if (outcome.createdRef !== undefined) onCreated(outcome.createdRef);
-    onClose();
+
+    return true;
   }
+
+  /** The window has to go now. Save what is valid and say so when something is not. */
+  function saveBeforeLeaving() {
+    if (settledRef.current) return;
+    flushFocusedInput();
+
+    if (closeDeleted(false)) return;
+    const latest = draftRef.current;
+    const outcome = commitDraft(latest, true);
+
+    if (!outcome.ok)
+      session.reportNotice("“" + latest.name.trim() + "” was not saved. " + outcome.error);
+    close(false);
+  }
+
+  // Leaving the tab, the file or the page saves like every other way of closing.
+  const leave = useEffectEvent(saveBeforeLeaving);
+
+  useEffect(() => {
+    const release = holdOpenEdit(() => leave());
+
+    function onPageHide() {
+      leave();
+    }
+
+    window.addEventListener("pagehide", onPageHide);
+
+    return () => {
+      window.removeEventListener("pagehide", onPageHide);
+      release();
+    };
+  }, []);
 
   // Position the floating window beside the clicked row without overflowing the viewport.
   useLayoutEffect(() => {
@@ -512,7 +615,7 @@ export function ThemeTokenPopover({
 
     el.style.left = String(pos.x) + "px";
     el.style.top = String(pos.y) + "px";
-  }, [anchor]);
+  }, [anchor, rootRef]);
 
   const handleOutsidePointerDown = useEffectEvent((event: PointerEvent) => {
     const target = event.target;
@@ -523,14 +626,17 @@ export function ThemeTokenPopover({
 
     if (target instanceof Element && target.closest(".font-menu-popover") !== null) return;
 
-    saveAndClose(true);
+    saveAndClose({ returnFocus: false });
   });
 
   const handleEscapeKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
-    if (event.key !== "Escape") return;
+    if (event.key !== "Escape" || event.isComposing) return;
+
+    // A list inside the window closes first, by its own listener.
+    if (rootRef.current !== null && hasOpenList(rootRef.current)) return;
     event.preventDefault();
     event.stopPropagation();
-    onClose();
+    saveAndClose();
   });
 
   // Close and save on click outside the editing window (ignoring portal FontMenu popovers).
@@ -602,9 +708,18 @@ export function ThemeTokenPopover({
     <dialog
       ref={rootRef}
       open
+      tabIndex={-1}
       aria-label={headerTitle}
       className="theme-popover"
       style={{ left: anchor.x, top: anchor.y }}
+      onKeyDown={(event) => {
+        // Holding the Enter that opened the window must not close it again.
+        if (event.key === "Enter" && event.repeat) event.preventDefault();
+        stopLayerKeys(event);
+      }}
+      onCopy={stopLayerClipboard}
+      onCut={stopLayerClipboard}
+      onPaste={stopLayerClipboard}
     >
       <div className="theme-popover-head">
         <div className="theme-popover-title">
@@ -619,22 +734,10 @@ export function ThemeTokenPopover({
                 title="Duplicate token"
                 aria-label="Duplicate token"
                 onClick={() => {
-                  flushFocusedInput();
-
-                  if (draftRef.current.mode === "edit" && isEditDirty(draftRef.current)) {
-                    const outcome = commitDraft(draftRef.current, false);
-
-                    if (!outcome.ok) {
-                      setError(outcome.error);
-
-                      return;
-                    }
-                  }
-
+                  if (!saveAndClose()) return;
                   const [created] = session.duplicateTokens([refOfEditDraft(draft)]);
 
                   if (created !== undefined) onDuplicated(created);
-                  else onClose();
                 }}
               >
                 <Copy />
@@ -645,7 +748,7 @@ export function ThemeTokenPopover({
                 aria-label="Delete token"
                 onClick={() => {
                   session.deleteTokens([refOfEditDraft(draft)]);
-                  onDeleted();
+                  close();
                 }}
               >
                 <Trash2 />
@@ -656,7 +759,7 @@ export function ThemeTokenPopover({
             type="button"
             title="Close"
             aria-label="Close token editor"
-            onClick={() => saveAndClose(true)}
+            onClick={() => saveAndClose()}
           >
             <X />
           </button>
@@ -667,7 +770,7 @@ export function ThemeTokenPopover({
         className="theme-popover-body"
         onSubmit={(event) => {
           event.preventDefault();
-          saveAndClose(false);
+          saveAndClose({ dismissEmpty: false });
         }}
       >
         {draft.kind === "color" ? (
@@ -682,7 +785,7 @@ export function ThemeTokenPopover({
         <label className="field">
           <span>Name</span>
           <input
-            ref={draft.mode === "create" ? focusNameInput : undefined}
+            ref={focusNameInput}
             aria-label="Token name"
             placeholder="e.g. md, blue-500, sans"
             value={draft.name}
@@ -767,7 +870,7 @@ export function ThemeTokenPopover({
                       const problem = resetValue(draft, draft.theme);
 
                       if (problem !== undefined) setError(problem);
-                      else onClose();
+                      else close();
                     }}
                   >
                     Reset to Base
@@ -942,7 +1045,7 @@ export function ThemeTokenPopover({
 
         {draft.mode === "create" ? (
           <div className="theme-popover-footer">
-            <button type="button" onClick={onClose}>
+            <button type="button" onClick={() => close()}>
               Cancel
             </button>
             <button type="submit" disabled={draft.name.trim() === ""}>
@@ -950,7 +1053,16 @@ export function ThemeTokenPopover({
             </button>
           </div>
         ) : (
-          <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+          <>
+            {error === undefined ? null : (
+              <div className="theme-popover-footer">
+                <button type="button" onClick={() => close()}>
+                  Discard changes
+                </button>
+              </div>
+            )}
+            <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+          </>
         )}
       </form>
     </dialog>

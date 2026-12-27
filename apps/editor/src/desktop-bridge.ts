@@ -30,6 +30,7 @@ import {
   type IpcSaveOutcome,
   type IpcShellShortcut,
 } from "./desktop-protocol.ts";
+import { saveOpenEdit } from "./open-edit.ts";
 import { session } from "./session.ts";
 import { clearTabRoomAuth, getTabRoomAuth, saveTabRoomAuth } from "./share-client.ts";
 
@@ -362,6 +363,9 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   }
 
   async function perform(next: Command) {
+    // Save and the question about unsaved changes must see an edit that is still open.
+    if (next !== "Undo" && next !== "Redo") saveOpenEdit();
+
     if (next === "Dashboard") {
       actions.openDashboard();
 
@@ -732,6 +736,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
 
   const handlePrepareReload = useEffectEvent((requestId: string) => {
     if (desktopPreload === undefined) return;
+    saveOpenEdit();
 
     void (async () => {
       if (collab.isCollaborative()) {

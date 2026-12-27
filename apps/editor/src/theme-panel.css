@@ -17,6 +17,12 @@
   min-height: 0;
 }
 
+/* The panel holds focus for its shortcuts when no row is left to hold it. */
+.theme-tokens-panel:focus,
+.theme-popover:focus {
+  outline: none;
+}
+
 .theme-tokens-header {
   display: flex;
   align-items: center;

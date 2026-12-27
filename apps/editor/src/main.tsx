@@ -3213,6 +3213,7 @@ function Editor() {
             target={inspected}
             editable={first !== undefined}
             googleFontsEnabled={googleFonts.enabled}
+            visible={leftTab === "theme" && interfaceMode === "full" && !dashboard}
             readOnly={viewer}
           />
         }

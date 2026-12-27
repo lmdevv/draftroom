@@ -1,10 +1,12 @@
 import "./theme-panel.css";
 import {
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
   type ClipboardEvent,
+  type FocusEvent,
   type KeyboardEvent,
   type MouseEvent,
 } from "react";
@@ -17,9 +19,11 @@ import {
   type TokenMoveDirection,
   type TokenRef,
 } from "@draftroom/core";
+import { stopLayerKeys } from "./activation-keys.ts";
 import { isMac } from "./editor-menus.tsx";
 import { MenuButton } from "./menu-buttons.tsx";
 import { Menu, type MenuAnchor, type MenuItem } from "./menu.tsx";
+import { saveOpenEdit } from "./open-edit.ts";
 import { session } from "./session.ts";
 import {
   buildTokenEntries,
@@ -34,14 +38,17 @@ import {
   type MenuTokenKind,
   type TokenEntry,
   type TokenGroupKey,
+  type TokenRow,
 } from "./theme-panel-model.ts";
 import {
   createDraft,
   draftFromRef,
+  refOfEditDraft,
   ThemeTokenPopover,
   type PopoverAnchor,
   type TokenDraft,
 } from "./theme-token-popover.tsx";
+import { tokenCount } from "./token-messages.ts";
 
 function modLabel(key: string): string {
   return isMac ? "⌘" + key : "Ctrl+" + key;
@@ -64,11 +71,14 @@ export function ThemeTokensSection({
   design,
   activeMode,
   googleFontsEnabled,
+  visible: shown,
   readOnly = false,
 }: {
   readonly design: DesignFile;
   readonly activeMode: ThemeMode | undefined;
   readonly googleFontsEnabled: boolean;
+  /** False while another tab covers the panel or the interface is hidden. */
+  readonly visible: boolean;
   readonly readOnly?: boolean;
 }) {
   const modeId = activeMode?.id;
@@ -103,10 +113,18 @@ export function ThemeTokensSection({
   }>();
 
   const popoverSeqRef = useRef(0);
+  const popoverRef = useRef<HTMLDialogElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const pendingFocusKeyRef = useRef<string | undefined>(undefined);
+
+  /** A row to focus. It may appear, or move to its new place, only in a later render. */
+  const pendingFocusRef = useRef<{ readonly key: string; readonly after?: readonly TokenRow[] }>(
+    undefined,
+  );
+
+  const focusInsideRef = useRef(false);
+  const focusedIndexRef = useRef(0);
 
   const [scrollTop, setScrollTop] = useState(0);
   const [viewportHeight, setViewportHeight] = useState(600);
@@ -166,24 +184,17 @@ export function ThemeTokensSection({
     return refs;
   }, [entries, activeSelectedKeys]);
 
-  // Focus a newly navigated row once virtualization renders it into the DOM.
-  useEffect(() => {
-    const pending = pendingFocusKeyRef.current;
+  function rowElement(key: string | undefined) {
+    return key === undefined
+      ? undefined
+      : (panelRef.current?.querySelector<HTMLElement>(
+          '[data-token-key="' + CSS.escape(key) + '"]',
+        ) ?? undefined);
+  }
 
-    if (pending === undefined) return;
-    const container = scrollRef.current;
-
-    if (container === null) return;
-
-    const target = container.querySelector<HTMLElement>(
-      '[data-token-key="' + CSS.escape(pending) + '"]',
-    );
-
-    if (target !== null) {
-      pendingFocusKeyRef.current = undefined;
-      target.focus({ preventScroll: true });
-    }
-  }, [visible.rows, scrollTop, focusedKey]);
+  function focusElement(element: HTMLElement | null | undefined) {
+    (element ?? panelRef.current)?.focus({ preventScroll: true });
+  }
 
   function scrollRowIntoView(key: string) {
     const container = scrollRef.current;
@@ -205,32 +216,92 @@ export function ThemeTokensSection({
     }
   }
 
+  // Keep the focus inside the panel. On the page, the same keys would change the canvas layers.
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+
+    if (pending !== undefined && pending.after !== visible.rows) {
+      const target = rowElement(pending.key);
+
+      // The search can hide a new row. Showing it later must not take the focus.
+      if (entryByKey.has(pending.key)) pendingFocusRef.current = undefined;
+
+      if (target !== undefined) {
+        scrollRowIntoView(pending.key);
+        focusElement(target);
+      }
+    }
+
+    const lost = document.activeElement === null || document.activeElement === document.body;
+
+    if (!lost || !focusInsideRef.current) return;
+    const keys = visible.visibleTokenKeys;
+
+    focusElement(
+      rowElement(focusedKey) ??
+        rowElement(keys[Math.min(focusedIndexRef.current, keys.length - 1)]),
+    );
+  });
+
+  // Close and save the editing window with the panel it belongs to.
+  useEffect(() => {
+    if (!shown || readOnly) saveOpenEdit();
+  }, [shown, readOnly]);
+
+  function handlePanelBlur(event: FocusEvent<HTMLElement>) {
+    const { target, currentTarget } = event;
+
+    // A removed row has lost the focus without anybody choosing another place for it.
+    queueMicrotask(() => {
+      if (target.isConnected && !currentTarget.contains(document.activeElement))
+        focusInsideRef.current = false;
+    });
+  }
+
   function focusRow(key: string) {
     setFocusedKey(key);
-    pendingFocusKeyRef.current = key;
-    scrollRowIntoView(key);
+    pendingFocusRef.current = { key };
+    const target = rowElement(key);
 
-    const target = scrollRef.current?.querySelector<HTMLElement>(
-      '[data-token-key="' + CSS.escape(key) + '"]',
-    );
-
-    if (target !== null && target !== undefined) {
-      pendingFocusKeyRef.current = undefined;
-      target.focus({ preventScroll: true });
-    }
+    if (target !== undefined) scrollRowIntoView(key);
+    // The panel holds the focus until the row exists.
+    focusElement(target);
   }
 
   function selectCreatedRefs(refs: readonly TokenRef[]) {
-    if (refs.length === 0) return;
-    const keys = refs.map(tokenKey);
-    setSelectedKeys(new Set(keys));
-    setAnchorKey(keys[0]);
-    const first = keys[0];
+    const [first] = refs;
 
-    if (first !== undefined) {
-      setFocusedKey(first);
-      pendingFocusKeyRef.current = first;
-    }
+    if (first === undefined) return;
+    const keys = refs.map(tokenKey);
+    const key = tokenKey(first);
+    setSelectedKeys(new Set(keys));
+    setAnchorKey(key);
+
+    const groups = new Set<TokenGroupKey>(
+      refs.map((ref) => (ref.family === "theme" ? ref.kind : ref.family)),
+    );
+
+    setCollapsedGroups((current) => new Set([...current].filter((group) => !groups.has(group))));
+    focusRow(key);
+  }
+
+  /** A window with an invalid edit stays open. Bring the person back to it. */
+  function returnToOpenEdit(): boolean {
+    if (popover === undefined) return false;
+    popoverRef.current?.querySelector("input")?.focus({ preventScroll: true });
+
+    return true;
+  }
+
+  function closePopover(returnFocus: boolean) {
+    setPopover(undefined);
+
+    if (!returnFocus) return;
+    const draft = popover?.draft;
+    const key = draft?.mode === "edit" ? tokenKey(refOfEditDraft(draft)) : activeFocusedKey;
+
+    if (key !== undefined && visible.visibleTokenKeys.includes(key)) focusRow(key);
+    else focusElement(rowElement(activeFocusedKey));
   }
 
   function anchorBesideElement(element: Element | null): PopoverAnchor {
@@ -244,7 +315,7 @@ export function ThemeTokensSection({
   }
 
   function openCreatePopover(kind: MenuTokenKind, fromAnchor?: MenuAnchor) {
-    if (readOnly) return;
+    if (readOnly || returnToOpenEdit()) return;
     const panelRect = panelRef.current?.getBoundingClientRect();
 
     const anchor: PopoverAnchor = {
@@ -257,7 +328,7 @@ export function ThemeTokensSection({
   }
 
   function openEditPopover(entry: TokenEntry, element: Element | null) {
-    if (readOnly) return;
+    if (readOnly || returnToOpenEdit()) return;
     const draft = draftFromRef(design, entry.ref, activeMode);
 
     if (draft === undefined) return;
@@ -278,31 +349,30 @@ export function ThemeTokensSection({
 
   function runMove(direction: TokenMoveDirection) {
     if (readOnly || isFiltering || selectedRefs.length === 0) return;
-    session.reorderTokens(selectedRefs, direction);
+
+    // Follow the row to its new place.
+    if (session.reorderTokens(selectedRefs, direction) && activeFocusedKey !== undefined)
+      pendingFocusRef.current = { key: activeFocusedKey, after: visible.rows };
+  }
+
+  /** Select the row that takes the place of the removed ones, and continue there. */
+  function continueAfterRemoval() {
+    const index = visible.visibleTokenKeys.findIndex((key) => key === activeFocusedKey);
+    const remaining = visible.visibleTokenKeys.filter((key) => !activeSelectedKeys.has(key));
+    const next = remaining[Math.min(Math.max(0, index), remaining.length - 1)];
+    setSelectedKeys(new Set(next === undefined ? [] : [next]));
+    setAnchorKey(next);
+
+    if (next === undefined) {
+      setFocusedKey(undefined);
+      focusElement(undefined);
+    } else focusRow(next);
   }
 
   function runDelete() {
     if (readOnly || selectedRefs.length === 0) return;
-    const currentFocus = activeFocusedKey;
-
-    const focusIndex =
-      currentFocus === undefined ? -1 : visible.visibleTokenKeys.indexOf(currentFocus);
-
-    const remaining = visible.visibleTokenKeys.filter((key) => !activeSelectedKeys.has(key));
-    const nextFocus = remaining[Math.min(Math.max(0, focusIndex), remaining.length - 1)];
-
     session.deleteTokens(selectedRefs);
-    setPopover(undefined);
-
-    if (nextFocus !== undefined) {
-      setSelectedKeys(new Set([nextFocus]));
-      setAnchorKey(nextFocus);
-      focusRow(nextFocus);
-    } else {
-      setSelectedKeys(new Set());
-      setAnchorKey(undefined);
-      setFocusedKey(undefined);
-    }
+    continueAfterRemoval();
   }
 
   function runDuplicate() {
@@ -328,8 +398,10 @@ export function ThemeTokensSection({
 
   function runCutFromMenu() {
     if (readOnly || selectedRefs.length === 0) return;
-    void session.cutTokensCss(selectedRefs, modeId);
-    setPopover(undefined);
+
+    void (async () => {
+      if (await session.cutTokensCss(selectedRefs, modeId)) continueAfterRemoval();
+    })();
   }
 
   function runPasteFromMenu() {
@@ -348,11 +420,11 @@ export function ThemeTokensSection({
   }
 
   function handleRowClick(entry: TokenEntry, event: MouseEvent<HTMLButtonElement>) {
+    if (returnToOpenEdit()) return;
     const multi = event.metaKey || event.ctrlKey;
 
     if (event.shiftKey) {
       event.preventDefault();
-      setPopover(undefined);
       const range = selectRange(visible.visibleTokenKeys, anchorKey ?? activeFocusedKey, entry.key);
       setSelectedKeys(range);
       setFocusedKey(entry.key);
@@ -363,7 +435,6 @@ export function ThemeTokensSection({
 
     if (multi) {
       event.preventDefault();
-      setPopover(undefined);
       const next = new Set(activeSelectedKeys);
 
       if (next.has(entry.key)) next.delete(entry.key);
@@ -398,12 +469,31 @@ export function ThemeTokensSection({
     setContextMenu({ anchor: { x: event.clientX, y: event.clientY } });
   }
 
-  function handleRowsKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+  function handlePanelKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const { target } = event;
+
+    if (target instanceof HTMLInputElement) return;
+    handleListKey(event);
+
+    // Backspace, arrows, digits and the like belong to the selected layers everywhere else.
+    if (!event.defaultPrevented) stopLayerKeys(event);
+  }
+
+  function handleListKey(event: KeyboardEvent<HTMLDivElement>) {
+    const { target } = event;
+
+    const onRow =
+      target === panelRef.current ||
+      (target instanceof Element && target.closest("[data-token-key]") !== null);
+
+    const onHeading = target instanceof Element && target.closest("[data-token-group]") !== null;
+
+    if (!onRow && !onHeading) return;
     const command = event.metaKey || event.ctrlKey;
     const key = event.key;
     const lower = key.toLowerCase();
 
-    // Navigation inside the visible list
+    // Navigation inside the visible list. Headings take part in it, but nothing else.
     if (key === "ArrowDown" || key === "ArrowUp" || key === "Home" || key === "End") {
       event.preventDefault();
       event.stopPropagation();
@@ -446,6 +536,16 @@ export function ThemeTokensSection({
       return;
     }
 
+    if (command && !event.altKey && !event.shiftKey && lower === "a") {
+      event.preventDefault();
+      event.stopPropagation();
+      runSelectAll();
+
+      return;
+    }
+
+    if (!onRow) return;
+
     if (key === "Enter" && !command && !event.altKey) {
       event.preventDefault();
       event.stopPropagation();
@@ -455,20 +555,8 @@ export function ThemeTokensSection({
 
       if (entry === undefined) return;
 
-      const el =
-        scrollRef.current?.querySelector<HTMLElement>(
-          '[data-token-key="' + CSS.escape(activeFocusedKey) + '"]',
-        ) ?? null;
-
-      openEditPopover(entry, el);
-
-      return;
-    }
-
-    if (command && !event.altKey && !event.shiftKey && lower === "a") {
-      event.preventDefault();
-      event.stopPropagation();
-      runSelectAll();
+      scrollRowIntoView(activeFocusedKey);
+      openEditPopover(entry, rowElement(activeFocusedKey) ?? null);
 
       return;
     }
@@ -548,7 +636,8 @@ export function ThemeTokensSection({
     }
   }
 
-  function handleRowsCopy(event: ClipboardEvent<HTMLButtonElement>) {
+  function handleCopy(event: ClipboardEvent<HTMLDivElement>) {
+    if (event.target instanceof HTMLInputElement) return;
     event.preventDefault();
     event.stopPropagation();
 
@@ -557,27 +646,23 @@ export function ThemeTokensSection({
 
     if (css === "") return;
     event.clipboardData.setData("text/plain", css);
-    session.reportNotice(
-      selectedRefs.length === 1
-        ? "Copied 1 token"
-        : "Copied " + String(selectedRefs.length) + " tokens",
-    );
+    session.reportNotice("Copied " + tokenCount(selectedRefs.length));
   }
 
-  function handleRowsCut(event: ClipboardEvent<HTMLButtonElement>) {
+  function handleCut(event: ClipboardEvent<HTMLDivElement>) {
+    if (event.target instanceof HTMLInputElement) return;
     event.preventDefault();
     event.stopPropagation();
 
     if (readOnly || selectedRefs.length === 0) return;
-    const css = formatTokensCss(design, selectedRefs, modeId);
 
-    if (css !== "") event.clipboardData.setData("text/plain", css);
-    const count = selectedRefs.length;
+    if (!session.cutTokensTo(event.clipboardData, selectedRefs, modeId)) return;
     runDelete();
-    session.reportNotice(count === 1 ? "Cut 1 token" : "Cut " + String(count) + " tokens");
+    session.reportNotice("Cut " + tokenCount(selectedRefs.length));
   }
 
-  function handleRowsPaste(event: ClipboardEvent<HTMLButtonElement>) {
+  function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
+    if (event.target instanceof HTMLInputElement) return;
     event.preventDefault();
     event.stopPropagation();
 
@@ -732,10 +817,34 @@ export function ThemeTokensSection({
   ];
 
   const windowSlice = visibleRowWindow(visible.rows.length, scrollTop, viewportHeight);
-  const renderedRows = visible.rows.slice(windowSlice.start, windowSlice.end);
 
-  return (
-    <div ref={panelRef} className="theme-tokens-panel">
+  const focusedRowIndex = visible.rows.findIndex((row) => row.key === activeFocusedKey);
+
+  // The focused row stays in the list while it is scrolled away, so that it keeps the focus.
+  const renderedRows = visible.rows
+    .map((row, index) => ({ row, index }))
+    .filter(
+      ({ index }) =>
+        (index >= windowSlice.start && index < windowSlice.end) || index === focusedRowIndex,
+    );
+
+  const list = (
+    <div
+      ref={panelRef}
+      role="toolbar"
+      aria-orientation="vertical"
+      aria-label="Theme tokens"
+      tabIndex={-1}
+      className="theme-tokens-panel"
+      onKeyDown={handlePanelKeyDown}
+      onCopy={handleCopy}
+      onCut={handleCut}
+      onPaste={handlePaste}
+      onFocus={() => {
+        focusInsideRef.current = true;
+      }}
+      onBlur={handlePanelBlur}
+    >
       <div className="theme-tokens-header">
         {searchOpen ? (
           <div className="theme-tokens-search-inline">
@@ -863,7 +972,6 @@ export function ThemeTokensSection({
       ) : (
         <div
           ref={scrollRef}
-          aria-label="Theme tokens"
           className="theme-token-scroll"
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
         >
@@ -871,9 +979,8 @@ export function ThemeTokensSection({
             className="theme-token-spacer"
             style={{ height: visible.rows.length * themeRowHeight }}
           >
-            {renderedRows.map((row, offset) => {
-              const absoluteIndex = windowSlice.start + offset;
-              const top = absoluteIndex * themeRowHeight;
+            {renderedRows.map(({ row, index }) => {
+              const top = index * themeRowHeight;
 
               if (row.rowKind === "group") {
                 return (
@@ -919,11 +1026,10 @@ export function ThemeTokensSection({
                   }
                   onClick={(event) => handleRowClick(entry, event)}
                   onContextMenu={(event) => handleRowContextMenu(entry, event)}
-                  onKeyDown={handleRowsKeyDown}
-                  onCopy={handleRowsCopy}
-                  onCut={handleRowsCut}
-                  onPaste={handleRowsPaste}
-                  onFocus={() => setFocusedKey(entry.key)}
+                  onFocus={() => {
+                    focusedIndexRef.current = visible.visibleTokenKeys.indexOf(entry.key);
+                    setFocusedKey(entry.key);
+                  }}
                 >
                   {entry.swatchColor !== undefined ? (
                     <i className="theme-token-swatch" style={{ background: entry.swatchColor }} />
@@ -946,7 +1052,12 @@ export function ThemeTokensSection({
           </div>
         </div>
       )}
+    </div>
+  );
 
+  return (
+    <>
+      {list}
       {popover === undefined ? null : (
         <ThemeTokenPopover
           key={popover.id}
@@ -954,13 +1065,10 @@ export function ThemeTokensSection({
           initialDraft={popover.draft}
           anchor={popover.anchor}
           googleFontsEnabled={googleFontsEnabled}
-          onClose={() => setPopover(undefined)}
+          ref={popoverRef}
+          onClose={closePopover}
           onCreated={(ref) => selectCreatedRefs([ref])}
-          onDuplicated={(ref) => {
-            selectCreatedRefs([ref]);
-            setPopover(undefined);
-          }}
-          onDeleted={() => setPopover(undefined)}
+          onDuplicated={(ref) => selectCreatedRefs([ref])}
         />
       )}
 
@@ -983,6 +1091,6 @@ export function ThemeTokensSection({
           passKey={() => false}
         />
       )}
-    </div>
+    </>
   );
 }

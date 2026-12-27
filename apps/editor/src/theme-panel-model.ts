@@ -119,7 +119,7 @@ export type TokenEntry = {
 };
 
 /** One rendered row in the flat virtualized token list. */
-type TokenRow =
+export type TokenRow =
   | {
       readonly rowKind: "group";
       readonly key: string;
