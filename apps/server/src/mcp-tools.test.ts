@@ -531,17 +531,6 @@ describe("remote calls that need a browser", () => {
   });
 
   it("reads, sets, and resets border, radius, outline, shadows, filters, and layout overrides on instances", async () => {
-    const readFrom = Effect.fnUntraced(function* (
-      design: DesignFile,
-      name: string,
-      args: Schema.Json,
-    ) {
-      const call = yield* decodeRead({ name, arguments: args });
-      assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
-
-      return yield* executeServerReadTool(call, design);
-    });
-
     const result = await Effect.runPromise(
       Effect.gen(function* () {
         let current = yield* fixture;
