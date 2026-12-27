@@ -224,8 +224,8 @@ describe("apps of different versions in one room", () => {
       "snapshot",
     ]);
     expect(Object.keys(welcome(odd)).toSorted()).toEqual(Object.keys(welcome(older)).toSorted());
-    expect(welcome(current)["roomVersion"]).toBe(2);
-    expect(welcome(newer)["roomVersion"]).toBe(2);
+    expect(welcome(current)["roomVersion"]).toBe(3);
+    expect(welcome(newer)["roomVersion"]).toBe(3);
   });
 
   it("sends an older app the remaining comments instead of a deletion it cannot read", async () => {

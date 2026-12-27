@@ -347,7 +347,7 @@ it.effect(
 
       assert.isTrue(Exit.isFailure(orphanExit));
 
-      // Collab sync transmits otherStylesDisabled as its own field register.
+      // A room transmits the switch of one style as a value of its own.
       const replica = designToReplica(doc);
 
       const toggled = apply(
@@ -361,7 +361,7 @@ it.effect(
       });
 
       assert.isTrue(
-        syncPatch.ops.some((op) => op.op === "layer.unset" && op.field === "otherStylesDisabled"),
+        syncPatch.ops.some((op) => op.op === "layer.style.off" && op.property === "mask-size"),
       );
       const synced = applyPatch(replica, syncPatch);
 

@@ -19,6 +19,7 @@ import {
   TypographyToken,
   TypographyTokenId,
 } from "./model.ts";
+import { allowedOtherStyleProperties, isValidOtherStyle } from "./other-styles.ts";
 import { PageFill } from "./page-fill.ts";
 import { DividerId, PageIcon, PageId, PageName, type DesignFile } from "./pages.ts";
 import { OrderKey } from "./order-key.ts";
@@ -673,6 +674,33 @@ export const FillOp = Schema.Union([
 
 export type FillOp = typeof FillOp.Type;
 
+const styleProperty = Schema.String.check(
+  Schema.makeFilter((property) => allowedOtherStyleProperties.has(property)),
+);
+
+/** Changes to one extra CSS declaration of a layer, or to its on-off switch. */
+export const StyleOp = Schema.Union([
+  Schema.Struct({
+    op: Schema.Literal("layer.style.set"),
+    id: LayerId,
+    property: styleProperty,
+    /** Null removes the declaration. */
+    value: Schema.NullOr(Schema.String),
+  }).check(
+    Schema.makeFilter(
+      ({ property, value }) => value === null || isValidOtherStyle(property, value),
+    ),
+  ),
+  Schema.Struct({
+    op: Schema.Literal("layer.style.off"),
+    id: LayerId,
+    property: styleProperty,
+    value: Schema.Boolean,
+  }),
+]);
+
+export type StyleOp = typeof StyleOp.Type;
+
 /** One atomic LWW register write or entity lifecycle mutation in a `SyncPatch`. */
 export const PatchOp = Schema.Union([
   // Document metadata registers
@@ -902,6 +930,7 @@ export const PatchOp = Schema.Union([
     field: LayerOverrideFieldKeySchema,
   }),
   ...FillOp.members,
+  ...StyleOp.members,
 ]);
 
 export type PatchOp = typeof PatchOp.Type;

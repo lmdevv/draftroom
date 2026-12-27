@@ -13,6 +13,14 @@ import {
   undoFillDelta,
   type FillDelta,
 } from "./collab-fills.ts";
+import {
+  applyStyleOp,
+  captureStyleDelta,
+  planStyleOps,
+  replaceStyles,
+  undoStyleDelta,
+  type StyleDelta,
+} from "./collab-styles.ts";
 import { dropImpossibleOverrides, propagateComponents, validComponents } from "./components.ts";
 import {
   canSize,
@@ -980,6 +988,8 @@ function unsetLayerField(fields: LayerFieldsRecord, field: OptionalLayerField): 
  */
 function setLayerField(record: LayerRecord, set: LayerFieldSet, opId: OpId): LayerRecord {
   if (set.field === "fillStack") return replaceFillStack(record, set.value, opId);
+
+  if (set.field === "otherStyles") return replaceStyles(record, set);
   const write = primaryFill(record) === firstFill ? undefined : ownFillWrite(set);
 
   return write === undefined
@@ -993,6 +1003,8 @@ function unsetLayerRecordField(
   opId: OpId,
 ): LayerRecord {
   if (field === "fillStack") return replaceFillStack(record, undefined, opId);
+
+  if (field === "otherStyles") return replaceStyles(record, undefined);
   const write = primaryFill(record) === firstFill ? undefined : ownFillUnset(field);
 
   return write === undefined
@@ -1616,13 +1628,14 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
         if (prev.order !== order) ops.push({ op: "layer.order", id: layer.id, value: order });
 
         const fillOps = planFillOps(layer.id, prev, nextFields, opId);
-        ops.push(...fillOps);
+        ops.push(...fillOps, ...planStyleOps(layer.id, prev.fields, nextFields));
         // The own fill fields may hold another paint now, so compare them after the stack changes.
         const filled = fillOps.reduce(applyFillOp, prev);
         const ownFill = primaryFill(filled);
 
         for (const field of allLayerFields) {
-          if (field === "fillStack") continue;
+          if (field === "fillStack" || field === "otherStyles" || field === "otherStylesDisabled")
+            continue;
 
           if (field === "overrides") {
             diffLayerOverrides(layer.id, prev.fields.overrides, nextFields.overrides, ops);
@@ -2052,6 +2065,14 @@ export function applyPatch(
         const cur = layers[op.id];
 
         if (cur !== undefined) layers[op.id] = applyFillOp(cur, op);
+        break;
+      }
+
+      case "layer.style.set":
+      case "layer.style.off": {
+        const cur = layers[op.id];
+
+        if (cur !== undefined) layers[op.id] = applyStyleOp(cur, op);
         break;
       }
     }
@@ -3431,7 +3452,8 @@ export type RegisterDelta =
       readonly expected: LayerOverrideFieldSet | null;
       readonly restore: LayerOverrideFieldSet | null;
     }
-  | FillDelta;
+  | FillDelta
+  | StyleDelta;
 
 function captureTokenUndoDelta<Id extends string, Value>(
   records: Readonly<Partial<Record<Id, GenericTokenRecord<Id, Value>>>>,
@@ -3977,6 +3999,14 @@ export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly Re
         const delta = cur === undefined ? undefined : captureFillDelta(cur, op);
 
         if (delta !== undefined) deltas.push(delta);
+        break;
+      }
+
+      case "layer.style.set":
+      case "layer.style.off": {
+        const cur = before.layers[op.id];
+
+        if (cur !== undefined) deltas.push(captureStyleDelta(cur, op));
         break;
       }
     }
@@ -4619,6 +4649,17 @@ export function buildUndoPatch(
 
         if (undone === undefined) break;
         ops.push(undone.op);
+        inverse.push(undone.inverse);
+        break;
+      }
+
+      case "layer.style.set":
+      case "layer.style.off": {
+        const cur = current.layers[delta.id];
+        const undone = cur === undefined ? undefined : undoStyleDelta(cur, delta);
+
+        if (undone === undefined) break;
+        ops.push(...undone.ops);
         inverse.push(undone.inverse);
         break;
       }

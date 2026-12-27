@@ -409,6 +409,8 @@ describe("Draftroom collaboration server", () => {
       { op: "layer.fill.restore", id, fill },
       { op: "layer.fill.order", id, fill, value: order },
       { op: "layer.fill.set", id, fill, write: { field: "fill", value: "#ff0000" } },
+      { op: "layer.style.set", id, property: "cursor", value: "pointer" },
+      { op: "layer.style.off", id, property: "cursor", value: true },
     ];
 
     const badPatches = badOps.map((op, index): SyncPatch => {
