@@ -143,16 +143,16 @@ test("formats a selection, edits its edges and commits the entire session once",
   const tailwind = await downloadSource(page, "tailwind");
 
   for (const source of [inline, tailwind]) {
-    expect(source).toContain('<a href={"' + url + '"} rel={"noopener noreferrer"}');
-    expect(source).toContain('{"tide"}');
-    expect(source).toContain('{" at "}');
+    expect(source).toContain('<a href="' + url + '" rel="noopener noreferrer"');
+    expect(source).toContain(">tide<");
+    expect(source).toContain("{' '}at{' '}");
   }
 
-  expect(inline).toContain('"fontWeight":635');
-  expect(inline).toContain('"fontStyle":"italic"');
-  expect(inline).toContain('"color":"#cb2832"');
+  expect(inline).toContain("fontWeight: 635");
+  expect(inline).toContain("fontStyle: 'italic'");
+  expect(inline).toContain("color: '#CB2832'");
   expect(tailwind).toContain("font-[635]");
-  expect(tailwind).toContain("text-[#cb2832]");
+  expect(tailwind).toContain("text-[#CB2832]");
   expect(tailwind).toContain("underline");
 
   const offline = await page

@@ -1,6 +1,13 @@
-import { useCallback, useEffect, useEffectEvent, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Effect } from "effect";
-import type { DesignFile, LayerId, PageId, RoomId } from "@draftroom/core";
+import type {
+  CommentThread,
+  CommentThreadId,
+  DesignFile,
+  LayerId,
+  PageId,
+  RoomId,
+} from "@draftroom/core";
 import { collab } from "./collab-client.ts";
 import { writeClipboardText } from "./copy-layer.ts";
 import {
@@ -11,29 +18,44 @@ import {
   type LinkTarget,
 } from "./deep-link.ts";
 import { desktopKey } from "./desktop-access.ts";
-import type { Directory } from "./file-directory.ts";
+import type { Directory, FileId } from "./file-directory.ts";
 import { session } from "./session.ts";
 
 type UseDeepLinkOptions = {
   readonly design: DesignFile;
   readonly directory: Directory;
-  readonly room: { readonly id: RoomId; readonly wsUrl: string } | null;
+  readonly room: {
+    readonly id: RoomId;
+    readonly wsUrl: string;
+    readonly connected: boolean;
+    readonly offline: boolean;
+  } | null;
   readonly roomLoaded: boolean;
   readonly desktopReady: boolean | null;
+  readonly threads: readonly CommentThread[];
+  readonly commentsLoaded: boolean;
+  /** False while the room may hold comments that this tab has not received. */
+  readonly commentsComplete: boolean;
+  readonly commentsFileId: FileId | null;
   readonly onExpandPage: (pageId: PageId) => void;
   readonly onSelect: (ids: Set<LayerId>) => void;
   readonly onCenter: (target: "page" | ReadonlySet<LayerId>) => void;
+  readonly onOpenComment: (threadId: CommentThreadId, source: LinkSource) => void;
 };
+
+/** `startup` is the address the page opened with, which a reload repeats. */
+export type LinkSource = "startup" | "followed";
 
 /** Copy-link actions bound to the active document context. */
 export type DeepLinkActions = {
   readonly copyPageLink: (pageId: PageId) => void;
   readonly copyLayerLink: (layerId: LayerId, pageId?: PageId) => void;
+  readonly copyCommentLink: (threadId: CommentThreadId, pageId: PageId) => void;
 };
 
 /**
- * Resolve page/layer deep links on startup and hash changes across local files, shared rooms,
- * and desktop documents, and expose secret-free link copy helpers.
+ * Resolve page, layer, and comment deep links on startup and hash changes across local files,
+ * shared rooms, and desktop documents, and expose secret-free link copy helpers.
  */
 export function useDeepLink({
   design,
@@ -41,16 +63,26 @@ export function useDeepLink({
   room,
   roomLoaded,
   desktopReady,
+  threads,
+  commentsLoaded,
+  commentsComplete,
+  commentsFileId,
   onExpandPage,
   onSelect,
   onCenter,
+  onOpenComment,
 }: UseDeepLinkOptions): DeepLinkActions {
   const expand = useEffectEvent(onExpandPage);
   const select = useEffectEvent(onSelect);
   const center = useEffectEvent(onCenter);
+  const openComment = useEffectEvent(onOpenComment);
 
   const roomId = room?.id ?? null;
   const roomServer = room?.wsUrl ?? null;
+  const roomConnected = room?.connected ?? true;
+  const roomOffline = room?.offline ?? false;
+  const source = useRef<LinkSource>("startup");
+  const reportedOffline = useRef<LinkTarget | null>(null);
 
   const [pending, setPending] = useState<LinkTarget | null>(
     () => parseUrlFragment(window.location.hash, window.location.search).target,
@@ -60,7 +92,9 @@ export function useDeepLink({
     function handleHashChange() {
       const parsed = parseUrlFragment(window.location.hash, window.location.search);
 
-      if (parsed.target !== null) setPending(parsed.target);
+      if (parsed.target === null) return;
+      source.current = "followed";
+      setPending(parsed.target);
     }
 
     window.addEventListener("hashchange", handleHashChange);
@@ -88,6 +122,8 @@ export function useDeepLink({
       }
 
       if (!roomLoaded) return;
+
+      if (pending.commentThreadId !== undefined && !commentsLoaded) return;
     } else if (pending.fileId !== undefined) {
       // 2. Local-file links switch within the browser library or explain why another computer cannot open them.
       if (collab.isCollaborative()) {
@@ -117,12 +153,40 @@ export function useDeepLink({
 
         return;
       }
+
+      if (
+        pending.commentThreadId !== undefined &&
+        (!commentsLoaded || commentsFileId !== directory.current.id)
+      ) {
+        return;
+      }
     } else if (desktopReady === false) {
       // 3. Desktop links wait until the desktop bridge finishes loading the active document.
       return;
+    } else if (pending.commentThreadId !== undefined && !commentsLoaded) {
+      return;
     }
 
-    const resolved = resolveLinkInDesign(design, pending);
+    const resolved = resolveLinkInDesign(design, pending, threads);
+
+    const missing =
+      resolved.kind === "missing-page" ||
+      resolved.kind === "missing-layer" ||
+      resolved.kind === "missing-comment";
+
+    const complete = roomConnected && (pending.commentThreadId === undefined || commentsComplete);
+
+    // This browser's copy of a room can be older than the link, so only the server knows.
+    if (missing && !complete) {
+      if (roomOffline && reportedOffline.current !== pending) {
+        reportedOffline.current = pending;
+        session.reportNotice(
+          "This room is offline. The link opens when the room is connected again.",
+        );
+      }
+
+      return;
+    }
 
     if (resolved.kind === "missing-page") {
       session.reportNotice("The linked page could not be found. It may have been deleted.");
@@ -146,6 +210,21 @@ export function useDeepLink({
       return;
     }
 
+    if (resolved.kind === "missing-comment") {
+      center("page");
+      session.reportNotice("The linked comment could not be found. It may have been deleted.");
+      setPending(null);
+
+      return;
+    }
+
+    if (resolved.kind === "comment") {
+      openComment(resolved.threadId, source.current);
+      setPending(null);
+
+      return;
+    }
+
     if (resolved.kind === "page") {
       center("page");
       setPending(null);
@@ -158,10 +237,26 @@ export function useDeepLink({
     select(nextSelection);
     center(nextSelection);
     setPending(null);
-  }, [pending, design, directory, roomId, roomLoaded, desktopReady]);
+  }, [
+    pending,
+    design,
+    directory,
+    roomId,
+    roomLoaded,
+    roomConnected,
+    roomOffline,
+    desktopReady,
+    threads,
+    commentsLoaded,
+    commentsComplete,
+    commentsFileId,
+  ]);
 
   const copyLink = useCallback(
-    (pageId: PageId, layerId?: LayerId) => {
+    (
+      pageId: PageId,
+      target?: { readonly layerId?: LayerId; readonly commentThreadId?: CommentThreadId },
+    ) => {
       const context: DeepLinkContext = desktopKey
         ? { kind: "desktop" }
         : roomId !== null && roomServer !== null
@@ -173,7 +268,8 @@ export function useDeepLink({
         pathname: window.location.pathname,
         context,
         pageId,
-        ...(layerId !== undefined && { layerId }),
+        ...(target?.layerId !== undefined && { layerId: target.layerId }),
+        ...(target?.commentThreadId !== undefined && { commentThreadId: target.commentThreadId }),
       });
 
       void Effect.runPromise(
@@ -191,9 +287,14 @@ export function useDeepLink({
   const copyPageLink = useCallback((pageId: PageId) => copyLink(pageId), [copyLink]);
 
   const copyLayerLink = useCallback(
-    (layerId: LayerId, pageId?: PageId) => copyLink(pageId ?? design.activePageId, layerId),
+    (layerId: LayerId, pageId?: PageId) => copyLink(pageId ?? design.activePageId, { layerId }),
     [copyLink, design.activePageId],
   );
 
-  return { copyPageLink, copyLayerLink };
+  const copyCommentLink = useCallback(
+    (threadId: CommentThreadId, pageId: PageId) => copyLink(pageId, { commentThreadId: threadId }),
+    [copyLink],
+  );
+
+  return { copyPageLink, copyLayerLink, copyCommentLink };
 }

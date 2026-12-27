@@ -13,9 +13,11 @@ import {
   changeNumberVariable,
   changePage,
   changeTheme,
+  changeThemeToken,
   changeTypographyToken,
   ClientId,
   ColorTokenId,
+  ThemeTokenId,
   compareOrderKeys,
   ComponentPropId,
   designToReplica,
@@ -1594,6 +1596,123 @@ it("does not join undo entries that do more than set layer fields", () => {
   assert.isUndefined(mergeUndoEntries([], captureUndoEntry(before, patch)));
 });
 
+it("keeps both collaborators' changes when editing different typed theme tokens concurrently", () => {
+  const spacingId = ThemeTokenId.make("space-md");
+  const radiusId = ThemeTokenId.make("radius-md");
+  const bpId = ThemeTokenId.make("bp-lg");
+  const base = starterDesign();
+  const frameId = LayerId.make("frame-a");
+  const rectId = LayerId.make("rect-1");
+
+  let shared = Effect.runSync(
+    changeThemeToken(base, {
+      kind: "define",
+      tokenKind: "spacing",
+      id: spacingId,
+      name: "md",
+      value: 16,
+    }),
+  );
+
+  shared = Effect.runSync(
+    changeThemeToken(shared, {
+      kind: "define",
+      tokenKind: "radius",
+      id: radiusId,
+      name: "md",
+      value: 8,
+    }),
+  );
+  shared = Effect.runSync(
+    changeThemeToken(shared, {
+      kind: "bind",
+      id: radiusId,
+      layerId: rectId,
+      property: "radius",
+    }),
+  );
+
+  const r0 = designToReplica(shared);
+
+  // Peer A edits spacing and creates a breakpoint token.
+  let peerA = Effect.runSync(
+    changeThemeToken(shared, {
+      kind: "edit",
+      id: spacingId,
+      name: "md",
+      value: 24,
+    }),
+  );
+
+  peerA = Effect.runSync(
+    changeThemeToken(peerA, {
+      kind: "define",
+      tokenKind: "breakpoint",
+      id: bpId,
+      name: "lg",
+      value: 1024,
+    }),
+  );
+
+  // Peer B concurrently edits radius (bound to rect-1) and binds minWidth on frame-1.
+  const ctrId = ThemeTokenId.make("ctr-sm");
+
+  let peerB = Effect.runSync(
+    changeThemeToken(shared, {
+      kind: "edit",
+      id: radiusId,
+      name: "md",
+      value: 20,
+    }),
+  );
+
+  peerB = Effect.runSync(
+    changeThemeToken(peerB, {
+      kind: "define",
+      tokenKind: "container",
+      id: ctrId,
+      name: "sm",
+      value: 384,
+    }),
+  );
+  peerB = Effect.runSync(
+    changeThemeToken(peerB, {
+      kind: "bind",
+      id: ctrId,
+      layerId: frameId,
+      property: "minWidth",
+    }),
+  );
+
+  const patchA = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerA, makeOpId("alice", 1))));
+  const patchB = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerB, makeOpId("bob", 1))));
+  const undoA = captureUndoEntry(r0, patchA);
+
+  // Both orders converge to the exact same canonical DesignFile with BOTH edits intact.
+  const ab = normalizeReplica(applyPatch(applyPatch(r0, patchA), patchB));
+  const ba = normalizeReplica(applyPatch(applyPatch(r0, patchB), patchA));
+  assert.strictEqual(canonicalDesignJson(ab), canonicalDesignJson(ba));
+  assert.isTrue(isDesign(ab));
+
+  const tokensById = new Map((ab.themeTokens ?? []).map((t) => [t.id, t]));
+  assert.strictEqual(tokensById.get(spacingId)?.value, 24);
+  assert.strictEqual(tokensById.get(radiusId)?.value, 20);
+  assert.strictEqual(tokensById.get(bpId)?.value, 1024);
+  assert.strictEqual(tokensById.get(ctrId)?.value, 384);
+  assert.strictEqual(ab.pages[0].layers.find((l) => l.id === rectId)?.radius, 20);
+  assert.strictEqual(ab.pages[0].layers.find((l) => l.id === frameId)?.widthSizing?.min, 384);
+
+  // Undoing Alice's patch reverts Alice's tokens while leaving Bob's radius & container intact.
+  const merged = applyPatch(applyPatch(r0, patchA), patchB);
+  const { patch: undoPatch } = buildUndoPatch(merged, undoA, makeOpId("alice", 2));
+  const afterUndo = normalizeReplica(applyPatch(merged, undoPatch));
+  const afterMap = new Map((afterUndo.themeTokens ?? []).map((t) => [t.id, t]));
+  assert.strictEqual(afterMap.get(spacingId)?.value, 16);
+  assert.isUndefined(afterMap.get(bpId));
+  assert.strictEqual(afterMap.get(radiusId)?.value, 20);
+  assert.strictEqual(afterMap.get(ctrId)?.value, 384);
+});
+
 it.effect(
   "merges concurrent different overrides on the same component instance and isolates undo",
   () =>
@@ -1738,3 +1857,268 @@ it.effect(
       assert.strictEqual(instAfterUndo?.layout?.align, "baseline");
     }),
 );
+
+it("merges two collaborators editing different fills on the same layer and isolates undo", () => {
+  const rectId = LayerId.make("rect-1");
+  const starter = starterDesign();
+  const basePage = starter.pages[0];
+  const aboveFill = { fill: "#ff8080", fillEnabled: true, fillOpacity: 1 };
+  const belowFirst = { fill: "#80c0ff", fillEnabled: true, fillOpacity: 1 };
+  const belowSecond = { fill: "#223344", fillEnabled: true, fillOpacity: 1 };
+
+  const startBorder = {
+    width: 6,
+    color: "#112233",
+    sides: {
+      right: { width: 0, color: "#112233" },
+      bottom: { width: 4, color: "#112233" },
+      left: { width: 4, color: "#112233" },
+    },
+  };
+
+  const base: DesignFile = {
+    ...starter,
+    pages: [
+      {
+        ...basePage,
+        layers: basePage.layers.map((layer) =>
+          layer.id === rectId
+            ? Object.assign({}, layer, {
+                fill: "#336699",
+                fillStack: { above: [aboveFill], below: [belowFirst, belowSecond] },
+                border: startBorder,
+              })
+            : layer,
+        ),
+      },
+    ],
+  };
+
+  // Peer A sets blend mode on fillStack.above[0] to multiply and hides Top border side.
+  const peerADesign: DesignFile = {
+    ...base,
+    pages: [
+      {
+        ...base.pages[0],
+        layers: base.pages[0].layers.map((layer) =>
+          layer.id === rectId
+            ? Object.assign({}, layer, {
+                fillStack: {
+                  above: [{ ...aboveFill, fillBlendMode: "multiply" as const }],
+                  below: [belowFirst, belowSecond],
+                },
+                border: { ...startBorder, visible: false },
+              })
+            : layer,
+        ),
+      },
+    ],
+  };
+
+  // Peer B concurrently edits primary fillBlendMode and fillStack.below[0] color + opacity.
+  const peerBDesign: DesignFile = {
+    ...base,
+    pages: [
+      {
+        ...base.pages[0],
+        layers: base.pages[0].layers.map((layer) =>
+          layer.id === rectId
+            ? Object.assign({}, layer, {
+                fillBlendMode: "screen" as const,
+                fillStack: {
+                  above: [aboveFill],
+                  below: [{ fill: "#44aa88", fillEnabled: true, fillOpacity: 0.75 }, belowSecond],
+                },
+              })
+            : layer,
+        ),
+      },
+    ],
+  };
+
+  const r0 = designToReplica(base);
+  const patchA = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerADesign, makeOpId("a", 1))));
+  const patchB = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerBDesign, makeOpId("b", 1))));
+  const undoDeltasA = captureUndoEntry(r0, patchA);
+
+  assert.isTrue(
+    patchA.ops.some((op) => op.op === "layer.fill.set" && op.write.field === "fillBlendMode"),
+  );
+  assert.isTrue(
+    patchB.ops.some((op) => op.op === "layer.fill.set" && op.write.field === "fillOpacity"),
+  );
+
+  // Both delivery orders converge byte-for-byte with every fill edit and border visibility preserved.
+  const mergedAB = applyPatch(applyPatch(r0, patchA, ServerSeq.make(1)), patchB, ServerSeq.make(2));
+
+  const mergedBA = applyPatch(applyPatch(r0, patchB, ServerSeq.make(1)), patchA, ServerSeq.make(2));
+
+  const designAB = normalizeReplica(mergedAB);
+  const designBA = normalizeReplica(mergedBA);
+  assert.isTrue(isDesign(designAB));
+  assert.strictEqual(canonicalDesignJson(designAB), canonicalDesignJson(designBA));
+
+  const mergedRect = designAB.pages[0].layers.find((layer) => layer.id === rectId);
+  assert.strictEqual(mergedRect?.fillBlendMode, "screen");
+  assert.strictEqual(mergedRect?.fillStack?.above[0]?.fillBlendMode, "multiply");
+  assert.deepEqual(mergedRect?.fillStack?.below[0], {
+    fill: "#44aa88",
+    fillEnabled: true,
+    fillOpacity: 0.75,
+  });
+  assert.strictEqual(mergedRect?.border?.visible, false);
+
+  // Undoing Peer A's patch reverts only above[0].fillBlendMode and border, keeping Peer B's fills.
+  const { patch: undoPatchA } = buildUndoPatch(mergedAB, undoDeltasA, makeOpId("a", 2));
+  const afterUndo = normalizeReplica(applyPatch(mergedAB, undoPatchA, ServerSeq.make(3)));
+  const undoneRect = afterUndo.pages[0].layers.find((layer) => layer.id === rectId);
+  assert.isUndefined(undoneRect?.fillStack?.above[0]?.fillBlendMode);
+  assert.isUndefined(undoneRect?.border?.visible);
+  assert.strictEqual(undoneRect?.fillBlendMode, "screen");
+  assert.strictEqual(undoneRect?.fillStack?.below[0]?.fill, "#44aa88");
+});
+
+const authored = (client: string): OpId => ({
+  clientId: ClientId.make(client),
+  seq: OperationSeq.make(1),
+});
+
+it("drops the fill blend mode of a layer that someone else turned into a group", () => {
+  const starter = starterDesign();
+  const id = LayerId.make("frame-b");
+
+  const changed = (patch: Partial<Layer>): DesignFile => ({
+    ...starter,
+    pages: [
+      {
+        ...starter.pages[0],
+        layers: starter.pages[0].layers.map((layer) =>
+          layer.id === id ? { ...layer, ...patch } : layer,
+        ),
+      },
+    ],
+  });
+
+  const base = designToReplica(starter);
+  const blend = diffReplica(base, changed({ fillBlendMode: "multiply" }), authored("a"));
+  const group = diffReplica(base, changed({ group: true }), authored("b"));
+
+  for (const patches of [
+    [blend, group],
+    [group, blend],
+  ]) {
+    const merged = normalizeReplica(rebasePending(base, patches));
+    const layer = merged.pages[0].layers.find((item) => item.id === id);
+    assert.isTrue(layer?.group);
+    assert.isUndefined(layer.fillBlendMode);
+    assert.isTrue(isDesign(merged));
+  }
+});
+
+it("converges in both orders when two peers drop into a stack at a slot concurrently", () => {
+  const stack: Layer = {
+    ...newLayer(LayerId.make("stack"), "Frame", { x: 0, y: 0, width: 300, height: 120 }),
+    layout: { direction: "row", padding: 12, gap: 8, align: "start", justify: "start" },
+  };
+
+  const first = newLayer(
+    LayerId.make("first"),
+    "Rectangle",
+    { x: 0, y: 0, width: 60, height: 40 },
+    stack.id,
+  );
+
+  const second = newLayer(
+    LayerId.make("second"),
+    "Rectangle",
+    { x: 80, y: 0, width: 60, height: 40 },
+    stack.id,
+  );
+
+  const fromA = newLayer(LayerId.make("from-a"), "Rectangle", {
+    x: 200,
+    y: 0,
+    width: 60,
+    height: 40,
+  });
+
+  const fromB = newLayer(LayerId.make("from-b"), "Ellipse", {
+    x: 280,
+    y: 0,
+    width: 60,
+    height: 40,
+  });
+
+  const baseSheet = {
+    version: 1 as const,
+    name: "Stack collab",
+    layers: [stack, first, second, fromA, fromB],
+  };
+
+  const base = fromSheet(baseSheet);
+  const r0 = designToReplica(base);
+
+  const peerA = withSheet(
+    base,
+    apply(baseSheet, {
+      kind: "reparent",
+      parent: stack.id,
+      before: first.id,
+      placements: new Map([[fromA.id, { x: 10, y: 10, rotation: 0 }]]),
+    }),
+  );
+
+  const peerB = withSheet(
+    base,
+    apply(baseSheet, {
+      kind: "reparent",
+      parent: stack.id,
+      before: second.id,
+      placements: new Map([[fromB.id, { x: 20, y: 10, rotation: 0 }]]),
+    }),
+  );
+
+  const patchA = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerA, makeOpId("a", 1))));
+  const patchB = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerB, makeOpId("b", 1))));
+
+  const mergedAB = normalizeReplica(
+    applyPatch(applyPatch(r0, patchA, ServerSeq.make(1)), patchB, ServerSeq.make(2)),
+  );
+
+  const mergedBA = normalizeReplica(
+    applyPatch(applyPatch(r0, patchB, ServerSeq.make(1)), patchA, ServerSeq.make(2)),
+  );
+
+  assert.strictEqual(canonicalDesignJson(mergedAB), canonicalDesignJson(mergedBA));
+  const children = mergedAB.pages[0].layers.filter((layer) => layer.parent === stack.id);
+  assert.deepEqual(
+    children.map((layer) => layer.id),
+    [fromA.id, first.id, fromB.id, second.id],
+  );
+  assert.isTrue(children.every((layer) => layer.pins == null));
+
+  // Concurrent drop before `first` vs deleting `first` converges in both orders.
+  const peerDelete = withSheet(
+    base,
+    apply(baseSheet, { kind: "remove", ids: new Set([first.id]) }),
+  );
+
+  const patchDelete = decodeSyncPatch(
+    encodeSyncPatch(diffReplica(r0, peerDelete, makeOpId("b", 2))),
+  );
+
+  const delAB = normalizeReplica(
+    applyPatch(applyPatch(r0, patchA, ServerSeq.make(1)), patchDelete, ServerSeq.make(2)),
+  );
+
+  const delBA = normalizeReplica(
+    applyPatch(applyPatch(r0, patchDelete, ServerSeq.make(1)), patchA, ServerSeq.make(2)),
+  );
+
+  assert.strictEqual(canonicalDesignJson(delAB), canonicalDesignJson(delBA));
+  assert.deepEqual(
+    delAB.pages[0].layers.filter((layer) => layer.parent === stack.id).map((layer) => layer.id),
+    [fromA.id, second.id],
+  );
+  assert.isNull(delAB.pages[0].layers.find((layer) => layer.id === fromA.id)?.pins);
+});

@@ -150,6 +150,11 @@ function validatePatchTargets(replica: Replica, patch: SyncPatch): string | unde
         op.op === "layer.unset" ||
         op.op === "layer.override.set" ||
         op.op === "layer.override.unset" ||
+        op.op === "layer.fill.add" ||
+        op.op === "layer.fill.remove" ||
+        op.op === "layer.fill.restore" ||
+        op.op === "layer.fill.order" ||
+        op.op === "layer.fill.set" ||
         op.op === "layer.parent" ||
         op.op === "layer.order" ||
         op.op === "layer.pageId") &&

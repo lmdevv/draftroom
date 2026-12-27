@@ -1,0 +1,174 @@
+import {
+  colorSpaceOf,
+  dropShadows,
+  formatCssColor,
+  formatFilterCss,
+  isSizedRadial,
+  visibleOutline,
+  type Color,
+  type ColorTokenId,
+  type Gradient,
+  type Layer,
+} from "@draftroom/core";
+
+const EPSILON = 1e-6;
+
+function cleanPercent(value: number): string {
+  const rounded = Number(value.toFixed(4));
+
+  return String(Object.is(rounded, -0) ? 0 : rounded);
+}
+
+/**
+ * Format a document color for idiomatic React/Tailwind output: uppercase `#RRGGBB` or `#RRGGBBAA`
+ * for sRGB paints, and preserved wide-gamut CSS syntax for Display P3 and OKLCH.
+ */
+export function formatExportColor(color: Color, opacity = 1): string {
+  const clamped = Math.max(0, Math.min(1, opacity));
+
+  if (colorSpaceOf(color) === "srgb") {
+    const hex = color.toUpperCase();
+
+    if (Math.abs(clamped - 1) < EPSILON) return hex;
+
+    const alpha = Math.round(clamped * 255)
+      .toString(16)
+      .padStart(2, "0")
+      .toUpperCase();
+
+    return hex + alpha;
+  }
+
+  return formatCssColor(color, clamped);
+}
+
+/** Format a color bound to a document color token while keeping its CSS variable reference and fallback. */
+export function exportTokenColor(color: Color, tokenId: ColorTokenId, opacity = 1): string {
+  const fallback = formatExportColor(color, 1);
+  const variable = "var(--color-" + tokenId + ", " + fallback + ")";
+  const clamped = Math.max(0, Math.min(1, opacity));
+
+  if (Math.abs(clamped - 1) < EPSILON) return variable;
+
+  return (
+    "color-mix(in " +
+    colorSpaceOf(color) +
+    ", " +
+    variable +
+    " " +
+    cleanPercent(clamped * 100) +
+    "%, transparent)"
+  );
+}
+
+function gradientGeometry(gradient: Gradient): string {
+  const mix = gradient.mix === undefined ? "" : " in " + gradient.mix;
+
+  if (gradient.kind === "linear") return String(gradient.angle) + "deg" + mix;
+  const center = " at " + String(gradient.x) + "% " + String(gradient.y) + "%";
+
+  if (gradient.kind === "conic") return "from " + String(gradient.angle) + "deg" + center + mix;
+
+  const size = isSizedRadial(gradient)
+    ? "ellipse " + String(gradient.radius.x) + "% " + String(gradient.radius.y) + "%"
+    : gradient.contour;
+
+  return size + center + mix;
+}
+
+/** Format a gradient paint using uppercase `#RRGGBB` / `#RRGGBBAA` stops and exact canvas geometry. */
+export function exportGradientCss(gradient: Gradient, opacity = 1): string {
+  const items: string[] = [gradientGeometry(gradient)];
+
+  for (let index = 0; index < gradient.stops.length; index++) {
+    const stop = gradient.stops[index];
+
+    if (stop === undefined) continue;
+    items.push(
+      formatExportColor(stop.color, stop.opacity * opacity) + " " + String(stop.position) + "%",
+    );
+    const next = gradient.stops[index + 1];
+
+    if (stop.hint !== undefined && next !== undefined) {
+      const middle = (stop.position + next.position) / 2;
+
+      if (Math.abs(stop.hint - middle) > EPSILON) items.push(String(stop.hint) + "%");
+    }
+  }
+
+  return gradient.kind + "-gradient(" + items.join(", ") + ")";
+}
+
+/** Format visible box shadows with `#RRGGBBAA` colors and omitted zero spread. */
+export function exportShadowCss(
+  shadows: Layer["shadows"],
+  shadowType: Layer["shadowType"],
+): string | undefined {
+  const list = (shadowType === "drop" ? shadows?.filter((s) => s.inset) : shadows)?.filter(
+    (s) => s.visible,
+  );
+
+  if (list === undefined || list.length === 0) return undefined;
+
+  return list
+    .map((shadow) => {
+      const lengths =
+        shadow.spread === 0
+          ? [shadow.x, shadow.y, shadow.blur]
+          : [shadow.x, shadow.y, shadow.blur, shadow.spread];
+
+      return (
+        formatExportColor(shadow.color, shadow.opacity) +
+        " " +
+        lengths.map((value) => String(value) + "px").join(" ") +
+        (shadow.inset ? " inset" : "")
+      );
+    })
+    .join(", ");
+}
+
+/** Format layer `filter` combining drop shadows (in `#RRGGBBAA`) and ordered layer filters. */
+export function exportLayerFilterCss(
+  layer: Pick<Layer, "shadows" | "shadowType" | "filters">,
+): string | undefined {
+  const drops = dropShadows(layer).map(
+    (shadow) =>
+      "drop-shadow(" +
+      formatExportColor(shadow.color, shadow.opacity) +
+      " " +
+      [shadow.x, shadow.y, shadow.blur].map((value) => String(value) + "px").join(" ") +
+      ")",
+  );
+
+  const dropCss = drops.length > 0 ? drops.join(" ") : undefined;
+  const filterCss = formatFilterCss(layer.filters, "layer");
+  const parts = [dropCss, filterCss].filter((value): value is string => value !== undefined);
+
+  return parts.length === 0 ? undefined : parts.join(" ");
+}
+
+/** Formatted outline declarations emitted for idiomatic React/Tailwind export. */
+export type ExportedOutlineCss = {
+  readonly outline?: string;
+  readonly outlineOffset?: string;
+};
+
+/** Format visible outline declarations with uppercase hex color. */
+export function exportOutlineCss(outline: Layer["outline"]): ExportedOutlineCss {
+  const line = visibleOutline(outline);
+
+  if (line === undefined) return {};
+
+  const value =
+    String(line.width) +
+    "px " +
+    (line.style ?? "solid") +
+    " " +
+    formatExportColor(line.color, line.opacity ?? 1);
+
+  const offset = line.offset ?? 0;
+
+  return offset === 0
+    ? { outline: value }
+    : { outline: value, outlineOffset: String(offset) + "px" };
+}

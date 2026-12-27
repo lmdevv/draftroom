@@ -94,7 +94,7 @@ test("restore panels to rename a selected layer and keep the saved page camera",
   await button(page, "FORMA").click();
   await page.keyboard.press("Control+Period");
   await page.keyboard.press("Control+r");
-  await expect(page.getByLabel("Layer name")).toBeFocused();
+  await expect(page.getByLabel("Rename layer")).toBeFocused();
   expect(await poster.boundingBox()).toEqual(before);
 });
 

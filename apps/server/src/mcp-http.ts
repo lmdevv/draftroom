@@ -446,6 +446,7 @@ export function createRemoteMcpController(ctx: McpHttpContext): RemoteMcpControl
         color: AGENT_COLOR,
         role: grant.role,
         canComment: true,
+        identity: "personal",
       },
       {
         opId: { clientId: ClientId.make("mcp:" + grant.credentialId), seq },

@@ -1,5 +1,6 @@
 import "./comments.css";
 import { useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { Effect } from "effect";
 import {
   type Camera,
   type CommentAnchor,
@@ -16,7 +17,10 @@ import { CommentLightbox } from "./comment-lightbox.tsx";
 import { CommentPins } from "./comment-pins.tsx";
 import { commentStore, type CommentStoreSnapshot } from "./comment-store.ts";
 import { CommentThreadPopover } from "./comment-thread-popover.tsx";
+import { writeClipboardText } from "./copy-layer.ts";
 import { indexScene } from "./geometry.ts";
+import type { MenuAnchor } from "./menu.tsx";
+import { session } from "./session.ts";
 
 /** Draft composer anchor created when clicking the canvas with the Comment tool. */
 export interface PendingCommentComposer {
@@ -38,9 +42,12 @@ type CommentOverlayProps = {
   readonly commentsHidden: boolean;
   readonly showResolved: boolean;
   readonly activeThreadId: CommentThreadId | null;
+  readonly openMenuThreadId: CommentThreadId | null;
+  readonly suppressPopoverEscape: boolean;
   readonly pendingComposer: PendingCommentComposer | null;
   readonly resolvedToast: ResolvedCommentToast | null;
   readonly onSelectThread: (threadId: CommentThreadId) => void;
+  readonly onOpenThreadMenu: (threadId: CommentThreadId, anchor: MenuAnchor) => void;
   readonly onCloseThread: () => void;
   readonly onSubmitComposer: (
     anchor: CommentAnchor,
@@ -52,6 +59,58 @@ type CommentOverlayProps = {
   readonly onUndoResolved: (threadId: CommentThreadId) => void;
   readonly onDismissToast: () => void;
 };
+
+/** Show a comment warning, with the text that could not be sent when there is any. */
+function CommentNotice({
+  notice,
+  unsentText,
+}: {
+  readonly notice: string | null;
+  readonly unsentText: string | null;
+}): ReactElement | null {
+  if (notice === null && unsentText === null) return null;
+
+  return (
+    <div className="comment-toast comment-notice" data-testid="comment-notice" role="alert">
+      <div className="comment-notice-body">
+        {notice === null ? null : <span>{notice}</span>}
+        {unsentText === null ? null : (
+          <>
+            <span>Your unsent text:</span>
+            <textarea readOnly aria-label="Unsent comment text" rows={3} value={unsentText} />
+          </>
+        )}
+      </div>
+      {unsentText === null ? null : (
+        <button
+          type="button"
+          className="comment-toast-undo"
+          onClick={() => {
+            void Effect.runPromise(
+              writeClipboardText(unsentText).pipe(
+                Effect.match({
+                  onSuccess: () => session.reportNotice("Copied the unsent comment text"),
+                  onFailure: () =>
+                    session.reportNotice("Clipboard unavailable. Select the text to copy it."),
+                }),
+              ),
+            );
+          }}
+        >
+          Copy text
+        </button>
+      )}
+      <button
+        type="button"
+        className="comment-toast-undo"
+        aria-label="Dismiss comment error"
+        onClick={() => commentStore.clearNotice()}
+      >
+        ×
+      </button>
+    </div>
+  );
+}
 
 /**
  * Coordinates canvas comment pins, new-comment composer, open thread popover,
@@ -66,9 +125,12 @@ export function CommentOverlay({
   commentsHidden,
   showResolved,
   activeThreadId,
+  openMenuThreadId,
+  suppressPopoverEscape,
   pendingComposer,
   resolvedToast,
   onSelectThread,
+  onOpenThreadMenu,
   onCloseThread,
   onSubmitComposer,
   onCancelComposer,
@@ -153,7 +215,7 @@ export function CommentOverlay({
       return;
     }
 
-    commentStore.markThreadRead(activeId, activeUpdatedAt);
+    commentStore.markThreadSeen(activeId, activeUpdatedAt);
   }, [activeId, activeStatus, activeUpdatedAt, showResolved, onCloseThread]);
 
   const stageWidth = stage?.clientWidth ?? 960;
@@ -169,7 +231,7 @@ export function CommentOverlay({
         showResolved={showResolved}
         activeThreadId={activeThreadId}
         selfAuthorId={commentsState.selfAuthorId}
-        readTimestamps={commentsState.readTimestamps}
+        readState={commentsState.readState}
         onSelectThread={onSelectThread}
       />
 
@@ -199,6 +261,9 @@ export function CommentOverlay({
           selfAuthorId={commentsState.selfAuthorId}
           role={commentsState.role}
           canComment={commentsState.canComment}
+          threadMenuOpen={openMenuThreadId === activeItem.thread.id}
+          suppressEscape={suppressPopoverEscape}
+          onOpenThreadMenu={onOpenThreadMenu}
           onReply={(threadId, body, attachments) =>
             commentStore.addReply(threadId, body, attachments)
           }
@@ -222,22 +287,16 @@ export function CommentOverlay({
           }}
           onOpenLightbox={(attachments, index) => setLightbox({ attachments, index })}
           onClose={onCloseThread}
+          onRemoved={(threadId, typed) => {
+            // Leaving the room or file closes the card too, but deletes nothing.
+            if (commentStore.getSnapshot().scope === commentsState.scope) {
+              commentStore.reportOpenThreadGone(threadId, typed);
+            }
+          }}
         />
       )}
 
-      {commentsState.notice === null ? null : (
-        <div className="comment-toast comment-notice" data-testid="comment-notice" role="alert">
-          <span>{commentsState.notice}</span>
-          <button
-            type="button"
-            className="comment-toast-undo"
-            aria-label="Dismiss comment error"
-            onClick={() => commentStore.clearNotice()}
-          >
-            ×
-          </button>
-        </div>
-      )}
+      <CommentNotice notice={commentsState.notice} unsentText={commentsState.unsentText} />
 
       {resolvedToast === null ? null : (
         <output className="comment-toast" data-testid="comment-resolved-toast" aria-live="polite">

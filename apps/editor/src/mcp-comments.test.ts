@@ -221,4 +221,49 @@ describe("MCP comment tools", () => {
       ),
     ).toBe(true);
   });
+
+  it("does not list or return threads removed by DeleteThread", async () => {
+    const design = makeDesign();
+    const store = new CommentStore();
+    store.loadOpenedFileComments(FileId.make("mcp-delete-file"), []);
+
+    const t1 = store.createThread({
+      anchor: { kind: "page", pageId: PageId.make("p1"), x: 20, y: 30 },
+      body: "Delete me",
+      attachments: [],
+    });
+
+    const t2 = store.createThread({
+      anchor: { kind: "page", pageId: PageId.make("p2"), x: 40, y: 50 },
+      body: "Keep me",
+      attachments: [],
+    });
+
+    expect(t1.ok && t2.ok).toBe(true);
+
+    if (!t1.ok || !t2.ok) return;
+
+    expect(store.deleteThread(t1.threadId).ok).toBe(true);
+
+    const listed = listCommentThreads(design, store.getSnapshot().threads, {});
+    expect(listed.total).toBe(1);
+    expect(JSON.stringify(listed)).not.toContain(t1.threadId);
+    expect(JSON.stringify(listed)).toContain(t2.threadId);
+
+    const missingGet = await Effect.runPromise(
+      Effect.isFailure(
+        getCommentThread(design, store.getSnapshot().threads, { threadId: t1.threadId }),
+      ),
+    );
+
+    expect(missingGet).toBe(true);
+
+    const missingStatus = await Effect.runPromise(
+      Effect.isFailure(
+        setCommentThreadStatus(store, { threadId: t1.threadId, status: "resolved" }),
+      ),
+    );
+
+    expect(missingStatus).toBe(true);
+  });
 });

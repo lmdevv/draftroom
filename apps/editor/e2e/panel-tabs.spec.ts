@@ -126,8 +126,8 @@ test("Components turns a frame into a component and Theme starts with a small se
   const raw = await savedText(page);
   const design = await Effect.runPromise(readDesign(raw ?? ""));
   expect(design.colorTokens).toHaveLength(6);
-  expect(design.numberVariables).toHaveLength(4);
   expect(design.typographyTokens).toHaveLength(3);
+  expect(new Set(design.themeTokens?.map((token) => token.kind)).size).toBe(10);
 
   await button(page, "Undo").click();
   await expect.poll(() => savedText(page)).toBe(saved);

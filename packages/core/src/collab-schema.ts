@@ -9,8 +9,13 @@ import {
   NumberVariableId,
   SlotOverridesSchema,
   type SlotNumberProperty,
+  type SlotTokenProperty,
   ThemeMode,
   ThemeModeId,
+  ThemeToken,
+  ThemeTokenId,
+  themeTokenKinds,
+  themeTokenValueSchemas,
   TypographyToken,
   TypographyTokenId,
 } from "./model.ts";
@@ -22,10 +27,12 @@ import {
   CommentAction,
   CommentAuthorId,
   CommentAuthorSnapshot,
+  CommentIdentity,
   CommentRejectReason,
   CommentSeq,
   CommentThread,
 } from "./comments.ts";
+import { RoomVersion } from "./room-version.ts";
 
 /** Stable identifier for a collaborating browser tab or MCP client. */
 export const ClientId = Schema.NonEmptyString.check(Schema.isMaxLength(128)).pipe(
@@ -152,6 +159,30 @@ const numberOverrides = Schema.Array(
   Schema.Struct({ modeId: ThemeModeId, value: NumberVariable.fields.value }),
 );
 
+const themeTokenValue = Schema.Union(
+  themeTokenKinds.map((kind) =>
+    Schema.Struct({
+      kind: Schema.Literal(kind),
+      value: themeTokenValueSchemas[kind],
+    }),
+  ),
+);
+
+const themeTokenOverrides = Schema.Union(
+  themeTokenKinds.map((kind) =>
+    Schema.Struct({
+      kind: Schema.Literal(kind),
+      overrides: Schema.Array(
+        Schema.Struct({ modeId: ThemeModeId, value: themeTokenValueSchemas[kind] }),
+      ),
+    }),
+  ),
+);
+
+export type ThemeTokenValuePayload = typeof themeTokenValue.Type;
+
+export type ThemeTokenOverridesPayload = typeof themeTokenOverrides.Type;
+
 /** Optional top-level Layer fields that can be explicitly unset (omitted). */
 export const optionalLayerFields = [
   "componentId",
@@ -169,9 +200,11 @@ export const optionalLayerFields = [
   "fillStack",
   "fillEnabled",
   "fillOpacity",
+  "fillBlendMode",
   "fillToken",
   "themeMode",
   "numberBindings",
+  "tokenBindings",
   "border",
   "rectangleCorners",
   "textStroke",
@@ -294,11 +327,19 @@ export const LayerFieldSet = Schema.Union([
     field: Schema.Literal("fillOpacity"),
     value: layerBodyFields.fillOpacity.schema,
   }),
+  Schema.Struct({
+    field: Schema.Literal("fillBlendMode"),
+    value: layerBodyFields.fillBlendMode.schema,
+  }),
   Schema.Struct({ field: Schema.Literal("fillToken"), value: layerBodyFields.fillToken.schema }),
   Schema.Struct({ field: Schema.Literal("themeMode"), value: layerBodyFields.themeMode.schema }),
   Schema.Struct({
     field: Schema.Literal("numberBindings"),
     value: layerBodyFields.numberBindings.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("tokenBindings"),
+    value: layerBodyFields.tokenBindings.schema,
   }),
   Schema.Struct({ field: Schema.Literal("border"), value: layerBodyFields.border.schema }),
   Schema.Struct({ field: Schema.Literal("textStroke"), value: layerBodyFields.textStroke.schema }),
@@ -429,6 +470,28 @@ const overrideLinkKeys = [
 /** Register key of one variable link in a component override. */
 export type OverrideLinkKey = (typeof overrideLinkKeys)[number];
 
+/** Registers for the typed token that each overridden property follows. */
+const overrideTokenKeys = [
+  "tokenBindings.opacity",
+  "tokenBindings.fillOpacity",
+  "tokenBindings.radius",
+  "tokenBindings.topLeft",
+  "tokenBindings.topRight",
+  "tokenBindings.bottomRight",
+  "tokenBindings.bottomLeft",
+  "tokenBindings.padding",
+  "tokenBindings.gap",
+  "tokenBindings.lineGap",
+  "tokenBindings.fontFamily",
+  "tokenBindings.fontWeight",
+  "tokenBindings.fontSize",
+  "tokenBindings.lineHeight",
+  "tokenBindings.letterSpacing",
+] as const;
+
+/** Register key of one typed token link in a component override. */
+export type OverrideTokenKey = (typeof overrideTokenKeys)[number];
+
 /** Granular per-slot, per-property write for concurrent instance override merging. */
 export const LayerOverrideFieldSet = Schema.Union([
   Schema.Struct({ field: Schema.Literal("text"), value: textOverrideValue }),
@@ -465,6 +528,7 @@ export const LayerOverrideFieldSet = Schema.Union([
   Schema.Struct({ field: Schema.Literal("layout.wrap"), value: layoutOverrideFields.wrap.schema }),
   Schema.Struct({ field: Schema.Literal("layout.grid"), value: layoutOverrideFields.grid.schema }),
   Schema.Struct({ field: Schema.Literals(overrideLinkKeys), value: NumberVariableId }),
+  Schema.Struct({ field: Schema.Literals(overrideTokenKeys), value: ThemeTokenId }),
 ]);
 
 export type LayerOverrideFieldSet = typeof LayerOverrideFieldSet.Type;
@@ -490,6 +554,7 @@ const layerOverrideFieldKeys = [
   "layout.wrap",
   "layout.grid",
   ...overrideLinkKeys,
+  ...overrideTokenKeys,
 ] as const;
 
 export type LayerOverrideFieldKey = (typeof layerOverrideFieldKeys)[number];
@@ -497,9 +562,13 @@ export type LayerOverrideFieldKey = (typeof layerOverrideFieldKeys)[number];
 const LayerOverrideFieldKeySchema = Schema.Literals(layerOverrideFieldKeys);
 
 type ExpectedOverrideKeys =
-  | Exclude<keyof typeof SlotOverridesSchema.Type, "runs" | "layout" | "numberBindings">
+  | Exclude<
+      keyof typeof SlotOverridesSchema.Type,
+      "runs" | "layout" | "numberBindings" | "tokenBindings"
+    >
   | `layout.${keyof LayoutOverrides}`
-  | `numberBindings.${SlotNumberProperty}`;
+  | `numberBindings.${SlotNumberProperty}`
+  | `tokenBindings.${SlotTokenProperty}`;
 
 type OverrideFieldSchemaProof = RequireAllTrue<{
   readonly overrideKeysMatchModel: ExactEqual<LayerOverrideFieldKey, ExpectedOverrideKeys>;
@@ -521,6 +590,73 @@ export const allLayerOverrideFields = verifiedOverrideKeys(
   { overrideKeysMatchModel: true, overrideFieldSetMatchesKeys: true },
   layerOverrideFieldKeys,
 );
+
+/** Stable name of one paint on a layer. It exists only in the shared room, not in the document. */
+export const FillId = Schema.NonEmptyString.check(Schema.isMaxLength(192)).pipe(
+  Schema.brand("FillId"),
+);
+
+export type FillId = typeof FillId.Type;
+
+const {
+  fill: fillField,
+  fillEnabled: fillEnabledField,
+  fillOpacity: fillOpacityField,
+  fillBlendMode: fillBlendModeField,
+  fillToken: fillTokenField,
+} = layerBodyFields;
+
+/** One paint as a layer's own fill fields hold it. Only that paint can follow a color token. */
+export const StoredFill = Schema.Struct({
+  fill: fillField,
+  fillEnabled: fillEnabledField,
+  fillOpacity: fillOpacityField,
+  fillBlendMode: fillBlendModeField,
+  fillToken: fillTokenField,
+});
+
+export type StoredFill = typeof StoredFill.Type;
+
+/** Single-field write to one paint. Null clears the field. */
+export const FillWrite = Schema.Union([
+  Schema.Struct({ field: Schema.Literal("fill"), value: fillField }),
+  Schema.Struct({
+    field: Schema.Literal("fillEnabled"),
+    value: Schema.NullOr(fillEnabledField.schema),
+  }),
+  Schema.Struct({
+    field: Schema.Literal("fillOpacity"),
+    value: Schema.NullOr(fillOpacityField.schema),
+  }),
+  Schema.Struct({
+    field: Schema.Literal("fillBlendMode"),
+    value: Schema.NullOr(fillBlendModeField.schema),
+  }),
+  Schema.Struct({
+    field: Schema.Literal("fillToken"),
+    value: Schema.NullOr(fillTokenField.schema),
+  }),
+]);
+
+export type FillWrite = typeof FillWrite.Type;
+
+const fillTarget = { id: LayerId, fill: FillId };
+
+/** Changes to one paint of a layer, addressed by its identity instead of its position. */
+export const FillOp = Schema.Union([
+  Schema.Struct({
+    op: Schema.Literal("layer.fill.add"),
+    ...fillTarget,
+    order: OrderKey,
+    paint: StoredFill,
+  }),
+  Schema.Struct({ op: Schema.Literal("layer.fill.remove"), ...fillTarget }),
+  Schema.Struct({ op: Schema.Literal("layer.fill.restore"), ...fillTarget }),
+  Schema.Struct({ op: Schema.Literal("layer.fill.order"), ...fillTarget, value: OrderKey }),
+  Schema.Struct({ op: Schema.Literal("layer.fill.set"), ...fillTarget, write: FillWrite }),
+]);
+
+export type FillOp = typeof FillOp.Type;
 
 /** One atomic LWW register write or entity lifecycle mutation in a `SyncPatch`. */
 export const PatchOp = Schema.Union([
@@ -682,6 +818,43 @@ export const PatchOp = Schema.Union([
     value: OrderKey,
   }),
 
+  // ThemeToken registers
+  Schema.Struct({
+    op: Schema.Literal("themeToken.create"),
+    token: ThemeToken,
+    order: OrderKey,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("themeToken.alive"),
+    id: ThemeTokenId,
+    value: Schema.Boolean,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("themeToken.name"),
+    id: ThemeTokenId,
+    value: ColorToken.fields.name,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("themeToken.alias"),
+    id: ThemeTokenId,
+    value: Schema.NullOr(ThemeTokenId),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("themeToken.value"),
+    id: ThemeTokenId,
+    value: themeTokenValue,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("themeToken.overrides"),
+    id: ThemeTokenId,
+    value: Schema.NullOr(themeTokenOverrides),
+  }),
+  Schema.Struct({
+    op: Schema.Literal("themeToken.order"),
+    id: ThemeTokenId,
+    value: OrderKey,
+  }),
+
   // Layer registers
   Schema.Struct({
     op: Schema.Literal("layer.create"),
@@ -713,6 +886,7 @@ export const PatchOp = Schema.Union([
     slot: LayerId,
     field: LayerOverrideFieldKeySchema,
   }),
+  ...FillOp.members,
 ]);
 
 export type PatchOp = typeof PatchOp.Type;
@@ -811,6 +985,27 @@ export const NumberVariableRecord = Schema.Struct({
 
 export type NumberVariableRecord = typeof NumberVariableRecord.Type;
 
+export const ThemeTokenRecord = Schema.Struct({
+  id: ThemeTokenId,
+  alive: Schema.Boolean,
+  token: ThemeToken,
+  order: OrderKey,
+});
+
+export type ThemeTokenRecord = typeof ThemeTokenRecord.Type;
+
+const fillPlace = { id: FillId, order: OrderKey };
+
+/** A removed paint. It keeps taking edits, so an undo brings back the newest version. */
+export const RemovedFill = Schema.Struct({
+  ...fillPlace,
+  paint: StoredFill,
+  /** The paint was the layer's own fill, which an undo makes it again. */
+  primary: Schema.optionalKey(Schema.Literal(true)),
+});
+
+export type RemovedFill = typeof RemovedFill.Type;
+
 export const LayerRecord = Schema.Struct({
   id: LayerId,
   alive: Schema.Boolean,
@@ -819,6 +1014,15 @@ export const LayerRecord = Schema.Struct({
   order: OrderKey,
   parentSeq: ServerSeq,
   fields: LayerFieldsRecord,
+  /** Names and order of the paints in `fields`. Absent until someone edits the fill stack. */
+  fills: Schema.optionalKey(
+    Schema.Struct({
+      above: Schema.Array(Schema.Struct(fillPlace)),
+      primary: Schema.Struct(fillPlace),
+      below: Schema.Array(Schema.Struct(fillPlace)),
+      removed: Schema.Array(RemovedFill),
+    }),
+  ),
 });
 
 export type LayerRecord = typeof LayerRecord.Type;
@@ -834,6 +1038,7 @@ export const Replica = Schema.Struct({
   colorTokens: Schema.Record(ColorTokenId, ColorTokenRecord),
   typographyTokens: Schema.Record(TypographyTokenId, TypographyTokenRecord),
   numberVariables: Schema.Record(NumberVariableId, NumberVariableRecord),
+  themeTokens: Schema.optionalKey(Schema.Record(ThemeTokenId, ThemeTokenRecord)),
   layers: Schema.Record(LayerId, LayerRecord),
 });
 
@@ -985,6 +1190,9 @@ export const ServerMessage = Schema.TaggedUnion({
     snapshot: Schema.NullOr(Replica),
     patches: Schema.Array(ConfirmedPatch),
     peers: Schema.Array(PeerPresence),
+    /** The server's own version. Only sent to an app that stated one. */
+    roomVersion: Schema.optionalKey(RoomVersion),
+    commentIdentity: Schema.optionalKey(CommentIdentity),
   },
   RoleChanged: {
     role: AccessRole,

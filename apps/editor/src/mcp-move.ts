@@ -64,6 +64,8 @@ const moveOne = Effect.fn("mcp.moveOne")(function* (
   const branch = descendants(source, new Set([id]));
   let design = file;
 
+  const before = siblings[index]?.id ?? null;
+
   if (from !== to || layer.parent !== parent) {
     if (layer.parent !== parent) {
       const origin = yield* measureSheet(source, from.layers === live.layers ? stage : undefined);
@@ -82,7 +84,13 @@ const moveOne = Effect.fn("mcp.moveOne")(function* (
               children: new Map([...origin.scene.children, ...destination.scene.children]),
             };
 
-      const command = relocate(scene, id, parent, { x: 0, y: 0 });
+      const command = relocate(
+        scene,
+        id,
+        parent,
+        { x: 0, y: 0 },
+        from === to ? { before } : undefined,
+      );
 
       if (command === null) return yield* reject("Invalid parent");
 
@@ -96,11 +104,13 @@ const moveOne = Effect.fn("mcp.moveOne")(function* (
         dest = yield* commit(dest, {
           kind: "add",
           layers: moved.layers.filter((item) => branch.has(item.id)),
+          before,
         });
     } else {
       dest = yield* commit(dest, {
         kind: "add",
         layers: source.layers.filter((item) => branch.has(item.id)),
+        before,
       });
     }
 
@@ -113,12 +123,12 @@ const moveOne = Effect.fn("mcp.moveOne")(function* (
 
       design = replaceLayers(file, from.id, remaining.layers);
     }
+  } else {
+    dest = yield* commit(dest, { kind: "insert", id, before });
   }
 
-  const sorted = yield* commit(dest, { kind: "insert", id, before: siblings[index]?.id ?? null });
-
   return {
-    design: replaceLayers(design, to.id, sorted.layers),
+    design: replaceLayers(design, to.id, dest.layers),
     previous: layer.parent ?? sourceRoot,
     resolved: { nodeId: id, parentId: parent ?? destRoot, index },
   };

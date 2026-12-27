@@ -41,7 +41,9 @@ type ParentResize = {
 /** Scale an unpinned child proportionally when its enclosing group container resizes. */
 function scaleInGroup(layer: Layer, parent: ParentResize): Layer {
   const width =
-    layer.numberBindings?.width === undefined && parent.scaleX !== 1
+    layer.numberBindings?.width === undefined &&
+    layer.tokenBindings?.width === undefined &&
+    parent.scaleX !== 1
       ? constrained(layer.width * parent.scaleX, layer.widthSizing)
       : layer.width;
 
@@ -93,7 +95,10 @@ export function updateLayers(source: readonly Layer[], update: (layer: Layer) =>
           ...layer,
           x: across.origin,
           y: down.origin,
-          width: layer.numberBindings?.width === undefined ? across.length : layer.width,
+          width:
+            layer.numberBindings?.width === undefined && layer.tokenBindings?.width === undefined
+              ? across.length
+              : layer.width,
           height: layer.numberBindings?.height === undefined ? down.length : layer.height,
         };
       } else if (parent.group && (parent.scaleX !== 1 || parent.scaleY !== 1)) {

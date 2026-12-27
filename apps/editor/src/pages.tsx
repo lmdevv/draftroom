@@ -128,14 +128,6 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
     }
   }
 
-  function cancelRename(pageId: PageId) {
-    if (renameHandledRef.current) return;
-
-    renameHandledRef.current = true;
-    restoreFocusIdRef.current = pageId;
-    setEditingId(null);
-  }
-
   useLayoutEffect(() => {
     if (editingId !== null) {
       const input = inputRef.current;
@@ -248,12 +240,9 @@ export function Pages({ design, change, onCopyLink, readOnly = false }: PagesPro
 
     if (event.nativeEvent.isComposing) return;
 
-    if (event.key === "Enter") {
+    if (event.key === "Enter" || event.key === "Escape") {
       event.preventDefault();
       commitRename(page, true);
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      cancelRename(page.id);
     }
   }
 
