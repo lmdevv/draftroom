@@ -1680,6 +1680,9 @@ function diffLayerContent(
     ops.push({ op: "layer.fill.set", id, fill: ownFill, write: opacityLink });
 }
 
+/** The layer that needed no write to a stored record. Comparing the two again would find nothing. */
+const settledLayers = new WeakMap<LayerRecord, Layer>();
+
 /**
  * Compute a minimal `SyncPatch` transforming `before` into `after`, preserving existing
  * fractional order keys wherever siblings remain in relative order.
@@ -1853,7 +1856,6 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
         const order = planned.get(layer.id);
 
         if (order === undefined) continue;
-        const nextFields = layerToFields(layer, filledSlots);
         const stored = before.layers[layer.id];
         const prev = stored === undefined ? undefined : shown.onLayer(stored);
 
@@ -1864,7 +1866,7 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
             pageId: page.id,
             parent,
             order,
-            fields: nextFields,
+            fields: layerToFields(layer, filledSlots),
           });
           continue;
         }
@@ -1877,7 +1879,18 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
 
         if (prev.order !== order) ops.push({ op: "layer.order", id: layer.id, value: order });
 
-        diffLayerContent(prev, nextFields, shown, opId, ops);
+        // Only then do the fields of the two decide alone, without tokens or other layers.
+        const alone =
+          prev === stored &&
+          prev.fields.overrides === undefined &&
+          layer.overrides === undefined &&
+          !filledSlots.has(layer.id);
+
+        if (alone && settledLayers.get(prev) === layer) continue;
+        const written = ops.length;
+        diffLayerContent(prev, layerToFields(layer, filledSlots), shown, opId, ops);
+
+        if (alone && ops.length === written) settledLayers.set(prev, layer);
       }
     }
   }
@@ -2851,6 +2864,33 @@ function sanitizeLayerFields(
   return layer;
 }
 
+type Sanitized = { readonly layer: Layer; readonly knowsMode: boolean };
+
+const sanitizedLayers = new WeakMap<LayerFieldsRecord, Sanitized>();
+
+/**
+ * Read a stored layer. The same fields in the same place give the same object, so that a change to
+ * one layer of a room does not look like a change to all of them.
+ */
+function layerFromFields(
+  id: LayerId,
+  parent: LayerId | null,
+  fields: LayerFieldsRecord,
+  validModeIds: ReadonlySet<ThemeModeId>,
+): Layer {
+  const { themeMode } = fields;
+  const knowsMode = themeMode != null && validModeIds.has(themeMode);
+  const known = sanitizedLayers.get(fields);
+
+  if (known?.knowsMode === knowsMode && known.layer.id === id && known.layer.parent === parent)
+    return known.layer;
+
+  const layer = sanitizeLayerFields(id, parent, fields, validModeIds);
+  sanitizedLayers.set(fields, { layer, knowsMode });
+
+  return layer;
+}
+
 /**
  * One person can pick a Relative size while another fits the stack around it. Nothing measures a
  * room, so the stack takes its saved size, which is the same for everybody.
@@ -3653,7 +3693,7 @@ export function normalizeReplica(
         ordered.push(
           cachedLayer !== undefined && cachedLayer.parent === parent
             ? cachedLayer
-            : sanitizeLayerFields(rec.id, parent, rec.fields, validModeIds),
+            : layerFromFields(rec.id, parent, rec.fields, validModeIds),
         );
         visit(rec.id);
       }

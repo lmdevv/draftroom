@@ -778,7 +778,7 @@ The Theme tab shows every token in one list with search, foldable groups and a w
 
 The review found keys that reached the canvas, drafts lost on Escape, saves that overwrote another person's change, slow parsing and lost values on paste. These are fixed. A paste of 256 KB of empty blocks took 7.4 seconds and now takes 22 ms. Pasting over 2,000 tokens on 5,000 layers took 4.3 seconds and now takes 34 ms. A normal paste of 2,000 tokens went from 26 to 202 ms, because complete tokens are now checked.
 
-Known gaps: color tokens hold opaque colors only. CSS without Draftroom's comment restores values, not links, modes or type styles, and an unknown font in it is taken for a Google font. A help line on the canvas that starts with a known prefix, such as `--text-`, is read as a token. Moving one layer in a file with 5,000 layers takes about 1.5 seconds on a test machine, before and after this change.
+Known gaps: color tokens hold opaque colors only. CSS without Draftroom's comment restores values, not links, modes or type styles, and an unknown font in it is taken for a Google font. A help line on the canvas that starts with a known prefix, such as `--text-`, is read as a token.
 
 Tests: [list](../apps/editor/e2e/theme-tab.spec.ts), [keyboard](../apps/editor/e2e/theme-tab-focus.spec.ts), [window](../apps/editor/e2e/theme-tab-window.spec.ts), [two people](../apps/editor/e2e/theme-tab-room.spec.ts) and [paste](../packages/core/src/token-paste.test.ts).
 
@@ -831,6 +831,14 @@ Holding Shift with the eyedropper adds colors to a gradient until a plain click 
 Shadows have no names in the file, so moving a shadow still closes its color picker. A comparison with Paper is pending.
 
 Tests: [paint-order-and-dropper.spec.ts](../apps/editor/e2e/paint-order-and-dropper.spec.ts), [fill-order-room.spec.ts](../apps/editor/e2e/fill-order-room.spec.ts), [fill-ids.test.ts](../apps/editor/src/fill-ids.test.ts) and [eyedropper-targets.test.ts](../apps/editor/src/eyedropper-targets.test.ts).
+
+## Large files
+
+With 5,000 layers, an edit keeps the page busy 2.6 to 7.7 times less than before, alone and in a room, not counting the layer list. Only changed layers are checked, written and compared. Unchanged layers stay the same objects, so the canvas skips them and undo steps share them. After 90 edits the page uses 25 MB instead of 70 MB. Saving still happens at once, with every check of the document. Random tests compare each shortcut with the full check.
+
+Known gaps: the layer list still draws every row, and a room is copied whole into browser storage after each confirmed edit.
+
+Tests: [checking](../packages/core/src/checked-sheet.test.ts), [writing](../packages/core/src/design-writer.test.ts), [rooms](../packages/core/src/room-reuse.test.ts) and [the saved room](../apps/editor/src/collab-storage.test.ts).
 
 ## Next
 

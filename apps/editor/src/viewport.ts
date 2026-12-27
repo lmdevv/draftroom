@@ -129,6 +129,17 @@ export function visibleWorldBounds(
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
+/** Nothing changes a layer in place, so its bounds hold for as long as the object exists. */
+const paintedBounds = new WeakMap<Layer, Box>();
+
+/** Bounds of a layer of the document. A pose made for one question is not worth keeping. */
+function knownPaintedBounds(layer: Layer): Box {
+  const known = paintedBounds.get(layer) ?? paintedLayerBounds(layer);
+  paintedBounds.set(layer, known);
+
+  return known;
+}
+
 /** Effects are painted before the layer turns, so their offsets turn with it. */
 function paintedLayerBounds(layer: Layer): Box {
   const painted = uprightBounds({ ...Struct.omit(layer, ["flipX", "flipY"]), rotation: 0 });
@@ -213,7 +224,7 @@ function mergeBounds(first: Box, second: Box): Box {
  * blurs, rotation, and descendants of unclipped frames (`overflow === "visible"`).
  */
 export function branchBounds(scene: Scene, root: Layer): Box {
-  let bounds = paintedLayerBounds(root);
+  let bounds = knownPaintedBounds(root);
 
   if (root.kind !== "Frame" || root.overflow !== "visible") return bounds;
 

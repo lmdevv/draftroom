@@ -1,4 +1,11 @@
-import { designSchema, fromSheet, readDesign, writeDesign, type DesignFile } from "@draftroom/core";
+import {
+  designSchema,
+  designWriter,
+  fromSheet,
+  readDesign,
+  writeDesign,
+  type DesignFile,
+} from "@draftroom/core";
 import { Effect, Schema } from "effect";
 import { changeFile, directory, firstFile, type Directory, FileId } from "./file-directory.ts";
 import { sample } from "./sample.ts";
@@ -41,6 +48,9 @@ function read() {
 }
 
 let saved: ReturnType<typeof read>;
+
+/** Every edit writes the open document again, so this one keeps the text of unchanged layers. */
+const writeOpenDesign = designWriter();
 
 /** Edits within this time share one write of the file list, which holds every other design. */
 const editTimeStepMs = 60_000;
@@ -119,7 +129,7 @@ export const saveFiles = Effect.fn("files.save")(function* (
   previous?: FileId,
 ) {
   const update = previous !== undefined;
-  const document = yield* writeDesign(design);
+  const document = yield* writeOpenDesign(design);
 
   const next =
     update || editTimeIsOld(files.current.updatedAt)

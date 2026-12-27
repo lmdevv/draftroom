@@ -59,6 +59,8 @@ type RoomDatabaseFormat<Room, Edit, OldRoom> = {
   readonly tab: Schema.Codec<TabQueue<Edit>, object>;
   readonly legacyRoom: Schema.Codec<OldRoom, object>;
   readonly legacyTab: Schema.Codec<LegacyTab<Edit>, object>;
+  /** Encode a snapshot as `room` does. For formats that can keep the work of the one before. */
+  readonly encodeRoom?: (record: Room) => object;
   readonly withServer: (record: OldRoom, server: string) => Room;
   readonly saveRoomFailed: string;
   readonly saveTabFailed: string;
@@ -158,7 +160,7 @@ function writeRecords(
 export function indexedDbRooms<Room extends ServerRoom, Edit, OldRoom>(
   format: RoomDatabaseFormat<Room, Edit, OldRoom>,
 ): RoomDatabase<Room, Edit> {
-  const encodeRoom = Schema.encodeSync(format.room);
+  const encodeRoom = format.encodeRoom ?? Schema.encodeSync(format.room);
   const decodeTab = Schema.decodeUnknownOption(format.tab, strict);
   const encodeTab = Schema.encodeSync(format.tab);
   const decodeLegacyTab = Schema.decodeUnknownOption(format.legacyTab, strict);

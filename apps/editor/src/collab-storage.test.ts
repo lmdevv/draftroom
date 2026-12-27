@@ -1,15 +1,22 @@
 import { describe, expect, it } from "vitest";
+import { Schema } from "effect";
 import {
+  applyPatch,
   ClientId,
   designToReplica,
+  diffReplica,
   fromSheet,
+  LayerId,
+  newLayer,
+  normalizeReplica,
   OperationSeq,
+  Replica,
   ROOM_VERSION,
   RoomId,
   ServerSeq,
   type SyncPatch,
 } from "@draftroom/core";
-import { createMemoryCollabStorage, openTabStorage } from "./collab-storage.ts";
+import { createMemoryCollabStorage, encodeRoomSnapshot, openTabStorage } from "./collab-storage.ts";
 import { createMemoryLockProvider } from "./room-database.ts";
 
 const roomId = RoomId.make("copied-room");
@@ -39,6 +46,54 @@ function legacyStorage(options?: { readonly failTabSaves?: () => string | null }
     },
   });
 }
+
+function saved(replica: Replica) {
+  return encodeRoomSnapshot({
+    ...first,
+    lastSeq: ServerSeq.make(3),
+    confirmed: replica,
+    copyVersion: ROOM_VERSION,
+  });
+}
+
+describe("the saved copy of a room", () => {
+  const box = { x: 0, y: 0, width: 10, height: 10 };
+  const layers = ["1", "b", "10", "2"].map((id) => newLayer(LayerId.make(id), "Frame", box));
+  let room = designToReplica(fromSheet({ version: 1, name: "Room", layers }));
+
+  it("is the same after an edit as when all of it is encoded", () => {
+    for (const x of [0, 5, 6]) {
+      const design = normalizeReplica(room);
+
+      const [page] = design.pages;
+      const moved = page.layers.map((layer) => (layer.id === "b" ? { ...layer, x } : layer));
+      const opId = { clientId: oldTab, seq: OperationSeq.make(x + 1) };
+      const edit = diffReplica(room, { ...design, pages: [{ ...page, layers: moved }] }, opId);
+      room = applyPatch(room, edit);
+
+      const whole = {
+        ...first,
+        lastSeq: 3,
+        confirmed: Schema.encodeSync(Replica)(room),
+        copyVersion: ROOM_VERSION,
+      };
+
+      expect(JSON.stringify(saved(room))).toBe(JSON.stringify(whole));
+    }
+  });
+
+  it("is refused when one layer record is broken", () => {
+    const record = room.layers[LayerId.make("b")];
+    expect(record).toBeDefined();
+
+    if (record === undefined) return;
+    const broken = { ...record, fields: { ...record.fields, x: Number.NaN } };
+
+    expect(() =>
+      saved({ ...room, layers: { ...room.layers, [LayerId.make("b")]: broken } }),
+    ).toThrow();
+  });
+});
 
 describe("offline edits of a room", () => {
   it("stay with the server they were made on", async () => {
