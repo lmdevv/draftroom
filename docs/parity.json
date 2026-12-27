@@ -1268,7 +1268,7 @@
         "productTest": "apps/editor/e2e/vector-hi-dpi.spec.ts",
         "parityComparison": null
       },
-      "notes": "Memoized LayerBranch rendering, world-viewport culling of offscreen root artboards (with offscreen measurement fallback), RAF-coalesced wheel and pointermove bursts, and DPR-aligned pixel grid hairlines keep 250-layer documents sharp at deviceScaleFactor 2 and responsive during pan, zoom and drag. Unit tests live in apps/editor/src/vector-rendering.test.ts. Direct Paper comparison remains pending."
+      "notes": "Memoized LayerBranch rendering, world-viewport culling of offscreen root artboards (with offscreen measurement fallback), RAF-coalesced wheel and pointermove bursts, and DPR-aligned pixel grid hairlines keep 250-layer documents sharp at deviceScaleFactor 2 and responsive during pan, zoom and drag. Unit tests live in apps/editor/src/vector-rendering.test.ts. Direct Paper comparison remains pending. An edit checks, saves, compares and draws only the layers it changed. With 5,000 layers and without the layer list, an ordinary edit keeps the page busy for about 40 to 95 ms, before 200 to 390 ms, and in a room for about 90 to 180 ms, before 370 to 630 ms. `pnpm --filter @draftroom/editor measure:edits` repeats the measurement, which includes the layer list."
     },
     {
       "id": "output.html-css-export",

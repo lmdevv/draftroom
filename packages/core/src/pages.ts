@@ -1,7 +1,7 @@
 import { validComponents, dropLostOverrideTokens, propagateComponents } from "./components.ts";
 import { validAliases } from "./aliases.ts";
 import { PageFill, samePageFill } from "./page-fill.ts";
-import { Array as Arr, Effect, Predicate, Schema, Struct } from "effect";
+import { Array as Arr, Effect, Exit, Predicate, Schema, Struct } from "effect";
 import {
   ColorToken,
   ThemeModeId,
@@ -380,6 +380,76 @@ export const readDesign = Effect.fn("design.read")(function* (encoded: string) {
 });
 
 export const writeDesign = Schema.encodeEffect(Schema.fromJsonString(design));
+
+const encodeHeader = Schema.encodeExit(designHeader);
+
+const layerText = Schema.encodeExit(Schema.fromJsonString(MigratedLayer));
+
+/**
+ * Write one version of a document after another, for example after every edit.
+ *
+ * Each call gives the same text or the same error as {@link writeDesign}, including every check of
+ * the document. Only the layers that are not in the previous version go through the schema, and the
+ * others keep their text. That holds one text per layer of one document, however many edits follow.
+ */
+export function designWriter(): typeof writeDesign {
+  let previous: ReadonlyMap<Layer, string> = new Map();
+
+  /** The text, or undefined for what the whole schema has to judge. */
+  function write(file: DesignFile): string | undefined {
+    const header = encodeHeader(file);
+
+    if (Exit.isFailure(header)) return undefined;
+    const written = new Map<Layer, string>();
+    const pages: string[] = [];
+
+    for (const [index, item] of file.pages.entries()) {
+      const texts: string[] = [];
+
+      for (const layer of item.layers) {
+        let text = previous.get(layer);
+
+        if (text === undefined) {
+          const encoded = layerText(layer);
+
+          if (Exit.isFailure(encoded)) return undefined;
+          text = encoded.value;
+        }
+
+        written.set(layer, text);
+        texts.push(text);
+      }
+
+      if (!validTree(item)) return undefined;
+      // The layers come last in a page.
+      pages.push(
+        JSON.stringify(header.value.pages[index]).slice(0, -1) +
+          ',"layers":[' +
+          texts.join(",") +
+          "]}",
+      );
+    }
+
+    if (!validDesignInvariants(file)) return undefined;
+    previous = written;
+
+    const fields = Object.entries(header.value).map(
+      ([key, value]) =>
+        JSON.stringify(key) +
+        ":" +
+        (key === "pages" ? "[" + pages.join(",") + "]" : JSON.stringify(value)),
+    );
+
+    return "{" + fields.join(",") + "}";
+  }
+
+  return (file, parseOptions) =>
+    Effect.suspend(() => {
+      const text = parseOptions === undefined ? write(file) : undefined;
+
+      return text === undefined ? writeDesign(file, parseOptions) : Effect.succeed(text);
+    });
+}
 
 /**
  * Serialize a design file together with optional local comment threads.

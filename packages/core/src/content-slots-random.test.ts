@@ -32,30 +32,9 @@ import {
   type SyncPatch,
 } from "./index.ts";
 import { reachableComponents } from "./components.ts";
+import { randomFrom, type Random } from "./random-layers.ts";
 import { stackBoxes } from "./stack-boxes.ts";
 import { applyMatrix, layerMatrix } from "./transforms.ts";
-
-/** The same seed always gives the same run, so a failure names the run to repeat. */
-function randomFrom(seed: number) {
-  let state = seed;
-
-  const next = () => {
-    state = (state + 0x6d2b79f5) | 0;
-    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296;
-  };
-
-  return {
-    below: (limit: number) => Math.floor(next() * limit),
-    chance: (share: number) => next() < share,
-    pick: <Item>(items: readonly Item[]): Item | undefined =>
-      items[Math.floor(next() * items.length)],
-  };
-}
-
-type Random = ReturnType<typeof randomFrom>;
 
 const id = (value: string) => LayerId.make(value);
 

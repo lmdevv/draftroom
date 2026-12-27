@@ -1,5 +1,14 @@
 import { Schema } from "effect";
-import { ClientId, Replica, RoomId, RoomVersion, ServerSeq, SyncPatch } from "@draftroom/core";
+import {
+  ClientId,
+  type LayerId,
+  LayerRecord,
+  Replica,
+  RoomId,
+  RoomVersion,
+  ServerSeq,
+  SyncPatch,
+} from "@draftroom/core";
 import {
   createMemoryRooms,
   indexedDbRooms,
@@ -28,6 +37,34 @@ const RoomSnapshotRecord = Schema.Struct({
 
 /** Room-level last confirmed replica snapshot persisted separately from per-tab pending queues. */
 type RoomSnapshotRecord = typeof RoomSnapshotRecord.Type;
+
+const encodeWhole = Schema.encodeSync(RoomSnapshotRecord);
+
+const encodeLayer = Schema.encodeSync(LayerRecord);
+
+/** Nothing changes a layer record in place, so its encoding holds for as long as the record exists. */
+const encodedLayers = new WeakMap<LayerRecord, typeof LayerRecord.Encoded>();
+
+/** Every confirmed edit saves the whole room again, so only the layers it changed are encoded. */
+export function encodeRoomSnapshot(record: RoomSnapshotRecord): typeof RoomSnapshotRecord.Encoded {
+  const { confirmed } = record;
+
+  if (confirmed === null) return encodeWhole(record);
+  const rest = encodeWhole({ ...record, confirmed: { ...confirmed, layers: {} } });
+
+  if (rest.confirmed === null) return rest;
+  const layers: [LayerId, typeof LayerRecord.Encoded][] = [];
+
+  for (const [id, layer] of Object.entries(confirmed.layers)) {
+    // Checking the record checks its own ID. A record under another name needs the whole schema.
+    if (layer.id !== id) return encodeWhole(record);
+    const encoded = encodedLayers.get(layer) ?? encodeLayer(layer);
+    encodedLayers.set(layer, encoded);
+    layers.push([layer.id, encoded]);
+  }
+
+  return { ...rest, confirmed: { ...rest.confirmed, layers: Object.fromEntries(layers) } };
+}
 
 /** Per-tab identity and unacknowledged pending patches (never stores the full confirmed replica). */
 const TabQueueRecord = Schema.Struct({
@@ -93,6 +130,7 @@ const defaultBackend: CollabStorageBackend = indexedDbRooms({
   name: "draftroom.collab.v3",
   legacyName: "draftroom.collab.v2",
   room: RoomSnapshotRecord,
+  encodeRoom: encodeRoomSnapshot,
   tab: TabQueueRecord,
   legacyRoom: LegacyRoomRecord,
   legacyTab: LegacyTabRecord,
