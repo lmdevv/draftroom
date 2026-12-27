@@ -19,7 +19,7 @@ import {
   type ConfirmedCommentEvent,
 } from "@draftroom/core";
 import { CollabClient } from "./collab-client.ts";
-import { createMemoryCollabStorage, createMemoryLockProvider } from "./collab-storage.ts";
+import { createMemoryCollabStorage } from "./collab-storage.ts";
 import {
   createMemoryCommentStorage,
   loadCommentReadState,
@@ -27,6 +27,7 @@ import {
 } from "./comment-storage.ts";
 import { CommentStore } from "./comment-store.ts";
 import { FileId } from "./file-directory.ts";
+import { createMemoryLockProvider } from "./room-database.ts";
 
 const encodeServer = Schema.encodeSync(Schema.fromJsonString(ServerMessage));
 
@@ -126,7 +127,7 @@ describe("CommentStore", () => {
     expect(store2.getSnapshot().pendingCount).toBe(1);
 
     // Server confirms Alice's queued offline mutation (seq 2).
-    const savedTabs = await backend.listTabs(roomId);
+    const savedTabs = await backend.listTabs({ server: "http://127.0.0.1:1", roomId });
     const queuedOp = savedTabs[0]?.pending[0];
     expect(queuedOp).toBeDefined();
 
@@ -179,7 +180,7 @@ describe("CommentStore", () => {
 
     await Promise.resolve();
 
-    const savedTabs = await backend.listTabs(roomId);
+    const savedTabs = await backend.listTabs({ server: "http://127.0.0.1:1", roomId });
     const pendingOp = savedTabs[0]?.pending[0];
     expect(pendingOp).toBeDefined();
 
@@ -390,9 +391,28 @@ describe("CommentStore", () => {
     expect(snapshot.unsaved).toBe(true);
   });
 
+  it("leaves it to a desktop tab whether the copy from a room is saved", async () => {
+    const store = new CommentStore({
+      filesOnDisk: true,
+      storageBackend: createMemoryCommentStorage(),
+      lockProvider: createMemoryLockProvider(),
+    });
+
+    const fileId = FileId.make("left-room-on-disk");
+    store.setActiveLocalFile(fileId);
+    await store.startCollab(makeCollabClient(RoomId.make("room-left-disk"), "Alice", "#6346ed"));
+    store.createThread({ anchor: pageAnchor, body: "Written in the room", attachments: [] });
+    store.stopCollab();
+    store.setActiveLocalFile(fileId);
+
+    expect(store.getSnapshot().threads).toHaveLength(1);
+    expect(store.getSnapshot().unsaved).toBe(false);
+  });
+
   it("knows when a local file has comments that are not in its saved copy", () => {
     const store = new CommentStore();
-    store.loadOpenedFileComments(FileId.make("unsaved-comments"), []);
+    const fileId = FileId.make("unsaved-comments");
+    store.loadOpenedFileComments(fileId, []);
     expect(store.getSnapshot().unsaved).toBe(false);
 
     store.createThread({ anchor: pageAnchor, body: "First", attachments: [] });
@@ -400,10 +420,68 @@ describe("CommentStore", () => {
 
     const written = store.getThreadsForExport();
     store.createThread({ anchor: pageAnchor, body: "Added while saving", attachments: [] });
-    store.markSaved(written);
+    store.markSaved(fileId, written);
     expect(store.getSnapshot().unsaved).toBe(true);
-    store.markSaved(store.getThreadsForExport());
+    store.markSaved(fileId, store.getThreadsForExport());
     expect(store.getSnapshot().unsaved).toBe(false);
+  });
+
+  it("keeps the comments of files on disk apart without browser storage", () => {
+    const prevStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const used: string[] = [];
+
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => {
+          used.push("read " + key);
+
+          return null;
+        },
+        setItem: (key: string) => {
+          used.push("write " + key);
+        },
+      },
+    });
+
+    try {
+      const store = new CommentStore({ filesOnDisk: true });
+      const mill = FileId.make("disk-mill");
+      const copy = FileId.make("disk-copy");
+      store.loadOpenedFileComments(mill, []);
+
+      const created = store.createThread({
+        anchor: pageAnchor,
+        body: "On the mill",
+        attachments: [],
+      });
+
+      if (!created.ok) throw new Error(created.reason);
+      store.markThreadUnread(created.threadId);
+
+      store.setActiveLocalFile(copy);
+      expect(store.getSnapshot().threads).toEqual([]);
+      expect(store.getSnapshot().readState.size).toBe(0);
+      expect(store.getSnapshot().unsaved).toBe(false);
+      expect(store.isUnsaved(mill)).toBe(true);
+
+      // A save can finish after another file was opened.
+      store.setActiveLocalFile(mill);
+      const written = store.getThreadsForExport();
+      expect(written[0]?.messages[0]?.body).toBe("On the mill");
+      expect(store.getSnapshot().readState.get(created.threadId)?.markedUnread).toBe(true);
+      store.setActiveLocalFile(copy);
+      store.markSaved(mill, written);
+      expect(store.isUnsaved(mill)).toBe(false);
+      store.setActiveLocalFile(mill);
+      expect(store.getSnapshot().unsaved).toBe(false);
+      expect(store.getThreadsForExport()).toBe(written);
+      expect(store.deleteThread(created.threadId).ok).toBe(true);
+      expect(used).toEqual([]);
+    } finally {
+      if (prevStorage !== undefined) Object.defineProperty(globalThis, "localStorage", prevStorage);
+      else Reflect.deleteProperty(globalThis, "localStorage");
+    }
   });
 
   it("persists manual unread marks alongside legacy numeric read timestamps and clears on reopen", () => {
@@ -598,7 +676,7 @@ describe("CommentStore", () => {
     // Bob queues a reply to t1, then Alice's DeleteThread arrives before server processes Bob's reply.
     expect(store.addReply(t1, "Late reply from Bob", []).ok).toBe(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
-    const savedTabs = await backend.listTabs(roomId);
+    const savedTabs = await backend.listTabs({ server: "http://127.0.0.1:1", roomId });
     const replyOp = savedTabs[0]?.pending[0];
     expect(replyOp).toBeDefined();
 

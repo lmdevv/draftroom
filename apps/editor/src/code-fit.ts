@@ -1,5 +1,6 @@
 import { Predicate } from "effect";
 import {
+  activeOtherStyles,
   automaticLineHeight,
   axis,
   borderInsets,
@@ -251,7 +252,9 @@ function isRaised(layer: Layer): boolean {
     (layer.blendMode !== undefined && layer.blendMode !== "normal") ||
     stroke?.placement === "center" ||
     stroke?.placement === "outside" ||
-    Object.keys(layer.otherStyles ?? {}).some((property) => layered.test(property))
+    Object.keys(activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled) ?? {}).some(
+      (property) => layered.test(property),
+    )
   );
 }
 

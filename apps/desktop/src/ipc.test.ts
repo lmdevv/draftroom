@@ -15,6 +15,8 @@ import {
   decodeTabStatePayload,
   ensureDraftroomExtension,
   extractDocumentPaths,
+  extractLaunchTargets,
+  extractProtocolUrls,
   navigationDecision,
 } from "./ipc.ts";
 import { buildApplicationMenuTemplate, buildTabContextMenuItems } from "./menu-template.ts";
@@ -119,6 +121,7 @@ describe("desktop IPC decoding", () => {
           title: "Poster",
           path: "/tmp/poster.draftroom",
           dirty: true,
+          openFileDirty: false,
           hasSelection: false,
         }),
       ),
@@ -126,6 +129,7 @@ describe("desktop IPC decoding", () => {
       title: "Poster",
       path: "/tmp/poster.draftroom",
       dirty: true,
+      openFileDirty: false,
       hasSelection: false,
     });
 
@@ -138,8 +142,8 @@ describe("desktop IPC decoding", () => {
     const invalidTabStates = await Promise.all(
       [
         null,
-        { title: "A", path: "", dirty: "yes", hasSelection: false },
-        { title: "A", path: "", dirty: false, hasSelection: false, extra: 1 },
+        { title: "A", path: "", dirty: "yes", openFileDirty: false, hasSelection: false },
+        { title: "A", path: "", dirty: false, openFileDirty: false, hasSelection: false, extra: 1 },
       ].map((item) => Effect.runPromiseExit(decodeTabStatePayload(item))),
     );
 
@@ -217,10 +221,49 @@ describe("desktop IPC decoding", () => {
           "/abs/two.DRAFTROOM",
           "relative/one.draftroom",
           "notes.txt",
+          "draftroom://open#room=spoof.draftroom&server=wss://collab.example.test/ws",
+          "https://example.com/fake.draftroom",
         ],
         "/workspace",
       ),
     ).toEqual(["/workspace/relative/one.draftroom", "/abs/two.DRAFTROOM"]);
+  });
+
+  it("extracts draftroom:// protocol URLs from second-instance argv without treating them as files", () => {
+    const roomUrl = "draftroom://open#room=room_1&server=wss%3A%2F%2Fcollab.example.test%2Fws";
+    const upperUrl = "DRAFTROOM://open#room=room_2&server=wss%3A%2F%2Fcollab.example.test%2Fws";
+
+    expect(
+      extractProtocolUrls([
+        "C:\\Program Files\\Draftroom\\Draftroom.exe",
+        "--allow-file-access-from-files",
+        "--",
+        roomUrl,
+        roomUrl,
+        upperUrl,
+        "https://example.com/#room=room_3",
+        "file:///etc/passwd",
+        "/tmp/local.draftroom",
+        "draftroom://open#bad\0null",
+      ]),
+    ).toEqual([roomUrl, upperUrl]);
+
+    const targets = extractLaunchTargets(
+      [
+        "/usr/bin/draftroom",
+        "--no-sandbox",
+        "design.draftroom",
+        roomUrl,
+        "draftroom://open#room=evil.draftroom&server=wss://collab.example.test/ws",
+      ],
+      "/home/user",
+    );
+
+    expect(targets.paths).toEqual(["/home/user/design.draftroom"]);
+    expect(targets.urls).toEqual([
+      roomUrl,
+      "draftroom://open#room=evil.draftroom&server=wss://collab.example.test/ws",
+    ]);
   });
 
   it("validates collaboration server approval, removal, and room-state IPC payloads", async () => {

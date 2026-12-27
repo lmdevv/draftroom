@@ -34,7 +34,8 @@ import {
   type RoomId,
 } from "@draftroom/core";
 import type { CollabClient } from "./collab-client.ts";
-import type { StorageResult, TabLockProvider } from "./collab-storage.ts";
+import { wsUrlToHttpUrl } from "./collab-config.ts";
+import { desktopKey } from "./desktop-access.ts";
 import {
   clearCommentAttachmentCache,
   loadCommentAttachmentDataUrl,
@@ -51,6 +52,7 @@ import {
 } from "./comment-storage.ts";
 import type { FileId } from "./file-directory.ts";
 import { cannotShare, commentActionKind } from "./older-server.ts";
+import type { StorageResult, TabLockProvider } from "./room-database.ts";
 
 /** Public snapshot exposed to React via `useSyncExternalStore` and to MCP handlers. */
 export interface CommentStoreSnapshot {
@@ -77,6 +79,8 @@ export interface CommentStoreSnapshot {
   readonly unsentText: string | null;
   /** True when a local file has comment changes that its saved copy lacks. */
   readonly unsaved: boolean;
+  /** Unsent comments of an earlier version, which did not save their server. */
+  readonly unclaimedCount: number;
 }
 
 /** Result of creating a new comment thread. */
@@ -106,7 +110,21 @@ export interface CommentStoreOptions {
   readonly storageBackend?: CommentStorageBackend;
   readonly lockProvider?: TabLockProvider;
   readonly localLimits?: LocalCommentLimits;
+  /**
+   * Keep the comments of local files in memory only. The desktop app saves them in the file on
+   * disk, and its tabs share one browser storage in which their files have the same IDs.
+   */
+  readonly filesOnDisk?: boolean;
 }
+
+/** Comments of a local file, and the ones its saved copy has. */
+type FileComments = {
+  readonly threads: readonly CommentThread[];
+  readonly saved: readonly CommentThread[];
+  readonly readState: ReadonlyMap<CommentThreadId, CommentThreadReadState>;
+};
+
+const noThreads: readonly CommentThread[] = [];
 
 const LOCAL_AUTHOR_NAME = "You";
 
@@ -212,6 +230,8 @@ export class CommentStore {
   private threads: readonly CommentThread[] = [];
   /** Threads as they were when the local file was last loaded or saved. */
   private savedThreads = this.threads;
+  /** Comments of local files that are not open, when storage does not keep them. */
+  private readonly closedFiles = new Map<FileId, FileComments>();
   /** Threads as this tab last loaded them from browser storage or saved them there. */
   private storedThreads = this.threads;
   /** Threads this tab deleted, whose disappearance is no surprise to the person. */
@@ -228,6 +248,7 @@ export class CommentStore {
   >();
 
   private readonly listeners = new Set<() => void>();
+  private unclaimedSent = false;
   private snapshotCache: CommentStoreSnapshot;
 
   constructor(options: CommentStoreOptions = {}) {
@@ -301,10 +322,67 @@ export class CommentStore {
     };
   }
 
-  /** Record that `threads` are now in the saved file. Later changes stay unsaved. */
-  markSaved(threads: readonly CommentThread[]): void {
-    this.savedThreads = threads;
+  /** Record that `threads` are now in the saved copy of a file. Later changes stay unsaved. */
+  markSaved(fileId: FileId, threads: readonly CommentThread[]): void {
+    const closed = this.closedFiles.get(fileId);
+
+    if (fileId === this.activeFileId) this.savedThreads = threads;
+    else if (closed !== undefined) this.closedFiles.set(fileId, { ...closed, saved: threads });
     this.emit();
+  }
+
+  /** Whether a local file has comment changes that its saved copy lacks. */
+  isUnsaved(fileId: FileId): boolean {
+    if (fileId === this.activeFileId) return this.snapshotCache.unsaved;
+    const closed = this.closedFiles.get(fileId);
+
+    return closed !== undefined && closed.threads !== closed.saved;
+  }
+
+  /** The comments of a local file that is not open. */
+  getClosedThreads(fileId: FileId): readonly CommentThread[] {
+    return this.closedFiles.get(fileId)?.threads ?? noThreads;
+  }
+
+  /** Give a local file that is not open the comments it had before the page was loaded. */
+  restoreClosedThreads(fileId: FileId, threads: readonly CommentThread[]): void {
+    if (fileId === this.activeFileId) return;
+    this.closedFiles.set(fileId, { threads, saved: threads, readState: new Map() });
+  }
+
+  /** Whether the comments shown now belong to a file on disk, which browser storage must not hold. */
+  private onDisk(): boolean {
+    return this.options.filesOnDisk === true && this.roomId === null;
+  }
+
+  private loadStoredThreads(fileId: FileId): readonly CommentThread[] {
+    return this.options.filesOnDisk === true ? [] : loadLocalFileComments(fileId);
+  }
+
+  /** The read state that any tab saved. A file on disk has only what this tab knows. */
+  private loadReadState(): ReadonlyMap<CommentThreadId, CommentThreadReadState> {
+    return this.onDisk() ? this.readState : loadCommentReadState(this.readScope());
+  }
+
+  private saveReadState(threadId: CommentThreadId, state: CommentThreadReadState | null): void {
+    if (!this.onDisk()) saveCommentReadState(this.readScope(), threadId, state);
+  }
+
+  /** Make `fileId` the open file and return the comments it had when it was last open. */
+  private switchFile(fileId: FileId): FileComments | undefined {
+    if (this.options.filesOnDisk === true && this.activeFileId !== null) {
+      this.closedFiles.set(this.activeFileId, {
+        threads: this.threads,
+        saved: this.savedThreads,
+        readState: this.readState,
+      });
+    }
+
+    const kept = this.closedFiles.get(fileId);
+    this.closedFiles.delete(fileId);
+    this.activeFileId = fileId;
+
+    return kept;
   }
 
   /** Show a dismissible comment warning. */
@@ -340,7 +418,8 @@ export class CommentStore {
 
     const snap = client.getSnapshot();
 
-    if (snap.roomId === null) return;
+    if (snap.roomId === null || snap.wsUrl === null) return;
+    const room = { server: wsUrlToHttpUrl(snap.wsUrl), roomId: snap.roomId };
 
     const generation = ++this.startGeneration;
     this.collabClient = client;
@@ -421,7 +500,7 @@ export class CommentStore {
         this.handleCommentRejected(opId, reason, message),
     });
 
-    const storage = await openCommentTabStorage(snap.roomId, {
+    const storage = await openCommentTabStorage(room, {
       ...(this.options.storageBackend !== undefined && { backend: this.options.storageBackend }),
       ...(this.options.lockProvider !== undefined && { locks: this.options.lockProvider }),
     });
@@ -433,6 +512,7 @@ export class CommentStore {
     }
 
     this.tabStorage = storage;
+    this.unclaimedSent = false;
     const earlyPending = this.pending;
     this.clientId = storage.clientId;
     this.nextOpSeq = storage.nextOpSeq;
@@ -457,6 +537,22 @@ export class CommentStore {
 
     // If the WebSocket already joined before IndexedDB hydration finished, request sync & replay now.
     client.requestCommentSync(this.lastCommentSeq);
+  }
+
+  /** Send the comments that an earlier version saved without their server to this room. */
+  async sendUnclaimedComments(): Promise<void> {
+    const storage = this.tabStorage;
+    const unclaimed = storage?.unclaimed ?? null;
+
+    if (storage === null || unclaimed === null || this.unclaimedSent) return;
+    this.unclaimedSent = true;
+    this.pending = [...this.pending, ...unclaimed.edits];
+    this.recomputeThreads();
+    this.emit();
+    this.collabClient?.requestCommentSync(this.lastCommentSeq);
+    const saved = await storage.saveTabQueue(this.nextOpSeq, [...this.pending]);
+
+    if (saved.ok) await unclaimed.forget();
   }
 
   /** Detach from collaborative sync and release tab lock. */
@@ -488,7 +584,9 @@ export class CommentStore {
 
     if (this.activeFileId === fileId && !leftRoom) return;
     this.roomId = null;
-    this.activeFileId = fileId;
+    const kept = this.switchFile(fileId);
+    const stored = kept?.threads ?? this.loadStoredThreads(fileId);
+
     this.role = "editor";
     this.isAnonymous = false;
     this.canComment = true;
@@ -496,15 +594,19 @@ export class CommentStore {
     this.selfAuthorId = LOCAL_COMMENT_AUTHOR_ID;
     this.selfAuthorName = LOCAL_AUTHOR_NAME;
     this.selfAuthorColor = LOCAL_AUTHOR_COLOR;
-    this.confirmed = leftRoom ? this.threads : loadLocalFileComments(fileId);
+    this.confirmed = leftRoom ? this.threads : stored;
     this.pending = [];
     this.threads = this.confirmed;
-    this.savedThreads = leftRoom ? [] : this.confirmed;
 
-    this.storedThreads = leftRoom ? loadLocalFileComments(fileId) : this.confirmed;
+    // A desktop tab decides itself whether the copy it takes out of a room still needs saving.
+    if (leftRoom) this.savedThreads = this.options.filesOnDisk === true ? this.threads : [];
+    else this.savedThreads = kept?.saved ?? this.confirmed;
+
+    this.storedThreads = leftRoom ? this.loadStoredThreads(fileId) : this.confirmed;
 
     if (leftRoom) this.saveLocalThreads(fileId);
-    this.readState = loadCommentReadState("file:" + fileId);
+    else this.readState = kept?.readState ?? new Map();
+    this.readState = this.loadReadState();
     this.loaded = true;
     this.complete = true;
     this.notice = null;
@@ -514,7 +616,8 @@ export class CommentStore {
   /** Replace local comment threads after opening a `.draftroom.json` file or creating a blank file. */
   loadOpenedFileComments(fileId: FileId, threads: readonly CommentThread[]): void {
     if (this.collabClient !== null) return;
-    this.activeFileId = fileId;
+    this.roomId = null;
+    this.switchFile(fileId);
     this.role = "editor";
     this.isAnonymous = false;
     this.canComment = true;
@@ -526,8 +629,9 @@ export class CommentStore {
     this.pending = [];
     this.threads = threads;
     this.savedThreads = threads;
-    this.storedThreads = loadLocalFileComments(fileId);
-    this.readState = loadCommentReadState("file:" + fileId);
+    this.storedThreads = this.loadStoredThreads(fileId);
+    this.readState = new Map();
+    this.readState = this.loadReadState();
     this.loaded = true;
     this.complete = true;
     this.notice = null;
@@ -569,7 +673,7 @@ export class CommentStore {
     threadId: CommentThreadId,
     change: (previous: CommentThreadReadState | undefined) => CommentThreadReadState,
   ): void {
-    const stored = loadCommentReadState(this.readScope());
+    const stored = this.loadReadState();
     const shown = this.readState.get(threadId);
     const saved = stored.get(threadId);
     const next = change(saved ?? shown);
@@ -578,7 +682,7 @@ export class CommentStore {
     const known = new Map([...this.readState, ...stored]);
     known.set(threadId, next);
     this.readState = known;
-    saveCommentReadState(this.readScope(), threadId, next);
+    this.saveReadState(threadId, next);
     this.emit();
   }
 
@@ -773,6 +877,7 @@ export class CommentStore {
   }
 
   private saveLocalThreads(fileId: FileId): StorageResult {
+    if (this.options.filesOnDisk === true) return { ok: true };
     const saved = saveLocalFileComments(fileId, this.threads);
 
     if (saved.ok) this.storedThreads = this.threads;
@@ -782,7 +887,7 @@ export class CommentStore {
 
   /** Take over changes that other tabs saved for the open local file. */
   private adoptStoredThreads(): void {
-    if (this.collabClient !== null || this.activeFileId === null) return;
+    if (this.onDisk() || this.collabClient !== null || this.activeFileId === null) return;
 
     const { stored, threads } = mergeLocalFileComments(
       this.activeFileId,
@@ -1092,7 +1197,7 @@ export class CommentStore {
     const next = new Map(this.readState);
     next.delete(threadId);
     this.readState = next;
-    saveCommentReadState(this.readScope(), threadId, null);
+    this.saveReadState(threadId, null);
   }
 
   private applyConfirmedEvent(event: ConfirmedCommentEvent): void {
@@ -1156,6 +1261,7 @@ export class CommentStore {
       notice: this.notice,
       unsentText: this.unsentText,
       unsaved: this.collabClient === null && this.threads !== this.savedThreads,
+      unclaimedCount: this.unclaimedSent ? 0 : (this.tabStorage?.unclaimed?.edits.length ?? 0),
     };
   }
 
@@ -1167,4 +1273,4 @@ export class CommentStore {
 }
 
 /** Singleton comment store for the active editor session. */
-export const commentStore = new CommentStore();
+export const commentStore = new CommentStore({ filesOnDisk: desktopKey !== undefined });

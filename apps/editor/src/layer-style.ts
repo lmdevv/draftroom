@@ -12,6 +12,8 @@ type LayerStyleOptions = {
   readonly canvas?: boolean;
   /** Nothing flows in this stack, so a fitted side keeps its last size. */
   readonly hollow?: boolean;
+  /** Round relative percentage dimensions to whole pixels. */
+  readonly roundRelative?: boolean;
 };
 
 /** Saved layer CSS with shader fills rasterized by this browser. */

@@ -766,6 +766,8 @@ const row = { direction: "row", ...packing } as const;
 const sizing = (mode: "fixed" | "hug" | "fill", min: number | null = null) =>
   ({ mode, min, max: null }) as const;
 
+const part = (percent: number) => ({ mode: "relative", percent, min: null, max: null }) as const;
+
 const both = (root: Layer, ...rest: readonly Layer[]) => {
   const scene = sceneOf(root, ...rest);
 
@@ -791,6 +793,40 @@ describe("copied code matches the canvas", () => {
     expect(both(root, fill, wide, side).tw).toContain("flex-1 h-20 min-w-0 flex");
     expect(both(root, fill, wide, side).react).toContain("minWidth: 0,");
     expect(both(root, fill, narrow, side).tw).not.toContain("min-w-");
+  });
+
+  it("writes Relative sizes and Stretch pins as percentages, except on the copied layer", () => {
+    const root = frame("root", box(300, 80), undefined, { layout: row, widthSizing: part(75) });
+
+    const shares = {
+      horizontal: { start: -5, end: 57.5 },
+      vertical: { start: 0, end: 25 },
+    };
+
+    const pins = { horizontal: "scale", vertical: "scale", shares } as const;
+    const half = rect("half", box(150, 40), root, { widthSizing: part(50) });
+
+    const whole = rect("whole", box(100, 80), root, {
+      widthSizing: part(33.33),
+      heightSizing: part(100),
+    });
+
+    const { tw, react } = both(root, half, whole, rect("span", box(97, 64), root, { pins }));
+    expect(tw).toContain("w-75 h-20");
+    expect(tw).toContain("shrink-0 w-1/2 h-10");
+    expect(tw).toContain("shrink-0 w-[33.33%] h-full");
+    expect(tw).toContain("absolute left-[-5%] right-[57.5%] top-[0%] bottom-1/4 z-1 bg-");
+    expect(react).toContain("width: '50%'");
+    expect(react).toContain("right: '57.5%'");
+
+    const { css, ignored } = readTailwindClasses("w-1/2 -left-1/4 top-full bottom-[-5%] p-1/2");
+    expect(Object.fromEntries(css)).toEqual({
+      width: "50%",
+      left: "-25%",
+      top: "100%",
+      bottom: "-5%",
+    });
+    expect(ignored).toEqual(["p-1/2"]);
   });
 
   it("keeps a later sibling above an earlier one with a stacking context", () => {
@@ -865,13 +901,55 @@ describe("copied code matches the canvas", () => {
     );
   });
 
+  it("writes the blend modes of fills and only the sides of a border that show", () => {
+    const root = frame("root", box(300, 200), undefined, {});
+    const below = [{ fill: "#ff0000", fillEnabled: true, fillOpacity: 1 }];
+
+    const blended = both(
+      root,
+      rect("a", box(50, 50), root, { fillBlendMode: "multiply", fillStack: { above: [], below } }),
+    );
+
+    expect(blended.tw).toContain("[background-blend-mode:multiply,normal]");
+    expect(blended.react).toContain("backgroundBlendMode: 'multiply, normal'");
+
+    // CSS has this mode only for whole layers, so the canvas shows it as normal too.
+    const lighter = both(
+      root,
+      rect("a", box(50, 50), root, {
+        fillBlendMode: "plus-lighter",
+        fillStack: { above: [], below },
+      }),
+    );
+
+    expect(lighter.tw).not.toContain("blend");
+    const edge = { width: 4, color: "#aa0000" };
+
+    const open = both(
+      root,
+      rect("a", box(50, 50), root, {
+        border: {
+          ...edge,
+          sides: { right: edge, bottom: { ...edge, visible: false }, left: edge },
+        },
+      }),
+    );
+
+    expect(open.tw).toContain("border-t-4");
+    expect(open.tw).not.toMatch(/border-b\b|border-4/);
+    expect(open.react).not.toContain("borderBottom");
+  });
+
   it("writes text that every compiler and Chrome read back unchanged", () => {
     const root = frame("root", box(300, 200), undefined, {});
     const text = (extra: Partial<Layer>) => both(root, label("t", box(100, 40), root, extra)).tw;
     const ellipsis = { ...inter17Semi, overflow: "ellipsis" } as const;
 
-    expect(text({ text: "one\ntwo", typography: ellipsis })).toContain("one two");
+    expect(text({ text: "one\ntwo", typography: ellipsis })).toContain("one{'\\n'}two");
     expect(text({ text: "\u00a0a\tb\u00a0" })).toContain("&nbsp;a{'\\t'}b&nbsp;");
+    expect(text({ text: "a\tb" })).toContain("[tab-size:8]");
+    expect(text({ text: "a\tb", otherStyles: { "tab-size": "2" } })).not.toContain("tab-size:8");
+    expect(text({ text: "a b" })).not.toContain("tab-size");
     expect(text({ text: "long", keepWords: true })).toContain("break-keep wrap-normal");
 
     // Chrome would continue the word of the label before this one.
@@ -996,6 +1074,73 @@ describe("copied code matches the canvas", () => {
     expect(react).toContain("textUnderlineOffset: '3px'");
     expect(tw).toContain('overflow="visible"');
     expect(both(root, path("round")).tw).not.toContain('overflow="visible"');
+  });
+
+  it("writes masks, stroke order and underline settings, and leaves out what is switched off", async () => {
+    const root = frame("root", box(300, 200), undefined, {});
+    const src = "data:image/png;base64,iVBORw0KGgo=";
+
+    const masked = rect("masked", box(80, 60), root, {
+      otherStyles: {
+        "mask-image": 'url("' + src + '"), linear-gradient(black, transparent)',
+        "mask-composite": "intersect",
+        "mask-size": "cover",
+        "clip-path": 'path("M 0 0 L 80 10 L 40 50 Z")',
+      },
+      otherStylesDisabled: ["mask-size"],
+    });
+
+    const line = (id: string, paint: Partial<Layer>, underline = {}) =>
+      label(id, box(100, 40), root, {
+        text: "Docs",
+        typography: { ...inter17Semi, decoration: "underline", underline },
+        ...paint,
+      });
+
+    const above = line(
+      "above",
+      { textStroke: { width: 2, color: "#aa0000", order: "above" } },
+      { color: "#dc2626", opacity: 0.4 },
+    );
+
+    const { tw, react } = both(root, masked, above);
+    expect(tw).toContain("maskImage: 'url(\"" + src + "\"), linear-gradient(black, transparent)'");
+    expect(tw).toContain("[mask-composite:intersect]");
+    expect(react).toContain("maskComposite: 'intersect'");
+
+    for (const code of [tw, react]) {
+      expect(code).not.toMatch(/mask-?size/i);
+      expect(code).not.toMatch(/paint-?order/i);
+      expect(code).toContain("#DC262666");
+    }
+
+    expect(await compileTailwindFromTsx(tw)).toContain(
+      "clip-path: path('M 0 0 L 80 10 L 40 50 Z')",
+    );
+    const written = /\[clip-path:[^\]]+\]/.exec(tw)?.[0] ?? "";
+    expect(readTailwindClasses(written).css.get("clip-path")).toBe(
+      "path('M 0 0 L 80 10 L 40 50 Z')",
+    );
+
+    const below = both(root, line("below", { textStroke: { width: 2, color: "#aa0000" } }));
+    expect(below.tw).toContain("[paint-order:stroke]");
+    expect(below.react).toContain("paintOrder: 'stroke'");
+
+    const plain = both(root, line("plain", {}, { color: "#dc2626", colorEnabled: false }));
+    expect(plain.react).toContain("textDecoration: 'underline'");
+    expect(plain.react).not.toContain("DC2626");
+
+    const faded = both(
+      root,
+      line("faded", { runs: [{ start: 0, end: 4, color: "#dc2626", colorOpacity: 0.4 }] }),
+    );
+
+    expect(faded.react).toContain("#DC262666");
+    expect(faded.tw).toContain("#DC262666");
+
+    const off = both(root, line("off", {}, { color: "#dc2626", enabled: false }));
+    expect(off.react).not.toContain("textDecoration");
+    expect(off.tw).not.toMatch(/underline|decoration/);
   });
 
   it("keeps only what opens the layer in the header link", () => {

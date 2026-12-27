@@ -3,16 +3,29 @@ import { aliasRoots, type Token } from "./aliases.ts";
 import {
   applyFillOp,
   captureFillDelta,
+  diffFills,
+  diffOpacityLink,
   firstFill,
   firstFillFields,
+  opacityState,
   ownFillUnset,
   ownFillWrite,
-  planFillOps,
   primaryFill,
   replaceFillStack,
+  replaceTokenLinks,
   undoFillDelta,
   type FillDelta,
 } from "./collab-fills.ts";
+import { diffLinks, linkedValue, readLink, writeLink } from "./collab-links.ts";
+import { planRelinks, type Relink, type RelinkPlan } from "./collab-relink.ts";
+import {
+  applyStyleOp,
+  captureStyleDelta,
+  planStyleOps,
+  replaceStyles,
+  undoStyleDelta,
+  type StyleDelta,
+} from "./collab-styles.ts";
 import { dropImpossibleOverrides, propagateComponents, validComponents } from "./components.ts";
 import {
   canSize,
@@ -61,7 +74,9 @@ import {
   type OrderKey,
 } from "./order-key.ts";
 import { samePageFill } from "./page-fill.ts";
+import { freezeFill, settleFitted, unmeasured } from "./resize.ts";
 import { PageId, pageList, type DesignFile, type DividerId } from "./pages.ts";
+import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 import { validTextRuns } from "./rich-text.ts";
 import {
   allLayerFields,
@@ -75,6 +90,7 @@ import {
   type ColorTokenRecord,
   type DividerRecord,
   type LayerFieldsRecord,
+  type LayerLink,
   type LayerOverrideFieldKey,
   type LayerRecord,
   type OpId,
@@ -795,6 +811,10 @@ const layerFieldReaders: LayerFieldReaders = {
   exports: (f) => (f.exports === undefined ? undefined : { field: "exports", value: f.exports }),
   otherStyles: (f) =>
     f.otherStyles === undefined ? undefined : { field: "otherStyles", value: f.otherStyles },
+  otherStylesDisabled: (f) =>
+    f.otherStylesDisabled === undefined
+      ? undefined
+      : { field: "otherStylesDisabled", value: f.otherStylesDisabled },
   outline: (f) => (f.outline === undefined ? undefined : { field: "outline", value: f.outline }),
   flipX: (f) => (f.flipX === undefined ? undefined : { field: "flipX", value: f.flipX }),
   flipY: (f) => (f.flipY === undefined ? undefined : { field: "flipY", value: f.flipY }),
@@ -926,6 +946,8 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, exports: set.value };
     case "otherStyles":
       return { ...fields, otherStyles: set.value };
+    case "otherStylesDisabled":
+      return { ...fields, otherStylesDisabled: set.value };
     case "outline":
       return { ...fields, outline: set.value };
     case "flipX":
@@ -973,6 +995,10 @@ function unsetLayerField(fields: LayerFieldsRecord, field: OptionalLayerField): 
  */
 function setLayerField(record: LayerRecord, set: LayerFieldSet, opId: OpId): LayerRecord {
   if (set.field === "fillStack") return replaceFillStack(record, set.value, opId);
+
+  if (set.field === "tokenBindings") return replaceTokenLinks(record, set.value);
+
+  if (set.field === "otherStyles") return replaceStyles(record, set);
   const write = primaryFill(record) === firstFill ? undefined : ownFillWrite(set);
 
   return write === undefined
@@ -986,6 +1012,10 @@ function unsetLayerRecordField(
   opId: OpId,
 ): LayerRecord {
   if (field === "fillStack") return replaceFillStack(record, undefined, opId);
+
+  if (field === "tokenBindings") return replaceTokenLinks(record, undefined);
+
+  if (field === "otherStyles") return replaceStyles(record, undefined);
   const write = primaryFill(record) === firstFill ? undefined : ownFillUnset(field);
 
   return write === undefined
@@ -1061,6 +1091,10 @@ function readSlotOverrideField(
       return override.border === undefined
         ? undefined
         : { field: "border", value: override.border };
+    case "textStroke":
+      return override.textStroke === undefined
+        ? undefined
+        : { field: "textStroke", value: override.textStroke };
     case "radius":
       return override.radius === undefined
         ? undefined
@@ -1077,6 +1111,10 @@ function readSlotOverrideField(
       return override.filters === undefined
         ? undefined
         : { field: "filters", value: override.filters };
+    case "otherStyles":
+      return override.otherStyles === undefined
+        ? undefined
+        : { field: "otherStyles", value: override.otherStyles };
     case "layout.direction":
       return override.layout?.direction === undefined
         ? undefined
@@ -1165,6 +1203,8 @@ function writeSlotOverrideField(
       return { ...base, exports: set.value };
     case "border":
       return { ...base, border: set.value };
+    case "textStroke":
+      return { ...base, textStroke: set.value };
     case "radius":
       return { ...base, radius: set.value };
     case "outline":
@@ -1173,6 +1213,8 @@ function writeSlotOverrideField(
       return { ...base, shadows: set.value };
     case "filters":
       return { ...base, filters: set.value };
+    case "otherStyles":
+      return { ...base, otherStyles: set.value };
     case "layout.direction":
       return { ...base, layout: { ...base.layout, direction: set.value } };
     case "layout.padding":
@@ -1250,10 +1292,12 @@ function unsetSlotOverrideField(
     case "typography":
     case "exports":
     case "border":
+    case "textStroke":
     case "radius":
     case "outline":
     case "shadows":
     case "filters":
+    case "otherStyles":
       next = Struct.omit(override, [field]);
       break;
     case "layout.direction":
@@ -1362,6 +1406,15 @@ function unsetLayerOverrideField(
   return { ...fields, overrides: { ...fields.overrides, [slot]: nextSlot } };
 }
 
+const fillOpacityLink = "tokenBindings.fillOpacity";
+
+function equalOptionalOverride(
+  a: LayerOverrideFieldSet | undefined,
+  b: LayerOverrideFieldSet | undefined,
+): boolean {
+  return a === undefined || b === undefined ? a === b : equalLayerOverrideFieldSet(a, b);
+}
+
 function diffLayerOverrides(
   id: LayerId,
   prev: LayerFieldsRecord["overrides"],
@@ -1379,20 +1432,34 @@ function diffLayerOverrides(
     const prevSlot = prev?.[slot];
     const nextSlot = next?.[slot];
 
+    const changed = new Set(
+      allLayerOverrideFields.filter(
+        (field) =>
+          !equalOptionalOverride(
+            readSlotOverrideField(prevSlot, field),
+            readSlotOverrideField(nextSlot, field),
+          ),
+      ),
+    );
+
+    // The fills of a slot are one register, so the opacity link always travels with the fill it is
+    // for. Otherwise it could end up on a fill that someone else chose at the same time.
+    if (changed.has("fill")) changed.add(fillOpacityLink);
+    else if (
+      changed.has(fillOpacityLink) &&
+      readSlotOverrideField(nextSlot, fillOpacityLink) !== undefined
+    )
+      changed.add("fill");
+
     for (const field of allLayerOverrideFields) {
-      const prevVal = readSlotOverrideField(prevSlot, field);
-      const nextVal = readSlotOverrideField(nextSlot, field);
+      if (!changed.has(field)) continue;
+      const set = readSlotOverrideField(nextSlot, field);
 
-      if (prevVal === undefined && nextVal === undefined) continue;
-
-      if (nextVal === undefined) {
-        ops.push({ op: "layer.override.unset", id, slot, field });
-        continue;
-      }
-
-      if (prevVal === undefined || !equalLayerOverrideFieldSet(prevVal, nextVal)) {
-        ops.push({ op: "layer.override.set", id, slot, set: nextVal });
-      }
+      ops.push(
+        set === undefined
+          ? { op: "layer.override.unset", id, slot, field }
+          : { op: "layer.override.set", id, slot, set },
+      );
     }
   }
 }
@@ -1594,14 +1661,22 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
 
         if (prev.order !== order) ops.push({ op: "layer.order", id: layer.id, value: order });
 
-        const fillOps = planFillOps(layer.id, prev, nextFields, opId);
-        ops.push(...fillOps);
+        const fillOps = diffFills(layer.id, prev, nextFields, opId);
+        ops.push(...fillOps, ...planStyleOps(layer.id, prev.fields, nextFields));
         // The own fill fields may hold another paint now, so compare them after the stack changes.
         const filled = fillOps.reduce(applyFillOp, prev);
         const ownFill = primaryFill(filled);
 
         for (const field of allLayerFields) {
-          if (field === "fillStack") continue;
+          // Paints, token links and extra styles have their own registers.
+          if (
+            field === "fillStack" ||
+            field === "tokenBindings" ||
+            field === "numberBindings" ||
+            field === "otherStyles" ||
+            field === "otherStylesDisabled"
+          )
+            continue;
 
           if (field === "overrides") {
             diffLayerOverrides(layer.id, prev.fields.overrides, nextFields.overrides, ops);
@@ -1633,6 +1708,13 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
             );
           }
         }
+
+        for (const link of diffLinks(filled.fields, nextFields))
+          ops.push({ op: "layer.link", id: layer.id, link });
+        const opacityLink = diffOpacityLink(filled.fields, nextFields);
+
+        if (opacityLink !== undefined)
+          ops.push({ op: "layer.fill.set", id: layer.id, fill: ownFill, write: opacityLink });
       }
     }
   }
@@ -1997,6 +2079,13 @@ export function applyPatch(
         break;
       }
 
+      case "layer.link": {
+        const cur = layers[op.id];
+
+        if (cur !== undefined) layers[op.id] = { ...cur, fields: writeLink(cur.fields, op.link) };
+        break;
+      }
+
       case "layer.override.set": {
         const cur = layers[op.id];
 
@@ -2027,10 +2116,19 @@ export function applyPatch(
       case "layer.fill.remove":
       case "layer.fill.restore":
       case "layer.fill.order":
-      case "layer.fill.set": {
+      case "layer.fill.set":
+      case "layer.fill.replace": {
         const cur = layers[op.id];
 
         if (cur !== undefined) layers[op.id] = applyFillOp(cur, op);
+        break;
+      }
+
+      case "layer.style.set":
+      case "layer.style.off": {
+        const cur = layers[op.id];
+
+        if (cur !== undefined) layers[op.id] = applyStyleOp(cur, op);
         break;
       }
     }
@@ -2494,8 +2592,21 @@ function sanitizeLayerFields(
     layer = { ...layer, radius: 0 };
   }
 
-  if (layer.parent === null && layer.pins != null) {
-    layer = Struct.omit(layer, ["pins"]);
+  if (layer.parent === null) {
+    if (layer.pins != null) layer = Struct.omit(layer, ["pins"]);
+
+    if (layer.widthSizing?.mode === "relative" || layer.heightSizing?.mode === "relative") {
+      layer = { ...layer, ...freezeFill(layer) };
+    }
+  }
+
+  if (layer.otherStylesDisabled !== undefined) {
+    const cleaned = normalizeOtherStylesDisabled(layer.otherStyles, layer.otherStylesDisabled);
+
+    layer =
+      cleaned === undefined
+        ? Struct.omit(layer, ["otherStylesDisabled"])
+        : { ...layer, otherStylesDisabled: cleaned };
   }
 
   layer = sanitizeBreakpoints(layer);
@@ -2557,6 +2668,18 @@ function sanitizeLayerFields(
   return layer;
 }
 
+/**
+ * One person can pick a Relative size while another fits the stack around it. Nothing measures a
+ * room, so the stack takes its saved size, which is the same for everybody.
+ */
+function fitPages(pages: DesignFile["pages"]): DesignFile["pages"] {
+  return Arr.map(pages, (page) => {
+    const layers = settleFitted(page.layers, undefined, unmeasured);
+
+    return layers === page.layers ? page : { ...page, layers };
+  });
+}
+
 function sanitizeComponents(file: DesignFile): DesignFile {
   const hasAnyComponent = file.pages.some((page) =>
     page.layers.some(
@@ -2583,7 +2706,11 @@ function sanitizeComponents(file: DesignFile): DesignFile {
 
       if (parentInInstance && node.sourceNodeId === undefined) {
         // A layer concurrently moved into an instance cannot be an untracked child; reattach to root.
-        node = Struct.omit({ ...node, parent: null }, ["pins"]);
+        const root = Struct.omit({ ...node, parent: null }, ["pins"]);
+        node =
+          root.widthSizing?.mode === "relative" || root.heightSizing?.mode === "relative"
+            ? { ...root, ...freezeFill(root) }
+            : root;
       } else if (!parentInInstance && node.sourceNodeId !== undefined) {
         node = Struct.omit(node, ["sourceNodeId"]);
       }
@@ -3203,7 +3330,7 @@ export function normalizeReplica(
     ...(themeTokens.length > 0 && { themeTokens }),
   };
 
-  return reconcileAllTokens(sanitizeComponents(baseFile));
+  return reconcileAllTokens(sanitizeComponents({ ...baseFile, pages: fitPages(baseFile.pages) }));
 }
 
 /** Alias for `normalizeReplica` when projecting a replica to a `DesignFile`. */
@@ -3392,6 +3519,15 @@ export type RegisterDelta =
       readonly field: LayerFieldSet["field"];
       readonly expected: LayerFieldSet | null;
       readonly restore: LayerFieldSet | null;
+      /** The layer right after it lost its component link, for an undo that links it again. */
+      readonly shown?: LayerRecord;
+    }
+  | {
+      readonly kind: "layer.link";
+      readonly id: LayerId;
+      readonly expected: LayerLink;
+      readonly restore: LayerLink;
+      readonly drives?: string;
     }
   | {
       readonly kind: "layer.override";
@@ -3400,8 +3536,10 @@ export type RegisterDelta =
       readonly field: LayerOverrideFieldKey;
       readonly expected: LayerOverrideFieldSet | null;
       readonly restore: LayerOverrideFieldSet | null;
+      readonly drives?: string;
     }
-  | FillDelta;
+  | FillDelta
+  | StyleDelta;
 
 function captureTokenUndoDelta<Id extends string, Value>(
   records: Readonly<Partial<Record<Id, GenericTokenRecord<Id, Value>>>>,
@@ -3463,6 +3601,42 @@ function captureTokenUndoDelta<Id extends string, Value>(
   return mutation satisfies never;
 }
 
+type MergeableDelta = Extract<
+  RegisterDelta,
+  { kind: "layer.field" | "layer.override" | "layer.link" | "layer.fill.write" }
+>;
+
+function mergeKey(delta: MergeableDelta): string {
+  switch (delta.kind) {
+    case "layer.field":
+      return "f:" + delta.id + "/" + delta.field;
+    case "layer.override":
+      return "o:" + delta.id + "/" + delta.slot + "/" + delta.field;
+    case "layer.link":
+      return "l:" + delta.id + "/" + delta.expected.field + "/" + delta.expected.property;
+    case "layer.fill.write":
+      return "p:" + delta.id + "/" + delta.fill + "/" + delta.expected.field;
+  }
+
+  return delta satisfies never;
+}
+
+function joinDeltas(earlier: MergeableDelta, delta: MergeableDelta): MergeableDelta | undefined {
+  if (delta.kind === "layer.field" && earlier.kind === "layer.field")
+    return { ...delta, restore: earlier.restore };
+
+  if (delta.kind === "layer.override" && earlier.kind === "layer.override")
+    return { ...delta, restore: earlier.restore };
+
+  if (delta.kind === "layer.link" && earlier.kind === "layer.link")
+    return { ...delta, restore: earlier.restore };
+
+  if (delta.kind === "layer.fill.write" && earlier.kind === "layer.fill.write")
+    return { ...delta, restore: earlier.restore };
+
+  return undefined;
+}
+
 /**
  * Joins two consecutive undo entries that only set layer fields. The first restore value and the
  * last expected value survive for each field. Returns undefined when either entry does more, or when
@@ -3471,45 +3645,127 @@ function captureTokenUndoDelta<Id extends string, Value>(
 export function mergeUndoEntries(
   first: readonly RegisterDelta[],
   second: readonly RegisterDelta[],
+  /** The room after the second edit. */
+  after: Replica,
 ): readonly RegisterDelta[] | undefined {
-  type MergeableDelta = Extract<RegisterDelta, { kind: "layer.field" | "layer.override" }>;
-
   const merged = new Map<string, MergeableDelta>();
 
   for (const delta of [...first, ...second]) {
-    if (delta.kind !== "layer.field" && delta.kind !== "layer.override") return undefined;
-
-    const key =
-      delta.kind === "layer.field"
-        ? "f:" + delta.id + "/" + delta.field
-        : "o:" + delta.id + "/" + delta.slot + "/" + delta.field;
-
-    const earlier = merged.get(key);
-
     if (
-      earlier !== undefined &&
-      canonicalJson(earlier.expected ?? null) !== canonicalJson(delta.restore ?? null)
+      delta.kind !== "layer.field" &&
+      delta.kind !== "layer.override" &&
+      delta.kind !== "layer.link" &&
+      delta.kind !== "layer.fill.write"
     )
       return undefined;
 
+    const key = mergeKey(delta);
+    const earlier = merged.get(key);
+
     if (earlier === undefined) {
       merged.set(key, delta);
-    } else if (delta.kind === "layer.field" && earlier.kind === "layer.field") {
-      merged.set(key, { ...delta, restore: earlier.restore });
-    } else if (delta.kind === "layer.override" && earlier.kind === "layer.override") {
-      merged.set(key, { ...delta, restore: earlier.restore });
-    } else {
+      continue;
+    }
+
+    if (canonicalJson(earlier.expected ?? null) !== canonicalJson(delta.restore ?? null))
       return undefined;
+    const joined = joinDeltas(earlier, delta);
+
+    if (joined === undefined) return undefined;
+    merged.set(key, joined);
+  }
+
+  return noteDrivenValues([...merged.values()], () => after);
+}
+
+type LinkDelta = Extract<
+  RegisterDelta,
+  { kind: "layer.link" | "layer.fill.write" | "layer.override" }
+>;
+
+/** Whether an undo of `delta` brings a link back. */
+function restoresLink(delta: RegisterDelta): delta is LinkDelta {
+  if (delta.kind === "layer.link") return delta.restore.value !== null;
+
+  if (delta.kind === "layer.fill.write")
+    return delta.restore.field === "fillOpacityToken" && delta.restore.value !== null;
+
+  return delta.kind === "layer.override" && delta.restore?.field === fillOpacityLink;
+}
+
+/**
+ * The value that a restored link drives. The link would overwrite that value, so an undo leaves the
+ * link away once someone else changed it.
+ */
+function drivenValue(replica: Replica, delta: LinkDelta): string {
+  const cur = replica.layers[delta.id];
+
+  if (cur === undefined) return "";
+
+  switch (delta.kind) {
+    case "layer.link":
+      return linkedValue(fieldsToLayer(cur.id, cur.parent, cur.fields), delta.restore);
+    case "layer.fill.write":
+      return opacityState(cur, delta.fill);
+    case "layer.override": {
+      const own = cur.fields.overrides?.[delta.slot]?.fill;
+
+      return JSON.stringify([own?.fill ?? null, own?.fillOpacity ?? 1]);
     }
   }
 
-  return [...merged.values()];
+  return delta satisfies never;
+}
+
+/** Note the values that restored links drive, as the edit left them. */
+function noteDrivenValues(
+  deltas: readonly RegisterDelta[],
+  roomAfter: () => Replica,
+): readonly RegisterDelta[] {
+  if (!deltas.some(restoresLink)) return deltas;
+  const after = roomAfter();
+
+  return deltas.map((delta) =>
+    restoresLink(delta) ? { ...delta, drives: drivenValue(after, delta) } : delta,
+  );
+}
+
+type FieldDelta = Extract<RegisterDelta, { kind: "layer.field" }>;
+
+/** This undo delta makes an ordinary layer part of an instance. */
+function linksAgain(delta: RegisterDelta): delta is FieldDelta {
+  return (
+    delta.kind === "layer.field" &&
+    (delta.field === "instanceOf" || delta.field === "sourceNodeId") &&
+    delta.expected === null &&
+    delta.restore !== null
+  );
+}
+
+/** Remember how layers looked when they lost their link, to recognize later changes to them. */
+function withShownLayers(
+  before: Replica,
+  patch: SyncPatch,
+  deltas: readonly RegisterDelta[],
+): readonly RegisterDelta[] {
+  if (!deltas.some(linksAgain)) return deltas;
+  const { layers } = applyPatch(before, patch);
+
+  return deltas.map((delta) => {
+    const shown = linksAgain(delta) ? layers[delta.id] : undefined;
+
+    return shown === undefined ? delta : { ...delta, shown };
+  });
 }
 
 /**
  * Capture the per-register undo deltas for a local `SyncPatch` applied to `before`.
  */
 export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly RegisterDelta[] {
+  return withShownLayers(before, patch, captureDeltas(before, patch));
+}
+
+function captureDeltas(before: Replica, patch: SyncPatch): readonly RegisterDelta[] {
   const deltas: RegisterDelta[] = [];
 
   for (const op of patch.ops) {
@@ -3904,6 +4160,19 @@ export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly Re
         break;
       }
 
+      case "layer.link": {
+        const cur = before.layers[op.id];
+
+        if (cur !== undefined)
+          deltas.push({
+            kind: "layer.link",
+            id: op.id,
+            expected: op.link,
+            restore: readLink(cur.fields, op.link),
+          });
+        break;
+      }
+
       case "layer.override.set": {
         const cur = before.layers[op.id];
 
@@ -3942,17 +4211,26 @@ export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly Re
       case "layer.fill.remove":
       case "layer.fill.restore":
       case "layer.fill.order":
-      case "layer.fill.set": {
+      case "layer.fill.set":
+      case "layer.fill.replace": {
         const cur = before.layers[op.id];
         const delta = cur === undefined ? undefined : captureFillDelta(cur, op);
 
         if (delta !== undefined) deltas.push(delta);
         break;
       }
+
+      case "layer.style.set":
+      case "layer.style.off": {
+        const cur = before.layers[op.id];
+
+        if (cur !== undefined) deltas.push(captureStyleDelta(cur, op));
+        break;
+      }
     }
   }
 
-  return deltas;
+  return noteDrivenValues(deltas, () => applyPatch(before, patch));
 }
 
 /** Result of computing an operation-based undo or redo patch against the live replica. */
@@ -4034,10 +4312,95 @@ function buildTokenUndoDelta<Id extends string, Value>(
   return delta satisfies never;
 }
 
+type OverrideDelta = Extract<RegisterDelta, { kind: "layer.override" }>;
+
+function overrideUnchanged(fields: LayerFieldsRecord, delta: OverrideDelta): boolean {
+  const current = readLayerOverrideField(fields, delta.slot, delta.field) ?? null;
+
+  return current === null || delta.expected === null
+    ? current === delta.expected
+    : equalLayerOverrideFieldSet(current, delta.expected);
+}
+
+function planInstanceLinks(current: Replica, deltas: readonly RegisterDelta[]): RelinkPlan {
+  const relinks: Relink[] = [];
+
+  for (const delta of deltas) {
+    if (!linksAgain(delta) || delta.shown === undefined) continue;
+    const { id, restore, shown } = delta;
+
+    if (restore?.field === "instanceOf")
+      relinks.push({ id, link: { kind: "instance", component: restore.value }, shown });
+
+    if (restore?.field === "sourceNodeId")
+      relinks.push({ id, link: { kind: "slot", slot: restore.value }, shown });
+  }
+
+  if (relinks.length === 0) return { independent: new Set(), overrides: new Map() };
+  const alive = new Map<LayerId, boolean>();
+  const mains = new Map<ComponentId, LayerId>();
+  const overrides = new Map<LayerId, OverrideDelta[]>();
+
+  for (const delta of deltas) {
+    if (delta.kind === "layer.alive") alive.set(delta.id, delta.restore);
+
+    if (delta.kind === "layer.override")
+      overrides.set(delta.id, [...(overrides.get(delta.id) ?? []), delta]);
+  }
+
+  const remains = (id: LayerId) => alive.get(id) ?? current.layers[id]?.alive === true;
+
+  for (const { id, fields } of Object.values(current.layers)) {
+    if (fields.componentId !== undefined && remains(id)) mains.set(fields.componentId, id);
+  }
+
+  for (const delta of deltas) {
+    if (delta.kind === "layer.field" && delta.restore?.field === "componentId" && remains(delta.id))
+      mains.set(delta.restore.value, delta.id);
+  }
+
+  return planRelinks(
+    current,
+    relinks,
+    (component) => mains.get(component),
+    (instance) => {
+      let fields = current.layers[instance]?.fields;
+
+      if (fields === undefined) return {};
+
+      for (const delta of overrides.get(instance) ?? []) {
+        if (!overrideUnchanged(fields, delta)) continue;
+
+        fields =
+          delta.restore === null
+            ? unsetLayerOverrideField(fields, delta.slot, delta.field)
+            : writeLayerOverrideField(fields, delta.slot, delta.restore);
+      }
+
+      return fields.overrides ?? {};
+    },
+  );
+}
+
+function changesContent(
+  delta: RegisterDelta,
+): delta is FieldDelta | OverrideDelta | FillDelta | LinkDelta {
+  return (
+    delta.kind === "layer.field" ||
+    delta.kind === "layer.link" ||
+    delta.kind === "layer.fill.list" ||
+    delta.kind === "layer.override" ||
+    delta.kind === "layer.fill.alive" ||
+    delta.kind === "layer.fill.order" ||
+    delta.kind === "layer.fill.write"
+  );
+}
+
 /**
  * Build an undo/redo `SyncPatch` that writes back ONLY registers whose current value in
  * `current` still equals the value the local edit wrote (`expected`). Never reverts another
- * collaborator's edit.
+ * collaborator's edit. An instance that is linked to its component again stores such edits as
+ * overrides, or stays independent when it cannot.
  */
 export function buildUndoPatch(
   current: Replica,
@@ -4046,8 +4409,17 @@ export function buildUndoPatch(
 ): UndoPatchResult {
   const ops: PatchOp[] = [];
   const inverse: RegisterDelta[] = [];
+  const links = planInstanceLinks(current, deltas);
 
   for (const delta of deltas) {
+    if (changesContent(delta)) {
+      if (links.independent.has(delta.id)) continue;
+
+      if (delta.kind === "layer.override" && links.overrides.has(delta.id)) continue;
+    }
+
+    if (restoresLink(delta) && drivenValue(current, delta) !== delta.drives) continue;
+
     switch (delta.kind) {
       case "doc.name":
         if (current.name === delta.expected) {
@@ -4538,22 +4910,41 @@ export function buildUndoPatch(
         break;
       }
 
+      case "layer.link": {
+        const cur = current.layers[delta.id];
+
+        if (
+          cur === undefined ||
+          readLink(cur.fields, delta.expected).value !== delta.expected.value
+        )
+          break;
+        ops.push({ op: "layer.link", id: delta.id, link: delta.restore });
+        inverse.push({ ...delta, expected: delta.restore, restore: delta.expected });
+        break;
+      }
+
       case "layer.override": {
         const cur = current.layers[delta.id];
 
-        if (cur === undefined) break;
-        const currentField = readLayerOverrideField(cur.fields, delta.slot, delta.field) ?? null;
-
-        const matches =
-          currentField === null && delta.expected === null
-            ? true
-            : currentField !== null &&
-              delta.expected !== null &&
-              equalLayerOverrideFieldSet(currentField, delta.expected);
-
-        if (!matches) break;
+        if (cur === undefined || !overrideUnchanged(cur.fields, delta)) break;
 
         if (delta.restore !== null) {
+          const fill = readLayerOverrideField(cur.fields, delta.slot, "fill");
+
+          // The link travels with its fill here too.
+          if (
+            delta.field === fillOpacityLink &&
+            fill !== undefined &&
+            !ops.some(
+              (op) =>
+                op.op === "layer.override.set" &&
+                op.id === delta.id &&
+                op.slot === delta.slot &&
+                op.set.field === "fill",
+            )
+          )
+            ops.push({ op: "layer.override.set", id: delta.id, slot: delta.slot, set: fill });
+
           ops.push({
             op: "layer.override.set",
             id: delta.id,
@@ -4583,7 +4974,8 @@ export function buildUndoPatch(
 
       case "layer.fill.alive":
       case "layer.fill.order":
-      case "layer.fill.write": {
+      case "layer.fill.write":
+      case "layer.fill.list": {
         const cur = current.layers[delta.id];
         const undone = cur === undefined ? undefined : undoFillDelta(cur, delta);
 
@@ -4592,8 +4984,30 @@ export function buildUndoPatch(
         inverse.push(undone.inverse);
         break;
       }
+
+      case "layer.style.set":
+      case "layer.style.off": {
+        const cur = current.layers[delta.id];
+        const undone = cur === undefined ? undefined : undoStyleDelta(cur, delta);
+
+        if (undone === undefined) break;
+        ops.push(...undone.ops);
+        inverse.push(undone.inverse);
+        break;
+      }
     }
   }
 
-  return { patch: { opId, ops }, inverse };
+  for (const [id, overrides] of links.overrides) {
+    const writes: PatchOp[] = [];
+    diffLayerOverrides(id, current.layers[id]?.fields.overrides, overrides, writes);
+    ops.push(...writes);
+    inverse.push(...captureDeltas(current, { opId, ops: writes }));
+  }
+
+  const patch: SyncPatch = { opId, ops };
+
+  const noted = noteDrivenValues(inverse, () => applyPatch(current, patch));
+
+  return { patch, inverse: withShownLayers(current, patch, noted) };
 }

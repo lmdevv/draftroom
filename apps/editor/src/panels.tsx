@@ -18,7 +18,7 @@ import {
   ChevronRight,
   Circle,
   Component,
-  Diamond,
+  Hexagon,
   CodeXml,
   Columns2,
   Copy,
@@ -50,6 +50,7 @@ import {
   isBreakpointArtboard,
   setLayoutAlign,
   setLayoutDirection,
+  sizingLimits,
   typographyOf,
   type BasicAlign,
   type DesignFile,
@@ -58,14 +59,17 @@ import {
   type Layer,
   type LayerId,
   type LayerOrder,
+  type LayerSizing,
   type RowAlign,
+  type SizingMode,
 } from "@draftroom/core";
 import { BreakpointControls } from "./breakpoint-controls.tsx";
 import { NumberInput } from "./number-input.tsx";
 import { LayerVisibility } from "./layer-visibility.tsx";
 import { editLayers, shared } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
-import { axis, flowAxis, type Scene } from "./geometry.ts";
+import { InstanceInspectorHeader } from "./component-controls.tsx";
+import { ancestry, axis, flowAxis, type Scene } from "./geometry.ts";
 import { ResizeControls, RenderedSize, useRenderedLayers } from "./resize-controls.tsx";
 import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
@@ -89,7 +93,15 @@ import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.t
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
 import { TransformControls } from "./transform-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
-import { MetricInput, NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
+import {
+  MetricInput,
+  NumberField,
+  SelectField,
+  SizeInput,
+  update,
+  type Choice,
+} from "./inspector-fields.tsx";
+import type { SizeFieldValue } from "./number-entry.ts";
 import { canMoveToCanvas, LAYER_INDENT, resolveRowDrop, type RowDrop } from "./row-drop.ts";
 import { nextRenameTarget, RowName } from "./row-name.tsx";
 import { isNudgeDistance, type NudgeSettings } from "./nudge.ts";
@@ -194,7 +206,7 @@ const stackIcons = new Map<string | undefined, typeof Rows2>([
 function rowIcon(layer: Layer) {
   if (layer.componentId || layer.variantOf) return Component;
 
-  if (layer.instanceOf) return Diamond;
+  if (layer.instanceOf) return Hexagon;
 
   if (layer.group === true) return Group;
 
@@ -346,8 +358,11 @@ export const Layers = memo(function Layers({
       const edge = activeDrop?.indicator;
       const isDropTarget = edge === "inside";
 
-      const iconClass =
-        layer.componentId || layer.variantOf || layer.instanceOf ? "component-icon" : undefined;
+      const iconClass = layer.instanceOf
+        ? "instance-icon"
+        : layer.componentId || layer.variantOf
+          ? "component-icon"
+          : undefined;
 
       return (
         <div key={id}>
@@ -512,20 +527,17 @@ type LayerPins = NonNullable<Layer["pins"]>;
 
 type Pin = LayerPins["horizontal"];
 
-type LayerSizing = NonNullable<Layer["widthSizing"]>;
-
-export type SizingMode = LayerSizing["mode"];
+export type { SizingMode };
 
 type PositionMode = "flow" | "absolute";
 
 const defaultPins: LayerPins = { horizontal: "start", vertical: "start" };
 
-const defaultSizing: LayerSizing = { mode: "fixed", min: null, max: null };
-
 const allSizingOptions: readonly Choice<SizingMode>[] = [
   { value: "fixed", label: "Fixed" },
-  { value: "hug", label: "Hug" },
   { value: "fill", label: "Fill" },
+  { value: "relative", label: "Relative" },
+  { value: "hug", label: "Fit" },
 ];
 
 function sizingOptions(canHug: boolean, canFill: boolean): readonly Choice<SizingMode>[] {
@@ -533,11 +545,11 @@ function sizingOptions(canHug: boolean, canFill: boolean): readonly Choice<Sizin
     (option) =>
       option.value === "fixed" ||
       (option.value === "hug" && canHug) ||
-      (option.value === "fill" && canFill),
+      ((option.value === "fill" || option.value === "relative") && canFill),
   );
 }
 
-/** Stored hug/fill modes fall back to fixed whenever the layer cannot use them. */
+/** Stored hug/fill/relative modes fall back to fixed whenever the layer cannot use them. */
 function effectiveSizingMode(
   sizing: LayerSizing | undefined,
   canHug: boolean,
@@ -545,7 +557,8 @@ function effectiveSizingMode(
 ): SizingMode {
   const mode = sizing?.mode ?? "fixed";
 
-  if ((mode === "hug" && !canHug) || (mode === "fill" && !canFill)) return "fixed";
+  if ((mode === "hug" && !canHug) || ((mode === "fill" || mode === "relative") && !canFill))
+    return "fixed";
 
   return mode;
 }
@@ -557,6 +570,12 @@ const canFill = (layer: Layer) => layer.parent !== null;
 const modeFor = (layer: Layer, field: "widthSizing" | "heightSizing") =>
   effectiveSizingMode(layer[field], canHug(layer), canFill(layer));
 
+const sizeEditable = (layer: Layer, field: "widthSizing" | "heightSizing") => {
+  const mode = modeFor(layer, field);
+
+  return mode === "fixed" || mode === "relative";
+};
+
 const positionOptions: readonly Choice<PositionMode>[] = [
   { value: "flow", label: "Flow" },
   { value: "absolute", label: "Absolute" },
@@ -564,16 +583,18 @@ const positionOptions: readonly Choice<PositionMode>[] = [
 
 const horizontalPinOptions: readonly Choice<Pin>[] = [
   { value: "start", label: "Left" },
-  { value: "center", label: "Center" },
   { value: "end", label: "Right" },
-  { value: "stretch", label: "Left & right" },
+  { value: "stretch", label: "Left + Right" },
+  { value: "center", label: "Center" },
+  { value: "scale", label: "Stretch" },
 ];
 
 const verticalPinOptions: readonly Choice<Pin>[] = [
   { value: "start", label: "Top" },
-  { value: "center", label: "Center" },
   { value: "end", label: "Bottom" },
-  { value: "stretch", label: "Top & bottom" },
+  { value: "stretch", label: "Top + Bottom" },
+  { value: "center", label: "Center" },
+  { value: "scale", label: "Stretch" },
 ];
 
 const starterLayout: FrameLayout = {
@@ -932,7 +953,7 @@ function SizeLimits({ layers }: { layers: readonly Layer[] }) {
         other={opposite}
         onCommit={(next) =>
           editLayers(layers, (layer) => ({
-            [field]: { ...defaultSizing, ...layer[field], [bound]: next },
+            [field]: sizingLimits(layer[field], { [bound]: next }),
           }))
         }
       />
@@ -1015,6 +1036,7 @@ function NudgeControls({ nudge }: { nudge: NudgeSettings }) {
 type Details = {
   readOnly?: boolean;
   focusLayer: (id: LayerId) => void;
+  selectLayers: (ids: readonly LayerId[]) => void;
   design: DesignFile;
   cssHostRef: Ref<HTMLDivElement>;
   paintMode: PaintMode;
@@ -1044,6 +1066,12 @@ type Details = {
     field: "widthSizing" | "heightSizing",
     mode: SizingMode,
   ) => void;
+  setSize: (layers: readonly Layer[], field: "width" | "height", next: SizeFieldValue) => void;
+  previewSize: (
+    layers: readonly Layer[],
+    field: "width" | "height",
+    next: SizeFieldValue | null,
+  ) => void;
   group: (() => void) | undefined;
   ungroup: (() => void) | undefined;
   wrap: ((mode: "frame" | "flex") => void) | undefined;
@@ -1056,6 +1084,7 @@ type Details = {
 export function Inspector({
   readOnly = false,
   focusLayer,
+  selectLayers,
   design,
   cssHostRef,
   paintMode,
@@ -1081,6 +1110,8 @@ export function Inspector({
   remove,
   setAbsolute,
   setSizing,
+  setSize,
+  previewSize,
   group,
   ungroup,
   wrap,
@@ -1125,9 +1156,11 @@ export function Inspector({
     const Icon =
       inspected === undefined
         ? undefined
-        : inspected.group === true
-          ? Group
-          : icons[inspected.kind];
+        : inspected.instanceOf !== undefined
+          ? Hexagon
+          : inspected.group === true
+            ? Group
+            : icons[inspected.kind];
 
     return (
       <aside className="right" data-viewer-inspector="true">
@@ -1460,7 +1493,7 @@ export function Inspector({
       layers.filter(
         (layer) =>
           (mode !== "hug" || canHug(layer)) &&
-          (mode !== "fill" || canFill(layer)) &&
+          ((mode !== "fill" && mode !== "relative") || canFill(layer)) &&
           modeFor(layer, field) !== mode,
       ),
       field,
@@ -1472,8 +1505,23 @@ export function Inspector({
   const isFrame = kind === "Frame" && first.group !== true;
   const theme = currentMode(design, scene, first);
 
+  const instanceRoot =
+    layers.length === 1
+      ? ancestry(scene, first.id).find((node) => node.instanceOf !== undefined)
+      : undefined;
+
+  const instanceMain =
+    instanceRoot === undefined
+      ? undefined
+      : design.pages
+          .flatMap((page) => page.layers)
+          .find((node) => node.componentId === instanceRoot.instanceOf);
+
   return (
     <aside className="right" key={id}>
+      {instanceRoot !== undefined && instanceMain !== undefined ? (
+        <InstanceInspectorHeader main={instanceMain} root={instanceRoot} />
+      ) : null}
       <section>
         <h2>
           <Icon size={15} />
@@ -1601,17 +1649,23 @@ export function Inspector({
               layers={rendered.filter(isPositioned)}
               nudge={nudge.steps}
             />
-            <MetricInput
+            <SizeInput
               label="W"
               field="width"
+              scene={scene}
               nudge={nudge.steps}
-              layers={rendered.filter((layer) => modeFor(layer, "widthSizing") === "fixed")}
+              layers={rendered.filter((layer) => sizeEditable(layer, "widthSizing"))}
+              onPreview={previewSize}
+              onCommit={setSize}
             />
-            <MetricInput
+            <SizeInput
               label="H"
               field="height"
+              scene={scene}
               nudge={nudge.steps}
-              layers={rendered.filter((layer) => modeFor(layer, "heightSizing") === "fixed")}
+              layers={rendered.filter((layer) => sizeEditable(layer, "heightSizing"))}
+              onPreview={previewSize}
+              onCommit={setSize}
             />
             <SelectField
               label="Width sizing"
@@ -1655,7 +1709,7 @@ export function Inspector({
           </div>
           {layers.length === 1 && first.group !== true ? (
             <>
-              {widthMode === "fixed" ? (
+              {widthMode === "fixed" || widthMode === "relative" ? (
                 <TokenBindingSelect
                   layerId={first.id}
                   property="width"
@@ -1712,7 +1766,12 @@ export function Inspector({
           hasChildren={scene.children.has(first.id)}
           inFlow={inFlow}
         />
-        <SelectionColorsControls scene={scene} roots={layers} colorTokens={colorTokens} />
+        <SelectionColorsControls
+          scene={scene}
+          roots={layers}
+          colorTokens={colorTokens}
+          onSelectLayers={selectLayers}
+        />
         {texts.length > 0 ? (
           <TypographyControls
             layers={texts}

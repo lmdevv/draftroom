@@ -58,7 +58,7 @@ test("tabs switch by click, keys and arrows, and keep their scroll and the selec
   await tab(page, "Components").click();
   await expect(panel(page, "Components")).toBeVisible();
   await expect(button(page, "Crate 39")).toBeHidden();
-  await expect(panel(page, "Components")).toContainText("No components yet");
+  await expect(panel(page, "Components")).toContainText("No components");
   await expect(page.getByLabel("Layer name")).toHaveValue("Crate 39");
   await page.screenshot({ path: info.outputPath("components-tab.png") });
 
@@ -147,14 +147,12 @@ test("small windows open Components and Theme over the canvas", async ({ page },
   await expect(tab(page, "Design")).toBeHidden();
 });
 
-test("viewers see Design and Theme tabs without Components and cannot edit tokens", async ({
-  page,
-}) => {
+test("viewers see all three tabs and cannot edit tokens", async ({ page }) => {
   await page.goto("/?mode=view");
   await expect(page.locator(".viewer-bar")).toBeVisible();
   await expect(tab(page, "Design")).toBeVisible();
+  await expect(tab(page, "Components")).toBeVisible();
   await expect(tab(page, "Theme")).toBeVisible();
-  await expect(tab(page, "Components")).toHaveCount(0);
   await expect(button(page, "FORMA")).toBeVisible();
   await tab(page, "Theme").click();
   await expect(button(page, "Add token")).toHaveCount(0);

@@ -1,7 +1,7 @@
 import { Predicate } from "effect";
 import { paintLayer } from "./fill-stack.ts";
 import type { ReactNode } from "react";
-import { borderInsets, borderSpace } from "./borders.ts";
+import { borderInsets, borderSpace, innerRadius } from "./borders.ts";
 import { layerFlipCss, layerTransformCss, type Layer, type LayerId } from "@draftroom/core";
 import { radiusStyle } from "./corners.ts";
 import { axis, type Scene } from "./geometry.ts";
@@ -13,6 +13,10 @@ import { SpacingHandles } from "./spacing-handles.tsx";
 import type { SpacingHandleKind } from "./spacing-handles.ts";
 
 type Handles = "transform" | { readonly gradientIndex: number } | "none";
+
+function isInstanceLayer(layer: Layer): boolean {
+  return layer.instanceOf !== undefined || layer.sourceNodeId !== undefined;
+}
 
 function SelectionBounds({
   scene,
@@ -31,6 +35,7 @@ function SelectionBounds({
     <span
       className="bounds"
       data-bounds={layer.id}
+      data-instance={isInstanceLayer(layer) ? "true" : undefined}
       style={{
         top: -inset.top,
         right: -inset.right,
@@ -56,7 +61,11 @@ function PinLines({ layer, frame, zoom }: { layer: Layer; frame: Layer; zoom: nu
   };
 
   return (
-    <svg className="pin-lines" aria-hidden="true">
+    <svg
+      className="pin-lines"
+      data-instance={isInstanceLayer(layer) ? "true" : undefined}
+      aria-hidden="true"
+    >
       {pinLines(layer, inside, zoom).map(({ from, to }) => (
         <line
           key={[from.x, from.y, to.x, to.y].join(" ")}
@@ -137,7 +146,7 @@ function renderBranch(
             style={{
               position: "absolute",
               inset: 0,
-              borderRadius: "inherit",
+              borderRadius: innerRadius(node),
               overflow: clipped && node.overflow !== "visible" ? "hidden" : "visible",
             }}
           >

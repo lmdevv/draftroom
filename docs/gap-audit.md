@@ -60,7 +60,7 @@ New layout guides now start like Paper's. An image fill shows a sample picture u
 
 Present in both: blend modes, line styles, shadow types, shape switch, corners, padding for each side, sizing modes, space between, wrapping, frame size groups, guide types, and the image formats and copy commands.
 
-Found in a second pass on the same day. A blend mode for each fill and hiding one border side are done. Relative widths and heights and a pin that stretches in proportion are still open. The [text, sizing and inspector report](comparisons/2026-12-27-text-sizing-and-inspector.md) has the details.
+Found in a second pass on the same day. A blend mode for each fill, hiding one border side, relative widths and heights, and a pin that stretches in proportion are done. The [text, sizing and inspector report](comparisons/2026-12-27-text-sizing-and-inspector.md) has the details.
 
 Closed since: `Detach instance` and `Reset instance` in the layer menu, `Duplicate file` in the main menu, and `Zoom using number keys`. That setting was off when it was measured again. With it on, 0, 1 and 2 zoom to 100%, everything and the selection, and digits no longer set the opacity.
 

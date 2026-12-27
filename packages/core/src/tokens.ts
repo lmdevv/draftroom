@@ -43,6 +43,7 @@ import {
   mapPages,
   themeTokenValueValidators,
 } from "./token-links.ts";
+import { fixedSizing, unmeasured, type Shown } from "./resize.ts";
 import { dropLostOverrideTokens } from "./components.ts";
 import { activePage, type DesignFile } from "./pages.ts";
 
@@ -671,9 +672,23 @@ const commitThemeTokens = Effect.fn("themeTokens.commit")(function* (
 });
 
 /** Create, bind, edit, alias, reorder, or delete any of the 10 typed Tailwind v4 theme tokens. */
+/** A token sets the width in pixels, so binding one ends a width that is a part of the parent. */
+function endRelativeWidth(layer: Layer): Layer {
+  let next = layer;
+
+  if (layer.widthSizing?.mode === "relative")
+    next = { ...next, widthSizing: fixedSizing(layer.widthSizing) };
+
+  if (layer.pins?.horizontal === "scale")
+    next = { ...next, pins: { ...layer.pins, horizontal: "start" } };
+
+  return next;
+}
+
 export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
   file: DesignFile,
   command: ThemeTokenCommand,
+  shown: Shown = unmeasured,
 ): Effect.fn.Return<DesignFile, InvalidThemeToken> {
   const fail = (reason: string) => Effect.fail(new InvalidThemeToken({ reason }));
   const items = file.themeTokens ?? [];
@@ -716,7 +731,10 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
     if (!layer) return yield* fail("Select a visible, unlocked layer on the active page.");
     const { property } = command;
 
-    if (!canBindTokenProperty(layer, property))
+    const target =
+      command.kind === "bind" && property === "width" ? endRelativeWidth(layer) : layer;
+
+    if (!canBindTokenProperty(target, property))
       return yield* fail("This layer does not support that token binding.");
 
     const current = layer.tokenBindings?.[property];
@@ -772,7 +790,11 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
 
       if (current === command.id) return file;
       const mode = layerModes(activePage(file).layers, file.themeMode).get(layer.id);
-      const applied = assignTokenValues(layer, new Map([[property, themeTokenValue(token, mode)]]));
+
+      const applied = assignTokenValues(
+        target,
+        new Map([[property, themeTokenValue(token, mode)]]),
+      );
 
       if (applied === undefined) {
         return yield* fail(
@@ -792,6 +814,7 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
       file,
       (item) => (item === layer ? next : item),
       (page) => page.id !== file.activePageId,
+      { written: new Map(target === layer ? [] : [[layer.id, { width: next.width }]]), shown },
     );
 
     return { ...result, pages };

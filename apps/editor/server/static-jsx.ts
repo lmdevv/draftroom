@@ -39,6 +39,7 @@ const attributes = new Set([
   "data-paper-locked",
   "data-draftroom-locked",
   "data-final-line",
+  "data-draftroom-shader",
   "type",
   "value",
   "placeholder",

@@ -167,30 +167,44 @@ export const shellScript = `(() => {
   const newButton = document.getElementById("new-tab");
   if (!list || !newButton) return;
 
+  let releasing;
   let currentTabs = [];
   let renamingTabId = null;
   let draggedTabId = null;
   // Replacing the pressed tab would cancel its drag, so changes wait until the pointer lets go.
   let pressed = false;
   let stale = false;
+  let drawn = "";
 
+  function content() {
+    return JSON.stringify([currentTabs, renamingTabId]);
+  }
+
+  // A tab that loads reports the same state again. Rebuilding for it would replace a tab that is
+  // about to be pressed, or that has the keyboard focus.
   function refresh() {
     if (pressed) stale = true;
-    else render();
+    else if (content() !== drawn) render();
   }
 
   function release() {
     pressed = false;
     if (!stale) return;
     stale = false;
-    render();
+    refresh();
   }
 
   list.addEventListener("pointerdown", (event) => {
-    if (event.button === 0) pressed = true;
+    if (event.button !== 0) return;
+    // The end of the click before, still waiting on a busy page, must not end this press too.
+    clearTimeout(releasing);
+    pressed = true;
   });
   // The click that follows still needs the old tab.
-  window.addEventListener("pointerup", () => setTimeout(release));
+  window.addEventListener("pointerup", () => {
+    clearTimeout(releasing);
+    releasing = setTimeout(release);
+  });
   window.addEventListener("pointercancel", () => {
     // Starting a drag cancels the pointer. That drag ends with its own event.
     if (!draggedTabId) release();
@@ -216,6 +230,7 @@ export const shellScript = `(() => {
   }
 
   function render() {
+    drawn = content();
     list.textContent = "";
     currentTabs.forEach((tab) => {
       const item = document.createElement("div");
@@ -346,11 +361,7 @@ export const shellScript = `(() => {
     if (renamingTabId && list.querySelector(".tab-rename") !== null) {
       return;
     }
-    if (pressed) {
-      stale = true;
-      return;
-    }
-    render();
+    refresh();
   });
 
   api.onStartRename((tabId) => {

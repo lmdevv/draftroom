@@ -29,8 +29,29 @@ export function twSpacing(px: number): string | undefined {
   return String(cleanNumber(nearest / 4));
 }
 
-/** Emit a length utility such as `w-20`, `-top-10.75`, or `w-[13.5px]`. */
-export function twLength(prefix: string, px: number): string {
+/**
+ * Emit a percentage utility such as `w-1/2`, `left-full`, or `w-[33.5%]`. Zero stays a percentage,
+ * because `left-0` is a length and would not come back as a part of the parent.
+ */
+function twPercent(prefix: string, percent: string): string {
+  const value = Number.parseFloat(percent);
+
+  if (value === 100) return prefix + "-full";
+
+  const parts = [2, 4, 5].find((count) => Number.isInteger((value * count) / 100));
+
+  return parts === undefined || value <= 0 || value > 100
+    ? prefix + "-[" + percent + "]"
+    : prefix + "-" + String((value * parts) / 100) + "/" + String(parts);
+}
+
+/** Emit a length utility such as `w-20`, `-top-10.75`, `w-[13.5px]`, `w-1/2`, or `w-[var(--…,80px)]`. */
+export function twLength(prefix: string, length: number | string): string {
+  if (Predicate.isString(length))
+    return /^-?[\d.]+%$/.test(length)
+      ? twPercent(prefix, length)
+      : prefix + "-[" + encodeArbitrary(length) + "]";
+  const px = length;
   const scale = twSpacing(px);
 
   if (scale !== undefined) {
@@ -58,18 +79,18 @@ export function twSize(
   const classes: string[] = [];
 
   if (width !== undefined) {
-    if (width === "100%") classes.push("w-full");
-    else if (width === "max-content") classes.push("w-max");
+    if (width === "max-content") classes.push("w-max");
     else if (width === "auto") classes.push("w-auto");
     else if (Predicate.isNumber(width)) classes.push(twLength("w", width));
+    else if (width.endsWith("%")) classes.push(twPercent("w", width));
     else classes.push("w-[" + encodeArbitrary(width) + "]");
   }
 
   if (height !== undefined) {
-    if (height === "100%") classes.push("h-full");
-    else if (height === "max-content") classes.push("h-max");
+    if (height === "max-content") classes.push("h-max");
     else if (height === "auto") classes.push("h-auto");
     else if (Predicate.isNumber(height)) classes.push(twLength("h", height));
+    else if (height.endsWith("%")) classes.push(twPercent("h", height));
     else classes.push("h-[" + encodeArbitrary(height) + "]");
   }
 
@@ -236,7 +257,10 @@ const namedTextSizes: ReadonlyMap<number, { readonly name: string; readonly lead
   ]);
 
 /** Combine font size and line height into a single Tailwind v4 `text-<size>/<leading>` class. */
-export function twFontSizeAndLineHeight(fontSize: number, lineHeight: string): string {
+export function twFontSizeAndLineHeight(fontSize: number | string, lineHeight: string): string {
+  // Tailwind takes a variable of an unknown kind for a color.
+  if (Predicate.isString(fontSize))
+    return twTextSize("text-[length:" + encodeArbitrary(fontSize) + "]", lineHeight);
   const roundedSize = Math.round(fontSize);
 
   const named =
@@ -245,12 +269,16 @@ export function twFontSizeAndLineHeight(fontSize: number, lineHeight: string): s
   const sizePart =
     named !== undefined ? "text-" + named.name : "text-[" + formatPxNumber(fontSize) + "px]";
 
+  return twTextSize(sizePart, lineHeight, named?.leadingPx);
+}
+
+function twTextSize(sizePart: string, lineHeight: string, ownLeading?: number): string {
   const pxMatch = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/.exec(lineHeight.trim());
 
   if (pxMatch?.[1] !== undefined) {
     const px = Number.parseFloat(pxMatch[1]);
 
-    if (named !== undefined && Math.abs(px - named.leadingPx) < EPSILON) return sizePart;
+    if (ownLeading !== undefined && Math.abs(px - ownLeading) < EPSILON) return sizePart;
     const scale = twSpacing(px);
 
     return scale !== undefined
@@ -263,6 +291,9 @@ export function twFontSizeAndLineHeight(fontSize: number, lineHeight: string): s
 
 /** Format a CSS font-family stack as a compact Tailwind v4 `font-[...]` class. */
 export function twFontFamily(stack: string): string {
+  if (stack.startsWith("var("))
+    return "font-[family-name:" + encodeArbitrary(stack).replaceAll('"', "'") + "]";
+
   const parts = stack
     .split(",")
     .map((part) => {
@@ -515,6 +546,30 @@ const spacingProps: ReadonlyMap<string, readonly string[]> = new Map([
   ["gap-y", ["row-gap"]],
 ]);
 
+/** Utilities that take a part of the parent, such as `w-1/2` and `-left-1/4`. */
+const fractionPrefixes: ReadonlySet<string> = new Set([
+  "w",
+  "h",
+  "size",
+  "min-w",
+  "min-h",
+  "max-w",
+  "max-h",
+  "left",
+  "top",
+  "right",
+  "bottom",
+]);
+
+function parseFraction(raw: string, negative: boolean): string | undefined {
+  const [, part, whole] = /^(\d+)\/([1-9]\d*)$/.exec(raw) ?? [];
+  const share = raw === "full" ? 1 : Number(part) / Number(whole);
+
+  if (Number.isNaN(share)) return undefined;
+
+  return String(cleanNumber(share * (negative ? -100 : 100))) + "%";
+}
+
 const borderSideProps: ReadonlyMap<string, readonly string[]> = new Map([
   ["border", ["border-top", "border-right", "border-bottom", "border-left"]],
   ["border-x", ["border-left", "border-right"]],
@@ -623,13 +678,15 @@ const tracks = (value: string) =>
   wholeNumber.test(value) ? "repeat(" + value + ", minmax(0, 1fr))" : arbitrary(value);
 
 function readFontSize(value: string): ReturnType<ClassReader> {
-  const slash = value.indexOf("/");
+  // A slash inside the brackets belongs to the size.
+  const slash = value.indexOf("/", value.startsWith("[") ? value.indexOf("]") : 0);
   const size = slash >= 0 ? value.slice(0, slash) : value;
   const leading = slash >= 0 ? parseSpacingToken(value.slice(slash + 1), false) : undefined;
   const named = reverseTextSizes.get(size);
-  const pixels = named?.size ?? arbitrary(size);
+  const pixels = named?.size ?? arbitrary(size)?.replace(/^length:/, "");
 
-  if (pixels === undefined || !pixelLength.test(pixels)) return undefined;
+  if (pixels === undefined || !(pixelLength.test(pixels) || value.startsWith("[length:")))
+    return undefined;
   const lineHeight = leading ?? named?.leading;
 
   return lineHeight === undefined
@@ -694,10 +751,9 @@ const valueReaders: readonly (readonly [string, ClassReader])[] = [
     (value) => {
       const css = arbitrary(value);
 
-      return single(
-        css !== undefined && wholeNumber.test(css) ? "font-weight" : "font-family",
-        css,
-      );
+      return css?.startsWith("number:") === true || (css !== undefined && wholeNumber.test(css))
+        ? single("font-weight", css.replace(/^number:/, ""))
+        : single("font-family", css?.replace(/^family-name:/, ""));
     },
   ],
   ["tracking-", (value) => single("letter-spacing", arbitrary(value))],
@@ -783,7 +839,11 @@ function applyClass(target: Map<string, string>, token: string): boolean {
 
   for (const [prefix, properties] of spacingProps) {
     if (!bare.startsWith(prefix + "-")) continue;
-    const length = parseSpacingToken(bare.slice(prefix.length + 1), negative);
+    const value = bare.slice(prefix.length + 1);
+
+    const length =
+      parseSpacingToken(value, negative) ??
+      (fractionPrefixes.has(prefix) ? parseFraction(value, negative) : undefined);
 
     if (length === undefined) continue;
 

@@ -1,5 +1,7 @@
-import { LocalFamily, PdfQuality, RoomId } from "@draftroom/core";
+import { LayerId, LocalFamily, PageId, PdfQuality, RoomId } from "@draftroom/core";
 import { Schema } from "effect";
+import { everyFileReachable, fileLocation, storedLocation } from "./file-directory.ts";
+import { Folders } from "./file-folders.ts";
 import type { IpcMcpSetupRequest, IpcMcpSetupResponse } from "./mcp-relay-protocol.ts";
 
 export { PdfQuality };
@@ -81,10 +83,21 @@ export const desktopIpcChannels = {
   removeCollabServer: "desktop:remove-collab-server",
   takeCollabContinuation: "desktop:take-collab-continuation",
   roomState: "desktop:room-state",
+  roomLinkWaiting: "desktop:room-link-waiting",
+  takeRoomLinks: "desktop:take-room-links",
 } as const;
 
-/** Settlement outcome reported by the editor after a Save or Save As attempt. */
-export const IpcSaveOutcome = Schema.Literals(["saved", "cancelled", "failed", "dirty"]);
+/**
+ * Settlement outcome reported by the editor after a Save or Save As attempt. `other-files` means
+ * the open file was saved, but another file in this tab still holds unsaved work.
+ */
+export const IpcSaveOutcome = Schema.Literals([
+  "saved",
+  "cancelled",
+  "failed",
+  "dirty",
+  "other-files",
+]);
 
 /** Validated renderer-to-main save settlement payload. */
 export const IpcSaveResultPayload = Schema.Struct({
@@ -97,12 +110,36 @@ export const IpcHistorySnapshotEntry = Schema.Struct({
   returnPage: Schema.NonEmptyString,
 });
 
+/** A file of the tab that is not open, with what is known about its copy on disk. */
+const TabFile = Schema.Struct({
+  ...storedLocation.fields,
+  source: Schema.String,
+  /** Empty until the file has its own place on disk. */
+  path: Schema.String,
+  dirty: Schema.Boolean,
+  conflict: Schema.Boolean,
+});
+
+/**
+ * The dashboard of one tab. The content of the open file travels in a snapshot, or lives in its
+ * room, so only its location is here.
+ */
+export const TabFiles = Schema.Struct({
+  current: fileLocation,
+  files: Schema.Array(TabFile),
+  folders: Folders,
+}).check(Schema.makeFilter(everyFileReachable));
+
+/** The dashboard of one tab. */
+export type TabFiles = typeof TabFiles.Type;
+
 /** In-memory local document state carried across a CSP reload (never written to URLs or disk). */
 export const IpcReloadDocumentState = Schema.Struct({
   path: Schema.String,
   source: Schema.String,
   dirty: Schema.Boolean,
   conflict: Schema.Boolean,
+  files: Schema.optionalKey(TabFiles),
   past: Schema.Array(IpcHistorySnapshotEntry),
   future: Schema.Array(IpcHistorySnapshotEntry),
 });
@@ -176,7 +213,11 @@ export const DesktopRoomInfo = Schema.Struct({
 /** Validated renderer-to-main notification when a tab enters, updates, or leaves a room. */
 export const IpcRoomStatePayload = Schema.Struct({
   room: Schema.NullOr(DesktopRoomInfo),
+  /** The room shows its file, so it no longer counts as opening. */
+  loaded: Schema.optionalKey(Schema.Boolean),
   localSource: Schema.optionalKey(Schema.String),
+  /** The local copy holds edits that the room never received. */
+  localDirty: Schema.optionalKey(Schema.Boolean),
   reloadToTightenCsp: Schema.optionalKey(Schema.Boolean),
 });
 
@@ -187,6 +228,7 @@ export const IpcSnapshotPayload = Schema.Struct({
   source: Schema.String,
   dirty: Schema.Boolean,
   conflict: Schema.Boolean,
+  files: Schema.optionalKey(TabFiles),
 });
 
 /** Validated shell shortcut action forwarded from renderer or shell keydown. */
@@ -251,7 +293,9 @@ export const IpcSaveDialogResult = Schema.Struct({
 export const IpcTabStatePayload = Schema.Struct({
   title: Schema.String,
   path: Schema.String,
+  /** Whether any file of the tab holds unsaved work. */
   dirty: Schema.Boolean,
+  openFileDirty: Schema.Boolean,
   hasSelection: Schema.Boolean,
 });
 
@@ -259,6 +303,18 @@ export const IpcTabStatePayload = Schema.Struct({
 export const IpcRenameDocumentPayload = Schema.Struct({
   name: Schema.NonEmptyString,
 });
+
+/** A link to the room of a tab. The editor takes it once the room has loaded. */
+export const IpcRoomLink = Schema.Struct({
+  roomId: RoomId,
+  token: Schema.optionalKey(Schema.NonEmptyString),
+  fromMember: Schema.optionalKey(Schema.Literal(true)),
+  pageId: Schema.optionalKey(PageId),
+  layerId: Schema.optionalKey(LayerId),
+});
+
+/** The links that wait for a tab, oldest first. */
+export const IpcRoomLinks = Schema.Array(IpcRoomLink);
 
 /** Tab summary rendered inside the Electron window tab strip. */
 export const ShellTabSummary = Schema.Struct({
@@ -317,6 +373,9 @@ export type DesktopPreload = {
   readonly removeCollabServer: (serverUrl: string) => Promise<readonly string[]>;
   readonly takeCollabContinuation: () => Promise<typeof IpcCollabContinuationPayload.Type | null>;
   readonly reportRoomState: (payload: typeof IpcRoomStatePayload.Type) => void;
+  /** Called when a link to this tab's room waits for `takeRoomLinks`. */
+  readonly onRoomLinkWaiting: (listener: () => void) => () => void;
+  readonly takeRoomLinks: () => Promise<typeof IpcRoomLinks.Type>;
 };
 
 /** Only the launched editor may send file operations. */
@@ -329,8 +388,14 @@ export const DesktopRequest = Schema.TaggedUnion({
     source: Schema.String,
     dirty: Schema.Boolean,
     conflict: Schema.Boolean,
+    location: Schema.optionalKey(fileLocation),
   },
+  /** The other files of the tab. Sent before a snapshot of a newly opened file. */
+  Files: { files: TabFiles },
+  /** The open file has no copy on disk. */
   Detach: {},
+  /** Another file of the tab is open now. An empty path means it is not on disk yet. */
+  Attach: { path: Schema.String },
   Open: { path: Schema.NonEmptyString },
   Keep: { path: Schema.NonEmptyString },
   Save: { path: Schema.NonEmptyString, source: Schema.String, overwrite: Schema.Boolean },
@@ -349,10 +414,12 @@ export const DesktopEvent = Schema.TaggedUnion({
     source: Schema.String,
     dirty: Schema.Boolean,
     conflict: Schema.Boolean,
+    files: Schema.optionalKey(TabFiles),
     recent: Schema.Array(Schema.String),
   },
   RoomRestored: {
     room: DesktopRoomInfo,
+    files: Schema.optionalKey(TabFiles),
     recent: Schema.Array(Schema.String),
   },
   ContinuationReady: {},

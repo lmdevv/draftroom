@@ -79,11 +79,14 @@ import {
   type NumberVariableId,
   type NumberConversionEdit,
   type NumericThemeTokenKind,
+  type ThemeTokenCommand,
   type OpId,
   type PageCommand,
   type RegisterDelta,
+  type FillRenames,
   type Replica,
   type Sheet,
+  type Shown,
   type ThemeModeId,
   type TokenMoveDirection,
   type TokenRef,
@@ -129,7 +132,7 @@ import type { FileCall } from "./mcp-protocol.ts";
 import { archivedFolders } from "./file-folders.ts";
 import { sample } from "./sample.ts";
 import { FileId, changeFile, firstFile, type Directory, type FileEntry } from "./file-directory.ts";
-import { StorageFailure, loadFiles, saveFiles } from "./local-files.ts";
+import { StorageFailure, loadFiles, saveFiles, type FilesChanged } from "./local-files.ts";
 import { collab } from "./collab-client.ts";
 import { commentStore } from "./comment-store.ts";
 
@@ -167,6 +170,17 @@ let selected: readonly LayerId[] = [];
 /** The view measures the sizes that only a browser layout knows. */
 let measure: (sheet: Sheet) => Scene = indexScene;
 
+/**
+ * The layers as they are on screen, measured once and only when an edit asks for them.
+ *
+ * @param scene - What a gesture measured at its start, because the canvas now shows its preview.
+ */
+function shownLayers(sheet: Sheet, scene?: Scene): Shown {
+  let measured = scene;
+
+  return () => (measured ??= measure(sheet)).byId;
+}
+
 function mark(merge: string | undefined): HistoryMark {
   return merge === undefined
     ? { selection: selected }
@@ -196,7 +210,8 @@ type State = {
   readonly replica: Replica | null;
   readonly sheet: Sheet;
   readonly message: string;
-  readonly autosave: "ready" | "paused" | "failed";
+  /** `outdated` means another tab changed the stored files. */
+  readonly autosave: "ready" | "paused" | "failed" | "outdated";
   readonly past: readonly HistoryEntry[];
   readonly future: readonly HistoryEntry[];
 };
@@ -322,26 +337,43 @@ const state = Effect.runSync(
   }),
 );
 
-const persist = Effect.fn("document.persist")(function* (next: State, before?: State) {
+function saveProblem(error: StorageFailure | FilesChanged | Schema.SchemaError): string {
+  if (Predicate.isTagged(error, "StorageFailure")) return error.reason;
+
+  return Predicate.isTagged(error, "FilesChanged")
+    ? "Files changed in another tab"
+    : "Could not encode document";
+}
+
+function saveRefused({ autosave }: State): boolean {
+  return autosave === "failed" || autosave === "outdated";
+}
+
+/** Why a change to the files was not stored, or undefined when it was. */
+function libraryProblem({ autosave }: State): LibraryFailure | undefined {
+  if (autosave === "ready") return undefined;
+
+  return new LibraryFailure({ code: autosave === "outdated" ? "FilesChanged" : "SaveFailed" });
+}
+
+const persist = Effect.fn("document.persist")(function* (
+  next: State,
+  before?: State,
+  saveDirectory: boolean = before !== undefined && before.directory !== next.directory,
+) {
   if (desktopKey || collab.isCollaborative()) return { ...next, message: "" };
 
   if (next.autosave === "paused") return { ...next, message: "Autosave paused. Download a copy." };
 
-  const update =
-    before && before.directory !== next.directory
-      ? { directory: next.directory, previous: before.directory.current.id }
-      : undefined;
+  const previous = saveDirectory ? before?.directory.current.id : undefined;
 
-  return yield* saveFiles(next.design, update).pipe(
+  return yield* saveFiles(next.design, next.directory, previous).pipe(
     Effect.match({
       onSuccess: (): State => ({ ...next, autosave: "ready", message: "Saved locally" }),
       onFailure: (error): State => ({
-        ...(update && before ? before : next),
-        autosave: "failed",
-        message:
-          (Predicate.isTagged(error, "StorageFailure")
-            ? error.reason
-            : "Could not encode document") + ". Download a copy.",
+        ...(previous !== undefined && before ? before : next),
+        autosave: Predicate.isTagged(error, "FilesChanged") ? "outdated" : "failed",
+        message: saveProblem(error) + ". Download a copy.",
       }),
     }),
   );
@@ -377,10 +409,18 @@ function record(
       returnPage: design.activePageId,
     };
 
+    const now = Date.now();
+
     return persist(
       {
         ...current,
-        ...switchTo(current, { id: FileId.make(crypto.randomUUID()), folder: null, design }),
+        ...switchTo(current, {
+          id: FileId.make(crypto.randomUUID()),
+          folder: null,
+          design,
+          createdAt: now,
+          updatedAt: now,
+        }),
         past: [...current.past.slice(-99), entry],
         future: [],
       },
@@ -400,9 +440,15 @@ function record(
       returnPage: design.activePageId,
     };
 
+    const directory: Directory = {
+      ...current.directory,
+      current: { ...current.directory.current, updatedAt: Date.now() },
+    };
+
     return persist(
       {
         ...current,
+        directory,
         design,
         replica: null,
         sheet: project(design),
@@ -416,6 +462,7 @@ function record(
         future: [],
       },
       current,
+      false,
     );
   }
 
@@ -443,7 +490,8 @@ function record(
 
   const joined = burst(current, merge);
 
-  const combined = joined?.kind === "patch" ? mergeUndoEntries(joined.deltas, deltas) : undefined;
+  const combined =
+    joined?.kind === "patch" ? mergeUndoEntries(joined.deltas, deltas, nextReplica) : undefined;
 
   const entry: HistoryEntry = {
     ...mark(merge),
@@ -467,8 +515,18 @@ function record(
   );
 }
 
-function replace(current: State, sheet: Sheet, syncFrom?: Replica | null, merge?: string) {
-  const next = withSheet(current.design, sheet);
+type Replacement = {
+  readonly syncFrom?: Replica | null | undefined;
+  readonly merge?: string | undefined;
+  readonly shown?: Shown;
+};
+
+function replace(
+  current: State,
+  sheet: Sheet,
+  { syncFrom, merge, shown = shownLayers(current.sheet) }: Replacement = {},
+) {
+  const next = withSheet(current.design, sheet, shown);
 
   return next === current.design
     ? Effect.succeed({ ...current, message: "Edit the main component to change its structure." })
@@ -480,6 +538,14 @@ function replace(current: State, sheet: Sheet, syncFrom?: Replica | null, merge?
         merge,
       );
 }
+
+/** Apply one command to the open page. */
+const runCommand = Effect.fnUntraced(function* (current: State, command: Command) {
+  const shown = shownLayers(current.sheet);
+  const sheet = yield* commit(current.sheet, command, shown);
+
+  return yield* replace(current, sheet, { shown });
+});
 
 /** A second digit can replace the first only while its exact revision is current. */
 export type OpacityEntry = {
@@ -531,7 +597,9 @@ const setOpacity = Effect.fn("document.setOpacity")(function* (
 
       if (edits.size > 0) {
         const sheet = yield* commit(before.sheet, { kind: "change", edits });
-        after = yield* replace(before, sheet, pair !== undefined ? current.replica : undefined);
+        after = yield* replace(before, sheet, {
+          syncFrom: pair !== undefined ? current.replica : undefined,
+        });
       } else if (before !== current) {
         if (collab.isCollaborative()) {
           const base = current.replica ?? designToReplica(current.design);
@@ -578,7 +646,9 @@ function designAction<
               const target = command.layerId ?? command.frameId;
 
               const linked =
-                target === undefined ? design : propagateComponents(design, current.design);
+                target === undefined
+                  ? design
+                  : propagateComponents(design, current.design, shownLayers(current.sheet));
 
               if (
                 target !== undefined &&
@@ -746,7 +816,7 @@ const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
         return { ...current, message: "Tokens already imported" + left };
       const next = yield* record(current, design);
 
-      return next.autosave === "failed" ? next : { ...next, message: "Imported tokens" + left };
+      return saveRefused(next) ? next : { ...next, message: "Imported tokens" + left };
     }),
   );
 });
@@ -856,9 +926,7 @@ const placeImages = Effect.fn("document.images")(function* (
         command = { kind: "add", layers };
       }
 
-      const next = yield* commit(current.sheet, command);
-
-      return [ids, yield* replace(current, next)] as const;
+      return [ids, yield* runCommand(current, command)] as const;
     }),
   );
 });
@@ -888,8 +956,7 @@ const captureSnapshot = Effect.fn("document.webSnapshot")(function* (
         current.design.activePageId !== target.design.activePageId
       )
         return yield* new StaleDocument();
-      const sheet = yield* commit(current.sheet, { kind: "add", layers: imported.layers });
-      const next = yield* replace(current, sheet);
+      const next = yield* runCommand(current, { kind: "add", layers: imported.layers });
 
       return [imported.root, withSnapshotOmissions(next, imported.omissions)] as const;
     }),
@@ -926,8 +993,7 @@ const paste = Effect.fn("document.paste")(function* (
           current.design.activePageId !== target.design.activePageId
         )
           return yield* new StaleDocument();
-        const sheet = yield* commit(current.sheet, { kind: "add", layers: imported.layers });
-        const next = yield* replace(current, sheet);
+        const next = yield* runCommand(current, { kind: "add", layers: imported.layers });
 
         return [imported.root, withSnapshotOmissions(next, imported.omissions)] as const;
       }),
@@ -953,8 +1019,7 @@ const paste = Effect.fn("document.paste")(function* (
         { images },
       );
 
-      const sheet = yield* commit(current.sheet, { kind: "add", layers });
-      const next = yield* replace(current, sheet);
+      const next = yield* runCommand(current, { kind: "add", layers });
       const notes: string[] = [];
 
       if (failedImages.length > 0) notes.push(failedImagesText(failedImages));
@@ -986,7 +1051,10 @@ const edit = Effect.fn("document.edit")(function* (
       const next =
         design === before
           ? current
-          : yield* record(current, settleEdit(before, design, options?.propagated === true));
+          : yield* record(
+              current,
+              settleEdit(before, design, options?.propagated === true, shownLayers(current.sheet)),
+            );
 
       return [{ sheet: next.sheet, design: next.design }, next] as const;
     }),
@@ -1110,8 +1178,7 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
         current.sheet !== target.sheet
       )
         return yield* new StaleDocument();
-      const sheet = yield* commit(current.sheet, { kind: "add", layers, before });
-      const next = yield* replace(current, sheet);
+      const next = yield* runCommand(current, { kind: "add", layers, before });
       const outcome: PasteOutcome = { roots, pendingImages };
 
       return [outcome, withOmissions(next, imported.omissions)] as const;
@@ -1304,9 +1371,7 @@ const applyTheme = Effect.fn("document.applyTheme")(function* (text: string) {
       const detail = parts.length > 0 ? " (" + parts.join(", ") + ")" : "";
       const renamed = summary.renamed > 0 ? " · " + String(summary.renamed) + " renamed" : "";
 
-      return next.autosave === "failed"
-        ? next
-        : { ...next, message: "Pasted theme" + detail + renamed };
+      return saveRefused(next) ? next : { ...next, message: "Pasted theme" + detail + renamed };
     }),
   );
 });
@@ -1374,7 +1439,9 @@ const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCa
           current,
         );
 
-        if (next.autosave !== "ready") return yield* new LibraryFailure({ code: "SaveFailed" });
+        const problem = libraryProblem(next);
+
+        if (problem !== undefined) return yield* problem;
 
         return [plan.data, next] as const;
       }
@@ -1390,7 +1457,9 @@ const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCa
               current,
             );
 
-      if (next.autosave !== "ready") return yield* new LibraryFailure({ code: "SaveFailed" });
+      const problem = libraryProblem(next);
+
+      if (problem !== undefined) return yield* problem;
 
       return [plan.data, next] as const;
     }),
@@ -1544,6 +1613,9 @@ export const session = {
         future: [],
       })),
     ),
+  /** Bring back the dashboard of a desktop tab. The open document is loaded on its own. */
+  restoreDirectory: (directory: Directory) =>
+    Effect.runSync(SubscriptionRef.update(state, (current) => ({ ...current, directory }))),
   /** Opening a disk document starts a new history and revokes the old editing capability. */
   loadDesktop: (design: DesignFile) => {
     saveOpenEdit();
@@ -1621,6 +1693,19 @@ export const session = {
         };
       }),
     ),
+  /** Let undo steps name the fills of a room like the server's copy does. */
+  renameFills: (renames: FillRenames) => {
+    const rename = (entry: HistoryEntry): HistoryEntry =>
+      entry.kind === "patch" ? { ...entry, deltas: renames.deltas(entry.deltas) } : entry;
+
+    Effect.runSync(
+      SubscriptionRef.update(state, (current) => ({
+        ...current,
+        past: current.past.map(rename),
+        future: current.future.map(rename),
+      })),
+    );
+  },
   manageLibrary,
   readPaste: () =>
     Effect.runPromise(
@@ -1748,7 +1833,9 @@ export const session = {
       ),
     ),
   component: designAction((design, command: ComponentCommand) =>
-    changeComponent(design, command).pipe(Effect.map((next) => reconcileTokens(next, design))),
+    changeComponent(design, command, shownLayers(project(design))).pipe(
+      Effect.map((next) => reconcileTokens(next, design)),
+    ),
   ),
   /** Turn a layer into a frame, or put one around it, and make that a component in one undo step. */
   promoteAs: designAction(
@@ -1759,10 +1846,12 @@ export const session = {
         id,
       }: { readonly kind: "promote"; readonly framing: Command; readonly id: LayerId },
     ) => {
-      return commit(project(design), framing).pipe(
+      const shown = shownLayers(project(design));
+
+      return commit(project(design), framing, shown).pipe(
         Effect.mapError(() => ({ reason: "Could not create the component. No layers changed." })),
         Effect.flatMap((sheet) =>
-          changeComponent(withSheet(design, sheet), { kind: "promote", id }),
+          changeComponent(withSheet(design, sheet, shown), { kind: "promote", id }, shown),
         ),
         Effect.map((next) => reconcileTokens(next, design)),
       );
@@ -1772,7 +1861,9 @@ export const session = {
   theme: designAction(changeTheme),
   colorToken: designAction(changeColorToken),
   typographyToken: designAction(changeTypographyToken),
-  themeToken: designAction(changeThemeToken),
+  themeToken: designAction((design, command: ThemeTokenCommand) =>
+    changeThemeToken(design, command, shownLayers(project(design))),
+  ),
   convertNumberVariableKind: designAction(
     (
       design,
@@ -1797,7 +1888,7 @@ export const session = {
 
           return [
             added,
-            next.autosave === "failed" ? next : { ...next, message: "Added the starter theme." },
+            saveRefused(next) ? next : { ...next, message: "Added the starter theme." },
           ] as const;
         }),
       ),
@@ -2052,25 +2143,32 @@ export const session = {
       measure = indexScene;
     };
   },
-  /** Edits that share a merge key within a second become one undo step. */
-  dispatch: (command: Command, merge?: string) =>
+  /**
+   * Edits that share a merge key within a second become one undo step.
+   *
+   * @param scene - What a gesture measured at its start. Its preview is still on the canvas.
+   */
+  dispatch: (
+    command: Command,
+    { merge, scene }: { readonly merge?: string; readonly scene?: Scene | undefined } = {},
+  ) =>
     Effect.runSync(
-      SubscriptionRef.updateEffect(state, (current) =>
-        commit(current.sheet, command).pipe(
+      SubscriptionRef.updateEffect(state, (current) => {
+        const shown = shownLayers(current.sheet, scene);
+
+        return commit(current.sheet, command, shown).pipe(
           Effect.map((sheet) =>
-            sheet === current.sheet
-              ? sheet
-              : keepEmptiedStacks(current.sheet, sheet, () => measure(current.sheet)),
+            sheet === current.sheet ? sheet : keepEmptiedStacks(current.sheet, sheet, shown),
           ),
           Effect.matchEffect({
             onFailure: () => Effect.succeed({ ...current, message: "Invalid edit" }),
             onSuccess: (sheet) =>
               sheet === current.sheet
                 ? Effect.succeed(current)
-                : replace(current, sheet, undefined, merge),
+                : replace(current, sheet, { merge, shown }),
           }),
-        ),
-      ),
+        );
+      }),
     ),
   manageFiles: (directory: Directory, target?: FileEntry) => {
     if (target !== undefined) saveOpenEdit();
@@ -2105,12 +2203,15 @@ export const session = {
           return Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE });
 
         if (current.autosave !== "ready") return Effect.succeed(current);
+        const now = Date.now();
         const name = current.design.name + " copy";
 
         const copy: FileEntry = {
           ...current.directory.current,
           id: FileId.make(crypto.randomUUID()),
           design: { ...current.design, name },
+          createdAt: now,
+          updatedAt: now,
         };
 
         const directory = { ...current.directory, files: [copy, ...current.directory.files] };

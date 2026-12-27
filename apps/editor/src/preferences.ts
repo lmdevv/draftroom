@@ -175,6 +175,36 @@ const googleFontsPreference: PreferenceOptions<boolean> = {
   saveWarning: "Could not save Google Fonts preference. Changes apply to this tab only.",
 };
 
+const openLinksInDesktopPreference: PreferenceOptions<boolean> = {
+  key: "draftroom.open-links-in-desktop.v1",
+  codec: Schema.fromJsonString(Schema.Boolean),
+  defaultValue: false,
+  readWarning:
+    "Could not read the desktop link setting. Links will open in this browser until you change it.",
+  saveWarning: "Could not save the desktop link setting. Changes apply to this tab only.",
+};
+
+/** Browser storage key for the "Open links in desktop app" setting. */
+export const OPEN_LINKS_IN_DESKTOP_KEY = openLinksInDesktopPreference.key;
+
+/** Read the per-browser "Open links in desktop app" preference before mounting the editor. */
+export function isOpenLinksInDesktopEnabled(): boolean {
+  if (!("localStorage" in globalThis)) return openLinksInDesktopPreference.defaultValue;
+
+  return Effect.runSync(
+    loadPreference(
+      openLinksInDesktopPreference.key,
+      openLinksInDesktopPreference.codec,
+      openLinksInDesktopPreference.defaultValue,
+    ).pipe(Effect.orElseSucceed(() => openLinksInDesktopPreference.defaultValue)),
+  );
+}
+
+/** Browser-persisted setting controlling whether room links automatically hand off to desktop. */
+export function useOpenLinksInDesktop(): LocalPreference<boolean> {
+  return useLocalPreference(openLinksInDesktopPreference);
+}
+
 let googleFontsTabFallback: boolean | undefined;
 
 /** Read the shared Google Fonts privacy preference outside React (used by exports and MCP). */
@@ -221,4 +251,22 @@ export function useGoogleFontsPreference(): GoogleFontsPreference {
   }
 
   return { enabled, warning, update };
+}
+
+const dashboardViewSchema = Schema.Literals(["grid", "list"]);
+
+/** Persisted layout mode for the personal file dashboard. */
+export type DashboardView = typeof dashboardViewSchema.Type;
+
+const dashboardViewPreference: PreferenceOptions<DashboardView> = {
+  key: "draftroom.dashboard-view.v1",
+  codec: Schema.fromJsonString(dashboardViewSchema),
+  defaultValue: "grid",
+  readWarning: "Could not read dashboard view. Using grid view until you change it.",
+  saveWarning: "Could not save dashboard view. Changes apply to this tab only.",
+};
+
+/** Browser-persisted grid or list layout for the personal file dashboard. */
+export function useDashboardView(): LocalPreference<DashboardView> {
+  return useLocalPreference(dashboardViewPreference);
 }

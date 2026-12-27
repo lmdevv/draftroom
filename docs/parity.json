@@ -563,7 +563,7 @@
         "productTest": "apps/editor/e2e/sizing.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-text-sizing-and-inspector.md"
       },
-      "notes": "Stack frames and text support Hug. Children support Fill. Fixed sizes persist under automatic sizing and min/max limits. Freeform parents have no intrinsic flow to hug. Paper's menus were compared on 2026-12-27. Its relative sizes are missing in Draftroom."
+      "notes": "Stack frames and text support Hug. Children support Fill. Fixed sizes persist under automatic sizing and min/max limits. Freeform parents have no intrinsic flow to hug. Paper's menus were compared on 2026-12-27. Relative sizes and Stretch pins follow Paper's measured rules: shares of the parent, whole-pixel sizes and half-pixel insets. Tests are in packages/core/src/percent-shares.test.ts and apps/editor/e2e/percent-layers.spec.ts."
     },
     {
       "id": "layout.resize-shortcuts",
@@ -714,7 +714,7 @@
         "productTest": "apps/editor/e2e/dashboard.spec.ts",
         "parityComparison": null
       },
-      "notes": "Harbor starts with an existing single-document browser save. Chromium tests the shortcut and header, moving a selection to a new folder, moving a copy to a nested folder, searching across folders, editing and reopening each version and recovering interrupted switches. Folder rules are in apps/editor/src/file-folders.test.ts. Direct comparison with https://paper.design/build-log and https://paper.design/docs/support remains pending. Team workspaces remain deferred."
+      "notes": "Harbor starts with an existing single-document browser save. Chromium tests the shortcut and header, moving a selection to a new folder, moving a copy to a nested folder, searching across folders, editing and reopening each version and recovering interrupted switches. The same file covers the file menu, renaming in place, the list view, the edited time after a reload, hidden selections, changes from another tab, focus after removal and shared rooms. Folder rules are in apps/editor/src/file-folders.test.ts. Direct comparison with https://paper.design/build-log and https://paper.design/docs/support remains pending. Team workspaces remain deferred."
     },
     {
       "id": "documents.safari-viewing",
@@ -1536,7 +1536,7 @@
         "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-components-and-overrides.md"
       },
-      "notes": "Frames can be promoted to main components and instantiated across pages with multi-level nested propagation, cycle guards, graceful auto-detach on main deletion, and full undo restoration. Core tests live in packages/core/src/components.test.ts. Partly compared with Paper on 2026-12-27."
+      "notes": "Frames can be promoted to main components and instantiated across pages with multi-level nested propagation, cycle guards, graceful auto-detach on main deletion, and full undo restoration. Core tests live in packages/core/src/components.test.ts. Partly compared with Paper on 2026-12-27. The Components tab adds instances by click, drag, Enter or Shift+Enter, refuses frames that would contain themselves, and draws small still pictures (apps/editor/e2e/component-placing.spec.ts, component-pictures.spec.ts)."
     },
     {
       "id": "components.instance-overrides",
@@ -1553,7 +1553,7 @@
         "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-components-and-overrides.md"
       },
-      "notes": "Instance slot overrides preserve per-slot text, fills, visibility, typography, opacity, border, corners, outline, shadows, filters, layout and token links across unrelated main edits, support single and full reset, and survive save/reload. Partly compared with Paper on 2026-12-27."
+      "notes": "Instance slot overrides preserve per-slot text, fills, visibility, typography, opacity, border, corners, outline, shadows, filters, layout and token links across unrelated main edits, support single and full reset, and survive save/reload. Partly compared with Paper on 2026-12-27. Text typed in a nested component inside a variant survives when that component is deleted or detached (packages/core/src/component-removal.test.ts)."
     },
     {
       "id": "components.variants-and-props",
@@ -1587,7 +1587,7 @@
         "productTest": "apps/editor/e2e/components.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Detaching converts a linked instance into standalone editable layers preserving resolved geometry and overrides in one undoable history step. Detach and undo gave the same result in Paper on 2026-12-27."
+      "notes": "Detaching converts a linked instance into standalone editable layers preserving resolved geometry and overrides in one undoable history step. Detach and undo gave the same result in Paper on 2026-12-27. In a shared room, undoing Detach or Delete links the instance again and keeps what other people changed meanwhile. An instance stays independent when overrides cannot hold the change."
     },
     {
       "id": "collaboration.live-presence",
@@ -2198,7 +2198,7 @@
         "productTest": "apps/editor/e2e/desktop.spec.ts",
         "parityComparison": null
       },
-      "notes": "Files open and save through native dialogs with atomic writes, recent files and a prompt when a file changes on disk. Unsaved work survives a reload, a tab crash and an app crash through recovery copies that never touch the user's file. Unit tests live in apps/desktop/src. Direct Paper comparison remains pending."
+      "notes": "Files open and save through native dialogs with atomic writes, recent files and a prompt when a file changes on disk. Unsaved work in every file of a tab, not only the open one, survives a reload, a tab crash and an app crash through recovery copies that never touch the user's file, also in a shared room. Each file keeps its own place on disk (apps/editor/e2e/desktop.spec.ts). Unit tests live in apps/desktop/src. Direct Paper comparison remains pending."
     },
     {
       "id": "desktop.local-fonts",

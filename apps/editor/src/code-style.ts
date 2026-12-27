@@ -1,11 +1,15 @@
 import { Predicate } from "effect";
 import {
-  automaticLineHeight,
+  activeOtherStyles,
   axis,
   borderInsets,
+  edgeVisible,
   expandedCorners,
+  fillBlendCss,
   flowAxis,
   formatFilterCss,
+  formatPercent,
+  formatSignedPercent,
   hasStack,
   imageStyle,
   isGradient,
@@ -13,13 +17,17 @@ import {
   isShaderFill,
   orderedFills,
   otherStyleReactKey,
+  parentContentBox,
   primaryIndex,
   radiusStyle,
+  stretchShares,
   textWrapCss,
   typographyOf,
   underlineCss,
   verticalAlignCss,
+  visibleDecoration,
   visibleStroke,
+  visibleUnderlinePaint,
   type Border,
   type BorderEdge,
   type FillPaint,
@@ -28,13 +36,13 @@ import {
   type TextRun,
   type Typography,
 } from "@draftroom/core";
-import { borderOverlay, innerMinHeight } from "./borders.ts";
+import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
 import {
   exportGradientCss,
   exportLayerFilterCss,
+  exportLinkedColor,
   exportOutlineCss,
   exportShadowCss,
-  exportTokenColor,
   formatExportColor,
 } from "./code-color.ts";
 import {
@@ -59,8 +67,14 @@ import {
   needsStacking,
   showsClampedLines,
 } from "./code-fit.ts";
-import { paddingBox, type Scene } from "./geometry.ts";
-import { cssFontFamily } from "./typography.ts";
+import { ancestry, paddingBox, type Scene } from "./geometry.ts";
+import {
+  exportFontStack,
+  exportLetterSpacing,
+  exportLineHeight,
+  layerVariable,
+  pxString,
+} from "./code-variables.ts";
 
 /** One key/value entry in a React inline `style` object. */
 export type StyleEntry = readonly [string, string | number];
@@ -139,9 +153,9 @@ export type LayerStyleContext = {
 
 const EPSILON = 1e-6;
 
-function pxString(value: number): string {
-  return formatPxNumber(value) + "px";
-}
+const cornerOrder = ["topLeft", "topRight", "bottomRight", "bottomLeft"] as const;
+
+const cornerClasses = ["rounded-tl", "rounded-tr", "rounded-br", "rounded-bl"] as const;
 
 function cleanNumber(value: number): number {
   const rounded = Number(value.toFixed(4));
@@ -149,15 +163,16 @@ function cleanNumber(value: number): number {
   return Object.is(rounded, -0) ? 0 : rounded;
 }
 
-function exportFontStack(family: Typography["family"]): string {
-  if (family === "Inter Variable") return '"Inter Variable", system-ui';
-
-  return cssFontFamily(family);
-}
-
 /** True when text content needs `white-space: pre-wrap` to keep line breaks or spaces intact. */
 function textNeedsPreWrap(text: string): boolean {
   return /\n|\t|^ | $| {2}/.test(text);
+}
+
+/** Tailwind sets every page to narrower tabs than the browser's own, which the canvas uses. */
+function needsTabSize(scene: Scene, node: Layer): boolean {
+  if (!node.text.includes("\t")) return false;
+
+  return !ancestry(scene, node.id).some((layer) => layer.otherStyles?.["tab-size"] !== undefined);
 }
 
 /**
@@ -166,22 +181,6 @@ function textNeedsPreWrap(text: string): boolean {
  */
 function startsMidWord(text: string, { transform }: Typography): boolean {
   return transform === "capitalize" && /^\s*\p{Ll}/u.test(text);
-}
-
-function resolveLineHeight(type: Typography, fontSize: number): string {
-  if (type.lineHeight === "auto") return pxString(automaticLineHeight(fontSize));
-
-  return type.lineHeight;
-}
-
-function resolveLetterSpacing(raw: string): string | undefined {
-  const amount = Number.parseFloat(raw);
-
-  if (!Number.isFinite(amount) || Math.abs(amount) < EPSILON) return undefined;
-
-  if (raw.endsWith("%")) return String(cleanNumber(amount / 100)) + "em";
-
-  return pxString(amount);
 }
 
 function formatVariationSettings(style: Typography): string | undefined {
@@ -253,14 +252,20 @@ function exportPaintSurface(
   return imageStyle(row.fill, row.fillOpacity);
 }
 
+/** The color of a layer with the variables that drive it. */
+function exportInk(node: Layer, color: string): string {
+  return exportLinkedColor(color, {
+    token: node.fillToken,
+    opacity: node.fillOpacity ?? 1,
+    alpha: layerVariable(node, "fillOpacity"),
+  });
+}
+
 function exportStackSurface(node: Layer, shader: ShaderSurface) {
   const rows = orderedFills(node);
   const primary = primaryIndex(node);
 
-  const tokenCss =
-    node.fillToken !== undefined && Predicate.isString(node.fill)
-      ? exportTokenColor(node.fill, node.fillToken, node.fillOpacity ?? 1)
-      : undefined;
+  const ink = Predicate.isString(node.fill) ? exportInk(node, node.fill) : undefined;
 
   const surfaces = rows.flatMap((row, index) =>
     row.fillEnabled
@@ -269,7 +274,7 @@ function exportStackSurface(node: Layer, shader: ShaderSurface) {
             row,
             shader,
             { width: node.width, height: node.height },
-            index === primary ? tokenCss : undefined,
+            index === primary ? ink : undefined,
           ),
         ]
       : [],
@@ -283,6 +288,38 @@ function exportStackSurface(node: Layer, shader: ShaderSurface) {
     backgroundOrigin: surfaces.map((item) => item.backgroundOrigin).join(", "),
     backgroundPosition: "center",
     backgroundRepeat: "no-repeat",
+    backgroundBlendMode: fillBlendCss(rows),
+  };
+}
+
+type Length = number | string;
+
+/** Emit one CSS property from the variables that drive the four corners, or undefined without any. */
+function linkedCorners({ radius, ...node }: Layer): readonly Length[] | undefined {
+  if (Predicate.isNumber(radius)) return undefined;
+
+  const corners = cornerOrder.map(
+    (corner) => layerVariable({ ...node, radius }, corner) ?? radius[corner],
+  );
+
+  return corners.some((corner) => Predicate.isString(corner)) ? corners : undefined;
+}
+
+const shownWidth = (edge: BorderEdge) => (edgeVisible(edge) ? edge.width : 0);
+
+/** A hidden side takes no room, like a side without width. */
+function shownSides(border: Border | undefined): Border | undefined {
+  if (border?.sides === undefined) return border;
+  const { right, bottom, left } = border.sides;
+
+  return {
+    ...border,
+    width: shownWidth(border),
+    sides: {
+      right: { ...right, width: shownWidth(right) },
+      bottom: { ...bottom, width: shownWidth(bottom) },
+      left: { ...left, width: shownWidth(left) },
+    },
   };
 }
 
@@ -360,6 +397,28 @@ function addPaddingReact(
   }
 
   map.set("padding", [pxString(top), pxString(right), pxString(bottom), pxString(left)].join(" "));
+}
+
+function addPadding(
+  node: Layer,
+  { padding, paddingSides }: NonNullable<Layer["layout"]>,
+  styleMode: "inline" | "tailwind",
+  react: Map<string, string | number>,
+  classes: string[],
+) {
+  const variable = paddingSides === undefined ? layerVariable(node, "padding") : undefined;
+
+  const { right, bottom, left } = paddingSides ?? {
+    right: padding,
+    bottom: padding,
+    left: padding,
+  };
+
+  if (variable !== undefined) {
+    if (styleMode === "tailwind") classes.push(twLength("p", variable));
+    else react.set("padding", variable);
+  } else if (styleMode === "tailwind") classes.push(...twPadding(padding, right, bottom, left));
+  else addPaddingReact(react, padding, right, bottom, left);
 }
 
 function addInsideBorderReact(map: Map<string, string | number>, border: Border) {
@@ -468,6 +527,7 @@ function addFrameLayout(
 ) {
   const direction = axis(node);
   const layout = node.layout;
+  const gap = layerVariable(node, "gap") ?? layout?.gap ?? 0;
 
   if (layout?.direction === "grid") {
     const { grid } = layout;
@@ -535,15 +595,8 @@ function addFrameLayout(
 
     if (packRows !== "stretch") addAlignContent(packRows, styleMode, react, classes);
 
-    addGap(grid.rowGap, layout.gap, styleMode, react, classes);
-    const sides = layout.paddingSides;
-    const top = layout.padding;
-    const right = sides?.right ?? top;
-    const bottom = sides?.bottom ?? top;
-    const left = sides?.left ?? top;
-
-    if (styleMode === "tailwind") classes.push(...twPadding(top, right, bottom, left));
-    else addPaddingReact(react, top, right, bottom, left);
+    addGap(layerVariable(node, "lineGap") ?? grid.rowGap, gap, styleMode, react, classes);
+    addPadding(node, layout, styleMode, react, classes);
 
     return;
   }
@@ -575,22 +628,13 @@ function addFrameLayout(
     if (layout.justify !== "start") addJustifyContent(layout.justify, styleMode, react, classes);
 
     if (wrap !== undefined) {
-      const rowGap = direction === "row" ? wrap.gap : layout.gap;
-      const colGap = direction === "row" ? layout.gap : wrap.gap;
+      const lineGap = layerVariable(node, "lineGap") ?? wrap.gap;
+      const rowGap = direction === "row" ? lineGap : gap;
+      const colGap = direction === "row" ? gap : lineGap;
       addGap(rowGap, colGap, styleMode, react, classes);
-    } else if (layout.gap !== 0) {
-      if (styleMode === "tailwind") classes.push(twLength("gap", layout.gap));
-      else react.set("gap", layout.gap);
-    }
+    } else addGap(gap, gap, styleMode, react, classes);
 
-    const sides = layout.paddingSides;
-    const top = layout.padding;
-    const right = sides?.right ?? top;
-    const bottom = sides?.bottom ?? top;
-    const left = sides?.left ?? top;
-
-    if (styleMode === "tailwind") classes.push(...twPadding(top, right, bottom, left));
-    else addPaddingReact(react, top, right, bottom, left);
+    addPadding(node, layout, styleMode, react, classes);
 
     return;
   }
@@ -645,8 +689,8 @@ function addAlignContent(
 }
 
 function addGap(
-  rowGap: number,
-  colGap: number,
+  rowGap: Length,
+  colGap: Length,
   styleMode: "inline" | "tailwind",
   react: Map<string, string | number>,
   classes: string[],
@@ -675,20 +719,83 @@ function addOtherStyles(
   node: Layer,
   styleMode: "inline" | "tailwind",
   react: Map<string, string | number>,
+  twStyle: Map<string, string | number>,
   classes: string[],
 ) {
-  if (node.otherStyles === undefined) return;
+  const styles = activeOtherStyles(node.otherStyles, node.otherStylesDisabled) ?? {};
 
-  for (const [property, value] of Object.entries(node.otherStyles)) {
+  for (const [property, value] of Object.entries(styles)) {
     // The canvas wraps text by its own field, which wins over this one.
     if (property === "text-wrap" && value === "nowrap") continue;
 
-    if (styleMode === "tailwind") {
+    if (styleMode === "tailwind" && property === "mask-image" && value.includes("url(")) {
+      // A class cannot hold an embedded picture.
+      twStyle.set(otherStyleReactKey(property), value);
+    } else if (styleMode === "tailwind") {
       classes.push(twArbitrary(property, value));
     } else {
       react.set(otherStyleReactKey(property), value);
     }
   }
+}
+
+/** Add a drawn decoration and, for an underline, the details of the text it belongs to. */
+function addDecoration(
+  decoration: Typography["decoration"],
+  type: Typography,
+  styleMode: "inline" | "tailwind",
+  react: Map<string, string | number>,
+  classes: string[],
+) {
+  if (decoration === "none") return;
+
+  if (styleMode === "tailwind") classes.push(decoration);
+  else react.set("textDecoration", decoration);
+
+  // A run can be underlined while the underline of its layer is switched off.
+  if (decoration !== "underline" || type.underline?.enabled === false) return;
+  const paint = visibleUnderlinePaint(type.underline);
+  const color = paint === undefined ? undefined : formatExportColor(paint.color, paint.opacity);
+
+  const { textDecorationThickness, textUnderlineOffset, textDecorationStyle } = underlineCss(
+    type,
+    true,
+  );
+
+  if (styleMode === "inline") {
+    if (color !== undefined) react.set("textDecorationColor", color);
+
+    if (textDecorationThickness !== undefined)
+      react.set("textDecorationThickness", textDecorationThickness);
+
+    if (textUnderlineOffset !== undefined) react.set("textUnderlineOffset", textUnderlineOffset);
+
+    if (textDecorationStyle !== undefined) react.set("textDecorationStyle", textDecorationStyle);
+
+    return;
+  }
+
+  if (color !== undefined) classes.push(twColor("decoration", color, false));
+
+  if (textDecorationThickness !== undefined) {
+    const px = Number.parseFloat(textDecorationThickness);
+    classes.push(
+      Number.isInteger(px)
+        ? "decoration-" + String(px)
+        : "decoration-[" + textDecorationThickness + "]",
+    );
+  }
+
+  if (textUnderlineOffset !== undefined) {
+    const px = Number.parseFloat(textUnderlineOffset);
+    classes.push(
+      Number.isInteger(px) && px >= 0
+        ? "underline-offset-" + String(px)
+        : "underline-offset-[" + textUnderlineOffset + "]",
+    );
+  }
+
+  if (textDecorationStyle !== undefined) classes.push("decoration-" + textDecorationStyle);
 }
 
 function sortEntries(map: Map<string, string | number>): readonly StyleEntry[] | undefined {
@@ -747,15 +854,42 @@ export function buildLayerPresentation(
       liveShader ||
       (placed !== undefined && needsStacking(placed)));
 
+  const inner = isFreeChild && parent !== undefined ? parentContentBox(parent, false) : undefined;
+
+  const sharesX =
+    inner !== undefined && node.pins?.horizontal === "scale"
+      ? stretchShares(node, "horizontal", inner.width)
+      : undefined;
+
+  const sharesY =
+    inner !== undefined && node.pins?.vertical === "scale"
+      ? stretchShares(node, "vertical", inner.height)
+      : undefined;
+
   if (isFreeChild) {
+    const insets = [
+      ...(sharesX === undefined
+        ? [["left", node.x] as const]
+        : [
+            ["left", formatSignedPercent(sharesX.start)] as const,
+            ["right", formatSignedPercent(sharesX.end)] as const,
+          ]),
+      ...(sharesY === undefined
+        ? [["top", node.y] as const]
+        : [
+            ["top", formatSignedPercent(sharesY.start)] as const,
+            ["bottom", formatSignedPercent(sharesY.end)] as const,
+          ]),
+    ];
+
     if (styleMode === "tailwind") {
-      classes.push("absolute", twLength("left", node.x), twLength("top", node.y));
+      classes.push("absolute", ...insets.map(([side, inset]) => twLength(side, inset)));
 
       if (node.pins != null && axis(parent) !== undefined) classes.push("z-1");
     } else {
       react.set("position", "absolute");
-      react.set("left", node.x);
-      react.set("top", node.y);
+
+      for (const [side, inset] of insets) react.set(side, inset);
 
       if (node.pins != null && axis(parent) !== undefined) react.set("zIndex", 1);
     }
@@ -836,6 +970,23 @@ export function buildLayerPresentation(
     else heightVal = node.height;
   }
 
+  if (!isRoot && node.widthSizing?.mode === "relative")
+    widthVal = formatPercent(node.widthSizing.percent);
+
+  if (!isRoot && node.heightSizing?.mode === "relative")
+    heightVal = formatPercent(node.heightSizing.percent);
+
+  // Two insets size a box, but a browser gives a drawing between them its own size.
+  if (sharesX !== undefined)
+    widthVal = isPath ? formatPercent(100 - sharesX.start - sharesX.end) : undefined;
+
+  if (sharesY !== undefined)
+    heightVal = isPath ? formatPercent(100 - sharesY.start - sharesY.end) : undefined;
+
+  if (Predicate.isNumber(widthVal)) widthVal = layerVariable(node, "width") ?? widthVal;
+
+  if (Predicate.isNumber(heightVal)) heightVal = layerVariable(node, "height") ?? heightVal;
+
   if (styleMode === "tailwind") {
     classes.push(...twSize(widthVal, heightVal));
   } else {
@@ -859,13 +1010,17 @@ export function buildLayerPresentation(
 
   // Explicit min/max constraints only (omit synthetic 1px defaults)
   if (node.widthSizing?.min != null) {
-    if (styleMode === "tailwind") classes.push(twLength("min-w", node.widthSizing.min));
-    else react.set("minWidth", pxString(node.widthSizing.min));
+    const limit = layerVariable(node, "minWidth") ?? node.widthSizing.min;
+
+    if (styleMode === "tailwind") classes.push(twLength("min-w", limit));
+    else react.set("minWidth", Predicate.isNumber(limit) ? pxString(limit) : limit);
   }
 
   if (node.widthSizing?.max != null) {
-    if (styleMode === "tailwind") classes.push(twLength("max-w", node.widthSizing.max));
-    else react.set("maxWidth", pxString(node.widthSizing.max));
+    const limit = layerVariable(node, "maxWidth") ?? node.widthSizing.max;
+
+    if (styleMode === "tailwind") classes.push(twLength("max-w", limit));
+    else react.set("maxWidth", Predicate.isNumber(limit) ? pxString(limit) : limit);
   }
 
   if (node.heightSizing?.min != null) {
@@ -887,16 +1042,21 @@ export function buildLayerPresentation(
     } else {
       const contentReact = new Map<string, string | number>();
       const contentClasses: string[] = [];
+      const corners = innerRadius(node);
+
+      const innerCorners = /^[\d.]*[1-9][\d.]*px$/.test(corners)
+        ? twRadius(Number.parseFloat(corners), false)
+        : [twArbitrary("border-radius", corners)];
 
       if (styleMode === "inline") contentReact.set("boxSizing", "border-box");
 
       if (styleMode === "tailwind") {
-        contentClasses.push("relative", "[border-radius:inherit]");
+        contentClasses.push("relative", ...innerCorners);
 
         if (node.heightSizing?.mode !== "hug") contentClasses.push("h-full");
       } else {
         contentReact.set("position", "relative");
-        contentReact.set("borderRadius", "inherit");
+        contentReact.set("borderRadius", corners);
 
         if (node.heightSizing?.mode !== "hug") contentReact.set("height", "100%");
       }
@@ -936,7 +1096,12 @@ export function buildLayerPresentation(
   }
 
   // Opacity (omit 1)
-  if (Math.abs(node.opacity - 1) >= EPSILON) {
+  const opacityVariable = layerVariable(node, "opacity");
+
+  if (opacityVariable !== undefined) {
+    if (styleMode === "tailwind") classes.push(twLength("opacity", opacityVariable));
+    else react.set("opacity", opacityVariable);
+  } else if (Math.abs(node.opacity - 1) >= EPSILON) {
     if (styleMode === "tailwind") {
       const op = twOpacity(node.opacity);
 
@@ -991,7 +1156,7 @@ export function buildLayerPresentation(
   }
 
   // Other styles (user-authored extra CSS properties)
-  addOtherStyles(node, styleMode, react, classes);
+  addOtherStyles(node, styleMode, react, twStyle, classes);
 
   // Path stops here (no box fills, borders, shadows, radius, or text styles)
   if (isPath) {
@@ -1017,7 +1182,21 @@ export function buildLayerPresentation(
   // Border radius (omit 0)
   const isEllipse = node.kind === "Ellipse";
 
-  if (styleMode === "tailwind") {
+  const cornerVariables = isEllipse ? undefined : linkedCorners(node);
+  const radiusVariable = isEllipse ? undefined : layerVariable(node, "radius");
+
+  if (radiusVariable !== undefined) {
+    if (styleMode === "tailwind") classes.push(twLength("rounded", radiusVariable));
+    else react.set("borderRadius", radiusVariable);
+  } else if (cornerVariables !== undefined) {
+    const values = cornerVariables.map((corner) =>
+      Predicate.isNumber(corner) ? pxString(corner) : corner,
+    );
+
+    if (styleMode === "tailwind")
+      classes.push(...cornerClasses.map((name, index) => twLength(name, values[index] ?? "0px")));
+    else react.set("borderRadius", values.join(" "));
+  } else if (styleMode === "tailwind") {
     classes.push(...twRadius(node.radius, isEllipse));
   } else if (isEllipse) {
     react.set("borderRadius", "50%");
@@ -1036,7 +1215,7 @@ export function buildLayerPresentation(
   }
 
   // Borders
-  const visibleBorder = visibleStroke(node.border);
+  const visibleBorder = shownSides(visibleStroke(node.border));
 
   if (visibleBorder !== undefined) {
     if (visibleBorder.placement === "center") {
@@ -1077,9 +1256,15 @@ export function buildLayerPresentation(
           twStyle.set("backgroundOrigin", surface.backgroundOrigin);
         classes.push("bg-center", "bg-no-repeat");
 
+        if (surface.backgroundBlendMode !== undefined)
+          classes.push(twArbitrary("background-blend-mode", surface.backgroundBlendMode));
+
         if (isText) classes.push("bg-clip-text", "text-transparent");
       } else {
         react.set("backgroundImage", surface.backgroundImage);
+
+        if (surface.backgroundBlendMode !== undefined)
+          react.set("backgroundBlendMode", surface.backgroundBlendMode);
 
         if (surface.backgroundSize !== "auto") react.set("backgroundSize", surface.backgroundSize);
 
@@ -1096,10 +1281,7 @@ export function buildLayerPresentation(
     }
   } else if (fill !== undefined) {
     if (Predicate.isString(fill)) {
-      const ink =
-        node.fillToken !== undefined
-          ? exportTokenColor(fill, node.fillToken, node.fillOpacity ?? 1)
-          : formatExportColor(fill, node.fillOpacity ?? 1);
+      const ink = exportInk(node, fill);
 
       if (isText) {
         if (styleMode === "tailwind") classes.push(twColor("text", ink));
@@ -1216,13 +1398,13 @@ export function buildLayerPresentation(
     const strokeWidth = pxString(glyphs.width);
 
     if (styleMode === "tailwind") {
+      if (glyphs.order !== "above") classes.push("[paint-order:stroke]");
       classes.push(
-        "[paint-order:stroke]",
         twArbitrary("-webkit-text-stroke-width", strokeWidth),
         twArbitrary("-webkit-text-stroke-color", strokeColor),
       );
     } else {
-      react.set("paintOrder", "stroke");
+      if (glyphs.order !== "above") react.set("paintOrder", "stroke");
       react.set("WebkitTextStrokeColor", strokeColor);
       react.set("WebkitTextStrokeWidth", strokeWidth);
     }
@@ -1234,9 +1416,16 @@ export function buildLayerPresentation(
   if (isText) {
     const type = typographyOf(node);
     const hasRuns = (node.runs?.length ?? 0) > 0;
-    const fontStack = exportFontStack(type.family);
-    const lineHeight = resolveLineHeight(type, node.fontSize);
-    const letterSpacing = resolveLetterSpacing(type.letterSpacing);
+    const fontStack = layerVariable(node, "fontFamily") ?? exportFontStack(type.family);
+    const fontSize = layerVariable(node, "fontSize");
+    const fontWeight = layerVariable(node, "fontWeight");
+    const lineHeight = layerVariable(node, "lineHeight") ?? exportLineHeight(type, node.fontSize);
+    const spacing = exportLetterSpacing(type);
+
+    const letterSpacing =
+      layerVariable(node, "letterSpacing") ??
+      (Number.parseFloat(spacing) === 0 ? undefined : spacing);
+
     const variation = formatVariationSettings(type);
     const features = formatFeatureSettings(type);
     const vAlign = verticalAlignCss(node);
@@ -1253,7 +1442,7 @@ export function buildLayerPresentation(
     // Collapsed spaces would move the ellipsis of clamped text and the end of a decoration.
     const keepsSpaces =
       textNeedsPreWrap(node.text) ||
-      ((type.decoration !== "none" || type.overflow === "clamp") &&
+      ((visibleDecoration(type) !== "none" || type.overflow === "clamp") &&
         node.widthSizing?.mode !== "hug");
 
     const inheritsBreaks = !isRoot && node.keepWords === true;
@@ -1265,7 +1454,11 @@ export function buildLayerPresentation(
 
     if (styleMode === "tailwind") {
       classes.push(twFontFamily(fontStack));
-      const weight = twFontWeight(type.weight);
+
+      const weight =
+        fontWeight === undefined
+          ? twFontWeight(type.weight)
+          : "font-[number:" + encodeArbitrary(fontWeight) + "]";
 
       if (weight !== undefined) classes.push(weight);
 
@@ -1275,43 +1468,9 @@ export function buildLayerPresentation(
 
       if (type.transform !== "none") classes.push(type.transform);
 
-      if (letterSpacing !== undefined) classes.push("tracking-[" + letterSpacing + "]");
+      if (letterSpacing !== undefined) classes.push(twLength("tracking", letterSpacing));
 
-      if (!hasRuns && type.decoration !== "none") {
-        classes.push(type.decoration);
-
-        if (type.decoration === "underline") {
-          const ul = underlineCss(type, true);
-
-          if (ul.textDecorationColor !== undefined) {
-            classes.push(
-              twColor("decoration", formatExportColor(ul.textDecorationColor, 1), false),
-            );
-          }
-
-          if (ul.textDecorationThickness !== undefined) {
-            const px = Number.parseFloat(ul.textDecorationThickness);
-            classes.push(
-              Number.isInteger(px)
-                ? "decoration-" + String(px)
-                : "decoration-[" + ul.textDecorationThickness + "]",
-            );
-          }
-
-          if (ul.textUnderlineOffset !== undefined) {
-            const px = Number.parseFloat(ul.textUnderlineOffset);
-            classes.push(
-              Number.isInteger(px) && px >= 0
-                ? "underline-offset-" + String(px)
-                : "underline-offset-[" + ul.textUnderlineOffset + "]",
-            );
-          }
-
-          if (ul.textDecorationStyle !== undefined) {
-            classes.push("decoration-" + ul.textDecorationStyle);
-          }
-        }
-      }
+      if (!hasRuns) addDecoration(visibleDecoration(type), type, styleMode, react, classes);
 
       if (type.opticalSizing !== undefined)
         classes.push(twArbitrary("font-optical-sizing", type.opticalSizing));
@@ -1327,6 +1486,9 @@ export function buildLayerPresentation(
       else if (type.overflow === "ellipsis") classes.push("whitespace-nowrap");
       else if (keepsSpaces) classes.push("whitespace-pre-wrap");
 
+      if (type.overflow !== "ellipsis" && needsTabSize(scene, node))
+        classes.push(twArbitrary("tab-size", "8"));
+
       if (wrapCss.textWrap === "pretty") classes.push("text-pretty");
       else if (wrapCss.textWrap === "balance") classes.push("text-balance");
 
@@ -1338,12 +1500,13 @@ export function buildLayerPresentation(
         classes.push("wrap-break-word");
       }
 
-      classes.push(twFontSizeAndLineHeight(node.fontSize, lineHeight));
+      classes.push(twFontSizeAndLineHeight(fontSize ?? node.fontSize, lineHeight));
     } else {
       react.set("fontFamily", fontStack);
-      react.set("fontSize", pxString(node.fontSize));
+      react.set("fontSize", fontSize ?? pxString(node.fontSize));
 
-      if (type.weight !== 400) react.set("fontWeight", type.weight);
+      if (fontWeight !== undefined) react.set("fontWeight", fontWeight);
+      else if (type.weight !== 400) react.set("fontWeight", type.weight);
 
       if (type.italic === true) react.set("fontStyle", "italic");
 
@@ -1356,25 +1519,7 @@ export function buildLayerPresentation(
 
       if (type.transform !== "none") react.set("textTransform", type.transform);
 
-      if (!hasRuns && type.decoration !== "none") {
-        react.set("textDecoration", type.decoration);
-
-        if (type.decoration === "underline") {
-          const ul = underlineCss(type, true);
-
-          if (ul.textDecorationColor !== undefined)
-            react.set("textDecorationColor", formatExportColor(ul.textDecorationColor, 1));
-
-          if (ul.textDecorationThickness !== undefined)
-            react.set("textDecorationThickness", ul.textDecorationThickness);
-
-          if (ul.textUnderlineOffset !== undefined)
-            react.set("textUnderlineOffset", ul.textUnderlineOffset);
-
-          if (ul.textDecorationStyle !== undefined)
-            react.set("textDecorationStyle", ul.textDecorationStyle);
-        }
-      }
+      if (!hasRuns) addDecoration(visibleDecoration(type), type, styleMode, react, classes);
 
       if (type.opticalSizing !== undefined) react.set("fontOpticalSizing", type.opticalSizing);
 
@@ -1539,7 +1684,7 @@ export function buildRunPresentation(
   }
 
   if (run.color !== undefined) {
-    const color = formatExportColor(run.color, 1);
+    const color = formatExportColor(run.color, run.colorOpacity ?? 1);
 
     if (styleMode === "tailwind") classes.push(twColor("text", color));
     else react.set("color", color);
@@ -1548,62 +1693,13 @@ export function buildRunPresentation(
     else react.set("color", "inherit");
   }
 
+  const inherited = visibleDecoration(parentType);
+
   const decoration =
-    run.decoration ??
-    (run.href !== undefined && parentType.decoration === "none"
-      ? "underline"
-      : parentType.decoration);
+    run.decoration ?? (run.href !== undefined && inherited === "none" ? "underline" : inherited);
 
   if (decoration !== "none") {
-    if (styleMode === "tailwind") {
-      classes.push(decoration);
-
-      if (decoration === "underline") {
-        const ul = underlineCss(parentType, true);
-
-        if (ul.textDecorationColor !== undefined)
-          classes.push(twColor("decoration", formatExportColor(ul.textDecorationColor, 1), false));
-
-        if (ul.textDecorationThickness !== undefined) {
-          const px = Number.parseFloat(ul.textDecorationThickness);
-          classes.push(
-            Number.isInteger(px)
-              ? "decoration-" + String(px)
-              : "decoration-[" + ul.textDecorationThickness + "]",
-          );
-        }
-
-        if (ul.textUnderlineOffset !== undefined) {
-          const px = Number.parseFloat(ul.textUnderlineOffset);
-          classes.push(
-            Number.isInteger(px) && px >= 0
-              ? "underline-offset-" + String(px)
-              : "underline-offset-[" + ul.textUnderlineOffset + "]",
-          );
-        }
-
-        if (ul.textDecorationStyle !== undefined)
-          classes.push("decoration-" + ul.textDecorationStyle);
-      }
-    } else {
-      react.set("textDecoration", decoration);
-
-      if (decoration === "underline") {
-        const ul = underlineCss(parentType, true);
-
-        if (ul.textDecorationColor !== undefined)
-          react.set("textDecorationColor", formatExportColor(ul.textDecorationColor, 1));
-
-        if (ul.textDecorationThickness !== undefined)
-          react.set("textDecorationThickness", ul.textDecorationThickness);
-
-        if (ul.textUnderlineOffset !== undefined)
-          react.set("textUnderlineOffset", ul.textUnderlineOffset);
-
-        if (ul.textDecorationStyle !== undefined)
-          react.set("textDecorationStyle", ul.textDecorationStyle);
-      }
-    }
+    addDecoration(decoration, parentType, styleMode, react, classes);
   } else if (run.href !== undefined) {
     // Explicit no-underline on an anchor overrides browser default link underline
     if (styleMode === "tailwind") classes.push("no-underline");

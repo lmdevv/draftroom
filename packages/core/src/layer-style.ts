@@ -1,5 +1,5 @@
 import { Predicate } from "effect";
-import { borderStyle, paintedBorder } from "./borders.ts";
+import { borderInsets, borderStyle, paintedBorder } from "./borders.ts";
 import { radiusStyle } from "./corners.ts";
 import { hasStack, imageStyle, stackStyle, type ShaderSurface } from "./fill-css.ts";
 import { formatFilterCss } from "./filters.ts";
@@ -8,9 +8,13 @@ import { textWrapCss, verticalAlignCss } from "./text-layout.ts";
 import { cssDeclarations } from "./css-declarations.ts";
 import { isShaderFill, type Layer } from "./model.ts";
 import { otherStyleCssProperties } from "./other-style-css.ts";
+import { activeOtherStyles } from "./other-styles.ts";
 import { outlineCss } from "./outline.ts";
 import { gradientCss, isGradient, paintColor } from "./paint-css.ts";
 import { edgeVisible, visibleStroke } from "./paints.ts";
+import { formatPercent, formatSignedPercent, parentContentBox } from "./resize.ts";
+import { stretchShares } from "./stretch.ts";
+import type { ShaderFill } from "./shaders.ts";
 import { layerTransformCss } from "./transforms.ts";
 import { typeCss } from "./type-style.ts";
 import { typographyOf, type Typography } from "./typography.ts";
@@ -39,14 +43,33 @@ export function isHollow(layer: Layer, children: readonly Layer[] | undefined) {
   );
 }
 
+function relativeDimensionCss(percent: number, roundRelative: boolean): string {
+  const formatted = formatPercent(percent);
+
+  return roundRelative && percent !== 100 ? "round(" + formatted + ", 1px)" : formatted;
+}
+
+function scalePinCss(percent: number, roundRelative: boolean): string {
+  const formatted = formatSignedPercent(percent);
+
+  return roundRelative ? "round(" + formatted + ", 0.5px)" : formatted;
+}
+
 /** Flex growth is meaningful only along the parent's main axis. */
-function sizeStyle(layer: Layer, parent: Layer | undefined, hollow: boolean) {
+function sizeStyle(
+  layer: Layer,
+  parent: Layer | undefined,
+  hollow: boolean,
+  roundRelative: boolean,
+) {
   const flow = flowAxis(parent, layer);
   const intrinsic = layer.kind === "Text" || (axis(layer) !== undefined && !hollow);
   const width = layer.widthSizing;
   const height = layer.heightSizing;
   const fillX = parent !== undefined && width?.mode === "fill";
   const fillY = parent !== undefined && height?.mode === "fill";
+  const relX = parent !== undefined && width?.mode === "relative" ? width.percent : undefined;
+  const relY = parent !== undefined && height?.mode === "relative" ? height.percent : undefined;
   const grid = flow !== undefined && parent?.layout?.direction === "grid";
   const grow = flow === "row" ? fillX : flow === "column" && fillY;
   const stretch = flow === "row" ? fillY : flow === "column" && fillX;
@@ -58,12 +81,44 @@ function sizeStyle(layer: Layer, parent: Layer | undefined, hollow: boolean) {
     gridRow: grid ? layer.gridCell?.row : undefined,
     justifySelf: grid && fillX ? "stretch" : undefined,
     alignSelf: (grid ? fillY : stretch) ? "stretch" : undefined,
-    width: fillX ? fillSize : intrinsic && width?.mode === "hug" ? "max-content" : layer.width,
-    height: fillY ? fillSize : intrinsic && height?.mode === "hug" ? "max-content" : layer.height,
+    width: fillX
+      ? fillSize
+      : relX !== undefined
+        ? relativeDimensionCss(relX, roundRelative)
+        : intrinsic && width?.mode === "hug"
+          ? "max-content"
+          : layer.width,
+    height: fillY
+      ? fillSize
+      : relY !== undefined
+        ? relativeDimensionCss(relY, roundRelative)
+        : intrinsic && height?.mode === "hug"
+          ? "max-content"
+          : layer.height,
     minWidth: width?.min ?? 1,
     minHeight: height?.min ?? 1,
     maxWidth: width?.max ?? undefined,
     maxHeight: height?.max ?? undefined,
+  };
+}
+
+/** The editor mounts a shader in the area inside the border, so its picture fills that area too. */
+function shaderPaint(node: Layer, fill: ShaderFill, shader: ShaderSurface) {
+  const { top, right, bottom, left } = borderInsets(node.border);
+  const opacity = node.fillOpacity ?? 1;
+
+  if (node.kind === "Text" || Math.max(top, right, bottom, left) === 0)
+    return shader(fill, { width: node.width, height: node.height }, opacity);
+
+  const area = {
+    width: Math.max(1, node.width - left - right),
+    height: Math.max(1, node.height - top - bottom),
+  };
+
+  return {
+    ...shader(fill, area, opacity),
+    backgroundOrigin: "padding-box",
+    backgroundClip: "padding-box" as const,
   };
 }
 
@@ -74,6 +129,8 @@ type LayerStyleOptions = {
   readonly hollow?: boolean;
   /** Withhold extra CSS that would interfere with editing on the live canvas. */
   readonly canvas?: boolean;
+  /** Round relative percentage dimensions to whole pixels, matching the live canvas. */
+  readonly roundRelative?: boolean;
 };
 
 /** Keep positioning, paint and layout consistent between the stage and standalone HTML. */
@@ -86,14 +143,37 @@ export function layerStyle(
   const free = flowAxis(parent, node) === undefined;
 
   const backdrop = formatFilterCss(node.filters, "backdrop");
+  const roundRelative = options.canvas === true || options.roundRelative === true;
+  const inner = free && parent !== undefined ? parentContentBox(parent, false) : undefined;
+
+  const scaleX =
+    inner !== undefined && node.pins?.horizontal === "scale"
+      ? stretchShares(node, "horizontal", inner.width)
+      : undefined;
+
+  const scaleY =
+    inner !== undefined && node.pins?.vertical === "scale"
+      ? stretchShares(node, "vertical", inner.height)
+      : undefined;
+
+  const sized = sizeStyle(node, parent, options.hollow === true, roundRelative);
 
   const placement = {
-    ...otherStyleCssProperties(node.otherStyles, options.canvas === true),
+    ...otherStyleCssProperties(
+      activeOtherStyles(node.otherStyles, node.otherStylesDisabled),
+      options.canvas === true,
+    ),
     position: free ? ("absolute" as const) : ("relative" as const),
-    ...sizeStyle(node, parent, options.hollow === true),
+    ...sized,
+    width: scaleX !== undefined ? undefined : sized.width,
+    height: scaleY !== undefined ? undefined : sized.height,
     zIndex: node.pins != null && axis(parent) !== undefined ? 1 : undefined,
-    left: free ? node.x : undefined,
-    top: free ? node.y : undefined,
+    left:
+      scaleX !== undefined ? scalePinCss(scaleX.start, roundRelative) : free ? node.x : undefined,
+    right: scaleX !== undefined ? scalePinCss(scaleX.end, roundRelative) : undefined,
+    top:
+      scaleY !== undefined ? scalePinCss(scaleY.start, roundRelative) : free ? node.y : undefined,
+    bottom: scaleY !== undefined ? scalePinCss(scaleY.end, roundRelative) : undefined,
     transform: layerTransformCss(node),
     opacity: node.opacity,
     filter: layerFilterCss(node),
@@ -117,7 +197,7 @@ export function layerStyle(
 
   const raster =
     fill !== undefined && isShaderFill(fill) && (text || options.liveShader !== true)
-      ? shader(fill, { width: node.width, height: node.height }, node.fillOpacity ?? 1)
+      ? shaderPaint(node, fill, shader)
       : undefined;
 
   const solid = Predicate.isString(fill)
@@ -132,11 +212,11 @@ export function layerStyle(
     color: text ? (solid ?? "transparent") : undefined,
     backgroundImage: gradient,
     ...(image && imageStyle(image, node.fillOpacity)),
-    ...raster,
     backgroundClip:
       text && (image || raster || gradient !== undefined) ? ("text" as const) : undefined,
+    ...raster,
     ...(stacked && stackStyle(node, shader)),
-    paintOrder: glyphs === undefined ? undefined : "stroke",
+    paintOrder: glyphs === undefined || glyphs.order === "above" ? undefined : "stroke",
     WebkitTextStrokeWidth: glyphs === undefined ? undefined : String(glyphs.width) + "px",
     WebkitTextStrokeColor: glyphs ? paintColor(glyphs) : undefined,
     borderRadius: node.kind === "Ellipse" ? "50%" : radiusStyle(node.radius),

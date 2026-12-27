@@ -1,9 +1,12 @@
 import { useRef, useState } from "react";
+import { Eye, EyeOff, X } from "lucide-react";
 import { Schema, Struct } from "effect";
 import {
   Color,
   FontAxisTag,
   FontFeatureTag,
+  isUnderlineVisible,
+  parseOpaqueCssColor,
   toSrgbHex,
   underlineBounds,
   type underlineStyles,
@@ -297,7 +300,10 @@ export function TextDetailsPanel({
   );
 }
 
-/** Dedicated Underline section with colour, thickness, offset and style in one undo step per edit. */
+/** Edits a type style. `ink` is the color its text has, which an underline without a color shares. */
+export type TypeEdit = (type: Typography, ink: Color) => Typography;
+
+/** Dedicated Underline section with thickness, offset, color, opacity, hide/show and removal in one undo step per edit. */
 export function UnderlineSection({
   typography,
   fallbackColor,
@@ -305,26 +311,109 @@ export function UnderlineSection({
   change,
 }: {
   readonly typography: Typography;
-  readonly fallbackColor: string;
+  readonly fallbackColor: Color;
   readonly read: <T>(get: (type: Typography) => T) => T | undefined;
-  readonly change: (edit: (type: Typography) => Typography) => void;
+  readonly change: (edit: TypeEdit) => void;
 }) {
-  const active = read((type) => type.decoration === "underline");
+  const hasUnderline = read((type) => type.decoration === "underline");
+  const visible = read((type) => isUnderlineVisible(type));
   const color = read((type) => type.underline?.color ?? null);
+  const colorVisible = read((type) => type.underline?.colorEnabled !== false);
+  const offset = read((type) => type.underline?.offset ?? null);
   const underline = typography.underline ?? {};
-  const colorValue = underline.color ?? (isColor(fallbackColor) ? fallbackColor : "#22222a");
+  const colorValue = underline.color ?? fallbackColor;
 
   function commitUnderline(patch: Partial<TextUnderline>) {
-    change((type) => ({
-      ...type,
-      decoration: "underline",
-      underline: { ...type.underline, ...patch },
-    }));
+    change((type) => {
+      const next = { ...type.underline, ...patch };
+
+      return {
+        ...type,
+        decoration: "underline",
+        underline: next,
+      };
+    });
+  }
+
+  function toggleUnderline() {
+    change((type) => {
+      if (visible === true) {
+        return {
+          ...type,
+          decoration: "underline",
+          underline: { ...type.underline, enabled: false },
+        };
+      }
+
+      const nextUnderline = Struct.omit(type.underline ?? {}, ["enabled"]);
+      const base = Struct.omit(type, ["underline"]);
+
+      return {
+        ...base,
+        decoration: "underline",
+        ...(Object.keys(nextUnderline).length > 0 && { underline: nextUnderline }),
+      };
+    });
+  }
+
+  function removeUnderline() {
+    change((type) => ({ ...Struct.omit(type, ["underline"]), decoration: "none" }));
+  }
+
+  function commitColor(nextColor: Color) {
+    change((type) => {
+      const base = Struct.omit(type.underline ?? {}, ["colorEnabled"]);
+
+      return {
+        ...type,
+        decoration: "underline",
+        underline: { ...base, color: nextColor },
+      };
+    });
+  }
+
+  function commitColorOpacity(percent: number) {
+    const nextOpacity = Math.max(0, Math.min(100, percent)) / 100;
+
+    change((type, ink) => {
+      const existing = type.underline ?? {};
+      const resolvedColor = existing.color ?? ink;
+      const base = Struct.omit(existing, ["opacity", "colorEnabled"]);
+
+      return {
+        ...type,
+        decoration: "underline",
+        underline:
+          nextOpacity === 1
+            ? { ...base, color: resolvedColor }
+            : { ...base, color: resolvedColor, opacity: nextOpacity },
+      };
+    });
+  }
+
+  function toggleColorVisible() {
+    change((type) => {
+      if (type.underline?.color === undefined) return type;
+
+      if (colorVisible === true) {
+        return {
+          ...type,
+          underline: { ...type.underline, colorEnabled: false },
+        };
+      }
+
+      const nextUnderline = Struct.omit(type.underline, ["colorEnabled"]);
+
+      return {
+        ...type,
+        underline: nextUnderline,
+      };
+    });
   }
 
   function clearColor() {
     change((type) => {
-      const rest = Struct.omit(type.underline ?? {}, ["color"]);
+      const rest = Struct.omit(type.underline ?? {}, ["color", "opacity", "colorEnabled"]);
 
       return Object.keys(rest).length > 0
         ? { ...type, underline: rest }
@@ -332,24 +421,105 @@ export function UnderlineSection({
     });
   }
 
+  const shownOffset = offset === undefined || offset === null ? "" : String(offset);
+
   return (
     <div className="type-subsection underline-section">
       <div className="type-subsection-head">
         <h3>Underline</h3>
-        <button
-          type="button"
-          className="type-reset"
-          aria-label="Toggle underline"
-          aria-pressed={active ?? "mixed"}
-          onClick={() =>
-            change((type) => ({ ...type, decoration: active === true ? "none" : "underline" }))
+        <div className="underline-actions">
+          <button
+            type="button"
+            className="fill-toggle"
+            aria-label="Show underline"
+            aria-pressed={visible ?? "mixed"}
+            title={visible === true ? "Hide underline" : "Show underline"}
+            onClick={toggleUnderline}
+          >
+            {visible === true ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
+          </button>
+          {hasUnderline !== false ? (
+            <button
+              type="button"
+              className="fill-toggle"
+              aria-label="Remove underline"
+              title="Remove underline"
+              onClick={removeUnderline}
+            >
+              <X aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+      <div
+        className={
+          visible === false ? "fields underline-fields fill-off" : "fields underline-fields"
+        }
+      >
+        <NumberField
+          label="Underline thickness"
+          caption="Thickness"
+          min={underlineBounds.thicknessMin}
+          max={underlineBounds.thicknessMax}
+          value={read((type) => type.underline?.thickness ?? 1)}
+          onCommit={(thickness) => commitUnderline({ thickness })}
+        />
+        <label className="field">
+          <span>Offset</span>
+          <input
+            type="text"
+            inputMode="decimal"
+            aria-label="Underline offset"
+            key={"offset-" + String(offset)}
+            title={offset === undefined ? "Mixed" : undefined}
+            placeholder={offset === undefined ? "–" : "Auto"}
+            defaultValue={shownOffset}
+            onKeyDown={(event) => {
+              if (event.key === "Escape") {
+                event.currentTarget.value = shownOffset;
+                event.currentTarget.blur();
+              } else if (event.key === "Enter") {
+                event.currentTarget.blur();
+              }
+            }}
+            onBlur={(event) => {
+              const trimmed = event.currentTarget.value.trim();
+
+              if (trimmed === "") {
+                if (offset != null) {
+                  change((type) => {
+                    const rest = Struct.omit(type.underline ?? {}, ["offset"]);
+
+                    return Object.keys(rest).length > 0
+                      ? { ...type, underline: rest }
+                      : Struct.omit(type, ["underline"]);
+                  });
+                }
+
+                return;
+              }
+
+              const parsed = Number(trimmed);
+
+              if (
+                Number.isFinite(parsed) &&
+                parsed >= underlineBounds.offsetMin &&
+                parsed <= underlineBounds.offsetMax
+              ) {
+                if (parsed !== offset) commitUnderline({ offset: parsed });
+              } else {
+                event.currentTarget.value = shownOffset;
+              }
+            }}
+          />
+        </label>
+        <div
+          className={
+            colorVisible === false
+              ? "field underline-color-field fill-off"
+              : "field underline-color-field"
           }
         >
-          {active === undefined ? "–" : active ? "On" : "Off"}
-        </button>
-      </div>
-      <div className="fields underline-fields">
-        <div className="field underline-color-field">
           <span>Color</span>
           <input
             type="color"
@@ -359,7 +529,7 @@ export function UnderlineSection({
             onChange={(event) => {
               const next = event.currentTarget.value.toLowerCase();
 
-              if (isColor(next)) commitUnderline({ color: next });
+              if (isColor(next)) commitColor(next);
             }}
           />
           <input
@@ -370,7 +540,12 @@ export function UnderlineSection({
             placeholder={color === undefined ? "–" : "Auto"}
             defaultValue={color ?? ""}
             onKeyDown={(event) => {
-              if (event.key === "Enter") event.currentTarget.blur();
+              if (event.key === "Escape") {
+                event.currentTarget.value = color ?? "";
+                event.currentTarget.blur();
+              } else if (event.key === "Enter") {
+                event.currentTarget.blur();
+              }
             }}
             onBlur={(event) => {
               const trimmed = event.currentTarget.value.trim();
@@ -381,43 +556,46 @@ export function UnderlineSection({
                 return;
               }
 
-              const candidate = trimmed.startsWith("color(")
-                ? trimmed
-                : "#" + trimmed.replace(/^#/, "").toLowerCase();
+              const parsed = parseOpaqueCssColor(trimmed, { allowBareHex: true });
 
-              if (isColor(candidate) && candidate !== color) {
-                commitUnderline({ color: candidate });
+              if (parsed !== undefined && parsed !== color) {
+                commitColor(parsed);
               } else {
                 event.currentTarget.value = color ?? "";
               }
             }}
           />
           {color !== null ? (
-            <button
-              type="button"
-              className="type-reset"
-              aria-label="Reset underline color"
-              onClick={clearColor}
-            >
-              Auto
-            </button>
+            <>
+              <button
+                type="button"
+                className="fill-toggle"
+                aria-label="Show underline color"
+                aria-pressed={colorVisible ?? "mixed"}
+                title={colorVisible === true ? "Hide underline color" : "Show underline color"}
+                onClick={toggleColorVisible}
+              >
+                {colorVisible === true ? <Eye aria-hidden="true" /> : <EyeOff aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                className="fill-toggle"
+                aria-label="Remove underline color"
+                title="Remove underline color"
+                onClick={clearColor}
+              >
+                <X aria-hidden="true" />
+              </button>
+            </>
           ) : null}
         </div>
         <NumberField
-          label="Underline thickness"
-          caption="Thickness"
-          min={underlineBounds.thicknessMin}
-          max={underlineBounds.thicknessMax}
-          value={read((type) => type.underline?.thickness ?? 1)}
-          onCommit={(thickness) => commitUnderline({ thickness })}
-        />
-        <NumberField
-          label="Underline offset"
-          caption="Offset"
-          min={underlineBounds.offsetMin}
-          max={underlineBounds.offsetMax}
-          value={read((type) => type.underline?.offset ?? 0)}
-          onCommit={(offset) => commitUnderline({ offset })}
+          label="Underline opacity"
+          caption="α %"
+          percentage
+          max={100}
+          value={read((type) => (type.underline?.opacity ?? 1) * 100)}
+          onCommit={commitColorOpacity}
         />
         <SelectField
           label="Underline style"

@@ -79,7 +79,7 @@ Set **Direction** to **Grid** for rows and columns. Try `repeat(3, minmax(0, 1fr
 
 Select a child and set **Grid column** or **Grid row** to `auto`, `span 2` or a line range like `1 / -1`. Set sizing to Fill to stretch across the cell. Switching to absolute positioning frees the cell. Returning to flow restores the placement.
 
-Choose Width sizing and Height sizing separately. Hug fits text or a stack to its content. Fill shares available space with other Fill layers along the stack and stretches across it. Use Size limits to set optional minimums and maximums. Fixed restores the saved dimension. Dragging a resize handle sets the axes you change to Fixed.
+Choose Width sizing and Height sizing separately. Hug fits text or a stack to its content. Fill shares available space with other Fill layers along the stack and stretches across it. Relative takes a percentage of the parent. Use Size limits to set optional minimums and maximums. Fixed restores the saved dimension. Dragging a resize handle sets the axes you change to Fixed.
 
 Use **Fit content** in the inspector or double-click a corner handle to fit both directions. Double-click an edge handle to fit only that direction. Text and flex frames switch to Hug. Freeform frames resize once to enclose their visible children. **Fill container** fills both axes inside a parent. Alt/Option-double-click does the same for the directions of the handle. A pinned layer keeps its pins for when you switch back to Fixed. The numbers beside Layout show the rounded size in document pixels, independent of zoom and rotation.
 
@@ -121,7 +121,7 @@ Styles carry fill, stroke, opacity, shadows, blur and blending across layer type
 
 Paste a sentence, a link or several lines to add a text layer in the middle of the view. Words copied from a web page arrive without its colors and sizes. The new layer has the style of the text you selected last.
 
-To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides and flex or grid layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
+To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides, masks, basic clip shapes and flex or grid layout. HTML import reads inline `-webkit-text-stroke`, `paint-order` (strokes without `paint-order` import above the fill) and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 
 Paste SVG markup, drop an SVG file or choose it with **Open**. The drawing appears as a group at the pointer or in the center of the canvas. Select a path in **Layers** and press Enter to edit its points, including the edges of cutouts. You can insert SVG and bitmap files together and undo the entire batch in one step.
 
@@ -133,7 +133,13 @@ Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+S
 
 Select a frame or rectangle and use **Radius** for all corners. Turn on **Independent corners** to edit them in their canvas positions. Turn it off to apply the top left value everywhere. **Pill corners** sets 9999 px and the browser limits the curves to fit the box. Undo restores the previous radii.
 
-Select a frame or shape to change its border width, color, opacity and style. Choose **Independent borders** and select Top, Right, Bottom or Left to edit one edge. A width of zero hides that side. Click **Independent borders** again to apply the selected side to all four edges. The eye hides or shows the entire border. The eyedropper targets the selected edge. Paint swaps and pasting a shape’s stroke onto text use the top edge. **Text stroke** outlines the letters and leaves an imported box border alone.
+Select a frame or shape to change its border width, color, opacity and style. Choose **Independent borders** and select Top, Right, Bottom or Left to edit one edge. A width of zero hides that side. Click **Independent borders** again to apply the selected side to all four edges. The eye hides or shows the entire border. The eyedropper targets the selected edge. Paint swaps and pasting a shape’s stroke onto text use the top edge. **Text stroke** outlines the letters, lets you paint the stroke above or below the fill, and leaves an imported box border alone.
+
+In **Underline**, set thickness, offset, color, opacity and line style. Hide or remove the underline or its custom color separately.
+
+Select several layers or a container with children to see **Selection colors**. Edit any color or opacity across every matching use in one undo step, or click a count to select the layers using that color.
+
+**Other styles** lists extra safe CSS declarations such as `mask-image`, `clip-path`, and `text-shadow`, sorted by name. Uncheck a row to switch a declaration off without removing it, or remove it cleanly. Masks accept CSS gradients and embedded raster images; remote URLs are refused.
 
 **Border placement** applies to the whole layer. Inside uses the full stroke width for layout. Center reserves half, rounded down to a whole pixel. Outside keeps the full area available for content. Image exports include the selected layer’s outer stroke. CSS uses an `::after` rule for Center and Outside and requires visible overflow on the layer. Use HTML or React export to keep a frame’s content clipping and scrolling separate from the outer stroke.
 
@@ -146,6 +152,8 @@ To reuse a solid fill or text color, select the layer and click **Create color t
 Choose **Detach** from the token list to keep the current color on just that layer. Picking another raw color also breaks its link. Deleting a token keeps the last color on every linked layer. Draftroom JSON preserves the links. **Copy CSS** includes a stable custom property with a fallback color, so the rule works before you define the variable.
 
 The left panel has three tabs: **Design** for pages and layers, **Components** and **Theme**. Switch with Alt or Option and 1, 2 or 3. An empty **Theme** tab offers a small starter set of tokens. In small windows, open the tabs from **Left panel** in the zoom menu.
+
+The **Components** tab lists every component in the file. Click a row, or press Enter, to add an instance in the middle of the visible canvas. Drag a row to place it in a frame or stack. Escape cancels the drag. Press Shift+Enter, or choose **Add to selected frame** from the row’s menu, to add it to the selected frame. F2 renames a component. **Delete** keeps the main frame and its instances as ordinary layers.
 
 In the **Theme** tab, use **+** beside **Theme** on an empty selection to create a document mode. On a frame the same action assigns the new mode to that frame. Choose **Inherit** to follow the nearest enclosing frame or the document. Choose **Base** to use the original token values even inside a themed frame.
 
@@ -223,6 +231,10 @@ Rooms keep working when the app and the server are different versions. If the se
 ### Personal files
 
 Choose **My files** in the main menu, or press **Ctrl/Command + Shift + D**. Search across folders, or select files using the checkboxes to duplicate or move them. Choose **Move** and then **New destination** to create a folder for the selection. On a card with several artboards, use the menu beside the page count to select its cover.
+
+Right-click a file, or use its menu, to open, rename, duplicate, move or archive it or to copy its link. Switch between cards and a list with the created and edited times. Commands on a selection change only the files you can see. A shared room does not offer commands that change files in this browser.
+
+In the desktop app, each file has its own place on disk. A new file or a copy asks where to save it. If other files in a tab are not saved yet, the tab stays open and tells you. Every file in a tab, with its place on disk, unsaved edits and comments, comes back after a reload, a crash or a restart, also while the tab is in a shared room.
 
 New documents and imported Draftroom JSON files keep the previous design in this browser. Undo and redo can cross those changes during the same session. Opening a different file from the dashboard starts a fresh history. Copies have independent content and cover settings. Folders and covers stay in this browser when you download a design.
 
@@ -428,7 +440,15 @@ Click **Share** in any desktop tab to upload the open document to a collaboratio
 - **Approved server management**: Remembered servers are stored in `<profile>/window.json` and can be removed from the **Approved collaboration servers** list in the Share dialog, which immediately revokes that server's CSP allowance on open tabs.
 - **Room tab files and restart**: Entering a room detaches any previously opened `.draftroom` file so remote edits never silently overwrite local files on disk. Use **Save copy** (`Save` / `Save As`) to export a standalone `.draftroom` snapshot without binding the room to disk. Quitting and reopening the app restores open room tabs and replays offline edits saved in IndexedDB. Two desktop tabs, or a desktop tab and a browser, can collaborate in the same room with separate identities, and local MCP works in room tabs just like in local tabs.
 
-See [ADR 0006](docs/decisions/0006-desktop-collaboration.md) for the full desktop collaboration design.
+### Open shared files in the desktop app
+
+From the browser’s main menu, **Open in desktop app** opens the active shared room in Draftroom Desktop using a `draftroom://` link, carrying the current page and selected layer when there is one. Files stored only in this browser cannot be handed off, so the entry stays disabled with a short note.
+
+**Open links in desktop app** is a per-browser setting (off by default). When enabled, opening a shared room link in the browser asks your computer to launch Draftroom Desktop and displays **Opened in the desktop app** with a **Continue here** button so you can still load the room in the browser without connecting in both places at once. A room you opened, shared or joined in a browser tab stays in that tab. View-only links keep their access level, and Draftroom Desktop asks before connecting to a collaboration server you have not approved.
+
+A link never carries your sign-in. If you are signed in to the server only in your browser, the desktop app says so and asks for an invitation link before you can edit there.
+
+See [ADR 0006](docs/decisions/0006-desktop-collaboration.md) for the full desktop collaboration design and [ADR 0008](docs/decisions/0008-links-and-offline-edits.md) for links and offline edits.
 
 ## Verify a change
 

@@ -1,4 +1,5 @@
-import { Array as Arr, Predicate, Schema, Struct } from "effect";
+import { Array as Arr, Equal, Predicate, Schema, Struct } from "effect";
+import { orderedFills } from "./fill-css.ts";
 import {
   canBindTokenProperty,
   canSize,
@@ -17,6 +18,7 @@ import {
   validNumberBinding,
   validTokenBinding,
   validTypographyToken,
+  type FillPaint,
   type Layer,
   type LayerId,
   type NumberProperty,
@@ -28,7 +30,7 @@ import {
   type TypographyTokenId,
 } from "./model.ts";
 import type { DesignFile } from "./pages.ts";
-import { updateLayers } from "./resize.ts";
+import { sizingLimits, updateLayers, type WrittenLayers } from "./resize.ts";
 import { typographyOf } from "./typography.ts";
 
 type Page = DesignFile["pages"][number];
@@ -38,6 +40,7 @@ export function mapPages(
   file: DesignFile,
   update: (layer: Layer, mode: ThemeModeId | null) => Layer,
   skip?: (page: Page, index: number) => boolean,
+  edit?: WrittenLayers,
 ): DesignFile["pages"] {
   const { pages } = file;
   const available = file.themeModes ? new Set(file.themeModes.map(({ id }) => id)) : undefined;
@@ -46,8 +49,10 @@ export function mapPages(
     if (skip?.(page, index) === true) return page;
     const modes = available ? layerModes(page.layers, file.themeMode, available) : undefined;
 
-    const layers = updateLayers(page.layers, (layer) =>
-      update(layer, modes?.get(layer.id) ?? null),
+    const layers = updateLayers(
+      page.layers,
+      (layer) => update(layer, modes?.get(layer.id) ?? null),
+      edit,
     );
 
     return layers.every((layer, i) => layer === page.layers[i]) ? page : { ...page, layers };
@@ -76,6 +81,28 @@ export function detachTokenBinding(layer: Layer, property: TokenBindingProperty)
   return Object.keys(tokenBindings).length === 0
     ? Struct.omit(layer, ["tokenBindings"])
     : { ...layer, tokenBindings };
+}
+
+const comparablePaint = ({
+  fill,
+  fillEnabled,
+  fillOpacity,
+  fillBlendMode = "normal",
+}: FillPaint) => ({ fill, fillEnabled, fillOpacity, fillBlendMode });
+
+/**
+ * Unlink the layer's own fill when an edit removes that fill, so another one takes its place. The
+ * links belong to the removed fill, even if the other one has the same color or opacity.
+ */
+export function detachRemovedFill(layer: Layer, edit: Partial<Layer>): Layer {
+  if (edit.fill === undefined || edit.fillStack === undefined || layer.fillStack === undefined)
+    return layer;
+  const { above, below } = layer.fillStack;
+  const left = orderedFills({ ...layer, ...edit });
+
+  return Equal.equals(left.map(comparablePaint), [...above, ...below].map(comparablePaint))
+    ? detachTokenBinding(Struct.omit(layer, ["fillToken"]), "fillOpacity")
+    : layer;
 }
 
 function detachTextTokenBindings(layer: Layer): Layer {
@@ -159,7 +186,7 @@ type WidthLimits = Partial<Record<"minWidth" | "maxWidth", ThemeToken["value"]>>
 
 /** Compare the limits as they will be, so a pair can move past its own old values. */
 function assignWidthLimits(layer: Layer, values: WidthLimits): Layer | undefined {
-  const { mode = "fixed", min = null, max = null } = layer.widthSizing ?? {};
+  const { min = null, max = null } = layer.widthSizing ?? {};
   const { minWidth = min, maxWidth = max } = values;
 
   if (layer.group === true || Predicate.isString(minWidth) || Predicate.isString(maxWidth))
@@ -169,7 +196,10 @@ function assignWidthLimits(layer: Layer, values: WidthLimits): Layer | undefined
 
   if (minWidth !== null && maxWidth !== null && minWidth > maxWidth) return undefined;
 
-  return { ...layer, widthSizing: { mode, min: minWidth, max: maxWidth } };
+  return {
+    ...layer,
+    widthSizing: sizingLimits(layer.widthSizing, { min: minWidth, max: maxWidth }),
+  };
 }
 
 function assignThemeTokenProperty(

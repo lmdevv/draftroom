@@ -152,9 +152,14 @@ export const underlineBounds = {
   offsetMax: 100,
 } as const;
 
+const underlineOpacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
+
 /** Optional underline styling properties rendered alongside `decoration: "underline"`. */
 export const TextUnderline = Schema.Struct({
   color: Schema.optionalKey(Color),
+  opacity: Schema.optionalKey(underlineOpacity),
+  enabled: Schema.optionalKey(Schema.Boolean),
+  colorEnabled: Schema.optionalKey(Schema.Boolean),
   thickness: Schema.optionalKey(
     Schema.Finite.check(
       Schema.isBetween({
@@ -175,6 +180,31 @@ export const TextUnderline = Schema.Struct({
 });
 
 export type TextUnderline = typeof TextUnderline.Type;
+
+/** True when the layer's underline decoration is active and not switched off. */
+export function isUnderlineVisible(style: {
+  readonly decoration: Typography["decoration"];
+  readonly underline?: TextUnderline;
+}): boolean {
+  return style.decoration === "underline" && style.underline?.enabled !== false;
+}
+
+/** The decoration that is drawn: a switched-off underline draws none. */
+export function visibleDecoration(style: {
+  readonly decoration: Typography["decoration"];
+  readonly underline?: TextUnderline;
+}): Typography["decoration"] {
+  return style.decoration === "underline" && !isUnderlineVisible(style) ? "none" : style.decoration;
+}
+
+/** Resolve the visible custom underline paint, or undefined when auto or hidden. */
+export function visibleUnderlinePaint(
+  underline: TextUnderline | undefined,
+): { readonly color: Color; readonly opacity: number } | undefined {
+  if (underline?.color === undefined || underline.colorEnabled === false) return undefined;
+
+  return { color: underline.color, opacity: underline.opacity ?? 1 };
+}
 
 export const Typography = Schema.Struct({
   family: Schema.Union([

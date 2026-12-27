@@ -728,7 +728,7 @@ Selecting a layer opens the layer list as far as that layer, and **Collapse all*
 
 The desktop app can also set up Antigravity and fx. The MCP panel has three example prompts to copy. A [comparison](comparisons/2026-12-27-shaders-components-and-generation.md) covers shaders, components, pasted HTML, generated artwork and connecting an agent.
 
-Copied code matches the canvas and pastes back with its vectors, pictures and text. Live shaders are skipped on paste, and a frame smaller than its padding still looks different.
+Copied code matches the canvas and pastes back with its vectors, pictures and text. It names theme tokens and number variables with their present value as a fallback, and pasting links them again when the file has the same token. It keeps fill blend modes, hidden border sides and the settings of still shaders. A token named like a Tailwind default takes Tailwind's value on a page without the exported theme. Color tokens on vector paths, opacity tokens on gradient, picture or shader fills, and whole type styles are not in the code. Live shaders are skipped on paste, and a frame smaller than its padding still looks different.
 
 ## Tokens, fills and comments in shared rooms
 
@@ -736,17 +736,47 @@ The Theme tab has the 11 token types of Tailwind CSS 4, and a layer or an instan
 
 Each fill has its own blend mode and keeps its identity in a shared room, so two people can reorder, add, remove and recolor fills at once. A single fill offers 16 modes. Plus Lighter stays for whole layers, because CSS cannot apply it between fills. A border can hide one side and keep its values. An instance's changed fill is still one value in a room.
 
+An app takes a full copy of a room when its server was updated, and waiting edits follow the server's fill names. If it is unclear which fill an edit was for, that edit is dropped. An opacity token stays with its fill, and links of different properties merge. Older servers hold these edits back until they are updated. Undoing the deletion of a fill brings back its token and its place. One element can bring in at most 64 fills. The tests are in [updated servers](../apps/editor/src/updated-server.test.ts) and [links in rooms](../apps/editor/src/link-room.test.ts).
+
 A comment thread can be deleted, marked as unread and linked to. People who share a room link can delete a thread only while it has no replies. Apps and servers now state a room version, so each knows what the other can read. Update a server before its apps. Raise `ROOM_VERSION` with every new message, field or operation.
 
 A pasted drawing stays outside the page's document, so nothing in it can run or load. A middle click on Linux no longer pastes the selected text onto the canvas.
 
 Layers can be dropped at a place inside a stack and dragged and renamed in the layer list. Several layers keep their list order, a loose layer joins a stack only when the dragged one does, and a drop between grid cells goes before the next cell. `stack-drops.spec.ts` and `layer-list-drag-rename.spec.ts` cover it.
 
+## Desktop links and offline edits
+
+A link whose tab closes no longer ends the desktop app or blocks later links. A better link raises an open tab's access and never lowers it. Linked pages wait for their room, and repeated links are limited. Rooms chosen in a browser tab stay there. The desktop app says when someone must sign in there.
+
+Unsent edits and comments are saved by server and room. Older ones are sent only when their server is certain or the person confirms it. Someone who is already a member cannot sign the desktop app in with their own address yet, because servers do not invite a member twice. Next is a sign-in method on the server. See [the decision](decisions/0008-links-and-offline-edits.md). `desktop.spec.ts` and `offline-edits.spec.ts` cover it. macOS, Windows and really registered `draftroom://` links are untested.
+
+## Percent sizes and Stretch pins
+
+A Relative side is a share of the parent's content box. A Stretch pin saves the exact percentages it leaves free on both sides, so resizing a parent and back gives the first box again, also past a limit. Edits start from the size on screen. One core rule makes a Fit stack Fixed when a child becomes Relative, for commands, components, agents and rooms. A percentage and a width token replace each other. Copied code and HTML keep percentages, and import keeps one only when it draws the measured size. The hosted server cannot measure and uses saved sizes. See the [share tests](../packages/core/src/percent-shares.test.ts), [token tests](../packages/core/src/percent-tokens.test.ts) and [browser tests](../apps/editor/e2e/percent-layers.spec.ts).
+
+## Components tab
+
+Click a component, press Enter or drag it to add an instance. Shift+Enter adds it to the selected frame. A frame that would contain itself is refused. Pictures in the list are still, fit everything the main draws, and are drawn only while the tab is open. A cancelled drag adds nothing, and the keyboard stays in the list after Rename and Delete.
+
+Deleting or detaching a component inside a variant keeps the text typed on instances. Undo in a shared room restores the link and keeps other people's edits. An instance stays independent when overrides cannot hold such an edit, for example an added layer. The [placing tests](../apps/editor/e2e/component-placing.spec.ts), [picture tests](../apps/editor/e2e/component-pictures.spec.ts) and [removal tests](../packages/core/src/component-removal.test.ts) cover this. Dashboard cards still draw live shaders, and repairing a damaged file whose components contain each other still drops slots.
+
+## File dashboard
+
+Files have a menu, a name field in place and a list view with created and edited times. Commands on a selection change only visible files, focus moves to the next file after one is removed, and a failed change names its reason. `dashboard.spec.ts` covers it.
+
+In the desktop app, a file keeps its own place on disk, so saving a copy no longer writes over the original. The recovery file of a tab holds all files of its dashboard. They stay protected while the tab joins, reloads in or leaves a room, and the content of a room is never written to it. `desktop.spec.ts` covers a reload, a page crash, an app crash and a room. Changes from about the last 120 ms before a crash can be lost, and unread marks on comments in desktop files are lost on reload.
+
+## Masks, strokes and underlines
+
+PDFs show combined masks and small mask images as the canvas does. Such a mask becomes an image, while the text and paths it covers stay vector and selectable. An image mask can show a faint edge line in a PDF. The opacity of a selection color also fades colored words, and underline opacity keeps each text's color. The stroke order, shadow and text settings work from the keyboard.
+
+In a shared room, every extra style and its switch is a separate value, so two people can change different styles at once. An instance's extra styles are still one value. The room version is 3, which also covers percent sizes and Stretch pins: an older app asks for a reload and keeps its unsent edits. Tests cover [masks](../apps/editor/e2e/other-styles.spec.ts), [strokes and underlines](../apps/editor/e2e/stroke-underline.spec.ts), [selection colors](../apps/editor/e2e/selection-colors.spec.ts) and [rooms](../packages/core/src/collab-styles.test.ts).
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
 
-1. Close the gaps that the audit found on 2026-12-27: relative sizes and stretch pins. See [the gap audit](gap-audit.md).
+1. Close the gaps that the audit found on 2026-12-27. See [the gap audit](gap-audit.md).
 2. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
 
 On 2026-12-26 the owner decided that selection changes stay out of undo, that different quick edits stay separate steps, and that the current defaults stay: agent sign-ins do not expire, Google Fonts are on, new files use version 2 and the desktop app recognizes approved agents by name.

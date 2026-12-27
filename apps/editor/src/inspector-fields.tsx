@@ -1,7 +1,14 @@
-import type { Layer, LayerId, Patch } from "@draftroom/core";
-import { useId } from "react";
+import {
+  formatPercent,
+  stretchPercent,
+  type Layer,
+  type LayerId,
+  type Patch,
+} from "@draftroom/core";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactElement } from "react";
+import type { Scene } from "./geometry.ts";
 import { editLayers, shared } from "./inspector-selection.ts";
-import { limitNumber, wrapDegrees } from "./number-entry.ts";
+import { limitNumber, readSizeInput, wrapDegrees, type SizeFieldValue } from "./number-entry.ts";
 import type { NudgeSettings } from "./nudge.ts";
 import { NumberInput } from "./number-input.tsx";
 import { session } from "./session.ts";
@@ -106,6 +113,269 @@ export function MetricInput({
         {...(nudge && { steps: [nudge.small, nudge.large] as const })}
         {...(field === "rotation" && { settle: wrapDegrees, steps: [1, 15] as const })}
         onCommit={(next) => editLayers(layers, (layer) => write(layer, next))}
+      />
+    </label>
+  );
+}
+
+function formatSizeDisplay(value: SizeFieldValue): string {
+  if (value.kind === "relative") {
+    return formatPercent(limitNumber(value.percent, { min: 0, decimals: 2 }));
+  }
+
+  return String(limitNumber(value.value, { decimals: Math.abs(value.value) < 0.01 ? 6 : 2 }));
+}
+
+function readLayerSizeValue(layer: Layer, field: "width" | "height", scene: Scene): SizeFieldValue {
+  const pinAxis = field === "width" ? "horizontal" : "vertical";
+
+  if (layer.parent !== null && layer.pins?.[pinAxis] === "scale") {
+    const parent = scene.byId.get(layer.parent);
+    const percent = parent && stretchPercent(layer, pinAxis, parent);
+
+    if (percent !== undefined) return { kind: "relative", percent };
+  }
+
+  const sizing = layer[field === "width" ? "widthSizing" : "heightSizing"];
+
+  if (sizing?.mode === "relative" && layer.parent !== null) {
+    return { kind: "relative", percent: sizing.percent };
+  }
+
+  return { kind: "fixed", value: layer[field] };
+}
+
+type ScrubState = {
+  readonly startX: number;
+  readonly base: SizeFieldValue;
+  readonly layers: readonly Layer[];
+  moved: boolean;
+};
+
+function sameSize(a: SizeFieldValue, b: SizeFieldValue) {
+  return a.kind === "relative"
+    ? b.kind === "relative" && a.percent === b.percent
+    : b.kind === "fixed" && a.value === b.value;
+}
+
+function movedSize(base: SizeFieldValue, by: number): SizeFieldValue {
+  return base.kind === "relative"
+    ? { kind: "relative", percent: limitNumber(base.percent + by, { min: 0, decimals: 2 }) }
+    : { kind: "fixed", value: limitNumber(base.value + by, { min: 1, decimals: 2 }) };
+}
+
+/**
+ * Width or height field supporting fixed pixels, relative percentages (e.g. `50%`),
+ * proportional pin shares, math expressions, arrow stepping and mixed selections. Dragging the
+ * label previews a size and saves it on release, so a drag is one undo step however long it lasts.
+ */
+export function SizeInput({
+  label,
+  field,
+  scene,
+  layers,
+  nudge,
+  onPreview,
+  onCommit,
+}: {
+  readonly label: string;
+  readonly field: "width" | "height";
+  readonly scene: Scene;
+  readonly layers: readonly Layer[];
+  readonly nudge?: NudgeSettings["steps"];
+  /** Shows a size without saving it, or the saved one again for null. */
+  readonly onPreview: (
+    layers: readonly Layer[],
+    field: "width" | "height",
+    next: SizeFieldValue | null,
+  ) => void;
+  readonly onCommit: (
+    layers: readonly Layer[],
+    field: "width" | "height",
+    next: SizeFieldValue,
+  ) => void;
+}): ReactElement | null {
+  const [draft, setDraft] = useState<string | null>(null);
+  const fresh = useRef(false);
+  const scrub = useRef<ScrubState | null>(null);
+  const [dragged, setDragged] = useState<SizeFieldValue | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  function cancelScrub() {
+    if (scrub.current === null) return;
+    scrub.current = null;
+    setDragged(null);
+    onPreview(layers, field, null);
+  }
+
+  const interruptScrub = useEffectEvent(cancelScrub);
+  const scrubbing = dragged !== null;
+
+  useEffect(() => {
+    if (!scrubbing) return undefined;
+
+    function handleKey(event: KeyboardEvent) {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      interruptScrub();
+    }
+
+    window.addEventListener("keydown", handleKey, true);
+    window.addEventListener("blur", interruptScrub);
+
+    return () => {
+      window.removeEventListener("keydown", handleKey, true);
+      window.removeEventListener("blur", interruptScrub);
+      interruptScrub();
+    };
+  }, [scrubbing]);
+
+  if (layers.length === 0) return null;
+
+  const current = dragged ?? shared(layers, (layer) => readLayerSizeValue(layer, field, scene));
+  const shown = current === undefined ? "" : formatSizeDisplay(current);
+
+  const numericCurrent =
+    current === undefined
+      ? undefined
+      : current.kind === "relative"
+        ? current.percent
+        : current.value;
+
+  function commitValue(next: SizeFieldValue | undefined) {
+    if (next === undefined || (current !== undefined && sameSize(next, current))) return;
+    onCommit(layers, field, next);
+  }
+
+  function finish() {
+    if (draft === null) return;
+    setDraft(null);
+
+    if (draft.trim() === shown) return;
+    commitValue(readSizeInput(draft, current));
+  }
+
+  function step(direction: number, shift: boolean) {
+    const from = draft === null ? current : readSizeInput(draft, current);
+
+    if (from === undefined) return;
+    setDraft(null);
+
+    if (from.kind === "relative") {
+      const distance = shift ? 10 : 1;
+      const percent = limitNumber(from.percent + direction * distance, { min: 0, decimals: 2 });
+      commitValue({ kind: "relative", percent });
+
+      return;
+    }
+
+    const distance = nudge ? (shift ? nudge.large : nudge.small) : shift ? 10 : 1;
+    const value = limitNumber(from.value + direction * distance, { min: 1, decimals: 2 });
+    commitValue({ kind: "fixed", value });
+  }
+
+  return (
+    <label className="field">
+      <span
+        className={current !== undefined ? "scrub-label" : undefined}
+        onPointerDown={(event) => {
+          if (current === undefined || event.button !== 0) return;
+          event.preventDefault();
+          event.currentTarget.setPointerCapture(event.pointerId);
+          scrub.current = {
+            startX: event.clientX,
+            base: current,
+            layers,
+            moved: false,
+          };
+        }}
+        onPointerMove={(event) => {
+          const active = scrub.current;
+
+          if (active === null) return;
+          const dx = event.clientX - active.startX;
+
+          if (!active.moved && Math.abs(dx) < 2) return;
+          active.moved = true;
+          const factor = event.shiftKey ? 10 : event.altKey ? 0.1 : 1;
+          const next = movedSize(active.base, Math.round(dx) * factor);
+          setDragged(next);
+          onPreview(active.layers, field, next);
+        }}
+        onPointerUp={(event) => {
+          const active = scrub.current;
+          scrub.current = null;
+
+          if (event.currentTarget.hasPointerCapture(event.pointerId))
+            event.currentTarget.releasePointerCapture(event.pointerId);
+
+          if (active === null) return;
+
+          if (!active.moved) {
+            inputRef.current?.focus();
+            inputRef.current?.select();
+
+            return;
+          }
+
+          setDragged(null);
+
+          if (dragged === null || sameSize(dragged, active.base))
+            onPreview(active.layers, field, null);
+          else onCommit(active.layers, field, dragged);
+        }}
+        onPointerCancel={cancelScrub}
+      >
+        {label}
+      </span>
+      <input
+        ref={inputRef}
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        spellCheck={false}
+        role="spinbutton"
+        aria-label={field}
+        aria-valuenow={numericCurrent}
+        aria-valuetext={
+          current === undefined ? "Mixed" : current.kind === "relative" ? shown : undefined
+        }
+        aria-valuemin={current?.kind === "relative" ? 0 : 1}
+        title={current === undefined ? "Mixed" : undefined}
+        placeholder={current === undefined ? "–" : undefined}
+        value={draft ?? shown}
+        onPointerDown={(event) => {
+          fresh.current = event.currentTarget !== document.activeElement;
+        }}
+        onClick={(event) => {
+          const input = event.currentTarget;
+
+          if (fresh.current && input.selectionStart === input.selectionEnd) input.select();
+          fresh.current = false;
+        }}
+        onChange={(event) => setDraft(event.currentTarget.value)}
+        onKeyDown={(event) => {
+          switch (event.key) {
+            case "Enter":
+            case "Escape":
+              event.currentTarget.blur();
+
+              return;
+            case "ArrowUp":
+              event.preventDefault();
+              step(1, event.shiftKey);
+
+              return;
+            case "ArrowDown":
+              event.preventDefault();
+              step(-1, event.shiftKey);
+
+              return;
+            default:
+          }
+        }}
+        onBlur={finish}
       />
     </label>
   );

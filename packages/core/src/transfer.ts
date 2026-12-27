@@ -1,5 +1,6 @@
 import { Schema, SchemaGetter, SchemaTransformation } from "effect";
 import { MigratedLayer, validTree, type Layer } from "./model.ts";
+import { freezeFill } from "./resize.ts";
 
 /** Identifies portable Draftroom layer clipboard payloads. */
 export const layerClipboardMarker = "Draftroom layers v";
@@ -13,7 +14,7 @@ function validClipboardTree(layers: readonly Layer[]): boolean {
     if (layer.parent === null) {
       if (layer.hidden || layer.locked) return false;
       const { pins: _pins, ...rest } = layer;
-      normalized.push(rest);
+      normalized.push({ ...rest, ...freezeFill(rest) });
     } else {
       normalized.push(layer);
     }

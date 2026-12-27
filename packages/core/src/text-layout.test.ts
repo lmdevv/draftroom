@@ -23,6 +23,7 @@ import {
   readSheet,
   replicaToDesign,
   savedStyles,
+  keepsWords,
   textWrapOf,
   typeCss,
   typographyOf,
@@ -161,6 +162,17 @@ it("replaces wrapping that an import kept in the extra CSS", () => {
     otherStyles: { "word-spacing": "6px" },
   });
   assert.deepEqual(lineBreakPatch(imported, { keepWords: true }), { keepWords: true });
+});
+
+it("ignores extra CSS that is switched off", () => {
+  const styles = { "text-wrap": "balance", "word-break": "keep-all" };
+  const on: Layer = { ...plain, otherStyles: styles };
+  const off: Layer = { ...on, otherStylesDisabled: ["text-wrap", "word-break"] };
+
+  assert.strictEqual(textWrapOf(on), "balance");
+  assert.isTrue(keepsWords(on));
+  assert.strictEqual(textWrapOf(off), "normal");
+  assert.isFalse(keepsWords(off));
 });
 
 it("merges text settings that several people change at once", () => {

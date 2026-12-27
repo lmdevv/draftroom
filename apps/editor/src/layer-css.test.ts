@@ -9,6 +9,7 @@ import {
   googleFamilyOf,
   LayerId,
   newLayer,
+  relativeSizing,
   ThemeTokenId,
   typographyOf,
   TypographyTokenId,
@@ -185,6 +186,29 @@ it("emits descending @media breakpoint rules and pinned child overrides for brea
   expect(rule).toContain("left: 295px;");
 });
 
+it("keeps the percentage of a Relative layer at every breakpoint", () => {
+  const artboard: Layer = {
+    ...newLayer(LayerId.make("landing"), "Frame", { x: 0, y: 0, width: 1280, height: 600 }),
+    name: "Landing",
+    breakpoints: [{ id: BreakpointId.make("mobile"), label: "Mobile", width: 400 }],
+  };
+
+  const half: Layer = {
+    ...newLayer(LayerId.make("half"), "Rectangle", { ...box, x: 640, width: 640 }, artboard.id),
+    name: "Half",
+    widthSizing: relativeSizing(50),
+    pins: { horizontal: "end", vertical: "start" },
+  };
+
+  const rule = layerCss(
+    indexScene({ version: 1, name: "Site", layers: [artboard, half] }),
+    artboard,
+  );
+
+  expect(rule).toContain("left: 200px;");
+  expect(rule).not.toContain("width: 200px;");
+});
+
 it("emits deterministic shader data URI fallback and configuration comment", () => {
   const shader = defaultShaderFill("mesh-gradient");
 
@@ -318,6 +342,65 @@ it("emits first and last baseline alignment in CSS and Tailwind 4 utilities", ()
   expect(tailwindClass("align-items", "last baseline")).toBe("items-baseline-last");
 });
 
+it("emits clean percentage CSS and exact/arbitrary Tailwind utilities for relative sizing", () => {
+  const relChild: Layer = {
+    ...newLayer(LayerId.make("rel"), "Rectangle", box, frame.id),
+    widthSizing: { mode: "relative", percent: 50, min: null, max: null },
+    heightSizing: { mode: "relative", percent: 33.5, min: 40, max: 200 },
+  };
+
+  const rule = css(relChild);
+  expect(rule).toContain("width: 50%;");
+  expect(rule).toContain("height: 33.5%;");
+  expect(rule).toContain("min-height: 40px;");
+  expect(rule).toContain("max-height: 200px;");
+  expect(rule).not.toContain("round(");
+
+  expect(tailwindClass("width", "50%")).toBe("w-1/2");
+  expect(tailwindClass("width", "25%")).toBe("w-1/4");
+  expect(tailwindClass("width", "75%")).toBe("w-3/4");
+  expect(tailwindClass("width", "40%")).toBe("w-2/5");
+  expect(tailwindClass("width", "100%")).toBe("w-full");
+  expect(tailwindClass("width", "33.5%")).toBe("w-[33.5%]");
+  expect(tailwindClass("width", "150%")).toBe("w-[150%]");
+  expect(tailwindClass("height", "50%")).toBe("h-1/2");
+  expect(tailwindClass("height", "33.5%")).toBe("h-[33.5%]");
+});
+
+it("emits percentage left/right/top/bottom CSS and Tailwind utilities for scale pins", () => {
+  const parentBoard: Layer = {
+    ...newLayer(LayerId.make("pboard"), "Frame", { x: 0, y: 0, width: 200, height: 160 }),
+    name: "Board",
+  };
+
+  const scaled: Layer = {
+    ...newLayer(
+      LayerId.make("scaled"),
+      "Rectangle",
+      { x: 20, y: 32, width: 60, height: 48 },
+      parentBoard.id,
+    ),
+    name: "Scaled",
+    pins: { horizontal: "scale", vertical: "scale" },
+  };
+
+  const sheet = { version: 1 as const, name: "ScaleCss", layers: [parentBoard, scaled] };
+  const rule = layerCss(indexScene(sheet), scaled);
+
+  expect(rule).toContain("left: 10%;");
+  expect(rule).toContain("right: 60%;");
+  expect(rule).toContain("top: 20%;");
+  expect(rule).toContain("bottom: 50%;");
+  expect(rule).not.toContain("width: 60px;");
+  expect(rule).not.toContain("height: 48px;");
+  expect(rule).not.toContain("round(");
+
+  expect(tailwindClass("left", "10%")).toBe("left-[10%]");
+  expect(tailwindClass("right", "60%")).toBe("right-[60%]");
+  expect(tailwindClass("top", "20%")).toBe("top-[20%]");
+  expect(tailwindClass("bottom", "50%")).toBe("bottom-[50%]");
+});
+
 it("emits Tailwind v4 CSS variable prefixes for all bindable typed tokens", () => {
   const card = css({
     ...frame,
@@ -426,5 +509,75 @@ it("emits background-blend-mode for stacked fills and omits hidden border sides 
   expect(rule).toContain("border-left: 2px dotted #778899;");
   expect(tailwindClass("background-blend-mode", "multiply, normal")).toBe(
     "[background-blend-mode:multiply,_normal]",
+  );
+});
+
+it("emits masks, clip-path, text stroke order, underline opacity, and omits disabled other styles", () => {
+  const masked = css({
+    ...frame,
+    otherStyles: {
+      "mask-image": "linear-gradient(black, transparent)",
+      "mask-size": "cover",
+      "clip-path": "polygon(50% 0%, 100% 100%, 0% 100%)",
+    },
+    otherStylesDisabled: ["mask-size"],
+  });
+
+  expect(masked).toContain("mask-image: linear-gradient(black, transparent);");
+  expect(masked).toContain("clip-path: polygon(50% 0%, 100% 100%, 0% 100%);");
+  expect(masked).not.toContain("mask-size:");
+
+  const aboveStroke = css({
+    ...label,
+    textStroke: { width: 2, color: "#000000", order: "above" },
+  });
+
+  expect(aboveStroke).toContain("-webkit-text-stroke-width: 2px;");
+  expect(aboveStroke).not.toContain("paint-order:");
+
+  const belowStroke = css({
+    ...label,
+    textStroke: { width: 2, color: "#000000" },
+  });
+
+  expect(belowStroke).toContain("paint-order: stroke;");
+
+  const translucentUnderline = css({
+    ...label,
+    typography: {
+      ...typographyOf(label),
+      decoration: "underline",
+      underline: { color: "#e11d48", opacity: 0.5 },
+    },
+  });
+
+  expect(translucentUnderline).toContain("text-decoration-color: rgba(225, 29, 72, 0.5);");
+
+  const hiddenColorUnderline = css({
+    ...label,
+    typography: {
+      ...typographyOf(label),
+      decoration: "underline",
+      underline: { color: "#e11d48", opacity: 0.5, colorEnabled: false },
+    },
+  });
+
+  expect(hiddenColorUnderline).toContain("text-decoration: underline;");
+  expect(hiddenColorUnderline).not.toContain("text-decoration-color:");
+
+  const hiddenUnderline = css({
+    ...label,
+    typography: {
+      ...typographyOf(label),
+      decoration: "underline",
+      underline: { color: "#e11d48", enabled: false },
+    },
+  });
+
+  expect(hiddenUnderline).toContain("text-decoration: none;");
+  expect(hiddenUnderline).not.toContain("text-decoration-color:");
+
+  expect(tailwindClass("clip-path", 'path("M 0 0 L 10 10 Z")')).toBe(
+    "[clip-path:path('M_0_0_L_10_10_Z')]",
   );
 });

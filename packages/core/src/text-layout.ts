@@ -1,4 +1,5 @@
 import type { Layer } from "./model.ts";
+import { activeOtherStyles } from "./other-styles.ts";
 import type { Typography } from "./typography.ts";
 
 /** How lines break: never, by default, without orphans, or at an even length. */
@@ -54,14 +55,18 @@ const extraWraps: ReadonlyMap<string, NonNullable<TextLayout["textWrap"]>> = new
   ["balance", "balance"],
 ]);
 
-/** Current wrapping, including `text-wrap` that an import kept in the layer's extra CSS. */
-export function textWrapOf(layer: Layer): NonNullable<TextLayout["textWrap"]> {
-  return layer.textWrap ?? extraWraps.get(layer.otherStyles?.["text-wrap"] ?? "") ?? "normal";
+function extraStyle(layer: Layer, property: string): string | undefined {
+  return activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled)?.[property];
 }
 
-/** Whether words stay whole, including `word-break` that an import kept in the extra CSS. */
+/** Current wrapping, including `text-wrap` in the layer's extra CSS while it is switched on. */
+export function textWrapOf(layer: Layer): NonNullable<TextLayout["textWrap"]> {
+  return layer.textWrap ?? extraWraps.get(extraStyle(layer, "text-wrap") ?? "") ?? "normal";
+}
+
+/** Whether words stay whole, including `word-break` in the extra CSS while it is switched on. */
 export function keepsWords(layer: Layer): boolean {
-  return layer.keepWords ?? layer.otherStyles?.["word-break"] === "keep-all";
+  return layer.keepWords ?? extraStyle(layer, "word-break") === "keep-all";
 }
 
 const replacedStyles = { textWrap: "text-wrap", keepWords: "word-break" } as const;

@@ -1,8 +1,9 @@
 import "./left-panel.css";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { Component } from "lucide-react";
-import { type DesignFile, type Layer, type LayerId } from "@draftroom/core";
+import { type Camera, type DesignFile, type Layer, type LayerId } from "@draftroom/core";
 import { ComponentControls } from "./component-controls.tsx";
+import type { ComponentDropTarget } from "./component-drop.ts";
+import { ComponentLibrary } from "./component-library.tsx";
 import { describeCommand, shortcutLabel } from "./commands.ts";
 import { isMac } from "./editor-menus.tsx";
 import type { Scene } from "./geometry.ts";
@@ -25,35 +26,30 @@ export type LeftTab = (typeof tabs)[number]["id"];
 export function LeftPanel({
   tab,
   choose,
-  readOnly,
   design,
   components,
   theme,
 }: {
   readonly tab: LeftTab;
   readonly choose: (tab: LeftTab) => void;
-  /** Viewers can browse layers and theme tokens, but cannot edit or open Components. */
-  readonly readOnly: boolean;
   readonly design: ReactNode;
   readonly components: ReactNode;
   readonly theme: ReactNode;
 }) {
   const [visited, setVisited] = useState<ReadonlySet<LeftTab>>(new Set(["design"]));
-  const visibleTabs = readOnly ? tabs.filter((item) => item.id !== "components") : tabs;
-  const activeTab: LeftTab = readOnly && tab === "components" ? "design" : tab;
 
-  if (!visited.has(activeTab)) setVisited(new Set([...visited, activeTab]));
+  if (!visited.has(tab)) setVisited(new Set([...visited, tab]));
 
   const contents = { design, components, theme };
 
   function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
-    const at = visibleTabs.findIndex((item) => item.id === activeTab);
+    const at = tabs.findIndex((item) => item.id === tab);
 
     const target = new Map([
-      ["ArrowRight", visibleTabs[(at + 1) % visibleTabs.length]],
-      ["ArrowLeft", visibleTabs.at(at - 1)],
-      ["Home", visibleTabs[0]],
-      ["End", visibleTabs.at(-1)],
+      ["ArrowRight", tabs[(at + 1) % tabs.length]],
+      ["ArrowLeft", tabs.at(at - 1)],
+      ["Home", tabs[0]],
+      ["End", tabs.at(-1)],
     ]).get(event.key);
 
     // The editor would use these keys for the selected layers instead of this button.
@@ -68,9 +64,9 @@ export function LeftPanel({
   }
 
   return (
-    <aside className="left left-tabbed" data-tab={activeTab}>
+    <aside className="left left-tabbed" data-tab={tab}>
       <div role="tablist" aria-label="Left panel" className="left-tabs">
-        {visibleTabs.map(({ id, label, command }) => {
+        {tabs.map(({ id, label, command }) => {
           const shortcut = describeCommand(command);
 
           return (
@@ -79,9 +75,9 @@ export function LeftPanel({
               id={"left-tab-" + id}
               type="button"
               role="tab"
-              aria-selected={activeTab === id}
+              aria-selected={tab === id}
               aria-controls={"left-panel-" + id}
-              tabIndex={activeTab === id ? 0 : -1}
+              tabIndex={tab === id ? 0 : -1}
               title={
                 label + (shortcut === undefined ? "" : " (" + shortcutLabel(shortcut, isMac) + ")")
               }
@@ -94,16 +90,16 @@ export function LeftPanel({
         })}
       </div>
       <div className="left-panels">
-        {visibleTabs.map(({ id }) => (
+        {tabs.map(({ id }) => (
           <div
             key={id}
             id={"left-panel-" + id}
             role="tabpanel"
             aria-labelledby={"left-tab-" + id}
             className="left-panel"
-            data-open={activeTab === id}
+            data-open={tab === id}
           >
-            {visited.has(id) || activeTab === id ? contents[id] : null}
+            {visited.has(id) || tab === id ? contents[id] : null}
           </div>
         ))}
       </div>
@@ -120,41 +116,70 @@ type Selected = {
   readonly editable: boolean;
 };
 
-/** Create, reuse and edit components for the current selection. */
+/** List, search, place and edit components across the file. */
 export function ComponentsPanel({
   design,
   scene,
   target,
   editable,
+  readOnly,
+  open,
+  camera,
+  stage,
+  snapPixels,
   focusLayer,
-}: Selected & { readonly focusLayer: (id: LayerId) => void }) {
-  const hasComponents = design.pages.some((page) =>
-    page.layers.some((layer) => layer.componentId !== undefined),
-  );
-
+  selectLayer,
+  onDropPreview,
+}: Selected & {
+  readonly readOnly: boolean;
+  /** Whether the tab is on screen. */
+  readonly open: boolean;
+  readonly camera: Camera;
+  readonly stage: { readonly current: HTMLElement | null };
+  readonly snapPixels: boolean;
+  readonly focusLayer: (id: LayerId) => void;
+  readonly selectLayer: (id: LayerId) => void;
+  readonly onDropPreview: (target: ComponentDropTarget | null) => void;
+}) {
+  const [libraryError, setLibraryError] = useState<string>();
   const plainFrame = target?.kind === "Frame" && target.group !== true;
 
   const layer =
-    target !== undefined && (target.sourceNodeId !== undefined || (editable && plainFrame))
+    !readOnly &&
+    target !== undefined &&
+    (target.sourceNodeId !== undefined || (editable && plainFrame))
       ? target
       : undefined;
 
   return (
     <>
-      <ComponentControls
-        key={layer?.id}
+      <ComponentLibrary
         design={design}
         scene={scene}
-        layer={layer}
-        focusLayer={focusLayer}
+        selected={target}
+        shown={open}
+        camera={camera}
+        stage={stage}
+        snapPixels={snapPixels}
+        readOnly={readOnly}
+        selectLayer={selectLayer}
+        onDropPreview={onDropPreview}
+        onError={setLibraryError}
       />
-      {hasComponents || layer !== undefined ? null : (
-        <div className="left-empty">
-          <Component aria-hidden="true" />
-          <h2>No components yet</h2>
-          <p>Select a frame, then turn it into a component to reuse it across this file.</p>
-        </div>
-      )}
+      {libraryError !== undefined ? (
+        <p className="components-error" role="alert">
+          {libraryError}
+        </p>
+      ) : null}
+      {layer !== undefined ? (
+        <ComponentControls
+          key={layer.id}
+          design={design}
+          scene={scene}
+          layer={layer}
+          focusLayer={focusLayer}
+        />
+      ) : null}
     </>
   );
 }

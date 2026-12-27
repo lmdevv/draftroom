@@ -1,9 +1,10 @@
+import { FileId } from "@draftroom/core";
 import { Effect } from "effect";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { atomicWrite, prepareDirectory, readText, removeFile } from "./disk.ts";
 import { fixture } from "./host-fixture.ts";
-import { createRecoveryStore } from "./recovery.ts";
+import { createRecoveryStore, holdsUnsavedWork, type RecoveryRecord } from "./recovery.ts";
 
 describe("createRecoveryStore", () => {
   it("clears the unfinished file that a killed save leaves behind, and nothing else", async () => {
@@ -71,6 +72,89 @@ describe("createRecoveryStore", () => {
       expect(after.records).toHaveLength(0);
       expect(after.unreadable).toEqual([corruptFile]);
       expect(await readText(corruptFile)).toBe("{bad");
+    } finally {
+      await temp.remove();
+    }
+  });
+
+  it("reads the other files of a tab, and keeps a copy with an unreadable one untouched", async () => {
+    const temp = await fixture();
+    const open = JSON.stringify({ version: 1, name: "Open", layers: [] });
+
+    const tab = (tabId: string, source: string): RecoveryRecord => ({
+      tabId,
+      title: "Open",
+      path: "",
+      source: open,
+      dirty: false,
+      conflict: false,
+      diskBaseline: null,
+      savedAt: 1,
+      files: {
+        current: { id: FileId.make("open"), folder: null },
+        files: [
+          {
+            id: FileId.make("mill"),
+            folder: null,
+            source,
+            path: "/work/Mill.draftroom",
+            dirty: true,
+            conflict: false,
+          },
+        ],
+        folders: [],
+      },
+      baselines: { "/work/Mill.draftroom": open },
+    });
+
+    try {
+      const store = createRecoveryStore(temp.root);
+      const good = tab("tab-good", open);
+      await Effect.runPromise(store.save(good));
+      await Effect.runPromise(store.save(tab("tab-bad", "{bad")));
+
+      const { records, unreadable } = await Effect.runPromise(store.scan());
+      expect(records).toEqual([good]);
+      // The open file has no changes, but the other one does.
+      expect(records.map(holdsUnsavedWork)).toEqual([true]);
+      expect(unreadable).toEqual([join(temp.root, "recovery", "tab-bad.json")]);
+    } finally {
+      await temp.remove();
+    }
+  });
+
+  it("writes only the newest of the copies that wait", async () => {
+    const temp = await fixture();
+    const written: string[] = [];
+
+    try {
+      const store = createRecoveryStore(temp.root, {
+        writeFile: (path, source) => {
+          written.push(source);
+
+          return atomicWrite(path, source);
+        },
+      });
+
+      const saves = ["First", "Second", "Third"].map((title, index) =>
+        Effect.runPromise(
+          store.save({
+            tabId: "tab-busy",
+            title,
+            path: "",
+            source: JSON.stringify({ version: 1, name: title, layers: [] }),
+            dirty: true,
+            conflict: false,
+            diskBaseline: null,
+            savedAt: index,
+          }),
+        ),
+      );
+
+      await Promise.all(saves);
+      const { records } = await Effect.runPromise(store.scan());
+      expect(records.map((record) => record.title)).toEqual(["Third"]);
+      expect(written).toHaveLength(1);
     } finally {
       await temp.remove();
     }
