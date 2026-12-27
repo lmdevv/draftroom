@@ -8,18 +8,12 @@ import {
   mapThemeTokenMeta,
   numberProperties,
   numberValue,
-  opacityFromPercent,
   ordinaryLayer,
   textTokenBindingProperties,
   ThemeToken,
-  themeTokenValue,
-  tokenBindingKind,
-  tokenBindingProperties,
-  tokenBindingValue,
   tokenValue,
   validFillToken,
   validNumberBinding,
-  validTokenBinding,
   validTypographyToken,
   type Breakpoint,
   type BreakpointId,
@@ -36,12 +30,11 @@ import {
   type ThemeMode,
   type ThemeModeId,
   type ThemeTokenId,
-  type TokenBindingProperty,
   type TypographyToken,
   type TypographyTokenId,
   type VariantId,
 } from "./model.ts";
-import { Typography, typographyOf } from "./typography.ts";
+import { applyType, assignNumber, followThemeTokens } from "./token-links.ts";
 import {
   compareOrderKeys,
   initialOrderKeys,
@@ -1940,124 +1933,6 @@ function normalizeThemeTokens(
   return resolved;
 }
 
-const isFontFamily = Schema.is(Typography.fields.family);
-
-function assignThemeTokenProp(
-  layer: Layer,
-  property: TokenBindingProperty,
-  value: ThemeToken["value"],
-): Layer | undefined {
-  switch (property) {
-    case "opacity":
-      return Predicate.isNumber(value)
-        ? { ...layer, opacity: opacityFromPercent(value) }
-        : undefined;
-    case "fillOpacity":
-      return layer.group !== true && Predicate.isNumber(value)
-        ? { ...layer, fillOpacity: opacityFromPercent(value) }
-        : undefined;
-    case "radius":
-    case "topLeft":
-    case "topRight":
-    case "bottomRight":
-    case "bottomLeft":
-    case "padding":
-    case "gap":
-    case "lineGap":
-    case "width":
-      return Predicate.isNumber(value) ? assignNumberProp(layer, property, value) : undefined;
-    case "minWidth": {
-      if (layer.group === true || !Predicate.isNumber(value) || value <= 0) return undefined;
-      const max = layer.widthSizing?.max ?? null;
-
-      if (max !== null && value > max) return undefined;
-
-      return {
-        ...layer,
-        widthSizing: { mode: layer.widthSizing?.mode ?? "fixed", min: value, max },
-      };
-    }
-
-    case "maxWidth": {
-      if (layer.group === true || !Predicate.isNumber(value) || value <= 0) return undefined;
-      const min = layer.widthSizing?.min ?? null;
-
-      if (min !== null && value < min) return undefined;
-
-      return {
-        ...layer,
-        widthSizing: { mode: layer.widthSizing?.mode ?? "fixed", min, max: value },
-      };
-    }
-
-    case "fontFamily":
-      if (layer.kind !== "Text" || !isFontFamily(value)) return undefined;
-
-      return {
-        ...layer,
-        typography: { ...typographyOf(layer), family: value },
-      };
-    case "fontWeight":
-      if (layer.kind !== "Text" || !Predicate.isNumber(value)) return undefined;
-
-      return {
-        ...layer,
-        bold: value >= 700,
-        typography: { ...typographyOf(layer), weight: value },
-      };
-    case "fontSize":
-      if (layer.kind !== "Text" || !Predicate.isNumber(value)) return undefined;
-
-      return { ...layer, fontSize: value };
-    case "lineHeight":
-      if (layer.kind !== "Text" || !Predicate.isString(value)) return undefined;
-
-      return { ...layer, typography: { ...typographyOf(layer), lineHeight: value } };
-    case "letterSpacing":
-      if (layer.kind !== "Text" || !Predicate.isString(value)) return undefined;
-
-      return { ...layer, typography: { ...typographyOf(layer), letterSpacing: value } };
-  }
-
-  return property satisfies never;
-}
-
-function assignNumberProp(layer: Layer, property: NumberProperty, value: number): Layer {
-  const layout = layer.layout;
-
-  switch (property) {
-    case "width":
-    case "height":
-    case "radius":
-      return { ...layer, [property]: value };
-    case "topLeft":
-    case "topRight":
-    case "bottomLeft":
-    case "bottomRight":
-      return Predicate.isNumber(layer.radius)
-        ? layer
-        : { ...layer, radius: { ...layer.radius, [property]: value } };
-    case "padding": {
-      if (layout === undefined) return layer;
-      const { paddingSides: _sides, ...rest } = layout;
-
-      return { ...layer, layout: { ...rest, padding: value } };
-    }
-
-    case "gap":
-      return layout !== undefined ? { ...layer, layout: { ...layout, gap: value } } : layer;
-    case "lineGap":
-      if (layout?.direction === "grid")
-        return { ...layer, layout: { ...layout, grid: { ...layout.grid, rowGap: value } } };
-
-      return layout?.wrap !== undefined
-        ? { ...layer, layout: { ...layout, wrap: { ...layout.wrap, gap: value } } }
-        : layer;
-  }
-
-  return property satisfies never;
-}
-
 function sanitizeBreakpoints(layer: Layer): Layer {
   if (layer.breakpoints === undefined && layer.activeBreakpoint === undefined) return layer;
 
@@ -2567,12 +2442,7 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
           const resolved = tokenValue(token, mode);
 
           if (!validTypographyToken(next, types, mode)) {
-            next = {
-              ...next,
-              fontSize: resolved.fontSize,
-              typography: resolved.typography,
-              bold: resolved.typography.weight >= 700,
-            };
+            next = applyType(next, token.id, resolved);
           }
 
           if (!validTypographyToken(next, types, mode))
@@ -2603,7 +2473,7 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
           const resolved = tokenValue(variable, mode);
 
           if (numberValue(next, prop) !== resolved) {
-            next = assignNumberProp(next, prop, resolved);
+            next = assignNumber(next, prop, resolved);
           }
 
           const testLayer: Layer = { ...next, numberBindings: { ...kept, [prop]: id } };
@@ -2617,38 +2487,7 @@ function reconcileAllTokens(file: DesignFile): DesignFile {
         next = hasAny ? { ...next, numberBindings: kept } : Struct.omit(next, ["numberBindings"]);
       }
 
-      const tBindings = next.tokenBindings;
-
-      if (tBindings !== undefined) {
-        const kept: Partial<Record<TokenBindingProperty, ThemeTokenId>> = {};
-        let hasAny = false;
-
-        for (const prop of tokenBindingProperties) {
-          const id = tBindings[prop];
-
-          if (id === undefined) continue;
-          const token = typed.get(id);
-
-          if (token === undefined || token.kind !== tokenBindingKind[prop]) continue;
-          const resolved = themeTokenValue(token, mode);
-
-          if (tokenBindingValue(next, prop) !== resolved) {
-            const applied = assignThemeTokenProp(next, prop, resolved);
-
-            if (applied === undefined) continue;
-            next = applied;
-          }
-
-          const testLayer: Layer = { ...next, tokenBindings: { ...kept, [prop]: id } };
-
-          if (validTokenBinding(testLayer, prop, typed, mode)) {
-            kept[prop] = id;
-            hasAny = true;
-          }
-        }
-
-        next = hasAny ? { ...next, tokenBindings: kept } : Struct.omit(next, ["tokenBindings"]);
-      }
+      if (next.tokenBindings !== undefined) next = followThemeTokens(next, typed, mode);
 
       return next;
     });

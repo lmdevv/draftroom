@@ -1234,6 +1234,15 @@ export function canBindTokenProperty(layer: Layer, property: TokenBindingPropert
   return tokenBindingValue(layer, property) !== undefined;
 }
 
+/** A number variable or a type style on the same property wins over a typed token. */
+export function hasOlderLink(layer: Layer, property: TokenBindingProperty): boolean {
+  return (
+    numberProperties.some((key) => key === property && layer.numberBindings?.[key] !== undefined) ||
+    (layer.typographyToken !== undefined &&
+      textTokenBindingProperties.some((key) => key === property))
+  );
+}
+
 /** Validate that a single typed token binding on `layer` points to a matching token and value. */
 export function validTokenBinding(
   layer: Layer,
@@ -1248,29 +1257,7 @@ export function validTokenBinding(
 
   if (!token || token.kind !== tokenBindingKind[property]) return false;
 
-  if (
-    (property === "gap" ||
-      property === "lineGap" ||
-      property === "padding" ||
-      property === "width" ||
-      property === "radius" ||
-      property === "topLeft" ||
-      property === "topRight" ||
-      property === "bottomRight" ||
-      property === "bottomLeft") &&
-    layer.numberBindings?.[property] !== undefined
-  )
-    return false;
-
-  if (
-    (property === "fontFamily" ||
-      property === "fontWeight" ||
-      property === "fontSize" ||
-      property === "lineHeight" ||
-      property === "letterSpacing") &&
-    layer.typographyToken !== undefined
-  )
-    return false;
+  if (hasOlderLink(layer, property)) return false;
 
   const current = tokenBindingValue(layer, property);
   const expected = themeTokenValue(token, mode);

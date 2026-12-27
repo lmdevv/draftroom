@@ -2,7 +2,7 @@ import { Equal } from "effect";
 import { dropLostOverrideTokens, propagateComponents } from "./components.ts";
 import type { Layer, LayerId } from "./model.ts";
 import type { DesignFile } from "./pages.ts";
-import { reconcileTokens } from "./tokens.ts";
+import { reconcileTokens } from "./token-links.ts";
 
 /**
  * Finish a planned document edit the same way for every caller that commits one.

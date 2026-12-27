@@ -1,32 +1,27 @@
 import { aliasRoots, type Token } from "./aliases.ts";
-import { Array as Arr, Effect, Option, Predicate, Schema, Struct } from "effect";
+import { Effect, Option, Predicate, Schema, Struct } from "effect";
 import {
   editableRoots,
   ColorToken,
   canBindTokenProperty,
   canSize,
   layerModes,
-  opacityFromPercent,
   tokenValue,
   type ModeValue,
   type ThemeModeId,
   numberProperties,
   numberValue,
-  validNumberBinding,
   NumberVariable,
   type NumberVariableId,
   type NumberProperty,
-  textTokenBindingProperties,
   ThemeToken,
   ThemeTokenId,
   themeTokenValue,
-  themeTokenValueSchemas,
   mapThemeTokenMeta,
   removeThemeTokenOverride,
   tokenBindingKind,
   tokenBindingProperties,
   tokenBindingValue,
-  validTokenBinding,
   type NumericThemeTokenKind,
   type ThemeTokenKind,
   type ThemeTokenValue,
@@ -34,15 +29,20 @@ import {
   TypographyToken,
   sameTypeStyle,
   typeStyleOf,
-  validFillToken,
-  validTypographyToken,
   type ColorTokenId,
   type TypographyTokenId,
   type Layer,
   type LayerId,
 } from "./model.ts";
-import { typographyOf } from "./typography.ts";
-import { updateLayers } from "./resize.ts";
+import {
+  applyType,
+  assignNumber,
+  assignTokenValues,
+  detachNumber,
+  detachTokenBinding,
+  mapPages,
+  themeTokenValueValidators,
+} from "./token-links.ts";
 import { activePage, type DesignFile } from "./pages.ts";
 
 class InvalidNumberVariable extends Schema.TaggedError<
@@ -138,172 +138,6 @@ export type ThemeTokenCommand =
   | { readonly kind: "reset"; readonly id: ThemeTokenId; readonly modeId: ThemeModeId }
   | { readonly kind: "reorder"; readonly id: ThemeTokenId; readonly index: number }
   | { readonly kind: "delete"; readonly id: ThemeTokenId };
-
-type Page = DesignFile["pages"][number];
-
-function mapPages(
-  file: DesignFile,
-  update: (layer: Layer, mode: ThemeModeId | null) => Layer,
-  skip?: (page: Page, index: number) => boolean,
-): DesignFile["pages"] {
-  const { pages } = file;
-  const available = file.themeModes ? new Set(file.themeModes.map(({ id }) => id)) : undefined;
-
-  const revised = Arr.map(pages, (page, index) => {
-    if (skip?.(page, index) === true) return page;
-    const modes = available ? layerModes(page.layers, file.themeMode, available) : undefined;
-
-    const layers = updateLayers(page.layers, (layer) =>
-      update(layer, modes?.get(layer.id) ?? null),
-    );
-
-    return layers.every((layer, i) => layer === page.layers[i]) ? page : { ...page, layers };
-  });
-
-  return revised.every((page, i) => page === pages[i]) ? pages : revised;
-}
-
-function detachNumber(layer: Layer, property: NumberProperty): Layer {
-  if (layer.numberBindings?.[property] === undefined) return layer;
-  const numberBindings = { ...layer.numberBindings };
-  delete numberBindings[property];
-
-  return Object.keys(numberBindings).length === 0
-    ? Struct.omit(layer, ["numberBindings"])
-    : { ...layer, numberBindings };
-}
-
-function detachTokenBinding(layer: Layer, property: TokenBindingProperty): Layer {
-  if (layer.tokenBindings?.[property] === undefined) return layer;
-  const tokenBindings = { ...layer.tokenBindings };
-  delete tokenBindings[property];
-
-  return Object.keys(tokenBindings).length === 0
-    ? Struct.omit(layer, ["tokenBindings"])
-    : { ...layer, tokenBindings };
-}
-
-function detachTextTokenBindings(layer: Layer): Layer {
-  if (layer.tokenBindings === undefined) return layer;
-  let next = layer;
-
-  for (const property of textTokenBindingProperties) next = detachTokenBinding(next, property);
-
-  return next;
-}
-
-/** Match an edit against the old scope before resolving the new parent or document mode. */
-export function reconcileTokens(file: DesignFile, previous?: DesignFile): DesignFile {
-  const colors = new Map((file.colorTokens ?? []).map((token) => [token.id, token]));
-  const numbers = new Map((file.numberVariables ?? []).map((token) => [token.id, token]));
-  const types = new Map((file.typographyTokens ?? []).map((token) => [token.id, token]));
-  const typed = new Map((file.themeTokens ?? []).map((token) => [token.id, token]));
-  const themes = new Set(file.themeModes?.map((mode) => mode.id));
-  const prior = new Map<LayerId, ThemeModeId | null>();
-
-  const unchanged = (page: Page, index: number) =>
-    previous?.themeMode === file.themeMode &&
-    previous?.themeModes === file.themeModes &&
-    previous?.numberVariables === file.numberVariables &&
-    previous?.colorTokens === file.colorTokens &&
-    previous?.typographyTokens === file.typographyTokens &&
-    previous?.themeTokens === file.themeTokens &&
-    previous?.pages[index]?.layers === page.layers;
-
-  if (previous && ((previous.themeModes?.length ?? 0) > 0 || themes.size > 0)) {
-    for (const [index, page] of previous.pages.entries()) {
-      const current = file.pages[index];
-
-      if (current && unchanged(current, index)) continue;
-
-      for (const [id, mode] of layerModes(page.layers, previous.themeMode)) prior.set(id, mode);
-    }
-  }
-
-  const pages = mapPages(
-    file,
-    (layer, mode) => {
-      const old = prior.get(layer.id);
-      const source = old === undefined ? mode : old;
-
-      const matches = (valid: (candidate: ThemeModeId | null) => boolean) =>
-        valid(source) ||
-        (old === undefined &&
-          previous !== undefined &&
-          themes.size > 0 &&
-          (valid(null) || previous.themeModes?.some((entry) => valid(entry.id)) === true));
-
-      let result = layer;
-
-      if (layer.themeMode != null && !themes.has(layer.themeMode))
-        result = Struct.omit(result, ["themeMode"]);
-
-      if (layer.fillToken !== undefined) {
-        const token = colors.get(layer.fillToken);
-
-        if (!token || !matches((candidate) => validFillToken(layer, colors, candidate)))
-          result = Struct.omit(result, ["fillToken"]);
-        else if (!validFillToken(layer, colors, mode))
-          result = { ...result, fill: tokenValue(token, mode) };
-      }
-
-      if (layer.typographyToken !== undefined) {
-        const token = types.get(layer.typographyToken);
-
-        if (!token || !matches((candidate) => validTypographyToken(layer, types, candidate)))
-          result = Struct.omit(result, ["typographyToken"]);
-        else if (!validTypographyToken(layer, types, mode))
-          result = applyType(result, token.id, tokenValue(token, mode));
-      }
-
-      if (layer.numberBindings) {
-        for (const key of numberProperties) {
-          const id = layer.numberBindings[key];
-
-          if (id === undefined) continue;
-          const token = numbers.get(id);
-
-          if (!token || !matches((candidate) => validNumberBinding(layer, key, numbers, candidate)))
-            result = detachNumber(result, key);
-          else if (!validNumberBinding(layer, key, numbers, mode))
-            result = assignNumber(result, key, tokenValue(token, mode));
-        }
-      }
-
-      if (layer.tokenBindings) {
-        for (const key of tokenBindingProperties) {
-          const id = layer.tokenBindings[key];
-
-          if (id === undefined) continue;
-          const token = typed.get(id);
-
-          if (!token || !matches((candidate) => validTokenBinding(layer, key, typed, candidate)))
-            result = detachTokenBinding(result, key);
-          else if (!validTokenBinding(layer, key, typed, mode)) {
-            const applied = assignThemeTokenProperty(result, key, themeTokenValue(token, mode));
-
-            if (applied === undefined) result = detachTokenBinding(result, key);
-            else result = applied;
-          }
-        }
-      }
-
-      return result;
-    },
-    unchanged,
-  );
-
-  return pages === file.pages ? file : { ...file, pages };
-}
-
-function applyType(layer: Layer, id: TypographyTokenId, value: TypographyToken["value"]): Layer {
-  return {
-    ...detachTextTokenBindings(layer),
-    ...value,
-    bold: value.typography.weight >= 700,
-    typographyToken: id,
-  };
-}
 
 export function removeOverride<Value, Item extends ModeValue<Value>>(
   item: Item,
@@ -580,42 +414,6 @@ export const changeTypographyToken = Effect.fn("typographyTokens.change")(functi
   }).pipe(Effect.mapError((reason) => new InvalidTypographyToken({ reason })));
 });
 
-function assignNumber(layer: Layer, property: NumberProperty, value: number): Layer {
-  const layout = layer.layout;
-
-  switch (property) {
-    case "width":
-    case "height":
-    case "radius":
-      return { ...layer, [property]: value };
-    case "topLeft":
-    case "topRight":
-    case "bottomLeft":
-    case "bottomRight":
-      return Predicate.isNumber(layer.radius)
-        ? layer
-        : { ...layer, radius: { ...layer.radius, [property]: value } };
-    case "padding": {
-      if (!layout) return layer;
-      const { paddingSides: _sides, ...rest } = layout;
-
-      return { ...layer, layout: { ...rest, padding: value } };
-    }
-
-    case "gap":
-      return layout ? { ...layer, layout: { ...layout, [property]: value } } : layer;
-    case "lineGap":
-      if (layout?.direction === "grid")
-        return { ...layer, layout: { ...layout, grid: { ...layout.grid, rowGap: value } } };
-
-      return layout?.wrap
-        ? { ...layer, layout: { ...layout, wrap: { ...layout.wrap, gap: value } } }
-        : layer;
-  }
-
-  return property satisfies never;
-}
-
 function numberTarget(property: NumberProperty): TokenTarget<NumberVariableId, number> {
   return {
     accepts: (layer) => numberValue(layer, property) !== undefined,
@@ -674,19 +472,6 @@ export const changeNumberVariable = Effect.fn("numberVariables.change")(function
   return next;
 });
 
-const themeTokenValueValidators = {
-  opacity: Schema.is(themeTokenValueSchemas.opacity),
-  radius: Schema.is(themeTokenValueSchemas.radius),
-  spacing: Schema.is(themeTokenValueSchemas.spacing),
-  container: Schema.is(themeTokenValueSchemas.container),
-  breakpoint: Schema.is(themeTokenValueSchemas.breakpoint),
-  fontFamily: Schema.is(themeTokenValueSchemas.fontFamily),
-  fontWeight: Schema.is(themeTokenValueSchemas.fontWeight),
-  fontSize: Schema.is(themeTokenValueSchemas.fontSize),
-  lineHeight: Schema.is(themeTokenValueSchemas.lineHeight),
-  letterSpacing: Schema.is(themeTokenValueSchemas.letterSpacing),
-} as const;
-
 function invalidValueMessage(kind: ThemeTokenKind): string {
   switch (kind) {
     case "opacity":
@@ -714,100 +499,6 @@ function invalidValueMessage(kind: ThemeTokenKind): string {
 /** Validate a candidate value against its typed `ThemeTokenKind` schema. */
 export function isValidThemeTokenValue(kind: ThemeTokenKind, value: ThemeToken["value"]): boolean {
   return themeTokenValueValidators[kind](value);
-}
-
-function assignThemeTokenProperty(
-  layer: Layer,
-  property: TokenBindingProperty,
-  value: ThemeToken["value"],
-): Layer | undefined {
-  switch (property) {
-    case "opacity":
-      return Predicate.isNumber(value)
-        ? { ...layer, opacity: opacityFromPercent(value) }
-        : undefined;
-    case "fillOpacity":
-      return layer.group !== true && Predicate.isNumber(value)
-        ? { ...layer, fillOpacity: opacityFromPercent(value) }
-        : undefined;
-    case "radius":
-    case "topLeft":
-    case "topRight":
-    case "bottomRight":
-    case "bottomLeft":
-    case "padding":
-    case "gap":
-    case "lineGap":
-    case "width":
-      return Predicate.isNumber(value)
-        ? assignNumber(detachNumber(layer, property), property, value)
-        : undefined;
-    case "minWidth": {
-      if (layer.group === true || !Predicate.isNumber(value) || value <= 0) return undefined;
-      const max = layer.widthSizing?.max ?? null;
-
-      if (max !== null && value > max) return undefined;
-
-      return {
-        ...layer,
-        widthSizing: { mode: layer.widthSizing?.mode ?? "fixed", min: value, max },
-      };
-    }
-
-    case "maxWidth": {
-      if (layer.group === true || !Predicate.isNumber(value) || value <= 0) return undefined;
-      const min = layer.widthSizing?.min ?? null;
-
-      if (min !== null && value < min) return undefined;
-
-      return {
-        ...layer,
-        widthSizing: { mode: layer.widthSizing?.mode ?? "fixed", min, max: value },
-      };
-    }
-
-    case "fontFamily": {
-      if (layer.kind !== "Text" || !themeTokenValueValidators.fontFamily(value)) return undefined;
-      const base = Struct.omit(layer, ["typographyToken"]);
-
-      return { ...base, typography: { ...typographyOf(base), family: value } };
-    }
-
-    case "fontWeight": {
-      if (layer.kind !== "Text" || !themeTokenValueValidators.fontWeight(value)) return undefined;
-      const base = Struct.omit(layer, ["typographyToken"]);
-
-      return {
-        ...base,
-        bold: value >= 700,
-        typography: { ...typographyOf(base), weight: value },
-      };
-    }
-
-    case "fontSize": {
-      if (layer.kind !== "Text" || !themeTokenValueValidators.fontSize(value)) return undefined;
-      const base = Struct.omit(layer, ["typographyToken"]);
-
-      return { ...base, fontSize: value };
-    }
-
-    case "lineHeight": {
-      if (layer.kind !== "Text" || !themeTokenValueValidators.lineHeight(value)) return undefined;
-      const base = Struct.omit(layer, ["typographyToken"]);
-
-      return { ...base, typography: { ...typographyOf(base), lineHeight: value } };
-    }
-
-    case "letterSpacing": {
-      if (layer.kind !== "Text" || !themeTokenValueValidators.letterSpacing(value))
-        return undefined;
-      const base = Struct.omit(layer, ["typographyToken"]);
-
-      return { ...base, typography: { ...typographyOf(base), letterSpacing: value } };
-    }
-  }
-
-  return property satisfies never;
 }
 
 const decodeThemeTokenUnknown = Schema.decodeUnknownOption(ThemeToken);
@@ -932,7 +623,7 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
       );
 
       if (created === undefined) return yield* fail(invalidValueMessage(kind));
-      const applied = assignThemeTokenProperty(layer, property, created.value);
+      const applied = assignTokenValues(layer, new Map([[property, created.value]]));
 
       if (applied === undefined) return yield* fail("Could not bind token to this layer.");
       next = {
@@ -950,7 +641,7 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
 
       if (current === command.id) return file;
       const mode = layerModes(activePage(file).layers, file.themeMode).get(layer.id);
-      const applied = assignThemeTokenProperty(layer, property, themeTokenValue(token, mode));
+      const applied = assignTokenValues(layer, new Map([[property, themeTokenValue(token, mode)]]));
 
       if (applied === undefined) {
         return yield* fail(
@@ -1022,11 +713,12 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
 
     const before = new Map(items.map((item) => [item.id, item]));
     const after = new Map(resolved.map((item) => [item.id, item]));
-    const failures: string[] = [];
+    const failures: LayerId[] = [];
 
     const pages = mapPages(file, (layer, mode) => {
       if (!layer.tokenBindings) return layer;
       let updated = layer;
+      const values = new Map<TokenBindingProperty, ThemeToken["value"]>();
 
       for (const property of tokenBindingProperties) {
         const id = updated.tokenBindings?.[property];
@@ -1042,17 +734,13 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
 
         const nextVal = themeTokenValue(nextToken, mode);
 
-        if (old && themeTokenValue(old, mode) !== nextVal) {
-          const applied = assignThemeTokenProperty(updated, property, nextVal);
-
-          if (applied === undefined) {
-            failures.push(property);
-            continue;
-          }
-
-          updated = applied;
-        }
+        if (old && themeTokenValue(old, mode) !== nextVal) values.set(property, nextVal);
       }
+
+      const applied = assignTokenValues(updated, values);
+
+      if (applied !== undefined) return applied;
+      failures.push(layer.id);
 
       return updated;
     });

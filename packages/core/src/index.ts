@@ -413,12 +413,13 @@ export {
   convertNumberVariableKind,
   InvalidThemeToken,
   isValidThemeTokenValue,
-  reconcileTokens,
   type TokenCommand,
   type ColorTokenCommand,
   type TypographyTokenCommand,
   type ThemeTokenCommand,
 } from "./tokens.ts";
+
+export { reconcileTokens } from "./token-links.ts";
 
 export {
   identityMatrix,
