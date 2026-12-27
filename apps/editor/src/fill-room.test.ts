@@ -348,11 +348,12 @@ it("leaves a fill where someone else moved it when you undo your own move", () =
   assert.deepEqual(after, before);
 });
 
+// Several short tests, because one long test can pass the time limit on a busy computer.
 describe("random edits of one fill stack", () => {
-  it("never loses, repeats or mixes up a paint among three people who are partly offline", () => {
-    const pick = numbers(20261227);
+  it.each([27, 28, 29, 30])("keeps each paint once for three offline people, seed %i", (seed) => {
+    const pick = numbers(20261200 + seed);
 
-    for (let trial = 0; trial < 400; trial++) {
+    for (let trial = 0; trial < 100; trial++) {
       const model = new Model(pick);
       const start = model.start();
       const log: Sent[] = [];
@@ -420,10 +421,10 @@ describe("random edits of one fill stack", () => {
     }
   });
 
-  it("undoes only your own edit", () => {
-    const pick = numbers(7);
+  it.each([7, 8, 9, 10, 11])("undoes only your own edit, seed %i", (seed) => {
+    const pick = numbers(seed);
 
-    for (let trial = 0; trial < 1500; trial++) {
+    for (let trial = 0; trial < 300; trial++) {
       const model = new Model(pick);
       const start = model.start();
       const replica = designToReplica(start);
