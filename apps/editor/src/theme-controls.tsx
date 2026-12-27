@@ -10,7 +10,8 @@ import {
 } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { SelectField } from "./inspector-fields.tsx";
-import { ActiveMode, tokenId } from "./token-controls.tsx";
+import { ActiveMode } from "./token-controls.tsx";
+import { tokenId } from "./token-id.ts";
 import { session } from "./session.ts";
 
 /** Only walk the selected layer's ancestors when drawing the inspector. */

@@ -52,6 +52,7 @@ import {
   deleteTokens,
   duplicateTokens,
   formatTokensCss,
+  isCompleteTokenCss,
   pasteCssTokens,
   pasteOverCssTokens,
   reorderTokens,
@@ -92,6 +93,8 @@ import {
   type LayerId,
   type Point,
 } from "@draftroom/core";
+import { tokenId } from "./token-id.ts";
+import { pasteMessage, pasteOverMessage, tokenCount } from "./token-messages.ts";
 import { tailwindThemeCss, themeCss } from "./theme-css.ts";
 import { applyStarterTheme } from "./starter-theme.ts";
 import { importHtml } from "./import-html.ts";
@@ -1463,6 +1466,42 @@ function serializeDesktopHistory(entries: readonly HistoryEntry[]) {
   return encoded;
 }
 
+const cutRefusal = "These tokens cannot be copied completely, so nothing was cut.";
+
+/** Copied CSS that brings every token back, or undefined when cutting would lose something. */
+function cuttableCss(
+  design: DesignFile,
+  refs: readonly TokenRef[],
+  modeId: ThemeModeId | undefined,
+): string | undefined {
+  const css = formatTokensCss(design, refs, modeId);
+
+  return isCompleteTokenCss(css) ? css : undefined;
+}
+
+const pasteTokens = Effect.fn("session.pasteTokens")(function* (text: string) {
+  const empty: readonly TokenRef[] = [];
+
+  return yield* SubscriptionRef.modifyEffect(state, (current) =>
+    pasteCssTokens(current.design, text, tokenId).pipe(
+      Effect.matchEffect({
+        onFailure: (error) =>
+          Effect.succeed([empty, { ...current, message: error.reason }] as const),
+        onSuccess: (result) =>
+          record(current, result.design).pipe(
+            Effect.map(
+              (next) =>
+                [
+                  result.created,
+                  next.autosave === "failed" ? next : { ...next, message: pasteMessage(result) },
+                ] as const,
+            ),
+          ),
+      }),
+    ),
+  );
+});
+
 export const session = {
   clearMessage: () => Effect.runSync(report("")),
   reportNotice: (message: string) => Effect.runSync(report(message)),
@@ -1500,7 +1539,7 @@ export const session = {
       })),
     ),
   /** Opening a disk document starts a new history and revokes the old editing capability. */
-  loadDesktop: (design: DesignFile) =>
+  loadDesktop: (design: DesignFile) => {
     Effect.runSync(
       SubscriptionRef.update(state, (current) => ({
         ...current,
@@ -1512,7 +1551,8 @@ export const session = {
         future: [],
         message: "",
       })),
-    ),
+    );
+  },
   /** Export single-user snapshot history so a desktop CSP reload preserves undo safety. */
   exportDesktopHistory: () => {
     const current = Effect.runSync(SubscriptionRef.get(state));
@@ -1787,7 +1827,7 @@ export const session = {
     return Effect.runSync(
       SubscriptionRef.modifyEffect(state, (current) =>
         Effect.gen(function* () {
-          const { design, created } = duplicateTokens(current.design, refs);
+          const { design, created } = duplicateTokens(current.design, refs, tokenId);
 
           if (created.length === 0) return [empty, current] as const;
           const next = yield* record(current, design);
@@ -1805,8 +1845,7 @@ export const session = {
 
           if (css === "") return Effect.succeed(false);
 
-          const label =
-            refs.length === 1 ? "Copied 1 token" : "Copied " + String(refs.length) + " tokens";
+          const label = "Copied " + tokenCount(refs.length);
 
           return writeClipboardText(css).pipe(
             Effect.flatMap(() => report(label)),
@@ -1822,9 +1861,9 @@ export const session = {
     Effect.runPromise(
       SubscriptionRef.get(state).pipe(
         Effect.flatMap(({ design }) => {
-          const css = formatTokensCss(design, refs, modeId);
+          const css = cuttableCss(design, refs, modeId);
 
-          if (css === "") return Effect.succeed(false);
+          if (css === undefined) return Effect.as(report(cutRefusal), false);
 
           return writeClipboardText(css).pipe(
             Effect.flatMap(() =>
@@ -1835,8 +1874,7 @@ export const session = {
                   if (updated === current.design) return [false, current] as const;
                   const next = yield* record(current, updated);
 
-                  const label =
-                    refs.length === 1 ? "Cut 1 token" : "Cut " + String(refs.length) + " tokens";
+                  const label = "Cut " + tokenCount(refs.length);
 
                   return [
                     true,
@@ -1852,72 +1890,37 @@ export const session = {
         ),
       ),
     ),
-  pasteCssTokensText: (text: string): readonly TokenRef[] => {
-    const empty: readonly TokenRef[] = [];
+  /** Write tokens to a cut event. They are deleted only when pasting brings all of them back. */
+  cutTokensTo: (data: DataTransfer, refs: readonly TokenRef[], modeId?: ThemeModeId): boolean => {
+    const { design } = Effect.runSync(SubscriptionRef.get(state));
+    const css = cuttableCss(design, refs, modeId);
 
-    return Effect.runSync(
-      SubscriptionRef.modifyEffect(state, (current) =>
-        pasteCssTokens(current.design, text).pipe(
-          Effect.matchEffect({
-            onFailure: (error) =>
-              Effect.succeed([empty, { ...current, message: error.reason }] as const),
-            onSuccess: ({ design, added, renamed, created }) =>
-              record(current, design).pipe(
-                Effect.map((next) => {
-                  const base =
-                    added === 1 ? "Pasted 1 token" : "Pasted " + String(added) + " tokens";
+    if (css === undefined) {
+      Effect.runSync(report(cutRefusal));
 
-                  const note = renamed > 0 ? base + " · " + String(renamed) + " renamed" : base;
+      return false;
+    }
 
-                  return [
-                    created,
-                    next.autosave === "failed" ? next : { ...next, message: note },
-                  ] as const;
-                }),
-              ),
-          }),
-        ),
-      ),
-    );
+    data.setData("text/plain", css);
+
+    return true;
   },
+  pasteCssTokensText: (text: string): readonly TokenRef[] => Effect.runSync(pasteTokens(text)),
   pasteTokensFromClipboard: (): Promise<readonly TokenRef[]> => {
     const empty: readonly TokenRef[] = [];
 
     return Effect.runPromise(
       readClipboardText.pipe(
-        Effect.flatMap((text) => {
-          if (text.startsWith(themeClipboardMarker)) {
-            return applyTheme(text).pipe(
-              Effect.as(empty),
-              Effect.catchTag("ThemeTransferError", (error) =>
-                Effect.as(report(error.reason), empty),
-              ),
-            );
-          }
-
-          return SubscriptionRef.modifyEffect(state, (current) =>
-            pasteCssTokens(current.design, text).pipe(
-              Effect.matchEffect({
-                onFailure: (error) =>
-                  Effect.succeed([empty, { ...current, message: error.reason }] as const),
-                onSuccess: ({ design, added, renamed, created }) =>
-                  record(current, design).pipe(
-                    Effect.map((next) => {
-                      const base =
-                        added === 1 ? "Pasted 1 token" : "Pasted " + String(added) + " tokens";
-
-                      const note = renamed > 0 ? base + " · " + String(renamed) + " renamed" : base;
-
-                      return [
-                        created,
-                        next.autosave === "failed" ? next : { ...next, message: note },
-                      ] as const;
-                    }),
-                  ),
-              }),
-            ),
-          );
-        }),
+        Effect.flatMap((text) =>
+          text.startsWith(themeClipboardMarker)
+            ? applyTheme(text).pipe(
+                Effect.as(empty),
+                Effect.catchTag("ThemeTransferError", (error) =>
+                  Effect.as(report(error.reason), empty),
+                ),
+              )
+            : pasteTokens(text),
+        ),
         Effect.catchTag("ClipboardFailure", () =>
           Effect.as(report("Clipboard unavailable. Nothing pasted."), empty),
         ),
@@ -1936,21 +1939,16 @@ export const session = {
               Effect.matchEffect({
                 onFailure: (error): Effect.Effect<readonly [boolean, State]> =>
                   Effect.succeed([false, { ...current, message: error.reason }]),
-                onSuccess: ({ design, updated }): Effect.Effect<readonly [boolean, State]> => {
-                  if (design === current.design) {
-                    return Effect.succeed([
-                      false,
-                      { ...current, message: "Selected tokens already match." },
-                    ]);
-                  }
+                onSuccess: (result): Effect.Effect<readonly [boolean, State]> => {
+                  const message = pasteOverMessage(result);
 
-                  const note =
-                    updated === 1 ? "Updated 1 token" : "Updated " + String(updated) + " tokens";
+                  if (result.design === current.design)
+                    return Effect.succeed([false, { ...current, message }]);
 
-                  return record(current, design).pipe(
+                  return record(current, result.design).pipe(
                     Effect.map((next): readonly [boolean, State] => [
                       true,
-                      next.autosave === "failed" ? next : { ...next, message: note },
+                      next.autosave === "failed" ? next : { ...next, message },
                     ]),
                   );
                 },
@@ -2067,8 +2065,8 @@ export const session = {
         ),
       ),
     ),
-  manageFiles: (directory: Directory, target?: FileEntry) =>
-    Effect.runSync(
+  manageFiles: (directory: Directory, target?: FileEntry) => {
+    return Effect.runSync(
       SubscriptionRef.modifyEffect(state, (current) => {
         if (collab.isCollaborative()) {
           return Effect.succeed([
@@ -2088,7 +2086,8 @@ export const session = {
           ),
         );
       }),
-    ),
+    );
+  },
   /** Put a copy of the open file in My files, and stay in the open one. */
   duplicateFile: () => {
     Effect.runSync(

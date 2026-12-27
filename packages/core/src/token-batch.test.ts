@@ -2,12 +2,17 @@ import { assert, describe, it } from "@effect/vitest";
 import { Effect } from "effect";
 import {
   applyPatch,
+  changeComponent,
+  changeNumberVariable,
+  changeThemeToken,
   ClientId,
   ColorTokenId,
   deleteTokens,
   designToReplica,
   diffReplica,
   duplicateTokens,
+  formatTokensCss,
+  fromSheet,
   isDesign,
   LayerId,
   newLayer,
@@ -17,11 +22,13 @@ import {
   PageId,
   readDesign,
   reorderTokens,
+  settleEdit,
   ThemeModeId,
   ThemeTokenId,
   TypographyTokenId,
   writeDesign,
   type DesignFile,
+  type Layer,
   type TokenRef,
 } from "./index.ts";
 
@@ -303,7 +310,7 @@ describe("token batch operations", () => {
       { family: "typography", id: TypographyTokenId.make("t1") },
     ];
 
-    const first = duplicateTokens(doc, refs);
+    const first = duplicateTokens(doc, refs, (name) => name.toLowerCase().replaceAll(" ", "-"));
     assert.isTrue(isDesign(first.design));
     assert.strictEqual(first.created.length, 4);
     assert.deepEqual(
@@ -324,9 +331,11 @@ describe("token batch operations", () => {
     );
 
     // Duplicating the same original again produces "Blue 500 3"
-    const second = duplicateTokens(first.design, [
-      { family: "color", id: ColorTokenId.make("c2") },
-    ]);
+    const second = duplicateTokens(
+      first.design,
+      [{ family: "color", id: ColorTokenId.make("c2") }],
+      (name) => name.toLowerCase().replaceAll(" ", "-"),
+    );
 
     assert.isTrue(isDesign(second.design));
     assert.strictEqual(second.design.colorTokens?.[2]?.name, "Blue 500 3");
@@ -361,5 +370,220 @@ describe("token batch operations", () => {
     assert.strictEqual(card?.layout?.padding, 16);
     assert.strictEqual(heading?.typographyToken, undefined);
     assert.strictEqual(heading?.fontSize, 24);
+  });
+
+  it.effect("drops a deleted token from the overrides of an instance", () =>
+    Effect.gen(function* () {
+      const card = LayerId.make("card");
+      const copy = LayerId.make("copy");
+      const round = ThemeTokenId.make("round");
+      const pad = NumberVariableId.make("pad");
+      const box = { x: 0, y: 0, width: 200, height: 80 };
+
+      let file: DesignFile = {
+        ...fromSheet({
+          version: 1,
+          name: "Instance",
+          layers: [
+            {
+              ...newLayer(card, "Frame", box),
+              radius: 4,
+              layout: { direction: "row", gap: 6, padding: 10, align: "start", justify: "start" },
+            },
+          ],
+        }),
+        themeTokens: [{ id: round, kind: "radius", name: "round", value: 18 }],
+        numberVariables: [{ id: pad, name: "pad", value: 24 }],
+      };
+
+      file = yield* changeComponent(file, { kind: "promote", id: card });
+
+      file = yield* changeComponent(file, {
+        kind: "instantiate",
+        id: copy,
+        source: card,
+        parent: null,
+        x: 400,
+        y: 0,
+      });
+
+      const bound = yield* changeThemeToken(file, {
+        kind: "bind",
+        id: round,
+        layerId: copy,
+        property: "radius",
+      });
+
+      file = settleEdit(file, bound, false);
+
+      const padded = yield* changeNumberVariable(file, {
+        kind: "bind",
+        id: pad,
+        layerId: copy,
+        property: "padding",
+      });
+
+      file = settleEdit(file, padded, false);
+      const overrides = () => JSON.stringify(file.pages[0].layers.map((layer) => layer.overrides));
+      assert.include(overrides(), "round");
+      assert.include(overrides(), "pad");
+
+      file = deleteTokens(file, [
+        { family: "theme", kind: "radius", id: round },
+        { family: "number", id: pad },
+      ]);
+
+      assert.isTrue(isDesign(file));
+      assert.notInclude(overrides(), '"round"');
+      assert.notInclude(overrides(), '"pad"');
+      const instance = file.pages[0].layers.find(({ id }) => id === copy);
+      assert.strictEqual(instance?.radius, 18);
+      assert.strictEqual(instance?.layout?.padding, 24);
+      // The next edit of the main component must not bring the deleted link back.
+      assert.deepEqual(settleEdit(file, file, false), file);
+    }),
+  );
+
+  it("unlinks number variables, typed tokens and type styles that followed a deleted one", () => {
+    const doc = makeDoc();
+    const pad = NumberVariableId.make("n1");
+    const small = ThemeTokenId.make("r1");
+    const title = TypographyTokenId.make("t1");
+    const [first] = doc.typographyTokens ?? [];
+    assert.isDefined(first);
+
+    const linked: DesignFile = {
+      ...doc,
+      numberVariables: [
+        ...(doc.numberVariables ?? []),
+        { id: NumberVariableId.make("n3"), name: "Follows", value: 16, alias: pad },
+      ],
+      themeTokens: [
+        ...(doc.themeTokens ?? []),
+        {
+          id: ThemeTokenId.make("r4"),
+          kind: "radius",
+          name: "follows",
+          value: 4,
+          alias: small,
+        },
+      ],
+      typographyTokens: [
+        ...(doc.typographyTokens ?? []),
+        { ...first, id: TypographyTokenId.make("t3"), name: "Follows", alias: title },
+      ],
+    };
+
+    assert.isTrue(isDesign(linked));
+
+    const deleted = deleteTokens(linked, [
+      { family: "number", id: pad },
+      { family: "theme", kind: "radius", id: small },
+      { family: "typography", id: title },
+    ]);
+
+    assert.isTrue(isDesign(deleted));
+    assert.deepEqual(deleted.numberVariables?.at(-1), {
+      id: NumberVariableId.make("n3"),
+      name: "Follows",
+      value: 16,
+    });
+    assert.deepEqual(deleted.themeTokens?.at(-1), {
+      id: ThemeTokenId.make("r4"),
+      kind: "radius",
+      name: "follows",
+      value: 4,
+    });
+    assert.isUndefined(deleted.typographyTokens?.at(-1)?.alias);
+  });
+
+  it("detaches the layers of every page, not only of the open one", () => {
+    const doc = makeDoc();
+    const [canvas] = doc.pages;
+    const other = PageId.make("other");
+
+    const layers: Layer[] = [];
+
+    for (const layer of canvas.layers)
+      layers.push({
+        ...layer,
+        id: LayerId.make("other-" + layer.id),
+        parent: layer.parent === null ? null : LayerId.make("other-" + layer.parent),
+      });
+
+    const pages: DesignFile["pages"] = [canvas, { id: other, name: "Other", layers }];
+
+    const deleted = deleteTokens({ ...doc, pages }, [
+      { family: "color", id: ColorTokenId.make("c1") },
+      { family: "theme", kind: "radius", id: ThemeTokenId.make("r2") },
+      { family: "number", id: NumberVariableId.make("n1") },
+      { family: "typography", id: TypographyTokenId.make("t1") },
+    ]);
+
+    assert.isTrue(isDesign(deleted));
+
+    for (const page of deleted.pages)
+      for (const layer of page.layers) {
+        assert.isUndefined(layer.fillToken, page.name);
+        assert.isUndefined(layer.tokenBindings, page.name);
+        assert.isUndefined(layer.numberBindings, page.name);
+        assert.isUndefined(layer.typographyToken, page.name);
+      }
+  });
+
+  it("copies the values of the theme mode on screen", () => {
+    const night = ThemeModeId.make("night");
+    const doc = makeDoc();
+    const [first] = doc.typographyTokens ?? [];
+    assert.isDefined(first);
+
+    const file: DesignFile = {
+      ...doc,
+      themeTokens: [
+        {
+          id: ThemeTokenId.make("r1"),
+          kind: "radius",
+          name: "sm",
+          value: 4,
+          overrides: [{ modeId: night, value: 6 }],
+        },
+      ],
+      numberVariables: [
+        {
+          id: NumberVariableId.make("n1"),
+          name: "Pad",
+          value: 16,
+          overrides: [{ modeId: night, value: 20 }],
+        },
+      ],
+      typographyTokens: [
+        { ...first, overrides: [{ modeId: night, value: { ...first.value, fontSize: 30 } }] },
+      ],
+    };
+
+    const refs: readonly TokenRef[] = [
+      { family: "color", id: ColorTokenId.make("c2") },
+      { family: "theme", kind: "radius", id: ThemeTokenId.make("r1") },
+      { family: "number", id: NumberVariableId.make("n1") },
+      { family: "typography", id: TypographyTokenId.make("t1") },
+    ];
+
+    const lines = (mode?: ThemeModeId) =>
+      formatTokensCss(file, refs, mode)
+        .split("\n")
+        .filter((line) => /^--(?:color|radius|number|text)-/.test(line));
+
+    assert.deepEqual(lines(night), [
+      "--color-blue-500: #60a5fa;",
+      "--radius-sm: 6px;",
+      "--number-pad: 20px;",
+      "--text-heading: 30px;",
+    ]);
+    assert.deepEqual(lines(), [
+      "--color-blue-500: #3b82f6;",
+      "--radius-sm: 4px;",
+      "--number-pad: 16px;",
+      "--text-heading: 24px;",
+    ]);
   });
 });

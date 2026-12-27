@@ -254,6 +254,30 @@ export function webFontFor(name: string) {
 
 const isLocalFamily = Schema.is(LocalFamily);
 
+/** Names for the fonts of the operating system, with the generic family that Draftroom has for them. */
+const systemFamilies = new Map<string, Typography["family"]>([
+  ["ui-sans-serif", "system-ui"],
+  ["ui-rounded", "system-ui"],
+  ["-apple-system", "system-ui"],
+  ["blinkmacsystemfont", "system-ui"],
+  ["ui-serif", "serif"],
+  ["ui-monospace", "monospace"],
+]);
+
+/** CSS keywords that name no font and have no family in Draftroom. */
+const otherFamilyKeywords = new Set([
+  "cursive",
+  "fantasy",
+  "math",
+  "emoji",
+  "fangsong",
+  "inherit",
+  "initial",
+  "unset",
+  "revert",
+  "revert-layer",
+]);
+
 /** Resolve a family name from CSS or another design tool. Other names become Google Fonts. */
 export function fontFamilyFor(value: string): Typography["family"] | undefined {
   const name = value
@@ -262,9 +286,14 @@ export function fontFamilyFor(value: string): Typography["family"] | undefined {
     .trim();
 
   if (name === "") return undefined;
-  const generic = genericFontFamilies.find((family) => family === name.toLowerCase());
+  const key = name.toLowerCase();
+  const generic = genericFontFamilies.find((family) => family === key) ?? systemFamilies.get(key);
 
-  return webFontFor(name) ?? generic ?? (isLocalFamily(name) ? name : googleFamilyOf(name));
+  if (generic !== undefined) return generic;
+
+  if (otherFamilyKeywords.has(key)) return undefined;
+
+  return webFontFor(name) ?? (isLocalFamily(name) ? name : googleFamilyOf(name));
 }
 
 /** The family name that other tools know, without Draftroom's prefix for its source. */

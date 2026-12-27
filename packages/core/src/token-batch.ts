@@ -6,6 +6,7 @@ import {
   TypographyTokenId,
   mapThemeTokenMeta,
   numberProperties,
+  themeTokenKinds,
   tokenBindingProperties,
   type ColorToken,
   type NumberVariable,
@@ -16,6 +17,7 @@ import {
 import { dropLostOverrideTokens } from "./components.ts";
 import { detachNumber, detachTokenBinding, mapPages } from "./token-links.ts";
 import type { DesignFile } from "./pages.ts";
+import { nameAllocator, type FreshId } from "./unique-names.ts";
 
 /** Identifies a single token across Draftroom's four token stores without duplicating state. */
 export type TokenRef =
@@ -346,176 +348,124 @@ export function deleteTokens(file: DesignFile, refs: readonly TokenRef[]): Desig
   return dropLostOverrideTokens(base);
 }
 
-function slugBase(raw: string): string {
-  const parts = raw.toLowerCase().match(/[a-z0-9]+/g);
-
-  return parts === null ? "token" : parts.join("-");
-}
-
-function nextUniqueId<Id extends string>(
-  preferred: string,
-  used: Set<string>,
-  make: (raw: string) => Id,
-): Id {
-  const base = slugBase(preferred);
-  let suffix = 2;
-  let candidate = base + "-" + String(suffix);
-
-  while (used.has(candidate)) {
-    suffix += 1;
-    candidate = base + "-" + String(suffix);
-  }
-
-  used.add(candidate);
-
-  return make(candidate);
-}
-
-function nextUniqueName(preferred: string, usedLower: Set<string>): string {
-  let suffix = 2;
-  let candidate = preferred + " " + String(suffix);
-
-  while (usedLower.has(candidate.toLowerCase())) {
-    suffix += 1;
-    candidate = preferred + " " + String(suffix);
-  }
-
-  usedLower.add(candidate.toLowerCase());
-
-  return candidate;
+/** Put a renamed copy after every selected item. */
+function duplicateItems<Item extends { readonly id: string; readonly name: string }>(
+  items: readonly Item[],
+  selected: ReadonlySet<string>,
+  freeName: (item: Item) => string,
+  copy: (item: Item, name: string) => Item,
+): readonly Item[] {
+  return items.flatMap((item) =>
+    selected.has(item.id) ? [item, copy(item, freeName(item))] : [item],
+  );
 }
 
 /**
  * Duplicate one or more tokens in a single atomic update, inserting each copy right after its
- * original with a fresh unique name and branded ID.
+ * original with a unique name. `fresh` must give everyone other IDs, because two people can
+ * duplicate the same token at once.
  */
 export function duplicateTokens(
   file: DesignFile,
   refs: readonly TokenRef[],
+  fresh: FreshId,
 ): DuplicateTokensResult {
-  if (refs.length === 0) return { design: file, created: [] };
-
-  const colorIds = new Set<ColorTokenId>();
-  const themeIds = new Set<ThemeTokenId>();
-  const typeIds = new Set<TypographyTokenId>();
-  const numberIds = new Set<NumberVariableId>();
-
-  for (const ref of refs) {
-    if (ref.family === "color") colorIds.add(ref.id);
-    else if (ref.family === "theme") themeIds.add(ref.id);
-    else if (ref.family === "typography") typeIds.add(ref.id);
-    else numberIds.add(ref.id);
-  }
+  const picked = (family: TokenRef["family"]) =>
+    new Set<string>(refs.flatMap((ref) => (ref.family === family ? [ref.id] : [])));
 
   const created: TokenRef[] = [];
+  const { colorTokens = [], themeTokens = [], typographyTokens = [], numberVariables = [] } = file;
 
-  // Color tokens
-  let nextColors = file.colorTokens;
+  const colorName = nameAllocator(colorTokens.map(({ name }) => name));
 
-  if (nextColors !== undefined && colorIds.size > 0) {
-    const usedIds = new Set<string>(nextColors.map((item) => item.id));
-    const usedNames = new Set<string>(nextColors.map((item) => item.name.toLowerCase()));
-    const built: ColorToken[] = [];
+  const colorId = nameAllocator(
+    colorTokens.map(({ id }) => id),
+    "-",
+  );
 
-    for (const token of nextColors) {
-      built.push(token);
-
-      if (!colorIds.has(token.id)) continue;
-      const name = nextUniqueName(token.name, usedNames);
-      const id = nextUniqueId(name, usedIds, (raw) => ColorTokenId.make(raw));
-      built.push({ ...token, id, name });
+  const colors = duplicateItems(
+    colorTokens,
+    picked("color"),
+    ({ name }) => colorName(name),
+    (token, name) => {
+      const id = ColorTokenId.make(colorId(fresh(name)));
       created.push({ family: "color", id });
-    }
 
-    if (built.length !== nextColors.length) nextColors = built;
-  }
+      return { ...token, id, name };
+    },
+  );
 
-  // Typed theme tokens
-  let nextTyped = file.themeTokens;
+  const themeId = nameAllocator(
+    themeTokens.map(({ id }) => id),
+    "-",
+  );
 
-  if (nextTyped !== undefined && themeIds.size > 0) {
-    const usedIds = new Set<string>(nextTyped.map((item) => item.id));
-    const usedNamesByKind = new Map<ThemeTokenKind, Set<string>>();
+  const themeNames = new Map(
+    themeTokenKinds.map((kind) => [
+      kind,
+      nameAllocator(themeTokens.flatMap((token) => (token.kind === kind ? [token.name] : []))),
+    ]),
+  );
 
-    for (const token of nextTyped) {
-      let names = usedNamesByKind.get(token.kind);
-
-      if (names === undefined) {
-        names = new Set<string>();
-        usedNamesByKind.set(token.kind, names);
-      }
-
-      names.add(token.name.toLowerCase());
-    }
-
-    const built: ThemeToken[] = [];
-
-    for (const token of nextTyped) {
-      built.push(token);
-
-      if (!themeIds.has(token.id)) continue;
-      const names = usedNamesByKind.get(token.kind) ?? new Set<string>();
-      usedNamesByKind.set(token.kind, names);
-      const name = nextUniqueName(token.name, names);
-      const id = nextUniqueId(token.kind + "-" + name, usedIds, (raw) => ThemeTokenId.make(raw));
-      built.push(mapThemeTokenMeta(token, (base) => ({ ...base, id, name })));
+  const typed = duplicateItems(
+    themeTokens,
+    picked("theme"),
+    ({ kind, name }) => themeNames.get(kind)?.(name) ?? name,
+    (token, name) => {
+      const id = ThemeTokenId.make(themeId(fresh(name)));
       created.push({ family: "theme", kind: token.kind, id });
-    }
 
-    if (built.length !== nextTyped.length) nextTyped = built;
-  }
+      return mapThemeTokenMeta(token, (base) => ({ ...base, id, name }));
+    },
+  );
 
-  // Typography tokens
-  let nextTypes = file.typographyTokens;
+  const typeName = nameAllocator(typographyTokens.map(({ name }) => name));
 
-  if (nextTypes !== undefined && typeIds.size > 0) {
-    const usedIds = new Set<string>(nextTypes.map((item) => item.id));
-    const usedNames = new Set<string>(nextTypes.map((item) => item.name.toLowerCase()));
-    const built: TypographyToken[] = [];
+  const typeId = nameAllocator(
+    typographyTokens.map(({ id }) => id),
+    "-",
+  );
 
-    for (const token of nextTypes) {
-      built.push(token);
-
-      if (!typeIds.has(token.id)) continue;
-      const name = nextUniqueName(token.name, usedNames);
-      const id = nextUniqueId(name, usedIds, (raw) => TypographyTokenId.make(raw));
-      built.push({ ...token, id, name });
+  const types = duplicateItems(
+    typographyTokens,
+    picked("typography"),
+    ({ name }) => typeName(name),
+    (token, name) => {
+      const id = TypographyTokenId.make(typeId(fresh(name)));
       created.push({ family: "typography", id });
-    }
 
-    if (built.length !== nextTypes.length) nextTypes = built;
-  }
+      return { ...token, id, name };
+    },
+  );
 
-  // Number variables
-  let nextNumbers = file.numberVariables;
+  const numberName = nameAllocator(numberVariables.map(({ name }) => name));
 
-  if (nextNumbers !== undefined && numberIds.size > 0) {
-    const usedIds = new Set<string>(nextNumbers.map((item) => item.id));
-    const usedNames = new Set<string>(nextNumbers.map((item) => item.name.toLowerCase()));
-    const built: NumberVariable[] = [];
+  const numberId = nameAllocator(
+    numberVariables.map(({ id }) => id),
+    "-",
+  );
 
-    for (const token of nextNumbers) {
-      built.push(token);
-
-      if (!numberIds.has(token.id)) continue;
-      const name = nextUniqueName(token.name, usedNames);
-      const id = nextUniqueId(name, usedIds, (raw) => NumberVariableId.make(raw));
-      built.push({ ...token, id, name });
+  const numbers = duplicateItems(
+    numberVariables,
+    picked("number"),
+    ({ name }) => numberName(name),
+    (token, name) => {
+      const id = NumberVariableId.make(numberId(fresh(name)));
       created.push({ family: "number", id });
-    }
 
-    if (built.length !== nextNumbers.length) nextNumbers = built;
-  }
+      return { ...token, id, name };
+    },
+  );
 
-  if (created.length === 0) return { design: file, created: [] };
+  if (created.length === 0) return { design: file, created };
 
   return {
     design: {
       ...file,
-      ...(nextColors !== undefined && { colorTokens: nextColors }),
-      ...(nextTyped !== undefined && { themeTokens: nextTyped }),
-      ...(nextTypes !== undefined && { typographyTokens: nextTypes }),
-      ...(nextNumbers !== undefined && { numberVariables: nextNumbers }),
+      ...(colors.length > 0 && { colorTokens: colors }),
+      ...(typed.length > 0 && { themeTokens: typed }),
+      ...(types.length > 0 && { typographyTokens: types }),
+      ...(numbers.length > 0 && { numberVariables: numbers }),
     },
     created,
   };

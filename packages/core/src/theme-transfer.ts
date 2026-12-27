@@ -9,11 +9,14 @@ import {
   ThemeModeId,
   ThemeToken,
   ThemeTokenId,
+  themeTokenKinds,
   TypographyToken,
   TypographyTokenId,
+  type ModeValue,
 } from "./model.ts";
 import { isDesign, type DesignFile } from "./pages.ts";
 import { prefixedClipboard } from "./transfer.ts";
+import { nameAllocator, type FreshId } from "./unique-names.ts";
 
 /** Identifies portable Draftroom theme clipboard payloads. */
 export const themeClipboardMarker = "Draftroom theme v";
@@ -39,7 +42,7 @@ const themePayload = Schema.Struct({
   themeTokens: Schema.optionalKey(Schema.Array(ThemeToken)),
 });
 
-type ThemePayload = typeof themePayload.Type;
+export type ThemePayload = typeof themePayload.Type;
 
 function validFamily<Id extends string, Value>(
   items: readonly Token<Id, Value>[] | undefined,
@@ -183,42 +186,27 @@ const encodeThemePayload = Schema.encodeEffect(themeClipboard);
 
 const decodeThemePayload = Schema.decodeEffect(themeClipboard, { onExcessProperty: "error" });
 
-function allocateId<Id extends string>(
-  preferred: Id,
-  used: Set<string>,
-  make: (raw: string) => Id,
-): Id {
-  if (!used.has(preferred)) {
-    used.add(preferred);
+type Merged<Id extends string, Item> = {
+  readonly items: readonly Item[];
+  readonly added: number;
+  readonly renamed: number;
+  /** The ID that each added token has now, by the ID it came with. */
+  readonly ids: ReadonlyMap<Id, Id>;
+};
 
-    return preferred;
-  }
+/** Find the token that a copied alias followed, when the target file has the very same token. */
+function keptAlias<Id extends string>(
+  alias: Id,
+  item: ModeValue<unknown>,
+  existing: ReadonlyMap<Id, ModeValue<unknown>>,
+): Id | undefined {
+  const target = existing.get(alias);
 
-  let suffix = 2;
-
-  while (used.has(preferred + "-" + String(suffix))) suffix += 1;
-  const next = make(preferred + "-" + String(suffix));
-  used.add(next);
-
-  return next;
-}
-
-function allocateName(preferred: string, usedLower: Set<string>) {
-  const key = preferred.toLowerCase();
-
-  if (!usedLower.has(key)) {
-    usedLower.add(key);
-
-    return { name: preferred, renamed: false };
-  }
-
-  let suffix = 2;
-
-  while (usedLower.has(key + " " + String(suffix))) suffix += 1;
-  const next = preferred + " " + String(suffix);
-  usedLower.add(next.toLowerCase());
-
-  return { name: next, renamed: true };
+  return target !== undefined &&
+    Equal.equals(target.value, item.value) &&
+    Equal.equals(target.overrides ?? [], item.overrides ?? [])
+    ? alias
+    : undefined;
 }
 
 function mergeTokenFamily<Id extends string, Value>(
@@ -226,24 +214,30 @@ function mergeTokenFamily<Id extends string, Value>(
   incoming: readonly Token<Id, Value>[] | undefined,
   modeMap: ReadonlyMap<ThemeModeId, ThemeModeId>,
   makeId: (raw: string) => Id,
-) {
+  fresh: FreshId | undefined,
+): Merged<Id, Token<Id, Value>> {
   const base = existing ?? [];
-
-  if (incoming === undefined || incoming.length === 0) return { items: base, added: 0, renamed: 0 };
-
-  const usedIds = new Set<string>(base.map((item) => item.id));
-  const usedNames = new Set<string>(base.map((item) => item.name.toLowerCase()));
   const idMap = new Map<Id, Id>();
+
+  if (incoming === undefined || incoming.length === 0)
+    return { items: base, added: 0, renamed: 0, ids: idMap };
+
+  const freeId = nameAllocator(
+    base.map((item) => item.id),
+    "-",
+  );
+
+  const freeName = nameAllocator(base.map((item) => item.name));
+  const byId = new Map(base.map((item) => [item.id, item]));
   const allocatedNames = new Map<Id, string>();
   let renamed = 0;
 
   for (const item of incoming) {
-    const nextId = allocateId(item.id, usedIds, makeId);
-    idMap.set(item.id, nextId);
-    const placed = allocateName(item.name, usedNames);
-    allocatedNames.set(item.id, placed.name);
+    idMap.set(item.id, makeId(freeId(fresh === undefined ? item.id : fresh(item.name))));
+    const name = freeName(item.name);
+    allocatedNames.set(item.id, name);
 
-    if (placed.renamed) renamed += 1;
+    if (name !== item.name) renamed += 1;
   }
 
   const additions: Token<Id, Value>[] = [];
@@ -251,12 +245,17 @@ function mergeTokenFamily<Id extends string, Value>(
   for (const item of incoming) {
     const id = idMap.get(item.id) ?? item.id;
     const name = allocatedNames.get(item.id) ?? item.name;
-    const alias = item.alias === undefined ? undefined : idMap.get(item.alias);
 
     const overrides = item.overrides?.map((entry) => ({
       modeId: modeMap.get(entry.modeId) ?? entry.modeId,
       value: entry.value,
     }));
+
+    const alias =
+      item.alias === undefined
+        ? undefined
+        : (idMap.get(item.alias) ??
+          keptAlias(item.alias, { value: item.value, ...(overrides && { overrides }) }, byId));
 
     const next: Token<Id, Value> = {
       id,
@@ -272,7 +271,7 @@ function mergeTokenFamily<Id extends string, Value>(
   const combined = [...base, ...additions];
   const roots = aliasRoots(combined);
 
-  if (roots === undefined) return { items: combined, added: additions.length, renamed };
+  if (roots === undefined) return { items: combined, added: additions.length, renamed, ids: idMap };
 
   const resolved: Token<Id, Value>[] = [];
 
@@ -293,50 +292,45 @@ function mergeTokenFamily<Id extends string, Value>(
     );
   }
 
-  return { items: resolved, added: additions.length, renamed };
+  return { items: resolved, added: additions.length, renamed, ids: idMap };
 }
 
 function mergeThemeTokens(
   existing: readonly ThemeToken[] | undefined,
   incoming: readonly ThemeToken[] | undefined,
   modeMap: ReadonlyMap<ThemeModeId, ThemeModeId>,
-) {
+  fresh: FreshId | undefined,
+): Merged<ThemeTokenId, ThemeToken> {
   const base = existing ?? [];
-
-  if (incoming === undefined || incoming.length === 0) return { items: base, added: 0, renamed: 0 };
-
-  const usedIds = new Set<string>(base.map((item) => item.id));
-  const usedNamesByKind = new Map<string, Set<string>>();
-
-  for (const item of base) {
-    let names = usedNamesByKind.get(item.kind);
-
-    if (names === undefined) {
-      names = new Set<string>();
-      usedNamesByKind.set(item.kind, names);
-    }
-
-    names.add(item.name.toLowerCase());
-  }
-
   const idMap = new Map<ThemeTokenId, ThemeTokenId>();
+
+  if (incoming === undefined || incoming.length === 0)
+    return { items: base, added: 0, renamed: 0, ids: idMap };
+
+  const freeId = nameAllocator(
+    base.map((item) => item.id),
+    "-",
+  );
+
+  const byId = new Map(base.map((item) => [item.id, item]));
+
+  const freeNameByKind = new Map(
+    themeTokenKinds.map((kind) => [
+      kind,
+      nameAllocator(base.flatMap((item) => (item.kind === kind ? [item.name] : []))),
+    ]),
+  );
+
   const allocatedNames = new Map<ThemeTokenId, string>();
   let renamed = 0;
 
   for (const item of incoming) {
-    const nextId = allocateId(item.id, usedIds, (raw) => ThemeTokenId.make(raw));
-    idMap.set(item.id, nextId);
-    let names = usedNamesByKind.get(item.kind);
+    const id = freeId(fresh === undefined ? item.id : fresh(item.name));
+    idMap.set(item.id, ThemeTokenId.make(id));
+    const name = freeNameByKind.get(item.kind)?.(item.name) ?? item.name;
+    allocatedNames.set(item.id, name);
 
-    if (names === undefined) {
-      names = new Set<string>();
-      usedNamesByKind.set(item.kind, names);
-    }
-
-    const placed = allocateName(item.name, names);
-    allocatedNames.set(item.id, placed.name);
-
-    if (placed.renamed) renamed += 1;
+    if (name !== item.name) renamed += 1;
   }
 
   const additions: ThemeToken[] = [];
@@ -344,12 +338,21 @@ function mergeThemeTokens(
   for (const item of incoming) {
     const id = idMap.get(item.id) ?? item.id;
     const name = allocatedNames.get(item.id) ?? item.name;
-    const alias = item.alias === undefined ? undefined : idMap.get(item.alias);
 
     const overrides = item.overrides?.map((entry) => ({
       modeId: modeMap.get(entry.modeId) ?? entry.modeId,
       value: entry.value,
     }));
+
+    const followed = item.alias === undefined ? undefined : byId.get(item.alias);
+
+    const alias =
+      item.alias === undefined
+        ? undefined
+        : (idMap.get(item.alias) ??
+          (followed?.kind === item.kind
+            ? keptAlias(item.alias, { value: item.value, ...(overrides && { overrides }) }, byId)
+            : undefined));
 
     const decoded = Option.getOrUndefined(
       Schema.decodeUnknownOption(ThemeToken)({
@@ -368,7 +371,7 @@ function mergeThemeTokens(
   const combined = [...base, ...additions];
   const roots = aliasRoots(combined);
 
-  if (roots === undefined) return { items: combined, added: additions.length, renamed };
+  if (roots === undefined) return { items: combined, added: additions.length, renamed, ids: idMap };
 
   const resolved: ThemeToken[] = [];
 
@@ -393,7 +396,7 @@ function mergeThemeTokens(
     resolved.push(decoded ?? item);
   }
 
-  return { items: resolved, added: additions.length, renamed };
+  return { items: resolved, added: additions.length, renamed, ids: idMap };
 }
 
 /** Summary of tokens and modes merged by {@link pasteTheme}. */
@@ -454,6 +457,101 @@ export const encodeTheme = Effect.fn("theme.encodeClipboard")(function* (file: D
 });
 
 /**
+ * Add the tokens and modes of a checked payload to `file`. `fresh` gives every token a new ID.
+ * Without it the tokens keep their IDs where those are free.
+ */
+export function mergeTheme(file: DesignFile, payload: ThemePayload, fresh?: FreshId) {
+  const existingModes = file.themeModes ?? [];
+
+  const freeModeId = nameAllocator(
+    existingModes.map((mode) => mode.id),
+    "-",
+  );
+
+  const existingModesByName = new Map(
+    existingModes.map((mode) => [mode.name.toLowerCase(), mode.id]),
+  );
+
+  const modeMap = new Map<ThemeModeId, ThemeModeId>();
+  const addedModes: ThemeMode[] = [];
+  let modesMatched = 0;
+
+  for (const mode of payload.themeModes ?? []) {
+    const matched = existingModesByName.get(mode.name.toLowerCase());
+
+    if (matched !== undefined) {
+      modeMap.set(mode.id, matched);
+      modesMatched += 1;
+    } else {
+      const nextId = ThemeModeId.make(freeModeId(mode.id));
+      modeMap.set(mode.id, nextId);
+      existingModesByName.set(mode.name.toLowerCase(), nextId);
+      addedModes.push({ id: nextId, name: mode.name });
+    }
+  }
+
+  const nextModes = [...existingModes, ...addedModes];
+
+  const colors = mergeTokenFamily(
+    file.colorTokens,
+    payload.colorTokens,
+    modeMap,
+    (raw) => ColorTokenId.make(raw),
+    fresh,
+  );
+
+  const numbers = mergeTokenFamily(
+    file.numberVariables,
+    payload.numberVariables,
+    modeMap,
+    (raw) => NumberVariableId.make(raw),
+    fresh,
+  );
+
+  const typography = mergeTokenFamily(
+    file.typographyTokens,
+    payload.typographyTokens,
+    modeMap,
+    (raw) => TypographyTokenId.make(raw),
+    fresh,
+  );
+
+  const typed = mergeThemeTokens(file.themeTokens, payload.themeTokens, modeMap, fresh);
+
+  const adoptedMode =
+    existingModes.length === 0 && file.themeMode === undefined && payload.themeMode !== undefined
+      ? modeMap.get(payload.themeMode)
+      : file.themeMode;
+
+  const design: DesignFile = {
+    ...Struct.omit(file, [
+      "themeModes",
+      "themeMode",
+      "colorTokens",
+      "numberVariables",
+      "typographyTokens",
+      "themeTokens",
+    ]),
+    ...(nextModes.length > 0 && { themeModes: nextModes }),
+    ...(adoptedMode !== undefined && { themeMode: adoptedMode }),
+    ...(colors.items.length > 0 && { colorTokens: colors.items }),
+    ...(numbers.items.length > 0 && { numberVariables: numbers.items }),
+    ...(typography.items.length > 0 && { typographyTokens: typography.items }),
+    ...(typed.items.length > 0 && { themeTokens: typed.items }),
+  };
+
+  return {
+    design,
+    addedModes: addedModes.length,
+    modesMatched,
+    colors,
+    numbers,
+    typography,
+    typed,
+  };
+}
+
+/**
  * Decode an untrusted theme clipboard payload and merge it into `file`.
  *
  * Conflict resolution rules:
@@ -476,79 +574,18 @@ export const pasteTheme = Effect.fn("theme.pasteClipboard")(function* (
     ),
   );
 
-  const existingModes = file.themeModes ?? [];
-  const usedModeIds = new Set<string>(existingModes.map((mode) => mode.id));
-
-  const existingModesByName = new Map(
-    existingModes.map((mode) => [mode.name.toLowerCase(), mode.id]),
+  const { design, addedModes, modesMatched, colors, numbers, typography, typed } = mergeTheme(
+    file,
+    payload,
   );
 
-  const modeMap = new Map<ThemeModeId, ThemeModeId>();
-  const addedModes: ThemeMode[] = [];
-  let modesMatched = 0;
-
-  for (const mode of payload.themeModes ?? []) {
-    const matched = existingModesByName.get(mode.name.toLowerCase());
-
-    if (matched !== undefined) {
-      modeMap.set(mode.id, matched);
-      modesMatched += 1;
-    } else {
-      const nextId = allocateId(mode.id, usedModeIds, (raw) => ThemeModeId.make(raw));
-      modeMap.set(mode.id, nextId);
-      existingModesByName.set(mode.name.toLowerCase(), nextId);
-      addedModes.push({ id: nextId, name: mode.name });
-    }
-  }
-
-  const nextModes = [...existingModes, ...addedModes];
-
-  const colors = mergeTokenFamily(file.colorTokens, payload.colorTokens, modeMap, (raw) =>
-    ColorTokenId.make(raw),
-  );
-
-  const numbers = mergeTokenFamily(file.numberVariables, payload.numberVariables, modeMap, (raw) =>
-    NumberVariableId.make(raw),
-  );
-
-  const typography = mergeTokenFamily(
-    file.typographyTokens,
-    payload.typographyTokens,
-    modeMap,
-    (raw) => TypographyTokenId.make(raw),
-  );
-
-  const typed = mergeThemeTokens(file.themeTokens, payload.themeTokens, modeMap);
-
-  const adoptedMode =
-    existingModes.length === 0 && file.themeMode === undefined && payload.themeMode !== undefined
-      ? modeMap.get(payload.themeMode)
-      : file.themeMode;
-
-  const next: DesignFile = {
-    ...Struct.omit(file, [
-      "themeModes",
-      "themeMode",
-      "colorTokens",
-      "numberVariables",
-      "typographyTokens",
-      "themeTokens",
-    ]),
-    ...(nextModes.length > 0 && { themeModes: nextModes }),
-    ...(adoptedMode !== undefined && { themeMode: adoptedMode }),
-    ...(colors.items.length > 0 && { colorTokens: colors.items }),
-    ...(numbers.items.length > 0 && { numberVariables: numbers.items }),
-    ...(typography.items.length > 0 && { typographyTokens: typography.items }),
-    ...(typed.items.length > 0 && { themeTokens: typed.items }),
-  };
-
-  if (!isDesign(next))
+  if (!isDesign(design))
     return yield* new ThemeTransferError({ reason: "Pasted theme produced an invalid document." });
 
   const result: ThemePasteResult = {
-    design: next,
+    design,
     summary: {
-      modesAdded: addedModes.length,
+      modesAdded: addedModes,
       modesMatched,
       colorTokens: colors.added,
       numberVariables: numbers.added,

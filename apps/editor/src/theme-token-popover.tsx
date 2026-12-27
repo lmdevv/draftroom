@@ -38,7 +38,7 @@ import { collectFileFamilies } from "./font-menu-model.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import { session } from "./session.ts";
 import { descriptorByKind, type MenuTokenKind } from "./theme-panel-model.ts";
-import { tokenId } from "./token-controls.tsx";
+import { tokenId } from "./token-id.ts";
 
 const isFontFamily = Schema.is(Typography.fields.family);
 

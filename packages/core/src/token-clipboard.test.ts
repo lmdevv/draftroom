@@ -106,7 +106,7 @@ describe("token CSS clipboard", () => {
 
       // Pasting into a fresh document creates all 11 tokens with matching values
       const blank = fromSheet({ version: 1, name: "Target", layers: [] });
-      const pasted = yield* pasteCssTokens(blank, css);
+      const pasted = yield* pasteCssTokens(blank, css, (name) => name);
       assert.isTrue(isDesign(pasted.design));
       assert.strictEqual(pasted.added, 11);
       assert.strictEqual(pasted.renamed, 0);
@@ -122,7 +122,7 @@ describe("token CSS clipboard", () => {
       );
 
       // Pasting again into the same document assigns unique names
-      const again = yield* pasteCssTokens(pasted.design, css);
+      const again = yield* pasteCssTokens(pasted.design, css, (name) => name);
       assert.isTrue(isDesign(again.design));
       assert.strictEqual(again.added, 11);
       assert.strictEqual(again.renamed, 11);

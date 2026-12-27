@@ -1,5 +1,5 @@
 import { aliasRoots, type Token } from "./aliases.ts";
-import { Effect, Option, Predicate, Schema, Struct } from "effect";
+import { Effect, Equal, Option, Predicate, Schema, Struct } from "effect";
 import {
   editableRoots,
   ColorToken,
@@ -74,11 +74,13 @@ export type TokenCommand<Id extends string, Value> =
   | {
       readonly kind: "edit";
       readonly id: Id;
-      readonly name: string;
+      /** Left out to keep the name that the token has by now. */
+      readonly name?: string;
       readonly value: Value;
       readonly modeId?: ThemeModeId;
     }
-  | { readonly kind: "alias"; readonly id: Id; readonly name: string; readonly target: Id | null }
+  | { readonly kind: "alias"; readonly id: Id; readonly name?: string; readonly target: Id | null }
+  | { readonly kind: "rename"; readonly id: Id; readonly name: string }
   | { readonly kind: "reset"; readonly id: Id; readonly modeId: ThemeModeId }
   | { readonly kind: "reorder"; readonly id: Id; readonly index: number }
   | { readonly kind: "delete"; readonly id: Id };
@@ -126,16 +128,17 @@ export type ThemeTokenCommand =
   | {
       readonly kind: "edit";
       readonly id: ThemeTokenId;
-      readonly name: string;
+      readonly name?: string;
       readonly value: ThemeToken["value"];
       readonly modeId?: ThemeModeId;
     }
   | {
       readonly kind: "alias";
       readonly id: ThemeTokenId;
-      readonly name: string;
+      readonly name?: string;
       readonly target: ThemeTokenId | null;
     }
+  | { readonly kind: "rename"; readonly id: ThemeTokenId; readonly name: string }
   | { readonly kind: "reset"; readonly id: ThemeTokenId; readonly modeId: ThemeModeId }
   | { readonly kind: "reorder"; readonly id: ThemeTokenId; readonly index: number }
   | { readonly kind: "delete"; readonly id: ThemeTokenId };
@@ -167,6 +170,77 @@ type TokenFamily<Id extends string, Value> = {
   readonly save: (items: readonly Token<Id, Value>[]) => DesignFile;
   readonly targetError: string;
 };
+
+/** Store changed tokens and bring their aliases and every linked layer along in one pass. */
+function saveFamily<Id extends string, Value>(
+  file: DesignFile,
+  family: TokenFamily<Id, Value>,
+  next: readonly Token<Id, Value>[],
+): Effect.Effect<DesignFile, string> {
+  const roots = aliasRoots(next);
+
+  if (!roots) return Effect.fail("Choose an existing token without creating an alias cycle.");
+
+  const resolved = next.map((item) => {
+    const root = roots.get(item.id);
+
+    if (!root || root === item) return item;
+
+    return {
+      ...Struct.omit(item, ["overrides"]),
+      value: root.value,
+      ...(root.overrides && { overrides: root.overrides }),
+    };
+  });
+
+  const before = new Map(family.items.map((item) => [item.id, item]));
+  const after = new Map(resolved.map((item) => [item.id, item]));
+
+  const pages = mapPages(file, (layer, mode) => {
+    let updated = layer;
+
+    for (const target of family.targets) {
+      const id = target.bound(updated);
+
+      if (id === undefined) continue;
+      const old = before.get(id);
+      const token = after.get(id);
+
+      if (!token) updated = target.detach(updated);
+      else if (old && !family.equal(tokenValue(old, mode), tokenValue(token, mode)))
+        updated = target.apply(updated, { ...token, value: tokenValue(token, mode) });
+    }
+
+    return updated;
+  });
+
+  return Effect.succeed({ ...family.save(resolved), pages });
+}
+
+/** Set the value of a token in one mode, or its base value. Returns the same token when it fits. */
+function withValue<Id extends string, Value>(
+  token: Token<Id, Value>,
+  value: Value,
+  equal: (a: Value, b: Value) => boolean,
+  modeId: ThemeModeId | undefined,
+): Token<Id, Value> {
+  const current =
+    modeId === undefined
+      ? token.value
+      : token.overrides?.find((entry) => entry.modeId === modeId)?.value;
+
+  if (current !== undefined && equal(current, value)) return token;
+
+  return modeId === undefined
+    ? { ...token, value }
+    : {
+        ...token,
+        overrides: [
+          ...(token.overrides ?? []).filter((entry) => entry.modeId !== modeId),
+          { modeId, value },
+        ],
+      };
+}
 
 /** Individual changes respect editability. Shared definitions update every use in one revision. */
 function updateToken<Id extends string, Value>(
@@ -247,46 +321,7 @@ function updateToken<Id extends string, Value>(
 
     if (!token) return yield* Effect.fail("Token not found.");
 
-    function save(itemsToResolve: readonly Token<Id, Value>[]) {
-      const roots = aliasRoots(itemsToResolve);
-
-      if (!roots) return Effect.fail("Choose an existing token without creating an alias cycle.");
-
-      const resolved = itemsToResolve.map((item) => {
-        const root = roots.get(item.id);
-
-        if (!root || root === item) return item;
-
-        return {
-          ...Struct.omit(item, ["overrides"]),
-          value: root.value,
-          ...(root.overrides && { overrides: root.overrides }),
-        };
-      });
-
-      const before = new Map(items.map((item) => [item.id, item]));
-      const after = new Map(resolved.map((item) => [item.id, item]));
-
-      const pages = mapPages(file, (layer, mode) => {
-        let updated = layer;
-
-        for (const target of family.targets) {
-          const id = target.bound(updated);
-
-          if (id === undefined) continue;
-          const old = before.get(id);
-          const next = after.get(id);
-
-          if (!next) updated = target.detach(updated);
-          else if (old && !family.equal(tokenValue(old, mode), tokenValue(next, mode)))
-            updated = target.apply(updated, { ...next, value: tokenValue(next, mode) });
-        }
-
-        return updated;
-      });
-
-      return Effect.succeed({ ...family.save(resolved), pages });
-    }
+    const save = (next: readonly Token<Id, Value>[]) => saveFamily(file, family, next);
 
     if (command.kind === "delete")
       return yield* save(
@@ -306,9 +341,17 @@ function updateToken<Id extends string, Value>(
       return family.save(reordered);
     }
 
-    if (command.kind === "alias") {
-      const nextName = command.name.trim();
+    const nextName = name ?? token.name;
 
+    if (command.kind === "rename") {
+      if (nextName === token.name) return file;
+
+      return family.save(
+        items.map((item) => (item === token ? { ...token, name: nextName } : item)),
+      );
+    }
+
+    if (command.kind === "alias") {
       if (nextName === token.name && command.target === (token.alias ?? null)) return file;
 
       const linked = {
@@ -336,42 +379,18 @@ function updateToken<Id extends string, Value>(
       if (updated === token) return file;
     } else {
       if (!family.valid(command.value)) return yield* Effect.fail("Invalid token value.");
-      const nextName = command.name.trim();
+      const valued = withValue(token, command.value, family.equal, modeId);
 
-      const current =
-        modeId === undefined
-          ? token.value
-          : token.overrides?.find((entry) => entry.modeId === modeId)?.value;
-
-      if (current !== undefined && family.equal(current, command.value) && token.name === nextName)
-        return file;
-      updated =
-        modeId === undefined
-          ? { ...token, name: nextName, value: command.value }
-          : {
-              ...token,
-              name: nextName,
-              overrides: [
-                ...(token.overrides ?? []).filter((entry) => entry.modeId !== modeId),
-                { modeId, value: command.value },
-              ],
-            };
+      if (valued === token && token.name === nextName) return file;
+      updated = { ...valued, name: nextName };
     }
 
     return yield* save(items.map((item) => (item === token ? updated : item)));
   });
 }
 
-export const changeColorToken = Effect.fn("colorTokens.change")(function* (
-  file: DesignFile,
-  command: ColorTokenCommand,
-) {
-  const normalized =
-    command.kind === "edit" || command.kind === "define"
-      ? { ...command, value: command.value.trim().toLowerCase() }
-      : command;
-
-  return yield* updateToken<ColorTokenId, string>(file, normalized, {
+function colorFamily(file: DesignFile): TokenFamily<ColorTokenId, string> {
+  return {
     items: file.colorTokens ?? [],
     targets: [
       {
@@ -387,14 +406,27 @@ export const changeColorToken = Effect.fn("colorTokens.change")(function* (
     save: (colorTokens) =>
       colorTokens.length > 0 ? { ...file, colorTokens } : Struct.omit(file, ["colorTokens"]),
     targetError: "Select a layer with a solid fill.",
-  }).pipe(Effect.mapError((reason) => new InvalidColorToken({ reason })));
+  };
+}
+
+export const changeColorToken = Effect.fn("colorTokens.change")(function* (
+  file: DesignFile,
+  command: ColorTokenCommand,
+) {
+  const normalized =
+    command.kind === "edit" || command.kind === "define"
+      ? { ...command, value: command.value.trim().toLowerCase() }
+      : command;
+
+  return yield* updateToken(file, normalized, colorFamily(file)).pipe(
+    Effect.mapError((reason) => new InvalidColorToken({ reason })),
+  );
 });
 
-export const changeTypographyToken = Effect.fn("typographyTokens.change")(function* (
+function typographyFamily(
   file: DesignFile,
-  command: TypographyTokenCommand,
-) {
-  return yield* updateToken<TypographyTokenId, TypographyToken["value"]>(file, command, {
+): TokenFamily<TypographyTokenId, TypographyToken["value"]> {
+  return {
     items: file.typographyTokens ?? [],
     targets: [
       {
@@ -412,7 +444,16 @@ export const changeTypographyToken = Effect.fn("typographyTokens.change")(functi
         ? { ...file, typographyTokens }
         : Struct.omit(file, ["typographyTokens"]),
     targetError: "Select a text layer.",
-  }).pipe(Effect.mapError((reason) => new InvalidTypographyToken({ reason })));
+  };
+}
+
+export const changeTypographyToken = Effect.fn("typographyTokens.change")(function* (
+  file: DesignFile,
+  command: TypographyTokenCommand,
+) {
+  return yield* updateToken(file, command, typographyFamily(file)).pipe(
+    Effect.mapError((reason) => new InvalidTypographyToken({ reason })),
+  );
 });
 
 function numberTarget(property: NumberProperty): TokenTarget<NumberVariableId, number> {
@@ -432,17 +473,13 @@ function numberTarget(property: NumberProperty): TokenTarget<NumberVariableId, n
   };
 }
 
-/** One variable can drive several independent properties on the same layer. */
-export const changeNumberVariable = Effect.fn("numberVariables.change")(function* (
+function numberFamily(
   file: DesignFile,
-  command: NumberVariableCommand,
-) {
-  const items = file.numberVariables ?? [];
-
-  const next = yield* updateToken<NumberVariableId, number>(file, command, {
-    items,
-    targets:
-      "property" in command ? [numberTarget(command.property)] : numberProperties.map(numberTarget),
+  properties: readonly NumberProperty[] = numberProperties,
+): TokenFamily<NumberVariableId, number> {
+  return {
+    items: file.numberVariables ?? [],
+    targets: properties.map(numberTarget),
     equal: (a, b) => a === b,
     valid: Schema.is(NumberVariable.fields.value),
     save: (numberVariables) =>
@@ -450,25 +487,41 @@ export const changeNumberVariable = Effect.fn("numberVariables.change")(function
         ? { ...file, numberVariables }
         : Struct.omit(file, ["numberVariables"]),
     targetError: "Select a property with a fixed pixel value.",
-  }).pipe(Effect.mapError((reason) => new InvalidNumberVariable({ reason })));
+  };
+}
 
+/** A layer keeps a positive size, so a variable that can be zero must not drive one. */
+function sizesLayerToZero(file: DesignFile): boolean {
   const zero = new Set(
-    next.numberVariables?.filter((item) => !canSize(item)).map((item) => item.id),
+    file.numberVariables?.filter((item) => !canSize(item)).map((item) => item.id),
   );
 
-  if (
-    zero.size &&
-    next.pages.some((page) =>
+  return (
+    zero.size > 0 &&
+    file.pages.some((page) =>
       page.layers.some(
         ({ numberBindings }) =>
           (numberBindings?.width !== undefined && zero.has(numberBindings.width)) ||
           (numberBindings?.height !== undefined && zero.has(numberBindings.height)),
       ),
     )
-  )
-    return yield* new InvalidNumberVariable({
-      reason: "Width and height must be greater than zero.",
-    });
+  );
+}
+
+const zeroSizeReason = "Width and height must be greater than zero.";
+
+/** One variable can drive several independent properties on the same layer. */
+export const changeNumberVariable = Effect.fn("numberVariables.change")(function* (
+  file: DesignFile,
+  command: NumberVariableCommand,
+) {
+  const family = numberFamily(file, "property" in command ? [command.property] : undefined);
+
+  const next = yield* updateToken(file, command, family).pipe(
+    Effect.mapError((reason) => new InvalidNumberVariable({ reason })),
+  );
+
+  if (sizesLayerToZero(next)) return yield* new InvalidNumberVariable({ reason: zeroSizeReason });
 
   return next;
 });
@@ -504,18 +557,28 @@ export function isValidThemeTokenValue(kind: ThemeTokenKind, value: ThemeToken["
 
 const decodeThemeTokenUnknown = Schema.decodeUnknownOption(ThemeToken);
 
-function updateThemeTokenRecord(
+/** Change a typed token. Returns the same token when it fits, and nothing when it is invalid. */
+function themeTokenWith(
   token: ThemeToken,
   name: string,
   value: ThemeToken["value"],
-  modeId?: ThemeModeId,
+  modeId: ThemeModeId | undefined,
 ): ThemeToken | undefined {
+  const current: ModeValue<ThemeToken["value"]> = token;
+
+  const saved =
+    modeId === undefined
+      ? current.value
+      : current.overrides?.find((entry) => entry.modeId === modeId)?.value;
+
+  if (saved === value && token.name === name) return token;
+
   if (modeId === undefined) {
     return Option.getOrUndefined(decodeThemeTokenUnknown({ ...token, name, value }));
   }
 
   const overrides = [
-    ...(token.overrides ?? []).filter((entry) => entry.modeId !== modeId),
+    ...(current.overrides ?? []).filter((entry) => entry.modeId !== modeId),
     { modeId, value },
   ];
 
@@ -539,6 +602,73 @@ function resolveThemeTokenAlias(token: ThemeToken, root: ThemeToken): ThemeToken
 function saveThemeTokens(file: DesignFile, items: readonly ThemeToken[]): DesignFile {
   return items.length > 0 ? { ...file, themeTokens: items } : Struct.omit(file, ["themeTokens"]);
 }
+
+/** Store changed typed tokens and bring their aliases and every linked layer along in one pass. */
+const commitThemeTokens = Effect.fn("themeTokens.commit")(function* (
+  file: DesignFile,
+  itemsToResolve: readonly ThemeToken[],
+): Effect.fn.Return<DesignFile, InvalidThemeToken> {
+  const fail = (reason: string) => Effect.fail(new InvalidThemeToken({ reason }));
+  const items = file.themeTokens ?? [];
+  const byId = new Map(itemsToResolve.map((item) => [item.id, item]));
+
+  for (const item of itemsToResolve) {
+    if (item.alias !== undefined && byId.get(item.alias)?.kind !== item.kind)
+      return yield* fail("Choose an existing token of the same kind.");
+  }
+
+  const roots = aliasRoots(itemsToResolve);
+
+  if (!roots) return yield* fail("Choose an existing token without creating an alias cycle.");
+
+  const resolved: ThemeToken[] = [];
+
+  for (const item of itemsToResolve) {
+    const root = roots.get(item.id);
+    const synced = root === undefined ? item : resolveThemeTokenAlias(item, root);
+
+    if (synced === undefined) return yield* fail("Could not resolve token alias.");
+    resolved.push(synced);
+  }
+
+  const before = new Map(items.map((item) => [item.id, item]));
+  const after = new Map(resolved.map((item) => [item.id, item]));
+  const failures: LayerId[] = [];
+
+  const pages = mapPages(file, (layer, mode) => {
+    if (!layer.tokenBindings) return layer;
+    let updated = layer;
+    const values = new Map<TokenBindingProperty, ThemeToken["value"]>();
+
+    for (const property of tokenBindingProperties) {
+      const id = updated.tokenBindings?.[property];
+
+      if (id === undefined) continue;
+      const old = before.get(id);
+      const nextToken = after.get(id);
+
+      if (!nextToken) {
+        updated = detachTokenBinding(updated, property);
+        continue;
+      }
+
+      const nextVal = themeTokenValue(nextToken, mode);
+
+      if (old && themeTokenValue(old, mode) !== nextVal) values.set(property, nextVal);
+    }
+
+    const applied = assignTokenValues(updated, values);
+
+    if (applied !== undefined) return applied;
+    failures.push(layer.id);
+
+    return updated;
+  });
+
+  if (failures.length > 0) return yield* fail("Min width cannot exceed max width.");
+
+  return { ...saveThemeTokens(file, resolved), pages };
+});
 
 /** Create, bind, edit, alias, reorder, or delete any of the 10 typed Tailwind v4 theme tokens. */
 export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
@@ -688,68 +818,7 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
     return saveThemeTokens(file, reordered);
   }
 
-  const commitTokens = Effect.fn("themeTokens.commit")(function* (
-    itemsToResolve: readonly ThemeToken[],
-  ) {
-    const byId = new Map(itemsToResolve.map((item) => [item.id, item]));
-
-    for (const item of itemsToResolve) {
-      if (item.alias !== undefined && byId.get(item.alias)?.kind !== item.kind)
-        return yield* fail("Choose an existing token of the same kind.");
-    }
-
-    const roots = aliasRoots(itemsToResolve);
-
-    if (!roots) return yield* fail("Choose an existing token without creating an alias cycle.");
-
-    const resolved: ThemeToken[] = [];
-
-    for (const item of itemsToResolve) {
-      const root = roots.get(item.id);
-      const synced = root === undefined ? item : resolveThemeTokenAlias(item, root);
-
-      if (synced === undefined) return yield* fail("Could not resolve token alias.");
-      resolved.push(synced);
-    }
-
-    const before = new Map(items.map((item) => [item.id, item]));
-    const after = new Map(resolved.map((item) => [item.id, item]));
-    const failures: LayerId[] = [];
-
-    const pages = mapPages(file, (layer, mode) => {
-      if (!layer.tokenBindings) return layer;
-      let updated = layer;
-      const values = new Map<TokenBindingProperty, ThemeToken["value"]>();
-
-      for (const property of tokenBindingProperties) {
-        const id = updated.tokenBindings?.[property];
-
-        if (id === undefined) continue;
-        const old = before.get(id);
-        const nextToken = after.get(id);
-
-        if (!nextToken) {
-          updated = detachTokenBinding(updated, property);
-          continue;
-        }
-
-        const nextVal = themeTokenValue(nextToken, mode);
-
-        if (old && themeTokenValue(old, mode) !== nextVal) values.set(property, nextVal);
-      }
-
-      const applied = assignTokenValues(updated, values);
-
-      if (applied !== undefined) return applied;
-      failures.push(layer.id);
-
-      return updated;
-    });
-
-    if (failures.length > 0) return yield* fail("Min width cannot exceed max width.");
-
-    return { ...saveThemeTokens(file, resolved), pages };
-  });
+  const commitTokens = (next: readonly ThemeToken[]) => commitThemeTokens(file, next);
 
   if (command.kind === "delete") {
     return yield* commitTokens(
@@ -778,9 +847,20 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
   )
     return yield* fail("A token with that name already exists.");
 
-  if (command.kind === "alias") {
-    const nextName = command.name.trim();
+  const nextName = name ?? token.name;
 
+  if (command.kind === "rename") {
+    if (nextName === token.name) return file;
+
+    return saveThemeTokens(
+      file,
+      items.map((item) =>
+        item === token ? mapThemeTokenMeta(item, (base) => ({ ...base, name: nextName })) : item,
+      ),
+    );
+  }
+
+  if (command.kind === "alias") {
     if (nextName === token.name && command.target === (token.alias ?? null)) return file;
 
     const linked = mapThemeTokenMeta(token, (base) => ({
@@ -808,17 +888,11 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
   } else {
     if (!isValidThemeTokenValue(token.kind, command.value))
       return yield* fail(invalidValueMessage(token.kind));
-    const nextName = command.name.trim();
-
-    const current =
-      modeId === undefined
-        ? token.value
-        : token.overrides?.find((entry) => entry.modeId === modeId)?.value;
-
-    if (current !== undefined && current === command.value && token.name === nextName) return file;
-    const candidate = updateThemeTokenRecord(token, nextName, command.value, modeId);
+    const candidate = themeTokenWith(token, nextName, command.value, modeId);
 
     if (candidate === undefined) return yield* fail(invalidValueMessage(token.kind));
+
+    if (candidate === token) return file;
     updated = candidate;
   }
 
@@ -964,3 +1038,168 @@ export const convertNumberVariableKind = Effect.fn("numberVariables.convertKind"
 
   return dropLostOverrideTokens({ ...saveThemeTokens(base, [...existing, decoded]), pages });
 });
+
+/** A new value for each listed token. All values go to one theme mode, or to Base. */
+export type NewTokenValues = {
+  readonly colors: ReadonlyMap<ColorTokenId, string>;
+  readonly types: ReadonlyMap<TypographyTokenId, TypographyToken["value"]>;
+  readonly numbers: ReadonlyMap<NumberVariableId, number>;
+  readonly typed: ReadonlyMap<ThemeTokenId, ThemeToken["value"]>;
+};
+
+export class InvalidTokenValues extends Schema.TaggedError<
+  InvalidTokenValues,
+  { readonly brand: unique symbol }
+>()("InvalidTokenValues", { reason: Schema.String }) {}
+
+/** Change several values of one family together, so its layers are visited only once. */
+const setFamilyValues = Effect.fn("tokens.setFamilyValues")(function* <Id extends string, Value>(
+  file: DesignFile,
+  family: TokenFamily<Id, Value>,
+  values: ReadonlyMap<Id, Value>,
+  modeId: ThemeModeId | undefined,
+) {
+  let updated = 0;
+  const next: Token<Id, Value>[] = [];
+
+  for (const token of family.items) {
+    const value = values.get(token.id);
+
+    if (value === undefined) {
+      next.push(token);
+      continue;
+    }
+
+    if (!family.valid(value)) return yield* Effect.fail("Invalid token value.");
+    const changed = withValue(token, value, family.equal, modeId);
+
+    if (changed !== token) updated += 1;
+    next.push(changed);
+  }
+
+  return { design: updated === 0 ? file : yield* saveFamily(file, family, next), updated };
+});
+
+/**
+ * Give many tokens a new value in one step. Aliases keep following their token, so the caller leaves
+ * them out. Returns the same file when every token has its value already.
+ */
+export const setTokenValues = Effect.fn("tokens.setValues")(function* (
+  file: DesignFile,
+  values: NewTokenValues,
+  modeId?: ThemeModeId,
+): Effect.fn.Return<{ readonly design: DesignFile; readonly updated: number }, InvalidTokenValues> {
+  const invalid = (reason: string) => new InvalidTokenValues({ reason });
+
+  if (modeId !== undefined && file.themeModes?.some((mode) => mode.id === modeId) !== true)
+    return yield* invalid("Theme mode not found.");
+
+  const colors = yield* setFamilyValues(file, colorFamily(file), values.colors, modeId).pipe(
+    Effect.mapError(invalid),
+  );
+
+  const types = yield* setFamilyValues(
+    colors.design,
+    typographyFamily(colors.design),
+    values.types,
+    modeId,
+  ).pipe(Effect.mapError(invalid));
+
+  const numbers = yield* setFamilyValues(
+    types.design,
+    numberFamily(types.design),
+    values.numbers,
+    modeId,
+  ).pipe(Effect.mapError(invalid));
+
+  if (numbers.updated > 0 && sizesLayerToZero(numbers.design))
+    return yield* invalid(zeroSizeReason);
+
+  const typed: ThemeToken[] = [];
+  let updated = 0;
+
+  for (const token of file.themeTokens ?? []) {
+    const value = values.typed.get(token.id);
+    const next = value === undefined ? token : themeTokenWith(token, token.name, value, modeId);
+
+    if (next === undefined) return yield* invalid(invalidValueMessage(token.kind));
+
+    if (next !== token) updated += 1;
+    typed.push(next);
+  }
+
+  return {
+    design:
+      updated === 0
+        ? numbers.design
+        : yield* commitThemeTokens(numbers.design, typed).pipe(
+            Effect.mapError(({ reason }) => invalid(reason)),
+          ),
+    updated: colors.updated + types.updated + numbers.updated + updated,
+  };
+});
+
+/** The parts of a token that a form can change. */
+export type TokenFields<Id extends string, Value> = {
+  readonly name: string;
+  readonly value: Value;
+  readonly alias: Id | null;
+};
+
+/**
+ * Turn a saved form into the command for what the person changed, compared with what the form showed
+ * when it opened. Everything else keeps what other people made of it meanwhile. Returns undefined
+ * when nothing changed.
+ */
+export function tokenChange<Id extends string, Value>(
+  id: Id,
+  opened: TokenFields<Id, Value>,
+  left: TokenFields<Id, Value>,
+  modeId?: ThemeModeId,
+): Extract<TokenCommand<Id, Value>, { readonly kind: "alias" | "edit" | "rename" }> | undefined {
+  const name = left.name.trim();
+  const renamed = name === opened.name ? {} : { name };
+
+  if (left.alias !== opened.alias) return { kind: "alias", id, target: left.alias, ...renamed };
+
+  if (left.alias === null && !Equal.equals(left.value, opened.value))
+    return {
+      kind: "edit",
+      id,
+      value: left.value,
+      ...renamed,
+      ...(modeId !== undefined && { modeId }),
+    };
+
+  return name === opened.name ? undefined : { kind: "rename", id, name };
+}
+
+const decodeTypeStyle = Schema.decodeUnknownOption(TypographyToken.fields.value);
+
+/** Put the fields of a type style that the person changed on top of what the style is by now. */
+export function mergeTypeStyle(
+  opened: TypographyToken["value"],
+  left: TypographyToken["value"],
+  current: TypographyToken["value"],
+): TypographyToken["value"] {
+  const shown = new Map(Object.entries(opened.typography));
+  const kept = new Map(Object.entries(left.typography));
+  const typography = new Map(Object.entries(current.typography));
+
+  for (const key of new Set([...shown.keys(), ...kept.keys()])) {
+    const value = kept.get(key);
+
+    if (Equal.equals(value, shown.get(key))) continue;
+
+    if (value === undefined) typography.delete(key);
+    else typography.set(key, value);
+  }
+
+  return Option.getOrElse(
+    decodeTypeStyle({
+      fontSize: left.fontSize === opened.fontSize ? current.fontSize : left.fontSize,
+      typography: Object.fromEntries(typography),
+    }),
+    () => left,
+  );
+}
