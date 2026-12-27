@@ -185,6 +185,7 @@ import { MainMenuButton, ZoomMenuButton } from "./menu-buttons.tsx";
 import { Menu, type MenuAnchor, type MenuItem } from "./menu.tsx";
 import { ShortcutPanel } from "./shortcut-panel.tsx";
 import { ComponentsPanel, LeftPanel, ThemePanel, type LeftTab } from "./left-panel.tsx";
+import { hasDesignTheme } from "./theme-controls.tsx";
 import type { ComponentDropTarget } from "./component-drop.ts";
 import { useExportMemory } from "./export-memory.ts";
 import { textShortcuts } from "./typography.ts";
@@ -2717,6 +2718,17 @@ function Editor() {
     duplicate: { run: duplicate, enabled: chosen },
     "copy-styles": transferring("copyStyles", () => selection.size === 1 && styled()),
     "paste-styles": transferring("pasteStyles", styled),
+    "copy-theme": {
+      run: () => {
+        void session.copyTheme();
+      },
+      enabled: () => hasDesignTheme(design),
+    },
+    "paste-theme": {
+      run: () => {
+        void session.pasteTheme();
+      },
+    },
     delete: { run: remove, enabled: chosen },
     rename: { run: renameLayer, enabled: single },
     download: { run: session.download },
@@ -3638,6 +3650,13 @@ function Editor() {
               design={design}
               readOnly={viewer}
               onCopyLink={copyPageLink}
+              canCopyTheme={hasDesignTheme(design)}
+              onCopyTheme={() => {
+                void session.copyTheme();
+              }}
+              onPasteTheme={() => {
+                void session.pasteTheme();
+              }}
               change={changePage}
               resize={{
                 height: panelSizes.value.pageListHeight,

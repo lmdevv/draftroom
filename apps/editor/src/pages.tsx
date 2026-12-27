@@ -25,6 +25,8 @@ import {
   ArrowUp,
   ChevronDown,
   ChevronRight,
+  ClipboardPaste,
+  Copy,
   Ellipsis,
   Files,
   Link2,
@@ -56,6 +58,9 @@ type PagesProps = {
   readonly design: DesignFile;
   readonly change: (command: PageCommand) => void;
   readonly onCopyLink?: (pageId: PageId) => void;
+  readonly canCopyTheme?: boolean;
+  readonly onCopyTheme?: () => void;
+  readonly onPasteTheme?: () => void;
   readonly readOnly?: boolean;
   readonly resize?: PageListResizeProps;
 };
@@ -76,6 +81,9 @@ export function Pages({
   design,
   change,
   onCopyLink,
+  canCopyTheme = false,
+  onCopyTheme,
+  onPasteTheme,
   readOnly = false,
   resize,
 }: PagesProps): ReactElement {
@@ -360,7 +368,23 @@ export function Pages({
         ? []
         : [{ id: "link", label: "Copy link", run: () => onCopyLink(id) }];
 
-    if (readOnly) return [link];
+    const theme: readonly MenuItem[] = [
+      ...(onCopyTheme === undefined
+        ? []
+        : [
+            {
+              id: "copy-theme",
+              label: "Copy theme",
+              disabled: !canCopyTheme,
+              run: onCopyTheme,
+            },
+          ]),
+      ...(!readOnly && onPasteTheme !== undefined
+        ? [{ id: "paste-theme", label: "Paste theme", run: onPasteTheme }]
+        : []),
+    ];
+
+    if (readOnly) return [link, theme].filter((group) => group.length > 0);
 
     return [
       [...link, { id: "rename", label: "Rename page", run: () => startRename(page) }],
@@ -410,6 +434,7 @@ export function Pages({
           ],
         },
       ],
+      ...(theme.length > 0 ? [theme] : []),
       [
         {
           id: "delete",
@@ -512,6 +537,20 @@ export function Pages({
 
     closeMenu(restoreFocus);
     onCopyLink(activePage.id);
+  }
+
+  function handleCopyTheme(restoreFocus: boolean) {
+    if (onCopyTheme === undefined || !canCopyTheme) return;
+
+    closeMenu(restoreFocus);
+    onCopyTheme();
+  }
+
+  function handlePasteTheme(restoreFocus: boolean) {
+    if (onPasteTheme === undefined) return;
+
+    closeMenu(restoreFocus);
+    onPasteTheme();
   }
 
   function handleSelectIcon(icon: PageIcon, restoreFocus: boolean) {
@@ -771,6 +810,38 @@ export function Pages({
               <Link2 aria-hidden="true" />
               Copy link
             </button>
+          ) : null}
+          {onCopyTheme !== undefined || onPasteTheme !== undefined ? (
+            <>
+              <hr className="pages-menu-divider" aria-hidden="true" />
+              {onCopyTheme !== undefined ? (
+                <button
+                  type="button"
+                  className="pages-menu-item"
+                  disabled={!canCopyTheme}
+                  onKeyDown={handleMenuButtonKeyDown}
+                  onClick={(event) => {
+                    handleCopyTheme(event.detail === 0);
+                  }}
+                >
+                  <Copy aria-hidden="true" />
+                  Copy theme
+                </button>
+              ) : null}
+              {onPasteTheme !== undefined ? (
+                <button
+                  type="button"
+                  className="pages-menu-item"
+                  onKeyDown={handleMenuButtonKeyDown}
+                  onClick={(event) => {
+                    handlePasteTheme(event.detail === 0);
+                  }}
+                >
+                  <ClipboardPaste aria-hidden="true" />
+                  Paste theme
+                </button>
+              ) : null}
+            </>
           ) : null}
           <hr className="pages-menu-divider" aria-hidden="true" />
           <fieldset className="pages-icon-picker" aria-labelledby={iconHeadingId}>
