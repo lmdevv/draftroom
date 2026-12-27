@@ -52,6 +52,12 @@ Exporting a single selection from the inspector (`Export format → PDF`) or com
 - **Quality presets**: `High` (2× page width, JPEG 0.92), `Medium` (1.5×, JPEG 0.80), and `Low` (1×, JPEG 0.60) downsample and re-encode only embedded raster images while preserving alpha transparency as PNG.
 - **Plain-browser fallback**: when no desktop or local dev print host is available, PDF export falls back explicitly to the existing raster PDF worker and labels the mode in the inspector (`Raster PDF (browser fallback)`) and MCP output (`mode: "raster"`).
 
+## Custom URL scheme (`draftroom://`)
+
+Packaged builds register the `draftroom://` URL scheme via `protocols` in [electron-builder.yml](electron-builder.yml) (producing `CFBundleURLTypes` on macOS, `x-scheme-handler/draftroom` in the Linux `.desktop` entry, and Windows protocol registration) and call `app.setAsDefaultProtocolClient("draftroom")` only when `app.isPackaged` is `true`—never during local development runs or automated tests.
+
+Incoming `draftroom://open#...` links are accepted through macOS `open-url` (registered before `app.whenReady()`), first-launch `argv`, and `second-instance` on Windows and Linux. Every link is parsed with Effect Schema, rejects non-room actions, credentials, query strings, unknown parameters, and invalid server URLs without touching open documents, requires explicit server approval before connecting, opens invitation links in the confirmation dialog rather than accepting them silently, and keeps tokens out of logs, window titles, recent files, and error dialogs.
+
 ## Packaging
 
 Packaging uses `electron-builder` configured in [electron-builder.yml](electron-builder.yml) with signing, publishing, and auto-update explicitly disabled:
