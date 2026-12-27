@@ -426,6 +426,7 @@ function translatePaint(paint: FigmaKiwiPaint) {
     ...(gradientHandlePositions !== undefined && { gradientHandlePositions }),
     ...(paint.image?.hash !== undefined && { imageRef: paint.image.hash }),
     ...(paint.imageScaleMode !== undefined && { scaleMode: paint.imageScaleMode }),
+    ...(paint.blendMode !== undefined && { blendMode: paint.blendMode }),
   };
 }
 

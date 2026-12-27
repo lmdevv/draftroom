@@ -463,7 +463,7 @@ test("Tabs, windows, menus, shortcuts, context menu, drag reorder, unsaved close
         Object.defineProperty(window, "__stayAlive", { value: true, configurable: true });
       });
       await tab2.keyboard.press("Control+r");
-      await expect(tab2.getByLabel("Layer name")).toBeFocused();
+      await expect(tab2.getByLabel("Rename layer")).toBeFocused();
       expect(await tab2.evaluate(() => "__stayAlive" in window)).toBe(true);
 
       // CmdOrCtrl+Shift+R also stays in the editor (paste-to-replace) while a layer is selected.

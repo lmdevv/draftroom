@@ -1,7 +1,9 @@
 import { Option, Predicate, Redacted, Schema } from "effect";
 import {
+  addRoomVersion,
   applyPatch,
   canEditRole,
+  canReadCommentAction,
   ClientId,
   ClientMessage,
   normalizeReplica,
@@ -10,8 +12,10 @@ import {
   rebasePending,
   ServerMessage,
   ServerSeq,
+  UNSTATED_ROOM_VERSION,
   type AccessRole,
   type CommentAuthorId,
+  type CommentIdentity,
   type CommentMutation,
   type CommentRejectReason,
   type CommentSeq,
@@ -26,6 +30,7 @@ import {
   type PrincipalId,
   type Replica,
   type RoomId,
+  type RoomVersion,
   type ServerErrorCode,
   type SyncPatch,
 } from "@draftroom/core";
@@ -43,14 +48,18 @@ import {
   type TabStorageSession,
 } from "./collab-storage.ts";
 import { desktopKey } from "./desktop-access.ts";
+import { cannotShare, commentActionKind, designChangeKinds } from "./older-server.ts";
 import type { StorageResult, TabLockProvider } from "./room-database.ts";
 import { fetchRoomSharing, getStoredMemberSession } from "./share-client.ts";
 
 /** Maximum encoded UTF-8 byte length of one `PushPatch` frame (matches the server's 64 MiB limit). */
 const MAX_SYNC_PATCH_BYTES = 64 * 1024 * 1024;
 
-/** Visible multiplayer connection state for the editor header. */
-type CollabStatus = "local" | "synced" | "syncing" | "offline" | "access-denied";
+/**
+ * Visible multiplayer connection state for the editor header. `held` means connected to a server
+ * that cannot read some of this tab's edits, which wait here.
+ */
+type CollabStatus = "local" | "synced" | "syncing" | "held" | "offline" | "access-denied";
 
 /** Structured terminal access failure surfaced to the editor UI (distinct from generic offline). */
 export interface CollabAccessError {
@@ -62,7 +71,8 @@ export interface CollabAccessError {
     | "not_found"
     | "rate_limited"
     | "superseded"
-    | "outdated";
+    | "outdated"
+    | "server_outdated";
   readonly title: string;
   readonly message: string;
 }
@@ -101,9 +111,13 @@ interface CollabSnapshot {
   readonly pendingCount: number;
   readonly lastSeq: ServerSeq;
   readonly storageWarning: string | null;
+  /** Why some edits wait in this tab while it is connected. */
+  readonly heldWarning: string | null;
+  /** Version of the room's server, or null before it first answered. */
+  readonly serverVersion: RoomVersion | null;
+  /** Whether this person's comments share an author ID with everyone who has the same room link. */
+  readonly commentIdentity: CommentIdentity;
   readonly unsyncedBackup: UnsyncedBackup | null;
-  /** True while the server has let this tab in, so `role` is the real one. */
-  readonly joined: boolean;
   /** Unsent edits of an earlier version, which did not save their server. The person decides. */
   readonly unclaimedCount: number;
   readonly accessError: CollabAccessError | null;
@@ -111,6 +125,8 @@ interface CollabSnapshot {
   readonly needsSignIn: boolean;
   /** False until the room's document has arrived from the server or this browser's saved copy. */
   readonly documentLoaded: boolean;
+  /** True while this tab receives every change to the room, so `role` is the real one. */
+  readonly connected: boolean;
 }
 
 /** Callbacks supplied by the comment store to share the room WebSocket transport. */
@@ -144,6 +160,21 @@ interface CollabClientOptions {
   readonly storageBackend?: CollabStorageBackend;
   readonly lockProvider?: TabLockProvider;
 }
+
+/** An operation sent on this connection that the server has not answered. */
+type UnansweredOp = {
+  readonly kind: "patch" | "comment";
+  readonly opId: OpId;
+  /** What the operation changes, in words. */
+  readonly label: string;
+};
+
+/** Edits from `from` onward wait, because later ones may build on the one the server refused. */
+type HeldEdits = {
+  readonly from: OpId;
+  readonly serverVersion: RoomVersion | null;
+  readonly warning: string;
+};
 
 /** Result of pre-flight checking an encoded `PushPatch` against the sync payload limit. */
 type PatchSizeCheck =
@@ -379,6 +410,11 @@ export class CollabClient {
   /** The edits in `unsyncedBackup`. They stay saved, because other access can still send them. */
   private refused: SyncPatch[] = [];
   private accessError: CollabAccessError | null = null;
+  private serverVersion: RoomVersion | null = null;
+  private commentIdentity: CommentIdentity = "personal";
+  /** Oldest first. The server answers in order, so the first one is what it could not read. */
+  private unanswered: UnansweredOp[] = [];
+  private held: HeldEdits | null = null;
   private socket: WebSocket | null = null;
   private joined = false;
   private reconnectAttempt = 0;
@@ -459,6 +495,10 @@ export class CollabClient {
     this.unsyncedBackup = null;
     this.refused = [];
     this.accessError = null;
+    this.serverVersion = null;
+    this.commentIdentity = "personal";
+    this.unanswered = [];
+    this.held = null;
     this.status = config === null ? "local" : "syncing";
     this.emit();
   }
@@ -616,11 +656,9 @@ export class CollabClient {
     }
 
     if (this.joined) {
-      this.status = "syncing";
+      this.status = this.joinedStatus();
 
-      for (const patch of unclaimed.edits) {
-        this.sendMessage(ClientMessage.cases.PushPatch.make({ patch }));
-      }
+      if (this.held === null) for (const patch of unclaimed.edits) this.sendPatch(patch);
     }
 
     this.emit();
@@ -739,8 +777,9 @@ export class CollabClient {
     void this.persistTabQueue();
 
     if (this.joined && this.socket !== null && this.socket.readyState === WebSocket.OPEN) {
-      this.setStatus("syncing");
-      this.sendMessage(ClientMessage.cases.PushPatch.make({ patch }));
+      this.setStatus(this.joinedStatus());
+
+      if (this.held === null) this.sendPatch(patch);
     } else if (this.accessError === null) {
       this.setStatus("offline");
     }
@@ -753,12 +792,24 @@ export class CollabClient {
     this.commentHooks = hooks;
   }
 
-  /** Send an idempotent comment mutation if the room socket is currently joined. */
+  /**
+   * Send an idempotent comment mutation if the room socket is joined and the server can read it.
+   * A server closes the connection at anything it cannot read.
+   */
   sendCommentMutation(mutation: CommentMutation): boolean {
     if (!this.joined || this.socket === null || this.socket.readyState !== WebSocket.OPEN) {
       return false;
     }
 
+    if (this.serverVersion !== null && !canReadCommentAction(this.serverVersion, mutation.action)) {
+      return false;
+    }
+
+    this.unanswered.push({
+      kind: "comment",
+      opId: mutation.opId,
+      label: commentActionKind(mutation.action),
+    });
     this.sendMessage(ClientMessage.cases.PushComment.make({ mutation }));
 
     return true;
@@ -828,12 +879,15 @@ export class CollabClient {
       pendingCount: this.pending.length,
       lastSeq: this.lastSeq,
       storageWarning: this.storageWarning,
+      heldWarning: this.held?.warning ?? null,
+      serverVersion: this.serverVersion,
+      commentIdentity: this.commentIdentity,
       unsyncedBackup: this.unsyncedBackup,
-      joined: this.joined,
       unclaimedCount: this.unclaimedSent ? 0 : (this.tabStorage?.unclaimed?.edits.length ?? 0),
       accessError: this.accessError,
       needsSignIn: this.needsSignIn(),
       documentLoaded: this.confirmed !== null,
+      connected: this.joined,
     };
   }
 
@@ -863,8 +917,67 @@ export class CollabClient {
     for (const listener of this.listeners) listener();
   }
 
+  /** Status while connected to the room. */
+  private joinedStatus(): CollabStatus {
+    if (this.pending.length === 0) return "synced";
+
+    return this.held === null ? "syncing" : "held";
+  }
+
+  private sendPatch(patch: SyncPatch): void {
+    this.unanswered.push({
+      kind: "patch",
+      opId: patch.opId,
+      label: designChangeKinds(patch.ops),
+    });
+    this.sendMessage(ClientMessage.cases.PushPatch.make({ patch }));
+  }
+
+  /** The server read this operation and everything sent before it. */
+  private markAnswered(opId: OpId): void {
+    const index = this.unanswered.findIndex((item) => sameOpId(item.opId, opId));
+
+    if (index >= 0) this.unanswered.splice(0, index + 1);
+  }
+
+  /**
+   * The server could not read a message and is closing the connection. Sending the same message
+   * again would only repeat that, so a comment is dropped and design edits wait in this tab.
+   */
+  private handleUnreadable(): void {
+    const [refused] = this.unanswered;
+    this.unanswered = [];
+    this.joined = false;
+
+    if (refused === undefined) {
+      this.stopForUpdate({
+        code: "server_outdated",
+        title: "Server update needed",
+        message:
+          "This room's server runs an older version of Draftroom that cannot work with this one. Ask its owner to update it. Unsynced edits are kept.",
+      });
+
+      return;
+    }
+
+    const message = cannotShare(refused.label, this.serverVersion);
+
+    if (refused.kind === "comment") {
+      this.commentHooks?.onCommentRejected(refused.opId, "InvalidComment", message);
+    } else {
+      this.held = { from: refused.opId, serverVersion: this.serverVersion, warning: message };
+    }
+
+    this.setStatus("offline");
+  }
+
   private setStatus(next: CollabStatus): void {
-    if (this.status === next && this.snapshotCache.pendingCount === this.pending.length) return;
+    const unchanged =
+      this.status === next &&
+      this.snapshotCache.pendingCount === this.pending.length &&
+      this.snapshotCache.connected === this.joined;
+
+    if (unchanged) return;
     this.status = next;
     this.emit();
   }
@@ -880,6 +993,7 @@ export class CollabClient {
     }
 
     this.pending = [];
+    this.held = null;
     void this.persistTabQueue();
 
     return true;
@@ -960,20 +1074,15 @@ export class CollabClient {
     }
   }
 
-  /** Skipping a message this version cannot read would let the document drift from the room. */
-  private stopOutdated(): void {
-    this.accessError = {
-      code: "outdated",
-      title: "Update needed",
-      message:
-        "This room uses a newer version of Draftroom. Reload to continue. Unsynced edits are kept.",
-    };
+  /** Leave the room until one side is updated. */
+  private stopForUpdate(error: CollabAccessError): void {
+    this.accessError = error;
 
     // The queue stays saved, because the updated version can still send it.
     if (this.pending.length > 0 && this.confirmed !== null) {
       this.unsyncedBackup ??= {
         design: normalizeReplica(rebasePending(this.confirmed, this.pending)),
-        reason: this.accessError.message,
+        reason: error.message,
       };
     }
 
@@ -1032,7 +1141,7 @@ export class CollabClient {
     let ws: WebSocket;
 
     try {
-      ws = new WebSocket(config.wsUrl);
+      ws = new WebSocket(addRoomVersion(config.wsUrl));
     } catch {
       this.scheduleReconnect();
 
@@ -1040,6 +1149,7 @@ export class CollabClient {
     }
 
     this.socket = ws;
+    this.unanswered = [];
 
     ws.addEventListener("open", () => {
       if (this.socket !== ws) return;
@@ -1144,8 +1254,18 @@ export class CollabClient {
     const beforeLen = this.pending.length;
     this.pending = this.pending.filter((item) => !sameOpId(item.opId, confirmed.patch.opId));
     this.refused = this.refused.filter((item) => !sameOpId(item.opId, confirmed.patch.opId));
+    this.releaseHeld();
 
     return changed || this.pending.length !== beforeLen;
+  }
+
+  /** Stop holding edits once the refused one is gone. */
+  private releaseHeld(): void {
+    const { held } = this;
+
+    if (held !== null && !this.pending.some((item) => sameOpId(item.opId, held.from))) {
+      this.held = null;
+    }
   }
 
   /** Publish at once when idle. In a burst, publish every 50 ms instead of once per patch. */
@@ -1172,7 +1292,7 @@ export class CollabClient {
     if (this.confirmed !== null)
       this.handlers?.onRemoteReplica(rebasePending(this.confirmed, this.pending));
 
-    if (this.joined) this.status = this.pending.length === 0 ? "synced" : "syncing";
+    if (this.joined) this.status = this.joinedStatus();
     this.emit();
   }
 
@@ -1185,14 +1305,35 @@ export class CollabClient {
   private handleRawMessage(raw: string): void {
     const parsed = decodeServerMessage(raw);
 
+    // Skipping a message this version cannot read would let the document drift from the room.
     if (Option.isNone(parsed)) {
-      this.stopOutdated();
+      this.stopForUpdate({
+        code: "outdated",
+        title: "Update needed",
+        message:
+          "This room uses a newer version of Draftroom. Reload to continue. Unsynced edits are kept.",
+      });
 
       return;
     }
 
     ServerMessage.match(parsed.value, {
-      Welcome: ({ role, principalId, displayName, isAnonymous, seq, snapshot, patches, peers }) => {
+      Welcome: ({
+        role,
+        principalId,
+        displayName,
+        isAnonymous,
+        seq,
+        snapshot,
+        patches,
+        peers,
+        roomVersion = UNSTATED_ROOM_VERSION,
+        commentIdentity = "personal",
+      }) => {
+        // An updated server may read what the old one refused.
+        if (this.held !== null && this.held.serverVersion !== roomVersion) this.held = null;
+        this.serverVersion = roomVersion;
+        this.commentIdentity = commentIdentity;
         this.joined = true;
         this.reconnectAttempt = 0;
         this.role = role;
@@ -1246,15 +1387,18 @@ export class CollabClient {
         this.handlers?.onPeersSnapshot(peers);
 
         // Replay remaining unacknowledged pending patches in order.
+        const heldFrom = this.held?.from;
+
         for (const pendingPatch of this.pending) {
-          this.sendMessage(ClientMessage.cases.PushPatch.make({ patch: pendingPatch }));
+          if (heldFrom !== undefined && sameOpId(pendingPatch.opId, heldFrom)) break;
+          this.sendPatch(pendingPatch);
         }
 
         this.pingTimer = setInterval(() => {
           this.sendMessage(ClientMessage.cases.Ping.make({ t: Date.now() }));
         }, 8_000);
 
-        this.status = this.pending.length === 0 ? "synced" : "syncing";
+        this.status = this.joinedStatus();
         this.emit();
       },
       RoleChanged: ({ role, reason }) => {
@@ -1281,6 +1425,8 @@ export class CollabClient {
         this.emit();
       },
       PatchAccepted: ({ confirmed }) => {
+        this.markAnswered(confirmed.patch.opId);
+
         // A missed patch would diverge silently. Rejoining replays everything after `lastSeq`.
         if (confirmed.serverSeq > this.lastSeq + 1) {
           this.socket?.close();
@@ -1291,6 +1437,7 @@ export class CollabClient {
         if (this.applyConfirmedPatch(confirmed)) this.scheduleConfirmedFlush();
       },
       PatchRejected: ({ opId, reason }) => {
+        this.markAnswered(opId);
         const notice = rejectNotice(reason);
 
         if (reason === "Unauthorized" && this.confirmed !== null && this.pending.length > 0) {
@@ -1307,6 +1454,7 @@ export class CollabClient {
         }
 
         this.pending = this.pending.filter((item) => !sameOpId(item.opId, opId));
+        this.releaseHeld();
         void this.persistTabQueue();
 
         if (this.confirmed !== null) {
@@ -1314,10 +1462,12 @@ export class CollabClient {
           this.handlers?.onRemoteReplica(effective, notice);
         }
 
-        this.status = this.pending.length === 0 ? "synced" : "syncing";
+        this.status = this.joinedStatus();
         this.emit();
       },
       CommentsSync: ({ selfAuthorId, canComment, commentSeq, threads, events, ackedOpId }) => {
+        if (ackedOpId !== undefined) this.markAnswered(ackedOpId);
+
         this.commentHooks?.onCommentsSync({
           selfAuthorId,
           ...(canComment !== undefined && { canComment }),
@@ -1328,9 +1478,11 @@ export class CollabClient {
         });
       },
       CommentAccepted: ({ event }) => {
+        this.markAnswered(event.opId);
         this.commentHooks?.onCommentAccepted(event);
       },
       CommentRejected: ({ opId, reason, message }) => {
+        this.markAnswered(opId);
         this.commentHooks?.onCommentRejected(opId, reason, message);
       },
       PresenceSnapshot: ({ peers }) => {
@@ -1361,6 +1513,12 @@ export class CollabClient {
 
           this.status = "access-denied";
           this.emit();
+
+          return;
+        }
+
+        if (code === "InvalidMessage") {
+          this.handleUnreadable();
 
           return;
         }

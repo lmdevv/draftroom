@@ -106,6 +106,7 @@ it.effect(
         colorTokens: 2,
         numberVariables: 2,
         typographyTokens: 2,
+        themeTokens: 0,
         renamed: 0,
       });
       assert.deepEqual(design.themeModes, richSource.themeModes);
@@ -141,6 +142,7 @@ it.effect(
         colorTokens: 2,
         numberVariables: 2,
         typographyTokens: 2,
+        themeTokens: 0,
         renamed: 3,
       });
 

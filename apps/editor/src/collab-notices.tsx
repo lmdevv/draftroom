@@ -146,7 +146,7 @@ function UnclaimedEditsNotice({
   readonly comments: number;
   readonly onDismiss: () => void;
 }): ReactElement {
-  const { joined, role } = useSyncExternalStore(collab.subscribe, collab.getSnapshot);
+  const { connected, role } = useSyncExternalStore(collab.subscribe, collab.getSnapshot);
 
   const found = [
     ...(edits > 0 ? [counted(edits, "unsent edit")] : []),
@@ -192,7 +192,7 @@ function UnclaimedEditsNotice({
         <button
           type="button"
           className="share-btn share-btn-primary"
-          disabled={!joined || !canEditRole(role)}
+          disabled={!connected || !canEditRole(role)}
           onClick={() => {
             void collab.sendUnclaimedPatches();
             void commentStore.sendUnclaimedComments();

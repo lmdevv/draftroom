@@ -1,6 +1,13 @@
-import { Predicate } from "effect";
-import { isShaderFill, type FillPaint, type ImageFill, type Layer } from "./model.ts";
-import { gradientCss, isGradient, paintColor } from "./paint-css.ts";
+import { Predicate, Struct } from "effect";
+import {
+  blendModes,
+  isShaderFill,
+  type BlendMode,
+  type FillPaint,
+  type ImageFill,
+  type Layer,
+} from "./model.ts";
+import { gradientCss, isGradient, paintColor, type Gradient } from "./paint-css.ts";
 import type { ShaderFill } from "./shaders.ts";
 
 /** Pixel box a paint is rendered for. */
@@ -65,10 +72,11 @@ export function primaryIndex(layer: Layer) {
 
 /** CSS and the inspector both list the frontmost paint first. */
 export function orderedFills(layer: Layer): FillPaint[] {
-  const primary = {
+  const primary: FillPaint = {
     fill: layer.fill,
     fillEnabled: layer.fillEnabled ?? true,
     fillOpacity: layer.fillOpacity ?? 1,
+    ...(layer.fillBlendMode !== undefined && { fillBlendMode: layer.fillBlendMode }),
   };
 
   return layer.fillStack
@@ -113,6 +121,38 @@ export function paintSurface(
   return imageStyle(fill, fillOpacity);
 }
 
+/**
+ * CSS has Plus Lighter only for whole layers. A browser refuses a `background-blend-mode` list that
+ * names it, and the other paints would lose their modes too.
+ */
+function cssFillMode(mode: BlendMode = "normal"): BlendMode {
+  return mode === "plus-lighter" ? "normal" : mode;
+}
+
+/** The backmost visible paint has nothing to blend with. Returns -1 when every paint is hidden. */
+export function lowestVisibleFill(rows: readonly FillPaint[]): number {
+  return rows.findLastIndex((row) => row.fillEnabled);
+}
+
+/** Put a paint behind all others. The paint that was at the back keeps showing unblended. */
+export function addBackdropFill(layer: Layer, backdrop: ImageFill): Layer {
+  const primary = primaryIndex(layer);
+  const rows = orderedFills(layer);
+  const bottom = lowestVisibleFill(rows);
+
+  const cleared = rows.map((row, index) =>
+    index === bottom ? Struct.omit(row, ["fillBlendMode"]) : row,
+  );
+
+  return {
+    ...(primary === bottom ? Struct.omit(layer, ["fillBlendMode"]) : layer),
+    fillStack: {
+      above: cleared.slice(0, primary),
+      below: [...cleared.slice(primary + 1), { fill: backdrop, fillEnabled: true, fillOpacity: 1 }],
+    },
+  };
+}
+
 /** Composite visible paints from front to back into one CSS background. */
 export function stackSurface(
   rows: readonly FillPaint[],
@@ -121,21 +161,84 @@ export function stackSurface(
   primary?: number,
   variable?: string,
 ) {
-  const surfaces = rows.flatMap((row, index) =>
+  const entries = rows.flatMap((row, index) =>
     row.fillEnabled
-      ? [paintSurface(row, shader, size, index === primary ? variable : undefined)]
+      ? [
+          {
+            row,
+            surface: paintSurface(row, shader, size, index === primary ? variable : undefined),
+          },
+        ]
       : [],
   );
 
-  if (surfaces.length === 0) return { backgroundImage: "none" } as const;
+  if (entries.length === 0) return { backgroundImage: "none" } as const;
+
+  const modes = entries.map((entry, index) =>
+    index === entries.length - 1 ? "normal" : cssFillMode(entry.row.fillBlendMode),
+  );
+
+  const blended = modes.some((mode) => mode !== "normal");
 
   return {
-    backgroundImage: surfaces.map((item) => item.backgroundImage).join(", "),
-    backgroundSize: surfaces.map((item) => item.backgroundSize).join(", "),
-    backgroundOrigin: surfaces.map((item) => item.backgroundOrigin).join(", "),
+    backgroundImage: entries.map((item) => item.surface.backgroundImage).join(", "),
+    backgroundSize: entries.map((item) => item.surface.backgroundSize).join(", "),
+    backgroundOrigin: entries.map((item) => item.surface.backgroundOrigin).join(", "),
     backgroundPosition: "center",
     backgroundRepeat: "no-repeat",
+    ...(blended && { backgroundBlendMode: modes.join(", ") }),
   };
+}
+
+/** Modes that work between the paints of one layer. */
+export const fillBlendModes: readonly BlendMode[] = blendModes.filter(
+  (mode) => mode !== "plus-lighter",
+);
+
+const blendModeSet: ReadonlyMap<string, BlendMode> = new Map(
+  fillBlendModes.map((mode) => [mode, mode]),
+);
+
+/** Parse a comma-separated CSS `background-blend-mode` list into validated blend modes. */
+export function parseBackgroundBlendMode(raw: string): readonly BlendMode[] | undefined {
+  const trimmed = raw.trim();
+
+  if (trimmed === "") return undefined;
+  const result: BlendMode[] = [];
+
+  for (const part of trimmed.split(",")) {
+    const mode = blendModeSet.get(part.trim().toLowerCase());
+
+    if (mode === undefined) return undefined;
+    result.push(mode);
+  }
+
+  return result.length > 0 ? result : undefined;
+}
+
+/** Recognize a constant-color `linear-gradient(C, C)` used to layer solid colors in CSS backgrounds. */
+export function solidFromGradient(
+  gradient: Gradient,
+): { readonly color: string; readonly opacity: number } | undefined {
+  if (gradient.kind !== "linear" || gradient.angle !== 180 || gradient.mix !== undefined)
+    return undefined;
+
+  if (gradient.stops.length !== 2) return undefined;
+  const [first, second] = gradient.stops;
+
+  if (
+    first === undefined ||
+    second === undefined ||
+    first.position !== 0 ||
+    second.position !== 100 ||
+    first.hint !== undefined ||
+    second.hint !== undefined ||
+    first.color.toLowerCase() !== second.color.toLowerCase() ||
+    first.opacity !== second.opacity
+  )
+    return undefined;
+
+  return { color: first.color, opacity: first.opacity };
 }
 
 /** Keep paint ordering identical across canvas, raster, web and CSS token output. */

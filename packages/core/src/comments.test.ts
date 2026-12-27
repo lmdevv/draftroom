@@ -1,8 +1,9 @@
 import { assert, it } from "@effect/vitest";
-import { Effect, Schema } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 import {
   applyCommentAction,
   authorizeCommentAction,
+  canDeleteCommentThread,
   CommentAction,
   CommentAttachment,
   CommentAttachmentId,
@@ -12,10 +13,13 @@ import {
   createLayerCommentAnchor,
   filterAndSortCommentThreads,
   fromSheet,
+  getCommentThread,
   isCommentThreadUnread,
   isValidCommentAttachmentDataUrl,
   LayerId,
   layerLocalToWorld,
+  listCommentThreadAuthors,
+  listCommentThreads,
   MAX_ATTACHMENT_BYTES,
   MAX_COMMENT_BODY_LENGTH,
   newLayer,
@@ -675,5 +679,195 @@ it.effect(
 
       assert.isTrue(yield* Effect.isFailure(readDesignWithComments(corrupt)));
       assert.isTrue(yield* Effect.isFailure(readDesign(corrupt)));
+    }),
+);
+
+it.effect(
+  "enforces DeleteThread permissions, removes only the target thread, and blocks late replies",
+  () =>
+    Effect.gen(function* () {
+      const design = makeTwoPageDesign();
+      const page1 = PageId.make("page-1");
+      const t1 = CommentThreadId.make("t-del-1");
+      const t2 = CommentThreadId.make("t-keep-2");
+
+      const admin: CommentAuthorSnapshot = {
+        id: CommentAuthorId.make("admin-1"),
+        name: "Ada",
+        color: "#0f9d7a",
+      };
+
+      let threads = yield* applyCommentAction(
+        [],
+        alice,
+        1000,
+        CommentAction.cases.CreateThread.make({
+          threadId: t1,
+          messageId: CommentMessageId.make("m-1"),
+          anchor: { kind: "page", pageId: page1, x: 10, y: 20 },
+          body: "Thread to delete",
+          attachments: [],
+        }),
+      );
+
+      threads = yield* applyCommentAction(
+        threads,
+        bob,
+        1100,
+        CommentAction.cases.AddReply.make({
+          threadId: t1,
+          messageId: CommentMessageId.make("m-2"),
+          body: "Bob replied here",
+          attachments: [],
+        }),
+      );
+
+      threads = yield* applyCommentAction(
+        threads,
+        bob,
+        1200,
+        CommentAction.cases.CreateThread.make({
+          threadId: t2,
+          messageId: CommentMessageId.make("m-3"),
+          anchor: { kind: "page", pageId: page1, x: 40, y: 50 },
+          body: "Thread to keep",
+          attachments: [],
+        }),
+      );
+
+      const thread1 = threads[0];
+      const thread2 = threads[1];
+      assert.isDefined(thread1);
+      assert.isDefined(thread2);
+
+      // Author of first message (even if viewer) and admins may delete; non-author repliers/viewers/editors and anonymous visitors may not.
+      assert.isTrue(canDeleteCommentThread(thread1, alice.id, "viewer", true));
+      assert.isTrue(canDeleteCommentThread(thread1, alice.id, "editor", true));
+      assert.isTrue(canDeleteCommentThread(thread1, admin.id, "admin", true));
+      assert.isFalse(canDeleteCommentThread(thread1, bob.id, "viewer", true));
+      assert.isFalse(canDeleteCommentThread(thread1, bob.id, "editor", true));
+      assert.isFalse(canDeleteCommentThread(thread1, alice.id, "admin", false));
+
+      // Everyone with the same room token is one author, so replies may be somebody else's.
+      const quiet = { ...thread1, messages: [thread1.messages[0]] as const };
+      assert.isAbove(thread1.messages.length, 1);
+      assert.isFalse(canDeleteCommentThread(thread1, alice.id, "editor", true, "shared"));
+      assert.isTrue(canDeleteCommentThread(quiet, alice.id, "editor", true, "shared"));
+      assert.isFalse(canDeleteCommentThread(quiet, bob.id, "editor", true, "shared"));
+      assert.isTrue(canDeleteCommentThread(thread1, alice.id, "admin", true, "shared"));
+
+      const deleteT1 = CommentAction.cases.DeleteThread.make({ threadId: t1 });
+
+      // Non-author editor (who replied to the thread) is rejected.
+      const bobErr = yield* Effect.flip(
+        authorizeCommentAction(bob.id, "editor", threads, deleteT1),
+      );
+
+      assert.isTrue(Predicate.isTagged(bobErr, "CommentUnauthorizedError"));
+
+      // Non-author viewer is rejected.
+      const bobViewerErr = yield* Effect.flip(
+        authorizeCommentAction(bob.id, "viewer", threads, deleteT1),
+      );
+
+      assert.isTrue(Predicate.isTagged(bobViewerErr, "CommentUnauthorizedError"));
+
+      // Anonymous share-link visitor is rejected even if passing author id.
+      const anonErr = yield* Effect.flip(
+        authorizeCommentAction(alice.id, "viewer", threads, deleteT1, false),
+      );
+
+      assert.isTrue(Predicate.isTagged(anonErr, "CommentUnauthorizedError"));
+
+      // First-message author (even as viewer) and admin are allowed.
+      yield* authorizeCommentAction(alice.id, "viewer", threads, deleteT1);
+      yield* authorizeCommentAction(admin.id, "admin", threads, deleteT1);
+
+      // Applying DeleteThread removes the whole thread (including replies) and leaves other threads untouched.
+      const afterDelete = yield* applyCommentAction(threads, alice, 2000, deleteT1);
+      assert.deepEqual(
+        afterDelete.map((item) => item.id),
+        [t2],
+      );
+
+      // Deleting an already-deleted thread fails with CommentNotFoundError.
+      const repeatErr = yield* Effect.flip(applyCommentAction(afterDelete, alice, 2100, deleteT1));
+      assert.isTrue(Predicate.isTagged(repeatErr, "CommentNotFoundError"));
+
+      // Late reply to the deleted thread fails with CommentNotFoundError and cannot recreate it.
+      const lateReplyErr = yield* Effect.flip(
+        applyCommentAction(
+          afterDelete,
+          bob,
+          2200,
+          CommentAction.cases.AddReply.make({
+            threadId: t1,
+            messageId: CommentMessageId.make("m-late"),
+            body: "Late reply",
+            attachments: [],
+          }),
+        ),
+      );
+
+      assert.isTrue(Predicate.isTagged(lateReplyErr, "CommentNotFoundError"));
+
+      // MCP comment helpers must not list or return the deleted thread or its author.
+      const listed = listCommentThreads(design, afterDelete, {});
+      assert.strictEqual(listed["total"], 1);
+      const authors = listCommentThreadAuthors(design, afterDelete, {});
+      assert.strictEqual(authors["total"], 1);
+
+      const missingGet = yield* Effect.flip(
+        getCommentThread(design, afterDelete, { threadId: t1 }),
+      );
+
+      assert.isTrue(Predicate.isTagged(missingGet, "CommentThreadNotFound"));
+    }),
+);
+
+it.effect(
+  "lets a manual unread mark win even on a person's own thread while keeping numeric timestamps working",
+  () =>
+    Effect.gen(function* () {
+      const page1 = PageId.make("page-1");
+
+      const threads = yield* applyCommentAction(
+        [],
+        alice,
+        1000,
+        CommentAction.cases.CreateThread.make({
+          threadId: CommentThreadId.make("t-self"),
+          messageId: CommentMessageId.make("m-self"),
+          anchor: { kind: "page", pageId: page1, x: 10, y: 20 },
+          body: "Self note",
+          attachments: [],
+        }),
+      );
+
+      const thread = threads[0];
+      assert.isDefined(thread);
+
+      // Own-only thread never counts as unread from timestamps alone.
+      assert.isFalse(isCommentThreadUnread(thread, undefined, alice.id));
+      assert.isFalse(isCommentThreadUnread(thread, 0, alice.id));
+      assert.isFalse(
+        isCommentThreadUnread(thread, { lastReadAt: 5000, markedUnread: false }, alice.id),
+      );
+
+      // A manual unread mark wins even when all messages belong to selfAuthorId.
+      assert.isTrue(
+        isCommentThreadUnread(thread, { lastReadAt: 5000, markedUnread: true }, alice.id),
+      );
+
+      // For another person (Bob), legacy numeric timestamps and structured read states both work.
+      assert.isTrue(isCommentThreadUnread(thread, undefined, bob.id));
+      assert.isTrue(isCommentThreadUnread(thread, 500, bob.id));
+      assert.isFalse(isCommentThreadUnread(thread, 1000, bob.id));
+      assert.isFalse(
+        isCommentThreadUnread(thread, { lastReadAt: 1000, markedUnread: false }, bob.id),
+      );
+      assert.isTrue(
+        isCommentThreadUnread(thread, { lastReadAt: 1000, markedUnread: true }, bob.id),
+      );
     }),
 );

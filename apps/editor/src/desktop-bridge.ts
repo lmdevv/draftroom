@@ -927,7 +927,7 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   }, [design, comments.threads, path, dirty, conflict, ready, inRoom]);
 
   // The desktop app keeps the links to this room until the room can use them.
-  const { roomId, documentLoaded, joined } = collabState;
+  const { roomId, documentLoaded, connected } = collabState;
   const refused = collabState.accessError !== null;
 
   useEffect(() => {
@@ -935,8 +935,8 @@ export function useDesktop(design: DesignFile, actions: EditorActions) {
   }, [roomId, documentLoaded, refused, linksWaiting]);
 
   useEffect(() => {
-    if (offers.length > 0 && (joined || refused)) void offerNextLink();
-  }, [offers, joined, refused]);
+    if (offers.length > 0 && (connected || refused)) void offerNextLink();
+  }, [offers, connected, refused]);
 
   useEffect(() => setOffers([]), [roomId]);
 

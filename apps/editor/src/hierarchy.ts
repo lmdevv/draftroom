@@ -103,9 +103,34 @@ export function relativePose(
 }
 
 type Drop = {
-  readonly moving: Iterable<LayerId>;
-  readonly snap: (position: Point) => Point;
+  readonly moving?: Iterable<LayerId>;
+  readonly snap?: (position: Point) => Point;
+  readonly before?: LayerId | null;
 };
+
+function editableTarget(
+  layers: ReadonlyMap<LayerId, Layer>,
+  id: LayerId,
+  parent: LayerId | null,
+  allowSameParent: boolean,
+): Layer | undefined {
+  if (!allowSameParent) return movableLayer(layers, id, parent);
+  const source = layers.get(id);
+
+  if (source === undefined || source.locked || source.hidden) return undefined;
+
+  for (let cursor of [source.parent, parent]) {
+    while (cursor !== null) {
+      const frame = layers.get(cursor);
+
+      if (frame?.kind !== "Frame" || frame.locked || frame.hidden || cursor === id)
+        return undefined;
+      cursor = frame.parent;
+    }
+  }
+
+  return source;
+}
 
 /** The grabbed layer determines when a drag crosses a parent boundary and how the set snaps. */
 export function relocate(
@@ -115,28 +140,60 @@ export function relocate(
   delta: Point,
   drop?: Drop,
 ): Extract<Command, { kind: "reparent" }> | null {
-  const grabbed = movableLayer(scene.byId, id, parent);
+  const grabbed = editableTarget(scene.byId, id, parent, drop?.before !== undefined);
 
   if (grabbed === undefined) return null;
 
   const anchor = relativePose(scene, grabbed, parent, delta);
-  const snapped = drop?.snap(anchor) ?? anchor;
+  const snapped = drop?.snap?.(anchor) ?? anchor;
   const dx = snapped.x - anchor.x;
   const dy = snapped.y - anchor.y;
   const placements = new Map<LayerId, ReparentPlacement>();
-  placements.set(id, { ...freezeFill(grabbed), ...anchor, x: snapped.x, y: snapped.y });
+  const placedAnchor = { ...anchor, x: snapped.x, y: snapped.y };
+  placements.set(
+    id,
+    grabbed.parent === parent ? placedAnchor : { ...freezeFill(grabbed), ...placedAnchor },
+  );
+
+  const ancestors = new Set(ancestry(scene, parent).map((frame) => frame.id));
 
   for (const other of drop?.moving ?? []) {
     if (other === id) continue;
     const item = scene.byId.get(other);
 
-    if (item === undefined) return null;
+    if (item === undefined || item.locked || item.hidden || ancestors.has(other)) return null;
     const pose = relativePose(scene, item, parent, delta);
     const placed = { ...pose, x: pose.x + dx, y: pose.y + dy };
     placements.set(other, item.parent === parent ? placed : { ...freezeFill(item), ...placed });
   }
 
-  return { kind: "reparent", parent, placements };
+  return drop?.before === undefined
+    ? { kind: "reparent", parent, placements }
+    : { kind: "reparent", parent, placements, before: drop.before };
+}
+
+/**
+ * Move layer list rows to another place in the tree, keeping them where they are on the canvas.
+ * Without a sibling to go before, a row that is already in the parent keeps its place.
+ */
+export function moveRows(
+  scene: Scene,
+  rows: readonly Layer[],
+  parent: LayerId | null,
+  before?: LayerId | null,
+): Extract<Command, { kind: "reparent" }> | null {
+  // A row that is already in the parent cannot start a move into it.
+  const anchor = rows.find((row) => row.parent !== parent) ?? rows[0];
+
+  if (anchor === undefined) return null;
+
+  return relocate(
+    scene,
+    anchor.id,
+    parent,
+    { x: 0, y: 0 },
+    { moving: rows.map((row) => row.id), ...(before !== undefined && { before }) },
+  );
 }
 
 /** A raster includes the full outer stroke and outline, rotated about the original layer center. */

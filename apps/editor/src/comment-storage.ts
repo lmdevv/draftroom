@@ -7,6 +7,7 @@ import {
   CommentThread,
   CommentThreadId,
   RoomId,
+  type CommentThreadReadState,
 } from "@draftroom/core";
 import type { FileId } from "./file-directory.ts";
 import {
@@ -24,7 +25,10 @@ import { legacyRoomServers } from "./share-client.ts";
 
 const LOCAL_COMMENTS_KEY = "draftroom.local-comments.v1";
 
+/** Holds numbers only. Older builds drop the reads of every file when they meet anything else. */
 const READ_STATE_KEY = "draftroom.comment-reads.v1";
+
+const UNREAD_MARKS_KEY = "draftroom.comment-unread-marks.v1";
 
 const RoomCommentsRecord = Schema.Struct({
   server: Schema.NonEmptyString,
@@ -66,11 +70,14 @@ const LocalCommentsMapSchema = Schema.fromJsonString(
   Schema.Record(Schema.NonEmptyString, Schema.Array(CommentThread)),
 );
 
+const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
 const ReadStateMapSchema = Schema.fromJsonString(
-  Schema.Record(
-    Schema.NonEmptyString,
-    Schema.Record(Schema.NonEmptyString, Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
-  ),
+  Schema.Record(Schema.NonEmptyString, Schema.Record(Schema.NonEmptyString, NonNegativeInt)),
+);
+
+const UnreadMarksSchema = Schema.fromJsonString(
+  Schema.Record(Schema.NonEmptyString, Schema.Array(CommentThreadId)),
 );
 
 const decodeLocalCommentsMap = Schema.decodeUnknownOption(LocalCommentsMapSchema);
@@ -80,6 +87,10 @@ const encodeLocalCommentsMap = Schema.encodeSync(LocalCommentsMapSchema);
 const decodeReadStateMap = Schema.decodeUnknownOption(ReadStateMapSchema);
 
 const encodeReadStateMap = Schema.encodeSync(ReadStateMapSchema);
+
+const decodeUnreadMarks = Schema.decodeUnknownOption(UnreadMarksSchema);
+
+const encodeUnreadMarks = Schema.encodeSync(UnreadMarksSchema);
 
 /** Persistence backend for collaborative room comment snapshots and offline mutation queues. */
 export type CommentStorageBackend = RoomDatabase<RoomCommentsRecord, CommentMutation>;
@@ -173,26 +184,74 @@ export async function openCommentTabStorage(
   };
 }
 
-function readAllLocalComments(): Record<string, readonly CommentThread[]> {
-  if (!("localStorage" in globalThis)) return {};
+/** Saved comments of every local file, or null when storage has none or cannot be read. */
+function readAllLocalComments(): Record<string, readonly CommentThread[]> | null {
+  if (!("localStorage" in globalThis)) return null;
 
   try {
     const raw = globalThis.localStorage.getItem(LOCAL_COMMENTS_KEY);
 
-    if (raw === null) return {};
-    const parsed = decodeLocalCommentsMap(raw);
-
-    return Option.isSome(parsed) ? parsed.value : {};
+    return raw === null ? null : Option.getOrNull(decodeLocalCommentsMap(raw));
   } catch {
-    return {};
+    return null;
   }
 }
 
 /** Load locally saved comment threads for a standalone file (stored outside document state). */
 export function loadLocalFileComments(fileId: FileId): readonly CommentThread[] {
+  return readAllLocalComments()?.[fileId] ?? [];
+}
+
+const encodeThread = Schema.encodeSync(Schema.fromJsonString(CommentThread));
+
+/** One file's threads after taking over what other tabs changed. */
+type MergedLocalComments = {
+  /** The threads in storage. */
+  readonly stored: readonly CommentThread[];
+  /** The threads this tab shows. */
+  readonly threads: readonly CommentThread[];
+};
+
+/**
+ * Bring in what other tabs saved for this file since this tab last did. `base` holds the threads as
+ * this tab last loaded or saved them, and `mine` as it shows them now. They differ only after a
+ * failed save. Then this tab's own changes stay, except in a thread that another tab deleted.
+ */
+export function mergeLocalFileComments(
+  fileId: FileId,
+  base: readonly CommentThread[],
+  mine: readonly CommentThread[],
+): MergedLocalComments {
   const all = readAllLocalComments();
 
-  return all[fileId] ?? [];
+  // Cleared or unreadable storage says nothing about what other tabs did.
+  if (all === null) return { stored: base, threads: mine };
+  const baseById = new Map(base.map((thread) => [thread.id, thread]));
+
+  // Keep the known object of an unchanged thread, so that object identity shows what changed.
+  const stored = (all[fileId] ?? []).map((saved) => {
+    const before = baseById.get(saved.id);
+
+    return before !== undefined && encodeThread(before) === encodeThread(saved) ? before : saved;
+  });
+
+  const storedById = new Map(stored.map((thread) => [thread.id, thread]));
+  const mineIds = new Set(mine.map((thread) => thread.id));
+
+  const kept = mine.flatMap((thread) => {
+    const before = baseById.get(thread.id);
+
+    if (before === undefined) return [thread];
+    const saved = storedById.get(thread.id);
+
+    if (saved === undefined) return [];
+
+    return [before === thread ? saved : thread];
+  });
+
+  const added = stored.filter((thread) => !mineIds.has(thread.id) && !baseById.has(thread.id));
+
+  return { stored, threads: [...kept, ...added] };
 }
 
 /** Persist local comment threads for one standalone file without touching document storage. */
@@ -205,15 +264,14 @@ export function saveLocalFileComments(
   }
 
   try {
-    const all = { ...readAllLocalComments() };
+    const all = new Map(Object.entries(readAllLocalComments() ?? {}));
 
-    if (threads.length === 0) {
-      delete all[fileId];
-    } else {
-      all[fileId] = threads;
-    }
-
-    globalThis.localStorage.setItem(LOCAL_COMMENTS_KEY, encodeLocalCommentsMap(all));
+    if (threads.length === 0) all.delete(fileId);
+    else all.set(fileId, threads);
+    globalThis.localStorage.setItem(
+      LOCAL_COMMENTS_KEY,
+      encodeLocalCommentsMap(Object.fromEntries(all)),
+    );
 
     return { ok: true };
   } catch (error) {
@@ -224,24 +282,28 @@ export function saveLocalFileComments(
   }
 }
 
-/** Load per-thread last-read timestamps for a room or local file scope. */
-export function loadCommentReadState(scope: string): ReadonlyMap<CommentThreadId, number> {
+function readStored<A>(key: string, decode: (raw: string) => Option.Option<A>): A | null {
+  const raw = globalThis.localStorage.getItem(key);
+
+  return raw === null ? null : Option.getOrNull(decode(raw));
+}
+
+/** Load per-thread read state (last-read timestamp + manual unread mark) for a room or local file scope. */
+export function loadCommentReadState(
+  scope: string,
+): ReadonlyMap<CommentThreadId, CommentThreadReadState> {
   if (!("localStorage" in globalThis)) return new Map();
 
   try {
-    const raw = globalThis.localStorage.getItem(READ_STATE_KEY);
+    const reads = readStored(READ_STATE_KEY, decodeReadStateMap)?.[scope] ?? {};
+    const map = new Map<CommentThreadId, CommentThreadReadState>();
 
-    if (raw === null) return new Map();
-    const parsed = decodeReadStateMap(raw);
+    for (const [id, lastReadAt] of Object.entries(reads)) {
+      map.set(CommentThreadId.make(id), { lastReadAt, markedUnread: false });
+    }
 
-    if (Option.isNone(parsed)) return new Map();
-    const entries = parsed.value[scope];
-
-    if (entries === undefined) return new Map();
-    const map = new Map<CommentThreadId, number>();
-
-    for (const [id, ts] of Object.entries(entries)) {
-      map.set(CommentThreadId.make(id), ts);
+    for (const id of readStored(UNREAD_MARKS_KEY, decodeUnreadMarks)?.[scope] ?? []) {
+      map.set(id, { lastReadAt: map.get(id)?.lastReadAt ?? 0, markedUnread: true });
     }
 
     return map;
@@ -250,26 +312,42 @@ export function loadCommentReadState(scope: string): ReadonlyMap<CommentThreadId
   }
 }
 
-/** Save per-thread last-read timestamps for a room or local file scope. */
+/**
+ * Save the read state of one thread, or forget it with `null`. Other threads keep what is stored,
+ * because another tab may have changed them.
+ */
 export function saveCommentReadState(
   scope: string,
-  map: ReadonlyMap<CommentThreadId, number>,
+  threadId: CommentThreadId,
+  state: CommentThreadReadState | null,
 ): void {
   if (!("localStorage" in globalThis)) return;
 
   try {
-    const raw = globalThis.localStorage.getItem(READ_STATE_KEY);
-    const parsed = raw === null ? Option.none() : decodeReadStateMap(raw);
+    const reads = readStored(READ_STATE_KEY, decodeReadStateMap) ?? {};
+    const { [threadId]: _previous, ...otherReads } = reads[scope] ?? {};
 
-    const existing: Record<string, Record<string, number>> = Option.isSome(parsed)
-      ? { ...parsed.value }
-      : {};
+    globalThis.localStorage.setItem(
+      READ_STATE_KEY,
+      encodeReadStateMap({
+        ...reads,
+        [scope]:
+          state === null
+            ? otherReads
+            : { ...otherReads, [threadId]: Math.max(0, Math.floor(state.lastReadAt)) },
+      }),
+    );
 
-    const nextScope: Record<string, number> = {};
+    const marks = readStored(UNREAD_MARKS_KEY, decodeUnreadMarks) ?? {};
+    const others = (marks[scope] ?? []).filter((id) => id !== threadId);
 
-    for (const [id, ts] of map.entries()) nextScope[id] = Math.max(0, Math.floor(ts));
-    existing[scope] = nextScope;
-    globalThis.localStorage.setItem(READ_STATE_KEY, encodeReadStateMap(existing));
+    globalThis.localStorage.setItem(
+      UNREAD_MARKS_KEY,
+      encodeUnreadMarks({
+        ...marks,
+        [scope]: state?.markedUnread === true ? [...others, threadId] : others,
+      }),
+    );
   } catch {
     // Unread indicator persistence is best-effort.
   }

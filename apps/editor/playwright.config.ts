@@ -21,6 +21,8 @@ export default defineConfig({
   use: {
     baseURL,
     viewport: { width: 1440, height: 900 },
+    // A failure that only happens in CI leaves its steps behind.
+    trace: process.env.CI === undefined ? "off" : "retain-on-failure",
     launchOptions: existsSync(system)
       ? { args: launchArgs, executablePath: system }
       : { args: launchArgs },

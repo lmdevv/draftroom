@@ -678,4 +678,48 @@ describe("figma kiwi translation through shared converter", () => {
     await Effect.runPromise(Effect.result(importFigmaArchive(archive, ids())));
     expect(performance.now() - started).toBeLessThan(3_000);
   });
+
+  it("preserves per-fill blend modes from Figma binary clipboard paints", async () => {
+    const html = buildFigmaClipboardHtml({
+      message: {
+        type: "NODE_CHANGES",
+        nodeChanges: [
+          doc,
+          page,
+          {
+            guid: { sessionID: 4, localID: 1 },
+            parentIndex: { guid: page.guid, position: "!" },
+            type: "RECTANGLE",
+            name: "MultiBlend",
+            size: { x: 100, y: 60 },
+            transform: identity,
+            fillPaints: [
+              {
+                type: "SOLID",
+                color: { r: 0.5, g: 0.75, b: 1, a: 1 },
+                visible: true,
+                blendMode: "NORMAL",
+              },
+              {
+                type: "SOLID",
+                color: { r: 1, g: 0.5, b: 0.5, a: 1 },
+                visible: true,
+                blendMode: "MULTIPLY",
+              },
+            ],
+          },
+        ],
+      },
+    });
+
+    const archive = await Effect.runPromise(decodeFigmaClipboardHtml(html));
+    const { design, omissions } = await Effect.runPromise(importFigmaArchive(archive, ids()));
+    expect(omissions).toEqual([]);
+    const rect = design.pages[0].layers[0];
+    expect(rect?.fill).toBe("#ff8080");
+    expect(rect?.fillBlendMode).toBe("multiply");
+    expect(rect?.fillStack?.below).toEqual([
+      { fill: "#80bfff", fillEnabled: true, fillOpacity: 1 },
+    ]);
+  });
 });

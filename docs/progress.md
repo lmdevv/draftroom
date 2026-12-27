@@ -694,7 +694,7 @@ The artwork bar creates images, GIFs and SVGs through OpenRouter, with the selec
 
 ## Editing several layers and number fields
 
-A stack has a grid of nine cells for its alignment, and a double-click on a cell spreads the children out. A text that is left empty is removed. N and Shift+N follow the artboards row by row, and Alt distances follow the rules measured in Paper. The inspector edits every selected layer at once and shows a dash where values differ. A label under the selection shows its size. Rectangles and ellipses can be switched without losing their corners. Frame settings still need a single selected frame, and mixed fills or shadows can only be replaced as a set. A component instance can override its text, fill, visibility, type style and opacity. Its border, corners, outline and shadows follow the main component. Number fields accept sums, percentages, units and changes such as `+10`, and X and Y of a rotated layer are its turned corner, as measured in Paper. Tests cover [several layers](../apps/editor/e2e/multi-inspector.spec.ts), [the size label](../apps/editor/e2e/selection-size.spec.ts), [the switch](../apps/editor/e2e/shape-switch.spec.ts) and [number fields](../apps/editor/e2e/number-fields.spec.ts).
+A stack has a grid of nine cells for its alignment, and a double-click on a cell spreads the children out. A text that is left empty is removed. N and Shift+N follow the artboards row by row, and Alt distances follow the rules measured in Paper. The inspector edits every selected layer at once and shows a dash where values differ. A label under the selection shows its size. Rectangles and ellipses can be switched without losing their corners. Frame settings still need a single selected frame, and mixed fills or shadows can only be replaced as a set. A component instance can override its text, fill, visibility, type style, opacity, border, corners, outline, shadows, filters and layout, and can follow a number variable or theme token of its own. Its size follows the main component. An override that stops fitting, such as separate corners on an ellipse, waits until it fits again. Number fields accept sums, percentages, units and changes such as `+10`, and X and Y of a rotated layer are its turned corner, as measured in Paper. Tests cover [several layers](../apps/editor/e2e/multi-inspector.spec.ts), [the size label](../apps/editor/e2e/selection-size.spec.ts), [the switch](../apps/editor/e2e/shape-switch.spec.ts) and [number fields](../apps/editor/e2e/number-fields.spec.ts).
 
 ## Text layout and shadow types
 
@@ -726,11 +726,27 @@ The open text editor has its own undo: one step per burst of typing or per forma
 
 Selecting a layer opens the layer list as far as that layer, and **Collapse all** keeps the selected branch open. Each page remembers its selection. Dashed lines show the sides a selected layer is pinned to. Page dividers can be dragged and duplicated, and the page list folds. The [comparison](comparisons/2026-12-27-layer-list-and-pages.md) has the measurements. Tests cover [the layer list](../apps/editor/e2e/folding.spec.ts), [pages](../apps/editor/e2e/pages.spec.ts) and [pins](../apps/editor/e2e/flow.spec.ts).
 
+The desktop app can also set up Antigravity and fx. The MCP panel has three example prompts to copy. A [comparison](comparisons/2026-12-27-shaders-components-and-generation.md) covers shaders, components, pasted HTML, generated artwork and connecting an agent.
+
+Copied code matches the canvas and pastes back with its vectors, pictures and text. Live shaders are skipped on paste, and a frame smaller than its padding still looks different.
+
+## Tokens, fills and comments in shared rooms
+
+The Theme tab has the 11 token types of Tailwind CSS 4, and a layer or an instance can link its values to them. An instance refuses a token for its width, because its size follows the main component.
+
+Each fill has its own blend mode and keeps its identity in a shared room, so two people can reorder, add, remove and recolor fills at once. A single fill offers 16 modes. Plus Lighter stays for whole layers, because CSS cannot apply it between fills. A border can hide one side and keep its values. An instance's changed fill is still one value in a room.
+
+A comment thread can be deleted, marked as unread and linked to. People who share a room link can delete a thread only while it has no replies. Apps and servers now state a room version, so each knows what the other can read. Update a server before its apps. Raise `ROOM_VERSION` with every new message, field or operation.
+
+A pasted drawing stays outside the page's document, so nothing in it can run or load. A middle click on Linux no longer pastes the selected text onto the canvas.
+
+Layers can be dropped at a place inside a stack and dragged and renamed in the layer list. Several layers keep their list order, a loose layer joins a stack only when the dragged one does, and a drop between grid cells goes before the next cell. `stack-drops.spec.ts` and `layer-list-drag-rename.spec.ts` cover it.
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
 
-1. Close the gaps that the audit found on 2026-12-27: component overrides, theme token types, the missing MCP tools, short copied code, a blend mode for each fill, hidden border sides, relative sizes and stretch pins. See [the gap audit](gap-audit.md).
+1. Close the gaps that the audit found on 2026-12-27: relative sizes and stretch pins. See [the gap audit](gap-audit.md).
 2. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
 
 On 2026-12-26 the owner decided that selection changes stay out of undo, that different quick edits stay separate steps, and that the current defaults stay: agent sign-ins do not expire, Google Fonts are on, new files use version 2 and the desktop app recognizes approved agents by name.
