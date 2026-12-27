@@ -9,15 +9,13 @@ import {
   colorSpaceOf,
   isTypeMetric,
   newLayer,
-  parseBackgroundBlendMode,
   parseFilterCss,
-  solidFromGradient,
-  splitTopLevel,
   type BasicAlign,
   type Border,
   type BorderEdge,
   type Fill,
   type FillPaint,
+  type GradientBox,
   type Layer,
   type LayerId,
   type Point,
@@ -26,6 +24,7 @@ import {
 } from "@draftroom/core";
 import { parseRadius } from "./corners.ts";
 import { inline } from "./html-tags.ts";
+import { importBackgrounds } from "./import-backgrounds.ts";
 import { importGradient } from "./import-gradient.ts";
 import { importColor, importShadows, importStroke } from "./import-paint.ts";
 import { importSvg } from "./import-svg.ts";
@@ -118,6 +117,8 @@ export type SnapshotStyle = {
   readonly backgroundImage: string;
   readonly backgroundBlendMode?: string;
   readonly backgroundSize: string;
+  readonly backgroundPosition: string;
+  readonly backgroundRepeat: string;
   readonly backgroundClip: string;
   readonly borderTopWidth: string;
   readonly borderTopStyle: string;
@@ -894,55 +895,28 @@ function borderInsetsOf(border: Border | undefined) {
   return borderInsets(border);
 }
 
-type SnapshotBackgroundResult = {
-  readonly paints: readonly FillPaint[] | undefined;
-  readonly invalidBlend: boolean;
-};
-
-function parseSnapshotBackgrounds(
-  rawImage: string,
-  rawBlendMode: string | undefined,
-  box: { readonly width: number; readonly height: number },
-): SnapshotBackgroundResult {
-  const blendTrimmed = (rawBlendMode ?? "").trim();
-
-  const modes =
-    blendTrimmed === "" || blendTrimmed.toLowerCase() === "normal"
-      ? undefined
-      : parseBackgroundBlendMode(blendTrimmed);
-
-  const invalidBlend =
-    blendTrimmed !== "" && blendTrimmed.toLowerCase() !== "normal" && modes === undefined;
-
-  const trimmed = rawImage.trim();
-
-  if (trimmed === "" || trimmed === "none") return { paints: undefined, invalidBlend };
-  const parts = splitTopLevel(trimmed, ",");
-
-  if (parts === undefined || parts.length === 0) return { paints: undefined, invalidBlend };
-
-  if (parts.length === 1 && modes === undefined) return { paints: undefined, invalidBlend };
-  const paints: FillPaint[] = [];
-
-  for (const [index, part] of parts.entries()) {
-    const gradient = importGradient(part, box);
-
-    if (gradient === undefined) return { paints: undefined, invalidBlend };
-    const flat = solidFromGradient(gradient);
-
-    const basePaint: FillPaint =
-      flat === undefined
-        ? { fill: gradient, fillEnabled: true, fillOpacity: 1 }
-        : { fill: flat.color, fillEnabled: true, fillOpacity: flat.opacity };
-
-    const mode = modes === undefined ? undefined : modes[index % modes.length];
-
-    paints.push(
-      mode !== undefined && mode !== "normal" ? { ...basePaint, fillBlendMode: mode } : basePaint,
-    );
-  }
-
-  return { paints, invalidBlend };
+/** The capture holds one embedded picture per element. */
+function snapshotBackgrounds(
+  style: SnapshotStyle,
+  asset: SnapshotImageAsset | undefined,
+  overColor: boolean,
+  box: GradientBox,
+) {
+  return importBackgrounds(
+    {
+      image: style.backgroundImage,
+      blendMode: style.backgroundBlendMode ?? "",
+      size: style.backgroundSize,
+      position: style.backgroundPosition,
+      repeat: style.backgroundRepeat,
+    },
+    {
+      overColor,
+      box,
+      loadImage: (url) =>
+        asset !== undefined && asset.src === url ? decodeImageFill(asset, "cover") : undefined,
+    },
+  );
 }
 
 function resolveCornerRadius(raw: string, reference: number): number | undefined {
@@ -1475,15 +1449,36 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       : { color: "#ffffff", opacity: 1 };
 
   const rootBox = { width: rootWidth, height: rootHeight };
+  const bodyColor = isOpaqueOrVisibleSolid(bodyBgColor) ? bodyBgColor : undefined;
+
+  const bodyBackgrounds = snapshotBackgrounds(
+    body.style,
+    body.backgroundAsset,
+    bodyColor !== undefined,
+    rootBox,
+  );
+
+  const bodyPaint = bodyBackgrounds.paints?.[0];
   const bodyGradient = importGradient(body.style.backgroundImage, rootBox);
   const htmlGradient = importGradient(doc.htmlBackgroundImage, rootBox);
 
   const bodyBgImage =
-    body.backgroundAsset !== undefined
+    body.backgroundAsset !== undefined && bodyBackgrounds.paints === undefined
       ? decodeImageFill(body.backgroundAsset, imageFitFromBackgroundSize(body.style.backgroundSize))
       : undefined;
 
-  const rootPrimaryPaint: Fill = bodyBgImage ?? bodyGradient ?? htmlGradient ?? pageSolid.color;
+  const bodyFill =
+    bodyBackgrounds.paints === undefined ? (bodyBgImage ?? bodyGradient) : bodyPaint?.fill;
+
+  if (
+    bodyBackgrounds.skipped ||
+    (bodyFill === undefined && !["", "none"].includes(body.style.backgroundImage))
+  )
+    addOmission(omissions, "unsupported backgrounds");
+
+  if (bodyBackgrounds.invalidBlend) addOmission(omissions, "unsupported blend modes");
+
+  const rootPrimaryPaint: Fill = bodyFill ?? htmlGradient ?? pageSolid.color;
   const rootType = snapshotType(body.style);
   const rootBorder = snapshotBorder(body.style, rootType.current);
 
@@ -1511,18 +1506,17 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       body.style.overflow === "scroll" || body.style.overflow === "auto" ? "scroll" : "hidden",
   };
 
-  if (Predicate.isString(rootPrimaryPaint) && pageSolid.opacity < 1)
+  if (bodyPaint !== undefined) rootLayer = { ...rootLayer, ...bodyPaint };
+  else if (Predicate.isString(rootPrimaryPaint) && pageSolid.opacity < 1)
     rootLayer = { ...rootLayer, fillOpacity: pageSolid.opacity };
 
-  if (!Predicate.isString(rootPrimaryPaint) && isOpaqueOrVisibleSolid(bodyBgColor)) {
-    rootLayer = {
-      ...rootLayer,
-      fillStack: {
-        above: [],
-        below: [{ fill: bodyBgColor.color, fillEnabled: true, fillOpacity: bodyBgColor.opacity }],
-      },
-    };
-  }
+  const rootBelow: FillPaint[] = bodyBackgrounds.paints?.slice(1) ?? [];
+
+  if (bodyColor !== undefined && (bodyFill !== undefined || htmlGradient !== undefined))
+    rootBelow.push({ fill: bodyColor.color, fillEnabled: true, fillOpacity: bodyColor.opacity });
+
+  if (rootBelow.length > 0)
+    rootLayer = { ...rootLayer, fillStack: { above: [], below: rootBelow } };
 
   if (rootBorder.border !== undefined) rootLayer = { ...rootLayer, border: rootBorder.border };
 
@@ -1677,13 +1671,17 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         height: rawHeight - insets.top - insets.bottom,
       };
 
-      const multiBg = parseSnapshotBackgrounds(
-        style.backgroundImage,
-        style.backgroundBlendMode,
+      const multiBg = snapshotBackgrounds(
+        style,
+        node.backgroundAsset,
+        solid !== undefined && style.backgroundClip !== "text",
         bgBox,
       );
 
       if (multiBg.invalidBlend) addOmission(omissions, "unsupported blend modes");
+
+      if (multiBg.skipped || multiBg.failedImage !== undefined)
+        addOmission(omissions, "unsupported backgrounds");
 
       // CSS paints a gradient inside the border, so its pixel sizes count from there.
       const gradient =
@@ -1692,7 +1690,7 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const rasterFill =
         node.image !== undefined
           ? decodeImageFill(node.image, imageFitFromObjectFit(style.objectFit))
-          : node.backgroundAsset !== undefined
+          : node.backgroundAsset !== undefined && multiBg.paints === undefined
             ? decodeImageFill(
                 node.backgroundAsset,
                 imageFitFromBackgroundSize(style.backgroundSize),
@@ -2084,6 +2082,8 @@ function readComputedStyle(style: CSSStyleDeclaration): SnapshotStyle {
     backgroundImage: style.backgroundImage,
     backgroundBlendMode: style.backgroundBlendMode,
     backgroundSize: style.backgroundSize,
+    backgroundPosition: style.backgroundPosition,
+    backgroundRepeat: style.backgroundRepeat,
     backgroundClip: style.backgroundClip,
     borderTopWidth: style.borderTopWidth,
     borderTopStyle: style.borderTopStyle,

@@ -249,7 +249,7 @@ test("three text paints clip to letters, remain editable and travel together in 
   await expect(field(page, "Edit on canvas")).not.toHaveCSS("color", "rgba(0, 0, 0, 0)");
   await field(page, "Edit on canvas").fill("Channel");
   await field(page, "Edit on canvas").press("Control+Enter");
-  // The layer was named after its words, so its name follows them.
+  // The layer is named after its text.
   const renamed = page.locator('[data-name="Channel"]');
   await expect(renamed).toHaveText("Channel");
   await expect(renamed).toHaveCSS("background-image", before);

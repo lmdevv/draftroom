@@ -11,7 +11,6 @@ import {
   sliceTextRuns,
   SafeUrl,
   Typography,
-  type BlendMode,
   type FillPaint,
   type ImageFill,
   type TextRun,
@@ -24,16 +23,12 @@ import {
   copyLayers,
   indexBranches,
   newLayer,
-  parseBackgroundBlendMode,
   parseFilterCss,
   parseLayerTransformCss,
-  solidFromGradient,
-  splitTopLevel,
   transformOriginShift,
   type BasicAlign,
   variantValue,
   type DesignFile,
-  type GradientBox,
   type Layer,
   type LayerId,
   type Point,
@@ -42,6 +37,7 @@ import {
   type TextLayout,
 } from "@draftroom/core";
 import { importColor, importShadows } from "./import-paint.ts";
+import { importBackgrounds } from "./import-backgrounds.ts";
 import { importGradient } from "./import-gradient.ts";
 import {
   extractCssBackgroundUrl,
@@ -286,142 +282,14 @@ function backgroundSizeToImageFit(value: string): ImageFill["fit"] {
   return "cover";
 }
 
-type ImportedCssStack = {
-  readonly fill: Layer["fill"];
-  readonly fillEnabled: boolean;
-  readonly fillOpacity: number;
-  readonly fillBlendMode?: BlendMode;
-  readonly fillStack?: NonNullable<Layer["fillStack"]>;
-};
-
-type ImportedBackgroundResult = {
-  readonly stack: ImportedCssStack | undefined;
-  readonly usedSolid: boolean;
-  readonly invalidBlend: boolean;
-  readonly failedImages: readonly string[];
-};
-
-const emptyFailedImages: readonly string[] = [];
-
-const emptyCssBackgrounds: ImportedBackgroundResult = {
-  stack: undefined,
-  usedSolid: false,
-  invalidBlend: false,
-  failedImages: emptyFailedImages,
-};
-
-/** Parse multi-layer CSS `background-image` + `background-blend-mode` + `background-color` into fills. */
-function importCssBackgrounds(options: {
-  readonly rawImage: string;
-  readonly rawBlendMode: string;
-  readonly rawSize: string;
-  readonly solid: { readonly color: string; readonly opacity: number } | undefined;
-  readonly clippedText: boolean;
-  readonly gradientBox: GradientBox | undefined;
-  readonly images: ReadonlyMap<string, ResolvedRemoteImage> | undefined;
-}): ImportedBackgroundResult {
-  const blendTrimmed = options.rawBlendMode.trim();
-
-  const modes =
-    blendTrimmed === "" || blendTrimmed.toLowerCase() === "initial"
-      ? undefined
-      : parseBackgroundBlendMode(blendTrimmed);
-
-  const invalidBlend =
-    blendTrimmed !== "" && blendTrimmed.toLowerCase() !== "initial" && modes === undefined;
-
-  const trimmed = options.rawImage.trim();
-
-  if (trimmed === "" || trimmed === "none" || trimmed === "initial") {
-    return { stack: undefined, usedSolid: false, invalidBlend, failedImages: [] };
-  }
-
-  const parts = splitTopLevel(trimmed, ",");
-
-  if (parts === undefined || parts.length === 0) {
-    return { stack: undefined, usedSolid: false, invalidBlend, failedImages: [] };
-  }
-
-  const includeSolid = !options.clippedText && options.solid !== undefined;
-
-  if (parts.length === 1 && !includeSolid && modes === undefined) {
-    return { stack: undefined, usedSolid: false, invalidBlend, failedImages: [] };
-  }
-
-  const sizeParts = splitTopLevel(options.rawSize.trim(), ",") ?? [options.rawSize];
-  const paints: FillPaint[] = [];
-  const failedImages: string[] = [];
-
-  for (const [index, part] of parts.entries()) {
-    const mode = modes === undefined ? undefined : modes[index % modes.length];
-    const gradient = importGradient(part, options.gradientBox);
-
-    if (gradient !== undefined) {
-      const flat = solidFromGradient(gradient);
-
-      const basePaint: FillPaint =
-        flat === undefined
-          ? { fill: gradient, fillEnabled: true, fillOpacity: 1 }
-          : { fill: flat.color, fillEnabled: true, fillOpacity: flat.opacity };
-
-      paints.push(
-        mode !== undefined && mode !== "normal" ? { ...basePaint, fillBlendMode: mode } : basePaint,
-      );
-      continue;
-    }
-
-    const bgUrl = extractCssBackgroundUrl(part);
-
-    if (bgUrl !== undefined) {
-      const resolved = options.images?.get(bgUrl);
-
-      if (resolved?.ok === true) {
-        const fit = backgroundSizeToImageFit(sizeParts[index % sizeParts.length] ?? "");
-
-        const basePaint: FillPaint = {
-          fill: { ...resolved.fill, fit },
-          fillEnabled: true,
-          fillOpacity: 1,
-        };
-
-        paints.push(
-          mode !== undefined && mode !== "normal"
-            ? { ...basePaint, fillBlendMode: mode }
-            : basePaint,
-        );
-        continue;
-      }
-
-      failedImages.push(imageUrlLabel(bgUrl));
-
-      return { stack: undefined, usedSolid: false, invalidBlend, failedImages };
-    }
-
-    return { stack: undefined, usedSolid: false, invalidBlend, failedImages };
-  }
-
-  if (!options.clippedText && options.solid !== undefined) {
-    paints.push({
-      fill: options.solid.color,
-      fillEnabled: true,
-      fillOpacity: options.solid.opacity,
-    });
-  }
-
+/** Turn paints, front to back, into the fill fields of a layer. */
+function stackPaints(paints: readonly FillPaint[], colorBelow: FillPaint | undefined) {
   const [first, ...below] = paints;
 
-  if (first === undefined)
-    return { stack: undefined, usedSolid: false, invalidBlend, failedImages };
+  if (first === undefined) return undefined;
+  const rows = colorBelow === undefined ? below : [...below, colorBelow];
 
-  return {
-    stack: {
-      ...first,
-      ...(below.length > 0 && { fillStack: { above: [], below } }),
-    },
-    usedSolid: includeSolid,
-    invalidBlend,
-    failedImages,
-  };
+  return { ...first, ...(rows.length > 0 && { fillStack: { above: [], below: rows } }) };
 }
 
 const placeholderBorder: NonNullable<Layer["border"]> = {
@@ -845,30 +713,44 @@ function parse(
         ? undefined
         : background?.color;
 
+    const colorBelow =
+      style.backgroundClip === "text" || solid === undefined || background === undefined
+        ? undefined
+        : { fill: solid, fillEnabled: true, fillOpacity: background.opacity };
+
     const cssBackgrounds =
       stack || image || shader || img
-        ? emptyCssBackgrounds
-        : importCssBackgrounds({
-            rawImage: style.backgroundImage,
-            rawBlendMode: inlineStyleValue(element, "background-blend-mode"),
-            rawSize: style.backgroundSize,
-            solid:
-              solid !== undefined && background !== undefined
-                ? { color: solid, opacity: background.opacity }
-                : undefined,
-            clippedText: style.backgroundClip === "text",
-            gradientBox,
-            images,
-          });
+        ? undefined
+        : importBackgrounds(
+            {
+              image: style.backgroundImage,
+              blendMode: inlineStyleValue(element, "background-blend-mode"),
+              size: style.backgroundSize,
+              position: style.backgroundPosition,
+              repeat: style.backgroundRepeat,
+            },
+            {
+              overColor: colorBelow !== undefined,
+              box: gradientBox,
+              loadImage: (url) => {
+                const resolved = images?.get(url);
 
-    const cssStack = cssBackgrounds.stack;
+                return resolved?.ok === true ? resolved.fill : undefined;
+              },
+            },
+          );
 
-    if (cssBackgrounds.invalidBlend) skipped = true;
+    const cssPaints = cssBackgrounds?.paints;
+    const cssStack = cssPaints === undefined ? undefined : stackPaints(cssPaints, colorBelow);
 
-    for (const failedName of cssBackgrounds.failedImages) failedImages.push(failedName);
+    if (cssBackgrounds?.invalidBlend === true || cssBackgrounds?.skipped === true) skipped = true;
+
+    const failedImage = cssBackgrounds?.failedImage;
+
+    if (failedImage !== undefined) failedImages.push(labelName ?? imageUrlLabel(failedImage));
 
     const gradient =
-      stack || image || shader || cssStack
+      stack || image || shader || cssPaints !== undefined
         ? undefined
         : importGradient(style.backgroundImage, gradientBox);
 
@@ -895,10 +777,16 @@ function parse(
     }
 
     let remoteBgFill: ImageFill | undefined;
-    let bgFailed = cssBackgrounds.failedImages.length > 0;
+    let bgFailed = failedImage !== undefined;
 
     const bgUrl =
-      !img && !stack && !image && !shader && !cssStack && gradient === undefined
+      !img &&
+      !stack &&
+      !image &&
+      !shader &&
+      cssPaints === undefined &&
+      failedImage === undefined &&
+      gradient === undefined
         ? extractCssBackgroundUrl(style.backgroundImage)
         : undefined;
 
@@ -1118,7 +1006,8 @@ function parse(
       (backgroundPaint !== undefined &&
         !img &&
         remoteBgFill === undefined &&
-        ((solid !== undefined && !cssBackgrounds.usedSolid) || clippedPaint !== plain)) ||
+        ((solid !== undefined && (cssStack === undefined || colorBelow === undefined)) ||
+          clippedPaint !== plain)) ||
       imported.skipped ||
       (style.padding !== "" && pixels(style.padding) === undefined) ||
       (style.transform !== "" && style.transform !== "none" && parsedTransform === undefined) ||
