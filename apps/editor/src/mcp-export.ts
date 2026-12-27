@@ -1,7 +1,15 @@
-import { Effect, Schema } from "effect";
+import { Effect, Predicate, Schema } from "effect";
 import { Base64 } from "effect/encoding";
-import type { ExportFormat, ExportMimeType, Layer, PageId, ReplyAttachment } from "@draftroom/core";
-import { exportLayer } from "./export-layer.ts";
+import {
+  assignExportFileNames,
+  type ExportFormat,
+  type ExportMimeType,
+  type Layer,
+  type LayerExportFormat,
+  type PageId,
+  type ReplyAttachment,
+} from "@draftroom/core";
+import { exportLayer, exportOptionsFromRow, type ExportOptions } from "./export-layer.ts";
 import { exportVideo } from "./export-video.ts";
 import type { Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
@@ -14,12 +22,12 @@ const maxMcpExportBytes = 24 * 1024 * 1024;
 /** Formats currently produced by Draftroom's inspector export pipeline. */
 const supportedExportFormats = ["png", "jpg", "jpeg", "webp", "avif", "svg", "pdf", "mp4"] as const;
 
-/** Typed error for unsupported export formats, size limit overflows, or encoding failures. */
+/** Typed error for unsupported formats, missing saved rows, size limits, or encoding failures. */
 class McpExportError extends Schema.TaggedError<
   McpExportError,
   { readonly brand: unique symbol }
 >()("McpExportError", {
-  code: Schema.Literals(["UnsupportedFormat", "ExportTooLarge", "ExportFailed"]),
+  code: Schema.Literals(["UnsupportedFormat", "ExportTooLarge", "ExportFailed", "NoSavedExports"]),
   message: Schema.String,
   format: Schema.optionalKey(Schema.String),
   maxBytes: Schema.optionalKey(Schema.Int),
@@ -34,23 +42,30 @@ type ExportTarget = {
 
 type ExportArgs = Extract<ReadCall, { readonly name: "export" }>["arguments"];
 
-function mimeForFormat(format: Exclude<ExportFormat, "webm">): ExportMimeType {
+/** One file to produce, in the order of the reply. */
+type ExportJob = {
+  readonly target: ExportTarget;
+  readonly options: ExportOptions;
+  readonly fileName?: string;
+};
+
+function mimeForFormat(format: ExportOptions["format"]): ExportMimeType {
   switch (format) {
     case "png":
-      return "image/png";
-    case "jpg":
     case "jpeg":
-      return "image/jpeg";
     case "webp":
-      return "image/webp";
     case "avif":
-      return "image/avif";
+      return `image/${format}`;
     case "svg":
       return "image/svg+xml";
     case "pdf":
       return "application/pdf";
-    case "mp4":
-      return "video/mp4";
+    case "html":
+    case "css":
+      return `text/${format}`;
+    case "tsx":
+    case "tailwind":
+      return "text/plain";
   }
 
   return format satisfies never;
@@ -71,33 +86,95 @@ const blobToBase64 = Effect.fn("mcp.export.blobToBase64")(function* (blob: Blob)
 
 function layerExportOptions(
   format: Exclude<ExportFormat, "webm" | "mp4">,
-  scale: 1 | 2 | 3,
   args: ExportArgs,
-) {
+): ExportOptions {
   switch (format) {
     case "svg":
-      return { format: "svg" } as const;
+      return { format: "svg" };
     case "pdf":
       return {
         format: "pdf",
         quality: args.pdfQuality ?? "high",
         resample: args.pdfResampling ?? true,
-      } as const;
+      };
     case "jpg":
     case "jpeg":
-      return { format: "jpeg", scale } as const;
+      return { format: "jpeg", scale: args.scale ?? 1 };
     case "png":
     case "webp":
     case "avif":
-      return { format, scale } as const;
+      return { format, scale: args.scale ?? 1 };
   }
 
   return format satisfies never;
 }
 
+/** The part of a file's description that depends on its format. */
+function describeOptions(node: Layer, options: ExportOptions) {
+  const bounds = exportBounds(node);
+  const size = { width: Math.max(1, bounds.width), height: Math.max(1, bounds.height) };
+
+  switch (options.format) {
+    case "png":
+    case "jpeg":
+    case "webp":
+    case "avif":
+      return {
+        ...imageDimensions(bounds, options.scale),
+        ...(Predicate.isNumber(options.scale) && { scale: options.scale }),
+      };
+    case "pdf":
+      return { ...size, pdfQuality: options.quality, pdfResampling: options.resample ?? true };
+    case "svg":
+      return size;
+    case "html":
+    case "css":
+    case "tsx":
+    case "tailwind":
+      return {};
+  }
+
+  return options satisfies never;
+}
+
+/** Turn the rows saved on each node into files, named as the inspector names its downloads. */
+const savedJobs = Effect.fn("mcp.export.savedJobs")(function* (targets: readonly ExportTarget[]) {
+  const without = targets.filter(({ node }) => (node.exports ?? []).length === 0);
+
+  if (targets.length === 0 || without.length > 0)
+    return yield* new McpExportError({
+      code: "NoSavedExports",
+      message:
+        (targets.length === 0
+          ? "No visible layer in this file has saved exports."
+          : "These nodes have no saved exports: " +
+            without.map(({ node }) => node.id).join(", ") +
+            ".") + " Save rows with set_exports, or pass a format.",
+    });
+
+  const rows = targets.flatMap((target) =>
+    (target.node.exports ?? []).map((row) => ({ target, row })),
+  );
+
+  const names = assignExportFileNames(
+    rows.map(({ target, row }) => ({
+      layerName: target.node.name,
+      suffix: row.suffix,
+      format: row.format,
+    })),
+  );
+
+  return rows.map(({ target, row }, index): ExportJob => {
+    const options = exportOptionsFromRow(row);
+    const fileName = names[index];
+
+    return fileName === undefined ? { target, options } : { target, options, fileName };
+  });
+});
+
 /** Enforce the total raw byte budget across all exported assets in one MCP `export` call. */
 export function checkExportSize(
-  format: ExportFormat,
+  format: LayerExportFormat | ExportFormat,
   totalBytes: number,
   maxBytes: number = maxMcpExportBytes,
 ): Effect.Effect<void, McpExportError> {
@@ -139,84 +216,78 @@ export const exportNodesForMcp = Effect.fn("mcp.exportNodes")(function* (
     });
   }
 
-  const format = args.format;
-  const scale = args.scale ?? 1;
-  const mimeType = mimeForFormat(format);
   const exports: Schema.JsonObject[] = [];
   const attachments: ReplyAttachment[] = [];
   let totalBytes = 0;
 
-  for (const { node, scene, pageId } of targets) {
-    const bounds = exportBounds(node);
+  const attach = Effect.fn("mcp.export.attach")(function* (
+    { node, pageId }: ExportTarget,
+    file: { readonly name: string; readonly blob: Blob; readonly missingFonts: readonly string[] },
+    format: LayerExportFormat | ExportFormat,
+    mimeType: ExportMimeType,
+    details: Readonly<Record<string, Schema.Json>>,
+  ) {
+    totalBytes += file.blob.size;
+    yield* checkExportSize(format, totalBytes, maxBytes);
 
-    if (format === "mp4") {
-      const duration = args.durationSeconds ?? 3;
-      const fps = args.fps ?? 30;
-      const video = yield* exportVideo(scene, node, { scale, duration, fps });
+    attachments.push({ mimeType, data: yield* blobToBase64(file.blob), name: file.name });
+    exports.push({
+      nodeId: node.id,
+      pageId,
+      name: file.name,
+      format,
+      mimeType,
+      byteLength: file.blob.size,
+      ...details,
+      ...(file.missingFonts.length > 0 && { missingFonts: [...file.missingFonts] }),
+    });
+  });
 
-      totalBytes += video.blob.size;
-      yield* checkExportSize(format, totalBytes, maxBytes);
+  const { format } = args;
 
-      const encoded = yield* blobToBase64(video.blob);
+  if (format === "mp4") {
+    for (const target of targets) {
+      const video = yield* exportVideo(target.scene, target.node, {
+        scale: args.scale ?? 1,
+        duration: args.durationSeconds ?? 3,
+        fps: args.fps ?? 30,
+      });
 
-      attachments.push({ mimeType, data: encoded, name: video.name });
-      exports.push({
-        nodeId: node.id,
-        pageId,
-        name: video.name,
-        format,
-        mimeType,
-        byteLength: video.blob.size,
+      yield* attach(target, video, format, "video/mp4", {
         width: video.width,
         height: video.height,
         durationSeconds: video.duration,
         fps: video.fps,
         frameCount: video.frameCount,
         codec: video.codec,
-        ...(video.missingFonts.length > 0 && { missingFonts: [...video.missingFonts] }),
       });
-      continue;
     }
+  } else {
+    const jobs =
+      format === undefined
+        ? yield* savedJobs(targets)
+        : targets.map((target): ExportJob => ({
+            target,
+            options: layerExportOptions(format, args),
+          }));
 
-    const request = layerExportOptions(format, scale, args);
-    const exported = yield* exportLayer(scene, node, request);
-    totalBytes += exported.blob.size;
-    yield* checkExportSize(format, totalBytes, maxBytes);
+    for (const { target, options, fileName } of jobs) {
+      const exported = yield* exportLayer(target.scene, target.node, options, fileName);
+      const warnings = "warnings" in exported ? exported.warnings : [];
 
-    const encoded = yield* blobToBase64(exported.blob);
-
-    const dims =
-      format === "svg" || format === "pdf"
-        ? { width: Math.max(1, bounds.width), height: Math.max(1, bounds.height) }
-        : imageDimensions(bounds, scale);
-
-    const warnings = "warnings" in exported ? exported.warnings : undefined;
-
-    attachments.push({ mimeType, data: encoded, name: exported.name });
-    exports.push({
-      nodeId: node.id,
-      pageId,
-      name: exported.name,
-      format,
-      mimeType,
-      byteLength: exported.blob.size,
-      width: dims.width,
-      height: dims.height,
-      ...(format !== "svg" && format !== "pdf" && { scale }),
-      ...(format === "pdf" && {
-        pdfQuality: args.pdfQuality ?? "high",
-        pdfResampling: args.pdfResampling ?? true,
-      }),
-      ...(warnings !== undefined && warnings.length > 0 && { warnings: [...warnings] }),
-      ...(exported.missingFonts.length > 0 && { missingFonts: [...exported.missingFonts] }),
-    });
+      yield* attach(target, exported, format ?? options.format, mimeForFormat(options.format), {
+        ...describeOptions(target.node, options),
+        ...(warnings.length > 0 && { warnings: [...warnings] }),
+      });
+    }
   }
 
   const [first, ...rest] = attachments;
 
   const data: Schema.JsonObject = {
-    format,
-    mimeType,
+    ...(format === undefined
+      ? { savedExports: true }
+      : { format, mimeType: exports[0]?.mimeType ?? null }),
     totalBytes,
     exports,
   };

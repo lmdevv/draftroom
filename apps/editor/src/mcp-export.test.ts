@@ -1,5 +1,5 @@
-import { LayerId } from "@draftroom/core";
-import { Effect, Predicate } from "effect";
+import { LayerId, ToolCall } from "@draftroom/core";
+import { Effect, Predicate, Schema } from "effect";
 import { expect, it } from "vitest";
 import { checkExportSize, exportNodesForMcp } from "./mcp-export.ts";
 
@@ -32,4 +32,29 @@ it("enforces the output byte limit with a typed ExportTooLarge error", async () 
     expect(err.maxBytes).toBe(2048);
     expect(err.actualBytes).toBe(4096);
   }
+});
+
+it("takes saved rows or a format, never both", () => {
+  const accepts = Schema.is(ToolCall);
+  const call = (args: Schema.JsonObject) => accepts({ name: "export", arguments: args });
+
+  expect(call({ savedExports: true })).toBe(true);
+  expect(call({ savedExports: true, nodeId: "card" })).toBe(true);
+  expect(call({ savedExports: true, nodeIds: ["card", "photo"] })).toBe(true);
+  expect(call({ format: "png", nodeId: "card" })).toBe(true);
+
+  expect(call({ savedExports: true, nodeId: "card", format: "png" })).toBe(false);
+  expect(call({ savedExports: true, scale: 2 })).toBe(false);
+  expect(call({ savedExports: false, nodeId: "card" })).toBe(false);
+  expect(call({ format: "png" })).toBe(false);
+  expect(call({ nodeId: "card" })).toBe(false);
+});
+
+it("says how to save rows when the file has none", async () => {
+  const err = await Effect.runPromise(
+    exportNodesForMcp([], { savedExports: true }).pipe(Effect.flip),
+  );
+
+  expect(err).toMatchObject({ code: "NoSavedExports" });
+  expect(err.message).toContain("set_exports");
 });

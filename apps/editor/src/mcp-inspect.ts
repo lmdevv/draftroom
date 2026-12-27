@@ -140,6 +140,21 @@ function renderedStyles(element: HTMLElement | undefined, otherStyles?: OtherSty
   };
 }
 
+/** Every layer with saved export rows that is not inside a hidden branch, in page order. */
+function savedExportIds(design: DesignFile): readonly LayerId[] {
+  return design.pages.flatMap(({ layers }) => {
+    const hidden = new Set<LayerId>();
+    const ids: LayerId[] = [];
+
+    for (const layer of layers) {
+      if (layer.hidden || (layer.parent !== null && hidden.has(layer.parent))) hidden.add(layer.id);
+      else if ((layer.exports ?? []).length > 0) ids.push(layer.id);
+    }
+
+    return ids;
+  });
+}
+
 /** Resolve all IDs against a single file revision and retain the caller's order. */
 export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view: Inspection) {
   const { design, stage, camera, selection } = view;
@@ -314,9 +329,8 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       return yield* exportNodesForMcp([], call.arguments);
     }
 
-    const ids =
-      call.arguments.nodeIds ??
-      (call.arguments.nodeId !== undefined ? [call.arguments.nodeId] : []);
+    const { nodeId, nodeIds } = call.arguments;
+    const ids = nodeIds ?? (nodeId === undefined ? savedExportIds(design) : [nodeId]);
 
     const active = activePage(design);
 

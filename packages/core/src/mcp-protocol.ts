@@ -64,6 +64,9 @@ export const ExportMimeType = Schema.Literals([
   "image/svg+xml",
   "application/pdf",
   "video/mp4",
+  "text/html",
+  "text/css",
+  "text/plain",
 ]);
 
 /** Validated attachment MIME type. */
@@ -217,7 +220,8 @@ const fontFamilyQuery = Schema.Struct({
 const exportQuery = Schema.Struct({
   nodeId: Schema.optionalKey(LayerId),
   nodeIds: Schema.optionalKey(boundedNodeIds(20)),
-  format: ExportFormat,
+  format: Schema.optionalKey(ExportFormat),
+  savedExports: Schema.optionalKey(Schema.Literal(true)),
   scale: Schema.optionalKey(Schema.Literals([1, 2, 3])),
   durationSeconds: Schema.optionalKey(
     Schema.Finite.check(Schema.isBetween({ minimum: 0.25, maximum: 60 })),
@@ -225,7 +229,17 @@ const exportQuery = Schema.Struct({
   fps: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 60 }))),
   pdfQuality: Schema.optionalKey(PdfQuality),
   pdfResampling: Schema.optionalKey(Schema.Boolean),
-}).check(Schema.makeFilter((args) => (args.nodeId !== undefined) !== (args.nodeIds !== undefined)));
+}).check(
+  Schema.makeFilter((args) => {
+    if (args.nodeId !== undefined && args.nodeIds !== undefined) return false;
+
+    // A saved row holds its own format and options, so options from the call would be ignored.
+    if (args.savedExports === true)
+      return Object.keys(args).every((key) => ["savedExports", "nodeId", "nodeIds"].includes(key));
+
+    return args.format !== undefined && (args.nodeId ?? args.nodeIds) !== undefined;
+  }),
+);
 
 const jsxQuery = Schema.Struct({
   nodeId: LayerId,
@@ -288,7 +302,7 @@ export const tools = [
   ),
   tool(
     "export",
-    "Export one or more visible nodes as png, jpg, webp, avif, svg, pdf, or mp4 and return the data directly to the agent without writing to disk. Supply nodeId or nodeIds (up to 20). Supports scale (1, 2, 3), durationSeconds and fps for mp4, and pdfQuality/pdfResampling for pdf. Output size is bounded; unsupported formats such as webm are refused with a typed error.",
+    "Export one or more visible nodes as png, jpg, webp, avif, svg, pdf, or mp4 and return the data directly to the agent without writing to disk. Supply nodeId or nodeIds (up to 20). Supports scale (1, 2, 3), durationSeconds and fps for mp4, and pdfQuality/pdfResampling for pdf. Or set savedExports true instead of a format to export every row saved on those nodes with set_exports, using each row's own format, size, suffix and options; omit nodeId and nodeIds to export every visible layer in the file that has saved rows. Fails with NoSavedExports when there are none. Output size is bounded; unsupported formats such as webm are refused with a typed error.",
     exportQuery,
   ),
   tool(
@@ -863,10 +877,13 @@ function attachmentBlock(attachment: ReplyAttachment) {
   )
     return { type: "image" as const, mimeType: attachment.mimeType, data: attachment.data };
 
-  const fallbackByMime: Record<"application/pdf" | "image/svg+xml" | "video/mp4", string> = {
+  const fallbackByMime: Record<typeof attachment.mimeType, string> = {
     "application/pdf": "artboards.pdf",
     "image/svg+xml": "export.svg",
     "video/mp4": "export.mp4",
+    "text/html": "export.html",
+    "text/css": "export.css",
+    "text/plain": "export.tsx",
   };
 
   const fallbackName = fallbackByMime[attachment.mimeType];

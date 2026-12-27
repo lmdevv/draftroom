@@ -275,6 +275,8 @@ Pass a single `nodeId` from any page to `get_screenshot` for a PNG, `get_fill_im
 
 Call `export` with `nodeId` or `nodeIds` (up to 20) and `format` (`png`, `jpg`, `jpeg`, `webp`, `avif`, `svg`, `pdf`, or `mp4`) to receive rendered binary or vector data directly in the MCP reply without writing to disk. Total output size is bounded (24 MiB), and unsupported formats such as `webm` return a typed `UnsupportedFormat` error.
 
+To use the export rows saved on a layer in the inspector or with `set_exports`, pass `"savedExports": true` instead of a `format`. Each row keeps its own format, size, suffix and options. Leave out `nodeId` and `nodeIds` to export every visible layer in the file that has saved rows. The call fails with `NoSavedExports` if a requested layer, or the whole file, has none. Cancelling an `export` call or closing the client stops the work in the tab.
+
 Call `export_combined_pdf` to export the selected artboards, or supply `nodeIds` from one or more pages. Use visible top-level frames. The default order follows document pages, then the top edge and left edge of each artboard. To put the cover first regardless of its canvas position, pass `{"nodeIds":["cover","detail"],"order":"request","scale":2}` with your own IDs.
 
 The first MCP content block embeds an `application/pdf` resource. Decode `resource.blob` from base64 to save the PDF. The structured result lists each page’s `nodeId`, `pageId`, name, width and height in CSS pixels. Each PDF page contains a lossless raster of the artwork, including the lettering. One CSS pixel occupies 0.75 PDF points. Use `scale` 1 (default), 2 or 3 to increase image resolution while keeping the physical size fixed.
