@@ -129,7 +129,7 @@ Escape now closes one menu level at a time when the mouse opened the submenu. It
 - Escape cancels a drag in Draftroom. In Paper, Escape during a scripted Option-drag did not. Draftroom keeps its rule because nothing is lost by it.
 - Undo restores a selection as its own step in Paper. The owner decided to keep Draftroom's rule.
 - A stack that an agent empties through a hosted server, without a browser, keeps its last saved size. The server cannot measure the size on screen. The same happens when an undo in a shared room empties a stack that another member changed in the meantime.
-- A gradient in Paper mixes its colors in OKLAB or OKLCH, has a midpoint between two stops and can space its stops evenly. A radial one has a width and a height, and starts as a circle that fits the layer. Draftroom has none of these yet.
+- Gradients now mix in OKLAB or OKLCH, have midpoints and radial sizes, and can space their stops evenly. Two details differ when the kind changes. Paper remembers the angle and length of the line while a gradient is radial. Draftroom keeps the length and goes back to 180°. When a turned gradient that covers only part of a wide layer becomes radial, its stops keep their positions instead of spreading to 0% and 100%.
 
 ## Not compared
 

@@ -117,6 +117,21 @@ test("linked branches follow structural edits through nested components and acro
   await expect(page.locator(".camera .copy")).toHaveText("Bus");
 });
 
+test("the saved exports of an instance reset without its other overrides", async ({ page }) => {
+  await open(page);
+  await create(page);
+  await showTab(page, "Design");
+  await button(page, "Add export").click();
+  await field(page, "opacity").fill("60");
+  await field(page, "opacity").press("Enter");
+  await showTab(page, "Components");
+  await page.getByRole("button", { name: /^Reset exports/ }).click();
+  await expect(page.getByRole("button", { name: /^Reset exports/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Reset opacity/ })).toBeVisible();
+  await showTab(page, "Design");
+  await expect(field(page, "Export 1 format")).toHaveCount(0);
+});
+
 test("overrides survive unrelated edits, reload and individual or complete reset", async ({
   page,
 }) => {

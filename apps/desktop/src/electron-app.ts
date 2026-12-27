@@ -32,11 +32,13 @@ import {
   type PersistedRoomTab,
 } from "./collab-servers.ts";
 import { electronDialogs, type DialogProvider } from "./dialogs.ts";
+import { nextExportPath, startExportBatch, type ExportBatch } from "./export-batch.ts";
 import { startDesktop } from "./host.ts";
 import {
   decodeCommandPayload,
   decodeConfirmPayload,
   decodeDialogPathPayload,
+  decodeExportFinished,
   decodeOpenExternalPayload,
   decodePrepareCollabServerPayload,
   decodePrintPdfPayload,
@@ -300,6 +302,7 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
   );
 
   const tabsByWebContentsId = new Map<number, TabEntry>();
+  const exportBatches = new WeakMap<Electron.WebContents, ExportBatch>();
   const windowsByWebContentsId = new Map<number, DesktopWindow>();
   const pendingReloadFlushes = new Map<string, () => void>();
   const pendingContinuations = new Map<string, StoredContinuation>();
@@ -1335,6 +1338,8 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     ipcMain.removeHandler(desktopIpcChannels.openExternal);
     ipcMain.removeHandler(desktopIpcChannels.chooseOpenFile);
     ipcMain.removeHandler(desktopIpcChannels.chooseSaveFile);
+    ipcMain.removeHandler(desktopIpcChannels.chooseExportFolder);
+    ipcMain.removeAllListeners(desktopIpcChannels.exportFinished);
     ipcMain.removeHandler(desktopIpcChannels.confirm);
     ipcMain.removeHandler(desktopIpcChannels.printPdf);
     ipcMain.removeHandler(desktopIpcChannels.mcpSetup);
@@ -1444,6 +1449,30 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
         Effect.catchTag("SchemaError", () => Effect.succeed({ path: null, overwrite: false })),
       ),
     );
+  });
+
+  ipcMain.handle(desktopIpcChannels.chooseExportFolder, async (event) => {
+    if (navigationDecision(event.sender.getURL(), host.origin) !== "allow") return false;
+    const { sender } = event;
+    const tab = tabsByWebContentsId.get(sender.id);
+    const parent = tab?.window.win ?? BrowserWindow.fromWebContents(sender) ?? undefined;
+    const folder = Option.getOrUndefined(await Effect.runPromise(dialogs.chooseFolder(parent)));
+
+    if (folder === undefined) return false;
+    exportBatches.set(sender, startExportBatch(folder));
+
+    return true;
+  });
+
+  ipcMain.on(desktopIpcChannels.exportFinished, (event, payload: Schema.Json) => {
+    const batch = exportBatches.get(event.sender);
+    const finished = Option.getOrUndefined(decodeExportFinished(payload));
+
+    // The last files can still be on their way here.
+    if (batch === undefined || finished === undefined) return;
+
+    if (batch.saved >= finished.files) exportBatches.delete(event.sender);
+    else batch.expected = finished.files;
   });
 
   ipcMain.handle(desktopIpcChannels.confirm, async (event, payload: Schema.Json) => {
@@ -1952,12 +1981,19 @@ export async function startElectronApp(options: ElectronAppOptions = {}): Promis
     void shutdown().finally(() => app.quit());
   });
 
-  if (options.dialogs !== undefined) {
-    session.defaultSession.on("will-download", (_event, item) => {
-      const safeName = basename(item.getFilename() || "export");
+  session.defaultSession.on("will-download", (_event, item, contents) => {
+    const safeName = basename(item.getFilename() || "export");
+    const batch = exportBatches.get(contents);
+
+    if (batch !== undefined) {
+      item.setSavePath(nextExportPath(batch, safeName));
+
+      if (batch.expected !== undefined && batch.saved >= batch.expected)
+        exportBatches.delete(contents);
+    } else if (options.dialogs !== undefined) {
       item.setSavePath(join(profileDirectory, "download-" + safeName));
-    });
-  }
+    }
+  });
 
   refreshMenu();
 

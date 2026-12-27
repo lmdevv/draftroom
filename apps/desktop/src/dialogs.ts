@@ -45,6 +45,10 @@ export type DialogProvider = {
     parent: BrowserWindow | undefined,
     options: SaveFileDialogOptions,
   ) => Effect.Effect<Option.Option<SaveFileSelection>>;
+  /** The folder that receives every file of a batch export. */
+  readonly chooseFolder: (
+    parent: BrowserWindow | undefined,
+  ) => Effect.Effect<Option.Option<string>>;
   readonly confirm: (
     parent: BrowserWindow | undefined,
     options: ConfirmDialogOptions,
@@ -122,6 +126,27 @@ export function electronDialogs(): DialogProvider {
             path: ensureDraftroomExtension(result.filePath),
             overwrite: true,
           });
+        },
+        catch: () => "DialogUnavailable" as const,
+      }).pipe(Effect.orElseSucceed(() => Option.none())),
+
+    chooseFolder: (parent) =>
+      Effect.tryPromise({
+        try: async () => {
+          const dialogOptions = {
+            title: "Export Files",
+            buttonLabel: "Export",
+            properties: ["openDirectory" as const, "createDirectory" as const],
+          };
+
+          const result =
+            parent !== undefined
+              ? await dialog.showOpenDialog(parent, dialogOptions)
+              : await dialog.showOpenDialog(dialogOptions);
+
+          const chosen = result.canceled ? undefined : result.filePaths[0];
+
+          return chosen !== undefined && chosen.length > 0 ? Option.some(chosen) : Option.none();
         },
         catch: () => "DialogUnavailable" as const,
       }).pipe(Effect.orElseSucceed(() => Option.none())),

@@ -2,6 +2,7 @@ import {
   IpcCommandPayload,
   IpcConfirmPayload,
   IpcDialogPathPayload,
+  IpcExportFinishedPayload,
   IpcOpenExternalPayload,
   IpcPrepareCollabServerPayload,
   IpcPrintPdfPayload,
@@ -33,6 +34,11 @@ export const decodeDialogPathPayload = Schema.decodeUnknownEffect(IpcDialogPathP
 
 /** Decode a renderer-to-main confirmation dialog payload with excess properties rejected. */
 export const decodeConfirmPayload = Schema.decodeUnknownEffect(IpcConfirmPayload, {
+  onExcessProperty: "error",
+});
+
+/** Decode a renderer-to-main end of a batch export. */
+export const decodeExportFinished = Schema.decodeUnknownOption(IpcExportFinishedPayload, {
   onExcessProperty: "error",
 });
 

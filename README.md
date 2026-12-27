@@ -73,7 +73,7 @@ Select siblings and press Shift+F for a transparent frame or Shift+A for a flex 
 
 Turn on **Wrap lines** in Frame layout to move overflowing children to another row or column. Set **Row gap** and **Column gap** separately. **Pack lines** distributes the lines across the available space. Drag an item to reorder it across lines or hold Alt or Option while dragging to place a copy. Pinned children stay out of the flow.
 
-Select a frame and set Direction to Row or Column to arrange its children. Adjust Gap, Padding, Align and Justify, then drag children to reorder. Choose Free to restore their saved coordinates. Overflow controls whether children clip, extend past the frame, or scroll. Press **Alt/Option+C** to toggle clipping. On a scrolling frame this shows overflowing children. Undo restores scrolling.
+Select a frame and set Direction to Row or Column to arrange its children. Adjust Gap, Padding, Align and Justify, then drag children to reorder. In a row, Align can also line children up on their first or last baseline. Choose Free to restore their saved coordinates. Overflow controls whether children clip, extend past the frame, or scroll. Press **Alt/Option+C** to toggle clipping. On a scrolling frame this shows overflowing children. Undo restores scrolling.
 
 Set **Direction** to **Grid** for rows and columns. Try `repeat(3, minmax(0, 1fr))` in **Grid columns** and `2fr 1fr` in **Grid rows**. Choose **Auto flow** to fill rows or columns in order or to fill holes with a dense layout. Set both gaps and use **Pack columns** and **Pack rows** to distribute spare space. Expand **Implicit tracks** to size extra rows and columns.
 
@@ -165,6 +165,8 @@ Use **Shadows** to add drop or inner shadows to a shape, frame or text box. The 
 
 Choose **Fill type** to switch between Solid, Image, Linear, Radial and Conic. Set the angle or center, edit each stop’s position and opacity as percentages, or reverse the colors. The plus button splits the widest interval. Select Solid to keep the first color. Use **Show fill** to hide a gradient without losing its settings. Text uses the same controls.
 
+Choose how colors mix between stops: sRGB, OKLAB or OKLCH. A midpoint sets where two stops meet halfway. A radial gradient has a width and a height, and **Distribute colors** spaces the stops evenly. SVG and PDF exports spell OKLAB and OKLCH mixes out in extra stops.
+
 Press **G** on a selected gradient or choose **Edit on canvas**. Drag a color stop along the line or ring. The square moves the center of a radial or conic gradient. The outlined circle turns a linear or conic gradient. Shift constrains angles to 15° steps. Hold Ctrl or Command to bypass snapping. Escape cancels a drag or leaves gradient editing.
 
 For HTML from other editors, import supports a single gradient with sRGB colors, percentage stops and degree angles. Unsupported CSS such as pixel stop positions triggers an omission notice. Use JSON to preserve hidden gradients. Swap fill and stroke skips gradients. Sampling a solid fill replaces the gradient. Hold Shift when clicking with the eyedropper to add the sampled color as a stop instead.
@@ -176,6 +178,8 @@ Press Shift+X or click Swap fill and stroke to exchange solid colors and visibil
 Select a single editable layer and scroll to **Export** in the inspector. Choose PNG, WebP or AVIF for transparency, or JPEG for a white background. Choose 1×, 2× or 3×, or enter a width or height in pixels. The other dimension follows the aspect ratio of the rotated artwork. Export starts at 2× and ignores canvas zoom. AVIF uses a local WebAssembly encoder that loads on demand.
 
 Press Ctrl/Command+Shift+E to repeat the last download of each selected layer, or to open **Export** when a layer has none yet. This browser remembers the settings, not the document. Ctrl/Command+Alt/Option+R starts a video of an animated layer. With text selected it aligns the text right.
+
+Use **Add export** to save a list of exports with a layer. Each row has a format, a size and an optional file suffix. **Export** or Shift+Command+E writes every row of the selected layers. The desktop app asks once for a folder and never replaces a file that is already there.
 
 Choose **SVG** to export a shape, group or artboard. Draftroom writes native paths, linear and radial gradients, solid strokes and rectangular clips for supported vector artwork. Reopening the SVG creates editable paths. A shape’s fill and stroke can become separate paths. Keep the Draftroom file to preserve the original layer types and layout.
 
@@ -297,6 +301,7 @@ Each batch that changes the file takes one undo step. Invalid updates reject the
 | `rename_nodes`            | `updates` with `nodeId` and `name`                                                                                                        |
 | `set_text_content`        | `updates` with `nodeId` and `html`. Use escaped text and optional `<br>` breaks                                                           |
 | `update_styles`           | `updates` with `nodeIds` and `styles`                                                                                                     |
+| `set_exports`             | `updates` with `nodeIds` and the complete `exports` list for each. An empty list removes the saved exports.                               |
 | `move_nodes`              | `moves` with `nodeId` and either `before`, `after` or `parentId` with an optional zero-based `index`. A null parent moves to the canvas   |
 | `delete_nodes`            | `nodeIds` identifying branches to remove                                                                                                  |
 | `finish_working_on_nodes` | Optional `nodeIds` with 1 to 100 artboard or descendant IDs. Unknown IDs have no effect.                                                  |

@@ -51,12 +51,19 @@ export const IpcPrintPdfPayload = Schema.Struct({
   pages: Schema.NonEmptyArray(IpcPrintPdfPage),
 });
 
+/** How many files of a batch export the editor handed over for saving. */
+export const IpcExportFinishedPayload = Schema.Struct({
+  files: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+});
+
 /** IPC channels shared between the Electron preload bridge and main process. */
 export const desktopIpcChannels = {
   command: "desktop:command",
   openExternal: "desktop:open-external",
   chooseOpenFile: "desktop:choose-open-file",
   chooseSaveFile: "desktop:choose-save-file",
+  chooseExportFolder: "desktop:choose-export-folder",
+  exportFinished: "desktop:export-finished",
   confirm: "desktop:confirm",
   tabState: "desktop:tab-state",
   renameDocument: "desktop:rename-document",
@@ -290,6 +297,10 @@ export type DesktopPreload = {
   readonly openExternal: (url: string) => Promise<boolean>;
   readonly chooseOpenFile: (defaultPath?: string) => Promise<string | null>;
   readonly chooseSaveFile: (defaultPath?: string) => Promise<typeof IpcSaveDialogResult.Type>;
+  /** Ask once where the files of a batch go. False when the person cancels. */
+  readonly chooseExportFolder: () => Promise<boolean>;
+  /** Later downloads ask for their own location again. */
+  readonly exportFinished: (files: number) => void;
   readonly confirm: (options: typeof IpcConfirmPayload.Type) => Promise<boolean>;
   readonly reportTabState: (state: typeof IpcTabStatePayload.Type) => void;
   readonly onRenameDocument: (listener: (name: string) => void) => () => void;

@@ -160,6 +160,15 @@ it("sanitizes and deduplicates export file names case-insensitively", () => {
   assert.equal(exportFileName("Canal pass", "@2x", "png"), "Canal pass@2x.png");
   assert.equal(exportFileName("Hero/Card", undefined, "jpeg"), "Hero-Card.jpg");
   assert.equal(exportFileName("   ", "@2x", "tailwind"), "layer@2x.tsx");
+
+  // A long name keeps its suffix and stays within the 255 bytes that file systems allow.
+  const long = exportFileName("界".repeat(250), "@2x", "png");
+  assert.isAtMost(new TextEncoder().encode(long).length, 250);
+  assert.match(long, /^界+@2x\.png$/);
+  assert.isAtMost(
+    new TextEncoder().encode(exportFileName("a", "é".repeat(120), "png")).length,
+    250,
+  );
   assert.equal(exportFileName("..", "", "pdf"), "layer.pdf");
 
   assert.deepEqual(

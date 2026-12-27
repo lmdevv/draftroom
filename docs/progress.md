@@ -708,12 +708,17 @@ On 2026-12-27 one script drove both editors through about 35 scenarios. The diff
 
 A small live OpenRouter request made one image on the same day. An account that blocks a model's providers now gets a message that says so.
 
+## Gradient options, baselines and saved exports
+
+Gradients mix in sRGB, OKLAB or OKLCH and have midpoints, radial sizes and even spacing. Stops and centers can lie outside the layer, as they do in Paper after a turn. SVG and PDF files cannot name those color spaces, so exports spell the colors out in extra stops. A stack can align its children to their first or last baseline.
+
+A layer keeps a list of exports, each with a format, a size and a file suffix, and one button or Shift+Command+E writes them all. The desktop app asks once for a folder and never replaces a file in it. In a shared file the whole list is one value: if two people change it at the same moment, the later change wins, as with shadows and filters. Tests cover [gradients](../apps/editor/e2e/gradients.spec.ts), [baselines](../apps/editor/e2e/flow.spec.ts), [saved exports](../apps/editor/e2e/export-list.spec.ts), [PDF colors](../apps/editor/e2e/mcp-pdf.spec.ts) and [the desktop folder](../apps/editor/e2e/desktop.spec.ts).
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
 
-1. Add what Paper's gradients have and Draftroom's do not: mixing in OKLAB or OKLCH, midpoints, radial sizes and even spacing.
-2. Decide on the gaps that the audit found on 2026-12-27. See [the gap audit](gap-audit.md).
-3. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
+1. Close the gaps that the audit found on 2026-12-27: component overrides, theme token types and the missing MCP tools. See [the gap audit](gap-audit.md).
+2. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
 
 On 2026-12-26 the owner decided that selection changes stay out of undo, that different quick edits stay separate steps, and that the current defaults stay: agent sign-ins do not expire, Google Fonts are on, new files use version 2 and the desktop app recognizes approved agents by name.

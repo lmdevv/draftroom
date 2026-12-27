@@ -35,6 +35,7 @@ import { useRenderedSize } from "./resize-controls.tsx";
 import { exportBounds } from "./hierarchy.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import type { ExportOptions, ExportRequest } from "./export-layer.ts";
+import { trackRows, type TrackedRows } from "./export-rows.ts";
 import { VideoExportControls, type VideoExportHandler } from "./video-export-controls.tsx";
 import { savedExportLabel, type SavedExport, type SavedVideo } from "./export-memory.ts";
 import { ariaShortcuts, describeCommand, shortcutLabel } from "./commands.ts";
@@ -143,6 +144,8 @@ function dragRatio(event: DragEvent<HTMLElement>): number {
   return box.height > 0 ? (event.clientY - box.top) / box.height : 0.5;
 }
 
+const noRows: readonly LayerExport[] = [];
+
 const rowsOf = (item: Layer): readonly LayerExport[] => item.exports ?? [];
 
 export type ExportControlsProps = ReturnType<typeof useExportSettings> & {
@@ -150,6 +153,8 @@ export type ExportControlsProps = ReturnType<typeof useExportSettings> & {
   readonly onExport: (request: ExportRequest) => Promise<boolean>;
   /** Export all saved rows attached to the selected layers. */
   readonly onExportSaved: () => Promise<boolean>;
+  /** Files that this writes. Layers selected inside another selected layer count too. */
+  readonly savedFiles: number;
   readonly onExportVideo: VideoExportHandler;
   /** Settings of the selected layer's last download. */
   readonly saved: SavedExport | undefined;
@@ -247,6 +252,8 @@ function ExportSizeField({
   const [activeIndex, setActiveIndex] = useState(-1);
   const listId = useId();
   const comboRef = useRef<HTMLDivElement>(null);
+  // Enter and Escape have already decided when the field loses focus.
+  const decided = useRef(false);
 
   const displayed = editing !== null && editing.base === formatted ? editing.value : formatted;
 
@@ -296,7 +303,9 @@ function ExportSizeField({
         }}
         onChange={(event) => setEditing({ base: formatted, value: event.currentTarget.value })}
         onBlur={() => {
-          if (editing !== null && editing.base === formatted) commitText(editing.value);
+          if (!decided.current && editing !== null && editing.base === formatted)
+            commitText(editing.value);
+          decided.current = false;
         }}
         onKeyDown={(event) => {
           if (event.key === "ArrowDown") {
@@ -329,6 +338,7 @@ function ExportSizeField({
             setEditing(null);
             setMenuOpen(false);
             setActiveIndex(-1);
+            decided.current = true;
             event.currentTarget.blur();
 
             return;
@@ -347,6 +357,7 @@ function ExportSizeField({
               setMenuOpen(false);
             }
 
+            decided.current = true;
             event.currentTarget.blur();
           }
         }}
@@ -415,6 +426,8 @@ function ExportSuffixField({
     null,
   );
 
+  // Enter and Escape have already decided when the field loses focus.
+  const decided = useRef(false);
   const displayed = editing !== null && editing.base === suffix ? editing.value : suffix;
 
   function commit(next: string) {
@@ -437,16 +450,20 @@ function ExportSuffixField({
         onFocus={() => setEditing({ base: suffix, value: suffix })}
         onChange={(event) => setEditing({ base: suffix, value: event.currentTarget.value })}
         onBlur={() => {
-          if (editing !== null && editing.base === suffix) commit(editing.value);
+          if (!decided.current && editing !== null && editing.base === suffix)
+            commit(editing.value);
+          decided.current = false;
         }}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
             setEditing(null);
+            decided.current = true;
             event.currentTarget.blur();
           } else if (event.key === "Enter") {
             event.preventDefault();
             commit(displayed);
+            decided.current = true;
             event.currentTarget.blur();
           }
         }}
@@ -465,6 +482,7 @@ export function ExportControls({
   setSettings,
   onExport,
   onExportSaved,
+  savedFiles,
   onExportVideo,
   saved,
   save,
@@ -477,7 +495,7 @@ export function ExportControls({
   const [vectorPdfAvailable, setVectorPdfAvailable] = useState<boolean | null>(null);
   const [pending, setPending] = useState(false);
   const [videoStart, setVideoStart] = useState<{ readonly settings: SavedVideo | undefined }>();
-  const [quickOpen, setQuickOpen] = useState(false);
+  const [quickChoice, setQuickChoice] = useState<boolean>();
   const [dragging, setDragging] = useState<number | null>(null);
 
   const [dropTarget, setDropTarget] = useState<
@@ -486,16 +504,35 @@ export function ExportControls({
 
   const selectionKey = layers.map((item) => item.id).join("\0");
 
-  const [settingsState, setSettingsState] = useState<{
-    readonly key: string;
-    readonly index: number | null;
-  }>({ key: selectionKey, index: null });
-
-  const openSettingsIndex = settingsState.key === selectionKey ? settingsState.index : null;
+  const [openRow, setOpenRow] = useState<number | null>(null);
+  const movedRow = useRef<number | null>(null);
   const section = useRef<HTMLElement>(null);
   const video = format === "mp4";
 
+  // Keep a running video in view when the first saved row moves it under Quick export.
+  const quickOpen = quickChoice ?? video;
+
   const commonRows = shared(layers, rowsOf);
+  const [lastTracked, setTracked] = useState<TrackedRows>();
+  const currentRows = commonRows ?? noRows;
+
+  const tracked =
+    lastTracked?.owner === selectionKey && Equal.equals(lastTracked.rows, currentRows)
+      ? lastTracked
+      : trackRows(lastTracked, selectionKey, currentRows);
+
+  if (tracked !== lastTracked) setTracked(tracked);
+
+  // Rows move in the page with their keys, which takes the focus from the one that moved.
+  useEffect(() => {
+    if (movedRow.current === null) return;
+    const index = tracked.keys.indexOf(movedRow.current);
+    movedRow.current = null;
+    section.current
+      ?.querySelector<HTMLElement>('[data-export-index="' + String(index) + '"] .export-handle')
+      ?.focus();
+  }, [tracked]);
+
   const totalSavedRows = layers.reduce((sum, item) => sum + (item.exports?.length ?? 0), 0);
   const hasSavedRows = totalSavedRows > 0;
 
@@ -503,10 +540,10 @@ export function ExportControls({
     if (next.kind === "video") {
       setSettings({ format: "mp4" });
       setVideoStart({ settings: next.settings });
-      setQuickOpen(true);
+      setQuickChoice(true);
     }
 
-    if (next.kind === "open") setQuickOpen(true);
+    if (next.kind === "open") setQuickChoice(true);
 
     section.current?.scrollIntoView({ block: "nearest" });
 
@@ -552,7 +589,7 @@ export function ExportControls({
   function addRow() {
     if (readOnly || commonRows === undefined || commonRows.length >= maxLayerExports) return;
     const next = nextLayerExport(layer, commonRows);
-    setSettingsState({ key: selectionKey, index: null });
+    setOpenRow(null);
     saveRows([next, ...commonRows]);
   }
 
@@ -563,7 +600,7 @@ export function ExportControls({
 
   function removeRow(index: number) {
     if (readOnly || commonRows === undefined) return;
-    setSettingsState({ key: selectionKey, index: null });
+    setOpenRow(null);
     saveRows(commonRows.toSpliced(index, 1));
   }
 
@@ -572,7 +609,7 @@ export function ExportControls({
     const item = commonRows[from];
 
     if (item === undefined || from === to || to < 0 || to >= commonRows.length) return;
-    setSettingsState({ key: selectionKey, index: null });
+    setOpenRow(null);
     saveRows(commonRows.toSpliced(from, 1).toSpliced(to, 0, item));
   }
 
@@ -743,23 +780,25 @@ export function ExportControls({
                 {commonRows.map((row, index) => {
                   const number = String(index + 1);
                   const raster = isRasterExport(row);
-                  const settingsOpen = openSettingsIndex === index;
-                  const isDragging = dragging === index;
+                  const rowKey = tracked.keys[index] ?? index;
+                  const settingsOpen = openRow === rowKey;
+                  const isDragging = dragging === rowKey;
+                  const draggedFrom = dragging === null ? -1 : tracked.keys.indexOf(dragging);
                   const dropEdge = dropTarget?.index === index ? dropTarget.edge : undefined;
                   const previewName = exportFileName(layer.name, row.suffix, row.format);
 
                   return (
                     <div
-                      key={index}
+                      key={rowKey}
                       className="export-row"
                       data-export-index={index}
                       data-dragging={isDragging ? "true" : undefined}
                       data-drop-edge={dropEdge}
                       onDragOver={(event) => {
-                        if (readOnly || dragging === null || dragging === index) return;
+                        if (readOnly || draggedFrom < 0 || isDragging) return;
                         event.preventDefault();
                         event.dataTransfer.dropEffect = "move";
-                        const edge = dropEdgeOf(dragging, index, dragRatio(event));
+                        const edge = dropEdgeOf(draggedFrom, index, dragRatio(event));
                         setDropTarget((current) =>
                           current?.index === index && current.edge === edge
                             ? current
@@ -780,17 +819,14 @@ export function ExportControls({
                         if (readOnly) return;
                         event.preventDefault();
 
-                        const fallback = Number.parseInt(
-                          event.dataTransfer.getData("text/plain"),
-                          10,
-                        );
-
-                        const from = dragging ?? (Number.isInteger(fallback) ? fallback : null);
                         const ratio = dragRatio(event);
                         endDrag();
 
-                        if (from === null || from === index) return;
-                        moveRow(from, dropIndex(from, index, dropEdgeOf(from, index, ratio)));
+                        if (draggedFrom < 0 || isDragging) return;
+                        moveRow(
+                          draggedFrom,
+                          dropIndex(draggedFrom, index, dropEdgeOf(draggedFrom, index, ratio)),
+                        );
                       }}
                     >
                       <div
@@ -807,18 +843,20 @@ export function ExportControls({
                             onDragStart={(event) => {
                               event.dataTransfer.effectAllowed = "move";
                               event.dataTransfer.setData("text/plain", String(index));
-                              setDragging(index);
+                              setDragging(rowKey);
                             }}
                             onDragEnd={endDrag}
                             onKeyDown={(event) => {
                               if (event.key === "ArrowUp" && index > 0) {
                                 event.preventDefault();
+                                movedRow.current = rowKey;
                                 moveRow(index, index - 1);
                               } else if (
                                 event.key === "ArrowDown" &&
                                 index < commonRows.length - 1
                               ) {
                                 event.preventDefault();
+                                movedRow.current = rowKey;
                                 moveRow(index, index + 1);
                               }
                             }}
@@ -867,12 +905,7 @@ export function ExportControls({
                           aria-label={"Export " + number + " settings"}
                           aria-expanded={settingsOpen}
                           title="Export settings"
-                          onClick={() =>
-                            setSettingsState({
-                              key: selectionKey,
-                              index: settingsOpen ? null : index,
-                            })
-                          }
+                          onClick={() => setOpenRow(settingsOpen ? null : rowKey)}
                         >
                           <SlidersHorizontal aria-hidden="true" />
                         </button>
@@ -992,11 +1025,7 @@ export function ExportControls({
               disabled={pending}
               aria-busy={pending}
               aria-keyshortcuts={exportKeyShortcuts}
-              title={
-                totalSavedRows === 1
-                  ? "Export 1 file"
-                  : "Export " + String(totalSavedRows) + " files"
-              }
+              title={savedFiles === 1 ? "Export 1 file" : "Export " + String(savedFiles) + " files"}
               onClick={() => {
                 void runSavedExport();
               }}
@@ -1009,19 +1038,20 @@ export function ExportControls({
                 <kbd aria-hidden="true">{exportShortcutText}</kbd>
               ) : null}
             </button>
-
-            <details
-              className="export-quick"
-              open={quickOpen}
-              onToggle={(event) => setQuickOpen(event.currentTarget.open)}
-            >
-              <summary>Quick export</summary>
-              <div className="export-controls export-quick-body">{oneOffControls}</div>
-            </details>
           </>
-        ) : (
-          oneOffControls
-        )}
+        ) : null}
+
+        {/* One place in the tree with and without saved rows, so a running video keeps going. */}
+        <details
+          className={hasSavedRows ? "export-quick" : undefined}
+          open={quickOpen || !hasSavedRows}
+          onToggle={(event) => {
+            if (hasSavedRows) setQuickChoice(event.currentTarget.open);
+          }}
+        >
+          <summary hidden={!hasSavedRows}>Quick export</summary>
+          <div className="export-quick-body">{oneOffControls}</div>
+        </details>
 
         {multiple ? null : (
           <fieldset className="copy-actions">

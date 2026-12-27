@@ -52,11 +52,7 @@ Measured on 2026-12-27 and fixed the same day. See [canvas](comparisons/2026-12-
 
 Every settings button and menu in the inspector was opened on 2026-12-27 for a rectangle, a frame, a stack and a text layer. Paper's video export needs a paid plan and was not opened.
 
-Missing in Draftroom:
-
-- **Gradient options:** mixing in OKLAB or OKLCH, midpoints, radial width and height, and even spacing of stops.
-- **Exports saved with a layer:** Paper keeps a list of rows on the layer, each with a size, a type and a file suffix. One button exports them all. Draftroom remembers one setting until the file closes.
-- **Baseline alignment:** a stack can align its children to their first or last baseline.
+The three gaps found here are closed: gradient mixing, midpoints, radial sizes and even spacing, a list of exports saved with a layer, and baseline alignment.
 
 New layout guides now start like Paper's. An image fill shows a sample picture until one is chosen, and a button adds a border one side at a time.
 

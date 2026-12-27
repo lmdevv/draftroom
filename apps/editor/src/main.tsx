@@ -219,6 +219,29 @@ const offsets = new Map([
   ["ArrowRight", { x: 1, y: 0 }],
 ]);
 
+/** Selected layers, nested ones too, unless they or a parent are hidden or locked. */
+function selectedLayers(
+  layers: readonly Layer[],
+  selection: ReadonlySet<LayerId>,
+  includeLocked: boolean,
+) {
+  const blocked = new Set<LayerId>();
+
+  return layers.filter((layer) => {
+    if (
+      layer.hidden ||
+      (layer.locked && !includeLocked) ||
+      (layer.parent !== null && blocked.has(layer.parent))
+    ) {
+      blocked.add(layer.id);
+
+      return false;
+    }
+
+    return selection.has(layer.id);
+  });
+}
+
 function isEditing(target: EventTarget | null) {
   return (
     (target instanceof Element &&
@@ -952,6 +975,11 @@ function Editor() {
       })()
     : members;
 
+  // Other exports draw a selected layer with its parent. Saved rows are files of their own.
+  const savedRows = selectedLayers(sheet.layers, selection, viewer).flatMap((layer) =>
+    (layer.exports ?? []).map((row) => ({ layer, row })),
+  );
+
   // New text copies the style of the text that was selected last.
   const lastText = useRef<Layer | null>(null);
 
@@ -1170,12 +1198,14 @@ function Editor() {
     return session.exportSelection(scene, exportTargets, request);
   }
 
-  function exportSavedRowsSelection(targets: readonly Layer[]) {
-    const jobs = targets.flatMap((layer) => (layer.exports ?? []).map((row) => ({ layer, row })));
+  function exportSavedRowsSelection() {
+    const skipped = exportTargets.filter((layer) => (layer.exports?.length ?? 0) === 0);
 
-    if (jobs.length === 0) return Promise.resolve(false);
-
-    return session.exportSavedRows(indexScene(sheet, main.current ?? undefined), jobs);
+    return session.exportSavedRows(
+      indexScene(sheet, main.current ?? undefined),
+      savedRows,
+      skipped.map((layer) => layer.name),
+    );
   }
 
   function exportVideoSelection(options: VideoExportOptions) {
@@ -1220,8 +1250,8 @@ function Editor() {
       return;
     }
 
-    if (exportTargets.some((layer) => (layer.exports?.length ?? 0) > 0)) {
-      await exportSavedRowsSelection(exportTargets);
+    if (savedRows.length > 0) {
+      await exportSavedRowsSelection();
 
       return;
     }
@@ -2190,6 +2220,11 @@ function Editor() {
     });
   }
 
+  // Leaving a field saves it, so read the rows after that.
+  const exportLatest = useEffectEvent(() => {
+    actions.export.run();
+  });
+
   const shortcut = useEffectEvent((e: KeyboardEvent) => {
     const previous = opacityEntry.current;
 
@@ -2213,6 +2248,17 @@ function Editor() {
       if (desktop && command && !e.altKey && ["n", "o", "s"].includes(key)) {
         if (e.target instanceof HTMLElement) e.target.blur();
         desktop.shortcut(e);
+      }
+
+      // The Export panel shows this shortcut, so it works from the panel's own fields.
+      if (
+        e.target instanceof HTMLElement &&
+        e.target.closest(".export-section") !== null &&
+        matchCommand(e, () => true)?.command.id === "export"
+      ) {
+        e.preventDefault();
+        e.target.blur();
+        setTimeout(exportLatest);
       }
 
       return;
@@ -3249,7 +3295,8 @@ function Editor() {
             exportControls={{
               ...exportSettings,
               onExport: exportSelection,
-              onExportSaved: () => exportSavedRowsSelection(exportTargets),
+              onExportSaved: exportSavedRowsSelection,
+              savedFiles: savedRows.length,
               onExportVideo: exportVideoSelection,
               saved:
                 exportTargets.length === 1 && exportTargets[0] !== undefined

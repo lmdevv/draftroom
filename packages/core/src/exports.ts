@@ -360,9 +360,30 @@ export function sanitizeExportSegment(value: string): string {
   return out;
 }
 
+/** Most file systems refuse names over 255 bytes. This leaves room to number equal names. */
+const longestStem = 240;
+
+const longestSuffix = 120;
+
+function fitBytes(value: string, limit: number): string {
+  const encoder = new TextEncoder();
+  let used = 0;
+  let out = "";
+
+  for (const char of value) {
+    used += encoder.encode(char).length;
+
+    if (used > limit) break;
+    out += char;
+  }
+
+  return out;
+}
+
 function exportFileParts(layerName: string, suffix: string | undefined, format: LayerExportFormat) {
-  const cleanName = sanitizeExportSegment(layerName).trim();
-  const cleanSuffix = sanitizeExportSegment(suffix ?? "");
+  const cleanSuffix = fitBytes(sanitizeExportSegment(suffix ?? ""), longestSuffix);
+  const room = longestStem - new TextEncoder().encode(cleanSuffix).length;
+  const cleanName = fitBytes(sanitizeExportSegment(layerName).trim(), room);
 
   const combined =
     (cleanName.length === 0 || /^\.+$/.test(cleanName) ? "layer" : cleanName) + cleanSuffix;

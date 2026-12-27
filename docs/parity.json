@@ -546,7 +546,7 @@
         "productTest": "apps/editor/e2e/flow.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": ""
+      "notes": "First and last baseline alignment were added on 2026-12-27 after they were seen in Paper."
     },
     {
       "id": "layout.sizing-modes",
@@ -1068,7 +1068,7 @@
         "productTest": "apps/editor/e2e/gradients.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "Dawn exercises coincident stops, transparency, text transfer and CSS reimport. Core tests cover malformed data and legacy solids. The shade and direction of a new gradient match Paper as measured on 2026-12-27. Paper also mixes in OKLAB or OKLCH, has midpoints, sizes radial gradients and can space stops evenly. Draftroom cannot do these yet. Gradient strokes, stacked backgrounds and non-sRGB editing remain outside this scenario."
+      "notes": "Dawn exercises coincident stops, transparency, text transfer and CSS reimport. Core tests cover malformed data and legacy solids. The shade and direction of a new gradient match Paper as measured on 2026-12-27. OKLAB and OKLCH mixing, midpoints, radial sizes, even spacing and stops outside the box follow Paper as measured the same day. The angle resets when a radial gradient becomes linear again, which Paper remembers."
     },
     {
       "id": "rendering.gradient-handles",
@@ -1335,7 +1335,7 @@
         "productTest": "apps/editor/e2e/export-size.spec.ts",
         "parityComparison": null
       },
-      "notes": "Paper documents size and scale presets and AVIF at https://paper.design/build-log. Print tests linked dimensions, rotated Fill bounds, clipboard sizing, offline AVIF decoding, alpha and recovery after a blocked encoder load. Compare the exact presets, rounding and compression settings directly."
+      "notes": "Paper documents size and scale presets and AVIF at https://paper.design/build-log. Print tests linked dimensions, rotated Fill bounds, clipboard sizing, offline AVIF decoding, alpha and recovery after a blocked encoder load. Compare the exact presets, rounding and compression settings directly. A layer also keeps a list of exports with a size, a format and a suffix, as seen in Paper on 2026-12-27. apps/editor/e2e/export-list.spec.ts covers it."
     },
     {
       "id": "output.copy-react-and-png",

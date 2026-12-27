@@ -1,4 +1,4 @@
-import { desktopKey } from "./desktop-access.ts";
+import { desktopKey, desktopPreload } from "./desktop-access.ts";
 import { figmaJson, figmaPayload, importFigma, type MissingFigmaImage } from "./import-figma.ts";
 import { decodeFigmaClipboard, isFigmaBinaryClipboard } from "./figma-clipboard.ts";
 import { importFigmaArchive } from "./figma-kiwi-translate.ts";
@@ -171,6 +171,9 @@ type State = {
   readonly past: readonly HistoryEntry[];
   readonly future: readonly HistoryEntry[];
 };
+
+/** Set while a batch of saved rows exports, so a second one cannot mix its files into it. */
+let exportingRows = false;
 
 /** Space consecutive browser downloads slightly so Chromium/Safari do not drop bursts. */
 const multiDownloadDelay = Duration.millis(120);
@@ -1850,8 +1853,17 @@ export const session = {
   exportSavedRows: (
     scene: Scene,
     entries: readonly { readonly layer: Layer; readonly row: LayerExport }[],
+    /** Names of selected layers without saved rows. */
+    skipped: readonly string[],
   ) => {
     if (entries.length === 0) return Promise.resolve(false);
+
+    if (exportingRows)
+      return Effect.runPromise(
+        report("Files are still exporting. Try again when they are done.").pipe(Effect.as(false)),
+      );
+
+    exportingRows = true;
 
     const names = assignExportFileNames(
       entries.map(({ layer, row }) => ({
@@ -1863,6 +1875,11 @@ export const session = {
 
     return Effect.runPromise(
       Effect.gen(function* () {
+        const desktop = entries.length > 1 ? desktopPreload : undefined;
+
+        if (desktop !== undefined && !(yield* Effect.promise(() => desktop.chooseExportFolder())))
+          return false;
+
         const succeeded: {
           readonly name: string;
           readonly missingFonts: readonly string[];
@@ -1927,25 +1944,29 @@ export const session = {
           }
         }
 
+        desktop?.exportFinished(succeeded.length);
+
         const missingFonts = Array.from(new Set(succeeded.flatMap((item) => item.missingFonts)));
         const warnings = Array.from(new Set(succeeded.flatMap((item) => item.warnings)));
         const failedText = failed.map((item) => item.name + " (" + item.reason + ")").join(", ");
 
+        const fonts =
+          missingFonts.length > 0 ? " (missing fonts: " + missingFonts.join(", ") + ")" : "";
+
+        const notes = [...warnings];
+
+        if (skipped.length === 1)
+          notes.push((skipped[0] ?? "One layer") + " has no saved exports.");
+
+        if (skipped.length > 1)
+          notes.push(String(skipped.length) + " layers have no saved exports.");
+
         let message: string;
 
         if (failed.length === 0 && succeeded.length === 1 && succeeded[0] !== undefined) {
-          message = formatDownloadSummary(succeeded[0].name, missingFonts, warnings);
+          message = "Downloaded " + succeeded[0].name + fonts;
         } else if (failed.length === 0) {
-          const base =
-            missingFonts.length > 0
-              ? "Exported " +
-                String(succeeded.length) +
-                " files (missing fonts: " +
-                missingFonts.join(", ") +
-                ")"
-              : "Exported " + String(succeeded.length) + " files";
-
-          message = warnings.length > 0 ? base + " · " + warnings.join(" ") : base;
+          message = "Exported " + String(succeeded.length) + " files" + fonts;
         } else if (succeeded.length === 0) {
           message = "Export failed: " + failedText;
         } else {
@@ -1954,14 +1975,22 @@ export const session = {
             String(succeeded.length) +
             " of " +
             String(entries.length) +
-            " files. Failed: " +
+            " files" +
+            fonts +
+            ". Failed: " +
             failedText;
         }
 
-        yield* report(message);
+        yield* report(notes.length > 0 ? message + " · " + notes.join(" ") : message);
 
         return failed.length === 0 && succeeded.length > 0;
-      }),
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            exportingRows = false;
+          }),
+        ),
+      ),
     );
   },
   /** Export videos. The result is false after a failure or when the person cancels. */

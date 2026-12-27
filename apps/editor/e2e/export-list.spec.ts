@@ -2,6 +2,7 @@ import { buffer } from "node:stream/consumers";
 import { expect, test, type Download, type Page } from "@playwright/test";
 import { Effect, Redacted } from "effect";
 import {
+  defaultShaderFill,
   fromSheet,
   LayerId,
   newLayer,
@@ -452,4 +453,175 @@ test("viewers can inspect and export saved rows in shared rooms, and editor chan
     await server.close();
     await tmp.remove();
   }
+});
+
+test("suffix and size fields drop typing on Escape and save it once on Enter", async ({ page }) => {
+  await openSheet(page, {
+    ...doc,
+    layers: [{ ...hero, exports: [{ format: "png", size: { kind: "scale", value: 1 } }] }],
+  });
+  await button(page, "Hero/Banner").click();
+  await button(page, "Export 1 settings").click();
+  const suffix = field(page, "Export 1 suffix");
+  const size = field(page, "Export 1 size");
+
+  await suffix.fill("-escaped");
+  await suffix.press("Escape");
+  await expect(suffix).toHaveValue("");
+  await size.fill("4x");
+  await size.press("Escape");
+  await expect(size).toHaveValue("1x");
+  await expect(suffix).toHaveValue("");
+
+  await suffix.fill("-first");
+  await suffix.press("Enter");
+  await suffix.fill("-second");
+  await suffix.press("Enter");
+  await expect(suffix).toHaveValue("-second");
+  await button(page, "Undo").click();
+  await button(page, "Hero/Banner").click();
+
+  if (!(await suffix.isVisible())) await button(page, "Export 1 settings").click();
+  await expect(suffix).toHaveValue("-first");
+
+  // A preset picked with the arrow keys wins over what was typed before.
+  await size.fill("4");
+  await size.press("ArrowDown");
+  const preset = await page.locator('.export-size-menu [data-active="true"]').innerText();
+  expect(preset).not.toBe("4x");
+  await size.press("Enter");
+  await expect(size).toHaveValue(preset);
+  expect((await savedLayers(page))[0]?.exports).toMatchObject([
+    { size: { kind: "scale", value: Number.parseFloat(preset) } },
+  ]);
+});
+
+test("a suffix being typed stays with its row when someone else removes another", async ({
+  page,
+  browser,
+}) => {
+  const tmp = await createE2eDb();
+  const server = await startCollabServer({ host: "127.0.0.1", port: 0, dbPath: tmp.dbPath });
+  const peer = await browser.newPage();
+
+  try {
+    const room = await server.createRoom({
+      design: fromSheet({
+        version: 1,
+        name: "Rows",
+        layers: [
+          {
+            ...icon,
+            exports: [
+              { format: "png", size: { kind: "scale", value: 1 } },
+              { format: "pdf" },
+              { format: "svg" },
+            ],
+          },
+        ],
+      }),
+    });
+
+    const url = (name: string) =>
+      "/#" +
+      new URLSearchParams({
+        room: room.roomId,
+        token: Redacted.value(room.editorToken),
+        server: server.wsUrl,
+        name,
+        color: "#6346ed",
+      }).toString();
+
+    await Promise.all([page.goto(url("Alice")), peer.goto(url("Bob"))]);
+
+    await Promise.all(
+      [page, peer].map(async (client) => {
+        await expect(client.locator('[data-collab-status="synced"]')).toBeVisible();
+        await button(client, "Icon").click();
+      }),
+    );
+
+    // Bob types on the PDF row. Alice removes the PNG row above it.
+    await button(peer, "Export 2 settings").click();
+    await field(peer, "Export 2 suffix").fill("-print");
+    await button(page, "Remove export 1").click();
+    await expect(field(peer, "Export 1 format")).toHaveValue("pdf");
+    const moved = field(peer, "Export 1 suffix");
+    await expect(moved).toHaveValue("-print");
+
+    // Alice removes that row too, so there is nothing left to save the text on.
+    await moved.evaluate((input) => {
+      if (input !== document.activeElement) throw new Error("Lost the focus");
+    });
+    await button(page, "Remove export 1").click();
+    await expect(field(peer, "Export 1 format")).toHaveValue("svg");
+    await expect(field(peer, "Export 1 suffix")).toHaveCount(0);
+    await peer.keyboard.press("Enter");
+    await button(peer, "Export 1 settings").click();
+    await expect(field(peer, "Export 1 suffix")).toHaveValue("");
+  } finally {
+    await peer.close();
+    await server.close();
+    await tmp.remove();
+  }
+});
+
+test("the first saved row leaves a running video export alone", async ({ page }) => {
+  await openSheet(page, {
+    ...doc,
+    layers: [{ ...icon, fill: { ...defaultShaderFill("mesh-gradient"), speed: 1 } }],
+  });
+  await button(page, "Icon").click();
+  await field(page, "Export format").selectOption("mp4");
+  await field(page, "Video duration").fill("2");
+  await field(page, "Video duration").press("Enter");
+  const finished = page.waitForEvent("download");
+  await button(page, "Download MP4").click();
+  await expect(button(page, "Cancel video export")).toBeVisible();
+  await button(page, "Add export").click();
+  await expect(field(page, "Export 1 format")).toBeVisible();
+  await expect(button(page, "Cancel video export")).toBeVisible();
+  expect((await finished).suggestedFilename()).toBe("Icon.mp4");
+});
+
+test("the export shortcut works from the panel, runs one batch at a time and names skipped layers", async ({
+  page,
+}) => {
+  const row = { format: "svg" } as const;
+
+  const child = {
+    ...badge,
+    id: LayerId.make("child"),
+    name: "Child",
+    x: 10,
+    y: 10,
+    parent: hero.id,
+    exports: [row],
+  };
+
+  await openSheet(page, {
+    ...doc,
+    layers: [{ ...hero, name: "Hero", exports: [row, { format: "html" }] }, child, icon],
+  });
+  await button(page, "Hero").click();
+
+  // The format menu still has the focus.
+  await field(page, "Export 2 format").selectOption("css");
+  await field(page, "Export 2 format").focus();
+
+  const files = await collectDownloads(page, 2, async () => {
+    await page.keyboard.press("Control+Shift+e");
+    await page.keyboard.press("Control+Shift+e");
+  });
+
+  expect(files.map((file) => file.name)).toEqual(["Hero.svg", "Hero.css"]);
+  await expect(status(page)).toHaveText("Exported 2 files");
+
+  // A layer selected inside another selected one has rows of its own.
+  await button(page, "Child").click({ modifiers: ["Shift"] });
+  await button(page, "Icon").click({ modifiers: ["Shift"] });
+
+  const nested = await collectDownloads(page, 3, () => page.keyboard.press("Control+Shift+e"));
+  expect(nested.map((file) => file.name)).toEqual(["Hero.svg", "Hero.css", "Child.svg"]);
+  await expect(status(page)).toHaveText("Exported 3 files · Icon has no saved exports.");
 });
