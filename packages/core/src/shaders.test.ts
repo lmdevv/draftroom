@@ -36,11 +36,21 @@ import {
   writeDesign,
   type DesignFile,
   type LegacyShaderFill,
+  type ShaderKind,
   type Sheet,
 } from "./index.ts";
+import oldDocument from "./fixtures/shaders-before-presets.json" with { type: "json" };
 
 const samplePng =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+
+/** A fill as the version before the presets saved it: cff2662 wrote the whole document. */
+function oldFill(kind: ShaderKind) {
+  const layer = oldDocument.pages[0]?.layers.find(({ name }) => name === kind + " · new");
+  assert.isDefined(layer);
+
+  return layer.fill;
+}
 
 const box = { x: 0, y: 0, width: 120, height: 80 };
 
@@ -359,25 +369,19 @@ it.effect("keeps group constraints and backward compatibility with existing fill
   }),
 );
 
-function omitSizing(fill: ReturnType<typeof defaultShaderFill>) {
-  const { scale: _s, rotation: _r, offsetX: _ox, offsetY: _oy, fit: _f, ...legacyModern } = fill;
-
-  return legacyModern;
-}
-
 it.effect(
   "preserves omitted old defaults on files, clipboards, instance overrides, and shared rooms",
   () =>
     Effect.gen(function* () {
       // Old fills saved before Paper defaults omitted scale, rotation, offsetX, offsetY, and fit.
-      const oldPaper = omitSizing(defaultShaderFill("paper-texture"));
-      const oldDithering = omitSizing(defaultShaderFill("dithering"));
-      const oldStaticMesh = omitSizing(defaultShaderFill("static-mesh-gradient"));
-      const oldGodRays = omitSizing(defaultShaderFill("god-rays"));
+      const oldPaper = oldFill("paper-texture");
+      const oldDithering = oldFill("dithering");
+      const oldStaticMesh = oldFill("static-mesh-gradient");
+      const oldGodRays = oldFill("god-rays");
 
       const oldDotOrbit = {
-        ...omitSizing(defaultShaderFill("dot-orbit")),
-        params: { ...defaultShaderFill("dot-orbit").params, spreading: -1.5 },
+        ...oldFill("dot-orbit"),
+        params: { ...oldFill("dot-orbit").params, spreading: -1.5 },
       };
 
       const pageId = PageId.make("p1");
@@ -609,6 +613,28 @@ it.effect("links shader colors to color tokens across theme modes, edits, and de
     if (detachedFill !== undefined && isShaderFill(detachedFill)) {
       assert.strictEqual(detachedFill.colors?.[0], "#123456");
       assert.isUndefined(detachedFill.colorTokens);
+    }
+  }),
+);
+
+it.effect("opens shaders from the version before the presets with every value they had", () =>
+  Effect.gen(function* () {
+    const [page] = (yield* readDesign(JSON.stringify(oldDocument))).pages;
+    const saved = oldDocument.pages[0]?.layers ?? [];
+    const covers = ["paper-texture", "fluted-glass", "water", "image-dithering"];
+    covers.push("halftone-dots", "halftone-cmyk", "lens-distortion");
+    assert.strictEqual(new Set(saved.map(({ fill }) => fill.kind)).size, shaderKinds.length);
+    assert.lengthOf(page.layers, saved.length);
+
+    for (const [index, { fill, name }] of saved.entries()) {
+      const opened = page.layers[index]?.fill;
+      assert.isTrue(opened !== undefined && isShaderFill(opened), name);
+
+      if (opened === undefined || !isShaderFill(opened)) continue;
+      const { scale, rotation, offsetX, offsetY, fit, ...rest } = opened;
+      assert.deepEqual<unknown>(rest, fill, name);
+      assert.deepEqual([scale, rotation, offsetX, offsetY], [1, 0, 0, 0], name);
+      assert.strictEqual(fit === "cover", covers.includes(fill.kind), name);
     }
   }),
 );

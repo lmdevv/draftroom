@@ -15,6 +15,7 @@ import {
   type DesignFile,
   type Layer,
 } from "@draftroom/core";
+import oldDocument from "../../../packages/core/src/fixtures/shaders-before-presets.json" with { type: "json" };
 import { enable, invoke } from "./mcp-client.ts";
 import { renderPdfPagePng } from "./pdf-verify.ts";
 
@@ -1612,14 +1613,8 @@ const oldPageId = PageId.make("old-shader-page");
 
 const accentTokenId = ColorTokenId.make("brand-accent");
 
-const {
-  scale: _s,
-  rotation: _r,
-  offsetX: _ox,
-  offsetY: _oy,
-  fit: _f,
-  ...oldPaper
-} = defaultShaderFill("paper-texture");
+/** The Paper Texture that the version before the presets wrote, without sizes. */
+const oldPaper = oldDocument.pages[0]?.layers.find(({ name }) => name === "paper-texture · new");
 
 const oldDesign = {
   version: 2,
@@ -1639,7 +1634,7 @@ const oldDesign = {
             height: 240,
           }),
           name: "Legacy Paper",
-          fill: oldPaper,
+          fill: oldPaper?.fill,
         },
         {
           ...newLayer(LayerId.make("solid-base"), "Rectangle", {
