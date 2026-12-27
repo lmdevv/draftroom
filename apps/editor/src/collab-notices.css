@@ -1,0 +1,82 @@
+.collab-notices {
+  position: fixed;
+  top: 56px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 60;
+  width: min(560px, calc(100vw - 32px));
+  display: grid;
+  gap: 8px;
+}
+
+.collab-access-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid #f5c2c2;
+  background: #fef2f2;
+  color: #7f1d1d;
+  box-shadow: 0 12px 30px #14122c1f;
+}
+
+.collab-access-banner-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.collab-access-banner-body svg {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  color: #dc2626;
+  flex-shrink: 0;
+}
+
+.collab-access-banner-body strong {
+  display: block;
+  font-size: 13px;
+  font-weight: 650;
+  margin-bottom: 2px;
+}
+
+.collab-access-banner-body p {
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.collab-access-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.collab-access-banner.collab-notice-info {
+  flex-direction: column;
+  align-items: stretch;
+  border-color: var(--line);
+  background: white;
+  color: #242429;
+}
+
+.collab-notice-info .collab-access-banner-body svg {
+  color: var(--accent);
+}
+
+.collab-notice-info .collab-access-banner-body p + p {
+  margin-top: 6px;
+}
+
+.collab-notice-info .collab-access-banner-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.collab-notice-error {
+  color: #b42318;
+  font-size: 12px;
+}

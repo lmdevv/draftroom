@@ -32,6 +32,8 @@ type UseDeepLinkOptions = {
   } | null;
   readonly roomLoaded: boolean;
   readonly desktopReady: boolean | null;
+  readonly externalTarget?: LinkTarget | null;
+  readonly onConsumeExternalTarget?: () => void;
   readonly threads: readonly CommentThread[];
   readonly commentsLoaded: boolean;
   /** False while the room may hold comments that this tab has not received. */
@@ -63,6 +65,8 @@ export function useDeepLink({
   room,
   roomLoaded,
   desktopReady,
+  externalTarget,
+  onConsumeExternalTarget,
   threads,
   commentsLoaded,
   commentsComplete,
@@ -75,6 +79,7 @@ export function useDeepLink({
   const expand = useEffectEvent(onExpandPage);
   const select = useEffectEvent(onSelect);
   const center = useEffectEvent(onCenter);
+  const consumeExternal = useEffectEvent(() => onConsumeExternalTarget?.());
   const openComment = useEffectEvent(onOpenComment);
 
   const roomId = room?.id ?? null;
@@ -87,6 +92,12 @@ export function useDeepLink({
   const [pending, setPending] = useState<LinkTarget | null>(
     () => parseUrlFragment(window.location.hash, window.location.search).target,
   );
+
+  useEffect(() => {
+    if (externalTarget === undefined || externalTarget === null) return;
+    setPending(externalTarget);
+    consumeExternal();
+  }, [externalTarget]);
 
   useEffect(() => {
     function handleHashChange() {
@@ -108,6 +119,12 @@ export function useDeepLink({
     // 1. Room-scoped links wait for the room's document, including while someone signs in.
     if (pending.roomId !== undefined) {
       if (roomId !== pending.roomId) {
+        if (desktopKey !== undefined) {
+          setPending(null);
+
+          return;
+        }
+
         const { room: linked } = parseUrlFragment(window.location.hash, window.location.search);
 
         // An open tab ignores a pasted address. Reloading is left to the person editing.

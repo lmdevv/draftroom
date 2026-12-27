@@ -1,6 +1,6 @@
 import { createServer as createHttpServer } from "node:http";
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { extname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -29,6 +29,16 @@ export function demoteMembersToViewer(dbPath: string): void {
 /** Read a downloaded UTF-8 artifact file in Playwright tests without importing `node:fs` alongside Effect. */
 export function readE2eText(path: string): Promise<string> {
   return readFile(path, "utf8");
+}
+
+/** Create a temporary directory in Playwright tests without importing `node:fs` alongside Effect. */
+export async function prepareE2eDir(path: string): Promise<void> {
+  await mkdir(path, { recursive: true });
+}
+
+/** Write a UTF-8 fixture file in Playwright tests without importing `node:fs` alongside Effect. */
+export function writeE2eText(path: string, content: string): Promise<void> {
+  return writeFile(path, content, "utf8");
 }
 
 /** Copy a Playwright screenshot into `cloud-logs/shots/` when running on the cloud VM so it syncs back for inspection. */

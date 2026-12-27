@@ -1,0 +1,85 @@
+.desktop-handoff {
+  grid-column: 1 / -1;
+  grid-row: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--soft);
+  color: #242429;
+}
+
+.desktop-handoff-card {
+  width: min(420px, 100%);
+  padding: 28px 24px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: white;
+  box-shadow:
+    0 14px 36px #15173318,
+    0 2px 6px #1517330d;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.desktop-handoff-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+  color: var(--accent);
+}
+
+.desktop-handoff-card h1 {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 650;
+  letter-spacing: -0.3px;
+  color: #18181f;
+}
+
+.desktop-handoff-card p {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+
+.desktop-handoff-actions {
+  margin-top: 8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.desktop-handoff-primary {
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: white;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.desktop-handoff-primary:hover {
+  background: #5235d7;
+}
+
+.desktop-handoff-secondary {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: white;
+  color: #242429;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.desktop-handoff-secondary:hover {
+  background: var(--soft);
+}

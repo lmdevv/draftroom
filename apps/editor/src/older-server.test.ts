@@ -22,9 +22,10 @@ import {
   type PatchOp,
 } from "@draftroom/core";
 import { CollabClient } from "./collab-client.ts";
-import { createMemoryCollabStorage, createMemoryLockProvider } from "./collab-storage.ts";
+import { createMemoryCollabStorage } from "./collab-storage.ts";
 import { createMemoryCommentStorage } from "./comment-storage.ts";
 import { CommentStore } from "./comment-store.ts";
+import { createMemoryLockProvider } from "./room-database.ts";
 import { commentActionKind } from "./older-server.ts";
 
 const encodeServer = Schema.encodeSync(Schema.fromJsonString(ServerMessage));
@@ -285,7 +286,7 @@ describe("a room on an older server", () => {
     const backend = createMemoryCommentStorage();
 
     await backend.saveRoom({
-      version: 1,
+      server: "http://127.0.0.1:41999",
       roomId,
       lastCommentSeq: CommentSeq.make(1),
       selfAuthorId: alice.id,
@@ -293,8 +294,7 @@ describe("a room on an older server", () => {
     });
 
     await backend.saveTab({
-      version: 1,
-      key: roomId + ":offline-tab",
+      server: "http://127.0.0.1:41999",
       roomId,
       clientId: ClientId.make("offline-tab"),
       nextOpSeq: 3,

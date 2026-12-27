@@ -31,6 +31,10 @@ type TestHarness = {
     readonly message: string;
     readonly detail: string;
   }[];
+  readonly confirmDialogs: () => readonly {
+    readonly message: string;
+    readonly detail?: string;
+  }[];
   readonly lastContextMenu: () => readonly ContextMenuSnapshotItem[];
   readonly clickContextMenu: (label: string) => boolean;
 };
@@ -47,6 +51,11 @@ const saveQueue: QueuedSaveSelection[] = [];
 
 const confirmQueue: boolean[] = process.env.DRAFTROOM_TEST_CONFIRM_STARTUP === "1" ? [true] : [];
 
+/** A held question stays open until the test answers it, as a real dialog does. */
+const holdConfirm = process.env.DRAFTROOM_TEST_HOLD_CONFIRM === "1";
+
+const heldConfirms: ((answer: boolean) => void)[] = [];
+
 const unsavedCloseQueue: QueuedUnsavedClose[] = [];
 
 const externalUrls: string[] = [];
@@ -55,6 +64,11 @@ const infoDialogs: {
   readonly title: string;
   readonly message: string;
   readonly detail: string;
+}[] = [];
+
+const confirmDialogs: {
+  readonly message: string;
+  readonly detail?: string;
 }[] = [];
 
 let currentContextMenu: readonly TabContextMenuItem[] = [];
@@ -70,7 +84,10 @@ globalThis.draftroomTestHarness = {
     saveQueue.push(selection);
   },
   queueConfirm(answer) {
-    confirmQueue.push(answer);
+    const held = heldConfirms.shift();
+
+    if (held === undefined) confirmQueue.push(answer);
+    else held(answer);
   },
   queueUnsavedClose(choice) {
     unsavedCloseQueue.push(choice);
@@ -80,6 +97,9 @@ globalThis.draftroomTestHarness = {
   },
   infoDialogs() {
     return [...infoDialogs];
+  },
+  confirmDialogs() {
+    return [...confirmDialogs];
   },
   lastContextMenu() {
     return currentContextMenu.flatMap((item) =>
@@ -120,7 +140,21 @@ const dialogs: DialogProvider = {
       return Option.some({ path: next.path, overwrite: next.overwrite });
     }),
   chooseFolder: () => Effect.sync(() => Option.fromNullishOr(folderQueue.shift())),
-  confirm: () => Effect.sync(() => confirmQueue.shift() === true),
+  confirm: (_parent, options) =>
+    Effect.promise(async () => {
+      confirmDialogs.push({
+        message: options.message,
+        ...(options.detail !== undefined && { detail: options.detail }),
+      });
+
+      const answer = confirmQueue.shift();
+
+      if (answer !== undefined || !holdConfirm) return answer === true;
+
+      return await new Promise<boolean>((done) => {
+        heldConfirms.push(done);
+      });
+    }),
   confirmUnsavedClose: () =>
     Effect.promise(async () => {
       const next = unsavedCloseQueue.shift();

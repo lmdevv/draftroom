@@ -1,4 +1,4 @@
-import { LocalFamily, PdfQuality, RoomId } from "@draftroom/core";
+import { LayerId, LocalFamily, PageId, PdfQuality, RoomId } from "@draftroom/core";
 import { Schema } from "effect";
 import type { IpcMcpSetupRequest, IpcMcpSetupResponse } from "./mcp-relay-protocol.ts";
 
@@ -81,6 +81,8 @@ export const desktopIpcChannels = {
   removeCollabServer: "desktop:remove-collab-server",
   takeCollabContinuation: "desktop:take-collab-continuation",
   roomState: "desktop:room-state",
+  roomLinkWaiting: "desktop:room-link-waiting",
+  takeRoomLinks: "desktop:take-room-links",
 } as const;
 
 /** Settlement outcome reported by the editor after a Save or Save As attempt. */
@@ -176,6 +178,8 @@ export const DesktopRoomInfo = Schema.Struct({
 /** Validated renderer-to-main notification when a tab enters, updates, or leaves a room. */
 export const IpcRoomStatePayload = Schema.Struct({
   room: Schema.NullOr(DesktopRoomInfo),
+  /** The room shows its file, so it no longer counts as opening. */
+  loaded: Schema.optionalKey(Schema.Boolean),
   localSource: Schema.optionalKey(Schema.String),
   reloadToTightenCsp: Schema.optionalKey(Schema.Boolean),
 });
@@ -260,6 +264,18 @@ export const IpcRenameDocumentPayload = Schema.Struct({
   name: Schema.NonEmptyString,
 });
 
+/** A link to the room of a tab. The editor takes it once the room has loaded. */
+export const IpcRoomLink = Schema.Struct({
+  roomId: RoomId,
+  token: Schema.optionalKey(Schema.NonEmptyString),
+  fromMember: Schema.optionalKey(Schema.Literal(true)),
+  pageId: Schema.optionalKey(PageId),
+  layerId: Schema.optionalKey(LayerId),
+});
+
+/** The links that wait for a tab, oldest first. */
+export const IpcRoomLinks = Schema.Array(IpcRoomLink);
+
 /** Tab summary rendered inside the Electron window tab strip. */
 export const ShellTabSummary = Schema.Struct({
   id: Schema.NonEmptyString,
@@ -317,6 +333,9 @@ export type DesktopPreload = {
   readonly removeCollabServer: (serverUrl: string) => Promise<readonly string[]>;
   readonly takeCollabContinuation: () => Promise<typeof IpcCollabContinuationPayload.Type | null>;
   readonly reportRoomState: (payload: typeof IpcRoomStatePayload.Type) => void;
+  /** Called when a link to this tab's room waits for `takeRoomLinks`. */
+  readonly onRoomLinkWaiting: (listener: () => void) => () => void;
+  readonly takeRoomLinks: () => Promise<typeof IpcRoomLinks.Type>;
 };
 
 /** Only the launched editor may send file operations. */

@@ -35,7 +35,8 @@ import {
   type SyncPatch,
 } from "@draftroom/core";
 import { CollabClient } from "./collab-client.ts";
-import { createMemoryCollabStorage, createMemoryLockProvider } from "./collab-storage.ts";
+import { createMemoryCollabStorage } from "./collab-storage.ts";
+import { createMemoryLockProvider } from "./room-database.ts";
 import { changeStack, paintPatch } from "./fill-stack.ts";
 
 const rect = LayerId.make("rect");
@@ -250,6 +251,8 @@ class Server {
   }
 }
 
+const address = { server: "http://127.0.0.1:41999", roomId };
+
 /** The app with its undo history, connected to `Server`. */
 function openApp(storageBackend = createMemoryCollabStorage()) {
   const client = new CollabClient(
@@ -397,10 +400,10 @@ describe("a room whose server is updated to one that names fills", () => {
     server.compact();
 
     await storage.saveRoom({
-      version: 2,
-      roomId,
+      ...address,
       lastSeq: ServerSeq.make(2),
       confirmed: applyPatch(before, removal),
+      copyVersion: null,
     });
 
     server.update();
@@ -414,8 +417,36 @@ describe("a room whose server is updated to one that names fills", () => {
     assert.deepEqual(app.shown(), server.room());
     app.client.stop();
 
-    const saved = await storage.loadRoom(roomId);
-    assert.strictEqual(saved?.roomVersion, 2);
+    const saved = await storage.loadRoom(address);
+    assert.strictEqual(saved?.copyVersion, 2);
+  });
+
+  it("puts edits that an older app saved without their server on the right fills", async () => {
+    const before = server.room();
+    const removal = oldPatch(before, remove(1), opId("old", 1));
+    server.accept(removal);
+    server.compact();
+    server.update();
+    const confirmed = applyPatch(before, removal);
+    const edit = patchFor(confirmed, recolor(1, "#ff0000"), opId("closed", 1));
+
+    const storage = createMemoryCollabStorage({
+      legacy: {
+        room: { ...address, lastSeq: ServerSeq.make(2), confirmed, copyVersion: null },
+        tabs: [{ ...address, clientId: ClientId.make("closed"), nextOpSeq: 2, pending: [edit] }],
+      },
+    });
+
+    const app = openApp(storage);
+    await app.start();
+    await settle();
+    assert.deepEqual(colors(server.room()), ["#000001", "#00000b", "#00000c"]);
+
+    await app.client.sendUnclaimedPatches();
+    await settle();
+    assert.deepEqual(colors(server.room()), ["#000001", "#ff0000", "#00000c"]);
+    assert.deepEqual(app.shown(), server.room());
+    app.client.stop();
   });
 });
 

@@ -65,7 +65,7 @@ Every document edit in `apps/editor/src/session.ts` flows through `record`.
 
 ### 5. Per-tab identity, IndexedDB offline durability, and viewer downgrade safety
 
-- Browser room state is stored in IndexedDB (`draftroom.collab.v2`) in two separate stores: `rooms` (last confirmed replica snapshot) and `tabs` (per-tab `clientId`, `nextOpSeq`, and `pending` queue), so `allocateOpId` and local edits never serialize the full confirmed replica.
+- Browser room state is stored in IndexedDB (`draftroom.collab.v3`, by server and room, see [ADR 0008](0008-links-and-offline-edits.md)) in two separate stores: `rooms` (last confirmed replica snapshot) and `tabs` (per-tab `clientId`, `nextOpSeq`, and `pending` queue), so `allocateOpId` and local edits never serialize the full confirmed replica.
 - Each live tab acquires an exclusive Web Lock (`draftroom.collab.tab.<roomId>.<clientId>`). Opening a second tab or duplicating a tab sees the existing lock held and mints a fresh `clientId` and queue. Closing a tab releases its lock so a newly opened tab adopts any orphaned offline queue and replays it on reconnect.
 - Storage failures surface a visible warning banner rather than silently dropping offline edits. If a client with unsynced offline edits reconnects as a `viewer` (or receives `Unauthorized`), the unsynced document is captured before clearing `pending` and offered as a `.draftroom.json` download.
 
