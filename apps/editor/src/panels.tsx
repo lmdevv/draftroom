@@ -326,7 +326,7 @@ export const Layers = memo(function Layers({
         event.preventDefault();
         const dragged = dragging;
         endDrag();
-        reparent(dragged, null, null);
+        reparent(dragged, null);
       },
     };
   }
@@ -433,11 +433,12 @@ export const Layers = memo(function Layers({
                   e.dataTransfer.setData("text/plain", id);
 
                   if (selected.has(id)) {
-                    const chosen = new Set(
-                      editableRoots([...scene.byId.values()], selected).map((item) => item.id),
+                    // A row inside another selected layer moves with that layer, as on the canvas.
+                    setDragging(
+                      new Set(
+                        editableRoots([...scene.byId.values()], selected).map((item) => item.id),
+                      ),
                     );
-
-                    setDragging(chosen.has(id) ? chosen : new Set([id]));
                   } else {
                     select(layer, "only");
                     setDragging(new Set([id]));

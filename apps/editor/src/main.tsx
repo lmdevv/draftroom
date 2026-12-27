@@ -121,10 +121,11 @@ import {
   wrapLayers,
   removeAutoLayout,
   relativePose,
-  relocate,
+  moveRows,
 } from "./hierarchy.ts";
 import { type FitTarget, nextZoom, fit, reveal, selectionBounds } from "./viewport.ts";
 import type { CopyCommit } from "./drag-copy.ts";
+import { visibleEditableRows } from "./row-name.tsx";
 import {
   ancestry,
   axis,
@@ -958,21 +959,8 @@ function Editor() {
   const reparent = useCallback(
     (ids: ReadonlySet<LayerId>, parent: LayerId | null, before?: LayerId | null) => {
       const roots = editableRoots(sheet.layers, ids);
-      const [anchor] = roots;
-
-      if (anchor === undefined) return;
       const scene = indexScene(sheet, main.current ?? undefined);
-
-      const command = relocate(
-        scene,
-        anchor.id,
-        parent,
-        { x: 0, y: 0 },
-        {
-          moving: roots.map((layer) => layer.id),
-          ...(before !== undefined && { before }),
-        },
-      );
+      const command = moveRows(scene, roots, parent, before);
 
       if (command === null) return;
       session.dispatch(command);
@@ -1008,8 +996,10 @@ function Editor() {
 
   const stopRename = useCallback(() => setRenamingId(null), []);
 
-  const effectiveRenamingId =
-    viewer || renamingId === null || !tree.byId.has(renamingId) ? null : renamingId;
+  // Someone else can lock, hide or delete the layer. End the rename then, so that the field does not
+  // come back with the layer and rows can be dragged again.
+  if (renamingId !== null && (viewer || !visibleEditableRows(tree, folded).includes(renamingId)))
+    setRenamingId(null);
 
   const allClosed = tree.children.keys().every((id) => id === null || folded.has(id));
 
@@ -3099,7 +3089,7 @@ function Editor() {
                 selected={marked ?? selection}
                 select={selectRow}
                 reparent={reparent}
-                renamingId={effectiveRenamingId}
+                renamingId={renamingId}
                 startRename={setRenamingId}
                 stopRename={stopRename}
                 openMenu={openTreeMenu}

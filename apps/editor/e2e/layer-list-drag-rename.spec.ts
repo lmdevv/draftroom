@@ -265,6 +265,89 @@ test("layer list supports cross-parent gaps, depth by x, open first-child, close
   });
 });
 
+async function dropOnCanvasTarget(page: Page, sourceId: string) {
+  const from = await boxOf(page.locator(`[data-row="${sourceId}"]`));
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height, { steps: 4 });
+  const to = await boxOf(page.getByTestId("drop-root"));
+  await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 4 });
+  await expect(page.getByTestId("drop-root")).toHaveAttribute("data-drop-target", "true");
+  await page.mouse.up();
+}
+
+function childrenOf(layers: readonly Layer[], parent: LayerId | null) {
+  return layers.flatMap((layer) => (layer.parent === parent ? [layer.id] : []));
+}
+
+test("Move to canvas lifts a row to just above its frame and leaves rows on the canvas alone", async ({
+  page,
+}) => {
+  const back = newLayer(id("back"), "Rectangle", { x: 20, y: 20, width: 60, height: 40 });
+  const board = newLayer(id("board"), "Frame", { x: 100, y: 20, width: 200, height: 140 });
+  const kid = newLayer(id("kid"), "Ellipse", { x: 20, y: 20, width: 60, height: 40 }, board.id);
+  const mid = newLayer(id("mid"), "Rectangle", { x: 320, y: 20, width: 60, height: 40 });
+  const top = newLayer(id("top"), "Rectangle", { x: 400, y: 20, width: 60, height: 40 });
+  const layers = [back, board, kid, mid, top];
+  const lifted = ["back", "board", "kid", "mid", "top"];
+  await open(page, layers);
+
+  await page.locator('[data-row="back"]').click();
+  await page.locator('[data-row="kid"]').click({ modifiers: ["ControlOrMeta"] });
+  await dropOnCanvasTarget(page, "kid");
+  let saved = await savedLayers(page);
+  expect(childrenOf(saved, null)).toEqual(lifted);
+  expect(saved.find((layer) => layer.id === kid.id)).toMatchObject({ x: 120, y: 40 });
+  await expect(page.locator('[data-row][aria-pressed="true"]')).toHaveCount(2);
+  await button(page, "Undo").click();
+  expect(await savedLayers(page)).toEqual(layers);
+
+  await page.locator('[data-row="kid"]').click();
+  await dropOnCanvasTarget(page, "kid");
+  saved = await savedLayers(page);
+  expect(childrenOf(saved, null)).toEqual(lifted);
+});
+
+test("rows dropped together keep their list order, and a selected parent moves as a whole", async ({
+  page,
+}) => {
+  const frameAt = (name: string, x: number): Layer => ({
+    ...newLayer(id(name), "Frame", { x, y: 20, width: 140, height: 140 }),
+    name: name.toUpperCase(),
+  });
+
+  const a = frameAt("a", 20);
+  const a0 = newLayer(id("a0"), "Rectangle", { x: 10, y: 10, width: 40, height: 40 }, a.id);
+  const b = frameAt("b", 180);
+  const b0 = newLayer(id("b0"), "Rectangle", { x: 10, y: 10, width: 40, height: 40 }, b.id);
+  const c = frameAt("c", 340);
+  // X lies over C, so it stays in view once it is inside.
+  const x = newLayer(id("x"), "Ellipse", { x: 400, y: 80, width: 40, height: 40 });
+  await open(page, [a, a0, b, b0, c, x]);
+
+  // X is saved last, and listed before B once it is in A.
+  const low = await boxOf(rowOf(page, "a0"));
+  await dragRowHover(page, "x", "a0", { x: low.width / 2, y: low.height - 3 }, true);
+  expect(childrenOf(await savedLayers(page), a.id)).toEqual(["a0", "x"]);
+
+  await page.locator('[data-row="b0"]').click({ modifiers: ["ControlOrMeta"] });
+  const empty = await boxOf(rowOf(page, "c"));
+  await dragRowHover(page, "b0", "c", { x: empty.width / 2, y: empty.height / 2 }, true);
+  expect(childrenOf(await savedLayers(page), c.id)).toEqual(["x", "b0"]);
+
+  // C and its child X are both selected. Dragging the row of X moves C with everything in it.
+  await page.locator('[data-row="c"]').click();
+  await page.locator('[data-id="x"]').click({ modifiers: ["ControlOrMeta", "Shift"] });
+  await expect(page.locator('[data-row="c"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[data-row="x"]')).toHaveAttribute("aria-pressed", "true");
+  await dragRowHover(page, "x", "a", { x: empty.width / 2, y: 3 }, false);
+  await expect(page.locator('[data-row="c"]')).toHaveAttribute("data-dragging", "true");
+  await page.mouse.up();
+  const saved = await savedLayers(page);
+  expect(childrenOf(saved, null)).toEqual(["c", "a", "b"]);
+  expect(childrenOf(saved, c.id)).toEqual(["x", "b0"]);
+});
+
 test("inline layer rename supports double-click, Mod+R, Escape/Enter/blur save, Tab navigation, shortcut isolation and guards", async ({
   page,
 }, info) => {

@@ -1,6 +1,15 @@
 import { assert, describe, it } from "vitest";
-import { ComponentId, LayerId, newLayer, type Layer } from "@draftroom/core";
+import {
+  apply,
+  ComponentId,
+  editableRoots,
+  LayerId,
+  newLayer,
+  type Layer,
+  type Sheet,
+} from "@draftroom/core";
 import { indexScene } from "./geometry.ts";
+import { moveRows } from "./hierarchy.ts";
 import { canMoveToCanvas, LAYER_INDENT, resolveRowDrop } from "./row-drop.ts";
 
 const box = { x: 0, y: 0, width: 100, height: 60 };
@@ -391,4 +400,145 @@ describe("resolveRowDrop", () => {
       { parent: outer.id, before: b.id, depth: 1, indicator: "above" },
     );
   });
+});
+
+function childIds(sheet: Sheet, parent: LayerId | null): readonly LayerId[] {
+  return sheet.layers.filter((layer) => layer.parent === parent).map((layer) => layer.id);
+}
+
+/** Every layer from the top of the list to the bottom, with folded frames open. */
+function listed(sheet: Sheet, parent: LayerId | null = null): readonly LayerId[] {
+  return childIds(sheet, parent).flatMap((child) => [child].concat(listed(sheet, child)));
+}
+
+describe("moveRows", () => {
+  const back = rect("back");
+  const board = frame("board");
+  const kid = rect("kid", board.id);
+  const mid = rect("mid");
+  const top = rect("top");
+  const sheet: Sheet = { version: 1, name: "Page", layers: [back, board, kid, mid, top] };
+
+  function toCanvas(...rows: readonly Layer[]) {
+    const command = moveRows(indexScene(sheet), rows, null);
+
+    return command === null ? sheet : apply(sheet, command);
+  }
+
+  it("lifts a row to just above the frame it left and keeps rows already on the canvas in place", () => {
+    const lifted = [back.id, board.id, kid.id, mid.id, top.id];
+    assert.deepEqual(childIds(toCanvas(kid), null), lifted);
+    assert.deepEqual(childIds(toCanvas(back, kid), null), lifted);
+    assert.deepEqual(childIds(toCanvas(kid, top), null), lifted);
+    assert.strictEqual(toCanvas(back, top), sheet);
+  });
+});
+
+/** A seeded generator (mulberry32), so a failing drop can be repeated from its seed. */
+function randomFrom(seed: number) {
+  let state = seed;
+
+  return (limit: number) => {
+    state = (state + 0x6d2b79f5) | 0;
+    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
+    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
+
+    return Math.floor((((mixed ^ (mixed >>> 14)) >>> 0) / 4_294_967_296) * limit);
+  };
+}
+
+function randomTree(random: (limit: number) => number): Sheet {
+  const layers: Layer[] = [];
+
+  for (let index = 0; index < 14; index += 1) {
+    const frames = layers.filter((layer) => layer.kind === "Frame");
+    const parent = frames[random(frames.length + 2)]?.id ?? null;
+    const name = "layer-" + String(index);
+    const extra = random(12) === 0 ? { locked: true } : {};
+    layers.push(random(2) === 0 ? frame(name, parent, extra) : rect(name, parent, extra));
+  }
+
+  return { version: 1, name: "Random", layers };
+}
+
+/** Put the moved layers, in list order, before a sibling that stays, or last. */
+function spliced(
+  siblings: readonly LayerId[],
+  moved: readonly LayerId[],
+  before: LayerId | null,
+): readonly LayerId[] {
+  const from = before === null ? siblings.length : siblings.indexOf(before);
+  const next = siblings.slice(from).find((item) => !moved.includes(item));
+  const staying = siblings.filter((item) => !moved.includes(item));
+  const at = next === undefined ? staying.length : staying.indexOf(next);
+
+  return [...staying.slice(0, at), ...moved, ...staying.slice(at)];
+}
+
+it("random row drops keep every layer and the order that the list shows", () => {
+  let drops = 0;
+
+  for (let seed = 1; seed <= 60; seed += 1) {
+    const random = randomFrom(seed);
+    let sheet = randomTree(random);
+
+    for (let step = 0; step < 60; step += 1) {
+      const scene = indexScene(sheet);
+      const pick = () => sheet.layers[random(sheet.layers.length)]?.id;
+      const chosen = new Set([pick(), pick(), pick()].filter((item) => item !== undefined));
+      const rows = editableRoots(sheet.layers, chosen);
+      const dragged = new Set(rows.map((row) => row.id));
+      const target = pick();
+
+      if (target === undefined) throw new Error("Expected a row");
+
+      const drop = resolveRowDrop({
+        scene,
+        folded: new Set([pick()].filter((item) => item !== undefined)),
+        dragged,
+        target,
+        fraction: random(100) / 100,
+        x: random(80) - 60,
+      });
+
+      if (drop === undefined) continue;
+      const command = moveRows(scene, rows, drop.parent, drop.before);
+
+      if (command === null) throw new Error("Expected the drop to move a row");
+      const next = apply(sheet, command);
+      const where = `seed ${String(seed)}, step ${String(step)}`;
+      const order = listed(sheet);
+      const moved = order.filter((item) => dragged.has(item));
+
+      assert.deepEqual(
+        childIds(next, drop.parent),
+        spliced(childIds(sheet, drop.parent), moved, drop.before),
+        where,
+      );
+
+      for (const layer of sheet.layers) {
+        if (layer.id === drop.parent) continue;
+
+        assert.deepEqual(
+          childIds(next, layer.id),
+          childIds(sheet, layer.id).filter((item) => !dragged.has(item)),
+          where,
+        );
+      }
+
+      // The walk from the page finds each layer once, so nothing was lost, doubled or cut off.
+      assert.deepEqual(listed(next).toSorted(), order.toSorted(), where);
+      assert.lengthOf(next.layers, order.length, where);
+      const saved = new Map(next.layers.map((layer, index) => [layer.id, index]));
+
+      for (const [index, layer] of next.layers.entries())
+        if (layer.parent !== null)
+          assert.isBelow(saved.get(layer.parent) ?? Infinity, index, where);
+
+      sheet = next;
+      drops += 1;
+    }
+  }
+
+  assert.isAbove(drops, 1_000);
 });

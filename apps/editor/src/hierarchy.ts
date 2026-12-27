@@ -172,6 +172,30 @@ export function relocate(
     : { kind: "reparent", parent, placements, before: drop.before };
 }
 
+/**
+ * Move layer list rows to another place in the tree, keeping them where they are on the canvas.
+ * Without a sibling to go before, a row that is already in the parent keeps its place.
+ */
+export function moveRows(
+  scene: Scene,
+  rows: readonly Layer[],
+  parent: LayerId | null,
+  before?: LayerId | null,
+): Extract<Command, { kind: "reparent" }> | null {
+  // A row that is already in the parent cannot start a move into it.
+  const anchor = rows.find((row) => row.parent !== parent) ?? rows[0];
+
+  if (anchor === undefined) return null;
+
+  return relocate(
+    scene,
+    anchor.id,
+    parent,
+    { x: 0, y: 0 },
+    { moving: rows.map((row) => row.id), ...(before !== undefined && { before }) },
+  );
+}
+
 /** A raster includes the full outer stroke and outline, rotated about the original layer center. */
 export function exportBounds(node: Layer) {
   const extra = outlineOutset(node.outline);

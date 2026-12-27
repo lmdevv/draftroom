@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { Layer, LayerId } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { update } from "./inspector-fields.tsx";
@@ -58,6 +58,7 @@ export function RowName({
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const handledRef = useRef(false);
+  const [opened] = useState(layer.name);
 
   useLayoutEffect(() => {
     const input = inputRef.current;
@@ -69,9 +70,11 @@ export function RowName({
   }, []);
 
   function commit(raw: string) {
-    const name = raw === layer.name ? raw : raw.trim() || layer.name;
+    const name = raw.trim();
 
-    if (name !== layer.name) update(layer.id, { name });
+    // Someone else may have renamed the layer since. A field that was not edited keeps their name.
+    if (raw === opened || name === opened || name === "" || name === layer.name) return;
+    update(layer.id, { name });
   }
 
   return (
@@ -80,7 +83,7 @@ export function RowName({
       type="text"
       className="row-name-input"
       aria-label="Rename layer"
-      defaultValue={layer.name}
+      defaultValue={opened}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
