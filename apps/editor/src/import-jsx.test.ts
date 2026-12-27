@@ -8,6 +8,8 @@ import { staticJsx } from "../server/static-jsx.ts";
 
 const fixedDate = new Date(2026, 11, 27);
 
+const nested = (depth: number) => '<div className="w-20">'.repeat(depth) + "</div>".repeat(depth);
+
 describe("import-jsx round-trip parsing", () => {
   it("recognizes copied components and bare JSX while leaving raw HTML untouched", () => {
     expect(isJsxComponentSource('<div style="width:80px">Hi</div>')).toBe(false);
@@ -84,5 +86,93 @@ describe("import-jsx round-trip parsing", () => {
     expect(serverTw).toContain("display:flex");
     expect(serverTw).toContain("width:538px");
     expect(serverTw).toContain("font-size:17px");
+  });
+
+  it.each([
+    ["block comments", "/**/".repeat(5000) + "x"],
+    ["comment lines before CSS", "/* step */\n".repeat(5000) + ".card { color: red }"],
+    ["unfinished comments", "/*".repeat(5000)],
+    ["unfinished braces", "<div style={{" + "{".repeat(5000)],
+  ])("rejects a long run of %s", (_name, source) => {
+    // The time once doubled with each comment, so this would never end.
+    expect(jsxToHtml(source)).toBeUndefined();
+  });
+
+  it.each([
+    ["prose", "import taxes are rising this year"],
+    ["prose with a tag", "export default function keys return <enter> twice"],
+    ["Python", "import os\nimport sys\n\nprint(os.name)"],
+    ["CSS", "/* card */\n.card { color: red }"],
+    ["plain JavaScript", 'import { a } from "./a";\nexport default function () {\n  a();\n}'],
+    [
+      "a React module",
+      'import { useState } from "react";\n\nexport default function Counter() {\n  const [n, setN] = useState(0);\n\n  return <button className="p-4" onClick={() => setN(n + 1)}>{n}</button>;\n}',
+    ],
+    [
+      "a named component without state",
+      'export default function Card() {\n  return <div className="p-4">Hi</div>;\n}',
+    ],
+  ])("leaves %s to the other paste formats", (_name, source) => {
+    expect(isJsxComponentSource(source)).toBe(false);
+  });
+
+  it("reads a downloaded component with props, variants and imports", () => {
+    const html = jsxToHtml(
+      [
+        "/**",
+        " * from Draftroom",
+        " * on Dec 27, 2026",
+        " */",
+        'import { Dot as Dot2 } from "./ui/dot";',
+        "export type BadgeProps = {",
+        '  "Label"?: string;',
+        '  "Tone"?: "calm" | "loud";',
+        "};",
+        "",
+        "export default function Badge(props: BadgeProps = {}) {",
+        '  if ((props["Tone"] ?? "calm") === "loud") return <div style={{ color: "red" }} />;',
+        "  return (",
+        "    <div style={{ display: 'flex' }}>",
+        '      {(props["Dot"] ?? false) && (',
+        "        <Dot2 size={4} />",
+        "      )}",
+        "      <div style={{ width: '40px' }}>",
+        '        {props["Label"] ?? "Fish & {chips}"}',
+        "      </div>",
+        "    </div>",
+        "  );",
+        "}",
+      ].join("\n"),
+    );
+
+    expect(html).toBe(
+      '<!--copied-code--><div style="display:flex">' +
+        '<x-draftroom-instance hidden="" component-name="Dot" data-props="{&quot;size&quot;:4}"></x-draftroom-instance>' +
+        '<div style="width:40px">Fish &amp; {chips}</div></div>',
+    );
+  });
+
+  it("reads attributes and text as a JSX compiler does", () => {
+    expect(jsxToHtml('<a style={{}} href="https://example.com/?a&amp;amp;b\\c">x</a>')).toContain(
+      'href="https://example.com/?a&amp;amp;b\\c"',
+    );
+    expect(jsxToHtml("<p className=\"p-4\">a{'\\t'}b&nbsp;\n  c</p>")).toContain(
+      ">a\tb\u00a0 c</p>",
+    );
+  });
+
+  it("names the classes and attributes that no layer can hold", () => {
+    expect(jsxToHtml('<div className="mt-4 w-20 hover:bg-red-500" />')).toBe(
+      '<!--copied-code--><div style="width:80px" data-draftroom-ignored="mt-4 hover:bg-red-500"></div>',
+    );
+    expect(jsxToHtml('<div className="w-20">{items.map((item) => item.name)}</div>')).toContain(
+      "<x-draftroom-omitted>",
+    );
+  });
+
+  it("reads 128 nested elements and refuses more", () => {
+    expect(jsxToHtml(nested(128))).toBeDefined();
+    expect(jsxToHtml(nested(129))).toBeUndefined();
+    expect(jsxToHtml(nested(100_000))).toBeUndefined();
   });
 });

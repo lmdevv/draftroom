@@ -77,6 +77,7 @@ import {
 } from "@draftroom/core";
 import { themeCss } from "./theme-css.ts";
 import { importHtml } from "./import-html.ts";
+import { jsxToHtml } from "./import-jsx.ts";
 import { failedImagesText, resolveHtmlRemoteImages } from "./import-remote-images.ts";
 import {
   defaultSnapshotViewportWidth,
@@ -888,7 +889,8 @@ const paste = Effect.fn("document.paste")(function* (
     );
   }
 
-  const images = yield* resolveHtmlRemoteImages(html);
+  const markup = jsxToHtml(html) ?? html;
+  const images = yield* resolveHtmlRemoteImages(markup);
 
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
@@ -899,7 +901,7 @@ const paste = Effect.fn("document.paste")(function* (
         return yield* new StaleDocument();
 
       const { layers, root, skipped, failedImages } = yield* importHtml(
-        html,
+        markup,
         center,
         fresh,
         current.design,
@@ -1101,8 +1103,9 @@ const targetSource = Effect.fn("document.targetSource")(function* (
 
   if (input.format === "unsupported")
     return yield* new PasteSourceError({ reason: "Copy layers, HTML or SVG before pasting." });
-  const images = yield* resolveHtmlRemoteImages(input.text);
-  const imported = yield* importHtml(input.text, { x: 0, y: 0 }, fresh, design, { images });
+  const markup = jsxToHtml(input.text) ?? input.text;
+  const images = yield* resolveHtmlRemoteImages(markup);
+  const imported = yield* importHtml(markup, { x: 0, y: 0 }, fresh, design, { images });
   const [root] = imported.layers;
 
   if (imported.skipped || root.hidden || root.locked)

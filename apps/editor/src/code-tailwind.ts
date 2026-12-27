@@ -187,9 +187,20 @@ export function twFontWeight(weight: number, includeNormal = false): string | un
   return namedWeights.get(weight) ?? "font-[" + String(weight) + "]";
 }
 
-/** Encode a CSS value for use inside Tailwind arbitrary `[...]` syntax. */
+/** Encode a CSS value for use inside Tailwind arbitrary `[...]` syntax, where `_` is a space. */
 export function encodeArbitrary(value: string): string {
-  return value.trim().replace(/,\s+/g, ",").replace(/\s+/g, "_");
+  return splitUrls(value.trim())
+    .map((part, index) =>
+      index % 2 === 1
+        ? part.replaceAll(/\s/g, "%20")
+        : part.replaceAll("_", "\\_").replace(/,\s+/g, ",").replace(/\s+/g, "_"),
+    )
+    .join("");
+}
+
+/** Every second part is a `url()`, where Tailwind reads underscores as they are. */
+function splitUrls(value: string): readonly string[] {
+  return value.split(/(url\((?:"[^"]*"|'[^']*'|[^)"']*)\))/i);
 }
 
 /** Emit a named (`white`, `black`, `transparent`) or arbitrary Tailwind color utility. */
@@ -258,10 +269,9 @@ export function twFontFamily(stack: string): string {
       const trimmed = part.trim();
       const unquoted = trimmed.replace(/^["']|["']$/g, "");
       const wasQuoted = trimmed.startsWith('"') || trimmed.startsWith("'");
+      const name = encodeArbitrary(unquoted);
 
-      if (wasQuoted || /\s/.test(unquoted)) return "'" + unquoted.replace(/\s+/g, "_") + "'";
-
-      return unquoted;
+      return wasQuoted || /\s/.test(unquoted) ? "'" + name + "'" : name;
     })
     .filter((part) => part.length > 0);
 
@@ -371,6 +381,7 @@ const reverseKeywords: ReadonlyMap<string, readonly (readonly [string, string])[
   ["whitespace-pre-wrap", [["white-space", "pre-wrap"]]],
   ["whitespace-pre", [["white-space", "pre"]]],
   ["whitespace-nowrap", [["white-space", "nowrap"]]],
+  ["wrap-normal", [["overflow-wrap", "normal"]]],
   ["wrap-break-word", [["overflow-wrap", "break-word"]]],
   ["wrap-anywhere", [["overflow-wrap", "anywhere"]]],
   ["text-ellipsis", [["text-overflow", "ellipsis"]]],
@@ -391,6 +402,7 @@ const reverseKeywords: ReadonlyMap<string, readonly (readonly [string, string])[
   ["bg-no-repeat", [["background-repeat", "no-repeat"]]],
   ["bg-origin-border", [["background-origin", "border-box"]]],
   ["bg-clip-text", [["background-clip", "text"]]],
+  ["bg-clip-padding", [["background-clip", "padding-box"]]],
   ["border-solid", [["border-style", "solid"]]],
   ["border-dashed", [["border-style", "dashed"]]],
   ["border-dotted", [["border-style", "dotted"]]],
@@ -442,7 +454,11 @@ const reverseColors: ReadonlyMap<string, string> = new Map([
 ]);
 
 function decodeArbitrary(raw: string): string {
-  return raw.replaceAll("_", " ");
+  return splitUrls(raw)
+    .map((part, index) =>
+      index % 2 === 1 ? part : part.replace(/\\_|_/g, (mark) => (mark === "_" ? " " : "_")),
+    )
+    .join("");
 }
 
 function parseSpacingToken(raw: string, negative: boolean): string | undefined {
@@ -494,7 +510,6 @@ const spacingProps: ReadonlyMap<string, readonly string[]> = new Map([
   ["pr", ["padding-right"]],
   ["pb", ["padding-bottom"]],
   ["pl", ["padding-left"]],
-  ["m", ["margin"]],
   ["gap", ["gap"]],
   ["gap-x", ["column-gap"]],
   ["gap-y", ["row-gap"]],
@@ -587,303 +602,209 @@ function applyBorderUtility(target: Map<string, string>, token: string): boolean
   return false;
 }
 
-/**
- * Decode Tailwind v4 utility classes emitted by Draftroom back into CSS declarations
- * so copied Tailwind components round-trip cleanly on paste.
- */
-export function tailwindClassesToCss(className: string): ReadonlyMap<string, string> {
-  const result = new Map<string, string>();
-  const tokens = className.trim().split(/\s+/).filter(Boolean);
+/** Content of an arbitrary `[value]`, or undefined for a named value. */
+function arbitrary(raw: string): string | undefined {
+  return raw.startsWith("[") && raw.endsWith("]") ? decodeArbitrary(raw.slice(1, -1)) : undefined;
+}
 
-  for (const token of tokens) {
-    const keyword = reverseKeywords.get(token);
+type ClassReader = (value: string) => readonly (readonly [string, string])[] | undefined;
 
-    if (keyword !== undefined) {
-      for (const [prop, val] of keyword) result.set(prop, val);
-      continue;
-    }
+function single(property: string, value: string | undefined): ReturnType<ClassReader> {
+  return value === undefined ? undefined : [[property, value]];
+}
 
-    const weight = reverseWeights.get(token);
+const pixelLength = /^\d+(?:\.\d+)?px$/;
 
-    if (weight !== undefined) {
-      result.set("font-weight", weight);
-      continue;
-    }
+const wholeNumber = /^\d+$/;
 
-    // Arbitrary `[property:value]`
-    if (token.startsWith("[") && token.endsWith("]")) {
-      const inner = token.slice(1, -1);
-      const colon = inner.indexOf(":");
+const pixelsOf = (value: string) => (wholeNumber.test(value) ? value + "px" : arbitrary(value));
 
-      if (colon > 0) {
-        result.set(inner.slice(0, colon), decodeArbitrary(inner.slice(colon + 1)));
-        continue;
-      }
-    }
+const tracks = (value: string) =>
+  wholeNumber.test(value) ? "repeat(" + value + ", minmax(0, 1fr))" : arbitrary(value);
 
-    // `mix-blend-*`
-    if (token.startsWith("mix-blend-")) {
-      result.set("mix-blend-mode", token.slice("mix-blend-".length));
-      continue;
-    }
+function readFontSize(value: string): ReturnType<ClassReader> {
+  const slash = value.indexOf("/");
+  const size = slash >= 0 ? value.slice(0, slash) : value;
+  const leading = slash >= 0 ? parseSpacingToken(value.slice(slash + 1), false) : undefined;
+  const named = reverseTextSizes.get(size);
+  const pixels = named?.size ?? arbitrary(size);
 
-    // `filter-[...]` and `backdrop-filter-[...]`
-    if (token.startsWith("filter-[") && token.endsWith("]")) {
-      result.set("filter", decodeArbitrary(token.slice("filter-[".length, -1)));
-      continue;
-    }
+  if (pixels === undefined || !pixelLength.test(pixels)) return undefined;
+  const lineHeight = leading ?? named?.leading;
 
-    if (token.startsWith("backdrop-filter-[") && token.endsWith("]")) {
-      const val = decodeArbitrary(token.slice("backdrop-filter-[".length, -1));
-      result.set("backdrop-filter", val);
-      result.set("-webkit-backdrop-filter", val);
-      continue;
-    }
+  return lineHeight === undefined
+    ? [["font-size", pixels]]
+    : [
+        ["font-size", pixels],
+        ["line-height", lineHeight],
+      ];
+}
 
-    // `opacity-*`
-    if (token.startsWith("opacity-")) {
-      const rest = token.slice("opacity-".length);
+function readBackground(value: string): ReturnType<ClassReader> {
+  const css = arbitrary(value);
 
-      if (rest.startsWith("[") && rest.endsWith("]")) {
-        result.set("opacity", rest.slice(1, -1));
-      } else if (/^\d+$/.test(rest)) {
-        result.set("opacity", String(cleanNumber(Number(rest) / 100)));
-      }
+  return css !== undefined && /^(?:url|[a-z-]+-gradient)\(/.test(css)
+    ? single("background-image", css)
+    : single("background-color", decodeColorToken(value));
+}
 
-      continue;
-    }
+/** Utilities that take a value, longest prefix first where one starts another. */
+const valueReaders: readonly (readonly [string, ClassReader])[] = [
+  ["mix-blend-", (value) => single("mix-blend-mode", value)],
+  ["filter-", (value) => single("filter", arbitrary(value))],
+  [
+    "backdrop-filter-",
+    (value) => {
+      const css = arbitrary(value);
 
-    // `z-*`
-    if (token.startsWith("z-")) {
-      const rest = token.slice(2);
-      result.set("z-index", rest.startsWith("[") && rest.endsWith("]") ? rest.slice(1, -1) : rest);
-      continue;
-    }
+      return css === undefined
+        ? undefined
+        : [
+            ["backdrop-filter", css],
+            ["-webkit-backdrop-filter", css],
+          ];
+    },
+  ],
+  [
+    "opacity-",
+    (value) =>
+      single(
+        "opacity",
+        wholeNumber.test(value) ? String(cleanNumber(Number(value) / 100)) : arbitrary(value),
+      ),
+  ],
+  ["z-", (value) => single("z-index", wholeNumber.test(value) ? value : arbitrary(value))],
+  [
+    "line-clamp-",
+    (value) => {
+      const count = wholeNumber.test(value) ? value : arbitrary(value);
 
-    // `line-clamp-*`
-    if (token.startsWith("line-clamp-")) {
-      const rest = token.slice("line-clamp-".length);
-      const count = rest.startsWith("[") && rest.endsWith("]") ? rest.slice(1, -1) : rest;
-      result.set("overflow", "hidden");
-      result.set("display", "-webkit-box");
-      result.set("-webkit-box-orient", "vertical");
-      result.set("-webkit-line-clamp", count);
-      continue;
-    }
+      return count === undefined
+        ? undefined
+        : [
+            ["overflow", "hidden"],
+            ["display", "-webkit-box"],
+            ["-webkit-box-orient", "vertical"],
+            ["-webkit-line-clamp", count],
+          ];
+    },
+  ],
+  [
+    "font-",
+    (value) => {
+      const css = arbitrary(value);
 
-    // `font-[...]` (weight or family)
-    if (token.startsWith("font-[") && token.endsWith("]")) {
-      const inner = decodeArbitrary(token.slice("font-[".length, -1));
-
-      if (/^\d+$/.test(inner)) result.set("font-weight", inner);
-      else result.set("font-family", inner);
-      continue;
-    }
-
-    // `tracking-[...]`
-    if (token.startsWith("tracking-[") && token.endsWith("]")) {
-      result.set("letter-spacing", decodeArbitrary(token.slice("tracking-[".length, -1)));
-      continue;
-    }
-
-    // `leading-*`
-    if (token.startsWith("leading-")) {
-      const parsed = parseSpacingToken(token.slice("leading-".length), false);
-
-      if (parsed !== undefined) result.set("line-height", parsed);
-      continue;
-    }
-
-    // `underline-offset-*`
-    if (token.startsWith("underline-offset-")) {
-      const rest = token.slice("underline-offset-".length);
-
-      if (rest.startsWith("[") && rest.endsWith("]"))
-        result.set("text-underline-offset", decodeArbitrary(rest.slice(1, -1)));
-      else if (/^\d+$/.test(rest)) result.set("text-underline-offset", rest + "px");
-      continue;
-    }
-
-    // `outline-offset-*`
-    if (token.startsWith("outline-offset-")) {
-      const rest = token.slice("outline-offset-".length);
-
-      if (rest.startsWith("[") && rest.endsWith("]"))
-        result.set("outline-offset", decodeArbitrary(rest.slice(1, -1)));
-      else if (/^-?\d+$/.test(rest)) result.set("outline-offset", rest + "px");
-      continue;
-    }
-
-    // `decoration-*` (thickness or color)
-    if (token.startsWith("decoration-")) {
-      const rest = token.slice("decoration-".length);
-
-      if (/^\d+$/.test(rest)) {
-        result.set("text-decoration-thickness", rest + "px");
-        continue;
-      }
-
-      if (rest.startsWith("[") && rest.endsWith("]")) {
-        const inner = decodeArbitrary(rest.slice(1, -1));
-
-        if (/^\d+(?:\.\d+)?px$/.test(inner)) result.set("text-decoration-thickness", inner);
-        else result.set("text-decoration-color", inner);
-        continue;
-      }
-
-      const color = reverseColors.get(rest);
-
-      if (color !== undefined) {
-        result.set("text-decoration-color", color);
-        continue;
-      }
-    }
-
-    // `bg-*` (size or color)
-    if (token.startsWith("bg-size-[") && token.endsWith("]")) {
-      result.set("background-size", decodeArbitrary(token.slice("bg-size-[".length, -1)));
-      continue;
-    }
-
-    if (token.startsWith("bg-[length:") && token.endsWith("]")) {
-      result.set("background-size", decodeArbitrary(token.slice("bg-[length:".length, -1)));
-      continue;
-    }
-
-    if (token.startsWith("bg-")) {
-      const color = decodeColorToken(token.slice(3));
-
-      if (color !== undefined) {
-        result.set("background-color", color);
-        continue;
-      }
-    }
-
-    // `text-*` (font-size[/line-height] or color)
-    if (token.startsWith("text-")) {
-      const rest = token.slice(5);
-      const slash = rest.indexOf("/");
-      const sizePart = slash >= 0 ? rest.slice(0, slash) : rest;
-      const leadingPart = slash >= 0 ? rest.slice(slash + 1) : undefined;
-      const namedSize = reverseTextSizes.get(sizePart);
-
-      if (namedSize !== undefined) {
-        result.set("font-size", namedSize.size);
-        result.set(
-          "line-height",
-          leadingPart === undefined
-            ? namedSize.leading
-            : (parseSpacingToken(leadingPart, false) ?? leadingPart),
-        );
-        continue;
-      }
-
-      if (sizePart.startsWith("[") && sizePart.endsWith("]")) {
-        const inner = decodeArbitrary(sizePart.slice(1, -1));
-
-        if (/^\d+(?:\.\d+)?px$/.test(inner)) {
-          result.set("font-size", inner);
-
-          if (leadingPart !== undefined) {
-            const lh = parseSpacingToken(leadingPart, false);
-
-            if (lh !== undefined) result.set("line-height", lh);
-          }
-
-          continue;
-        }
-      }
-
-      const color = decodeColorToken(rest);
-
-      if (color !== undefined) {
-        result.set("color", color);
-        continue;
-      }
-    }
-
-    // `grid-cols-*`, `grid-rows-*`, `col-*`, `row-*`, `auto-cols-*`, `auto-rows-*`
-    if (token.startsWith("grid-cols-")) {
-      const rest = token.slice("grid-cols-".length);
-      result.set(
-        "grid-template-columns",
-        rest.startsWith("[") && rest.endsWith("]")
-          ? decodeArbitrary(rest.slice(1, -1))
-          : "repeat(" + rest + ", minmax(0, 1fr))",
+      return single(
+        css !== undefined && wholeNumber.test(css) ? "font-weight" : "font-family",
+        css,
       );
-      continue;
-    }
+    },
+  ],
+  ["tracking-", (value) => single("letter-spacing", arbitrary(value))],
+  ["leading-", (value) => single("line-height", parseSpacingToken(value, false))],
+  ["underline-offset-", (value) => single("text-underline-offset", pixelsOf(value))],
+  ["outline-offset-", (value) => single("outline-offset", pixelsOf(value))],
+  [
+    "decoration-",
+    (value) => {
+      const thickness = pixelsOf(value);
 
-    if (token.startsWith("grid-rows-")) {
-      const rest = token.slice("grid-rows-".length);
-      result.set(
-        "grid-template-rows",
-        rest.startsWith("[") && rest.endsWith("]")
-          ? decodeArbitrary(rest.slice(1, -1))
-          : "repeat(" + rest + ", minmax(0, 1fr))",
-      );
-      continue;
-    }
+      return thickness !== undefined && pixelLength.test(thickness)
+        ? [["text-decoration-thickness", thickness]]
+        : single("text-decoration-color", decodeColorToken(value));
+    },
+  ],
+  ["bg-size-", (value) => single("background-size", arbitrary(value))],
+  [
+    "bg-[length:",
+    (value) =>
+      value.endsWith("]") ? single("background-size", arbitrary("[" + value)) : undefined,
+  ],
+  ["bg-", readBackground],
+  ["text-", (value) => readFontSize(value) ?? single("color", decodeColorToken(value))],
+  ["grid-cols-", (value) => single("grid-template-columns", tracks(value))],
+  ["grid-rows-", (value) => single("grid-template-rows", tracks(value))],
+  ["col-", (value) => single("grid-column", arbitrary(value))],
+  ["row-", (value) => single("grid-row", arbitrary(value))],
+  ["auto-cols-", (value) => single("grid-auto-columns", arbitrary(value))],
+  ["auto-rows-", (value) => single("grid-auto-rows", arbitrary(value))],
+];
 
-    if (token.startsWith("col-[") && token.endsWith("]")) {
-      result.set("grid-column", decodeArbitrary(token.slice("col-[".length, -1)));
-      continue;
-    }
+/** `[property:value]`. A second declaration inside the value would not survive real Tailwind. */
+const arbitraryDeclaration = /^\[(-{0,2}[a-z][a-z0-9-]*):([^;{}]+)\]$/;
 
-    if (token.startsWith("row-[") && token.endsWith("]")) {
-      result.set("grid-row", decodeArbitrary(token.slice("row-[".length, -1)));
-      continue;
-    }
+function applyClass(target: Map<string, string>, token: string): boolean {
+  const weight = reverseWeights.get(token);
+  const declaration = arbitraryDeclaration.exec(token);
 
-    if (token.startsWith("auto-cols-[") && token.endsWith("]")) {
-      result.set("grid-auto-columns", decodeArbitrary(token.slice("auto-cols-[".length, -1)));
-      continue;
-    }
+  const fixed =
+    reverseKeywords.get(token) ??
+    (weight === undefined ? undefined : ([["font-weight", weight]] as const)) ??
+    (declaration?.[1] === undefined || declaration[2] === undefined
+      ? undefined
+      : ([[declaration[1], decodeArbitrary(declaration[2])]] as const));
 
-    if (token.startsWith("auto-rows-[") && token.endsWith("]")) {
-      result.set("grid-auto-rows", decodeArbitrary(token.slice("auto-rows-[".length, -1)));
-      continue;
-    }
+  if (fixed !== undefined) {
+    for (const [property, value] of fixed) target.set(property, value);
 
-    // `rounded*`
-    let matchedRadius = false;
-
-    for (const [prefix, props] of radiusProps) {
-      if (!token.startsWith(prefix + "-")) continue;
-      const rest = token.slice(prefix.length + 1);
-
-      const val =
-        reverseRadii.get(rest) ??
-        (rest.startsWith("[") && rest.endsWith("]")
-          ? decodeArbitrary(rest.slice(1, -1))
-          : undefined);
-
-      if (val !== undefined) {
-        for (const prop of props) result.set(prop, val);
-        matchedRadius = true;
-        break;
-      }
-    }
-
-    if (matchedRadius) continue;
-
-    // `border*`
-    if (applyBorderUtility(result, token)) continue;
-
-    // Spacing & length utilities (including negative `-left-*`, `-top-*`)
-    const negative = token.startsWith("-");
-    const bare = negative ? token.slice(1) : token;
-
-    for (const [prefix, props] of spacingProps) {
-      if (!bare.startsWith(prefix + "-")) continue;
-      const val = parseSpacingToken(bare.slice(prefix.length + 1), negative);
-
-      if (val !== undefined) {
-        for (const prop of props) result.set(prop, val);
-        break;
-      }
-    }
+    return true;
   }
 
-  return result;
+  // Real Tailwind drops a class whose value would end its declaration.
+  if (/[;{}]/.test(token)) return false;
+
+  for (const [prefix, read] of valueReaders) {
+    const found = token.startsWith(prefix) ? read(token.slice(prefix.length)) : undefined;
+
+    if (found === undefined) continue;
+
+    for (const [property, value] of found) target.set(property, value);
+
+    return true;
+  }
+
+  for (const [prefix, properties] of radiusProps) {
+    if (!token.startsWith(prefix + "-")) continue;
+    const value = token.slice(prefix.length + 1);
+    const radius = reverseRadii.get(value) ?? arbitrary(value);
+
+    if (radius === undefined) continue;
+
+    for (const property of properties) target.set(property, radius);
+
+    return true;
+  }
+
+  if (applyBorderUtility(target, token)) return true;
+
+  // A leading minus belongs to the length: `-left-4`.
+  const negative = token.startsWith("-");
+  const bare = negative ? token.slice(1) : token;
+
+  for (const [prefix, properties] of spacingProps) {
+    if (!bare.startsWith(prefix + "-")) continue;
+    const length = parseSpacingToken(bare.slice(prefix.length + 1), negative);
+
+    if (length === undefined) continue;
+
+    for (const property of properties) target.set(property, length);
+
+    return true;
+  }
+
+  return false;
+}
+
+/** CSS declarations of a class list, and the classes that this decoder does not know. */
+export type TailwindClasses = {
+  readonly css: ReadonlyMap<string, string>;
+  readonly ignored: readonly string[];
+};
+
+/** Decode the Tailwind v4 utilities that copied code uses back into CSS declarations. */
+export function readTailwindClasses(className: string): TailwindClasses {
+  const css = new Map<string, string>();
+  const tokens = className.trim().split(/\s+/).filter(Boolean);
+
+  return { css, ignored: tokens.filter((token) => !applyClass(css, token)) };
 }
