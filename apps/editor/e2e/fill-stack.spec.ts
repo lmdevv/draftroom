@@ -75,7 +75,8 @@ test("move and toggle independent paints, undo, reload and reopen exported HTML"
   await button(page, "Add fill").click();
   await expect(rows(page)).toHaveCount(2);
   await expect(page.locator(".camera [data-id]")).toHaveCount(1);
-  await field(page, "Color").fill("#e69238");
+  await field(page, "Fill hex").fill("#e69238");
+  await field(page, "Fill hex").press("Enter");
   await change(page, "Fill opacity", "50");
   await button(page, "Edit fill 2").evaluate((el) => el.scrollIntoView({ block: "center" }));
   await page.screenshot({ path: info.outputPath("tidepool-paints.png") });
@@ -119,7 +120,7 @@ test("move and toggle independent paints, undo, reload and reopen exported HTML"
   await page.reload();
   await button(page, "Tidepool").click();
   await expect(rows(page)).toHaveCount(2);
-  await expect(field(page, "Color")).toHaveValue("#245678");
+  await expect(field(page, "Fill hex")).toHaveValue("#245678");
   const html = await save(page, "Export HTML", "html");
   await button(page, "New document").click();
   await field(page, "Open file").setInputFiles(html);
@@ -141,7 +142,8 @@ test("the active gradient uses canvas handles and a moved token still drives CSS
   await field(page, "Fill type").selectOption("linear");
   await change(page, "Gradient angle", "90");
   await change(page, "Fill opacity", "70");
-  await field(page, "Stop 1 color").fill("#ef8754");
+  await field(page, "Stop 1 hex").fill("#ef8754");
+  await field(page, "Stop 1 hex").press("Enter");
   await button(page, "Edit gradient on canvas").click();
   const point = page.locator('[data-gradient-stop="0"]');
   await expect(point).toBeVisible();
@@ -159,7 +161,7 @@ test("the active gradient uses canvas handles and a moved token still drives CSS
   await page.screenshot({ path: info.outputPath("tidepool-gradient.png") });
   await button(page, "Move fill 2 up").click();
   await expect(point).toHaveCount(0);
-  await expect(field(page, "Color")).toHaveValue("#245678");
+  await expect(field(page, "Fill hex")).toHaveValue("#245678");
   await field(page, "Export format").selectOption("css");
   const css = await readFile(await save(page, "Download CSS", "css"), "utf8");
   expect(css).toContain("linear-gradient(var(--color-");
@@ -227,11 +229,13 @@ test("three text paints clip to letters, remain editable and travel together in 
   });
   const label = page.locator('[data-name="Inlet"]');
   await button(page, "Add fill").click();
-  await field(page, "Color").fill("#e69238");
+  await field(page, "Fill hex").fill("#e69238");
+  await field(page, "Fill hex").press("Enter");
   await change(page, "Fill opacity", "50");
   await button(page, "Add fill").click();
   await field(page, "Fill type").selectOption("linear");
-  await field(page, "Stop 1 color").fill("#2fd6ca");
+  await field(page, "Stop 1 hex").fill("#2fd6ca");
+  await field(page, "Stop 1 hex").press("Enter");
   await change(page, "Fill opacity", "80");
   await expect(rows(page)).toHaveCount(3);
   await expect(label).toHaveCSS("background-clip", "text, text, text");

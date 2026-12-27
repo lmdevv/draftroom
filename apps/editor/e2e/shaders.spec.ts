@@ -509,7 +509,10 @@ test("opens shader library with S, places shaders in one undo step, edits contro
 
   await button(page, "Add shader color").click();
   await expect(field(page, "Shader color 5")).toBeVisible();
-  await field(page, "Shader color 1").fill("#10b981");
+  await field(page, "Shader color 1").click();
+  await field(page, "Color value").fill("#10b981");
+  await field(page, "Color value").press("Enter");
+  await page.keyboard.press("Escape");
   const afterColor = await sampleLiveCanvas(layer);
   expect(afterColor.grid).not.toEqual(afterDistortion.grid);
 

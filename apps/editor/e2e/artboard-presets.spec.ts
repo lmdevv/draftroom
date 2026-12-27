@@ -84,7 +84,8 @@ test("custom artboards validate dimensions, cancel without edits, and keep fill 
   await title.fill("Orchard");
   await title.press("Enter");
   const background = await canvas.evaluate((node) => getComputedStyle(node).background);
-  await page.getByLabel("Color", { exact: true }).fill("#dd613d");
+  await page.getByLabel("Fill hex", { exact: true }).fill("#dd613d");
+  await page.getByLabel("Fill hex", { exact: true }).press("Enter");
   const frame = page.locator(".camera > [data-id]");
   await expect(frame).toHaveCSS("background-color", "rgb(221, 97, 61)");
   expect(await canvas.evaluate((node) => getComputedStyle(node).background)).toEqual(background);

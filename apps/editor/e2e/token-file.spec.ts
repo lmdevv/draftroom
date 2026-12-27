@@ -56,7 +56,8 @@ test("Tern transfers colors, aliases, spacing, type and theme values using the a
   await button(page, "Save mode").click();
   const mode = await field(page, "Frame mode").inputValue();
   await button(page, "Edit color token").click();
-  await field(page, "Token color").fill("#115e67");
+  await field(page, "Token hex").fill("#115e67");
+  await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();
   const frame = page.locator('[data-name="Tern"]');
   await expect(frame).toHaveCSS("background-color", "rgb(17, 94, 103)");

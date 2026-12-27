@@ -186,7 +186,8 @@ test("opens a REST export as one file change and reflows native layers after edi
   await button(page, "Stamp").click();
   await setNumber(page, "width", "64");
   await expect(route).toHaveCSS("width", "296px");
-  await field(page, "Color").fill("#f67855");
+  await field(page, "Fill hex").fill("#f67855");
+  await field(page, "Fill hex").press("Enter");
   await setNumber(page, "Border width", "5");
   await title.click({ modifiers: ["ControlOrMeta"] });
   await title.dblclick();

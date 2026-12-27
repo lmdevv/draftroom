@@ -93,7 +93,10 @@ test("formats a selection, edits its edges and commits the entire session once",
   await field.press("Meta+i");
   await field.press("Control+u");
   await toolbar.getByLabel("Range weight").fill("635");
-  await toolbar.getByLabel("Range color").fill("#cb2832");
+  await toolbar.getByLabel("Range color").click();
+  await page.getByLabel("Color value", { exact: true }).fill("#cb2832");
+  await page.getByLabel("Color value", { exact: true }).press("Enter");
+  await page.keyboard.press("Escape");
   await field.focus();
   await page.screenshot({ path: info.outputPath("format-selection.png") });
   const styled = copy.locator("span").nth(1);
@@ -184,7 +187,10 @@ test("copies and pastes a clipped range with its formatting and preserves the PN
   const field = await edit(page);
   await select(field, 4, 8);
   await button(page, "Strikethrough").click();
-  await page.getByLabel("Range color").fill("#cb2832");
+  await page.getByLabel("Range color").click();
+  await page.getByLabel("Color value", { exact: true }).fill("#cb2832");
+  await page.getByLabel("Color value", { exact: true }).press("Enter");
+  await page.keyboard.press("Escape");
   await select(field, 5, 8);
   await field.press("ControlOrMeta+c");
   await select(field, 12, 16);
@@ -253,7 +259,10 @@ test("keeps toolbar state, focus and keyboard isolation in sync across control t
 
   // Moving focus from the color picker back to the textarea syncs the toolbar with the actual selection.
   await select(field, 4, 8);
-  await toolbar.getByLabel("Range color").fill("#cb2832");
+  await toolbar.getByLabel("Range color").click();
+  await page.getByLabel("Color value", { exact: true }).fill("#cb2832");
+  await page.getByLabel("Color value", { exact: true }).press("Enter");
+  await page.keyboard.press("Escape");
   await expect(field).toHaveCSS("caret-color", "rgb(34, 34, 42)");
   await field.evaluate((element) => {
     if (!(element instanceof HTMLTextAreaElement)) throw new Error("Missing text editor");
@@ -264,7 +273,10 @@ test("keeps toolbar state, focus and keyboard isolation in sync across control t
 
   // Clicking into the textarea from the color picker collapses the selection and hides the toolbar.
   await select(field, 4, 8);
-  await toolbar.getByLabel("Range color").fill("#1155aa");
+  await toolbar.getByLabel("Range color").click();
+  await page.getByLabel("Color value", { exact: true }).fill("#1155aa");
+  await page.getByLabel("Color value", { exact: true }).press("Enter");
+  await page.keyboard.press("Escape");
   const box = await field.boundingBox();
 
   if (!box) throw new Error("Missing textarea bounds");
