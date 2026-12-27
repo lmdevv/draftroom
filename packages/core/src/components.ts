@@ -1072,10 +1072,9 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
     result = { ...result, text: override.text, ...(runs !== undefined && { runs }) };
   }
 
-  if (fill && node.group !== true) result = { ...Struct.omit(result, paints), ...fill };
-
-  if (node.group !== true && (fill !== undefined || hasLink(override, "fillOpacity")))
-    result = overrideLinks(result, override, ["fillOpacity"]);
+  // The opacity link belongs to the overridden fill. Without one it would drive the main fill.
+  if (fill && node.group !== true)
+    result = overrideLinks({ ...Struct.omit(result, paints), ...fill }, override, ["fillOpacity"]);
 
   if (typography && node.kind === "Text")
     result = { ...Struct.omit(result, typeFields), ...typography };

@@ -42,11 +42,35 @@ const ownFillKeys = [
   "fillToken",
 ] as const satisfies readonly (keyof LayerFieldsRecord)[];
 
+/** A layer's own paint, with the opacity link that the layer keeps next to its other links. */
+function ownPaint(fields: LayerFieldsRecord): StoredFill {
+  const link = fields.tokenBindings?.fillOpacity;
+
+  return {
+    ...Struct.pick(fields, ownFillKeys),
+    ...(link !== undefined && { fillOpacityToken: link }),
+  };
+}
+
+function withOwnPaint(fields: LayerFieldsRecord, own: StoredFill): LayerFieldsRecord {
+  const { fillOpacityToken, ...paint } = own;
+  const links = Struct.omit({ ...fields.tokenBindings }, ["fillOpacity"]);
+
+  const tokenBindings =
+    fillOpacityToken === undefined ? links : { ...links, fillOpacity: fillOpacityToken };
+
+  return {
+    ...Struct.omit(fields, [...ownFillKeys, "tokenBindings"]),
+    ...paint,
+    ...(Object.keys(tokenBindings).length > 0 && { tokenBindings }),
+  };
+}
+
 const sameFillValue = Schema.toEquivalence(Fill);
 
 const sameFillWrite = Schema.toEquivalence(FillWrite);
 
-type FillList = {
+export type FillList = {
   /** The replacement that made this list, unless it is the one the layer started with. */
   readonly list: FillListId | null;
   /** The paint that the layer's own fill fields hold. */
@@ -55,7 +79,7 @@ type FillList = {
   readonly rows: readonly FillRow[];
 };
 
-type FillRows = FillList & { readonly removed: readonly RemovedFill[] };
+export type FillRows = FillList & { readonly removed: readonly RemovedFill[] };
 
 function placesOf({ fields, fills }: LayerRecord): NonNullable<LayerRecord["fills"]> {
   const above = fields.fillStack?.above.length ?? 0;
@@ -80,14 +104,15 @@ function placesOf({ fields, fills }: LayerRecord): NonNullable<LayerRecord["fill
   };
 }
 
-function readRows(record: LayerRecord): FillRows {
+/** The paints of a layer with their names and order, front to back. */
+export function readRows(record: LayerRecord): FillRows {
   const { above, primary, below, removed, list = null } = placesOf(record);
   const { fields } = record;
   const places = [...above, primary, ...below];
 
   const paints: readonly StoredFill[] = [
     ...(fields.fillStack?.above ?? []),
-    Struct.pick(fields, ownFillKeys),
+    ownPaint(fields),
     ...(fields.fillStack?.below ?? []),
   ];
 
@@ -125,8 +150,7 @@ function writeRows(record: LayerRecord, next: FillRows): LayerRecord {
   return {
     ...record,
     fields: {
-      ...Struct.omit(record.fields, [...ownFillKeys, "fillStack"]),
-      ...primary.paint,
+      ...withOwnPaint(Struct.omit(record.fields, ["fillStack"]), primary.paint),
       ...(rows.length > 1 && {
         fillStack: { above: above.map(rowPaint), below: below.map(rowPaint) },
       }),
@@ -168,6 +192,12 @@ function writePaint(paint: StoredFill, write: FillWrite): StoredFill {
 
       return write.value === null ? rest : { ...rest, fillToken: write.value };
     }
+
+    case "fillOpacityToken": {
+      const rest = Struct.omit(paint, ["fillOpacityToken"]);
+
+      return write.value === null ? rest : { ...rest, fillOpacityToken: write.value };
+    }
   }
 
   return write satisfies never;
@@ -185,6 +215,8 @@ function readPaint(paint: StoredFill, field: FillWrite["field"]): FillWrite {
       return { field, value: paint.fillBlendMode ?? null };
     case "fillToken":
       return { field, value: paint.fillToken ?? null };
+    case "fillOpacityToken":
+      return { field, value: paint.fillOpacityToken ?? null };
   }
 
   return field satisfies never;
@@ -273,8 +305,11 @@ export function applyFillOp(record: LayerRecord, op: FillOp): LayerRecord {
       if (row !== undefined || source === undefined) return record;
       const lead = state.rows.find((entry) => entry.id === state.primary);
 
-      // Only the layer's own fill can follow a color token, so a paint that does keeps the place.
-      const leads = source.primary === true && lead?.paint.fillToken === undefined;
+      // Only the layer's own fill can follow tokens, so a paint that does keeps the place.
+      const leads =
+        source.primary === true &&
+        lead?.paint.fillToken === undefined &&
+        lead?.paint.fillOpacityToken === undefined;
 
       return writeRows(record, {
         ...state,
@@ -310,12 +345,12 @@ function wantedFills(fields: LayerFieldsRecord): readonly WantedFill[] {
 
   return [
     ...above.map(extraFill),
-    { primary: true, paint: Struct.pick(fields, ownFillKeys) },
+    { primary: true, paint: ownPaint(fields) },
     ...below.map(extraFill),
   ];
 }
 
-function samePaint(a: StoredFill, b: StoredFill): boolean {
+export function samePaint(a: StoredFill, b: StoredFill): boolean {
   return (
     sameFillValue(a.fill, b.fill) &&
     (a.fillEnabled ?? true) === (b.fillEnabled ?? true) &&
@@ -351,7 +386,10 @@ function lostPrimary(state: FillRows, wanted: readonly WantedFill[]): boolean {
  * Find the paint each wanted row came from. An added row often repeats the paint below it, so equal
  * rows pair up from the back first. Rows left over on both sides changed in place.
  */
-function matchRows({ rows, primary }: FillRows, wanted: readonly WantedFill[]) {
+export function matchRows(
+  { rows, primary }: Pick<FillRows, "rows" | "primary">,
+  wanted: readonly WantedFill[],
+) {
   const matched = Array.from<FillRow | undefined>({ length: wanted.length });
   const left = new Set(rows);
 
@@ -570,9 +608,49 @@ export function firstFillFields(record: LayerRecord): LayerFieldsRecord {
   if (primary === firstFill) return record.fields;
   const first = [...rows, ...removed].find((entry) => entry.id === firstFill);
 
-  return first === undefined
-    ? record.fields
-    : { ...Struct.omit(record.fields, ownFillKeys), ...first.paint };
+  return first === undefined ? record.fields : withOwnPaint(record.fields, first.paint);
+}
+
+/** The write that makes the opacity link of a layer's own fill the one in `next`. */
+export function diffOpacityLink(
+  before: LayerFieldsRecord,
+  next: LayerFieldsRecord,
+): FillWrite | undefined {
+  const write = readPaint(ownPaint(next), "fillOpacityToken");
+
+  return sameFillWrite(readPaint(ownPaint(before), "fillOpacityToken"), write) ? undefined : write;
+}
+
+/**
+ * Write every token link of a layer at once, as older versions do. The opacity link in it belongs
+ * to the paint that the layer started with, even after another one took its place.
+ */
+export function replaceTokenLinks(
+  record: LayerRecord,
+  tokenBindings: LayerFieldsRecord["tokenBindings"],
+): LayerRecord {
+  const rest = Struct.omit(record.fields, ["tokenBindings"]);
+  const fields = tokenBindings === undefined ? rest : { ...rest, tokenBindings };
+
+  if (primaryFill(record) === firstFill) return { ...record, fields };
+
+  return applyFillOp(
+    { ...record, fields: withOwnPaint(fields, ownPaint(record.fields)) },
+    {
+      op: "layer.fill.set",
+      id: record.id,
+      fill: firstFill,
+      write: { field: "fillOpacityToken", value: tokenBindings?.fillOpacity ?? null },
+    },
+  );
+}
+
+/** The opacity of one paint and the list it is in, to notice whether someone changed either. */
+export function opacityState(record: LayerRecord, fill: FillId): string {
+  const { list, rows, removed } = readRows(record);
+  const entry = [...rows, ...removed].find((row) => row.id === fill);
+
+  return JSON.stringify([list, entry?.paint.fillOpacity ?? 1]);
 }
 
 /** One register of a layer paint that an undo can write back. */
@@ -601,6 +679,8 @@ export type FillDelta =
       readonly fill: FillId;
       readonly expected: FillWrite;
       readonly restore: FillWrite;
+      /** For a link that an undo brings back: the value it drives, as this edit left it. */
+      readonly drives?: string;
     }
   | {
       readonly kind: "layer.fill.list";
@@ -686,30 +766,32 @@ function sameList(a: FillList, b: FillList): boolean {
         other !== undefined &&
         (row.id === a.primary) === (other.id === b.primary) &&
         row.paint.fillToken === other.paint.fillToken &&
+        row.paint.fillOpacityToken === other.paint.fillOpacityToken &&
         samePaint(row.paint, other.paint)
       );
     })
   );
 }
 
+const storedFillKeys = [...ownFillKeys, "fillOpacityToken"] as const;
+
+/** A value and the token it follows belong together. */
+const linkedFields: readonly (readonly FillWrite["field"][])[] = [
+  ["fill", "fillToken"],
+  ["fillOpacity", "fillOpacityToken"],
+];
+
 /** The restored version of a paint, with what someone wrote to it since the replacement. */
 function undoRow(row: FillRow, written: FillRow | undefined, now: FillRow | undefined): FillRow {
   if (now === undefined || written === undefined) return now ?? row;
 
-  // A color and its token belong together.
-  const recolored =
-    !sameFillValue(now.paint.fill, written.paint.fill) ||
-    now.paint.fillToken !== written.paint.fillToken;
+  const changed = (field: FillWrite["field"]) =>
+    !sameFillWrite(readPaint(now.paint, field), readPaint(written.paint, field));
 
-  const paint = ownFillKeys.reduce((result, field) => {
-    const current = readPaint(now.paint, field);
+  const paint = storedFillKeys.reduce((result, field) => {
+    const linked = linkedFields.find((pair) => pair.includes(field)) ?? [field];
 
-    const kept =
-      field === "fill" || field === "fillToken"
-        ? recolored
-        : !sameFillWrite(current, readPaint(written.paint, field));
-
-    return writePaint(result, kept ? current : readPaint(row.paint, field));
+    return writePaint(result, readPaint(linked.some(changed) ? now.paint : row.paint, field));
   }, row.paint);
 
   return { id: row.id, order: now.order === written.order ? row.order : now.order, paint };

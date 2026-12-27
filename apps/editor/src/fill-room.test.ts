@@ -547,81 +547,89 @@ it("leaves a fill where someone else moved it when you undo your own move", () =
 });
 
 describe("random edits of one fill stack", () => {
-  it("never loses, repeats or mixes up a paint among three people who are partly offline", () => {
-    const pick = numbers(20261227);
+  // Several seeds and a higher time limit, because a busy machine runs these slowly.
+  it.each([20261227, 1, 2, 3])(
+    "never loses, repeats or mixes up a paint, seed %i",
+    { timeout: 30_000 },
+    (seed) => {
+      const pick = numbers(seed);
 
-    for (let trial = 0; trial < 400; trial++) {
-      const model = new Model(pick);
-      const start = model.start();
-      const log: Sent[] = [];
-      const base = designToReplica(start);
+      for (let trial = 0; trial < 100; trial++) {
+        const model = new Model(pick);
+        const start = model.start();
+        const log: Sent[] = [];
+        const base = designToReplica(start);
 
-      const people = ["a", "b", "c"].map((name) => ({
-        name,
-        seq: 0,
-        confirmed: base,
-        seen: 0,
-        pending: new Array<Sent>(),
-      }));
+        const people = ["a", "b", "c"].map((name) => ({
+          name,
+          seq: 0,
+          confirmed: base,
+          seen: 0,
+          pending: new Array<Sent>(),
+        }));
 
-      type Person = (typeof people)[number];
+        type Person = (typeof people)[number];
 
-      const catchUp = (person: Person) => {
-        for (const { patch } of log.slice(person.seen))
-          person.confirmed = applyPatch(person.confirmed, patch, ServerSeq.make(1));
-        person.seen = log.length;
-      };
+        const catchUp = (person: Person) => {
+          for (const { patch } of log.slice(person.seen))
+            person.confirmed = applyPatch(person.confirmed, patch, ServerSeq.make(1));
+          person.seen = log.length;
+        };
 
-      const deliver = (person: Person) => {
-        log.push(...person.pending.splice(0, 1));
-        catchUp(person);
-      };
+        const deliver = (person: Person) => {
+          log.push(...person.pending.splice(0, 1));
+          catchUp(person);
+        };
 
-      for (let step = 0; step < 14; step++) {
-        const person = people[pick(people.length)];
+        for (let step = 0; step < 14; step++) {
+          const person = people[pick(people.length)];
 
-        if (person === undefined) continue;
-        const action = pick(4);
+          if (person === undefined) continue;
+          const action = pick(4);
 
-        if (action === 0) catchUp(person);
-        else if (action === 1) deliver(person);
-        else {
-          person.seq += 1;
+          if (action === 0) catchUp(person);
+          else if (action === 1) deliver(person);
+          else {
+            person.seq += 1;
 
-          const view = rebasePending(
-            person.confirmed,
-            person.pending.map(({ patch }) => patch),
+            const view = rebasePending(
+              person.confirmed,
+              person.pending.map(({ patch }) => patch),
+            );
+
+            person.pending.push(model.edit(view, opId(person.name, person.seq)));
+          }
+        }
+
+        for (const person of people) while (person.pending.length > 0) deliver(person);
+
+        for (const person of people) catchUp(person);
+
+        const designs = people.map((person) => normalizeReplica(person.confirmed));
+
+        for (const design of designs) {
+          assert.strictEqual(
+            canonicalDesignJson(design),
+            canonicalDesignJson(designs[0] ?? design),
           );
 
-          person.pending.push(model.edit(view, opId(person.name, person.seq)));
+          assertPaints(
+            design,
+            expected(
+              start,
+              log.map(({ intent }) => intent),
+            ),
+            trial,
+          );
         }
       }
+    },
+  );
 
-      for (const person of people) while (person.pending.length > 0) deliver(person);
+  it.each([7, 8, 9, 10, 11])("undoes only your own edit, seed %i", { timeout: 30_000 }, (seed) => {
+    const pick = numbers(seed);
 
-      for (const person of people) catchUp(person);
-
-      const designs = people.map((person) => normalizeReplica(person.confirmed));
-
-      for (const design of designs) {
-        assert.strictEqual(canonicalDesignJson(design), canonicalDesignJson(designs[0] ?? design));
-
-        assertPaints(
-          design,
-          expected(
-            start,
-            log.map(({ intent }) => intent),
-          ),
-          trial,
-        );
-      }
-    }
-  });
-
-  it("undoes only your own edit", () => {
-    const pick = numbers(7);
-
-    for (let trial = 0; trial < 1500; trial++) {
+    for (let trial = 0; trial < 300; trial++) {
       const model = new Model(pick);
       const start = model.start();
       const replica = designToReplica(start);

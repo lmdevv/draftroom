@@ -36,6 +36,21 @@ export function parseRoomVersion(stated: string | null): RoomVersion {
   return Option.getOrElse(decodeVersion(stated), () => UNSTATED_ROOM_VERSION);
 }
 
+const fillNamesVersion = RoomVersion.make(2);
+
+/**
+ * True when servers of this version store the names of fills. With an older one, each app derives
+ * them for itself, so they can differ from the names that the server gives them once it is updated.
+ */
+export function storesFillNames(version: RoomVersion): boolean {
+  return version >= fillNamesVersion;
+}
+
+/** The version that both this app and a server of the given version can read. */
+export function sharedRoomVersion(server: RoomVersion): RoomVersion {
+  return RoomVersion.make(Math.min(server, ROOM_VERSION));
+}
+
 const threadDeletionVersion = RoomVersion.make(2);
 
 /** First version that reads this comment action. */

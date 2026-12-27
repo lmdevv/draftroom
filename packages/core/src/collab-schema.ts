@@ -7,6 +7,7 @@ import {
   LayoutOverrides,
   NumberVariable,
   NumberVariableId,
+  numberProperties,
   SlotOverridesSchema,
   type SlotNumberProperty,
   type SlotTokenProperty,
@@ -16,6 +17,7 @@ import {
   ThemeTokenId,
   themeTokenKinds,
   themeTokenValueSchemas,
+  tokenBindingProperties,
   TypographyToken,
   TypographyTokenId,
 } from "./model.ts";
@@ -613,13 +615,15 @@ const {
   fillToken: fillTokenField,
 } = layerBodyFields;
 
-/** One paint as a layer's own fill fields hold it. Only that paint can follow a color token. */
+/** One paint as the layer's own fill fields hold it. Only that paint can follow tokens. */
 export const StoredFill = Schema.Struct({
   fill: fillField,
   fillEnabled: fillEnabledField,
   fillOpacity: fillOpacityField,
   fillBlendMode: fillBlendModeField,
   fillToken: fillTokenField,
+  /** The token that its opacity follows, which the layer keeps with its other token links. */
+  fillOpacityToken: Schema.optionalKey(ThemeTokenId),
 });
 
 export type StoredFill = typeof StoredFill.Type;
@@ -642,6 +646,10 @@ export const FillWrite = Schema.Union([
   Schema.Struct({
     field: Schema.Literal("fillToken"),
     value: Schema.NullOr(fillTokenField.schema),
+  }),
+  Schema.Struct({
+    field: Schema.Literal("fillOpacityToken"),
+    value: Schema.NullOr(ThemeTokenId),
   }),
 ]);
 
@@ -692,6 +700,24 @@ export const FillOp = Schema.Union([
 ]);
 
 export type FillOp = typeof FillOp.Type;
+
+/** The token that one property of a layer follows. The one for its fill is part of that paint. */
+export const LayerLink = Schema.Union([
+  Schema.Struct({
+    field: Schema.Literal("tokenBindings"),
+    property: Schema.Literals(
+      tokenBindingProperties.filter((property) => property !== "fillOpacity"),
+    ),
+    value: Schema.NullOr(ThemeTokenId),
+  }),
+  Schema.Struct({
+    field: Schema.Literal("numberBindings"),
+    property: Schema.Literals(numberProperties),
+    value: Schema.NullOr(NumberVariableId),
+  }),
+]);
+
+export type LayerLink = typeof LayerLink.Type;
 
 /** One atomic LWW register write or entity lifecycle mutation in a `SyncPatch`. */
 export const PatchOp = Schema.Union([
@@ -909,6 +935,7 @@ export const PatchOp = Schema.Union([
     id: LayerId,
     field: OptionalLayerFieldSchema,
   }),
+  Schema.Struct({ op: Schema.Literal("layer.link"), id: LayerId, link: LayerLink }),
   Schema.Struct({
     op: Schema.Literal("layer.override.set"),
     id: LayerId,

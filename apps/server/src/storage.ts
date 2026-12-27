@@ -148,6 +148,7 @@ function validatePatchTargets(replica: Replica, patch: SyncPatch): string | unde
     if (
       (op.op === "layer.set" ||
         op.op === "layer.unset" ||
+        op.op === "layer.link" ||
         op.op === "layer.override.set" ||
         op.op === "layer.override.unset" ||
         op.op === "layer.fill.add" ||

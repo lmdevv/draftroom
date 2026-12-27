@@ -1,5 +1,13 @@
 import { Option, Schema } from "effect";
-import { ClientId, Replica, RoomId, ServerSeq, SyncPatch } from "@draftroom/core";
+import {
+  ClientId,
+  Replica,
+  RoomId,
+  RoomVersion,
+  ServerSeq,
+  SyncPatch,
+  UNSTATED_ROOM_VERSION,
+} from "@draftroom/core";
 
 const DB_NAME = "draftroom.collab.v2";
 
@@ -16,6 +24,8 @@ const RoomSnapshotRecordSchema = Schema.Struct({
   roomId: RoomId,
   lastSeq: ServerSeq,
   confirmed: Schema.NullOr(Replica),
+  /** Version of the server that the copy is from. Older apps did not save it. */
+  roomVersion: Schema.optionalKey(RoomVersion),
 });
 
 /** Room-level last confirmed replica snapshot persisted separately from per-tab pending queues. */
@@ -68,11 +78,14 @@ export interface TabStorageSession {
   readonly nextOpSeq: number;
   readonly lastSeq: ServerSeq;
   readonly confirmed: Replica | null;
+  /** Version of the server that `confirmed` is from. */
+  readonly roomVersion: RoomVersion;
   readonly pending: readonly SyncPatch[];
   readonly initialSaveError: string | null;
   readonly saveRoomSnapshot: (
     lastSeq: ServerSeq,
     confirmed: Replica | null,
+    roomVersion: RoomVersion,
   ) => Promise<StorageResult>;
   readonly saveTabQueue: (
     nextOpSeq: number,
@@ -575,8 +588,11 @@ export async function openTabStorage(
 
   const saveTabRecord = latestWriter(backend.saveTab);
 
-  const saveRoomSnapshot = (lastSeq: ServerSeq, confirmed: Replica | null) =>
-    saveRoomRecord({ version: 2, roomId, lastSeq, confirmed });
+  const saveRoomSnapshot = (
+    lastSeq: ServerSeq,
+    confirmed: Replica | null,
+    roomVersion: RoomVersion,
+  ) => saveRoomRecord({ version: 2, roomId, lastSeq, confirmed, roomVersion });
 
   const saveTabQueue = (seq: number, pending: readonly SyncPatch[]) =>
     saveTabRecord({
@@ -593,6 +609,7 @@ export async function openTabStorage(
     nextOpSeq,
     lastSeq: roomRecord?.lastSeq ?? ServerSeq.make(0),
     confirmed: roomRecord?.confirmed ?? null,
+    roomVersion: roomRecord?.roomVersion ?? UNSTATED_ROOM_VERSION,
     pending: adoptedPending,
     initialSaveError,
     saveRoomSnapshot,

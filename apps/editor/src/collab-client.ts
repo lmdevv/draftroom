@@ -10,8 +10,11 @@ import {
   OperationSeq,
   PageId,
   rebasePending,
+  renameFills,
   ServerMessage,
   ServerSeq,
+  sharedRoomVersion,
+  storesFillNames,
   UNSTATED_ROOM_VERSION,
   type AccessRole,
   type CommentAuthorId,
@@ -23,6 +26,7 @@ import {
   type ConfirmedCommentEvent,
   type ConfirmedPatch,
   type DesignFile,
+  type FillRenames,
   type OpId,
   type PatchRejectReason,
   type PeerPresence,
@@ -137,6 +141,8 @@ export interface CollabCommentHooks {
 /** Callbacks supplied by the document session and presence store. */
 interface CollabHandlers {
   readonly onRemoteReplica: (replica: Replica, notice?: string) => void;
+  /** The next replica uses other names for some fills, so saved undo steps have to follow. */
+  readonly onFillsRenamed?: (renames: FillRenames) => void;
   readonly onPeersSnapshot: (peers: readonly PeerPresence[]) => void;
   readonly onPeerUpdate: (peer: PeerPresence) => void;
   readonly onPeerLeft: (clientId: ClientId) => void;
@@ -349,6 +355,10 @@ export class CollabClient {
   private nextOpSeq: number;
   private lastSeq: ServerSeq;
   private confirmed: Replica | null;
+  /** Version of the server that `confirmed` is from. */
+  private confirmedVersion: RoomVersion = UNSTATED_ROOM_VERSION;
+  /** Set while joining to replace `confirmed` with a full copy. */
+  private needsFullCopy = false;
   private pending: SyncPatch[];
   private status: CollabStatus;
   private role: AccessRole = "editor";
@@ -466,6 +476,8 @@ export class CollabClient {
     this.nextOpSeq = 1;
     this.lastSeq = ServerSeq.make(0);
     this.confirmed = null;
+    this.confirmedVersion = UNSTATED_ROOM_VERSION;
+    this.needsFullCopy = false;
     this.pending = [];
     this.role = "editor";
     this.principalId = null;
@@ -605,6 +617,7 @@ export class CollabClient {
 
     if (tabSession.confirmed !== null && this.confirmed === null) {
       this.confirmed = tabSession.confirmed;
+      this.confirmedVersion = tabSession.roomVersion;
       this.lastSeq = tabSession.lastSeq;
       const effective = rebasePending(this.confirmed, this.pending);
       handlers.onRemoteReplica(effective);
@@ -879,9 +892,10 @@ export class CollabClient {
     const storage = this.tabStorage;
     const seq = this.lastSeq;
     const confirmed = this.confirmed;
+    const version = this.confirmedVersion;
 
     const write = (async () => {
-      const result = await storage.saveRoomSnapshot(seq, confirmed);
+      const result = await storage.saveRoomSnapshot(seq, confirmed, version);
       this.handleStorageResult(result);
     })();
 
@@ -992,7 +1006,7 @@ export class CollabClient {
           clientId: this.clientId,
           ...(auth.token !== undefined && { token: Redacted.value(auth.token) }),
           ...(auth.shareToken !== undefined && { shareToken: Redacted.value(auth.shareToken) }),
-          lastSeq: this.lastSeq,
+          lastSeq: this.needsFullCopy ? ServerSeq.make(0) : this.lastSeq,
           ...(lastCommentSeq !== undefined && { lastCommentSeq }),
           presence,
         }),
@@ -1130,6 +1144,30 @@ export class CollabClient {
     this.confirmedFlushTimer = null;
   }
 
+  /** Join again at once to receive the whole document. Waiting edits stay in the queue. */
+  private rejoinForFullCopy(): void {
+    this.needsFullCopy = true;
+    const socket = this.socket;
+    this.socket = null;
+    this.clearTimers();
+    socket?.close();
+    this.connect();
+  }
+
+  /** Point waiting edits and undo steps at the names that the server's copy uses for its fills. */
+  private followFillNames(snapshot: Replica, patches: readonly ConfirmedPatch[]): void {
+    if (this.confirmed === null || storesFillNames(this.confirmedVersion)) return;
+
+    // Compare the same moment of both copies when the server still has it.
+    const same = patches
+      .filter(({ serverSeq }) => serverSeq <= this.lastSeq)
+      .reduce((room, { patch, serverSeq }) => applyPatch(room, patch, serverSeq), snapshot);
+
+    const renames = renameFills(this.confirmed, same);
+    this.pending = [...renames.patches(this.pending)];
+    this.handlers?.onFillsRenamed?.(renames);
+  }
+
   private handleRawMessage(raw: string): void {
     const parsed = decodeServerMessage(raw);
 
@@ -1158,6 +1196,23 @@ export class CollabClient {
         roomVersion = UNSTATED_ROOM_VERSION,
         commentIdentity = "personal",
       }) => {
+        const version = sharedRoomVersion(roomVersion);
+
+        // Servers of another version may store more than the one this copy is from. Patches alone
+        // would keep the difference, and nobody would notice.
+        if (
+          snapshot === null &&
+          this.confirmed !== null &&
+          this.confirmedVersion !== version &&
+          !this.needsFullCopy
+        ) {
+          this.rejoinForFullCopy();
+
+          return;
+        }
+
+        this.needsFullCopy = false;
+
         // An updated server may read what the old one refused.
         if (this.held !== null && this.held.serverVersion !== roomVersion) this.held = null;
         this.serverVersion = roomVersion;
@@ -1177,6 +1232,7 @@ export class CollabClient {
         let roomChanged = false;
 
         if (snapshot !== null) {
+          this.followFillNames(snapshot, patches);
           this.confirmed = snapshot;
           this.lastSeq = ServerSeq.make(0);
           roomChanged = true;
@@ -1188,6 +1244,11 @@ export class CollabClient {
 
         if (seq > this.lastSeq) {
           this.lastSeq = seq;
+          roomChanged = true;
+        }
+
+        if (this.confirmedVersion !== version) {
+          this.confirmedVersion = version;
           roomChanged = true;
         }
 
