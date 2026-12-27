@@ -1,6 +1,8 @@
 import { Array as Arr, Predicate, Struct } from "effect";
+import { toSrgbHex } from "./color.ts";
 import {
   canSize,
+  isShaderFill,
   layerModes,
   numberProperties,
   numberValue,
@@ -8,6 +10,9 @@ import {
   validFillToken,
   validNumberBinding,
   validTypographyToken,
+  type ColorToken,
+  type ColorTokenId,
+  type Fill,
   type Layer,
   type LayerId,
   type NumberProperty,
@@ -15,6 +20,7 @@ import {
   type TypographyToken,
   type TypographyTokenId,
 } from "./model.ts";
+import { setShaderColorSlot, shaderColorSlotValue, withShaderColorToken } from "./shaders.ts";
 import type { DesignFile } from "./pages.ts";
 import { updateLayers } from "./resize.ts";
 
@@ -99,6 +105,82 @@ export function assignNumber(layer: Layer, property: NumberProperty, value: numb
   return property satisfies never;
 }
 
+function syncShaderFillTokens(
+  fill: Fill,
+  colors: ReadonlyMap<ColorTokenId, ColorToken>,
+  mode: ThemeModeId | null,
+  matches?: (valid: (candidate: ThemeModeId | null) => boolean) => boolean,
+): Fill {
+  if (!isShaderFill(fill) || fill.colorTokens === undefined) return fill;
+  let next = fill;
+
+  for (const [slot, id] of Object.entries(fill.colorTokens)) {
+    const token = colors.get(id);
+    const current = shaderColorSlotValue(next, slot);
+
+    if (token === undefined || current === undefined) {
+      next = withShaderColorToken(next, slot, null);
+      continue;
+    }
+
+    const slotMatches = (candidate: ThemeModeId | null) =>
+      toSrgbHex(tokenValue(token, candidate)).toLowerCase() === current.slice(0, 7).toLowerCase();
+
+    if (matches !== undefined && !matches(slotMatches)) {
+      next = withShaderColorToken(next, slot, null);
+    } else if (!slotMatches(mode)) {
+      next = setShaderColorSlot(next, slot, toSrgbHex(tokenValue(token, mode)));
+    }
+  }
+
+  return next;
+}
+
+function syncLayerShaderTokens(
+  layer: Layer,
+  colors: ReadonlyMap<ColorTokenId, ColorToken>,
+  mode: ThemeModeId | null,
+  matches?: (valid: (candidate: ThemeModeId | null) => boolean) => boolean,
+): Layer {
+  if (layer.group === true) return layer;
+  let result = layer;
+  const nextFill = syncShaderFillTokens(result.fill, colors, mode, matches);
+
+  if (nextFill !== result.fill) result = { ...result, fill: nextFill };
+
+  if (result.fillStack !== undefined) {
+    let stackChanged = false;
+    const above: (typeof result.fillStack.above)[number][] = [];
+    const below: (typeof result.fillStack.below)[number][] = [];
+
+    for (const row of result.fillStack.above) {
+      const updated = syncShaderFillTokens(row.fill, colors, mode, matches);
+
+      if (updated === row.fill) {
+        above.push(row);
+      } else {
+        stackChanged = true;
+        above.push({ ...row, fill: updated });
+      }
+    }
+
+    for (const row of result.fillStack.below) {
+      const updated = syncShaderFillTokens(row.fill, colors, mode, matches);
+
+      if (updated === row.fill) {
+        below.push(row);
+      } else {
+        stackChanged = true;
+        below.push({ ...row, fill: updated });
+      }
+    }
+
+    if (stackChanged) result = { ...result, fillStack: { above, below } };
+  }
+
+  return result;
+}
+
 /**
  * Match an edit against the old scope before resolving the new parent or document mode.
  *
@@ -157,6 +239,8 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
           result = { ...result, fill: tokenValue(token, mode) };
       }
 
+      result = syncLayerShaderTokens(result, colors, mode, matches);
+
       if (layer.typographyToken !== undefined) {
         const token = types.get(layer.typographyToken);
 
@@ -206,6 +290,8 @@ export function followTokens(file: DesignFile, selects: (layer: Layer) => boolea
       !validFillToken(layer, colors, mode)
     )
       result = { ...result, fill: tokenValue(color, mode) };
+
+    result = syncLayerShaderTokens(result, colors, mode);
 
     const type = layer.typographyToken === undefined ? undefined : types.get(layer.typographyToken);
 

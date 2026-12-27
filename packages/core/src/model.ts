@@ -1,5 +1,5 @@
 import { TextRun, validTextRuns } from "./rich-text.ts";
-import { Color } from "./color.ts";
+import { Color, toSrgbHex } from "./color.ts";
 import { VectorPath } from "./path.ts";
 import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 import { Predicate, Schema, SchemaTransformation, Struct } from "effect";
@@ -7,9 +7,12 @@ import { LayerExports } from "./exports.ts";
 import { LayerFilter, migrateLegacyBlur } from "./filters.ts";
 import { OtherStyles } from "./other-styles.ts";
 import { Outline } from "./outline.ts";
-import { isShaderKind, ShaderFill } from "./shaders.ts";
+import { ColorTokenId, tokenId } from "./token-ids.ts";
+import { isShaderKind, shaderColorSlotValue, ShaderFill } from "./shaders.ts";
 import { textWraps, verticalAligns } from "./text-layout.ts";
 import { Typography, typographyOf } from "./typography.ts";
+
+export { ColorTokenId };
 
 export const PageId = Schema.NonEmptyString.pipe(Schema.brand("PageId"));
 
@@ -26,13 +29,6 @@ const sizing = Schema.Struct({
   min: Schema.NullOr(dimension),
   max: Schema.NullOr(dimension),
 }).check(Schema.makeFilter(({ min, max }) => min === null || max === null || min <= max));
-
-/** The ID also forms the suffix of a CSS custom property. */
-const tokenId = Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/));
-
-export const ColorTokenId = tokenId.pipe(Schema.brand("ColorTokenId"));
-
-export type ColorTokenId = typeof ColorTokenId.Type;
 
 const tokenName = Schema.NonEmptyString.check(Schema.makeFilter((name) => name === name.trim()));
 
@@ -782,6 +778,45 @@ export function validFillToken(
     token !== undefined &&
     tokenValue(token, mode).toLowerCase() === layer.fill.toLowerCase()
   );
+}
+
+function validShaderTokensOnFill(
+  fill: Fill,
+  tokens: ReadonlyMap<ColorTokenId, ColorToken>,
+  mode: ThemeModeId | null,
+): boolean {
+  if (!isShaderFill(fill) || fill.colorTokens === undefined) return true;
+
+  for (const [slot, id] of Object.entries(fill.colorTokens)) {
+    const token = tokens.get(id);
+    const current = shaderColorSlotValue(fill, slot);
+
+    if (token === undefined || current === undefined) return false;
+
+    if (toSrgbHex(tokenValue(token, mode)).toLowerCase() !== current.slice(0, 7).toLowerCase())
+      return false;
+  }
+
+  return true;
+}
+
+/** Validate any color token bindings inside a layer's shader fills. */
+export function validShaderColorTokens(
+  layer: Layer,
+  tokens: ReadonlyMap<ColorTokenId, ColorToken>,
+  mode: ThemeModeId | null,
+): boolean {
+  if (layer.group === true) return true;
+
+  if (!validShaderTokensOnFill(layer.fill, tokens, mode)) return false;
+
+  if (layer.fillStack !== undefined) {
+    for (const row of [...layer.fillStack.above, ...layer.fillStack.below]) {
+      if (!validShaderTokensOnFill(row.fill, tokens, mode)) return false;
+    }
+  }
+
+  return true;
 }
 
 /** A variable owns only an active property with a concrete pixel value. */

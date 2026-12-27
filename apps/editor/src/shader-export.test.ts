@@ -169,4 +169,34 @@ it("round-trips modern and legacy shader HTML metadata", () => {
 
   const importedLegacy = importShaderPaint(legacyStub);
   expect(importedLegacy).toEqual({ fill: migrateLegacyShaderFill(legacy), opacity: 0.7 });
+
+  // Old exported HTML without sizing fields preserves old implicit defaults on re-import.
+  const paperDef = defaultShaderFill("paper-texture");
+
+  const {
+    scale: _s,
+    rotation: _r,
+    offsetX: _ox,
+    offsetY: _oy,
+    fit: _f,
+    ...oldHtmlPaper
+  } = paperDef;
+
+  const oldHtmlStub = {
+    getAttribute: (name: string) =>
+      name === "data-draftroom-shader" ? JSON.stringify({ ...oldHtmlPaper, opacity: 1 }) : null,
+    style: { backgroundImage: 'url("' + dataUrl + '")' },
+  };
+
+  const importedOldHtml = importShaderPaint(oldHtmlStub);
+  expect(importedOldHtml?.fill.scale).toBe(1);
+  expect(importedOldHtml?.fill.fit).toBe("cover");
+
+  // React JSX export emits explicit sizing props when an unmigrated old fill differs from new defaults.
+  const oldProps = new Map(
+    shaderReactProps(oldHtmlPaper).map((entry) => [entry.name, entry.value]),
+  );
+
+  expect(oldProps.get("scale")).toBe(1);
+  expect(oldProps.get("fit")).toBe("cover");
 });
