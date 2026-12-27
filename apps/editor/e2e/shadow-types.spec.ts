@@ -196,7 +196,7 @@ test("a new shadow is soft, small and black at 20 percent", async ({ page }) => 
   await expect(field(page, "Shadow 1 Y")).toHaveValue("2");
   await expect(field(page, "Shadow 1 Blur")).toHaveValue("3");
   await expect(field(page, "Shadow 1 Spread")).toHaveValue("0");
-  await expect(field(page, "Shadow 1 color")).toHaveValue("#000000");
+  await expect(field(page, "Shadow 1 hex")).toHaveValue("#000000");
   await expect(field(page, "Shadow 1 opacity")).toHaveValue("20");
   await expect(layer(page, "Tile")).toHaveCSS("box-shadow", "rgba(0, 0, 0, 0.2) 0px 2px 3px 0px");
 });
@@ -250,7 +250,8 @@ test("a drop shadow follows a vector outline, and a path takes one from its firs
   await edit(page, "Shadow 1 Y", "14");
   await edit(page, "Shadow 1 Blur", "0");
   await edit(page, "Shadow 1 opacity", "100");
-  await field(page, "Shadow 1 color").fill("#0000ff");
+  await field(page, "Shadow 1 hex").fill("#0000ff");
+  await field(page, "Shadow 1 hex").press("Enter");
   await expect(layer(page, "Sail")).toHaveCSS(
     "filter",
     "drop-shadow(rgb(0, 0, 255) 12px 14px 0px)",

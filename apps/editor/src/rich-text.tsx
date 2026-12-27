@@ -7,10 +7,10 @@ import {
   styleRange,
   TextRun,
   textWrapCss,
-  toSrgbHex,
   typographyOf,
   validTextRuns,
   verticalAlignCss,
+  type Color,
   type Layer,
   type Patch,
   type Point,
@@ -28,16 +28,18 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  useEffect,
   useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
   type ClipboardEvent,
   type FocusEvent,
-  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { ColorSwatchButton } from "./color-panel.tsx";
+import { historyStep } from "./history-keys.ts";
 import { hasStack } from "./stack-style.ts";
 import { typingShift } from "./sizing.ts";
 import {
@@ -119,16 +121,6 @@ function selection(input: HTMLTextAreaElement) {
   return { start: input.selectionStart, end: input.selectionEnd };
 }
 
-/** Undo and redo keys. Undefined for any other key. */
-function historyStep(event: KeyboardEvent): "undo" | "redo" | undefined {
-  if (event.altKey || !(event.ctrlKey || event.metaKey)) return undefined;
-  const key = event.key.toLowerCase();
-
-  if (key === "z") return event.shiftKey ? "redo" : "undo";
-
-  return key === "y" && event.ctrlKey && !event.shiftKey ? "redo" : undefined;
-}
-
 /** The drawn size before zoom and rotation. */
 function drawnSize(element: HTMLElement) {
   const { width, height } = getComputedStyle(element);
@@ -160,10 +152,16 @@ export function InlineText({
   const [range, setRange] = useState({ start: 0, end: layer.text.length });
   const [weightDraft, setWeightDraft] = useState<RangeDraft | null>(null);
   const [linkDraft, setLinkDraft] = useState<RangeDraft | null>(null);
+  const [previewColor, setPreviewColor] = useState<Color | null>(null);
+  const saved = useRef(false);
   const history = useRef(emptyTextHistory);
   const restored = useRef<TextState | null>(null);
   const { text, runs } = draft;
   const { start, end } = range;
+
+  const renderedRuns =
+    previewColor === null ? runs : styleRange(text, runs, start, end, { color: previewColor });
+
   const type = typographyOf(layer);
 
   // The editor shows every line, so it leaves out the clipping that the sizing copy keeps.
@@ -216,6 +214,9 @@ export function InlineText({
     const next = stepText(history.current, { text, runs, start, end }, direction === "redo");
 
     if (next === undefined) return;
+
+    // The picker closes when its text is no longer selected, so the text takes the focus back.
+    if (next.state.start !== start || next.state.end !== end) input.current?.focus();
     history.current = next.history;
     restored.current = next.state;
     setWeightDraft(null);
@@ -339,15 +340,22 @@ export function InlineText({
     input.current?.focus();
   }
 
-  function blur(event: FocusEvent) {
-    const target = event.relatedTarget;
-
-    if (
+  /** The editor continues in its toolbar and in the color picker that the toolbar opens. */
+  function continues(target: EventTarget | null) {
+    return (
       target === input.current ||
-      (target instanceof Node && bar.current?.contains(target) === true)
-    )
-      return;
+      (target instanceof Node && bar.current?.contains(target) === true) ||
+      (target instanceof Element && target.closest(".color-popover, .eyedropper") !== null)
+    );
+  }
 
+  function blur(event: FocusEvent) {
+    if (!continues(event.relatedTarget)) save();
+  }
+
+  function save() {
+    if (saved.current) return;
+    saved.current = true;
     const { x, y } = shift.current;
     const moved = x === 0 && y === 0 ? undefined : { x: layer.x + x, y: layer.y + y };
 
@@ -355,6 +363,34 @@ export function InlineText({
     else if (layer.runs === undefined && runs.length === 0) finish({ ...moved, text });
     else finish({ ...moved, text, runs });
   }
+
+  const leaveByFocus = useEffectEvent(({ target }: globalThis.FocusEvent) => {
+    if (!continues(target)) save();
+  });
+
+  const leaveByPointer = useEffectEvent(({ target }: PointerEvent) => {
+    const field = input.current;
+    const focused = document.activeElement;
+
+    if (field === null || continues(target)) return;
+
+    if (focused !== field && bar.current?.contains(focused) !== true)
+      field.focus({ preventScroll: true });
+  });
+
+  // With the focus in the picker, a press elsewhere never blurs the text. Give the focus back
+  // first, so that leaving works as it does without the picker.
+  useEffect(() => {
+    const onFocus = (event: globalThis.FocusEvent) => leaveByFocus(event);
+    const onPointer = (event: PointerEvent) => leaveByPointer(event);
+    document.addEventListener("focusin", onFocus);
+    document.addEventListener("pointerdown", onPointer, true);
+
+    return () => {
+      document.removeEventListener("focusin", onFocus);
+      document.removeEventListener("pointerdown", onPointer, true);
+    };
+  }, []);
 
   function leaveLink(event: FocusEvent<HTMLInputElement | HTMLButtonElement>) {
     const form = event.currentTarget.form;
@@ -394,7 +430,7 @@ export function InlineText({
   }
 
   const accent = hasStack(layer) || !Predicate.isString(layer.fill) || layer.fillEnabled === false;
-  const rich = runs.length > 0;
+  const rich = renderedRuns.length > 0;
 
   return (
     <>
@@ -418,13 +454,13 @@ export function InlineText({
             className="copy"
             aria-hidden="true"
             data-final-line={text === "" || text.endsWith("\n") ? true : undefined}
-            style={{ ...copyStyle({ ...layer, runs }), visibility: "hidden" }}
+            style={{ ...copyStyle({ ...layer, runs: renderedRuns }), visibility: "hidden" }}
           >
-            <RichText text={text} runs={runs} type={type} />
+            <RichText text={text} runs={renderedRuns} type={type} />
           </span>
           {rich ? (
             <span className="copy inline-paint" aria-hidden="true" style={style}>
-              <RichText text={text} runs={runs} type={type} />
+              <RichText text={text} runs={renderedRuns} type={type} />
             </span>
           ) : null}
           <textarea
@@ -501,7 +537,7 @@ export function InlineText({
               const direction = historyStep(event);
 
               const typing =
-                (event.target instanceof HTMLInputElement && event.target.type !== "color") ||
+                event.target instanceof HTMLInputElement ||
                 event.target instanceof HTMLTextAreaElement;
 
               if (direction !== undefined && !typing) {
@@ -556,12 +592,29 @@ export function InlineText({
                 }
               }}
             />
-            <input
-              type="color"
-              aria-label="Range color"
+            <ColorSwatchButton
+              ariaLabel="Range color"
               title="Text color"
-              value={toSrgbHex(color)}
-              onChange={(event) => format({ color: event.currentTarget.value }, "color")}
+              className="color-swatch-btn range-color-swatch"
+              target={{
+                id: ["range-color", layer.id, key].join(":"),
+                label: "Range",
+                value: color,
+                mixed: selected.some((run) => run.color !== first.color),
+                avoid: () =>
+                  [input.current, bar.current, ...document.querySelectorAll("aside")].filter(
+                    (element) => element !== null,
+                  ),
+                onPreview: ({ color: next }) => {
+                  if (next !== undefined) setPreviewColor(next);
+                },
+                onCancelPreview: () => setPreviewColor(null),
+                onCommit: ({ color: next }, mergeKey) => {
+                  if (next !== undefined)
+                    format({ color: next }, mergeKey === undefined ? "other" : "color");
+                },
+                onStep: (forward) => step(forward ? "redo" : "undo"),
+              }}
             />
             <form
               onSubmit={(event) => {

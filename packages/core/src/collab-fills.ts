@@ -237,6 +237,13 @@ function heirOf({ rows, primary }: FillRows): FillRow | undefined {
   return rows[index + 1] ?? rows[index - 1];
 }
 
+/** The stable names of a layer's paints, front to back like the paints themselves. */
+export function fillIds(record: LayerRecord): readonly FillId[] {
+  const { above, primary, below } = placesOf(record);
+
+  return [...above, primary, ...below].map(({ id }) => id);
+}
+
 /** The paint that the layer's own fill fields currently hold. */
 export function primaryFill(record: LayerRecord): FillId {
   return placesOf(record).primary.id;

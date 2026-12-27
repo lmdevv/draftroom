@@ -55,7 +55,8 @@ test("Clay edits an ordered stack, hides individual shadows and undoes removal",
   await edit(page, "Shadow 2 Blur", "-1");
   await edit(page, "Shadow 2 Spread", "6");
   await edit(page, "Shadow 2 opacity", "45");
-  await field(page, "Shadow 2 color").fill("#762baa");
+  await field(page, "Shadow 2 hex").fill("#762baa");
+  await field(page, "Shadow 2 hex").press("Enter");
   await field(page, "Shadow 2 type").selectOption("inner");
   await row(page, 2).getByRole("button", { name: "Move up" }).click();
   const first = "rgba(118, 43, 170, 0.45) -12.5px -16px 0px 6px inset";
@@ -94,7 +95,7 @@ test("style paste to text carries current color, defaults, transparent paint and
   await expect(page.locator("output.status")).toHaveText("Copied styles");
   await button(page, "Label").click();
   await button(page, "Paste styles").click();
-  await expect(field(page, "Shadow 3 color")).toHaveValue("#008080");
+  await expect(field(page, "Shadow 3 hex")).toHaveValue("#008080");
   await expect(page.locator('[data-name="Label"]')).toHaveCSS(
     "box-shadow",
     "rgb(51, 34, 17) 1px 2px 0px 0px, rgba(0, 0, 0, 0) 0px 0px 4px 0px inset",

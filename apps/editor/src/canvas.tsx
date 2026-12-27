@@ -3,6 +3,8 @@ import { usePen } from "./pen.tsx";
 import { stageBackgroundStyle } from "./page-fill-controls.tsx";
 import { InlineText } from "./rich-text.tsx";
 import { createPortal } from "react-dom";
+import { usePreviewedLayer, usePreviewedPageFill } from "./color-preview.ts";
+import { paintColor } from "./paint-css.ts";
 import { layerCss } from "./layer-css.ts";
 import {
   useEffect,
@@ -219,8 +221,8 @@ type Gesture =
 /** An edit in the panel that the canvas shows before it is saved. */
 export type PanelPreview = {
   readonly command: Command;
-  /** The canvas at the start of a size drag. Other edits move nothing, so they need none. */
-  readonly scene?: Scene;
+  /** The canvas at the start of the drag. */
+  readonly scene: Scene;
 };
 
 type View = {
@@ -624,8 +626,7 @@ export function Canvas({
   const active = useMemo(() => indexScene(previewDoc), [previewDoc]);
 
   const gestureName =
-    gesture?.kind ??
-    (pen.dragging ? "pen" : panelPreview?.scene === undefined ? undefined : "size");
+    gesture?.kind ?? (pen.dragging ? "pen" : panelPreview === null ? undefined : "size");
 
   const zoomDirection = temporaryNavigation === null ? null : zoomDirections[temporaryNavigation];
 
@@ -1804,6 +1805,7 @@ export function Canvas({
           />
         ) : null}
       </div>
+      <PagePreview stage={stage} />
       {cssHost !== null && selection.size === 1 ? (
         <LiveCss scene={active} host={cssHost} selection={selection} />
       ) : null}
@@ -1836,12 +1838,33 @@ function LiveCss({
   const [id] = selection;
   const node = id === undefined ? undefined : scene.byId.get(id);
 
-  if (!node) return null;
+  return node === undefined ? null : createPortal(<CssText scene={scene} layer={node} />, host);
+}
 
-  return createPortal(
-    <textarea readOnly spellCheck={false} aria-label="Layer CSS" value={layerCss(scene, node)} />,
-    host,
-  );
+function CssText({ scene, layer }: { scene: Scene; layer: Layer }) {
+  const css = layerCss(scene, usePreviewedLayer(layer));
+
+  return <textarea readOnly spellCheck={false} aria-label="Layer CSS" value={css} />;
+}
+
+/** Paint a dragged page color without drawing the canvas and its layers again. */
+function PagePreview({ stage }: { stage: RefObject<HTMLElement | null> }) {
+  const fill = usePreviewedPageFill();
+
+  useLayoutEffect(() => {
+    const element = stage.current;
+
+    if (fill === undefined || element === null) return undefined;
+    element.style.setProperty("--page-preview", paintColor(fill));
+    element.dataset["pagePreview"] = "true";
+
+    return () => {
+      element.style.removeProperty("--page-preview");
+      delete element.dataset["pagePreview"];
+    };
+  }, [fill, stage]);
+
+  return null;
 }
 
 const none: ReadonlySet<LayerId> = new Set();

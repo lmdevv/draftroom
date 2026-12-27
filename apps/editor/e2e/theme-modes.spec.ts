@@ -65,7 +65,8 @@ async function start(page: Page) {
   const day = await createMode(page, "Day");
   const night = await createMode(page, "Night");
   await button(page, "Edit color token").click();
-  await field(page, "Token color").fill("#143749");
+  await field(page, "Token hex").fill("#143749");
+  await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();
   await expect(board(page)).toHaveCSS("background-color", nightColor);
   await button(page, "Edit number variable").click();
@@ -243,7 +244,8 @@ test("an unselected canvas can define the document default and create new tokens
   await button(page, "Create color token").click();
   await change(page, "Color token name", "Ice");
   await button(page, "Edit color token").click();
-  await field(page, "Token color").fill("#143749");
+  await field(page, "Token hex").fill("#143749");
+  await field(page, "Token hex").press("Enter");
   await button(page, "Save token").click();
   await expect(board(page)).toHaveCSS("background-color", nightColor);
   await field(page, "Document mode").selectOption("base");

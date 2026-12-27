@@ -1,8 +1,24 @@
-import { editLayers, layerEdits, shared, type PreviewEdits } from "./inspector-selection.ts";
+import {
+  dispatchEdits,
+  editLayers,
+  layerEdits,
+  restorePaints,
+  savePaints,
+  shared,
+} from "./inspector-selection.ts";
+import type { ColorPanelChange, SavedPaint } from "./color-panel-target.ts";
+import { colorPreview } from "./color-preview.ts";
 import { ReplaceMixed, SharedColor } from "./mixed-controls.tsx";
 import { ColorPicker } from "./color-picker.tsx";
 import { FillRows } from "./fill-rows.tsx";
-import { changeStack, commonFills, paintLayer, paintPatch, primaryIndex } from "./fill-stack.ts";
+import {
+  changeStack,
+  commonFills,
+  orderedFills,
+  paintLayer,
+  paintPatch,
+  primaryIndex,
+} from "./fill-stack.ts";
 import { hasStack } from "./stack-style.ts";
 import { imageTypes } from "./import-image.ts";
 import { sampleImage } from "./sample-image.ts";
@@ -26,6 +42,7 @@ import {
   visibleStroke,
   type Layer,
   type FillPaint,
+  type Patch,
   LayerId,
 } from "@draftroom/core";
 import { blendModeChoices } from "./blend-modes.ts";
@@ -34,11 +51,13 @@ import { paddingBox } from "./geometry.ts";
 import { OutlineControls } from "./outline-controls.tsx";
 import { TextStrokeOrderMenu } from "./text-stroke-order-menu.tsx";
 import { TokenBindingSelect } from "./token-binding-select.tsx";
+import { TokenColorField } from "./token-color-field.tsx";
 import { TokenControls } from "./token-controls.tsx";
 import { stopActivationKeys } from "./activation-keys.ts";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
 import { ShaderControls, ShaderInspector, topShaderKind } from "./shader-controls.tsx";
+import type { PaintSlot } from "./shader-color-target.ts";
 import { shaderStyle } from "./shader-render.ts";
 import { changeFill, gradientCss, isGradient, type Gradient } from "./gradients.ts";
 import { NumberInput } from "./number-input.tsx";
@@ -92,44 +111,48 @@ function PaintToggle({
 /** Selected inspector paint and its optional canvas handles. */
 export type PaintMode = {
   readonly index: number;
+  /** The name that the paint keeps when others move it. Only documents in a room have names. */
+  readonly id?: string;
   readonly select: (index: number) => void;
   readonly active: boolean;
   readonly toggle: () => void;
 };
 
 function applyColor(targets: readonly Layer[], channel: PaintChannel, color: string) {
-  const edits = paintEdits(targets, channel, color);
+  dispatchEdits(paintEdits(targets, channel, color));
+}
 
-  if (edits.size > 0) session.dispatch({ kind: "change", edits });
+/** A new color also shows the fill. An opacity leaves a hidden fill hidden. */
+function fillChange({ color, opacity }: ColorPanelChange): Partial<FillPaint> {
+  return {
+    ...(color !== undefined && { fill: color, fillEnabled: true }),
+    ...(opacity !== undefined && { fillOpacity: opacity }),
+  };
 }
 
 /** A shared swap command applies to each selected layer's own paints. */
 export function PaintControls({
   visibility,
-  colorTokens,
-  themeTokens,
+  design,
   paintMode,
   styles,
   layers,
   selection,
   swap,
   sample,
-  previewEdits,
   focusLayer,
   rendered,
   hasChildren,
   inFlow,
 }: {
   visibility: ReactNode;
-  colorTokens: DesignFile["colorTokens"];
-  themeTokens?: DesignFile["themeTokens"];
+  design: DesignFile;
   paintMode: PaintMode;
   styles: (action: StyleAction) => void;
   layers: readonly Layer[];
   selection: ReadonlySet<LayerId>;
   swap: () => void;
   sample: (channel: PaintChannel, layers?: readonly Layer[]) => void;
-  previewEdits: PreviewEdits;
   focusLayer: (id: LayerId) => void;
   /** Layers with the size they have on the canvas. */
   rendered: ReadonlyMap<LayerId, Layer>;
@@ -157,10 +180,50 @@ export function PaintControls({
   const shadows = shared(surfaces, (item) => item.shadows ?? []);
   const filters = shared(surfaces, (item) => item.filters ?? []);
 
-  const editEach = (patch: (item: Layer) => Partial<FillPaint>) =>
-    editLayers(surfaces, (item) => paintPatch(item, paintMode.index, patch(item)));
+  const editEach = (patch: (item: Layer) => Partial<FillPaint>, merge?: string) =>
+    editLayers(surfaces, (item) => paintPatch(item, paintMode.index, patch(item)), merge);
 
-  const edit = (patch: Partial<FillPaint>) => editEach(() => patch);
+  const previewEach = (patch: (item: Layer) => Partial<FillPaint>) =>
+    colorPreview.setLayers(
+      layerEdits(surfaces, (item) => paintPatch(item, paintMode.index, patch(item))),
+    );
+
+  const edit = (patch: Partial<FillPaint>, merge?: string) => editEach(() => patch, merge);
+
+  // Without a name of its own, a fill is known by the other fills around it.
+  const slot: PaintSlot = {
+    id: "fill:" + (paintMode.id ?? String(paintMode.index)),
+    others: paintMode.id === undefined ? orderedFills(layer).toSpliced(paintMode.index, 1) : null,
+  };
+
+  const saveFill = (item: Layer): SavedPaint => {
+    const {
+      fill: color,
+      fillOpacity,
+      fillToken,
+      tokenBindings,
+    } = paintLayer(item, paintMode.index);
+
+    const linked = primary ? tokenBindings?.fillOpacity : undefined;
+
+    return {
+      ...(Predicate.isString(color) && { color }),
+      opacity: fillOpacity ?? 1,
+      ...(fillToken !== undefined && { fillToken }),
+      ...(linked !== undefined && { opacityToken: linked }),
+    };
+  };
+
+  const restoreFill = (item: Layer, paint: SavedPaint): Patch => ({
+    ...paintPatch(item, paintMode.index, {
+      ...(paint.color !== undefined && { fill: paint.color }),
+      ...(paint.opacity !== undefined && { fillOpacity: paint.opacity }),
+    }),
+    ...(paint.fillToken !== undefined && { fillToken: paint.fillToken }),
+    ...(paint.opacityToken !== undefined && {
+      tokenBindings: { ...item.tokenBindings, fillOpacity: paint.opacityToken },
+    }),
+  });
 
   const add = () => {
     const change = changeStack(layer, { kind: "add" });
@@ -200,7 +263,7 @@ export function PaintControls({
           property="opacity"
           label="Layer opacity token"
           binding={layer.tokenBindings?.opacity}
-          tokens={themeTokens}
+          tokens={design.themeTokens}
         />
       ) : null}
     </section>
@@ -213,7 +276,7 @@ export function PaintControls({
         property="fillOpacity"
         label="Fill opacity token"
         binding={first.tokenBindings?.fillOpacity}
-        tokens={themeTokens}
+        tokens={design.themeTokens}
       />
     ) : null;
 
@@ -230,7 +293,8 @@ export function PaintControls({
             text={text}
             fillEnabled={shared(surfaces, (item) => paintLayer(item, 0).fillEnabled !== false)}
             fillOpacity={shared(surfaces, (item) => paintLayer(item, 0).fillOpacity ?? 1)}
-            colorTokens={colorTokens ?? []}
+            slot={slot}
+            colorTokens={design.colorTokens ?? []}
             fillChoices={fills}
             onChangeFillType={(kind) => {
               const picked = fills.find((choice) => choice.value === kind);
@@ -250,7 +314,6 @@ export function PaintControls({
             }}
             onAddFill={add}
             onCommitFillOpacity={(fillOpacity) => edit({ fillOpacity })}
-            previewEdits={previewEdits}
             fillOpacityToken={fillOpacityToken}
             paintIndex={paintMode.index}
             selectPaint={paintMode.select}
@@ -286,6 +349,7 @@ export function PaintControls({
                 className="fill-toggle"
                 aria-label="Add fill"
                 title="Add fill"
+                onKeyDown={stopActivationKeys}
                 onClick={add}
               >
                 <Plus />
@@ -346,6 +410,15 @@ export function PaintControls({
                   label="Fill"
                   enabled={fill}
                   value={first.fill}
+                  panel={{
+                    id: slot.id,
+                    opacity: first.fillOpacity ?? 1,
+                    place: { others: slot.others, settings: first.fillBlendMode },
+                    onPreview: (next) => previewEach(() => fillChange(next)),
+                    onCommit: (next, mergeKey) => edit(fillChange(next), mergeKey),
+                    capture: () => savePaints(surfaces, saveFill),
+                    onRestore: (saved) => restorePaints(surfaces, saved, restoreFill),
+                  }}
                   onCommit={(color) => edit({ fill: color, fillEnabled: true })}
                 />
               ) : first.fill.kind === "image" ? (
@@ -407,20 +480,11 @@ export function PaintControls({
             ) : null}
             {common && isShaderFill(first.fill) ? (
               <ShaderControls
+                slot={slot}
                 shader={first.fill}
                 layers={surfaces}
                 index={paintMode.index}
-                colorTokens={colorTokens ?? []}
-                apply={(shader) => edit({ fill: shader, fillEnabled: true })}
-                preview={(shader) =>
-                  previewEdits(
-                    shader === null
-                      ? null
-                      : layerEdits(surfaces, (item) =>
-                          paintPatch(item, paintMode.index, { fill: shader, fillEnabled: true }),
-                        ),
-                  )
-                }
+                colorTokens={design.colorTokens ?? []}
                 sample={() => sample("fill")}
               />
             ) : null}
@@ -441,10 +505,17 @@ export function PaintControls({
                   </button>
                 ) : null}
                 <GradientControls
+                  slot={slot}
                   gradient={first.fill}
                   size={paintSize(layer)}
-                  change={(paint) =>
-                    editEach((item) => ({ fill: paint(paintSize(item)), fillEnabled: true }))
+                  preview={(paint) =>
+                    previewEach((item) => ({ fill: paint(paintSize(item)), fillEnabled: true }))
+                  }
+                  change={(paint, mergeKey) =>
+                    editEach(
+                      (item) => ({ fill: paint(paintSize(item)), fillEnabled: true }),
+                      mergeKey,
+                    )
                   }
                 />
               </>
@@ -456,11 +527,17 @@ export function PaintControls({
               layerId={first.id}
               binding={first.fillToken}
               kind="color"
-              tokens={colorTokens ?? []}
+              tokens={design.colorTokens ?? []}
               identify={(id) => ColorTokenId.make(id)}
               dispatch={session.colorToken}
-              renderFields={(value, change) => (
-                <ColorPicker label="Token" value={value} onCommit={change} />
+              renderFields={(value, change, token) => (
+                <TokenColorField
+                  label="Token"
+                  design={design}
+                  token={token}
+                  value={value}
+                  onCommit={change}
+                />
               )}
             />
           ) : null}
@@ -656,12 +733,17 @@ function StrokeEditor({
     return independent === true ? sideEdgeOf(layer, activeSide) : strokeOf(layer);
   }
 
-  function changeAt(targetSide: BorderSide, patch: Partial<BorderEdge>) {
-    editLayers(layers, (layer) => {
+  /** Edits for one side, or for the whole border when its sides are not separate. */
+  function edgeEdits(
+    targetSide: BorderSide,
+    patchOf: (edge: BorderEdge, layer: Layer) => Partial<BorderEdge>,
+  ) {
+    return layerEdits(layers, (layer) => {
       const stroke = strokeOf(layer);
       const current = independent === true ? sideEdgeOf(layer, targetSide) : stroke;
+      const patch = patchOf(current, layer);
       const merged = { ...current, ...patch };
-      const cleaned = merged.visible === true ? Struct.omit(merged, ["visible"]) : merged;
+      const cleaned = merged.visible === true ? unhideEdge(merged) : merged;
 
       const enableBorder = (patch.width !== undefined && patch.width > 0) || patch.visible === true;
 
@@ -677,8 +759,20 @@ function StrokeEditor({
     });
   }
 
+  function changeAt(targetSide: BorderSide, patch: Partial<BorderEdge>) {
+    dispatchEdits(edgeEdits(targetSide, () => patch));
+  }
+
   function change(patch: Partial<BorderEdge>) {
     changeAt(activeSide, patch);
+  }
+
+  /** A new color also shows the side it is for. An opacity leaves a hidden side hidden. */
+  function paintSide({ color, opacity }: ColorPanelChange) {
+    return edgeEdits(activeSide, (edge) => ({
+      ...(color !== undefined && { color, visible: true, width: edge.width || 1 }),
+      ...(opacity !== undefined && { opacity }),
+    }));
   }
 
   function removeSide(targetSide: BorderSide) {
@@ -917,6 +1011,22 @@ function StrokeEditor({
           enabled={enabled !== false}
           label={text ? "Text stroke" : path ? "Stroke" : "Border"}
           value={shared(layers, (layer) => edgeOf(layer).color)}
+          first={edgeOf(first).color}
+          panel={{
+            id: ["stroke", first.kind, independent === true ? activeSide : "all"].join(":"),
+            opacity: edgeOf(first).opacity ?? 1,
+            opacityMixed: shared(layers, (layer) => edgeOf(layer).opacity ?? 1) === undefined,
+            onPreview: (next) => colorPreview.setLayers(paintSide(next)),
+            onCommit: (next, mergeKey) => dispatchEdits(paintSide(next), mergeKey),
+            capture: () =>
+              savePaints(layers, (layer) => {
+                const { color, opacity = 1 } = edgeOf(layer);
+
+                return { color, opacity };
+              }),
+            onRestore: (saved) =>
+              dispatchEdits(edgeEdits(activeSide, (_edge, layer) => saved.get(layer.id) ?? {})),
+          }}
           onCommit={(color) => setColor(channel, color)}
         />
         <NumberField

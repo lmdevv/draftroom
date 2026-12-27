@@ -31,8 +31,35 @@ export {
 
 export {
   Color,
+  ColorNotation,
+  HueChangeRule,
+  HUE_SLIDER_ORIGIN,
   parseColor,
   colorSpaceOf,
+  colorToOklab,
+  colorToOklchChannels,
+  oklchChannelsToOklab,
+  oklabToOklch,
+  oklabToSrgbChannels,
+  oklabToDisplayP3Channels,
+  srgbChannelsOf,
+  displayP3ChannelsOf,
+  srgbHexFromChannels,
+  srgbChannelsToHsl,
+  hslToSrgbChannels,
+  oklchToSrgbHex,
+  oklchToDisplayP3Color,
+  isOklchInGamut,
+  maxOklchChroma,
+  oklchGamutCusp,
+  mapOklchToGamut,
+  okhsvToOklch,
+  oklchToOkhsv,
+  fillOkhsvImageData,
+  hueFromSliderFraction,
+  sliderFractionFromHue,
+  formatColorNotation,
+  formatRowCssCopy,
   toSrgbHex,
   fitSrgb,
   toDisplayP3,
@@ -42,13 +69,17 @@ export {
   isOutOfSrgbGamut,
   isOutOfDisplayP3Gamut,
   formatCssColor,
+  type Channels,
   type ColorSpace,
+  type Gamut,
 } from "./color.ts";
 
 export {
   needsColorEngine,
+  parseColorNotation,
   parseCssColor,
   parseOpaqueCssColor,
+  readColorEdit,
   type ParsedCssColor,
 } from "./color-input.ts";
 
@@ -149,6 +180,7 @@ export { pasteAtTargets, type PasteMode } from "./paste-at.ts";
 export {
   selectionColorScope,
   collectSelectionColors,
+  ownFillUse,
   replaceSelectionColor,
   replaceSelectionColorOpacity,
   type SelectionColorEntry,
@@ -628,6 +660,8 @@ export {
   type OptionalLayerField,
   type RequiredLayerField,
 } from "./collab-schema.ts";
+
+export { fillIds } from "./collab-fills.ts";
 
 export { renameFills, type FillRenames } from "./collab-fill-names.ts";
 
@@ -1341,6 +1375,27 @@ function followText(layer: Layer, edit: Patch): Patch {
   return { ...edit, name: nameFromText(edit.text) };
 }
 
+/** One layer with a change applied, as a `change` command does for each of its layers. */
+export function patchLayer(layer: Layer, patch: Patch): Layer {
+  const edit = followText(layer, patch);
+  let next: Layer = { ...detachRemovedFill(layer, edit), ...edit };
+
+  if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
+    next = { ...next, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
+
+  if (edit.fillBlendMode === "normal") next = Struct.omit(next, ["fillBlendMode"]);
+
+  if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0)
+    return Struct.omit(next, ["otherStyles", "otherStylesDisabled"]);
+
+  if (edit.otherStyles === undefined && edit.otherStylesDisabled === undefined) return next;
+  const disabled = normalizeOtherStylesDisabled(next.otherStyles, next.otherStylesDisabled);
+
+  return disabled === undefined
+    ? Struct.omit(next, ["otherStylesDisabled"])
+    : { ...next, otherStylesDisabled: disabled };
+}
+
 function ownId({ id }: Layer) {
   return id;
 }
@@ -1513,34 +1568,9 @@ function run(doc: Sheet, command: Command, shown: Shown): Sheet {
         layers: updateLayers(
           doc.layers,
           (layer) => {
-            const own = command.edits.get(layer.id);
+            const edit = command.edits.get(layer.id);
 
-            if (own === undefined) return layer;
-            const edit = followText(layer, own);
-
-            let nextLayer: Layer = { ...detachRemovedFill(layer, edit), ...edit };
-
-            if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
-              nextLayer = { ...nextLayer, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
-
-            if (edit.fillBlendMode === "normal")
-              nextLayer = Struct.omit(nextLayer, ["fillBlendMode"]);
-
-            if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0) {
-              nextLayer = Struct.omit(nextLayer, ["otherStyles", "otherStylesDisabled"]);
-            } else if (edit.otherStyles !== undefined || edit.otherStylesDisabled !== undefined) {
-              const disabled = normalizeOtherStylesDisabled(
-                nextLayer.otherStyles,
-                nextLayer.otherStylesDisabled,
-              );
-
-              nextLayer =
-                disabled === undefined
-                  ? Struct.omit(nextLayer, ["otherStylesDisabled"])
-                  : { ...nextLayer, otherStylesDisabled: disabled };
-            }
-
-            return nextLayer;
+            return edit === undefined ? layer : patchLayer(layer, edit);
           },
           { written: command.edits, shown },
         ),

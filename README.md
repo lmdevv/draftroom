@@ -189,6 +189,8 @@ Press **G** on a selected gradient or choose **Edit on canvas**. Drag a color st
 
 For HTML from other editors, import supports a single gradient with sRGB colors, percentage stops and degree angles. Unsupported CSS such as pixel stop positions triggers an omission notice. Use JSON to preserve hidden gradients. Swap fill and stroke skips gradients. Sampling a solid fill replaces the gradient. Hold Shift when clicking with the eyedropper to add the sampled color as a stop instead.
 
+Click a color swatch to open the color picker. It edits sRGB and Display P3 colors in an area, with sliders, or as hex, RGB, HSL or OKLCH values. The canvas follows a drag, which is one undo step. **Previous** restores the color and its token link. The same picker edits text, page, selection, token and shader colors.
+
 Press **I** to sample a canvas color into the selected fills. With nothing selected, it copies the sRGB hex value. Use the eyedropper beside a border or text stroke to target that paint. Move the pointer or use the arrow keys. Click or press Enter to pick, or press Escape to cancel. The pixel grid hides while you sample.
 
 Press Shift+X or click Swap fill and stroke to exchange solid colors and visibility across the selection. Undo restores the selection’s paints in one step. Use the eye buttons to hide a paint and keep its settings. Turning a fill into a stroke reuses its previous positive width or starts at one pixel.

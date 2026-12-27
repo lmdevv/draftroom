@@ -1167,7 +1167,7 @@
         "productTest": "apps/editor/e2e/eyedropper.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/support describes I for fill and hex copy. https://paper.design/build-log describes hiding the grid. Garden compares sRGB samples with Chromium screenshot pixels at 800% and with composited artwork. Tests cover scrolling, high density, locked sources, cancellation and undo. Compare destinations, clipping and precision in Paper. Display P3 remains open."
+      "notes": "https://paper.design/docs/support describes I for fill and hex copy. https://paper.design/build-log describes hiding the grid. Garden compares sRGB samples with Chromium screenshot pixels at 800% and with composited artwork. Tests cover scrolling, high density, locked sources, cancellation and undo. Compare destinations, clipping and precision in Paper. Display P3 remains open. The eyedropper also works from the open color picker and the token window, where it takes one color. Escape ends only the sampling."
     },
     {
       "id": "rendering.color-gamut",
@@ -1183,7 +1183,7 @@
         "productTest": "apps/editor/e2e/color-gamut.spec.ts",
         "parityComparison": null
       },
-      "notes": "Draftroom accepts #rrggbb hex and color(display-p3 r g b) across fills, strokes, text strokes, gradient stops, shadows and color tokens while preserving alpha separately. The shared color picker detects sRGB vs Display P3 automatically, supports channel editing and out-of-gamut warnings, and preserves P3 through save, reload, HTML import, CSS, React, Tailwind, SVG and color-managed PNG export. Unit tests live in packages/core/src/color.test.ts. Multi-display and direct Paper comparison remain pending."
+      "notes": "Draftroom accepts #rrggbb hex and color(display-p3 r g b) across fills, strokes, text strokes, gradient stops, shadows and color tokens while preserving alpha separately. The shared color picker detects sRGB vs Display P3 automatically, supports channel editing and out-of-gamut warnings, and preserves P3 through save, reload, HTML import, CSS, React, Tailwind, SVG and color-managed PNG export. Unit tests live in packages/core/src/color.test.ts. Multi-display and direct Paper comparison remain pending. One floating picker edits every paint, token and shader color. The sRGB tab saves the closest sRGB color, and the Display P3 tab can save wider ones. Shader colors are sRGB only. apps/editor/e2e/color-picker.spec.ts, color-picker-paints.spec.ts, color-picker-text.spec.ts, color-picker-room.spec.ts and color-picker-shaders.spec.ts cover it."
     },
     {
       "id": "rendering.box-shadows",
