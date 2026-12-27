@@ -212,6 +212,8 @@ function matchRendererShellShortcut(
 
   if (key === "w" || e.code === "KeyW") return "close-tab";
 
+  if (key === "l" || e.code === "KeyL") return "copy-link";
+
   if ((key === "r" || e.code === "KeyR") && !hasSelection) return "reload";
 
   return digitShortcuts.get(e.code) ?? digitShortcuts.get(key);
@@ -498,6 +500,20 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
 
     if (next === "PasteReplace") {
       actions.pasteReplace();
+
+      return;
+    }
+
+    if (next === "Copy Link") {
+      if (inRoom) {
+        session.reportNotice(
+          "Copied link. It opens for people who already have access to this file",
+        );
+      } else if (diskCopy(copies, openFileId()).path.length > 0) {
+        session.reportNotice("Copied file link");
+      } else {
+        session.reportNotice("Save this file first to copy a link.");
+      }
 
       return;
     }

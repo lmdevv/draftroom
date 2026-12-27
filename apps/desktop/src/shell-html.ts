@@ -406,6 +406,7 @@ export const shellScript = `(() => {
     if (event.code === "KeyT") { event.preventDefault(); api.sendShortcut("new-tab"); }
     else if (event.code === "KeyW") { event.preventDefault(); api.sendShortcut("close-tab"); }
     else if (event.code === "KeyN") { event.preventDefault(); api.sendShortcut("new-file"); }
+    else if (event.code === "KeyL") { event.preventDefault(); api.sendShortcut("copy-link"); }
     else if (event.code === "KeyR") { event.preventDefault(); api.sendShortcut("reload"); }
     else if (/^Digit[1-9]$/.test(event.code)) {
       event.preventDefault();

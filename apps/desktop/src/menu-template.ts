@@ -12,6 +12,7 @@ export type AppMenuHandlers = {
   readonly onOpenRecent: (filePath: string) => void;
   readonly onSave: () => void;
   readonly onSaveAs: () => void;
+  readonly onCopyLink: () => void;
   readonly onCloseTab: () => void;
   readonly onReopenClosedTab: () => void;
   readonly onCloseWindow: () => void;
@@ -81,6 +82,11 @@ export function buildApplicationMenuTemplate(
           label: "Save As…",
           accelerator: "CmdOrCtrl+Shift+S",
           click: () => handlers.onSaveAs(),
+        },
+        {
+          label: "Copy Link",
+          accelerator: "CmdOrCtrl+L",
+          click: () => handlers.onCopyLink(),
         },
         { type: "separator" },
         { label: "Close Tab", accelerator: "CmdOrCtrl+W", click: () => handlers.onCloseTab() },
