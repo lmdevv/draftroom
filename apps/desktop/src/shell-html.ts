@@ -173,17 +173,24 @@ export const shellScript = `(() => {
   // Replacing the pressed tab would cancel its drag, so changes wait until the pointer lets go.
   let pressed = false;
   let stale = false;
+  let drawn = "";
 
+  function content() {
+    return JSON.stringify([currentTabs, renamingTabId]);
+  }
+
+  // A tab that loads reports the same state again. Rebuilding for it would replace a tab that is
+  // about to be pressed, or that has the keyboard focus.
   function refresh() {
     if (pressed) stale = true;
-    else render();
+    else if (content() !== drawn) render();
   }
 
   function release() {
     pressed = false;
     if (!stale) return;
     stale = false;
-    render();
+    refresh();
   }
 
   list.addEventListener("pointerdown", (event) => {
@@ -216,6 +223,7 @@ export const shellScript = `(() => {
   }
 
   function render() {
+    drawn = content();
     list.textContent = "";
     currentTabs.forEach((tab) => {
       const item = document.createElement("div");
@@ -346,11 +354,7 @@ export const shellScript = `(() => {
     if (renamingTabId && list.querySelector(".tab-rename") !== null) {
       return;
     }
-    if (pressed) {
-      stale = true;
-      return;
-    }
-    render();
+    refresh();
   });
 
   api.onStartRename((tabId) => {

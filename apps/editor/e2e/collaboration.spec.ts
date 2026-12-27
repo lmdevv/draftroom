@@ -307,7 +307,7 @@ test.describe("multiplayer collaboration and live presence", () => {
     let bobOffline = false;
     const bobSockets = new Set<{ close: () => void }>();
 
-    await pageB.routeWebSocket(/\/ws$/, (ws) => {
+    await pageB.routeWebSocket(/\/ws\?/, (ws) => {
       if (bobOffline) {
         void ws.close();
 
@@ -604,7 +604,7 @@ test.describe("multiplayer collaboration and live presence", () => {
       let offline = false;
       const sockets = new Set<{ close: () => void }>();
 
-      await tab1.routeWebSocket(/\/ws$/, (ws) => {
+      await tab1.routeWebSocket(/\/ws\?/, (ws) => {
         if (offline) {
           void ws.close();
 
@@ -644,26 +644,29 @@ test.describe("multiplayer collaboration and live presence", () => {
       // Confirm pending patch is durably written to IndexedDB before closing tab1.
       await expect
         .poll(async () =>
-          tab1.evaluate(async (targetRoomId) => {
-            const db = await new Promise<IDBDatabase>((resolve, reject) => {
-              const req = indexedDB.open("draftroom.collab.v2", 1);
-              req.addEventListener("success", () => resolve(req.result), { once: true });
-              req.addEventListener("error", () => reject(req.error), { once: true });
-            });
-
-            const rows = await new Promise<readonly { readonly pending?: readonly object[] }[]>(
-              (resolve, reject) => {
-                const tx = db.transaction("tabs", "readonly");
-                const req = tx.objectStore("tabs").index("byRoom").getAll(targetRoomId);
+          tab1.evaluate(
+            async (savedRoom) => {
+              const db = await new Promise<IDBDatabase>((resolve, reject) => {
+                const req = indexedDB.open("draftroom.collab.v3", 1);
                 req.addEventListener("success", () => resolve(req.result), { once: true });
                 req.addEventListener("error", () => reject(req.error), { once: true });
-              },
-            );
+              });
 
-            db.close();
+              const rows = await new Promise<readonly { readonly pending?: readonly object[] }[]>(
+                (resolve, reject) => {
+                  const tx = db.transaction("tabs", "readonly");
+                  const req = tx.objectStore("tabs").index("byRoom").getAll(savedRoom);
+                  req.addEventListener("success", () => resolve(req.result), { once: true });
+                  req.addEventListener("error", () => reject(req.error), { once: true });
+                },
+              );
 
-            return rows.reduce((sum, row) => sum + (row.pending?.length ?? 0), 0);
-          }, room.roomId),
+              db.close();
+
+              return rows.reduce((sum, row) => sum + (row.pending?.length ?? 0), 0);
+            },
+            ["http://" + new URL(server.wsUrl).host, room.roomId],
+          ),
         )
         .toBeGreaterThan(0);
 
@@ -700,7 +703,7 @@ test.describe("multiplayer collaboration and live presence", () => {
     let aliceOffline = false;
     const aliceSockets = new Set<{ close: () => void }>();
 
-    await pageA.routeWebSocket(/\/ws$/, (ws) => {
+    await pageA.routeWebSocket(/\/ws\?/, (ws) => {
       if (aliceOffline) {
         void ws.close();
 
@@ -852,7 +855,7 @@ test.describe("multiplayer collaboration and live presence", () => {
       let offline = false;
       const sockets = new Set<{ close: () => void }>();
 
-      await tab1.routeWebSocket(/\/ws$/, (ws) => {
+      await tab1.routeWebSocket(/\/ws\?/, (ws) => {
         if (offline) {
           void ws.close();
 
@@ -896,26 +899,29 @@ test.describe("multiplayer collaboration and live presence", () => {
 
       await expect
         .poll(async () =>
-          tab1.evaluate(async (targetRoomId) => {
-            const db = await new Promise<IDBDatabase>((resolve, reject) => {
-              const req = indexedDB.open("draftroom.collab.v2", 1);
-              req.addEventListener("success", () => resolve(req.result), { once: true });
-              req.addEventListener("error", () => reject(req.error), { once: true });
-            });
-
-            const rows = await new Promise<readonly { readonly pending?: readonly object[] }[]>(
-              (resolve, reject) => {
-                const tx = db.transaction("tabs", "readonly");
-                const req = tx.objectStore("tabs").index("byRoom").getAll(targetRoomId);
+          tab1.evaluate(
+            async (savedRoom) => {
+              const db = await new Promise<IDBDatabase>((resolve, reject) => {
+                const req = indexedDB.open("draftroom.collab.v3", 1);
                 req.addEventListener("success", () => resolve(req.result), { once: true });
                 req.addEventListener("error", () => reject(req.error), { once: true });
-              },
-            );
+              });
 
-            db.close();
+              const rows = await new Promise<readonly { readonly pending?: readonly object[] }[]>(
+                (resolve, reject) => {
+                  const tx = db.transaction("tabs", "readonly");
+                  const req = tx.objectStore("tabs").index("byRoom").getAll(savedRoom);
+                  req.addEventListener("success", () => resolve(req.result), { once: true });
+                  req.addEventListener("error", () => reject(req.error), { once: true });
+                },
+              );
 
-            return rows.reduce((sum, row) => sum + (row.pending?.length ?? 0), 0);
-          }, room.roomId),
+              db.close();
+
+              return rows.reduce((sum, row) => sum + (row.pending?.length ?? 0), 0);
+            },
+            ["http://" + new URL(server.wsUrl).host, room.roomId],
+          ),
         )
         .toBeGreaterThan(0);
 

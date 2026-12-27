@@ -101,7 +101,7 @@ Select a child in a row or column and choose Absolute to take it out of the flow
 
 Drag a layer or selection into a frame or back onto the canvas. The layer you grab determines when the selection changes parents. Loose layers, free-frame children and flow children from another stack join a target stack’s flow at the slot under the pointer in layer order (with Alt or Option copies following the same rule); an absolute child dragged from one stack to another stays absolute at its screen position. To keep the original parents, hold Space after starting the drag. Release Space to resume normal dropping. Escape cancels.
 
-In **Layers**, drag a selected row to move the whole selection (or an unselected row to select and move only that one) into any gap between visible rows across parents and depths. Move horizontally below a frame’s last child to choose whether to stay inside the frame or step out to an ancestor; drop on the middle of a closed or empty frame to open and nest inside it, or drop on **Move to canvas** to lift layers out. Moving between free parents keeps screen positions, while moving into a stack joins its flow at that gap.
+In **Layers**, drag a selected row to move the whole selection (or an unselected row to select and move only that one) into any gap between visible rows across parents and depths. Move horizontally below a frame’s last child to choose whether to stay inside the frame or step out to an ancestor; drop on the middle of a closed or empty frame to open and nest inside it, or drop on **Move to canvas** to lift layers out. Moving between free parents keeps screen positions, while moving into a stack joins its flow at that gap. Rows dropped together keep their list order. **Move to canvas** places a layer just above the frame it left, and rows already on the canvas stay where they are. If a frame and a layer inside it are both selected, dragging either row moves the frame. A rename ends without saving if someone else locks, hides or deletes the layer.
 
 Shift-click two or more siblings in a freeform frame or on the canvas. Press Ctrl or Command with G to group them. Add Shift to ungroup, or press Ctrl or Command with Backspace. Select a group member in Layers to edit it individually.
 
@@ -434,7 +434,15 @@ Click **Share** in any desktop tab to upload the open document to a collaboratio
 - **Approved server management**: Remembered servers are stored in `<profile>/window.json` and can be removed from the **Approved collaboration servers** list in the Share dialog, which immediately revokes that server's CSP allowance on open tabs.
 - **Room tab files and restart**: Entering a room detaches any previously opened `.draftroom` file so remote edits never silently overwrite local files on disk. Use **Save copy** (`Save` / `Save As`) to export a standalone `.draftroom` snapshot without binding the room to disk. Quitting and reopening the app restores open room tabs and replays offline edits saved in IndexedDB. Two desktop tabs, or a desktop tab and a browser, can collaborate in the same room with separate identities, and local MCP works in room tabs just like in local tabs.
 
-See [ADR 0006](docs/decisions/0006-desktop-collaboration.md) for the full desktop collaboration design.
+### Open shared files in the desktop app
+
+From the browser’s main menu, **Open in desktop app** opens the active shared room in Draftroom Desktop using a `draftroom://` link, carrying the current page and selected layer when there is one. Files stored only in this browser cannot be handed off, so the entry stays disabled with a short note.
+
+**Open links in desktop app** is a per-browser setting (off by default). When enabled, opening a shared room link in the browser asks your computer to launch Draftroom Desktop and displays **Opened in the desktop app** with a **Continue here** button so you can still load the room in the browser without connecting in both places at once. A room you opened, shared or joined in a browser tab stays in that tab. View-only links keep their access level, and Draftroom Desktop asks before connecting to a collaboration server you have not approved.
+
+A link never carries your sign-in. If you are signed in to the server only in your browser, the desktop app says so and asks for an invitation link before you can edit there.
+
+See [ADR 0006](docs/decisions/0006-desktop-collaboration.md) for the full desktop collaboration design and [ADR 0008](docs/decisions/0008-links-and-offline-edits.md) for links and offline edits.
 
 ## Verify a change
 
