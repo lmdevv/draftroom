@@ -121,6 +121,7 @@ h2 svg {
   background: var(--soft);
   color: #3f3f4a;
   margin-right: 4px;
+  white-space: nowrap;
 }
 .collab-dot {
   width: 7px;
