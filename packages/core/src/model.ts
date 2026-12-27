@@ -1476,11 +1476,10 @@ export function validTypographyToken(
   );
 }
 
-const sheet = Schema.Struct({
-  version: Schema.Literal(1),
-  name: Schema.String,
-  layers: Schema.Array(Layer),
-});
+/** Everything in a sheet except its layers. */
+export const sheetHeader = Schema.Struct({ version: Schema.Literal(1), name: Schema.String });
+
+const sheet = Schema.Struct({ ...sheetHeader.fields, layers: Schema.Array(Layer) });
 
 export type Sheet = typeof sheet.Type;
 

@@ -388,6 +388,8 @@ test("every shader animates, survives a reload and matches its PNG export", asyn
   );
 
   await open(true);
+  // The first file has as many tiles, so only this shows that the second one is open and saved.
+  await expect(page.locator('canvas[data-shader-playing="true"]')).toHaveCount(0);
   await page.reload();
   await expect(page.locator("canvas.shader-fill")).toHaveCount(shaderKinds.length);
   await expect(page.locator('canvas[data-shader-playing="true"]')).toHaveCount(0);
@@ -1479,13 +1481,17 @@ test("the shader window shows a preview of every shader and filters them", async
     expect(Math.abs(dialogBox.x + dialogBox.width / 2 - 1484 / 2)).toBeLessThan(40);
   }
 
-  const loadedThumbs = await dialog
-    .locator("img.shader-menu-thumb")
-    .evaluateAll((imgs) =>
-      imgs.every((img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0),
-    );
-
-  expect(loadedThumbs).toBe(true);
+  await expect
+    .poll(() =>
+      dialog
+        .locator("img.shader-menu-thumb")
+        .evaluateAll((imgs) =>
+          imgs.every(
+            (img) => img instanceof HTMLImageElement && img.complete && img.naturalWidth > 0,
+          ),
+        ),
+    )
+    .toBe(true);
   await page.screenshot({ path: info.outputPath("shader-gallery-window.png") });
 
   // Search filters tiles and Escape closes the dialog cleanly.
