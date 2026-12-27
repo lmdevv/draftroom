@@ -20,7 +20,7 @@ const button = (page: Page, name: string) => page.getByRole("button", { name, ex
 const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
 
 const row = (page: Page, kind: string) =>
-  page.locator('[data-token-kind="' + kind + '"] .theme-token-main');
+  page.locator('[data-token-kind="' + kind + '"].theme-token-row');
 
 const night = ThemeModeId.make("night");
 
@@ -106,7 +106,7 @@ test("saving a token writes only the change, to the mode whose value is shown", 
   await expect(field(page, "Token value")).toHaveValue("20");
   await page.screenshot({ path: info.outputPath("night-editor.png") });
   await field(page, "Token name").fill("room");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(row(page, "spacing")).toContainText("room");
 
   const [renamed] = (await saved(page)).themeTokens ?? [];
@@ -114,7 +114,7 @@ test("saving a token writes only the change, to the mode whose value is shown", 
 
   await row(page, "spacing").click();
   await fillNumber(page, "24");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(row(page, "spacing")).toContainText("24 px");
   const [edited] = (await saved(page)).themeTokens ?? [];
   expect(edited).toMatchObject({ value: 8, overrides: [{ modeId: night, value: 24 }] });
@@ -132,7 +132,7 @@ test("a frame that opts out of the document's mode edits Base", async ({ page })
   await row(page, "spacing").click();
   await expect(field(page, "Token value")).toHaveValue("8");
   await fillNumber(page, "12");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(row(page, "spacing")).toContainText("12 px");
   const [token] = (await saved(page)).themeTokens ?? [];
   expect(token).toMatchObject({ value: 12, overrides: [{ modeId: night, value: 20 }] });
@@ -153,7 +153,7 @@ test("a linked number variable can be renamed and unlinked", async ({ page }) =>
   await open(page, numbered);
   await row(page, "number").filter({ hasText: "Inset" }).click();
   await field(page, "Token name").fill("Inner");
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect((await saved(page)).numberVariables?.[1]).toEqual({
     id: inset,
@@ -164,7 +164,7 @@ test("a linked number variable can be renamed and unlinked", async ({ page }) =>
 
   await row(page, "number").filter({ hasText: "Inner" }).click();
   await field(page, "Alias of").selectOption({ label: "Independent" });
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(field(page, "Token name")).toHaveCount(0);
   expect((await saved(page)).numberVariables?.[1]).toEqual({
     id: inset,
@@ -186,7 +186,7 @@ test("changing a variable's kind keeps the other edits and names the links that 
     page.getByText("These variables stop following it and keep their values: Inset."),
   ).toBeVisible();
   await page.screenshot({ path: info.outputPath("convert.png") });
-  await button(page, "Save token").click();
+  await button(page, "Close token editor").click();
   await expect(row(page, "spacing")).toContainText("Card inset");
   const converted = await saved(page);
   expect(converted.themeTokens).toMatchObject([{ kind: "spacing", name: "Card inset", value: 40 }]);

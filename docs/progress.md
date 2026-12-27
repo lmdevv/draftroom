@@ -772,6 +772,16 @@ PDFs show combined masks and small mask images as the canvas does. Such a mask b
 
 In a shared room, every extra style and its switch is a separate value, so two people can change different styles at once. An instance's extra styles are still one value. The room version is 3, which also covers percent sizes and Stretch pins: an older app asks for a reload and keeps its unsent edits. Tests cover [masks](../apps/editor/e2e/other-styles.spec.ts), [strokes and underlines](../apps/editor/e2e/stroke-underline.spec.ts), [selection colors](../apps/editor/e2e/selection-colors.spec.ts) and [rooms](../packages/core/src/collab-styles.test.ts).
 
+## Theme tab
+
+The Theme tab shows every token in one list with search, foldable groups and a window for each token, as Paper does. A starter theme adds 84 tokens with the values of Tailwind CSS 4. Only visible rows are drawn, so a list with 1,000 tokens stays small in the page.
+
+The review found keys that reached the canvas, drafts lost on Escape, saves that overwrote another person's change, slow parsing and lost values on paste. These are fixed. A paste of 256 KB of empty blocks took 7.4 seconds and now takes 22 ms. Pasting over 2,000 tokens on 5,000 layers took 4.3 seconds and now takes 34 ms. A normal paste of 2,000 tokens went from 26 to 202 ms, because complete tokens are now checked.
+
+Known gaps: color tokens hold opaque colors only. CSS without Draftroom's comment restores values, not links, modes or type styles, and an unknown font in it is taken for a Google font. A help line on the canvas that starts with a known prefix, such as `--text-`, is read as a token. Moving one layer in a file with 5,000 layers takes about 1.5 seconds on a test machine, before and after this change.
+
+Tests: [list](../apps/editor/e2e/theme-tab.spec.ts), [keyboard](../apps/editor/e2e/theme-tab-focus.spec.ts), [window](../apps/editor/e2e/theme-tab-window.spec.ts), [two people](../apps/editor/e2e/theme-tab-room.spec.ts) and [paste](../packages/core/src/token-paste.test.ts).
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

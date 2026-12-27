@@ -1,31 +1,34 @@
 import { expect, it } from "vitest";
-import {
-  ColorTokenId,
-  fromSheet,
-  isDesign,
-  ThemeTokenId,
-  themeTokenKinds,
-  type DesignFile,
-} from "@draftroom/core";
+import { ColorTokenId, fromSheet, isDesign, ThemeTokenId, type DesignFile } from "@draftroom/core";
 import { applyStarterTheme } from "./starter-theme.ts";
 
 function emptyDesign(): DesignFile {
   return fromSheet({ version: 1, name: "Blank", layers: [] });
 }
 
-it("adds tokens covering all 11 Tailwind v4 kinds and skips existing user token names", () => {
+it("adds the 84 Tailwind CSS 4 starter tokens and skips existing user token names", () => {
   const blank = emptyDesign();
   const initial = applyStarterTheme(blank);
 
   expect(isDesign(initial.design)).toBe(true);
-  expect(initial.design.colorTokens?.length).toBe(6);
-  expect(initial.design.typographyTokens?.length).toBe(3);
+  expect(initial.added).toBe(84);
+  expect(initial.design.colorTokens?.length).toBe(22);
+  expect(initial.design.themeTokens?.length).toBe(62);
 
-  const presentKinds = new Set(initial.design.themeTokens?.map((t) => t.kind));
+  const counts = new Map<string, number>();
 
-  for (const kind of themeTokenKinds) {
-    expect(presentKinds.has(kind)).toBe(true);
+  for (const token of initial.design.themeTokens ?? []) {
+    counts.set(token.kind, (counts.get(token.kind) ?? 0) + 1);
   }
+
+  expect(counts.get("radius")).toBe(8);
+  expect(counts.get("container")).toBe(13);
+  expect(counts.get("breakpoint")).toBe(5);
+  expect(counts.get("fontFamily")).toBe(3);
+  expect(counts.get("fontWeight")).toBe(9);
+  expect(counts.get("fontSize")).toBe(13);
+  expect(counts.get("lineHeight")).toBe(5);
+  expect(counts.get("letterSpacing")).toBe(6);
 
   // Applying a second time adds nothing and leaves the document untouched.
   const second = applyStarterTheme(initial.design);
@@ -35,22 +38,23 @@ it("adds tokens covering all 11 Tailwind v4 kinds and skips existing user token 
   // Pre-existing user tokens with colliding names (case-insensitive) are preserved, never overwritten.
   const custom: DesignFile = {
     ...blank,
-    colorTokens: [{ id: ColorTokenId.make("user-accent"), name: "accent", value: "#ff0055" }],
-    themeTokens: [{ id: ThemeTokenId.make("user-md"), kind: "spacing", name: "MD", value: 99 }],
+    colorTokens: [{ id: ColorTokenId.make("user-blue"), name: "BLUE-500", value: "#ff0055" }],
+    themeTokens: [{ id: ThemeTokenId.make("user-md"), kind: "radius", name: "MD", value: 99 }],
   };
 
   const merged = applyStarterTheme(custom);
   expect(isDesign(merged.design)).toBe(true);
-  expect(merged.design.colorTokens?.find((t) => t.name.toLowerCase() === "accent")).toEqual({
-    id: ColorTokenId.make("user-accent"),
-    name: "accent",
+  expect(merged.added).toBe(82);
+  expect(merged.design.colorTokens?.find((t) => t.name.toLowerCase() === "blue-500")).toEqual({
+    id: ColorTokenId.make("user-blue"),
+    name: "BLUE-500",
     value: "#ff0055",
   });
   expect(
-    merged.design.themeTokens?.find((t) => t.kind === "spacing" && t.name.toLowerCase() === "md"),
+    merged.design.themeTokens?.find((t) => t.kind === "radius" && t.name.toLowerCase() === "md"),
   ).toEqual({
     id: ThemeTokenId.make("user-md"),
-    kind: "spacing",
+    kind: "radius",
     name: "MD",
     value: 99,
   });

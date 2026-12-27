@@ -1,549 +1,697 @@
 import "./theme-panel.css";
-import { useContext, useMemo, useRef, useState, type KeyboardEvent } from "react";
-import { ArrowDown, ArrowUp, Palette, Pencil, Plus, Search, Trash2, X } from "lucide-react";
-import { Predicate, Schema } from "effect";
 import {
-  ColorTokenId,
-  isLineHeight,
-  isTypeMetric,
-  ThemeTokenId,
-  themeTokenCssPrefix,
-  themeTokenValue,
-  tokenValue,
-  Typography,
-  type ColorToken,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent,
+  type FocusEvent,
+  type KeyboardEvent,
+  type MouseEvent,
+} from "react";
+import { ChevronDown, ChevronRight, Palette, Plus, Search, X } from "lucide-react";
+import {
+  formatTokensCss,
+  themeClipboardMarker,
   type DesignFile,
-  type ModeValue,
-  NumberVariableId,
-  type NumberVariable,
-  type NumericThemeTokenKind,
   type ThemeMode,
-  type ThemeToken,
-  type ThemeTokenCommand,
-  type ThemeTokenKind,
-  type TypographyToken,
+  type TokenMoveDirection,
+  type TokenRef,
 } from "@draftroom/core";
-import { ColorPicker } from "./color-picker.tsx";
-import { DesktopFonts } from "./desktop-bridge.ts";
-import { FontMenu } from "./font-menu.tsx";
-import { collectFileFamilies, fontFamilyLabel } from "./font-menu-model.ts";
-import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
+import { stopLayerKeys } from "./activation-keys.ts";
+import { isMac } from "./editor-menus.tsx";
 import { MenuButton } from "./menu-buttons.tsx";
-import { Menu, type MenuAnchor } from "./menu.tsx";
+import { Menu, type MenuAnchor, type MenuItem } from "./menu.tsx";
+import { saveOpenEdit } from "./open-edit.ts";
 import { session } from "./session.ts";
-import { tokenId } from "./token-controls.tsx";
-import { formatThemeTokenDisplay } from "./token-binding-select.tsx";
+import {
+  buildTokenEntries,
+  buildVisibleRows,
+  canMoveSelection,
+  formatTokenCountLabel,
+  selectRange,
+  themeRowHeight,
+  tokenKey,
+  tokenKindGroups,
+  visibleRowWindow,
+  type MenuTokenKind,
+  type TokenEntry,
+  type TokenGroupKey,
+  type TokenRow,
+} from "./theme-panel-model.ts";
+import {
+  createDraft,
+  draftFromRef,
+  refOfEditDraft,
+  ThemeTokenPopover,
+  type PopoverAnchor,
+  type TokenDraft,
+} from "./theme-token-popover.tsx";
+import { tokenCount } from "./token-messages.ts";
 
-const isFontFamily = Schema.is(Typography.fields.family);
-
-type MenuTokenKind = "color" | ThemeTokenKind;
-
-type KindDescriptor = {
-  readonly kind: MenuTokenKind;
-  readonly label: string;
-  readonly prefix: string;
-  readonly badge: string;
-};
-
-const tokenKindGroups: readonly {
-  readonly id: string;
-  readonly label: string;
-  readonly items: readonly KindDescriptor[];
-}[] = [
-  {
-    id: "appearance",
-    label: "Appearance",
-    items: [
-      { kind: "color", label: "Color", prefix: "--color-*", badge: "" },
-      { kind: "opacity", label: "Opacity", prefix: "--opacity-*", badge: "%" },
-      { kind: "radius", label: "Radius", prefix: "--radius-*", badge: "╭" },
-    ],
-  },
-  {
-    id: "layout",
-    label: "Layout",
-    items: [
-      { kind: "spacing", label: "Spacing", prefix: "--spacing-*", badge: "↔" },
-      { kind: "container", label: "Container", prefix: "--container-*", badge: "□" },
-      { kind: "breakpoint", label: "Breakpoint", prefix: "--breakpoint-*", badge: "⇔" },
-    ],
-  },
-  {
-    id: "typography",
-    label: "Typography",
-    items: [
-      { kind: "fontFamily", label: "Font family", prefix: "--font-*", badge: "Aa" },
-      { kind: "fontWeight", label: "Font weight", prefix: "--font-weight-*", badge: "B" },
-      { kind: "fontSize", label: "Font size", prefix: "--text-*", badge: "T" },
-      { kind: "lineHeight", label: "Line height", prefix: "--leading-*", badge: "↕" },
-      { kind: "letterSpacing", label: "Letter spacing", prefix: "--tracking-*", badge: "AV" },
-    ],
-  },
-];
-
-const allKindDescriptors: readonly KindDescriptor[] = tokenKindGroups.flatMap(
-  (group) => group.items,
-);
-
-const descriptorByKind = new Map<MenuTokenKind, KindDescriptor>(
-  allKindDescriptors.map((item) => [item.kind, item]),
-);
-
-const weightPresets: readonly Choice<string>[] = [
-  { value: "100", label: "100 Thin" },
-  { value: "200", label: "200 Extra light" },
-  { value: "300", label: "300 Light" },
-  { value: "400", label: "400 Regular" },
-  { value: "500", label: "500 Medium" },
-  { value: "600", label: "600 Semibold" },
-  { value: "700", label: "700 Bold" },
-  { value: "800", label: "800 Extra bold" },
-  { value: "900", label: "900 Black" },
-];
-
-const convertKindOptions: readonly Choice<"number" | NumericThemeTokenKind>[] = [
-  { value: "number", label: "Number (untyped)" },
-  { value: "spacing", label: "Spacing (--spacing-*)" },
-  { value: "radius", label: "Radius (--radius-*)" },
-  { value: "container", label: "Container (--container-*)" },
-  { value: "breakpoint", label: "Breakpoint (--breakpoint-*)" },
-  { value: "opacity", label: "Opacity (--opacity-*)" },
-  { value: "fontSize", label: "Font size (--text-*)" },
-  { value: "fontWeight", label: "Font weight (--font-weight-*)" },
-];
-
-/** What an edit form was opened with, so that a save writes only what the person changed. */
-type EditState<Id extends string, Value> = {
-  readonly mode: "edit";
-  readonly id: Id;
-  readonly name: string;
-  readonly value: Value;
-  /** The value that the form opened with, in the theme mode below. */
-  readonly shown: Value;
-  /** The mode whose value is shown. Undefined is Base. */
-  readonly theme: ThemeMode | undefined;
-  readonly alias: Id | "";
-  readonly hadAlias: boolean;
-  readonly hasOverride: boolean;
-};
-
-type TokenDraft =
-  | {
-      readonly mode: "create";
-      readonly kind: "color";
-      readonly name: string;
-      readonly value: string;
-    }
-  | ({ readonly kind: "color" } & EditState<ColorTokenId, string>)
-  | {
-      readonly mode: "create";
-      readonly kind: ThemeTokenKind;
-      readonly name: string;
-      readonly value: ThemeToken["value"];
-    }
-  | ({ readonly kind: ThemeTokenKind } & EditState<ThemeTokenId, ThemeToken["value"]>)
-  | ({
-      readonly kind: "number";
-      readonly targetKind: "number" | NumericThemeTokenKind;
-    } & EditState<NumberVariableId, number>);
-
-function editState<Id extends string, Value>(
-  token: ModeValue<Value> & { readonly id: Id; readonly name: string; readonly alias?: Id },
-  theme: ThemeMode | undefined,
-): EditState<Id, Value> {
-  const value = tokenValue(token, theme?.id);
-
-  return {
-    mode: "edit",
-    id: token.id,
-    name: token.name,
-    value,
-    shown: value,
-    theme,
-    alias: token.alias ?? "",
-    hadAlias: token.alias !== undefined,
-    hasOverride:
-      theme !== undefined && token.overrides?.some((entry) => entry.modeId === theme.id) === true,
-  };
+function modLabel(key: string): string {
+  return isMac ? "⌘" + key : "Ctrl+" + key;
 }
 
-/** Renaming leaves every value alone. A new value goes only to the mode that the form shows. */
-function saveCommand<Id extends string, Value>(
-  draft: EditState<Id, Value>,
-  name: string,
-  value: Value,
-) {
-  const { id, alias, hadAlias, shown, theme } = draft;
-
-  if (alias !== "" || hadAlias || value === shown)
-    return { kind: "alias", id, name, target: alias === "" ? null : alias } as const;
-
-  return {
-    kind: "edit",
-    id,
-    name,
-    value,
-    ...(theme !== undefined && { modeId: theme.id }),
-  } as const;
+function modShiftLabel(key: string): string {
+  return isMac ? "⇧⌘" + key : "Ctrl+Shift+" + key;
 }
 
-type EditDraft = Extract<TokenDraft, { readonly mode: "edit" }>;
-
-function resetValue(draft: EditDraft, theme: ThemeMode) {
-  const modeId = theme.id;
-
-  if (draft.kind === "color") return session.colorToken({ kind: "reset", id: draft.id, modeId });
-
-  if (draft.kind === "number")
-    return session.numberVariable({ kind: "reset", id: draft.id, modeId });
-
-  return session.themeToken({ kind: "reset", id: draft.id, modeId });
+function modAria(key: string): string {
+  return isMac ? "Meta+" + key : "Control+" + key;
 }
 
-function deleteToken(draft: EditDraft) {
-  if (draft.kind === "color") return session.colorToken({ kind: "delete", id: draft.id });
-
-  if (draft.kind === "number") return session.numberVariable({ kind: "delete", id: draft.id });
-
-  return session.themeToken({ kind: "delete", id: draft.id });
+function modShiftAria(key: string): string {
+  return isMac ? "Meta+Shift+" + key : "Control+Shift+" + key;
 }
 
-function defaultDraft(kind: MenuTokenKind): TokenDraft {
-  switch (kind) {
-    case "color":
-      return { mode: "create", kind: "color", name: "", value: "#3b82f6" };
-    case "opacity":
-      return { mode: "create", kind: "opacity", name: "", value: 50 };
-    case "radius":
-      return { mode: "create", kind: "radius", name: "", value: 8 };
-    case "spacing":
-      return { mode: "create", kind: "spacing", name: "", value: 16 };
-    case "container":
-      return { mode: "create", kind: "container", name: "", value: 448 };
-    case "breakpoint":
-      return { mode: "create", kind: "breakpoint", name: "", value: 768 };
-    case "fontFamily":
-      return { mode: "create", kind: "fontFamily", name: "", value: "Inter Variable" };
-    case "fontWeight":
-      return { mode: "create", kind: "fontWeight", name: "", value: 600 };
-    case "fontSize":
-      return { mode: "create", kind: "fontSize", name: "", value: 16 };
-    case "lineHeight":
-      return { mode: "create", kind: "lineHeight", name: "", value: "1.5" };
-    case "letterSpacing":
-      return { mode: "create", kind: "letterSpacing", name: "", value: "0%" };
-  }
-
-  return kind satisfies never;
-}
-
-function buildDefineCommand(
-  kind: ThemeTokenKind,
-  id: ThemeTokenId,
-  name: string,
-  value: ThemeToken["value"],
-): ThemeTokenCommand | undefined {
-  switch (kind) {
-    case "opacity":
-      return Predicate.isNumber(value)
-        ? { kind: "define", tokenKind: "opacity", id, name, value }
-        : undefined;
-    case "radius":
-      return Predicate.isNumber(value)
-        ? { kind: "define", tokenKind: "radius", id, name, value }
-        : undefined;
-    case "spacing":
-      return Predicate.isNumber(value)
-        ? { kind: "define", tokenKind: "spacing", id, name, value }
-        : undefined;
-    case "container":
-      return Predicate.isNumber(value)
-        ? { kind: "define", tokenKind: "container", id, name, value }
-        : undefined;
-    case "breakpoint":
-      return Predicate.isNumber(value)
-        ? { kind: "define", tokenKind: "breakpoint", id, name, value }
-        : undefined;
-    case "fontWeight":
-      return Predicate.isNumber(value)
-        ? { kind: "define", tokenKind: "fontWeight", id, name, value }
-        : undefined;
-    case "fontSize":
-      return Predicate.isNumber(value)
-        ? { kind: "define", tokenKind: "fontSize", id, name, value }
-        : undefined;
-    case "fontFamily":
-      return isFontFamily(value)
-        ? {
-            kind: "define",
-            tokenKind: "fontFamily",
-            id,
-            name,
-            value,
-          }
-        : undefined;
-    case "lineHeight":
-      return Predicate.isString(value)
-        ? { kind: "define", tokenKind: "lineHeight", id, name, value }
-        : undefined;
-    case "letterSpacing":
-      return Predicate.isString(value)
-        ? { kind: "define", tokenKind: "letterSpacing", id, name, value }
-        : undefined;
-  }
-
-  return kind satisfies never;
-}
-
-function focusInput(input: HTMLInputElement | null) {
-  input?.focus();
-  input?.select();
-}
-
-function matchesSearch(
-  needle: string,
-  name: string,
-  prefix: string,
-  kindLabel: string,
-  formattedValue: string,
-): boolean {
-  if (needle === "") return true;
-  const hay = (name + " " + prefix + " " + kindLabel + " " + formattedValue).toLowerCase();
-
-  return hay.includes(needle);
-}
-
-/** Interactive 11-kind Tailwind v4 design tokens browser and editor inside the Theme tab. */
+/** Unified Paper-style Theme tab: count/search header, empty state, foldable virtualized list, popover editor, multi-select, and context menu. */
 export function ThemeTokensSection({
   design,
   activeMode,
   googleFontsEnabled,
+  visible: shown,
+  readOnly = false,
 }: {
   readonly design: DesignFile;
   readonly activeMode: ThemeMode | undefined;
   readonly googleFontsEnabled: boolean;
+  /** False while another tab covers the panel or the interface is hidden. */
+  readonly visible: boolean;
+  readonly readOnly?: boolean;
 }) {
-  const localFamilies = useContext(DesktopFonts);
-  const fileFamilies = useMemo(() => collectFileFamilies(design), [design]);
   const modeId = activeMode?.id;
+  const entries = useMemo(() => buildTokenEntries(design, modeId), [design, modeId]);
+  const entryByKey = useMemo(() => new Map(entries.map((entry) => [entry.key, entry])), [entries]);
+  const totalCount = entries.length;
 
-  const colors = design.colorTokens ?? [];
-  const typed = design.themeTokens ?? [];
-  const numbers = design.numberVariables ?? [];
-  const types = design.typographyTokens ?? [];
-
-  const totalCount = colors.length + typed.length + numbers.length + types.length;
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState("");
 
-  const [menu, setMenu] = useState<{
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<TokenGroupKey>>(
+    () => new Set(),
+  );
+
+  const [selectedKeys, setSelectedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const [anchorKey, setAnchorKey] = useState<string>();
+  const [focusedKey, setFocusedKey] = useState<string>();
+
+  const [addMenu, setAddMenu] = useState<{
     readonly from: "add" | "create";
     readonly anchor: MenuAnchor;
   }>();
 
-  const [draft, setDraft] = useState<TokenDraft>();
-  const [error, setError] = useState<string>();
+  const [contextMenu, setContextMenu] = useState<{
+    readonly anchor: MenuAnchor;
+  }>();
 
+  const [popover, setPopover] = useState<{
+    readonly id: number;
+    readonly draft: TokenDraft;
+    readonly anchor: PopoverAnchor;
+  }>();
+
+  const popoverSeqRef = useRef(0);
+  const popoverRef = useRef<HTMLDialogElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
 
-  function openKind(kind: MenuTokenKind) {
-    setError(undefined);
-    setDraft(defaultDraft(kind));
+  /** A row to focus. It may appear, or move to its new place, only in a later render. */
+  const pendingFocusRef = useRef<{ readonly key: string; readonly after?: readonly TokenRow[] }>(
+    undefined,
+  );
+
+  const focusInsideRef = useRef(false);
+  const focusedIndexRef = useRef(0);
+
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(600);
+
+  const isEmpty = totalCount === 0;
+  const isFiltering = query.trim() !== "";
+
+  const visible = useMemo(
+    () => buildVisibleRows(entries, query, collapsedGroups),
+    [entries, query, collapsedGroups],
+  );
+
+  // Measure the scroll viewport so virtualization adapts to any window size.
+  useEffect(() => {
+    const el = scrollRef.current;
+
+    if (el === null) return undefined;
+    setViewportHeight(el.clientHeight > 0 ? el.clientHeight : 600);
+
+    if (!("ResizeObserver" in globalThis)) return undefined;
+
+    const observer = new ResizeObserver((items) => {
+      const next = items[0]?.contentRect.height;
+
+      if (next !== undefined && next > 0) setViewportHeight(next);
+    });
+
+    observer.observe(el);
+
+    return () => observer.disconnect();
+  }, [isEmpty]);
+
+  // Keep selection valid as tokens are deleted, undone, or switched between documents.
+  const activeSelectedKeys = useMemo(() => {
+    if (selectedKeys.size === 0) return selectedKeys;
+    const next = new Set<string>();
+
+    for (const key of selectedKeys) {
+      if (entryByKey.has(key)) next.add(key);
+    }
+
+    return next.size === selectedKeys.size ? selectedKeys : next;
+  }, [selectedKeys, entryByKey]);
+
+  const activeFocusedKey =
+    focusedKey !== undefined && visible.visibleTokenKeys.includes(focusedKey)
+      ? focusedKey
+      : visible.visibleTokenKeys[0];
+
+  const selectedRefs = useMemo<readonly TokenRef[]>(() => {
+    const refs: TokenRef[] = [];
+
+    for (const entry of entries) {
+      if (activeSelectedKeys.has(entry.key)) refs.push(entry.ref);
+    }
+
+    return refs;
+  }, [entries, activeSelectedKeys]);
+
+  function rowElement(key: string | undefined) {
+    return key === undefined
+      ? undefined
+      : (panelRef.current?.querySelector<HTMLElement>(
+          '[data-token-key="' + CSS.escape(key) + '"]',
+        ) ?? undefined);
   }
 
-  function closeDraft() {
-    setDraft(undefined);
-    setError(undefined);
+  function focusElement(element: HTMLElement | null | undefined) {
+    (element ?? panelRef.current)?.focus({ preventScroll: true });
   }
 
-  function startEditColor(token: ColorToken) {
-    setError(undefined);
-    setDraft({ kind: "color", ...editState(token, activeMode) });
+  function scrollRowIntoView(key: string) {
+    const container = scrollRef.current;
+
+    if (container === null) return;
+    const rowIndex = visible.rows.findIndex((row) => row.key === key);
+
+    if (rowIndex === -1) return;
+    const top = rowIndex * themeRowHeight;
+    const bottom = top + themeRowHeight;
+
+    if (top < container.scrollTop) {
+      container.scrollTop = top;
+      setScrollTop(top);
+    } else if (bottom > container.scrollTop + container.clientHeight) {
+      const nextTop = Math.max(0, bottom - container.clientHeight);
+      container.scrollTop = nextTop;
+      setScrollTop(nextTop);
+    }
   }
 
-  function startEditThemeToken(token: ThemeToken) {
-    setError(undefined);
-    setDraft({
-      kind: token.kind,
-      ...editState<ThemeTokenId, ThemeToken["value"]>(token, activeMode),
+  // Keep the focus inside the panel. On the page, the same keys would change the canvas layers.
+  useLayoutEffect(() => {
+    const pending = pendingFocusRef.current;
+
+    if (pending !== undefined && pending.after !== visible.rows) {
+      const target = rowElement(pending.key);
+
+      // The search can hide a new row. Showing it later must not take the focus.
+      if (entryByKey.has(pending.key)) pendingFocusRef.current = undefined;
+
+      if (target !== undefined) {
+        scrollRowIntoView(pending.key);
+        focusElement(target);
+      }
+    }
+
+    const lost = document.activeElement === null || document.activeElement === document.body;
+
+    if (!lost || !focusInsideRef.current) return;
+    const keys = visible.visibleTokenKeys;
+
+    focusElement(
+      rowElement(focusedKey) ??
+        rowElement(keys[Math.min(focusedIndexRef.current, keys.length - 1)]),
+    );
+  });
+
+  // Close and save the editing window with the panel it belongs to.
+  useEffect(() => {
+    if (!shown || readOnly) saveOpenEdit();
+  }, [shown, readOnly]);
+
+  function handlePanelBlur(event: FocusEvent<HTMLElement>) {
+    const { target, currentTarget } = event;
+
+    // A removed row has lost the focus without anybody choosing another place for it.
+    queueMicrotask(() => {
+      if (target.isConnected && !currentTarget.contains(document.activeElement))
+        focusInsideRef.current = false;
     });
   }
 
-  function startEditNumber(variable: NumberVariable) {
-    setError(undefined);
-    setDraft({ kind: "number", targetKind: "number", ...editState(variable, activeMode) });
+  function focusRow(key: string) {
+    setFocusedKey(key);
+    pendingFocusRef.current = { key };
+    const target = rowElement(key);
+
+    if (target !== undefined) scrollRowIntoView(key);
+    // The panel holds the focus until the row exists.
+    focusElement(target);
   }
 
-  function finish(problem: string | undefined) {
-    if (problem !== undefined) setError(problem);
-    else closeDraft();
+  function selectCreatedRefs(refs: readonly TokenRef[]) {
+    const [first] = refs;
+
+    if (first === undefined) return;
+    const keys = refs.map(tokenKey);
+    const key = tokenKey(first);
+    setSelectedKeys(new Set(keys));
+    setAnchorKey(key);
+
+    const groups = new Set<TokenGroupKey>(
+      refs.map((ref) => (ref.family === "theme" ? ref.kind : ref.family)),
+    );
+
+    setCollapsedGroups((current) => new Set([...current].filter((group) => !groups.has(group))));
+    focusRow(key);
   }
 
-  function submitDraft() {
+  /** A window with an invalid edit stays open. Bring the person back to it. */
+  function returnToOpenEdit(): boolean {
+    if (popover === undefined) return false;
+    popoverRef.current?.querySelector("input")?.focus({ preventScroll: true });
+
+    return true;
+  }
+
+  function closePopover(returnFocus: boolean) {
+    setPopover(undefined);
+
+    if (!returnFocus) return;
+    const draft = popover?.draft;
+    const key = draft?.mode === "edit" ? tokenKey(refOfEditDraft(draft)) : activeFocusedKey;
+
+    if (key !== undefined && visible.visibleTokenKeys.includes(key)) focusRow(key);
+    else focusElement(rowElement(activeFocusedKey));
+  }
+
+  function anchorBesideElement(element: Element | null): PopoverAnchor {
+    const panelRect = panelRef.current?.getBoundingClientRect();
+    const rowRect = element?.getBoundingClientRect();
+
+    return {
+      x: (panelRect?.right ?? rowRect?.right ?? 240) + 8,
+      y: rowRect?.top ?? (panelRect?.top ?? 80) + 40,
+    };
+  }
+
+  function openCreatePopover(kind: MenuTokenKind, fromAnchor?: MenuAnchor) {
+    if (readOnly || returnToOpenEdit()) return;
+    const panelRect = panelRef.current?.getBoundingClientRect();
+
+    const anchor: PopoverAnchor = {
+      x: (panelRect?.right ?? fromAnchor?.x ?? 240) + 8,
+      y: fromAnchor?.y ?? (panelRect?.top ?? 80) + 36,
+    };
+
+    popoverSeqRef.current += 1;
+    setPopover({ id: popoverSeqRef.current, draft: createDraft(kind), anchor });
+  }
+
+  function openEditPopover(entry: TokenEntry, element: Element | null) {
+    if (readOnly || returnToOpenEdit()) return;
+    const draft = draftFromRef(design, entry.ref, activeMode);
+
     if (draft === undefined) return;
-    const trimmed = draft.name.trim();
+    popoverSeqRef.current += 1;
+    setPopover({ id: popoverSeqRef.current, draft, anchor: anchorBesideElement(element) });
+  }
 
-    if (trimmed === "") {
-      setError("Enter a token name.");
+  function toggleGroup(groupKey: TokenGroupKey) {
+    setCollapsedGroups((current) => {
+      const next = new Set(current);
+
+      if (next.has(groupKey)) next.delete(groupKey);
+      else next.add(groupKey);
+
+      return next;
+    });
+  }
+
+  function runMove(direction: TokenMoveDirection) {
+    if (readOnly || isFiltering || selectedRefs.length === 0) return;
+
+    // Follow the row to its new place.
+    if (session.reorderTokens(selectedRefs, direction) && activeFocusedKey !== undefined)
+      pendingFocusRef.current = { key: activeFocusedKey, after: visible.rows };
+  }
+
+  /** Select the row that takes the place of the removed ones, and continue there. */
+  function continueAfterRemoval() {
+    const index = visible.visibleTokenKeys.findIndex((key) => key === activeFocusedKey);
+    const remaining = visible.visibleTokenKeys.filter((key) => !activeSelectedKeys.has(key));
+    const next = remaining[Math.min(Math.max(0, index), remaining.length - 1)];
+    setSelectedKeys(new Set(next === undefined ? [] : [next]));
+    setAnchorKey(next);
+
+    if (next === undefined) {
+      setFocusedKey(undefined);
+      focusElement(undefined);
+    } else focusRow(next);
+  }
+
+  function runDelete() {
+    if (readOnly || selectedRefs.length === 0) return;
+    session.deleteTokens(selectedRefs);
+    continueAfterRemoval();
+  }
+
+  function runDuplicate() {
+    if (readOnly || selectedRefs.length === 0) return;
+    const created = session.duplicateTokens(selectedRefs);
+    selectCreatedRefs(created);
+  }
+
+  function runSelectAll() {
+    if (visible.visibleTokenKeys.length === 0) return;
+    setSelectedKeys(new Set(visible.visibleTokenKeys));
+    setAnchorKey(visible.visibleTokenKeys[0]);
+
+    if (activeFocusedKey === undefined && visible.visibleTokenKeys[0] !== undefined) {
+      setFocusedKey(visible.visibleTokenKeys[0]);
+    }
+  }
+
+  function runCopyFromMenu() {
+    if (selectedRefs.length === 0) return;
+    void session.copyTokensCss(selectedRefs, modeId);
+  }
+
+  function runCutFromMenu() {
+    if (readOnly || selectedRefs.length === 0) return;
+
+    void (async () => {
+      if (await session.cutTokensCss(selectedRefs, modeId)) continueAfterRemoval();
+    })();
+  }
+
+  function runPasteFromMenu() {
+    if (readOnly) return;
+
+    void (async () => {
+      const created = await session.pasteTokensFromClipboard();
+
+      if (created.length > 0) selectCreatedRefs(created);
+    })();
+  }
+
+  function runPasteOverFromMenu() {
+    if (readOnly || selectedRefs.length === 0) return;
+    void session.pasteOverTokensFromClipboard(selectedRefs, modeId);
+  }
+
+  function handleRowClick(entry: TokenEntry, event: MouseEvent<HTMLButtonElement>) {
+    if (returnToOpenEdit()) return;
+    const multi = event.metaKey || event.ctrlKey;
+
+    if (event.shiftKey) {
+      event.preventDefault();
+      const range = selectRange(visible.visibleTokenKeys, anchorKey ?? activeFocusedKey, entry.key);
+      setSelectedKeys(range);
+      setFocusedKey(entry.key);
+      event.currentTarget.focus({ preventScroll: true });
 
       return;
     }
 
-    if (draft.kind === "color") {
-      finish(
-        session.colorToken(
-          draft.mode === "create"
-            ? {
-                kind: "define",
-                id: ColorTokenId.make(tokenId(trimmed)),
-                name: trimmed,
-                value: draft.value,
-              }
-            : saveCommand(draft, trimmed, draft.value),
-        ),
-      );
+    if (multi) {
+      event.preventDefault();
+      const next = new Set(activeSelectedKeys);
+
+      if (next.has(entry.key)) next.delete(entry.key);
+      else next.add(entry.key);
+      setSelectedKeys(next);
+      setAnchorKey(entry.key);
+      setFocusedKey(entry.key);
+      event.currentTarget.focus({ preventScroll: true });
 
       return;
     }
 
-    if (draft.kind === "number") {
-      const { id, value, shown, theme, targetKind } = draft;
+    setSelectedKeys(new Set([entry.key]));
+    setAnchorKey(entry.key);
+    setFocusedKey(entry.key);
+    event.currentTarget.focus({ preventScroll: true });
 
-      finish(
-        targetKind === "number"
-          ? session.numberVariable(saveCommand(draft, trimmed, value))
-          : session.convertNumberVariableKind({
-              kind: "convert",
-              id,
-              targetKind,
-              name: trimmed,
-              ...(value !== shown && {
-                edit: { value, ...(theme !== undefined && { modeId: theme.id }) },
-              }),
-            }),
-      );
+    if (!readOnly) openEditPopover(entry, event.currentTarget);
+  }
+
+  function handleRowContextMenu(entry: TokenEntry, event: MouseEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+
+    if (!activeSelectedKeys.has(entry.key)) {
+      setSelectedKeys(new Set([entry.key]));
+      setAnchorKey(entry.key);
+    }
+
+    setFocusedKey(entry.key);
+    event.currentTarget.focus({ preventScroll: true });
+    setContextMenu({ anchor: { x: event.clientX, y: event.clientY } });
+  }
+
+  function handlePanelKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const { target } = event;
+
+    if (target instanceof HTMLInputElement) return;
+    handleListKey(event);
+
+    // Backspace, arrows, digits and the like belong to the selected layers everywhere else.
+    if (!event.defaultPrevented) stopLayerKeys(event);
+  }
+
+  function handleListKey(event: KeyboardEvent<HTMLDivElement>) {
+    const { target } = event;
+
+    const onRow =
+      target === panelRef.current ||
+      (target instanceof Element && target.closest("[data-token-key]") !== null);
+
+    const onHeading = target instanceof Element && target.closest("[data-token-group]") !== null;
+
+    if (!onRow && !onHeading) return;
+    const command = event.metaKey || event.ctrlKey;
+    const key = event.key;
+    const lower = key.toLowerCase();
+
+    // Navigation inside the visible list. Headings take part in it, but nothing else.
+    if (key === "ArrowDown" || key === "ArrowUp" || key === "Home" || key === "End") {
+      event.preventDefault();
+      event.stopPropagation();
+      const keys = visible.visibleTokenKeys;
+
+      if (keys.length === 0) return;
+      const currentIndex = activeFocusedKey === undefined ? -1 : keys.indexOf(activeFocusedKey);
+      let nextIndex = 0;
+
+      switch (key) {
+        case "Home":
+          nextIndex = 0;
+          break;
+        case "End":
+          nextIndex = keys.length - 1;
+          break;
+        case "ArrowDown":
+          nextIndex = Math.min(keys.length - 1, currentIndex + 1);
+          break;
+        case "ArrowUp":
+          nextIndex = Math.max(0, currentIndex <= 0 ? 0 : currentIndex - 1);
+          break;
+      }
+
+      const targetKey = keys[nextIndex];
+
+      if (targetKey === undefined) return;
+
+      if (event.shiftKey) {
+        const base = anchorKey ?? activeFocusedKey ?? targetKey;
+        setAnchorKey(base);
+        setSelectedKeys(selectRange(keys, base, targetKey));
+      } else {
+        setSelectedKeys(new Set([targetKey]));
+        setAnchorKey(targetKey);
+      }
+
+      focusRow(targetKey);
 
       return;
     }
 
-    // Typed ThemeToken kinds
-    if (draft.kind === "lineHeight" && !isLineHeight(String(draft.value).trim())) {
-      setError("Enter auto or a positive line height (number, px, or %).");
+    if (command && !event.altKey && !event.shiftKey && lower === "a") {
+      event.preventDefault();
+      event.stopPropagation();
+      runSelectAll();
+
+      return;
+    }
+
+    if (!onRow) return;
+
+    if (key === "Enter" && !command && !event.altKey) {
+      event.preventDefault();
+      event.stopPropagation();
+
+      if (readOnly || activeFocusedKey === undefined) return;
+      const entry = entryByKey.get(activeFocusedKey);
+
+      if (entry === undefined) return;
+
+      scrollRowIntoView(activeFocusedKey);
+      openEditPopover(entry, rowElement(activeFocusedKey) ?? null);
+
+      return;
+    }
+
+    if (command && !event.altKey && !event.shiftKey && lower === "d") {
+      event.preventDefault();
+      event.stopPropagation();
+      runDuplicate();
+
+      return;
+    }
+
+    if (command && event.shiftKey && !event.altKey && lower === "v") {
+      event.preventDefault();
+      event.stopPropagation();
+      runPasteOverFromMenu();
 
       return;
     }
 
     if (
-      draft.kind === "letterSpacing" &&
-      !isTypeMetric("letterSpacing", String(draft.value).trim())
+      command &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (key === "[" || event.code === "BracketLeft")
     ) {
-      setError("Enter a valid letter spacing (px or %).");
+      event.preventDefault();
+      event.stopPropagation();
+      runMove("up");
 
       return;
     }
 
-    const cleanValue =
-      draft.kind === "lineHeight" || draft.kind === "letterSpacing"
-        ? String(draft.value).trim()
-        : draft.value;
-
-    if (draft.mode === "create") {
-      const command = buildDefineCommand(
-        draft.kind,
-        ThemeTokenId.make(tokenId(trimmed)),
-        trimmed,
-        cleanValue,
-      );
-
-      if (command === undefined) {
-        setError("Enter a valid token value.");
-
-        return;
-      }
-
-      finish(session.themeToken(command));
+    if (
+      command &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (key === "]" || event.code === "BracketRight")
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      runMove("down");
 
       return;
     }
 
-    finish(session.themeToken(saveCommand(draft, trimmed, cleanValue)));
+    if (
+      !command &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (key === "[" || event.code === "BracketLeft")
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      runMove("first");
+
+      return;
+    }
+
+    if (
+      !command &&
+      !event.altKey &&
+      !event.shiftKey &&
+      (key === "]" || event.code === "BracketRight")
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      runMove("last");
+
+      return;
+    }
+
+    if ((key === "Backspace" || key === "Delete") && !command && !event.altKey) {
+      event.preventDefault();
+      event.stopPropagation();
+      runDelete();
+    }
   }
 
-  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key !== "Escape") return;
+  function handleCopy(event: ClipboardEvent<HTMLDivElement>) {
+    if (event.target instanceof HTMLInputElement) return;
+    event.preventDefault();
     event.stopPropagation();
-    closeDraft();
+
+    if (selectedRefs.length === 0) return;
+    const css = formatTokensCss(design, selectedRefs, modeId);
+
+    if (css === "") return;
+    event.clipboardData.setData("text/plain", css);
+    session.reportNotice("Copied " + tokenCount(selectedRefs.length));
   }
 
-  const needle = query.trim().toLowerCase();
+  function handleCut(event: ClipboardEvent<HTMLDivElement>) {
+    if (event.target instanceof HTMLInputElement) return;
+    event.preventDefault();
+    event.stopPropagation();
 
-  const filteredColors = colors.filter((token) =>
-    matchesSearch(needle, token.name, "--color-" + token.id, "Color", tokenValue(token, modeId)),
-  );
+    if (readOnly || selectedRefs.length === 0) return;
 
-  const filteredTypedByKind = new Map<ThemeTokenKind, readonly ThemeToken[]>();
-
-  for (const descriptor of allKindDescriptors) {
-    if (descriptor.kind === "color") continue;
-    const kind = descriptor.kind;
-    const prefix = "--" + themeTokenCssPrefix[kind] + "-";
-
-    const matching = typed.filter(
-      (token) =>
-        token.kind === kind &&
-        matchesSearch(
-          needle,
-          token.name,
-          prefix + token.id,
-          descriptor.label,
-          formatThemeTokenDisplay(token, modeId),
-        ),
-    );
-
-    if (matching.length > 0) filteredTypedByKind.set(kind, matching);
+    if (!session.cutTokensTo(event.clipboardData, selectedRefs, modeId)) return;
+    runDelete();
+    session.reportNotice("Cut " + tokenCount(selectedRefs.length));
   }
 
-  const filteredNumbers = numbers.filter((token) =>
-    matchesSearch(
-      needle,
-      token.name,
-      "--number-" + token.id,
-      "Number variables",
-      String(tokenValue(token, modeId)) + " px",
-    ),
-  );
+  function handlePaste(event: ClipboardEvent<HTMLDivElement>) {
+    if (event.target instanceof HTMLInputElement) return;
+    event.preventDefault();
+    event.stopPropagation();
 
-  const filteredTypes = types.filter((token) => {
-    const resolved = tokenValue(token, modeId);
+    if (readOnly) return;
+    const text = event.clipboardData.getData("text/plain");
 
-    return matchesSearch(
-      needle,
-      token.name,
-      "--type-" + token.id,
-      "Type styles",
-      String(resolved.fontSize) + " px " + fontFamilyLabel(resolved.typography.family),
-    );
-  });
+    if (text === "") return;
 
-  const visibleCount =
-    filteredColors.length +
-    Array.from(filteredTypedByKind.values()).reduce((sum, items) => sum + items.length, 0) +
-    filteredNumbers.length +
-    filteredTypes.length;
+    if (text.startsWith(themeClipboardMarker)) {
+      session.pasteThemeText(text);
 
-  const isEmpty = totalCount === 0;
-  const isFiltering = needle !== "";
+      return;
+    }
+
+    const created = session.pasteCssTokensText(text);
+
+    if (created.length > 0) selectCreatedRefs(created);
+  }
 
   const kindGroups = tokenKindGroups.map((group) =>
     group.items.map((item) => ({
       id: item.kind,
       label: item.label,
       detail: item.prefix,
-      run: () => openKind(item.kind),
+      run: () => openCreatePopover(item.kind, addMenu?.anchor),
     })),
   );
 
-  const presets = isEmpty
+  const starterGroup: readonly MenuItem[] = isEmpty
     ? []
     : [
         {
@@ -555,364 +703,262 @@ export function ThemeTokensSection({
         },
       ];
 
-  const draftDescriptor =
-    draft === undefined || draft.kind === "number" ? undefined : descriptorByKind.get(draft.kind);
+  const canUp = !readOnly && !isFiltering && canMoveSelection(entries, activeSelectedKeys, "up");
 
-  const sameKindAliases =
-    draft === undefined || draft.mode !== "edit"
-      ? []
-      : draft.kind === "color"
-        ? colors.filter((token) => token.id !== draft.id)
-        : draft.kind === "number"
-          ? numbers.filter((token) => token.id !== draft.id)
-          : typed.filter((token) => token.kind === draft.kind && token.id !== draft.id);
+  const canDown =
+    !readOnly && !isFiltering && canMoveSelection(entries, activeSelectedKeys, "down");
 
-  const converting = draft?.kind === "number" && draft.targetKind !== "number";
+  const canFirst =
+    !readOnly && !isFiltering && canMoveSelection(entries, activeSelectedKeys, "first");
 
-  // A number variable can only follow another number variable, so these links end.
-  const endingLinks = converting
-    ? numbers.filter((token) => token.alias === draft.id).map((token) => token.name)
-    : [];
+  const canLast =
+    !readOnly && !isFiltering && canMoveSelection(entries, activeSelectedKeys, "last");
 
-  const linked =
-    draft?.mode === "edit" && (converting ? draft.hadAlias : draft.alias !== "" || draft.hadAlias);
+  const hasSelection = selectedRefs.length > 0;
 
-  return (
-    <div className="theme-tokens-panel">
+  const contextMenuGroups: readonly (readonly MenuItem[])[] = [
+    [
+      {
+        id: "cut",
+        label: "Cut",
+        shortcut: modLabel("X"),
+        ariaShortcut: modAria("X"),
+        disabled: readOnly || !hasSelection,
+        run: runCutFromMenu,
+      },
+      {
+        id: "copy",
+        label: "Copy",
+        shortcut: modLabel("C"),
+        ariaShortcut: modAria("C"),
+        disabled: !hasSelection,
+        run: runCopyFromMenu,
+      },
+      {
+        id: "paste",
+        label: "Paste",
+        shortcut: modLabel("V"),
+        ariaShortcut: modAria("V"),
+        disabled: readOnly,
+        run: runPasteFromMenu,
+      },
+      {
+        id: "paste-over",
+        label: "Paste over",
+        shortcut: modShiftLabel("V"),
+        ariaShortcut: modShiftAria("V"),
+        disabled: readOnly || !hasSelection,
+        run: runPasteOverFromMenu,
+      },
+    ],
+    [
+      {
+        id: "duplicate",
+        label: "Duplicate",
+        shortcut: modLabel("D"),
+        ariaShortcut: modAria("D"),
+        disabled: readOnly || !hasSelection,
+        run: runDuplicate,
+      },
+      {
+        id: "select-all",
+        label: "Select all",
+        shortcut: modLabel("A"),
+        ariaShortcut: modAria("A"),
+        disabled: visible.visibleTokenKeys.length === 0,
+        run: runSelectAll,
+      },
+    ],
+    [
+      {
+        id: "move-up",
+        label: "Move up",
+        shortcut: modLabel("["),
+        ariaShortcut: modAria("["),
+        disabled: !canUp,
+        run: () => runMove("up"),
+      },
+      {
+        id: "move-down",
+        label: "Move down",
+        shortcut: modLabel("]"),
+        ariaShortcut: modAria("]"),
+        disabled: !canDown,
+        run: () => runMove("down"),
+      },
+      {
+        id: "move-first",
+        label: "Move first",
+        shortcut: "[",
+        ariaShortcut: "[",
+        disabled: !canFirst,
+        run: () => runMove("first"),
+      },
+      {
+        id: "move-last",
+        label: "Move last",
+        shortcut: "]",
+        ariaShortcut: "]",
+        disabled: !canLast,
+        run: () => runMove("last"),
+      },
+    ],
+    [
+      {
+        id: "delete",
+        label: "Delete",
+        shortcut: isMac ? "⌫" : "Backspace",
+        ariaShortcut: "Backspace",
+        danger: true,
+        disabled: readOnly || !hasSelection,
+        run: runDelete,
+      },
+    ],
+  ];
+
+  const windowSlice = visibleRowWindow(visible.rows.length, scrollTop, viewportHeight);
+
+  const focusedRowIndex = visible.rows.findIndex((row) => row.key === activeFocusedKey);
+
+  // The focused row stays in the list while it is scrolled away, so that it keeps the focus.
+  const renderedRows = visible.rows
+    .map((row, index) => ({ row, index }))
+    .filter(
+      ({ index }) =>
+        (index >= windowSlice.start && index < windowSlice.end) || index === focusedRowIndex,
+    );
+
+  const list = (
+    <div
+      ref={panelRef}
+      role="toolbar"
+      aria-orientation="vertical"
+      aria-label="Theme tokens"
+      tabIndex={-1}
+      className="theme-tokens-panel"
+      onKeyDown={handlePanelKeyDown}
+      onCopy={handleCopy}
+      onCut={handleCut}
+      onPaste={handlePaste}
+      onFocus={() => {
+        focusInsideRef.current = true;
+      }}
+      onBlur={handlePanelBlur}
+    >
       <div className="theme-tokens-header">
-        <h2>Tokens</h2>
-        <span className="theme-token-count" data-testid="token-count">
-          {isFiltering ? String(visibleCount) + " / " + String(totalCount) : totalCount}
-        </span>
-        <button
-          type="button"
-          className="fill-toggle"
-          title="Search tokens"
-          aria-label="Search tokens"
-          aria-pressed={searchOpen}
-          onClick={() => {
-            if (searchOpen) {
-              setSearchOpen(false);
-              setQuery("");
-            } else {
-              setSearchOpen(true);
-              queueMicrotask(() => searchInputRef.current?.focus());
-            }
-          }}
-        >
-          <Search />
-        </button>
-        <MenuButton
-          className="fill-toggle"
-          label="Add token"
-          expanded={menu?.from === "add"}
-          open={(anchor) => setMenu({ from: "add", anchor })}
-        >
-          <Plus />
-        </MenuButton>
-      </div>
+        {searchOpen ? (
+          <div className="theme-tokens-search-inline">
+            <Search aria-hidden="true" />
+            <input
+              ref={searchInputRef}
+              type="search"
+              aria-label="Filter tokens"
+              placeholder="Search tokens…"
+              value={query}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.stopPropagation();
+                  setQuery("");
+                  setSearchOpen(false);
+                } else if (event.key === "ArrowDown" && visible.visibleTokenKeys[0] !== undefined) {
+                  event.preventDefault();
+                  const first = visible.visibleTokenKeys[0];
+                  setSelectedKeys(new Set([first]));
+                  setAnchorKey(first);
+                  focusRow(first);
+                }
+              }}
+              onChange={(event) => {
+                setQuery(event.currentTarget.value);
+                setScrollTop(0);
 
-      {searchOpen ? (
-        <div className="theme-tokens-search">
-          <Search aria-hidden="true" />
-          <input
-            ref={searchInputRef}
-            type="search"
-            aria-label="Filter tokens"
-            placeholder="Search tokens…"
-            value={query}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                setQuery("");
-                setSearchOpen(false);
-              }
-            }}
-            onChange={(event) => setQuery(event.currentTarget.value)}
-          />
-          {query !== "" ? (
+                if (scrollRef.current !== null) scrollRef.current.scrollTop = 0;
+              }}
+            />
+            {isFiltering ? (
+              <span className="theme-search-matches" data-testid="token-count">
+                {String(visible.matchCount) + " / " + String(totalCount)}
+              </span>
+            ) : null}
             <button
               type="button"
-              aria-label="Clear search"
-              title="Clear search"
+              aria-label={query !== "" ? "Clear search" : "Close search"}
+              title={query !== "" ? "Clear search" : "Close search"}
               onClick={() => {
-                setQuery("");
-                searchInputRef.current?.focus();
+                if (query !== "") {
+                  setQuery("");
+                  searchInputRef.current?.focus();
+                } else {
+                  setSearchOpen(false);
+                }
               }}
             >
               <X />
             </button>
-          ) : null}
-        </div>
-      ) : null}
-
-      {draft !== undefined ? (
-        <form
-          className="theme-token-editor"
-          onSubmit={(event) => {
-            event.preventDefault();
-            submitDraft();
-          }}
-        >
-          <div className="theme-token-editor-head">
-            <strong>
-              {draft.mode === "create" ? "New " : "Edit "}
-              {draft.kind === "number" ? "Number variable" : (draftDescriptor?.label ?? draft.kind)}
-            </strong>
-            <code>{draft.kind === "number" ? "--number-*" : (draftDescriptor?.prefix ?? "")}</code>
           </div>
-
-          <label className="field">
-            <span>Name</span>
-            <input
-              ref={focusInput}
-              aria-label="Token name"
-              placeholder="e.g. md, accent, sans"
-              value={draft.name}
-              onKeyDown={handleKeyDown}
-              onChange={(event) => {
-                setError(undefined);
-                setDraft({ ...draft, name: event.currentTarget.value });
-              }}
-            />
-          </label>
-
-          {draft.kind === "number" ? (
-            <SelectField<"number" | NumericThemeTokenKind>
-              label="Token kind"
-              value={draft.targetKind}
-              options={convertKindOptions}
-              onChange={(targetKind) => {
-                setError(undefined);
-                setDraft({ ...draft, targetKind });
-              }}
-            />
-          ) : null}
-
-          {draft.mode === "edit" && !converting && sameKindAliases.length > 0 ? (
-            <SelectField<string>
-              label="Alias of"
-              value={draft.alias}
-              options={[
-                { value: "", label: "Independent" },
-                ...sameKindAliases.map((token) => ({ value: token.id, label: token.name })),
-              ]}
-              onChange={(nextAlias) => {
-                setError(undefined);
-
-                if (draft.kind === "color") {
-                  setDraft({
-                    ...draft,
-                    alias: nextAlias === "" ? "" : ColorTokenId.make(nextAlias),
-                  });
-                } else if (draft.kind === "number") {
-                  setDraft({
-                    ...draft,
-                    alias: nextAlias === "" ? "" : NumberVariableId.make(nextAlias),
-                  });
-                } else {
-                  setDraft({
-                    ...draft,
-                    alias: nextAlias === "" ? "" : ThemeTokenId.make(nextAlias),
-                  });
-                }
-              }}
-            />
-          ) : null}
-
-          {converting ? (
-            <small>
-              Converts this legacy number variable into a typed token. Compatible layer bindings
-              migrate automatically.
-              {endingLinks.length > 0
-                ? " These variables stop following it and keep their values: " +
-                  endingLinks.join(", ") +
-                  "."
-                : null}
-            </small>
-          ) : null}
-
-          {linked ? (
-            <small>
-              {converting
-                ? "It stops following its alias and keeps its values in every mode."
-                : draft.alias !== ""
-                  ? "Follows the linked token in every mode."
-                  : "Save to unlink and edit independently."}
-            </small>
-          ) : (
-            <>
-              {draft.mode === "edit" && draft.theme !== undefined ? (
-                <>
-                  <small>Editing value for {draft.theme.name}.</small>
-                  {draft.hasOverride ? (
-                    <button
-                      type="button"
-                      className="reset-mode"
-                      onClick={() => {
-                        if (draft.theme !== undefined) finish(resetValue(draft, draft.theme));
-                      }}
-                    >
-                      Reset to Base
-                    </button>
-                  ) : null}
-                </>
-              ) : null}
-
-              {draft.kind === "color" ? (
-                <ColorPicker
-                  label="Token value"
-                  value={draft.value}
-                  onCommit={(value) => {
-                    setError(undefined);
-                    setDraft({ ...draft, value });
-                  }}
-                />
-              ) : draft.kind === "opacity" ? (
-                <NumberField
-                  label="Token value"
-                  caption="Opacity"
-                  percentage
-                  min={0}
-                  max={100}
-                  value={Predicate.isNumber(draft.value) ? draft.value : 50}
-                  onCommit={(value) => {
-                    setError(undefined);
-                    setDraft({ ...draft, value });
-                  }}
-                />
-              ) : draft.kind === "radius" || draft.kind === "spacing" || draft.kind === "number" ? (
-                <NumberField
-                  label="Token value"
-                  caption="Pixels"
-                  min={0}
-                  value={Predicate.isNumber(draft.value) ? draft.value : 0}
-                  onCommit={(value) => {
-                    setError(undefined);
-                    setDraft({ ...draft, value });
-                  }}
-                />
-              ) : draft.kind === "container" ||
-                draft.kind === "breakpoint" ||
-                draft.kind === "fontSize" ? (
-                <NumberField
-                  label="Token value"
-                  caption="Pixels"
-                  min={1}
-                  value={Predicate.isNumber(draft.value) ? draft.value : 16}
-                  onCommit={(value) => {
-                    setError(undefined);
-                    setDraft({ ...draft, value });
-                  }}
-                />
-              ) : draft.kind === "fontFamily" ? (
-                <FontMenu
-                  value={isFontFamily(draft.value) ? draft.value : "Inter Variable"}
-                  fileFamilies={fileFamilies}
-                  localFamilies={localFamilies}
-                  googleFontsEnabled={googleFontsEnabled}
-                  onChange={(family) => {
-                    setError(undefined);
-                    setDraft({ ...draft, value: family });
-                  }}
-                />
-              ) : draft.kind === "fontWeight" ? (
-                <>
-                  <SelectField
-                    label="Weight preset"
-                    value={
-                      weightPresets.some((p) => p.value === String(draft.value))
-                        ? String(draft.value)
-                        : undefined
-                    }
-                    options={weightPresets}
-                    onChange={(next) => {
-                      setError(undefined);
-                      setDraft({ ...draft, value: Number(next) });
-                    }}
-                  />
-                  <NumberField
-                    label="Token value"
-                    caption="Weight"
-                    integer
-                    min={1}
-                    max={1000}
-                    value={Predicate.isNumber(draft.value) ? draft.value : 400}
-                    onCommit={(value) => {
-                      setError(undefined);
-                      setDraft({ ...draft, value });
-                    }}
-                  />
-                </>
-              ) : (
-                <label className="field">
-                  <span>{draft.kind === "lineHeight" ? "Leading" : "Tracking"}</span>
-                  <input
-                    aria-label="Token value"
-                    placeholder={
-                      draft.kind === "lineHeight" ? "1.5, 24px, 150%, auto" : "-2.5% or 0.5px"
-                    }
-                    value={String(draft.value)}
-                    onKeyDown={handleKeyDown}
-                    onChange={(event) => {
-                      setError(undefined);
-                      setDraft({ ...draft, value: event.currentTarget.value });
-                    }}
-                  />
-                </label>
-              )}
-            </>
-          )}
-
-          {error !== undefined ? <p role="alert">{error}</p> : null}
-
-          <div className="theme-token-editor-actions">
-            {draft.mode === "edit" ? (
-              <button
-                type="button"
-                title="Delete token"
-                aria-label="Delete token"
-                onClick={() => finish(deleteToken(draft))}
-              >
-                <Trash2 />
-              </button>
-            ) : null}
-            <button type="button" onClick={closeDraft}>
-              Cancel
-            </button>
-            <button type="submit" disabled={!draft.name.trim()}>
-              Save token
-            </button>
-          </div>
-        </form>
-      ) : null}
-
-      {isEmpty && draft === undefined ? (
-        <div className="left-empty">
-          <Palette aria-hidden="true" />
-          <h2>No tokens yet</h2>
-          <p>Create tokens for colors, spacing, radius, and typography, or start with a preset.</p>
-          <div className="theme-empty-actions">
-            <MenuButton
-              className="left-action"
-              label="Create token"
-              expanded={menu?.from === "create"}
-              open={(anchor) => setMenu({ from: "create", anchor })}
-            >
-              Create token
-            </MenuButton>
+        ) : (
+          <>
+            <span className="theme-token-count-label" data-testid="token-count">
+              {formatTokenCountLabel(totalCount)}
+            </span>
             <button
               type="button"
-              className="left-action-secondary"
-              onClick={() => session.applyStarterTheme()}
+              className="fill-toggle"
+              title="Search tokens"
+              aria-label="Search tokens"
+              onClick={() => {
+                setSearchOpen(true);
+                queueMicrotask(() => searchInputRef.current?.focus());
+              }}
             >
-              Use starter theme
+              <Search />
             </button>
-          </div>
+          </>
+        )}
+        {readOnly ? null : (
+          <MenuButton
+            className="fill-toggle"
+            label="Add token"
+            expanded={addMenu?.from === "add"}
+            open={(anchor) => setAddMenu({ from: "add", anchor })}
+          >
+            <Plus />
+          </MenuButton>
+        )}
+      </div>
+
+      {isEmpty ? (
+        <div className="left-empty theme-empty">
+          <Palette aria-hidden="true" />
+          <h2>Theme tokens</h2>
+          <p>
+            {readOnly
+              ? "This file has no theme tokens yet."
+              : "Create tokens to get started, or explore the starter theme."}
+          </p>
+          {readOnly ? null : (
+            <div className="theme-empty-actions">
+              <MenuButton
+                className="left-action"
+                label="Create token"
+                expanded={addMenu?.from === "create"}
+                open={(anchor) => setAddMenu({ from: "create", anchor })}
+              >
+                Create token
+              </MenuButton>
+              <button
+                type="button"
+                className="left-action-secondary"
+                onClick={() => session.applyStarterTheme()}
+              >
+                Use starter theme
+              </button>
+            </div>
+          )}
         </div>
-      ) : isFiltering && visibleCount === 0 ? (
+      ) : isFiltering && visible.matchCount === 0 ? (
         <div className="theme-search-empty">
-          <p>No tokens matching “{query.trim()}”.</p>
+          <p>No matches found</p>
           <button
             type="button"
             onClick={() => {
@@ -924,302 +970,127 @@ export function ThemeTokensSection({
           </button>
         </div>
       ) : (
-        <>
-          {filteredColors.length > 0 ? (
-            <section className="theme-token-section" data-token-kind="color">
-              <div className="theme-token-section-head">
-                <h3>Color</h3>
-                <code>--color-*</code>
-              </div>
-              <ul className="theme-token-rows">
-                {filteredColors.map((token, index) => {
-                  const value = tokenValue(token, modeId);
+        <div
+          ref={scrollRef}
+          className="theme-token-scroll"
+          onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+        >
+          <div
+            className="theme-token-spacer"
+            style={{ height: visible.rows.length * themeRowHeight }}
+          >
+            {renderedRows.map(({ row, index }) => {
+              const top = index * themeRowHeight;
 
-                  return (
-                    <li key={token.id} className="theme-token-row">
-                      <button
-                        type="button"
-                        className="theme-token-main"
-                        onClick={() => startEditColor(token)}
-                      >
-                        <i className="theme-token-swatch" style={{ background: value }} />
-                        <span className="theme-token-name">{token.name}</span>
-                        <small className="theme-token-value">{value}</small>
-                      </button>
-                      <div className="theme-token-row-actions">
-                        {!isFiltering && filteredColors.length > 1 ? (
-                          <>
-                            <button
-                              type="button"
-                              aria-label={"Move " + token.name + " up"}
-                              disabled={index === 0}
-                              onClick={() =>
-                                session.colorToken({
-                                  kind: "reorder",
-                                  id: token.id,
-                                  index: index - 1,
-                                })
-                              }
-                            >
-                              <ArrowUp />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={"Move " + token.name + " down"}
-                              disabled={index === filteredColors.length - 1}
-                              onClick={() =>
-                                session.colorToken({
-                                  kind: "reorder",
-                                  id: token.id,
-                                  index: index + 1,
-                                })
-                              }
-                            >
-                              <ArrowDown />
-                            </button>
-                          </>
-                        ) : null}
-                        <button
-                          type="button"
-                          aria-label={"Edit " + token.name}
-                          onClick={() => startEditColor(token)}
-                        >
-                          <Pencil />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={"Delete " + token.name}
-                          onClick={() => session.colorToken({ kind: "delete", id: token.id })}
-                        >
-                          <Trash2 />
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ) : null}
+              if (row.rowKind === "group") {
+                return (
+                  <button
+                    key={row.key}
+                    type="button"
+                    className="theme-group-row"
+                    style={{ top }}
+                    aria-expanded={!row.collapsed}
+                    data-token-group={row.groupKey}
+                    onClick={() => toggleGroup(row.groupKey)}
+                  >
+                    {row.collapsed ? (
+                      <ChevronRight aria-hidden="true" />
+                    ) : (
+                      <ChevronDown aria-hidden="true" />
+                    )}
+                    <span className="theme-group-label">{row.label}</span>
+                    <span className="theme-group-count">{row.count}</span>
+                  </button>
+                );
+              }
 
-          {allKindDescriptors.map((descriptor) => {
-            if (descriptor.kind === "color") return null;
-            const kind = descriptor.kind;
-            const items = filteredTypedByKind.get(kind);
+              const { entry } = row;
+              const selected = activeSelectedKeys.has(entry.key);
+              const isTabStop = activeFocusedKey === entry.key;
 
-            if (items === undefined || items.length === 0) return null;
+              return (
+                <button
+                  key={entry.key}
+                  type="button"
+                  tabIndex={isTabStop ? 0 : -1}
+                  aria-pressed={selected}
+                  data-selected={selected ? "true" : undefined}
+                  data-token-key={entry.key}
+                  data-token-kind={entry.groupKey}
+                  className="theme-token-row"
+                  style={{ top }}
+                  title={
+                    entry.aliasName !== undefined
+                      ? entry.name + " (alias of " + entry.aliasName + ")"
+                      : entry.name
+                  }
+                  onClick={(event) => handleRowClick(entry, event)}
+                  onContextMenu={(event) => handleRowContextMenu(entry, event)}
+                  onFocus={() => {
+                    focusedIndexRef.current = visible.visibleTokenKeys.indexOf(entry.key);
+                    setFocusedKey(entry.key);
+                  }}
+                >
+                  {entry.swatchColor !== undefined ? (
+                    <i className="theme-token-swatch" style={{ background: entry.swatchColor }} />
+                  ) : entry.swatchOpacity !== undefined ? (
+                    <i className="theme-token-swatch theme-token-swatch-opacity">
+                      <span style={{ opacity: entry.swatchOpacity }} />
+                    </i>
+                  ) : (
+                    <span className="theme-token-badge" aria-hidden="true">
+                      {entry.badge}
+                    </span>
+                  )}
+                  <span className="theme-token-name">{entry.name}</span>
+                  {entry.displayValue !== "" ? (
+                    <small className="theme-token-value">{entry.displayValue}</small>
+                  ) : null}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
-            return (
-              <section key={kind} className="theme-token-section" data-token-kind={kind}>
-                <div className="theme-token-section-head">
-                  <h3>{descriptor.label}</h3>
-                  <code>{descriptor.prefix}</code>
-                </div>
-                <ul className="theme-token-rows">
-                  {items.map((token, index) => {
-                    const display = formatThemeTokenDisplay(token, modeId);
-                    const rawVal = themeTokenValue(token, modeId);
-
-                    return (
-                      <li key={token.id} className="theme-token-row">
-                        <button
-                          type="button"
-                          className="theme-token-main"
-                          onClick={() => startEditThemeToken(token)}
-                        >
-                          {kind === "opacity" ? (
-                            <i className="theme-token-swatch theme-token-swatch-opacity">
-                              <span
-                                style={{
-                                  opacity: Predicate.isNumber(rawVal) ? rawVal / 100 : 1,
-                                }}
-                              />
-                            </i>
-                          ) : (
-                            <span className="theme-token-badge" aria-hidden="true">
-                              {descriptor.badge}
-                            </span>
-                          )}
-                          <span className="theme-token-name">{token.name}</span>
-                          <small className="theme-token-value">{display}</small>
-                        </button>
-                        <div className="theme-token-row-actions">
-                          {!isFiltering && items.length > 1 ? (
-                            <>
-                              <button
-                                type="button"
-                                aria-label={"Move " + token.name + " up"}
-                                disabled={index === 0}
-                                onClick={() =>
-                                  session.themeToken({
-                                    kind: "reorder",
-                                    id: token.id,
-                                    index: index - 1,
-                                  })
-                                }
-                              >
-                                <ArrowUp />
-                              </button>
-                              <button
-                                type="button"
-                                aria-label={"Move " + token.name + " down"}
-                                disabled={index === items.length - 1}
-                                onClick={() =>
-                                  session.themeToken({
-                                    kind: "reorder",
-                                    id: token.id,
-                                    index: index + 1,
-                                  })
-                                }
-                              >
-                                <ArrowDown />
-                              </button>
-                            </>
-                          ) : null}
-                          <button
-                            type="button"
-                            aria-label={"Edit " + token.name}
-                            onClick={() => startEditThemeToken(token)}
-                          >
-                            <Pencil />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={"Delete " + token.name}
-                            onClick={() => session.themeToken({ kind: "delete", id: token.id })}
-                          >
-                            <Trash2 />
-                          </button>
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </section>
-            );
-          })}
-
-          {filteredTypes.length > 0 ? (
-            <section className="theme-token-section" data-token-kind="typography">
-              <div className="theme-token-section-head">
-                <h3>Type styles</h3>
-                <code>--type-*</code>
-              </div>
-              <ul className="theme-token-rows">
-                {filteredTypes.map((token: TypographyToken) => {
-                  const { fontSize, typography } = tokenValue(token, modeId);
-
-                  return (
-                    <li key={token.id} className="theme-token-row">
-                      <div className="theme-token-main">
-                        <span className="theme-token-badge" aria-hidden="true">
-                          Ag
-                        </span>
-                        <span className="theme-token-name">{token.name}</span>
-                        <small className="theme-token-value">
-                          {fontSize} px · {typography.weight}
-                        </small>
-                      </div>
-                      <div className="theme-token-row-actions">
-                        <button
-                          type="button"
-                          aria-label={"Delete " + token.name}
-                          onClick={() => session.typographyToken({ kind: "delete", id: token.id })}
-                        >
-                          <Trash2 />
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
-          ) : null}
-
-          {filteredNumbers.length > 0 ? (
-            <section className="theme-token-section" data-token-kind="number">
-              <div className="theme-token-section-head">
-                <h3>Number variables</h3>
-                <code>--number-*</code>
-              </div>
-              <ul className="theme-token-rows">
-                {filteredNumbers.map((token, index) => (
-                  <li key={token.id} className="theme-token-row">
-                    <button
-                      type="button"
-                      className="theme-token-main"
-                      onClick={() => startEditNumber(token)}
-                    >
-                      <span className="theme-token-badge" aria-hidden="true">
-                        #
-                      </span>
-                      <span className="theme-token-name">{token.name}</span>
-                      <small className="theme-token-value">{tokenValue(token, modeId)} px</small>
-                    </button>
-                    <div className="theme-token-row-actions">
-                      {!isFiltering && filteredNumbers.length > 1 ? (
-                        <>
-                          <button
-                            type="button"
-                            aria-label={"Move " + token.name + " up"}
-                            disabled={index === 0}
-                            onClick={() =>
-                              session.numberVariable({
-                                kind: "reorder",
-                                id: token.id,
-                                index: index - 1,
-                              })
-                            }
-                          >
-                            <ArrowUp />
-                          </button>
-                          <button
-                            type="button"
-                            aria-label={"Move " + token.name + " down"}
-                            disabled={index === filteredNumbers.length - 1}
-                            onClick={() =>
-                              session.numberVariable({
-                                kind: "reorder",
-                                id: token.id,
-                                index: index + 1,
-                              })
-                            }
-                          >
-                            <ArrowDown />
-                          </button>
-                        </>
-                      ) : null}
-                      <button
-                        type="button"
-                        aria-label={"Edit " + token.name}
-                        onClick={() => startEditNumber(token)}
-                      >
-                        <Pencil />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={"Delete " + token.name}
-                        onClick={() => session.numberVariable({ kind: "delete", id: token.id })}
-                      >
-                        <Trash2 />
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ) : null}
-        </>
+  return (
+    <>
+      {list}
+      {popover === undefined ? null : (
+        <ThemeTokenPopover
+          key={popover.id}
+          design={design}
+          initialDraft={popover.draft}
+          anchor={popover.anchor}
+          googleFontsEnabled={googleFontsEnabled}
+          ref={popoverRef}
+          onClose={closePopover}
+          onCreated={(ref) => selectCreatedRefs([ref])}
+          onDuplicated={(ref) => selectCreatedRefs([ref])}
+        />
       )}
 
-      {menu === undefined ? null : (
+      {addMenu === undefined ? null : (
         <Menu
           label="Token kinds"
-          groups={[...kindGroups, presets]}
-          anchor={menu.anchor}
-          close={() => setMenu(undefined)}
+          groups={[...kindGroups, starterGroup]}
+          anchor={addMenu.anchor}
+          close={() => setAddMenu(undefined)}
           passKey={() => false}
         />
       )}
-    </div>
+
+      {contextMenu === undefined ? null : (
+        <Menu
+          label="Token actions"
+          groups={contextMenuGroups}
+          anchor={contextMenu.anchor}
+          close={() => setContextMenu(undefined)}
+          passKey={() => false}
+        />
+      )}
+    </>
   );
 }

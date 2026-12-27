@@ -73,6 +73,7 @@ import {
   shaderDefinition,
   sizingWithMode,
   swapPaints,
+  classifyCssTokenPaste,
   themeClipboardMarker,
   toWorld,
   zoomAt,
@@ -1994,6 +1995,12 @@ function Editor() {
       return true;
     }
 
+    if (classifyCssTokenPaste(plain) !== "not-tokens") {
+      session.pasteCssTokensText(plain);
+
+      return true;
+    }
+
     if ((source.format === "html" || source.format === "unsupported") && files.length > 0) {
       void addImages(files);
 
@@ -3317,7 +3324,6 @@ function Editor() {
       <LeftPanel
         tab={leftTab}
         choose={setLeftTab}
-        readOnly={viewer}
         components={
           <ComponentsPanel
             design={design}
@@ -3341,6 +3347,8 @@ function Editor() {
             target={inspected}
             editable={first !== undefined}
             googleFontsEnabled={googleFonts.enabled}
+            visible={leftTab === "theme" && interfaceMode === "full" && !dashboard}
+            readOnly={viewer}
           />
         }
         design={

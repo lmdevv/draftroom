@@ -1468,7 +1468,7 @@
         "productTest": "apps/editor/e2e/typography-tokens.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. apps/editor/e2e/theme-editing.spec.ts covers the 11 token types. Partly compared with Paper on 2026-12-27."
+      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. apps/editor/e2e/theme-editing.spec.ts covers the 11 token types. Partly compared with Paper on 2026-12-27. The Theme tab follows the Paper tab: one searchable list, a window per token, multi-select and a menu. apps/editor/e2e/theme-tab.spec.ts, theme-tab-focus.spec.ts, theme-tab-window.spec.ts and theme-tab-room.spec.ts cover it, including two people editing at once. Color tokens hold opaque colors only."
     },
     {
       "id": "styles.spacing-and-radius-variables",
@@ -1485,7 +1485,7 @@
         "productTest": "apps/editor/e2e/number-variables.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Slip in apps/editor/e2e/number-variables.spec.ts covers padding, both flex gaps, fixed dimensions and uniform or individual corner radii. It exercises cross-page edits, pin constraints, deletion, overrides, undo, JSON reopen and offline CSS. packages/core/src/number-variables.test.ts covers validation and protected layers. Harbor in apps/editor/e2e/grid.spec.ts binds both grid gaps and tests reflow, file reopen and exported overrides. packages/core/src/grid.test.ts checks grid bindings. Direct comparison remains pending. The token types were compared with Paper on 2026-12-27."
+      "notes": "Slip in apps/editor/e2e/number-variables.spec.ts covers padding, both flex gaps, fixed dimensions and uniform or individual corner radii. It exercises cross-page edits, pin constraints, deletion, overrides, undo, JSON reopen and offline CSS. packages/core/src/number-variables.test.ts covers validation and protected layers. Harbor in apps/editor/e2e/grid.spec.ts binds both grid gaps and tests reflow, file reopen and exported overrides. packages/core/src/grid.test.ts checks grid bindings. Direct comparison remains pending. The token types were compared with Paper on 2026-12-27. packages/core/src/token-change.test.ts checks that a save writes only the edited properties."
     },
     {
       "id": "styles.theme-modes",
@@ -1519,7 +1519,7 @@
         "productTest": "apps/editor/e2e/token-file.spec.ts",
         "parityComparison": null
       },
-      "notes": "Tern imports an actual browser download into a fresh document, checks theme values, alias links, undo and reload, and renders the CSS offline. packages/core/src/token-file.test.ts checks typed groups, forward references, cycles and conflicts. The JSON subset covers opaque sRGB, pixel dimensions and supported typography. Draftroom extensions preserve modes and additional typography fields. Direct comparison is pending."
+      "notes": "Tern imports an actual browser download into a fresh document, checks theme values, alias links, undo and reload, and renders the CSS offline. packages/core/src/token-file.test.ts checks typed groups, forward references, cycles and conflicts. The JSON subset covers opaque sRGB, pixel dimensions and supported typography. Draftroom extensions preserve modes and additional typography fields. Direct comparison is pending. Copied CSS variables are covered by packages/core/src/token-clipboard.test.ts and token-paste.test.ts. CSS alone does not restore links, modes or type styles."
     },
     {
       "id": "components.create-and-instantiate",
@@ -2500,7 +2500,7 @@
         "productTest": "apps/editor/e2e/theme-copy.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending."
+      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending. Selected tokens also copy as CSS variables with a comment that keeps names, links, modes and type styles. packages/core/src/token-paste.test.ts covers this round trip, hostile input and paste over. CSS without the comment restores values only."
     },
     {
       "id": "documents.layer-links",

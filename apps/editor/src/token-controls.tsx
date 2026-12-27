@@ -2,13 +2,16 @@ import "./token-controls.css";
 import { createContext, useContext, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import {
+  tokenChange,
   tokenValue,
   type ModeValue,
   type ThemeMode,
   type LayerId,
   type TokenCommand,
+  type TokenFields,
 } from "@draftroom/core";
 import { SelectField } from "./inspector-fields.tsx";
+import { tokenId } from "./token-id.ts";
 
 export const ActiveMode = createContext<ThemeMode | undefined>(undefined);
 
@@ -29,20 +32,11 @@ type Props<Id extends string, Value> = {
   })[];
   identify: (id: string) => Id;
   dispatch: (command: TokenCommand<Id, Value>) => string | undefined;
+  /** Put the changed parts of a value on top of what the value is by now. */
+  merge?: (opened: Value, left: Value, current: Value) => Value;
   renderFields: (value: Value, update: (next: Value) => void) => ReactNode;
   children?: ReactNode;
 };
-
-/** Keep a readable, stable CSS property even when the token is renamed. */
-export function tokenId(name: string) {
-  const slug =
-    name
-      .toLowerCase()
-      .match(/[a-z0-9]+/g)
-      ?.join("-") ?? "token";
-
-  return slug + "-" + crypto.randomUUID().slice(0, 8);
-}
 
 function focusName(input: HTMLInputElement | null) {
   input?.focus();
@@ -69,11 +63,16 @@ function TokenForm<Id extends string, Value>({
   tokens,
   identify,
   dispatch,
+  merge,
   renderFields,
   children,
 }: Props<Id, Value> & { mode: ThemeMode | undefined }) {
   type Draft =
-    | (Extract<TokenCommand<Id, Value>, { kind: "edit" }> & { target: Id | "" })
+    | (TokenFields<Id, Value> & {
+        kind: "edit";
+        id: Id;
+        opened: TokenFields<Id, Value>;
+      })
     | { kind: "create"; name: string };
 
   const { item, name: nameLabel, select } = labels[kind];
@@ -122,16 +121,15 @@ function TokenForm<Id extends string, Value>({
               className="fill-toggle"
               title={"Edit " + item}
               aria-label={"Edit " + item}
-              onClick={() =>
-                setDraft({
-                  kind: "edit",
+              onClick={() => {
+                const opened = {
                   name: bound.name,
-                  target: bound.alias ?? "",
-                  id: bound.id,
+                  alias: bound.alias ?? null,
                   value: tokenValue(bound, mode?.id),
-                  ...(mode && { modeId: mode.id }),
-                })
-              }
+                };
+
+                setDraft({ kind: "edit", id: bound.id, opened, ...opened });
+              }}
             >
               <Pencil />
             </button>
@@ -152,22 +150,27 @@ function TokenForm<Id extends string, Value>({
           onSubmit={(event) => {
             event.preventDefault();
 
-            if (draft.kind === "edit" && (draft.target !== "" || bound?.alias !== undefined)) {
+            if (draft.kind === "create") {
               commit({
-                kind: "alias",
-                id: draft.id,
+                kind: "create",
+                id: identify(tokenId(draft.name)),
                 name: draft.name,
-                target: draft.target === "" ? null : draft.target,
+                layerId,
               });
 
               return;
             }
 
-            commit(
-              draft.kind === "edit"
-                ? draft
-                : { kind: "create", id: identify(tokenId(draft.name)), name: draft.name, layerId },
-            );
+            const change = tokenChange(draft.id, draft.opened, draft, mode?.id);
+            const current = tokens.find((token) => token.id === draft.id);
+
+            if (change === undefined) close();
+            else if (change.kind === "edit" && merge !== undefined && current !== undefined)
+              commit({
+                ...change,
+                value: merge(draft.opened.value, change.value, tokenValue(current, mode?.id)),
+              });
+            else commit(change);
           }}
         >
           <label className="field">
@@ -189,7 +192,7 @@ function TokenForm<Id extends string, Value>({
                 <div className="token-row">
                   <SelectField<Id | "">
                     label="Alias of"
-                    value={draft.target}
+                    value={draft.alias ?? ""}
                     options={[
                       { value: "", label: "Independent" },
                       ...tokens
@@ -198,12 +201,12 @@ function TokenForm<Id extends string, Value>({
                     ]}
                     onChange={(target) => {
                       setError(undefined);
-                      setDraft({ ...draft, target });
+                      setDraft({ ...draft, alias: target === "" ? null : target });
                     }}
                   />
                 </div>
               ) : null}
-              {draft.target !== "" ? (
+              {draft.alias !== null ? (
                 <small>Use the linked token’s values in every mode.</small>
               ) : bound?.alias !== undefined ? (
                 <small>Keep the current values in every mode. Save to edit independently.</small>
