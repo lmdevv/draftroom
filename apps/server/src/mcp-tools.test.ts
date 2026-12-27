@@ -130,7 +130,11 @@ const attempt = (name: string, args: Schema.Json) =>
 
 const read = Effect.fnUntraced(function* (name: string, args: Schema.Json) {
   const call = yield* decodeRead({ name, arguments: args });
-  assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
+  assert(
+    call.name !== "list_comment_threads" &&
+      call.name !== "get_comment_thread" &&
+      call.name !== "list_comment_thread_authors",
+  );
 
   return yield* executeServerReadTool(call, yield* fixture);
 });

@@ -228,7 +228,7 @@ export function McpConnection(editor: LiveEditor) {
 
       if (
         ((isEdit(call) && call.name !== "finish_working_on_nodes") ||
-          (isFileCall(call) && call.name !== "list_files")) &&
+          (isFileCall(call) && call.name !== "list_files" && call.name !== "list_resources")) &&
         editor.busy()
       )
         return Effect.succeed({ id, isError: true, data: { code: "EditorBusy" } });
@@ -248,9 +248,12 @@ export function McpConnection(editor: LiveEditor) {
           const read = inspect(call, { ...editor, stage, localFonts });
 
           // Allow five seconds to deliver a result before the bridge closes the request.
-          return yield* call.name === "export_combined_pdf"
-            ? read.pipe(Effect.timeout("40 seconds"))
-            : read;
+          if (call.name === "export") return yield* read.pipe(Effect.timeout("55 seconds"));
+
+          if (call.name === "export_combined_pdf")
+            return yield* read.pipe(Effect.timeout("40 seconds"));
+
+          return yield* read;
         }
 
         if (!grantEditing || grantFile === null || isReadOnly || collab.isReadOnly()) {
@@ -286,7 +289,7 @@ export function McpConnection(editor: LiveEditor) {
             return yield* new ReadOnly();
           const propagated = "propagated" in batch && batch.propagated;
 
-          if (batch.kind === "layers" || batch.kind === "move") {
+          if (batch.kind === "layers" || batch.kind === "move" || batch.kind === "duplicate") {
             const settled = settleEdit(before.design, batch.design, false);
 
             if (findLostEdit(before.design, batch.design, settled, batch) !== undefined)
@@ -322,7 +325,12 @@ export function McpConnection(editor: LiveEditor) {
           }));
         }
 
-        if (batch.kind === "layers" || batch.kind === "move" || batch.kind === "component") {
+        if (
+          batch.kind === "layers" ||
+          batch.kind === "move" ||
+          batch.kind === "component" ||
+          batch.kind === "duplicate"
+        ) {
           const remaining = new Set(next.layers.map((item) => item.id));
           const missing = editor.selection.difference(remaining);
 
@@ -389,6 +397,8 @@ export function McpConnection(editor: LiveEditor) {
         if (batch.kind === "move")
           return { data: { ...data, moves: batch.moves, affectedParents: batch.affectedParents } };
 
+        if (batch.kind === "duplicate") return { data: { ...data, duplicates: batch.duplicates } };
+
         if (batch.kind === "component")
           return {
             data: {
@@ -426,10 +436,25 @@ export function McpConnection(editor: LiveEditor) {
                 SearchScopeNotFound: () => ({ code: "SearchScopeNotFound" }),
                 NodeHidden: ({ nodeId }) => ({ code: "NodeHidden", nodeId }),
                 NodeNotFound: ({ nodeId }) => ({ code: "NodeNotFound", nodeId }),
+                NoImageFill: ({ nodeId, reason }) => ({ code: "NoImageFill", nodeId, reason }),
                 NotAComponent: ({ nodeId }) => ({ code: "NotAComponent", nodeId }),
                 ComponentError: ({ reason }) => ({ code: "InvalidComponent", reason }),
-                TimeoutError: () => ({ code: "PdfTimeout" }),
+                TimeoutError: () => ({
+                  code: call.name === "export" ? "ExportTimeout" : "PdfTimeout",
+                }),
                 PdfFailure: () => ({ code: "PdfFailed" }),
+                VectorFailure: () => ({ code: "ExportFailed", reason: "SvgFailed" }),
+                VideoExportFailure: ({ reason, detail }) => ({
+                  code: reason,
+                  ...(detail !== undefined && { message: detail }),
+                }),
+                McpExportError: ({ code, message, format, maxBytes, actualBytes }) => ({
+                  code,
+                  message,
+                  ...(format !== undefined && { format }),
+                  ...(maxBytes !== undefined && { maxBytes }),
+                  ...(actualBytes !== undefined && { actualBytes }),
+                }),
                 InvalidPdfExport: ({ reason }) => ({ code: reason }),
                 RasterFailure: ({ reason }) => ({ code: reason }),
                 ShaderAssetFailure: ({ reason }) => ({ code: reason }),

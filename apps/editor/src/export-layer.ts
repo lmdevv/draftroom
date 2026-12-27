@@ -23,7 +23,7 @@ const emptyWarnings: readonly string[] = [];
 
 export type ExportOptions =
   | { readonly format: ImageFormat; readonly scale: ExportSize }
-  | { readonly format: "pdf"; readonly quality: PdfQualityValue }
+  | { readonly format: "pdf"; readonly quality: PdfQualityValue; readonly resample?: boolean }
   | { readonly format: "tsx" | "tailwind"; readonly liveShaders?: boolean }
   | { readonly format: "html" | "css" | "svg" };
 
@@ -91,7 +91,12 @@ export const exportLayer = Effect.fn("layer.export")(function* (
     case "pdf": {
       const bounds = exportBounds(layer);
 
-      const printed = yield* buildPrintablePage(scene, layer, options.quality).pipe(
+      const printed = yield* buildPrintablePage(
+        scene,
+        layer,
+        options.quality,
+        options.resample ?? true,
+      ).pipe(
         Effect.flatMap(({ page, warnings, missingFonts }) =>
           printVectorPdfPages([page]).pipe(
             Effect.map((base64) => ({ base64, warnings, missingFonts })),

@@ -98,6 +98,7 @@ type RelayCallOutcome = {
   readonly isError: boolean;
   readonly data: Schema.JsonObject;
   readonly attachment?: Reply["attachment"];
+  readonly attachments?: Reply["attachments"];
 };
 
 function isLoopbackAddress(address: string | undefined): boolean {
@@ -299,7 +300,10 @@ export function createMcpRelayHub(profileDirectory: string, options: McpRelayHub
     call: typeof BridgeCall.Type,
     isEdit: boolean,
   ): Effect.Effect<Reply | undefined> {
-    const deadline = call.name === "export_combined_pdf" ? "45 seconds" : "15 seconds";
+    let deadline: "60 seconds" | "45 seconds" | "15 seconds" = "15 seconds";
+
+    if (call.name === "export") deadline = "60 seconds";
+    else if (call.name === "export_combined_pdf") deadline = "45 seconds";
 
     return Effect.callback<Reply | undefined>((resume) => {
       if (tab.socket.readyState !== WebSocket.OPEN) {
@@ -429,17 +433,11 @@ export function createMcpRelayHub(profileDirectory: string, options: McpRelayHub
                   };
             }
 
-            if (reply.attachment !== undefined) {
-              return {
-                isError: reply.isError,
-                data: reply.data,
-                attachment: reply.attachment,
-              };
-            }
-
             return {
               isError: reply.isError,
               data: reply.data,
+              ...(reply.attachment !== undefined && { attachment: reply.attachment }),
+              ...(reply.attachments !== undefined && { attachments: reply.attachments }),
             };
           }),
         );
@@ -469,19 +467,13 @@ export function createMcpRelayHub(profileDirectory: string, options: McpRelayHub
       }),
       Effect.tap((result) =>
         Effect.sync(() => {
-          const payload =
-            result.attachment !== undefined
-              ? HostToRelayMessage.cases.Result.make({
-                  callId,
-                  isError: result.isError,
-                  data: result.data,
-                  attachment: result.attachment,
-                })
-              : HostToRelayMessage.cases.Result.make({
-                  callId,
-                  isError: result.isError,
-                  data: result.data,
-                });
+          const payload = HostToRelayMessage.cases.Result.make({
+            callId,
+            isError: result.isError,
+            data: result.data,
+            ...(result.attachment !== undefined && { attachment: result.attachment }),
+            ...(result.attachments !== undefined && { attachments: result.attachments }),
+          });
 
           sendJson(session.socket, payload);
         }),

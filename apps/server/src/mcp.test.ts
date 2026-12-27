@@ -1313,12 +1313,19 @@ describe("remote MCP server over Streamable HTTP", () => {
         { name: "get_selection", arguments: {} },
         { name: "get_computed_styles", arguments: { nodeIds: ["child-1"] } },
         { name: "get_screenshot", arguments: { nodeId: "flex-1" } },
+        { name: "export", arguments: { nodeId: "flex-1", format: "png" } },
         { name: "export_combined_pdf", arguments: { nodeIds: ["flex-1"] } },
         { name: "get_jsx", arguments: { nodeId: "flex-1" } },
+        { name: "export_jsx", arguments: { nodeId: "flex-1" } },
         { name: "get_jsx_component", arguments: { nodeId: "flex-1" } },
+        { name: "export_jsx_component", arguments: { nodeId: "flex-1" } },
         {
           name: "write_html",
           arguments: { targetNodeId: "other-1", html: "<div>Hi</div>", mode: "insert-children" },
+        },
+        {
+          name: "write_jsx",
+          arguments: { targetNodeId: "other-1", jsx: "<div>Hi</div>", mode: "insert-children" },
         },
         {
           name: "write_jsx_component",
@@ -1365,6 +1372,15 @@ describe("remote MCP server over Streamable HTTP", () => {
 
       assert.strictEqual(reparentFromFlex.isError, true);
       assert.strictEqual(getStructured(reparentFromFlex).code, "BrowserRequired");
+
+      // Duplicating a top-level artboard beside responsive roots refuses to guess blank space!
+      const dupResponsive = await client.callTool({
+        name: "duplicate_nodes",
+        arguments: { nodeIds: ["other-1"] },
+      });
+
+      assert.strictEqual(dupResponsive.isError, true);
+      assert.strictEqual(getStructured(dupResponsive).code, "BrowserRequired");
     } finally {
       await client.close();
     }
@@ -2109,6 +2125,169 @@ describe("remote MCP server over Streamable HTTP", () => {
         layerName: null,
         orphaned: true,
       });
+
+      const authors = getStructured(
+        await client.callTool({ name: "list_comment_thread_authors", arguments: {} }),
+      );
+
+      assert.strictEqual(authors.untrustedUserContent, true);
+      assert.strictEqual(authors.total, 1);
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("serves get_guide, get_fill_image, batch get_font_family_info, and duplicate_nodes over remote HTTP MCP", async () => {
+    const tmp = await createTempDb();
+    cleanups.push(tmp.remove);
+
+    const server = await startCollabServer({
+      host: "127.0.0.1",
+      port: 0,
+      dbPath: tmp.dbPath,
+    });
+
+    cleanups.push(() => server.close());
+
+    const pngBase64 =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=";
+
+    const design = fromSheet({
+      version: 1,
+      name: "Remote Tools",
+      layers: [
+        {
+          ...newLayer(LayerId.make("board-1"), "Frame", { x: 0, y: 0, width: 400, height: 300 }),
+          name: "Board",
+        },
+        {
+          ...newLayer(
+            LayerId.make("photo-1"),
+            "Rectangle",
+            { x: 20, y: 20, width: 120, height: 80 },
+            LayerId.make("board-1"),
+          ),
+          name: "Photo",
+          fill: {
+            kind: "image",
+            src: "data:image/png;base64," + pngBase64,
+            width: 320,
+            height: 240,
+            fit: "cover",
+          },
+        },
+        {
+          ...newLayer(
+            LayerId.make("solid-1"),
+            "Rectangle",
+            { x: 160, y: 20, width: 80, height: 80 },
+            LayerId.make("board-1"),
+          ),
+          name: "Solid",
+          fill: "#114488",
+        },
+      ],
+    });
+
+    const room = await createTeamRoom(server, design);
+
+    const credRes = await createAgentCredential(server, room.roomId, room.sessionToken, {
+      name: "Parity Agent",
+      role: "editor",
+    });
+
+    const created = decodeCreateAgentCred(decodeJson(await credRes.text()));
+    const { client } = await connectMcpClient(created.mcpUrl, created.token);
+
+    try {
+      const guideRes = await client.callTool({
+        name: "get_guide",
+        arguments: { topic: "components/using" },
+      });
+
+      assert.strictEqual(guideRes.isError, false);
+      const guideBody = getStructured(guideRes);
+      assert.strictEqual(guideBody.topic, "components/using");
+      assert.ok(Predicate.isString(guideBody.content) && guideBody.content.includes("write_jsx"));
+
+      const badGuide = await client.callTool({
+        name: "get_guide",
+        arguments: { topic: "does-not-exist" },
+      });
+
+      assert.strictEqual(badGuide.isError, true);
+
+      const batchFonts = await client.callTool({
+        name: "get_font_family_info",
+        arguments: { familyNames: ["Inter", "system-ui", "Roboto", "NotARealFontXYZ"] },
+      });
+
+      assert.strictEqual(batchFonts.isError, false);
+      const fontBody = getStructured(batchFonts);
+
+      assert.ok(
+        Predicate.isObject(fontBody.fontsPerFamily) &&
+          "Inter" in fontBody.fontsPerFamily &&
+          "system-ui" in fontBody.fontsPerFamily,
+      );
+      assert.ok(
+        Predicate.isObject(fontBody.errors) &&
+          "Roboto" in fontBody.errors &&
+          "NotARealFontXYZ" in fontBody.errors,
+      );
+
+      const fillRes = await client.callTool({
+        name: "get_fill_image",
+        arguments: { nodeId: "photo-1" },
+      });
+
+      assert.strictEqual(fillRes.isError, false);
+      assert.strictEqual(getStructured(fillRes).width, 320);
+      assert.strictEqual(getStructured(fillRes).height, 240);
+
+      const fillContent = Schema.decodeUnknownSync(
+        Schema.Array(
+          Schema.Struct({
+            type: Schema.Literal("image"),
+            mimeType: Schema.Literal("image/png"),
+            data: Schema.NonEmptyString,
+          }),
+        ),
+      )(fillRes.content);
+
+      assert.strictEqual(fillContent[0]?.data, pngBase64);
+
+      const solidFillRes = await client.callTool({
+        name: "get_fill_image",
+        arguments: { nodeId: "solid-1" },
+      });
+
+      assert.strictEqual(solidFillRes.isError, true);
+      assert.strictEqual(getStructured(solidFillRes).code, "NoImageFill");
+
+      const dupBoard = await client.callTool({
+        name: "duplicate_nodes",
+        arguments: { nodeIds: ["board-1"] },
+      });
+
+      assert.strictEqual(dupBoard.isError, false);
+      const dupBody = getStructured(dupBoard);
+      assert.ok(Array.isArray(dupBody.duplicates) && dupBody.duplicates.length === 1);
+
+      const dupChild = await client.callTool({
+        name: "duplicate_nodes",
+        arguments: { nodeIds: ["solid-1"], parentId: "board-1" },
+      });
+
+      assert.strictEqual(dupChild.isError, false);
+
+      const dupMissing = await client.callTool({
+        name: "duplicate_nodes",
+        arguments: { nodeIds: ["missing-node"] },
+      });
+
+      assert.strictEqual(dupMissing.isError, true);
+      assert.strictEqual(getStructured(dupMissing).code, "InvalidEdit");
     } finally {
       await client.close();
     }

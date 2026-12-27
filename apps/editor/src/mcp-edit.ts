@@ -2,6 +2,7 @@ import { Effect, Option, Predicate, Schema, Struct, Array as Arr } from "effect"
 import {
   type Layer,
   commit,
+  copyLayers,
   PageId,
   DividerId,
   type DesignFile,
@@ -36,6 +37,7 @@ import {
 } from "./generate-image.ts";
 import { primaryIndex } from "./fill-stack.ts";
 import { nextArtboardX } from "./artboard.ts";
+import { enclosingBox } from "./hierarchy.ts";
 import { keepMeasuredStacks, measureSheet } from "./measure-sheet.tsx";
 import { planComponentEdit } from "./mcp-components.ts";
 import { planTokens } from "./mcp-tokens.ts";
@@ -299,6 +301,21 @@ export const requestPaidArtwork = Effect.fn("mcp.requestPaidArtwork")(function* 
   }).pipe(Effect.catchTag("ArtworkFailure", ({ reason }) => Effect.fail(reject(reason))));
 });
 
+function resolveSlotTarget(sheet: Sheet, containerId: LayerId, slot: string): Layer | undefined {
+  const inside = descendants(sheet, new Set([containerId]));
+  inside.delete(containerId);
+  const candidates = sheet.layers.filter((item) => inside.has(item.id));
+
+  const exact = candidates.find(
+    (item) => item.name === slot || item.slotId === slot || item.id === slot,
+  );
+
+  if (exact !== undefined) return exact;
+  const lower = slot.toLowerCase();
+
+  return candidates.find((item) => item.name.toLowerCase() === lower);
+}
+
 /** Plan the complete edit without publishing intermediate sheets or mutating selection. */
 const planLayers = Effect.fn("mcp.planLayers")(function* (
   call: Exclude<
@@ -310,6 +327,8 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
         | "update_pages"
         | "arrange_pages"
         | "move_nodes"
+        | "duplicate_nodes"
+        | "write_jsx"
         | "create_tokens"
         | "set_tokens"
         | "write_jsx_component"
@@ -359,8 +378,20 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
     }
 
     case "write_html": {
-      const { targetNodeId, mode, html } = call.arguments;
-      const target = yield* lookup(targetNodeId);
+      const { targetNodeId, mode, html, slot } = call.arguments;
+      const container = yield* lookup(targetNodeId);
+
+      const target =
+        slot === undefined
+          ? container
+          : yield* (() => {
+              const matched = resolveSlotTarget(sheet, container.id, slot);
+
+              if (matched === undefined) return Effect.fail(reject("Slot not found: " + slot));
+
+              return lookup(matched.id);
+            })();
+
       const replace = mode === "replace";
 
       if (!replace && target.kind !== "Frame") return yield* reject("Expected a frame");
@@ -437,6 +468,218 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
   return call satisfies never;
 });
 
+const planDuplicateNodes = Effect.fn("mcp.duplicateNodes")(function* (
+  file: DesignFile,
+  stage: HTMLElement,
+  args: Extract<FileEdit, { name: "duplicate_nodes" }>["arguments"],
+) {
+  const { owners, roots, sources } = indexFile(file);
+  const requestedUnique: LayerId[] = [];
+  const seen = new Set<LayerId>();
+
+  for (const id of args.nodeIds) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    requestedUnique.push(id);
+  }
+
+  // Validate every requested node exists and is editable before planning copies.
+  const entries: { readonly page: Page; readonly layer: Layer }[] = [];
+
+  for (const id of requestedUnique) {
+    const page = owners.get(id);
+
+    if (page === undefined) return yield* reject("Missing layer");
+    const layer = yield* editable(pageSheet(file, page))(id);
+    entries.push({ page, layer });
+  }
+
+  // Skip descendants whose ancestor is also in the same duplicate request.
+  const topEntries = entries.filter(({ page, layer }) => {
+    const byId = new Map(page.layers.map((item) => [item.id, item]));
+    let cursor = layer.parent;
+
+    while (cursor !== null) {
+      if (seen.has(cursor)) return false;
+      cursor = byId.get(cursor)?.parent ?? null;
+    }
+
+    return true;
+  });
+
+  const pageMeasurements = new Map<PageId, ReadonlyMap<LayerId, Layer>>();
+
+  const measuredLayersFor = Effect.fn("mcp.duplicate.measure")(function* (page: Page) {
+    const cached = pageMeasurements.get(page.id);
+
+    if (cached !== undefined) return cached;
+    const sheet = pageSheet(file, page);
+
+    const responsive = sheet.layers.some(
+      (root) =>
+        root.parent === null && (root.widthSizing !== undefined || root.heightSizing !== undefined),
+    );
+
+    if (!responsive) {
+      const byId = new Map(sheet.layers.map((item) => [item.id, item]));
+      pageMeasurements.set(page.id, byId);
+
+      return byId;
+    }
+
+    const measured = yield* Effect.scoped(
+      measureSheet(sheet, page.id === file.activePageId ? stage : undefined),
+    );
+
+    pageMeasurements.set(page.id, measured.scene.byId);
+
+    return measured.scene.byId;
+  });
+
+  const hasExplicitParent = args.parentId !== undefined;
+  let explicitPage: Page | undefined;
+  let explicitParentId: LayerId | null = null;
+
+  if (hasExplicitParent) {
+    const targetParent = args.parentId;
+
+    if (targetParent === null) {
+      const pageSet = new Set(topEntries.map((entry) => entry.page.id));
+      explicitPage = pageSet.size === 1 ? topEntries[0]?.page : sources.get(file.activePageId);
+      explicitParentId = null;
+    } else {
+      const pageRoot =
+        targetParent === "root" && !owners.has(targetParent)
+          ? (topEntries[0]?.page ?? sources.get(file.activePageId))
+          : roots.get(targetParent);
+
+      if (pageRoot !== undefined) {
+        explicitPage = pageRoot;
+        explicitParentId = null;
+      } else {
+        const owner = owners.get(targetParent);
+
+        if (owner === undefined) return yield* reject("Missing parent");
+        const parentLayer = yield* editable(pageSheet(file, owner))(targetParent);
+
+        if (parentLayer.kind !== "Frame") return yield* reject("Expected a frame parent");
+        explicitPage = owner;
+        explicitParentId = parentLayer.id;
+      }
+    }
+
+    if (explicitPage === undefined) return yield* reject("Missing page");
+  }
+
+  const perDestPage = new Map<
+    PageId,
+    {
+      readonly page: Page;
+      readonly items: {
+        readonly sourcePage: Page;
+        readonly source: Layer;
+        readonly destParent: LayerId | null;
+      }[];
+    }
+  >();
+
+  for (const { page, layer } of topEntries) {
+    const destPage = explicitPage ?? page;
+    const destParent = hasExplicitParent ? explicitParentId : layer.parent;
+    let bucket = perDestPage.get(destPage.id);
+
+    if (bucket === undefined) {
+      bucket = { page: destPage, items: [] };
+      perDestPage.set(destPage.id, bucket);
+    }
+
+    bucket.items.push({ sourcePage: page, source: layer, destParent });
+  }
+
+  let nextDesign = file;
+  const changed: LayerId[] = [];
+  const duplicates: { readonly sourceId: LayerId; readonly nodeId: LayerId }[] = [];
+
+  for (const { page: destPage, items } of perDestPage.values()) {
+    const destSheet = pageSheet(nextDesign, destPage);
+    const needsBlankSpace = items.some((entry) => entry.destParent === null);
+    let cursorX = 0;
+
+    if (needsBlankSpace) {
+      const measured = yield* measuredLayersFor(destPage);
+      cursorX = nextArtboardX(measured.values());
+    }
+
+    const copiedLayers: Layer[] = [];
+    const copySources = new Map<LayerId, LayerId>();
+
+    for (const { sourcePage, source, destParent } of items) {
+      const sourceSheet = pageSheet(file, sourcePage);
+      const included = descendants(sourceSheet, new Set([source.id]));
+      const branch = sourceSheet.layers.filter((item) => included.has(item.id));
+
+      const measuredSource =
+        destParent === null ? (yield* measuredLayersFor(sourcePage)).get(source.id) : undefined;
+
+      const copy = copyLayers(branch, fresh, (item) => {
+        if (destParent === null) {
+          const box = enclosingBox([measuredSource ?? item]);
+          const x = cursorX;
+          cursorX += Math.ceil(box.width + 40);
+
+          return { parent: null, x, y: item.y, pins: null };
+        }
+
+        const sameParent = destPage.id === sourcePage.id && item.parent === destParent;
+
+        return {
+          parent: destParent,
+          x: sameParent ? item.x : 0,
+          y: sameParent ? item.y : 0,
+          pins: sameParent ? (item.pins ?? null) : null,
+        };
+      });
+
+      const copiedRoot = copy.roots[0];
+
+      if (copiedRoot === undefined) continue;
+
+      if (destPage.id === sourcePage.id) {
+        copySources.set(copiedRoot, source.id);
+      }
+
+      duplicates.push({ sourceId: source.id, nodeId: copiedRoot });
+
+      for (const layer of copy.layers) {
+        copiedLayers.push(layer);
+        changed.push(layer.id);
+      }
+    }
+
+    const updated = yield* commit(destSheet, {
+      kind: "duplicate",
+      layers: copiedLayers,
+      sources: copySources,
+    });
+
+    const settled = yield* keepMeasuredStacks(
+      destSheet,
+      updated,
+      destPage.id === file.activePageId ? stage : undefined,
+    );
+
+    nextDesign = replaceLayers(nextDesign, destPage.id, settled.layers);
+  }
+
+  return {
+    kind: "duplicate" as const,
+    design: nextDesign,
+    changed,
+    removed: Arr.empty<LayerId>(),
+    duplicates,
+  };
+});
+
 /** Resolve a file edit against one revision before the session takes ownership of history. */
 export const planEdit = Effect.fn("mcp.planEdit")(function* (
   call: FileEdit,
@@ -444,6 +687,11 @@ export const planEdit = Effect.fn("mcp.planEdit")(function* (
   stage: HTMLElement,
   paid?: PaidArtwork,
 ) {
+  if (call.name === "write_jsx") return yield* reject("JSX markup requires the local MCP server");
+
+  if (call.name === "duplicate_nodes")
+    return yield* planDuplicateNodes(file, stage, call.arguments);
+
   if (call.name === "create_tokens" || call.name === "set_tokens")
     return yield* planTokens(file, call);
 

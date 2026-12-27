@@ -232,12 +232,12 @@ export function createMcpRelayServer(options: McpRelayServerOptions) {
               notifyToolsChanged();
             }
           },
-          Result: ({ callId, isError, data: payload, attachment }) => {
+          Result: ({ callId, isError, data: payload, attachment, attachments }) => {
             const entry = pendingCalls.get(callId);
 
             if (entry === undefined) return;
             pendingCalls.delete(callId);
-            entry.finish(toolResult(isError, payload, attachment));
+            entry.finish(toolResult(isError, payload, attachment, attachments));
           },
           Pong: () => undefined,
         });
