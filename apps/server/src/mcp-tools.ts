@@ -2534,6 +2534,8 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       const branch = descendants(source, new Set([id]));
       let nextDesign = design;
 
+      const before = siblings[index]?.id ?? null;
+
       if (from !== to || layer.parent !== parent) {
         if (layer.parent !== parent) {
           const originScene = indexPureScene(source);
@@ -2569,7 +2571,12 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
           const combined: Sheet =
             from === to ? source : { ...source, layers: [...source.layers, ...dest.layers] };
 
-          const moved = yield* commit(combined, { kind: "reparent", parent, placements });
+          const moved = yield* commit(
+            combined,
+            from === to
+              ? { kind: "reparent", parent, placements, before }
+              : { kind: "reparent", parent, placements },
+          );
 
           if (from === to) {
             dest = moved;
@@ -2577,12 +2584,14 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
             dest = yield* commit(dest, {
               kind: "add",
               layers: moved.layers.filter((item) => branch.has(item.id)),
+              before,
             });
           }
         } else {
           dest = yield* commit(dest, {
             kind: "add",
             layers: source.layers.filter((item) => branch.has(item.id)),
+            before,
           });
         }
 
@@ -2590,15 +2599,11 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
           const remaining = yield* commit(source, { kind: "remove", ids: new Set([id]) });
           nextDesign = replaceLayers(design, from.id, remaining.layers);
         }
+      } else {
+        dest = yield* commit(dest, { kind: "insert", id, before });
       }
 
-      const sorted = yield* commit(dest, {
-        kind: "insert",
-        id,
-        before: siblings[index]?.id ?? null,
-      });
-
-      design = replaceLayers(nextDesign, to.id, sorted.layers);
+      design = replaceLayers(nextDesign, to.id, dest.layers);
       affected.add(layer.parent ?? sourceRoot);
       affected.add(parent ?? destRoot);
       changed.add(id);
