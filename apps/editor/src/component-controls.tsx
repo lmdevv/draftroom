@@ -222,7 +222,20 @@ function Definitions({
   );
 }
 
-const keys: readonly (keyof SlotOverrides)[] = ["text", "fill", "hidden", "typography", "opacity"];
+const keys: readonly (keyof SlotOverrides)[] = [
+  "text",
+  "fill",
+  "hidden",
+  "typography",
+  "opacity",
+  "border",
+  "radius",
+  "outline",
+  "shadows",
+  "filters",
+  "layout",
+  "exports",
+];
 
 function Instance({
   main,
