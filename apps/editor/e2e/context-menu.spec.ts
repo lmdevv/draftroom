@@ -155,7 +155,8 @@ test("the canvas offers commands that fit one layer, several layers and the empt
   await expectSelected(page, "Ticket");
 });
 
-test("every edit from the menu is one undo step", async ({ page }) => {
+test("every edit from the menu is one undo step", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page);
   const undo = button(page, "Undo");
   const rows = page.locator("[data-row]");

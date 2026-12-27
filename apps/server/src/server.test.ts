@@ -1169,4 +1169,35 @@ describe("Draftroom collaboration server", () => {
     const bobWelcome = await bob.nextWelcome();
     assert.strictEqual(bobWelcome.seq, 12);
   });
+
+  it("closes promptly even with an open active HTTP socket and is idempotent", async () => {
+    const server = await spawn({ dbPath: await tempDb() });
+
+    // Hold an open active TCP socket with an incomplete HTTP request (cannot be closed as idle).
+    const sock = createConnection({ host: server.host, port: server.port });
+
+    await new Promise<void>((resolve, reject) => {
+      sock.once("error", reject);
+      sock.once("connect", () => {
+        sock.write(`GET /health HTTP/1.1\r\nHost: ${server.host}:${String(server.port)}\r\n`);
+        resolve();
+      });
+    });
+
+    // Give the server a tick to receive the partial request and mark the socket active.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    try {
+      const outcome = await Promise.race([
+        server.close().then(() => "closed" as const),
+        new Promise<"timed-out">((resolve) => setTimeout(() => resolve("timed-out"), 1_000)),
+      ]);
+
+      assert.strictEqual(outcome, "closed");
+      // Calling close() a second time is safe and resolves immediately.
+      await server.close();
+    } finally {
+      sock.destroy();
+    }
+  });
 });

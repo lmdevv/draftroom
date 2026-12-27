@@ -1726,7 +1726,16 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     });
   });
 
+  let closing = false;
+  let closePromise: Promise<void> | null = null;
+
   httpServer.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+    if (closing) {
+      socket.destroy();
+
+      return;
+    }
+
     const pathname = requestPathname(req);
 
     if (pathname !== "/ws" && pathname !== "/collab") {
@@ -1789,19 +1798,26 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
     mailSender,
     adminToken,
     createRoom: createRoomProgram,
-    close: async () => {
-      clearInterval(heartbeatTimer);
-      await remoteMcp.close();
+    close: () => {
+      if (closePromise !== null) return closePromise;
+      closing = true;
+      closePromise = (async () => {
+        clearInterval(heartbeatTimer);
+        await remoteMcp.close();
 
-      for (const client of wss.clients) client.terminate();
+        for (const client of wss.clients) client.terminate();
 
-      await new Promise<void>((resolve) => {
-        wss.close(() => {
-          httpServer.close(() => resolve());
+        await new Promise<void>((resolve) => {
+          wss.close(() => {
+            httpServer.close(() => resolve());
+            httpServer.closeAllConnections();
+          });
         });
-      });
 
-      store.close();
+        store.close();
+      })();
+
+      return closePromise;
     },
   };
 }

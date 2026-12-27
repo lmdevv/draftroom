@@ -40,3 +40,11 @@ jobs:
           if find apps/editor/test-results -name '*.tsx' -print -quit | grep -q .; then
             pnpm exec tsc --project apps/editor/tsconfig.exports.json
           fi
+      - name: Upload Playwright failure artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-failure-shard-${{ matrix.shard }}
+          path: apps/editor/test-results
+          retention-days: 3
+          if-no-files-found: ignore
