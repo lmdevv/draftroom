@@ -1,83 +1,24 @@
-import { expect, test, type Page } from "@playwright/test";
-import { Effect } from "effect";
+import { expect, test } from "@playwright/test";
 import {
   ColorTokenId,
-  LayerId,
-  newLayer,
-  PageId,
-  readDesign,
   ThemeTokenId,
   type ColorToken,
   type DesignFile,
   type ThemeToken,
 } from "@draftroom/core";
 import { showTab } from "./menu.ts";
-
-const viewport = { width: 1484, height: 1066 };
-
-const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
-
-const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
-
-const themePanel = (page: Page) => page.getByRole("tabpanel", { name: "Theme", exact: true });
-
-const tokenRow = (page: Page, name: string) =>
-  themePanel(page).locator(".theme-token-row", {
-    has: page.locator(".theme-token-name", { hasText: new RegExp("^" + name + "$") }),
-  });
-
-const mod = process.platform === "darwin" ? "Meta" : "Control";
-
-async function saved(page: Page) {
-  const raw = await page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
-
-  if (raw === null) throw new Error("Missing saved document");
-
-  return Effect.runPromise(readDesign(raw));
-}
-
-async function openDesign(page: Page, design: DesignFile) {
-  await page.goto("/");
-  await field(page, "Open file").setInputFiles({
-    name: "theme-tab.json",
-    mimeType: "application/json",
-    buffer: Buffer.from(JSON.stringify(design)),
-  });
-  await expect(page.locator('[data-id="board"]')).toBeVisible();
-}
-
-function makeBoardDoc(extra: Partial<DesignFile> = {}): DesignFile {
-  const canvas = PageId.make("canvas");
-  const board = LayerId.make("board");
-  const pill = LayerId.make("pill");
-
-  return {
-    version: 2,
-    name: "Theme Tab",
-    activePageId: canvas,
-    pages: [
-      {
-        id: canvas,
-        name: "Canvas",
-        layers: [
-          {
-            ...newLayer(board, "Frame", { x: 80, y: 80, width: 420, height: 240 }),
-            name: "Board",
-            fill: "#f8fafc",
-            radius: 12,
-          },
-          {
-            ...newLayer(pill, "Rectangle", { x: 24, y: 24, width: 140, height: 56 }, board),
-            name: "Pill",
-            fill: "#3b82f6",
-            radius: 8,
-          },
-        ],
-      },
-    ],
-    ...extra,
-  };
-}
+import {
+  button,
+  field,
+  makeBoardDoc,
+  mod,
+  openDesign,
+  saved,
+  themePanel,
+  tokenRow,
+  viewport,
+  writeClipboard,
+} from "./theme-tab-fixture.ts";
 
 test("empty state, 84-token starter theme, search, foldable groups, popover save-on-close, and context menu at 1484x1066", async ({
   page,
@@ -153,10 +94,17 @@ test("empty state, 84-token starter theme, search, foldable groups, popover save
   await expect(dialog.getByRole("button", { name: "Delete token" })).toBeVisible();
   await page.screenshot({ path: info.outputPath("theme-tab-popover.png") });
 
-  // Closing without changes adds NOTHING to undo history (Undo would revert starter theme, not a no-op edit)
+  // Closing without changes adds nothing to the undo history, so the next undo takes the starter theme.
   await button(page, "Close token editor").click();
   await expect(dialog).toHaveCount(0);
   expect(await saved(page)).toEqual(beforeUnchanged);
+  await blue500.click();
+  await page.keyboard.press("Enter");
+  await expect(dialog).toHaveCount(0);
+  await button(page, "Undo").click();
+  await expect(page.getByTestId("token-count")).toHaveText("No tokens");
+  await button(page, "Redo").click();
+  await expect(page.getByTestId("token-count")).toHaveText("84 tokens");
 
   // Edit name & close by clicking outside -> saves in 1 history entry
   await blue500.click();
@@ -468,7 +416,19 @@ test("view-only role allows browsing, searching and copying tokens but blocks al
   await page.keyboard.press("Backspace");
   await page.keyboard.press(mod + "+d");
   await page.keyboard.press("]");
+  await page.keyboard.press(mod + "+x");
   await expect(page.getByTestId("token-count")).toHaveText("3 tokens");
+
+  // Pasting does nothing either, on a row and on the canvas
+  await writeClipboard(page, "--color-viewer: #ff0000;");
+  await tokenRow(page, "blue-500").focus();
+  await page.keyboard.press(mod + "+v");
+  await page.keyboard.press(mod + "+Shift+v");
+  await page.locator("main").click({ position: { x: 400, y: 300 } });
+  await page.keyboard.press(mod + "+v");
+  await expect(page.getByTestId("token-count")).toHaveText("3 tokens");
+  await page.reload();
+  await expect(page.locator(".viewer-bar")).toBeVisible();
   expect(await saved(page)).toEqual(before);
 });
 
