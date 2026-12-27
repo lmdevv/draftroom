@@ -1320,22 +1320,29 @@ test("a pasted drawing cannot run scripts or load pictures by itself", async ({
   expect(await page.title()).toBe(title);
 });
 
-test("prose and ordinary source files do not paste as layers", async ({ page, context }) => {
+test("prose and ordinary source files paste as words, not as markup", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/");
   await openDesign(page, blankFile);
 
-  await pasteText(page, "If a < b and c > d, use <b>bold</b> text.");
-  await pasteText(page, "def render(a, b):\n    return a < b\n\nprint('<div>hi</div>')\n");
-  await pasteText(
-    page,
-    "import { useState } from 'react';\nexport function Counter() {\n  const [n, set] = useState(0);\n  return <button onClick={() => set(n + 1)}>{n}</button>;\n}\n",
-  );
-  // This one is markup, so its layer shows that the others were read and refused.
-  await pasteText(page, "<p>Markup</p>");
+  const prose = "If a < b and c > d, use <b>bold</b> text.";
+  const python = "def render(a, b):\n    return a < b\n\nprint('<div>hi</div>')";
 
-  await expect(page.locator('[data-kind="Text"]')).toHaveText("Markup");
+  const component =
+    "import { useState } from 'react';\nexport function Counter() {\n  const [n, set] = useState(0);\n  return <button onClick={() => set(n + 1)}>{n}</button>;\n}";
+
+  const words = page.locator('[data-kind="Text"]');
+
+  await pasteText(page, prose);
+  await expect(words).toHaveCount(1);
+  await pasteText(page, python);
+  await expect(words).toHaveCount(2);
+  await pasteText(page, component);
+  await expect(words).toHaveCount(3);
+  await pasteText(page, "<p>Markup</p>");
+  await expect(words).toHaveCount(4);
+
   await expect
     .poll(async () => (await savedLayers(page)).map((layer) => layer.text))
-    .toEqual(["Markup"]);
+    .toEqual([prose, python, component, "Markup"]);
 });
