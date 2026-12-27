@@ -20,7 +20,8 @@ import { TokenBindingSelect } from "./token-binding-select.tsx";
 import { TokenControls } from "./token-controls.tsx";
 import { session } from "./session.ts";
 import { MetricInput, NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
-import { shared, editLayers, editTypography } from "./inspector-selection.ts";
+import { colorPreview } from "./color-preview.ts";
+import { shared, editLayers, editTypography, layerEdits } from "./inspector-selection.ts";
 import { FontMenu } from "./font-menu.tsx";
 import { collectFileFamilies } from "./font-menu-model.ts";
 import { useFontCapabilities } from "./font-inspector.ts";
@@ -136,7 +137,7 @@ function TypeFields({
 }: {
   layers?: readonly Layer[];
   value: TypeValue;
-  change: (edit: TypeEdit) => void;
+  change: (edit: TypeEdit, mergeKey?: string) => void;
   size: React.ReactNode;
   fileFamilies: readonly Typography["family"][];
   googleFontsEnabled: boolean;
@@ -163,14 +164,23 @@ function TypeFields({
 
   const familyKey = webFontFor(typography.family);
   const face = familyKey === undefined ? undefined : webFonts[familyKey];
+  const sharedFamily = read((type) => type.family);
 
-  const weightRange =
-    read((type) => type.family) === undefined ? undefined : (face ?? capabilities.weightRange);
+  const presetRange = sharedFamily === undefined ? undefined : (face ?? capabilities.weightRange);
+
+  const variableWeightRange =
+    sharedFamily === undefined
+      ? undefined
+      : face !== undefined
+        ? face.variable
+          ? face
+          : undefined
+        : capabilities.weightRange;
 
   const presets = weightOptions.filter(
     (option) =>
-      weightRange === undefined ||
-      (option.weight >= weightRange.min && option.weight <= weightRange.max),
+      presetRange === undefined ||
+      (option.weight >= presetRange.min && option.weight <= presetRange.max),
   );
 
   const weights = presets.some((option) => option.value === weight)
@@ -211,13 +221,13 @@ function TypeFields({
         }}
       />
       {size}
-      {weightRange === undefined ? null : (
+      {variableWeightRange === undefined ? null : (
         <NumberField
           label="Variable weight"
           caption="Weight"
           integer
-          min={weightRange.min}
-          max={weightRange.max}
+          min={variableWeightRange.min}
+          max={variableWeightRange.max}
           value={read((type) => type.weight)}
           onCommit={setWeight}
         />
@@ -290,6 +300,18 @@ function TypeFields({
         read={read}
         typography={typography}
         fallbackColor={fallbackColor}
+        {...(layers !== undefined && {
+          layers,
+          preview: (edit) =>
+            colorPreview.setLayers(
+              layerEdits(layers, (layer) => {
+                const before = typographyOf(layer);
+                const next = edit(before, inkOf(layer));
+
+                return next === before ? {} : { typography: next };
+              }),
+            ),
+        })}
         change={change}
       />
     </div>
@@ -330,7 +352,9 @@ export function TypographyControls({
     <TypeFields
       layers={layers}
       value={typeStyleOf(layer)}
-      change={(edit) => editTypography(layers, (type, item) => edit(type, inkOf(item)))}
+      change={(edit, mergeKey) =>
+        editTypography(layers, (type, item) => edit(type, inkOf(item)), mergeKey)
+      }
       fileFamilies={fileFamilies}
       googleFontsEnabled={googleFontsEnabled}
       fallbackColor={fallbackColor}

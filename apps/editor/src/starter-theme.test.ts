@@ -25,6 +25,15 @@ it("adds the 84 Tailwind CSS 4 starter tokens and skips existing user token name
   expect(counts.get("container")).toBe(13);
   expect(counts.get("breakpoint")).toBe(5);
   expect(counts.get("fontFamily")).toBe(3);
+  expect(
+    initial.design.themeTokens?.find((t) => t.kind === "fontFamily" && t.name === "mono")?.value,
+  ).toBe("Paper Mono");
+  expect(
+    initial.design.themeTokens?.find((t) => t.kind === "fontFamily" && t.name === "sans")?.value,
+  ).toBe("Inter Variable");
+  expect(
+    initial.design.themeTokens?.find((t) => t.kind === "fontFamily" && t.name === "serif")?.value,
+  ).toBe("Source Serif 4 Variable");
   expect(counts.get("fontWeight")).toBe(9);
   expect(counts.get("fontSize")).toBe(13);
   expect(counts.get("lineHeight")).toBe(5);

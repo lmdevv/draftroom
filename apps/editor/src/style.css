@@ -363,13 +363,6 @@ textarea {
   appearance: none;
   margin: 0;
 }
-.field input[type="color"] {
-  appearance: auto;
-  cursor: pointer;
-  width: 22px;
-  height: 27px;
-  flex-shrink: 0;
-}
 .actions {
   gap: 5px;
   margin: 10px 0 -6px;
@@ -428,6 +421,9 @@ main[data-interface="hidden"] {
   user-select: none;
   background-color: #f3f3f6;
   background-image: radial-gradient(circle, #d9d9e1 0.8px, transparent 1px);
+}
+.stage[data-page-preview] {
+  background: var(--page-preview) !important;
 }
 .camera {
   position: absolute;
@@ -558,6 +554,7 @@ main[data-interface="hidden"] {
   width: 1px;
   height: 1px;
   overflow: visible;
+  pointer-events: none;
   stroke: var(--selection-color, var(--accent));
 }
 .rotation-grip,

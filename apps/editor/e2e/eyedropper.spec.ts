@@ -343,5 +343,5 @@ test("the eyedropper samples through a translucent layer with a blurred backdrop
   await expect(picker(page)).toContainText(expected.toUpperCase());
   await page.screenshot({ path: info.outputPath("prism-sample.png") });
   await page.mouse.click(x, at.y);
-  await expect(page.getByLabel("Color", { exact: true })).toHaveValue(expected);
+  await expect(page.getByLabel("Fill hex", { exact: true })).toHaveValue(expected);
 });

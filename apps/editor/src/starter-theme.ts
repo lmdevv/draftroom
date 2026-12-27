@@ -80,7 +80,7 @@ const starterTheme: StarterTheme = {
     // Font family (3)
     { id: tid("font-sans"), kind: "fontFamily", name: "sans", value: "Inter Variable" },
     { id: tid("font-serif"), kind: "fontFamily", name: "serif", value: "Source Serif 4 Variable" },
-    { id: tid("font-mono"), kind: "fontFamily", name: "mono", value: "JetBrains Mono Variable" },
+    { id: tid("font-mono"), kind: "fontFamily", name: "mono", value: "Paper Mono" },
     // Font weight (9)
     { id: tid("font-weight-thin"), kind: "fontWeight", name: "thin", value: 100 },
     { id: tid("font-weight-extralight"), kind: "fontWeight", name: "extralight", value: 200 },

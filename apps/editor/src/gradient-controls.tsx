@@ -1,7 +1,8 @@
-import { Equal } from "effect";
+import { Equal, Struct } from "effect";
 import { useRef, useState } from "react";
 import { AlignHorizontalSpaceAround, ArrowLeftRight, Minus, Plus, RotateCcw } from "lucide-react";
 import { gradientMixOf, gradientReach, type GradientBox, type GradientMix } from "@draftroom/core";
+import type { ColorPanelChange } from "./color-panel-target.ts";
 import { ColorPicker } from "./color-picker.tsx";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import {
@@ -52,16 +53,21 @@ const MIDPOINT_SNAP_PX = 2;
 
 /** Commit each stop, midpoint, mixing, or direction change in one history entry. */
 export function GradientControls({
+  slot,
   change,
+  preview,
   gradient,
   size,
 }: {
+  /** The fill that holds the gradient, for the color picker. */
+  slot: { readonly id: string; readonly others: unknown };
   /** Layers with the same gradient can differ in size, so each one gets its own result. */
-  change: (paint: (size: GradientBox) => Gradient) => void;
+  change: (paint: (size: GradientBox) => Gradient, mergeKey?: string) => void;
+  preview?: (paint: (size: GradientBox) => Gradient) => void;
   gradient: Gradient;
   size: GradientBox;
 }) {
-  const apply = (next: Gradient) => change(() => next);
+  const apply = (next: Gradient, mergeKey?: string) => change(() => next, mergeKey);
   const rampRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<HintDrag | null>(null);
 
@@ -72,16 +78,31 @@ export function GradientControls({
 
   const activeGradient = draft?.gradient ?? gradient;
   const { stops } = activeGradient;
-  const setStops = (next: Gradient["stops"]) => apply({ ...gradient, stops: next });
 
-  function edit(index: number, patch: Partial<Pick<ColorStop, "color" | "opacity" | "position">>) {
+  const setStops = (next: Gradient["stops"], mergeKey?: string) =>
+    apply({ ...gradient, stops: next }, mergeKey);
+
+  function edit(
+    index: number,
+    patch: Partial<Pick<ColorStop, "color" | "opacity" | "position">>,
+    mergeKey?: string,
+  ) {
     if (patch.position !== undefined) {
-      setStops(moveStopPosition(stops, index, patch.position));
+      setStops(moveStopPosition(stops, index, patch.position), mergeKey);
 
       return;
     }
 
-    setStops(stops.map((stop, i) => (i === index ? { ...stop, ...patch } : stop)));
+    setStops(
+      stops.map((stop, i) => (i === index ? { ...stop, ...patch } : stop)),
+      mergeKey,
+    );
+  }
+
+  function previewStop(index: number, patch: ColorPanelChange) {
+    if (preview === undefined) return;
+    const nextStops = stops.map((stop, i) => (i === index ? { ...stop, ...patch } : stop));
+    preview(() => ({ ...gradient, stops: nextStops }));
   }
 
   function applyMix(next: MixChoice) {
@@ -403,7 +424,21 @@ export function GradientControls({
 
         return (
           <div className="stop-row" key={i}>
-            <ColorPicker label={name} value={stop.color} onCommit={(color) => edit(i, { color })} />
+            <ColorPicker
+              label={name}
+              value={stop.color}
+              panel={{
+                id: slot.id + ":stop:" + String(i),
+                opacity: stop.opacity,
+                place: {
+                  others: [slot.others, stops.toSpliced(i, 1)],
+                  settings: Struct.omit(stop, ["color", "opacity"]),
+                },
+                onPreview: (next) => previewStop(i, next),
+                onCommit: (next, mergeKey) => edit(i, next, mergeKey),
+              }}
+              onCommit={(color) => edit(i, { color })}
+            />
             <NumberField
               label={name + " position"}
               caption="%"

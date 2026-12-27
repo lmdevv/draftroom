@@ -104,7 +104,8 @@ test("linked branches follow structural edits through nested components and acro
   await button(page, "Badge").dragTo(button(page, "Pass"));
   await chooseLayer(page, button(page, "Badge").first(), "Components");
   await change(page, "x", "56");
-  await field(page, "Color").fill("#884422");
+  await field(page, "Fill hex").fill("#884422");
+  await field(page, "Fill hex").press("Enter");
 
   await Promise.all(
     [first, second, nested].map(async (frame) => {
@@ -153,17 +154,20 @@ test("overrides survive unrelated edits, reload and individual or complete reset
   const second = await create(page);
   await chooseLayer(page, button(page, "Title").nth(1), "Components");
   await change(page, "Text content", "Local");
-  await field(page, "Color").fill("#002299");
+  await field(page, "Fill hex").fill("#002299");
+  await field(page, "Fill hex").press("Enter");
   await expect(first.locator(".copy")).toHaveText("Local");
   await expect(second.locator(".copy")).toHaveText("Transit");
   await showTab(page, "Design");
   await page.locator(".row.chosen").getByLabel("Hide", { exact: true }).click();
   await expect(first.locator(".copy")).toHaveCount(0);
   await chooseLayer(page, button(page, "Pass"), "Components");
-  await field(page, "Color").fill("#ddbb77");
+  await field(page, "Fill hex").fill("#ddbb77");
+  await field(page, "Fill hex").press("Enter");
   await chooseLayer(page, button(page, "Title").first(), "Components");
   await change(page, "Text content", "Metro");
-  await field(page, "Color").fill("#225522");
+  await field(page, "Fill hex").fill("#225522");
+  await field(page, "Fill hex").press("Enter");
   await page.reload();
   await expect(first).toHaveCSS("background-color", "rgb(221, 187, 119)");
   await expect(second.locator(".copy")).toHaveText("Metro");
@@ -193,7 +197,8 @@ test("variant and property controls drive the chosen layout, saved values and ty
   await field(page, "New option").fill("Compact");
   await button(page, "Create variant").click();
   await change(page, "width", "154");
-  await field(page, "Color").fill("#ffeeee");
+  await field(page, "Fill hex").fill("#ffeeee");
+  await field(page, "Fill hex").press("Enter");
   await button(page, "Go to main component").click();
   const instance = await create(page);
   await change(page, "Label", "Metro");

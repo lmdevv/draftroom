@@ -43,26 +43,7 @@ import { exportBounds } from "./hierarchy.ts";
 import { contentPerspective, frameStyle, layerStyle } from "./layer-style.ts";
 import { runStyle, textBox, typeStyle } from "./typography.ts";
 
-import { webFontFor, type WebFamily } from "./web-fonts.ts";
-
-type FaceLoader = () => Promise<{
-  readonly font: { readonly css: string; readonly license: string };
-}>;
-
-const fontLoaders = {
-  "Inter Variable": {
-    normal: () => import("./inter-normal.ts"),
-    italic: () => import("./inter-italic.ts"),
-  },
-  "Source Serif 4 Variable": {
-    normal: () => import("./source-serif-4-normal.ts"),
-    italic: () => import("./source-serif-4-italic.ts"),
-  },
-  "JetBrains Mono Variable": {
-    normal: () => import("./jetbrains-mono-normal.ts"),
-    italic: () => import("./jetbrains-mono-italic.ts"),
-  },
-} satisfies Record<WebFamily, Record<"normal" | "italic", FaceLoader>>;
+import { collectBundledLayerFonts, type FaceLoader } from "./export-fonts.ts";
 
 /** Typed failure returned when HTML rendering or font embedding fails. */
 export class HtmlFailure extends Schema.TaggedError<
@@ -837,11 +818,9 @@ function render(
     } else if (text) {
       const type = typographyOf(node);
 
-      const family = webFontFor(type.family);
+      const isBundled = collectBundledLayerFonts(type, node.runs, styles);
 
-      if (family !== undefined)
-        styles.add(fontLoaders[family][type.italic === true ? "italic" : "normal"]);
-      else if (isGoogleFamily(type.family)) {
+      if (!isBundled && isGoogleFamily(type.family)) {
         trackGoogleExportFace(googleFaces, {
           family: googleFamilyName(type.family),
           style: type.italic === true ? "italic" : "normal",
@@ -879,9 +858,7 @@ function render(
             part.setAttribute("rel", "noopener noreferrer");
           }
 
-          if (family !== undefined && run.italic !== undefined)
-            styles.add(fontLoaders[family][run.italic ? "italic" : "normal"]);
-          else if (isGoogleFamily(type.family)) {
+          if (!isBundled && isGoogleFamily(type.family)) {
             const runItalic = run.italic ?? type.italic === true;
 
             const runWeight =

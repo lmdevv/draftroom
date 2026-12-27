@@ -9,6 +9,7 @@ import {
   fromSheet,
   isShaderFill,
   newLayer,
+  patchLayer,
   reconcileTokens,
   replaceSelectionColor,
   replaceSelectionColorOpacity,
@@ -216,6 +217,59 @@ it("leaves hidden border sides out of the selection colors and of a replacement"
         shown + " " + color,
       );
   }
+});
+
+function patchAll(
+  layers: readonly Layer[],
+  edits: ReturnType<typeof replaceSelectionColor>,
+): readonly Layer[] {
+  return layers.map((layer) => patchLayer(layer, edits.get(layer.id) ?? {}));
+}
+
+it("keeps the held uses apart after they get the color of another use", () => {
+  const box = { x: 0, y: 0, width: 80, height: 60 };
+
+  const layerOf = (id: string, fill: string): Layer => ({
+    ...newLayer(LayerId.make(id), "Rectangle", box),
+    fill,
+  });
+
+  const layers = [layerOf("a", "#ff0000"), layerOf("b", "#ff0000"), layerOf("c", "#0000ff")];
+  const red = collectSelectionColors(layers).find((entry) => entry.color === "#ff0000");
+  assert.isDefined(red);
+  assert.isFalse(red.held);
+
+  const merged = patchAll(layers, replaceSelectionColor(layers, "#ff0000", "#0000ff", red.uses));
+  assert.lengthOf(collectSelectionColors(merged), 1);
+
+  const entries = collectSelectionColors(merged, undefined, red.uses);
+  assert.deepEqual(
+    entries.map(({ color, layerCount, held }) => ({ color, layerCount, held })),
+    [
+      { color: "#0000ff", layerCount: 2, held: true },
+      { color: "#0000ff", layerCount: 1, held: false },
+    ],
+  );
+
+  const next = patchAll(merged, replaceSelectionColor(merged, "#0000ff", "#00ff00", red.uses));
+  assert.deepEqual(
+    next.map(({ fill }) => fill),
+    ["#00ff00", "#00ff00", "#0000ff"],
+  );
+
+  // Someone else recolored one of the held uses.
+  const split = next.map((layer) =>
+    layer.id === "a" ? patchLayer(layer, { fill: "#123456" }) : layer,
+  );
+
+  assert.isFalse(collectSelectionColors(split, undefined, red.uses).some((entry) => entry.held));
+
+  // An opacity edit reaches the held uses alone, too.
+  const faded = patchAll(merged, replaceSelectionColorOpacity(merged, "#0000ff", 0.3, red.uses));
+  assert.deepEqual(
+    faded.map(({ fillOpacity = 1 }) => fillOpacity),
+    [0.3, 0.3, 1],
+  );
 });
 
 it("orders selection colors by count then contents before frame, exposes layerIds and edits opacity atomically", () => {

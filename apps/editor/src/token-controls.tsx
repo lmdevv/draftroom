@@ -6,6 +6,7 @@ import {
   tokenValue,
   type ModeValue,
   type ThemeMode,
+  type ThemeModeId,
   type LayerId,
   type TokenCommand,
   type TokenFields,
@@ -34,7 +35,11 @@ type Props<Id extends string, Value> = {
   dispatch: (command: TokenCommand<Id, Value>) => string | undefined;
   /** Put the changed parts of a value on top of what the value is by now. */
   merge?: (opened: Value, left: Value, current: Value) => Value;
-  renderFields: (value: Value, update: (next: Value) => void) => ReactNode;
+  renderFields: (
+    value: Value,
+    update: (next: Value) => void,
+    edited: { readonly id: Id; readonly modeId?: ThemeModeId },
+  ) => ReactNode;
   children?: ReactNode;
 };
 
@@ -226,7 +231,7 @@ function TokenForm<Id extends string, Value>({
                       Reset to Base
                     </button>
                   ) : null}
-                  {renderFields(draft.value, (value) => setDraft({ ...draft, value }))}
+                  {renderFields(draft.value, (value) => setDraft({ ...draft, value }), draft)}
                 </>
               )}
             </>

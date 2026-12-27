@@ -36,7 +36,6 @@ import {
   type TypographyToken,
 } from "@draftroom/core";
 import { stopLayerKeys } from "./activation-keys.ts";
-import { ColorPicker } from "./color-picker.tsx";
 import { DesktopFonts } from "./desktop-bridge.ts";
 import { FontMenu } from "./font-menu.tsx";
 import { collectFileFamilies } from "./font-menu-model.ts";
@@ -44,6 +43,7 @@ import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import { holdOpenEdit } from "./open-edit.ts";
 import { session } from "./session.ts";
 import { descriptorByKind, type MenuTokenKind } from "./theme-panel-model.ts";
+import { TokenColorField } from "./token-color-field.tsx";
 import { tokenId } from "./token-id.ts";
 
 const isFontFamily = Schema.is(Typography.fields.family);
@@ -470,6 +470,9 @@ function focusNameInput(input: HTMLInputElement | null) {
   input?.select();
 }
 
+/** What a field of the window opens beside it. The color picker can also sample the canvas. */
+const attachedWindows = ".font-menu-popover, .color-popover, .eyedropper";
+
 /** The native list of a select closes on Escape by itself. Older browsers cannot tell. */
 function hasOpenList(root: HTMLElement): boolean {
   return (
@@ -524,7 +527,10 @@ export function ThemeTokenPopover({
   function flushFocusedInput() {
     const active = document.activeElement;
 
-    if (active instanceof HTMLElement && rootRef.current?.contains(active) === true) {
+    if (
+      active instanceof HTMLElement &&
+      (rootRef.current?.contains(active) === true || active.closest(".color-popover") !== null)
+    ) {
       active.blur();
     }
   }
@@ -624,7 +630,7 @@ export function ThemeTokenPopover({
 
     if (rootRef.current?.contains(target) === true) return;
 
-    if (target instanceof Element && target.closest(".font-menu-popover") !== null) return;
+    if (target instanceof Element && target.closest(attachedWindows) !== null) return;
 
     saveAndClose({ returnFocus: false });
   });
@@ -632,14 +638,14 @@ export function ThemeTokenPopover({
   const handleEscapeKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (event.key !== "Escape" || event.isComposing) return;
 
-    // A list inside the window closes first, by its own listener.
+    // A list or color picker of the window closes first, by its own listener.
     if (rootRef.current !== null && hasOpenList(rootRef.current)) return;
     event.preventDefault();
     event.stopPropagation();
     saveAndClose();
   });
 
-  // Close and save on click outside the editing window (ignoring portal FontMenu popovers).
+  // Close and save on click outside the editing window and its attached windows.
   useEffect(() => {
     function onPointerDown(event: PointerEvent) {
       handleOutsidePointerDown(event);
@@ -880,8 +886,15 @@ export function ThemeTokenPopover({
             ) : null}
 
             {draft.kind === "color" ? (
-              <ColorPicker
+              <TokenColorField
                 label="Token value"
+                design={design}
+                {...(draft.mode === "edit" && {
+                  token: {
+                    id: draft.id,
+                    ...(draft.theme !== undefined && { modeId: draft.theme.id }),
+                  },
+                })}
                 value={draft.value}
                 onCommit={(value) => updateDraft({ ...draft, value })}
               />

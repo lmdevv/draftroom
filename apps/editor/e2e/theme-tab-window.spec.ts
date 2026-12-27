@@ -6,6 +6,7 @@ import {
   type DesignFile,
   type Typography,
 } from "@draftroom/core";
+import { enter, openPicker, picker, valueField } from "./color-picker-page.ts";
 import { openFiles, showTab } from "./menu.ts";
 import {
   button,
@@ -65,6 +66,64 @@ test("the font list opens in front of the window", async ({ page }) => {
   await search.fill("Source Serif");
   await page.locator(".font-menu-popover").getByText("Source Serif 4", { exact: true }).click();
   await expect(tokenWindow(page)).toContainText("Source Serif 4");
+});
+
+const alphaValue = async (page: Page) => (await saved(page)).colorTokens?.[0]?.value;
+
+test("the color picker closes before its window, which saves the color once", async ({ page }) => {
+  await start(page);
+  await tokenRow(page, "alpha").click();
+  await openPicker(page, "Token value color");
+  await enter(valueField(page), "10B981");
+  await expect(tokenWindow(page)).toBeVisible();
+  expect(await alphaValue(page)).toBe("#ef4444");
+  await page.keyboard.press("Escape");
+  await expect(picker(page)).toHaveCount(0);
+  await expect(button(page, "Token value color")).toBeFocused();
+
+  await openPicker(page, "Token value color");
+  await field(page, "Token name").click();
+  await page.keyboard.press("Escape");
+  await expect(picker(page)).toHaveCount(0);
+  await expect(tokenWindow(page)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tokenWindow(page)).toHaveCount(0);
+  await expect(tokenRow(page, "alpha")).toBeFocused();
+  expect(await alphaValue(page)).toBe("#10b981");
+  await button(page, "Undo").click();
+  expect(await alphaValue(page)).toBe("#ef4444");
+
+  // A click on the canvas closes both, and saves a color that is still being typed.
+  await tokenRow(page, "alpha").click();
+  await openPicker(page, "Token value color");
+  await valueField(page).fill("EE572D");
+  await page.mouse.click(900, 900);
+  await expect(picker(page)).toHaveCount(0);
+  await expect(tokenWindow(page)).toHaveCount(0);
+  await expect.poll(() => alphaValue(page)).toBe("#ee572d");
+});
+
+test("the color picker of the window samples the canvas", async ({ page }) => {
+  await start(page);
+  await tokenRow(page, "alpha").click();
+  await openPicker(page, "Token value color");
+  await button(page, "Sample color").click();
+  const dropper = page.getByRole("dialog", { name: "Eyedropper" });
+  await expect(dropper).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(dropper).toHaveCount(0);
+  await expect(picker(page)).toBeVisible();
+
+  await button(page, "Sample color").click();
+  await expect(page.locator(".eyedropper .sample-target")).toBeVisible();
+  const box = await page.locator('[data-id="pill"]').boundingBox();
+
+  if (box === null) throw new Error("Expected the pill on the canvas");
+  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  await expect(dropper).toHaveCount(0);
+  await expect(field(page, "Token value hex")).toHaveValue("#3b82f6");
+  await button(page, "Close token editor").click();
+  expect(await alphaValue(page)).toBe("#3b82f6");
 });
 
 test("an edit that cannot be saved keeps the window and its error", async ({ page }) => {

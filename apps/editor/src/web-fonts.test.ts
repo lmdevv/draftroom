@@ -1,7 +1,13 @@
 import { compile } from "tailwindcss";
 import { Scanner } from "@tailwindcss/oxide";
 import { expect, it } from "vitest";
-import { LayerId, newLayer, typographyOf } from "@draftroom/core";
+import { LayerId, matchFontWeight, newLayer, typographyOf } from "@draftroom/core";
+import {
+  bundledFontLoader,
+  collectBundledLayerFonts,
+  embedFont,
+  type FaceLoader,
+} from "./export-fonts.ts";
 import { indexScene } from "./geometry.ts";
 import { layerCss } from "./layer-css.ts";
 import { tailwindClass } from "./tailwind.ts";
@@ -15,18 +21,61 @@ it("resolves canonical names and picker labels for bundled web fonts", () => {
   expect(webFontFor("source serif 4 variable")).toBe("Source Serif 4 Variable");
   expect(webFontFor("JetBrains Mono")).toBe("JetBrains Mono Variable");
   expect(webFontFor("jetbrains mono variable")).toBe("JetBrains Mono Variable");
+  expect(webFontFor("Paper Mono")).toBe("Paper Mono");
+  expect(webFontFor("  paper mono  ")).toBe("Paper Mono");
   expect(webFontFor("serif")).toBeUndefined();
   expect(webFontFor("Unknown")).toBeUndefined();
 });
 
-it("clamps weight edits to each web font axis and standard generic bounds", () => {
+it("clamps weight edits to each web font axis, static weights, and standard generic bounds", () => {
   expect(editedWeight("Source Serif 4 Variable", 100)).toBe(200);
   expect(editedWeight("Source Serif 4 Variable", 635)).toBe(635);
   expect(editedWeight("Source Serif 4 Variable", 1000)).toBe(900);
   expect(editedWeight("JetBrains Mono Variable", 100)).toBe(100);
   expect(editedWeight("JetBrains Mono Variable", 900)).toBe(800);
+  expect(editedWeight("Paper Mono", 50)).toBe(100);
+  expect(editedWeight("Paper Mono", 350)).toBe(300);
+  expect(editedWeight("Paper Mono", 400)).toBe(400);
+  expect(editedWeight("Paper Mono", 450)).toBe(500);
+  expect(editedWeight("Paper Mono", 635)).toBe(700);
+  expect(editedWeight("Paper Mono", 900)).toBe(800);
   expect(editedWeight("Inter Variable", 50)).toBe(100);
   expect(editedWeight("serif", 950)).toBe(900);
+});
+
+it("matches CSS Fonts Level 4 static weights and embeds only used Paper Mono weights", () => {
+  const weights = [100, 200, 300, 400, 500, 600, 700, 800] as const;
+  expect(matchFontWeight(50, weights)).toBe(100);
+  expect(matchFontWeight(350, weights)).toBe(300);
+  expect(matchFontWeight(400, weights)).toBe(400);
+  expect(matchFontWeight(450, weights)).toBe(500);
+  expect(matchFontWeight(550, weights)).toBe(600);
+  expect(matchFontWeight(750, weights)).toBe(800);
+  expect(matchFontWeight(900, weights)).toBe(800);
+
+  const loaders = new Set<FaceLoader>();
+
+  collectBundledLayerFonts(
+    { ...typographyOf({ bold: false }), family: "Paper Mono", weight: 400, italic: true },
+    [{ start: 0, end: 4, bold: true }],
+    loaders,
+  );
+
+  expect(loaders.size).toBe(2);
+  expect(loaders.has(bundledFontLoader("Paper Mono", "normal", 400))).toBe(true);
+  expect(loaders.has(bundledFontLoader("Paper Mono", "normal", 800))).toBe(true);
+  expect(bundledFontLoader("Paper Mono", "italic", 635)).toBe(
+    bundledFontLoader("Paper Mono", "normal", 700),
+  );
+
+  const embedded = embedFont(
+    "@font-face { font-family: 'Paper Mono'; font-weight: 400; src: url(./files/paper-mono-latin-400-normal.woff2) format(woff2); }",
+    "Paper Mono\nSIL OPEN FONT LICENSE",
+    new Map([["./files/paper-mono-latin-400-normal.woff2", "data:font/woff2;base64,AAAA"]]),
+  );
+
+  expect(embedded.css).toContain("data:font/woff2;base64,AAAA");
+  expect(embedded.license).toContain("SIL OPEN FONT LICENSE");
 });
 
 it("emits font stacks in layer CSS and Tailwind utilities that scan cleanly from TSX", async () => {
@@ -48,6 +97,11 @@ it("emits font stacks in layer CSS and Tailwind utilities that scan cleanly from
       family: "JetBrains Mono Variable",
       layer: '"JetBrains Mono Variable", monospace',
       compiled: "'JetBrains Mono Variable', monospace",
+    },
+    {
+      family: "Paper Mono",
+      layer: '"Paper Mono", monospace',
+      compiled: "'Paper Mono', monospace",
     },
   ] as const;
 

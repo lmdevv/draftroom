@@ -2,24 +2,26 @@ import { useRef, useState } from "react";
 import { Eye, EyeOff, X } from "lucide-react";
 import { Schema, Struct } from "effect";
 import {
-  Color,
+  type Color,
   FontAxisTag,
   FontFeatureTag,
   isUnderlineVisible,
   parseOpaqueCssColor,
-  toSrgbHex,
+  typographyOf,
   underlineBounds,
   type underlineStyles,
   type FontAxes,
   type FontFeatures,
+  type Layer,
   type TextUnderline,
   type Typography,
 } from "@draftroom/core";
+import { ColorSwatchButton } from "./color-swatch.tsx";
+import type { ColorPanelChange } from "./color-panel-target.ts";
 import type { FontCapabilities, InspectorAxis } from "./font-inspector.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
+import { restorePaints, savePaints } from "./inspector-selection.ts";
 import { isDefaultOnOpenTypeFeature, openTypeFeatureLabel } from "./opentype-tables.ts";
-
-const isColor = Schema.is(Color);
 
 const isFeatureTag = Schema.is(FontFeatureTag);
 
@@ -300,20 +302,49 @@ export function TextDetailsPanel({
   );
 }
 
+/** An underline without a color of its own takes the color of its text. */
+function automaticUnderline(type: Typography): Typography {
+  const rest = Struct.omit(type.underline ?? {}, ["color", "opacity", "colorEnabled"]);
+
+  return Object.keys(rest).length > 0
+    ? { ...type, underline: rest }
+    : Struct.omit(type, ["underline"]);
+}
+
 /** Edits a type style. `ink` is the color its text has, which an underline without a color shares. */
 export type TypeEdit = (type: Typography, ink: Color) => Typography;
+
+/** Give an underline a color, an opacity or both. A color that was hidden shows again. */
+function paintUnderline({ color, opacity }: ColorPanelChange): TypeEdit {
+  return (type, ink) => {
+    const { color: own = ink, opacity: before = 1 } = type.underline ?? {};
+    const rest = Struct.omit(type.underline ?? {}, ["color", "opacity", "colorEnabled"]);
+    const next = opacity ?? before;
+
+    return {
+      ...type,
+      decoration: "underline",
+      underline: { ...rest, color: color ?? own, ...(next < 1 && { opacity: next }) },
+    };
+  };
+}
 
 /** Dedicated Underline section with thickness, offset, color, opacity, hide/show and removal in one undo step per edit. */
 export function UnderlineSection({
   typography,
   fallbackColor,
   read,
+  preview,
   change,
+  layers,
 }: {
   readonly typography: Typography;
   readonly fallbackColor: Color;
+  /** The edited layers, unless a token is edited. */
+  readonly layers?: readonly Layer[];
   readonly read: <T>(get: (type: Typography) => T) => T | undefined;
-  readonly change: (edit: TypeEdit) => void;
+  readonly preview?: (edit: TypeEdit) => void;
+  readonly change: (edit: TypeEdit, mergeKey?: string) => void;
 }) {
   const hasUnderline = read((type) => type.decoration === "underline");
   const visible = read((type) => isUnderlineVisible(type));
@@ -360,37 +391,6 @@ export function UnderlineSection({
     change((type) => ({ ...Struct.omit(type, ["underline"]), decoration: "none" }));
   }
 
-  function commitColor(nextColor: Color) {
-    change((type) => {
-      const base = Struct.omit(type.underline ?? {}, ["colorEnabled"]);
-
-      return {
-        ...type,
-        decoration: "underline",
-        underline: { ...base, color: nextColor },
-      };
-    });
-  }
-
-  function commitColorOpacity(percent: number) {
-    const nextOpacity = Math.max(0, Math.min(100, percent)) / 100;
-
-    change((type, ink) => {
-      const existing = type.underline ?? {};
-      const resolvedColor = existing.color ?? ink;
-      const base = Struct.omit(existing, ["opacity", "colorEnabled"]);
-
-      return {
-        ...type,
-        decoration: "underline",
-        underline:
-          nextOpacity === 1
-            ? { ...base, color: resolvedColor }
-            : { ...base, color: resolvedColor, opacity: nextOpacity },
-      };
-    });
-  }
-
   function toggleColorVisible() {
     change((type) => {
       if (type.underline?.color === undefined) return type;
@@ -412,13 +412,7 @@ export function UnderlineSection({
   }
 
   function clearColor() {
-    change((type) => {
-      const rest = Struct.omit(type.underline ?? {}, ["color", "opacity", "colorEnabled"]);
-
-      return Object.keys(rest).length > 0
-        ? { ...type, underline: rest }
-        : Struct.omit(type, ["underline"]);
-    });
+    change(automaticUnderline);
   }
 
   const shownOffset = offset === undefined || offset === null ? "" : String(offset);
@@ -521,15 +515,31 @@ export function UnderlineSection({
           }
         >
           <span>Color</span>
-          <input
-            type="color"
-            aria-label="Underline color"
-            key={colorValue}
-            defaultValue={toSrgbHex(colorValue)}
-            onChange={(event) => {
-              const next = event.currentTarget.value.toLowerCase();
+          <ColorSwatchButton
+            ariaLabel="Underline color"
+            target={{
+              id: "underline-color",
+              label: "Underline",
+              value: colorValue,
+              mixed: color === undefined,
+              opacity: underline.opacity ?? 1,
+              opacityMixed: read((type) => type.underline?.opacity ?? 1) === undefined,
+              ...(layers !== undefined && {
+                capture: () => savePaints(layers, (layer) => typographyOf(layer).underline ?? {}),
+                onRestore: (saved) =>
+                  restorePaints(layers, saved, (layer, { color: own, opacity = 1 }) => {
+                    const type = typographyOf(layer);
 
-              if (isColor(next)) commitColor(next);
+                    return {
+                      typography:
+                        own === undefined
+                          ? automaticUnderline(type)
+                          : paintUnderline({ color: own, opacity })(type, own),
+                    };
+                  }),
+              }),
+              onPreview: (next) => preview?.(paintUnderline(next)),
+              onCommit: (next, mergeKey) => change(paintUnderline(next), mergeKey),
             }}
           />
           <input
@@ -559,7 +569,7 @@ export function UnderlineSection({
               const parsed = parseOpaqueCssColor(trimmed, { allowBareHex: true });
 
               if (parsed !== undefined && parsed !== color) {
-                commitColor(parsed);
+                change(paintUnderline({ color: parsed }));
               } else {
                 event.currentTarget.value = color ?? "";
               }
@@ -595,7 +605,7 @@ export function UnderlineSection({
           percentage
           max={100}
           value={read((type) => (type.underline?.opacity ?? 1) * 100)}
-          onCommit={commitColorOpacity}
+          onCommit={(percent) => change(paintUnderline({ opacity: percent / 100 }))}
         />
         <SelectField
           label="Underline style"
