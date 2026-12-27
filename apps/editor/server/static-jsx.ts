@@ -1,5 +1,12 @@
 import { Effect, Predicate, Schema } from "effect";
-import { parseSync, type JSXAttribute, type JSXChild } from "oxc-parser";
+import {
+  parseSync,
+  type Expression,
+  type JSXAttribute,
+  type JSXChild,
+  type Statement,
+} from "oxc-parser";
+import { tailwindClassesToCss } from "../src/code-tailwind.ts";
 import { isImportTag } from "../src/html-tags.ts";
 import { staticValue, inlineStyle } from "./jsx-style.ts";
 
@@ -207,17 +214,59 @@ function render(
     const tag = name.name;
     const seen = new Set<string>();
     const parts = ["<", tag];
+    let classCss: ReadonlyMap<string, string> | undefined;
+    let inlineCss: string | undefined;
 
     for (const prop of props) {
       if (prop.type !== "JSXAttribute" || prop.name.type !== "JSXIdentifier")
         return yield* invalid("Use explicit attributes");
       const key = prop.name.name;
-      const text = attribute(key, prop.value);
 
-      if (text === undefined || seen.has(key))
+      if (seen.has(key))
         return yield* invalid("Use supported, unique attributes and literal inline styles");
       seen.add(key);
+
+      if (key === "className") {
+        const raw =
+          prop.value?.type === "Literal"
+            ? prop.value.value
+            : prop.value?.type === "JSXExpressionContainer" &&
+                prop.value.expression.type !== "JSXEmptyExpression"
+              ? staticValue(prop.value.expression)
+              : undefined;
+
+        if (!Predicate.isString(raw))
+          return yield* invalid("Use supported, unique attributes and literal inline styles");
+        classCss = tailwindClassesToCss(raw);
+        continue;
+      }
+
+      if (key === "style") {
+        const text = attribute(key, prop.value);
+
+        if (text === undefined)
+          return yield* invalid("Use supported, unique attributes and literal inline styles");
+        inlineCss = text;
+        continue;
+      }
+
+      const text = attribute(key, prop.value);
+
+      if (text === undefined)
+        return yield* invalid("Use supported, unique attributes and literal inline styles");
       parts.push(" ", key, '="', text, '"');
+    }
+
+    if (classCss !== undefined || inlineCss !== undefined) {
+      const mergedParts: string[] = [];
+
+      if (classCss !== undefined) {
+        for (const [prop, val] of classCss) mergedParts.push(escape(prop + ":" + val));
+      }
+
+      if (inlineCss !== undefined && inlineCss !== "") mergedParts.push(inlineCss);
+
+      if (mergedParts.length > 0) parts.push(' style="', mergedParts.join(";"), '"');
     }
 
     parts.push(">");
@@ -232,7 +281,31 @@ function render(
   });
 }
 
-/** Accept exactly one JSX expression. Never transform, load or execute the supplied code. */
+function extractRootExpression(body: readonly Statement[]): Expression | undefined {
+  const [first] = body;
+
+  if (body.length === 1 && first?.type === "ExpressionStatement") return first.expression;
+
+  // Accept Draftroom's copied component wrapper (`export default function () { return ...; }`).
+  const defaultExport = body.find((stmt) => stmt.type === "ExportDefaultDeclaration");
+
+  if (defaultExport?.type !== "ExportDefaultDeclaration") return undefined;
+
+  if (!body.every((stmt) => stmt === defaultExport || stmt.type === "ImportDeclaration"))
+    return undefined;
+  const decl = defaultExport.declaration;
+
+  if (decl.type !== "FunctionDeclaration" || decl.body === null) return undefined;
+
+  if (decl.body.body.length !== 1) return undefined;
+  const [only] = decl.body.body;
+
+  if (only?.type !== "ReturnStatement" || only.argument === null) return undefined;
+
+  return only.argument;
+}
+
+/** Accept one JSX expression or a copied Draftroom component wrapper. Never execute supplied code. */
 export const staticJsx = Effect.fn("mcp.staticJsx")(function* (
   source: string,
   options: StaticJsxOptions = {},
@@ -246,13 +319,9 @@ export const staticJsx = Effect.fn("mcp.staticJsx")(function* (
     catch: () => invalid("Could not parse JSX"),
   });
 
-  const [statement] = body;
+  const root = extractRootExpression(body);
 
-  if (body.length !== 1 || statement?.type !== "ExpressionStatement")
-    return yield* invalid("Expected one JSX element or fragment");
-  const root = statement.expression;
-
-  if (root.type !== "JSXElement" && root.type !== "JSXFragment")
+  if (root === undefined || (root.type !== "JSXElement" && root.type !== "JSXFragment"))
     return yield* invalid("Expected one JSX element or fragment");
 
   const html = yield* render(root, 0, options);

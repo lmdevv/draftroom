@@ -286,17 +286,6 @@ export function exportLinkedJsx(
   return { jsx: collector.lines().join("\n") + "\n\n" + body, imports };
 }
 
-/** Keep the original React style values, including numeric units, before CSS serialization. */
-export function exportJsx(
-  root: HTMLElement,
-  props: ReadonlyMap<HTMLElement, CSSProperties>,
-  styles: "inline" | "tailwind" = "inline",
-  bindings?: ReadonlyMap<Element, { prop: ComponentProp; hidden: boolean }>,
-  liveShaders?: ReadonlyMap<Element, LiveShaderBinding>,
-): string {
-  return exportLinkedJsx(root, props, styles, bindings, undefined, liveShaders).jsx;
-}
-
 type ExportComponentOptions = {
   readonly variants?: readonly { readonly scene: Scene; readonly frame: Layer }[];
   readonly linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>;

@@ -22,8 +22,10 @@ import { tokenLists } from "./mcp-bindings.ts";
 import { loadGoogleFontCatalog } from "./google-fonts-catalog.ts";
 import { fontFamilyBatchInfo, fontFamilyInfo, type LocalFace } from "./mcp-fonts.ts";
 import { indexFile, layoutsFor } from "./mcp-pages.ts";
-import { linkedComponentIndex, renderBranch } from "./export-html.ts";
+import { exportIdiomaticComponent, formatCopiedCode } from "./code-export.ts";
+import { collectVisibleSubtree, linkedComponentIndex, renderBranch } from "./export-html.ts";
 import { exportComponent, exportLinkedJsx } from "./export-jsx.ts";
+import { prepareShaderAssets } from "./shader-gl.ts";
 import { exportNodesForMcp } from "./mcp-export.ts";
 import { combineArtboards, InvalidPdfExport } from "./mcp-pdf.ts";
 import { screenshot } from "./raster.ts";
@@ -391,12 +393,20 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       code: jsx,
       missingFonts,
       componentName,
-    } = yield* exportComponent(mainTree.scene, mainMeasured, styleMode, {
-      variants: measuredVariants,
-      linkedComponents: linkedComponentIndex(design),
-      liveShaders: call.arguments.liveShaders === true,
-      clean,
-    });
+    } = clean
+      ? yield* exportIdiomaticComponent(mainTree.scene, mainMeasured, styleMode, {
+          variants: measuredVariants,
+          linkedComponents: linkedComponentIndex(design),
+          liveShaders: call.arguments.liveShaders === true,
+          named: true,
+          embedFonts: true,
+        })
+      : yield* exportComponent(mainTree.scene, mainMeasured, styleMode, {
+          variants: measuredVariants,
+          linkedComponents: linkedComponentIndex(design),
+          liveShaders: call.arguments.liveShaders === true,
+          clean: false,
+        });
 
     const propDescriptors: Schema.JsonObject[] = [];
 
@@ -478,15 +488,30 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
     const clean = call.name === "export_jsx";
     const linkedComponents = linkedComponentIndex(design);
 
-    const { selected, props, linked, liveShaders } = yield* renderBranch(
-      scene,
-      node,
-      clean ? "tsx" : "jsx",
-      {
-        linkedComponents,
-        liveShaders: call.arguments.liveShaders === true,
-      },
-    );
+    if (clean) {
+      if (call.arguments.liveShaders !== true) {
+        yield* prepareShaderAssets(collectVisibleSubtree(scene, node));
+      }
+
+      const { code: jsx, imports } = formatCopiedCode(
+        scene,
+        node,
+        call.arguments.styles ?? "inline",
+        {
+          linkedComponents,
+          liveShaders: call.arguments.liveShaders === true,
+        },
+      );
+
+      if (imports.length > 0) return { data: { nodeId, pageId, jsx, imports } };
+
+      return { data: { nodeId, pageId, jsx } };
+    }
+
+    const { selected, props, linked, liveShaders } = yield* renderBranch(scene, node, "jsx", {
+      linkedComponents,
+      liveShaders: call.arguments.liveShaders === true,
+    });
 
     const { jsx, imports } = exportLinkedJsx(
       selected,
@@ -495,7 +520,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       undefined,
       linked,
       liveShaders,
-      clean,
+      false,
     );
 
     if (imports.length > 0) return { data: { nodeId, pageId, jsx, imports } };
