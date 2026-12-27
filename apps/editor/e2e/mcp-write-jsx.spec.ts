@@ -334,6 +334,7 @@ test("exported JSX goes back into write_jsx exactly where the guide says so", as
     expect(kinds.filter((kind) => kind === "Path")).toHaveLength(3);
 
     expect(await isRefused("get_jsx", { nodeId: "badge" })).toBe(false);
+    expect(await isRefused("get_jsx", { nodeId: "badge", styles: "tailwind" })).toBe(false);
     expect(await isRefused("get_jsx", { nodeId: "glow" })).toBe(false);
 
     // A written shader keeps its settings instead of becoming a picture.
@@ -344,7 +345,6 @@ test("exported JSX goes back into write_jsx exactly where the guide says so", as
     expect(new Set(shaders.map((fill) => JSON.stringify(fill))).size).toBe(1);
 
     const refused = [
-      { nodeId: "badge", styles: "tailwind" },
       { nodeId: "glow", liveShaders: true },
       { nodeId: "curve" },
       { nodeId: "footer-1" },

@@ -26,6 +26,13 @@ import {
   type TextStrokeOrder,
 } from "./model.ts";
 import {
+  expandOtherStyleShorthand,
+  isZeroCssLength,
+  marginProperties,
+  otherStyleShorthands,
+  splitTransformCss,
+} from "./item-styles.ts";
+import {
   normalizeOtherStyleProperty,
   normalizeOtherStylesDisabled,
   OtherStyles,
@@ -34,11 +41,16 @@ import {
 } from "./other-styles.ts";
 import { outlineOf, outlineStyles, parseOutlineShorthand, type Outline } from "./outline.ts";
 import { strokeOf } from "./paints.ts";
-import { fixedDimensions, fixedSizing, parentContentBox, relativeSizing } from "./resize.ts";
+import {
+  fixedDimensions,
+  fixedSizing,
+  parentContentBox,
+  relativeSizing,
+  sizingLimits,
+} from "./resize.ts";
 import { parseShadowCss, splitDropShadows, type Shadow } from "./shadows.ts";
 import { axisFields, stretchShares, withShares, type PinAxis } from "./stretch.ts";
 import { lineBreakPatch, type TextLayout } from "./text-layout.ts";
-import { parseLayerTransformCss } from "./transforms.ts";
 import {
   FontAxes,
   FontFeatures,
@@ -143,6 +155,82 @@ const styleProperties: ReadonlyMap<string, StyleProperty> = new Map([
   ["alignContent", "alignContent"],
   ["align-content", "alignContent"],
 ]);
+
+type SizeLimitProperty = "min-width" | "max-width" | "min-height" | "max-height";
+
+const sizeLimitProperties: ReadonlyMap<string, SizeLimitProperty> = new Map([
+  ["minWidth", "min-width"],
+  ["min-width", "min-width"],
+  ["maxWidth", "max-width"],
+  ["max-width", "max-width"],
+  ["minHeight", "min-height"],
+  ["min-height", "min-height"],
+  ["maxHeight", "max-height"],
+  ["max-height", "max-height"],
+]);
+
+const numericPxOtherProperties: ReadonlySet<string> = new Set([
+  ...marginProperties,
+  "flex-basis",
+  "translate",
+  "perspective",
+]);
+
+function setOtherStyleEntry(layer: Layer, patch: Patch, property: string, value: string): boolean {
+  const next = {
+    ...(patch.otherStyles ?? layer.otherStyles),
+    [property]: value,
+  };
+
+  if (!isOtherStyles(next)) return false;
+  const currentDisabled = patch.otherStylesDisabled ?? layer.otherStylesDisabled;
+
+  const nextDisabled =
+    currentDisabled === undefined
+      ? undefined
+      : currentDisabled.filter((entry) => entry !== property);
+
+  Object.assign(patch, {
+    otherStyles: next,
+    ...(currentDisabled !== undefined &&
+      nextDisabled !== undefined &&
+      nextDisabled.length !== currentDisabled.length && {
+        otherStylesDisabled: nextDisabled,
+      }),
+  });
+
+  return true;
+}
+
+function removeOtherStyleKeys(layer: Layer, patch: Patch, keys: ReadonlySet<string>): boolean {
+  const current = patch.otherStyles ?? layer.otherStyles;
+
+  if (current === undefined) return false;
+  let removed = false;
+  const next: Record<string, string> = {};
+
+  for (const [k, v] of Object.entries(current)) {
+    if (keys.has(k)) {
+      removed = true;
+      continue;
+    }
+
+    next[k] = v;
+  }
+
+  if (!removed) return false;
+  const currentDisabled = patch.otherStylesDisabled ?? layer.otherStylesDisabled;
+  const remainingDisabled = normalizeOtherStylesDisabled(next, currentDisabled);
+
+  Object.assign(patch, {
+    otherStyles: next,
+    ...(currentDisabled !== undefined && {
+      otherStylesDisabled: remainingDisabled ?? [],
+    }),
+  });
+
+  return true;
+}
 
 type BorderProperty =
   | "border"
@@ -764,11 +852,25 @@ function propertyPatch(
 
   if (key === "transform") {
     if (Predicate.isNumber(value)) return undefined;
-    const parsed = parseLayerTransformCss(value);
+    const parsed = splitTransformCss(value);
 
-    return parsed === undefined
-      ? undefined
-      : { rotation: parsed.rotation, flipX: parsed.flipX, flipY: parsed.flipY };
+    if (parsed === undefined) return undefined;
+
+    if (parsed.translate !== undefined && layer.group === true) return undefined;
+
+    const patch: Patch = {
+      rotation: parsed.orthogonal.rotation,
+      flipX: parsed.orthogonal.flipX,
+      flipY: parsed.orthogonal.flipY,
+    };
+
+    if (parsed.translate !== undefined) {
+      if (!setOtherStyleEntry(layer, patch, "transform", parsed.translate)) return undefined;
+    } else if (layer.otherStyles?.["transform"] !== undefined) {
+      removeOtherStyleKeys(layer, patch, new Set(["transform"]));
+    }
+
+    return patch;
   }
 
   if (key === "fontStyle") {
@@ -1728,6 +1830,7 @@ export function stylePatch(
   >();
 
   const otherPropsSeen = new Set<string>();
+  const sizeLimitsSeen = new Map<SizeLimitProperty, string>();
   const shadowUpdate: ParsedShadows = {};
   const scaleInsets: ScaleInsets = {};
   let backgroundImage: { readonly property: string; readonly value: string } | undefined;
@@ -1911,6 +2014,57 @@ export function stylePatch(
       continue;
     }
 
+    const sizeLimit = sizeLimitProperties.get(property);
+
+    if (sizeLimit !== undefined) {
+      if (layer.group === true || sizeLimitsSeen.has(sizeLimit))
+        return Effect.fail(new InvalidStyle({ property }));
+      const isWidth = sizeLimit === "min-width" || sizeLimit === "max-width";
+      const isMin = sizeLimit === "min-width" || sizeLimit === "min-height";
+      const sizingField = isWidth ? "widthSizing" : "heightSizing";
+      const bound = isMin ? "min" : "max";
+      const currentSizing = patch[sizingField] ?? layer[sizingField];
+      const lower = Predicate.isString(raw) ? raw.trim().toLowerCase() : "";
+
+      if (
+        (Predicate.isString(raw) && raw.trim() === "") ||
+        (!isMin && lower === "none") ||
+        (isMin && lower === "auto")
+      ) {
+        if (currentSizing?.[bound] != null) {
+          Object.assign(patch, { [sizingField]: sizingLimits(currentSizing, { [bound]: null }) });
+        }
+
+        removeOtherStyleKeys(layer, patch, new Set([sizeLimit]));
+        sizeLimitsSeen.set(sizeLimit, property);
+        continue;
+      }
+
+      const px = parsePixel(raw);
+
+      if (px !== undefined && px > 0) {
+        Object.assign(patch, { [sizingField]: sizingLimits(currentSizing, { [bound]: px }) });
+        removeOtherStyleKeys(layer, patch, new Set([sizeLimit]));
+        sizeLimitsSeen.set(sizeLimit, property);
+        continue;
+      }
+
+      const normalizedRaw =
+        Predicate.isNumber(raw) && Number.isFinite(raw) && raw === 0 ? "0px" : raw;
+
+      const parsed = parseOtherStyleDeclaration(sizeLimit, normalizedRaw);
+
+      if (parsed === undefined || !setOtherStyleEntry(layer, patch, parsed.property, parsed.value))
+        return Effect.fail(new InvalidStyle({ property }));
+
+      if (currentSizing?.[bound] != null) {
+        Object.assign(patch, { [sizingField]: sizingLimits(currentSizing, { [bound]: null }) });
+      }
+
+      sizeLimitsSeen.set(sizeLimit, property);
+      continue;
+    }
+
     const key = styleProperties.get(property);
 
     if (key === undefined) {
@@ -1920,27 +2074,44 @@ export function stylePatch(
       if (normalized === undefined || otherPropsSeen.has(normalized))
         return Effect.fail(new InvalidStyle({ property }));
 
-      const layout = textLayoutPatch({ ...layer, ...patch }, normalized, raw);
+      const shorthandLonghands = otherStyleShorthands.get(normalized);
 
-      if (layout !== undefined) {
-        Object.assign(patch, layout);
-        otherPropsSeen.add(normalized);
-        continue;
-      }
-
-      if (Predicate.isString(raw) && raw.trim() === "") {
-        const current = patch.otherStyles ?? layer.otherStyles;
-
-        if (current === undefined || !(normalized in current))
+      if (shorthandLonghands !== undefined) {
+        if (shorthandLonghands.some((longhand) => otherPropsSeen.has(longhand)))
           return Effect.fail(new InvalidStyle({ property }));
-        const next: Record<string, string> = {};
 
-        for (const [k, v] of Object.entries(current)) {
-          if (k !== normalized) next[k] = v;
+        if (Predicate.isString(raw) && raw.trim() === "") {
+          if (!removeOtherStyleKeys(layer, patch, new Set(shorthandLonghands)))
+            return Effect.fail(new InvalidStyle({ property }));
+          otherPropsSeen.add(normalized);
+          continue;
         }
 
+        const expanded = expandOtherStyleShorthand(property, raw, { omitZeroMargins: false });
+
+        if (expanded === undefined) return Effect.fail(new InvalidStyle({ property }));
+        const nextEntries = new Map(Object.entries(patch.otherStyles ?? layer.otherStyles ?? {}));
+        const cleared = new Set<string>();
+
+        for (const [longhand, val] of expanded) {
+          if (marginProperties.has(longhand) && isZeroCssLength(val)) {
+            nextEntries.delete(longhand);
+            cleared.add(longhand);
+          } else {
+            nextEntries.set(longhand, val);
+            cleared.add(longhand);
+          }
+        }
+
+        const next = Object.fromEntries(nextEntries);
+
+        if (!isOtherStyles(next)) return Effect.fail(new InvalidStyle({ property }));
         const currentDisabled = patch.otherStylesDisabled ?? layer.otherStylesDisabled;
-        const remainingDisabled = normalizeOtherStylesDisabled(next, currentDisabled);
+
+        const remainingDisabled = normalizeOtherStylesDisabled(
+          next,
+          currentDisabled?.filter((entry) => !cleared.has(entry)),
+        );
 
         Object.assign(patch, {
           otherStyles: next,
@@ -1952,32 +2123,34 @@ export function stylePatch(
         continue;
       }
 
-      const parsed = parseOtherStyleDeclaration(property, raw);
+      const layout = textLayoutPatch({ ...layer, ...patch }, normalized, raw);
+
+      if (layout !== undefined) {
+        Object.assign(patch, layout);
+        otherPropsSeen.add(normalized);
+        continue;
+      }
+
+      if (Predicate.isString(raw) && raw.trim() === "") {
+        if (!removeOtherStyleKeys(layer, patch, new Set([normalized])))
+          return Effect.fail(new InvalidStyle({ property }));
+        otherPropsSeen.add(normalized);
+        continue;
+      }
+
+      const normalizedValue =
+        Predicate.isNumber(raw) && Number.isFinite(raw) && numericPxOtherProperties.has(normalized)
+          ? String(Object.is(raw, -0) ? 0 : raw) + "px"
+          : raw;
+
+      const parsed = parseOtherStyleDeclaration(property, normalizedValue);
 
       if (parsed === undefined) return Effect.fail(new InvalidStyle({ property }));
 
-      const next = {
-        ...(patch.otherStyles ?? layer.otherStyles),
-        [parsed.property]: parsed.value,
-      };
+      if (!setOtherStyleEntry(layer, patch, parsed.property, parsed.value))
+        return Effect.fail(new InvalidStyle({ property }));
 
-      if (!isOtherStyles(next)) return Effect.fail(new InvalidStyle({ property }));
-      const currentDisabled = patch.otherStylesDisabled ?? layer.otherStylesDisabled;
-
-      const nextDisabled =
-        currentDisabled === undefined
-          ? undefined
-          : currentDisabled.filter((entry) => entry !== parsed.property);
-
-      Object.assign(patch, {
-        otherStyles: next,
-        ...(currentDisabled !== undefined &&
-          nextDisabled !== undefined &&
-          nextDisabled.length !== currentDisabled.length && {
-            otherStylesDisabled: nextDisabled,
-          }),
-        ...defaultLineBreaks(layer, normalized),
-      });
+      Object.assign(patch, defaultLineBreaks(layer, normalized));
       otherPropsSeen.add(parsed.property);
       continue;
     }
@@ -2129,6 +2302,19 @@ export function stylePatch(
     Object.assign(patch, shadows);
   }
 
+  for (const [sizingField, minKey, maxKey] of [
+    ["widthSizing", "min-width", "max-width"],
+    ["heightSizing", "min-height", "max-height"],
+  ] as const) {
+    const resolved = patch[sizingField] ?? layer[sizingField];
+
+    if (resolved?.min != null && resolved.max != null && resolved.min > resolved.max) {
+      const badProp = sizeLimitsSeen.get(minKey) ?? sizeLimitsSeen.get(maxKey) ?? minKey;
+
+      return Effect.fail(new InvalidStyle({ property: badProp }));
+    }
+  }
+
   if (
     seen.size === 0 &&
     corners.size === 0 &&
@@ -2139,6 +2325,7 @@ export function stylePatch(
     borderPropsSeen.size === 0 &&
     outlinePropsSeen.size === 0 &&
     layoutUpdates.size === 0 &&
+    sizeLimitsSeen.size === 0 &&
     otherPropsSeen.size === 0
   )
     return Effect.fail(new InvalidStyle({ property: "styles" }));

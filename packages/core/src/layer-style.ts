@@ -1,4 +1,4 @@
-import { Predicate } from "effect";
+import { Predicate, Struct } from "effect";
 import { borderInsets, borderStyle, paintedBorder } from "./borders.ts";
 import { radiusStyle } from "./corners.ts";
 import { hasStack, imageStyle, stackStyle, type ShaderSurface } from "./fill-css.ts";
@@ -7,6 +7,12 @@ import { boxShadowCss, layerFilterCss } from "./shadows.ts";
 import { textWrapCss, verticalAlignCss } from "./text-layout.ts";
 import { cssDeclarations } from "./css-declarations.ts";
 import { isShaderFill, type Layer } from "./model.ts";
+import {
+  hasFlexItemSizing,
+  mergeLayerTransformCss,
+  parseItemPlacementStyles,
+  type ItemPlacementStyles,
+} from "./item-styles.ts";
 import { otherStyleCssProperties } from "./other-style-css.ts";
 import { activeOtherStyles } from "./other-styles.ts";
 import { outlineCss } from "./outline.ts";
@@ -15,7 +21,6 @@ import { edgeVisible, visibleStroke } from "./paints.ts";
 import { formatPercent, formatSignedPercent, parentContentBox } from "./resize.ts";
 import { stretchShares } from "./stretch.ts";
 import type { ShaderFill } from "./shaders.ts";
-import { layerTransformCss } from "./transforms.ts";
 import { typeCss } from "./type-style.ts";
 import { typographyOf, type Typography } from "./typography.ts";
 
@@ -61,6 +66,7 @@ function sizeStyle(
   parent: Layer | undefined,
   hollow: boolean,
   roundRelative: boolean,
+  item: ItemPlacementStyles,
 ) {
   const flow = flowAxis(parent, layer);
   const intrinsic = layer.kind === "Text" || (axis(layer) !== undefined && !hollow);
@@ -74,31 +80,47 @@ function sizeStyle(
   const grow = flow === "row" ? fillX : flow === "column" && fillY;
   const stretch = flow === "row" ? fillY : flow === "column" && fillX;
   const fillSize = flow === undefined ? "100%" : "auto";
+  const flexManaged = !grid && hasFlexItemSizing(item);
+
+  const hasAspect = item.aspectRatio !== undefined && item.aspectRatio.toLowerCase() !== "auto";
+
+  const autoWidth = hasAspect && width?.mode === "hug" && height?.mode !== "hug";
+  const autoHeight = hasAspect && height?.mode === "hug" && width?.mode !== "hug";
 
   return {
-    flex: grid ? undefined : grow ? "1 1 0px" : "none",
+    flex: grid
+      ? undefined
+      : flexManaged
+        ? `${String(item.flexGrow ?? (grow ? 1 : 0))} ${String(item.flexShrink ?? 1)} ${item.flexBasis ?? "auto"}`
+        : grow
+          ? "1 1 0px"
+          : "none",
     gridColumn: grid ? layer.gridCell?.column : undefined,
     gridRow: grid ? layer.gridCell?.row : undefined,
-    justifySelf: grid && fillX ? "stretch" : undefined,
-    alignSelf: (grid ? fillY : stretch) ? "stretch" : undefined,
+    justifySelf: grid && fillX ? "stretch" : item.justifySelf,
+    alignSelf: (grid ? fillY : stretch) ? "stretch" : item.alignSelf,
     width: fillX
       ? fillSize
       : relX !== undefined
         ? relativeDimensionCss(relX, roundRelative)
         : intrinsic && width?.mode === "hug"
           ? "max-content"
-          : layer.width,
+          : autoWidth
+            ? "auto"
+            : layer.width,
     height: fillY
       ? fillSize
       : relY !== undefined
         ? relativeDimensionCss(relY, roundRelative)
         : intrinsic && height?.mode === "hug"
           ? "max-content"
-          : layer.height,
-    minWidth: width?.min ?? 1,
-    minHeight: height?.min ?? 1,
-    maxWidth: width?.max ?? undefined,
-    maxHeight: height?.max ?? undefined,
+          : autoHeight
+            ? "auto"
+            : layer.height,
+    minWidth: width?.min ?? item.minWidth ?? 1,
+    minHeight: height?.min ?? item.minHeight ?? 1,
+    maxWidth: width?.max ?? item.maxWidth,
+    maxHeight: height?.max ?? item.maxHeight,
   };
 }
 
@@ -156,25 +178,30 @@ export function layerStyle(
       ? stretchShares(node, "vertical", inner.height)
       : undefined;
 
-  const sized = sizeStyle(node, parent, options.hollow === true, roundRelative);
+  const active = activeOtherStyles(node.otherStyles, node.otherStylesDisabled);
+  const item = parseItemPlacementStyles(active);
+  const sized = sizeStyle(node, parent, options.hollow === true, roundRelative, item);
+
+  const otherCss = Struct.omit(otherStyleCssProperties(active, options.canvas === true), [
+    "flexGrow",
+    "flexShrink",
+    "flexBasis",
+  ]);
 
   const placement = {
-    ...otherStyleCssProperties(
-      activeOtherStyles(node.otherStyles, node.otherStylesDisabled),
-      options.canvas === true,
-    ),
+    ...otherCss,
     position: free ? ("absolute" as const) : ("relative" as const),
     ...sized,
     width: scaleX !== undefined ? undefined : sized.width,
     height: scaleY !== undefined ? undefined : sized.height,
-    zIndex: node.pins != null && axis(parent) !== undefined ? 1 : undefined,
+    zIndex: item.zIndex ?? (node.pins != null && axis(parent) !== undefined ? 1 : undefined),
     left:
       scaleX !== undefined ? scalePinCss(scaleX.start, roundRelative) : free ? node.x : undefined,
     right: scaleX !== undefined ? scalePinCss(scaleX.end, roundRelative) : undefined,
     top:
       scaleY !== undefined ? scalePinCss(scaleY.start, roundRelative) : free ? node.y : undefined,
     bottom: scaleY !== undefined ? scalePinCss(scaleY.end, roundRelative) : undefined,
-    transform: layerTransformCss(node),
+    transform: mergeLayerTransformCss(node, item.transform),
     opacity: node.opacity,
     filter: layerFilterCss(node),
     backdropFilter: backdrop,

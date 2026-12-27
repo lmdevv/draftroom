@@ -14,6 +14,7 @@ import {
   LayerId,
   OperationSeq,
   PageId,
+  ROOM_VERSION,
   RoomId,
   ServerMessage,
   ServerSeq,
@@ -253,7 +254,9 @@ describe("a room on an older server", () => {
     const old = openSession();
     await old.start();
     expect(new URL(server.addresses[0] ?? "").pathname).toBe("/ws");
-    expect(new URL(server.addresses[0] ?? "").searchParams.get("roomVersion")).toBe("3");
+    expect(new URL(server.addresses[0] ?? "").searchParams.get("roomVersion")).toBe(
+      String(ROOM_VERSION),
+    );
     expect(old.client.getSnapshot().serverVersion).toBe(1);
     old.client.stop();
 

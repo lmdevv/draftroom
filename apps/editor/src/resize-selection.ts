@@ -1,4 +1,10 @@
-import { sizingWithMode, type Layer, type LayerId, type Patch } from "@draftroom/core";
+import {
+  clearAxisItemStyles,
+  sizingWithMode,
+  type Layer,
+  type LayerId,
+  type Patch,
+} from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { fitFrame, type Side } from "./fit-frame.ts";
 
@@ -36,6 +42,7 @@ export function resizeEdits(
     }
 
     const parent = layer.parent === null ? undefined : scene.byId.get(layer.parent);
+    const parentDirection = parent?.layout?.direction;
 
     const mode = action === "fit" ? "hug" : "fill";
 
@@ -44,13 +51,30 @@ export function resizeEdits(
     const across = side !== "height";
     const down = side !== "width";
 
+    const clearedX = across
+      ? clearAxisItemStyles(layer, parentDirection, "width", mode)
+      : undefined;
+
+    const clearedY = down
+      ? clearAxisItemStyles(
+          clearedX !== undefined ? { ...layer, ...clearedX } : layer,
+          parentDirection,
+          "height",
+          mode,
+        )
+      : undefined;
+
+    const cleared = clearedY ?? clearedX;
+
     const settled =
+      cleared === undefined &&
       (!across || (layer.widthSizing?.mode === mode && !(align && layer.x !== 0))) &&
       (!down || (layer.heightSizing?.mode === mode && !(align && layer.y !== 0)));
 
     if (settled) continue;
 
     edits.set(layer.id, {
+      ...cleared,
       ...(across && { widthSizing: sizing(mode, layer.widthSizing) }),
       ...(down && { heightSizing: sizing(mode, layer.heightSizing) }),
       ...(align && across && { x: 0 }),

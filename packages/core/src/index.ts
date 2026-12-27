@@ -262,6 +262,7 @@ export {
   allowedOtherStyleProperties,
   canvasExcludedOtherStyles,
   isValidOtherStyle,
+  isValidTranslationTransform,
   maxOtherStyleCount,
   maxOtherStylesTotalChars,
   maxOtherStyleValueLength,
@@ -270,6 +271,32 @@ export {
   parseOtherStyleDeclaration,
   splitTopLevel,
 } from "./other-styles.ts";
+
+export {
+  alignSelfValues,
+  clearAxisItemStyles,
+  expandOtherStyleShorthand,
+  hasFlexItemSizing,
+  hasMarginOtherStyle,
+  hasSizingOtherStyle,
+  isOtherStyleShorthand,
+  isZeroCssLength,
+  itemOrder,
+  justifySelfValues,
+  layerItemStyles,
+  managedItemStyleProperties,
+  marginProperties,
+  mergeLayerTransformCss,
+  otherStyleShorthands,
+  parseAspectRatioValue,
+  parseItemPlacementStyles,
+  parseOrExpandOtherStyle,
+  splitTransformCss,
+  stripFlowItemStyles,
+  type AlignSelfValue,
+  type ItemPlacementStyles,
+  type JustifySelfValue,
+} from "./item-styles.ts";
 
 export {
   edgeVisible,

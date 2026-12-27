@@ -1,4 +1,11 @@
-import { axis, type Command, type Layer, type LayerId, type Point } from "@draftroom/core";
+import {
+  axis,
+  itemOrder,
+  type Command,
+  type Layer,
+  type LayerId,
+  type Point,
+} from "@draftroom/core";
 
 type Line = { from: number; to: number; first: number; end: number };
 
@@ -17,7 +24,11 @@ function flowSides(direction: "row" | "column") {
 /** Find the place in a stack that a point falls in. */
 function flowSlots(items: readonly Layer[], direction: "row" | "column") {
   const { main, cross, length, breadth } = flowSides(direction);
-  const flow = items.filter((item) => !item.hidden && item.pins == null);
+
+  const flow = items
+    .filter((item) => !item.hidden && item.pins == null)
+    .toSorted((a, b) => itemOrder(a) - itemOrder(b));
+
   const lines: Line[] = [];
   let previousEnd = 0;
 

@@ -203,8 +203,8 @@ function layerProperties(layer: Layer, parent: Layer | undefined, hollow: boolea
           : tokenTypeStyle(typeStyleOf(layer));
 
       return {
-        ...base,
         margin: 0,
+        ...base,
         overflowWrap: "break-word",
         ...properties,
         ...textWrapCss(layer, type),

@@ -12,6 +12,7 @@ import {
   type Typography,
 } from "@draftroom/core";
 import { webFontFor } from "./web-fonts.ts";
+import { resolveCssPixels } from "./css-pixels.ts";
 import { importColor, importStroke } from "./import-paint.ts";
 
 type ConcretePaint =
@@ -194,7 +195,10 @@ function parseItalic(raw: string, inherited: boolean) {
 function lengthInPixels(raw: string, em: number) {
   const match = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))(px|em|rem|%|pt)$/.exec(raw);
 
-  if (match?.[1] === undefined || match[2] === undefined) return undefined;
+  if (match?.[1] === undefined || match[2] === undefined) {
+    return resolveCssPixels(raw, { fontSize: em, rootFontSize: defaultFontSize });
+  }
+
   const n = Number(match[1]);
 
   switch (match[2]) {

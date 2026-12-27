@@ -11,6 +11,7 @@ import {
   EmailAddress,
   OperationSeq,
   PageId,
+  ROOM_VERSION,
   RoomId,
   ServerMessage,
   ServerSeq,
@@ -224,8 +225,8 @@ describe("apps of different versions in one room", () => {
       "snapshot",
     ]);
     expect(Object.keys(welcome(odd)).toSorted()).toEqual(Object.keys(welcome(older)).toSorted());
-    expect(welcome(current)["roomVersion"]).toBe(3);
-    expect(welcome(newer)["roomVersion"]).toBe(3);
+    expect(welcome(current)["roomVersion"]).toBe(ROOM_VERSION);
+    expect(welcome(newer)["roomVersion"]).toBe(ROOM_VERSION);
   });
 
   it("sends an older app the remaining comments instead of a deletion it cannot read", async () => {

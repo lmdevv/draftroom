@@ -2,7 +2,14 @@ import { Predicate } from "effect";
 import { paintLayer } from "./fill-stack.ts";
 import type { ReactNode } from "react";
 import { borderInsets, borderSpace, innerRadius } from "./borders.ts";
-import { layerFlipCss, layerTransformCss, type Layer, type LayerId } from "@draftroom/core";
+import {
+  layerFlipCss,
+  layerItemStyles,
+  layerTransformCss,
+  mergeLayerTransformCss,
+  type Layer,
+  type LayerId,
+} from "@draftroom/core";
 import { radiusStyle } from "./corners.ts";
 import { axis, type Scene } from "./geometry.ts";
 import { pinLines } from "./pin-lines.ts";
@@ -115,6 +122,7 @@ function renderBranch(
     if (node === undefined || node.hidden) continue;
 
     const pinned = node.pins != null || axis(container) === undefined;
+    const item = layerItemStyles(node);
 
     if (
       isSelected &&
@@ -134,8 +142,22 @@ function renderBranch(
           top: node.y - offsetY,
           width: node.width,
           height: node.height,
-          zIndex: node.pins != null && axis(container) !== undefined ? 1 : undefined,
-          transform: layerTransformCss(node),
+          ...(pinned && {
+            marginTop: item.marginTop,
+            marginRight: item.marginRight,
+            marginBottom: item.marginBottom,
+            marginLeft: item.marginLeft,
+            marginInlineStart: item.marginInlineStart,
+            marginInlineEnd: item.marginInlineEnd,
+            marginBlockStart: item.marginBlockStart,
+            marginBlockEnd: item.marginBlockEnd,
+            translate: item.translate,
+          }),
+          zIndex:
+            item.zIndex ?? (node.pins != null && axis(container) !== undefined ? 1 : undefined),
+          transform: pinned
+            ? mergeLayerTransformCss(node, item.transform)
+            : layerTransformCss(node),
           ...borderSpace(node.border),
           borderRadius: hasProjectedDescendant ? radiusStyle(node.radius) : undefined,
         }}

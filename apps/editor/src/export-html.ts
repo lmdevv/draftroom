@@ -679,12 +679,13 @@ function render(
       if (bpTarget.varyWidth) baseLayerStyle.width = undefined;
     }
 
-    style(
-      element,
-      target === "tsx"
-        ? applyTsxTokenVars(node, { boxSizing: "border-box", ...baseLayerStyle })
-        : { boxSizing: "border-box", ...baseLayerStyle },
-    );
+    const baseStyle: CSSProperties = {
+      ...(text && { margin: 0 }),
+      boxSizing: "border-box",
+      ...baseLayerStyle,
+    };
+
+    style(element, target === "tsx" ? applyTsxTokenVars(node, baseStyle) : baseStyle);
 
     const edge = borderOverlay(node);
 
@@ -722,8 +723,33 @@ function render(
         if (visible) bindings.set(item, { prop: visible, hidden: child.hidden });
 
         // A detached image has no interactive scrollport. Shift the painted children after flex layout.
-        if (scroll !== undefined)
-          item.style.translate = String(-scroll.x) + "px " + String(-scroll.y) + "px";
+        if (scroll !== undefined) {
+          const dx = String(-scroll.x) + "px";
+          const dy = String(-scroll.y) + "px";
+          const current = item.style.translate.trim();
+
+          if (current === "" || current.toLowerCase() === "none") {
+            item.style.translate = dx + " " + dy;
+          } else {
+            const parts = current.split(/\s+/);
+            const curX = parts[0] ?? "0px";
+            const curY = parts[1] ?? "0px";
+            const curZ = parts[2];
+
+            item.style.translate =
+              "calc(" +
+              curX +
+              " + " +
+              dx +
+              ") calc(" +
+              curY +
+              " + " +
+              dy +
+              ")" +
+              (curZ !== undefined ? " " + curZ : "");
+          }
+        }
+
         content.append(item);
       }
     } else if (text) {
@@ -745,7 +771,6 @@ function render(
       }
 
       const textStyles: CSSProperties = {
-        margin: 0,
         fontSize: node.fontSize,
         ...typeStyle(type, node.runs),
       };

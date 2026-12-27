@@ -9,6 +9,7 @@ import {
   outlineOutset,
   setLayoutAlign,
   setLayoutDirection,
+  stripFlowItemStyles,
   visibleStroke,
   relativePercent,
   relativeSizing,
@@ -23,6 +24,7 @@ import {
   type Sheet,
 } from "@draftroom/core";
 import { borderOutsets } from "./borders.ts";
+import { resolvedTranslateOffset } from "./css-pixels.ts";
 import { fixedDimensions, freezeFill } from "./sizing.ts";
 import {
   ancestry,
@@ -455,10 +457,21 @@ export function wrapLayers(
   };
 
   const members = new Map(
-    measured.map((item) => [
-      item.id,
-      { ...freezeFill(item), x: item.x - box.x, y: item.y - box.y },
-    ]),
+    measured.map((item) => {
+      const fromFlow = mode !== "flex" && direction !== undefined && item.pins == null;
+      const shift = fromFlow ? resolvedTranslateOffset(item) : { x: 0, y: 0 };
+      const stripped = fromFlow ? stripFlowItemStyles(item) : undefined;
+
+      return [
+        item.id,
+        {
+          ...stripped,
+          ...freezeFill(item),
+          x: item.x - box.x - shift.x,
+          y: item.y - box.y - shift.y,
+        },
+      ];
+    }),
   );
 
   if (mode === "group")
@@ -517,7 +530,15 @@ export function removeAutoLayout(scene: Scene, frame: Layer): Command | null {
         ...(child.pins.vertical !== "scale" && { y: item.y, height: item.height }),
       });
     } else if (!child.hidden) {
-      edits.set(child.id, { x: child.x, y: child.y, ...freezeFill(child) });
+      const shift = resolvedTranslateOffset(child);
+      const stripped = stripFlowItemStyles(child);
+
+      edits.set(child.id, {
+        ...stripped,
+        x: child.x - shift.x,
+        y: child.y - shift.y,
+        ...freezeFill(child),
+      });
     }
   }
 

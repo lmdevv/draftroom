@@ -13,13 +13,13 @@ describe("room version", () => {
   it("adds its version to a room address and keeps the rest of it", () => {
     assert.strictEqual(
       addRoomVersion("wss://rooms.example.test/base/ws"),
-      "wss://rooms.example.test/base/ws?roomVersion=3",
+      "wss://rooms.example.test/base/ws?roomVersion=5",
     );
     assert.strictEqual(
       addRoomVersion("wss://rooms.example.test/ws?region=eu"),
-      "wss://rooms.example.test/ws?region=eu&roomVersion=3",
+      "wss://rooms.example.test/ws?region=eu&roomVersion=5",
     );
-    assert.strictEqual(parseRoomVersion("3"), ROOM_VERSION);
+    assert.strictEqual(parseRoomVersion("5"), ROOM_VERSION);
     assert.strictEqual(parseRoomVersion("99"), RoomVersion.make(99));
   });
 

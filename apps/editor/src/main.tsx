@@ -67,11 +67,15 @@ import {
   defaultShaderFill,
   editableRoots,
   isCommentThreadUnread,
+  clearAxisItemStyles,
+  hasFlexItemSizing,
+  layerItemStyles,
   newLayer,
   relativePercent,
   relativeSizing,
   shaderDefinition,
   sizingWithMode,
+  stripFlowItemStyles,
   swapPaints,
   themeClipboardMarker,
   toWorld,
@@ -107,6 +111,7 @@ import { Pages } from "./pages.tsx";
 import { PageSwitcher } from "./page-switcher.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
 import { Canvas, fresh, type ResizePreview } from "./canvas.tsx";
+import { resolvedTranslateOffset } from "./css-pixels.ts";
 import { detachBranches, freePlace, type TransferAction } from "./layer-transfer.ts";
 import {
   isOpenLinksInDesktopEnabled,
@@ -1039,14 +1044,18 @@ function Editor() {
       if ((layer.pins == null) === (mode === "flow")) continue;
       const measured = scene.byId.get(layer.id) ?? layer;
 
+      const shift = mode === "absolute" ? resolvedTranslateOffset(measured) : { x: 0, y: 0 };
+      const stripped = mode === "absolute" ? stripFlowItemStyles(layer) : undefined;
+
       const patch: Patch =
         mode === "flow"
           ? { ...freezeFill(measured), pins: null }
           : {
+              ...stripped,
               ...freezeFill(measured),
               pins: { horizontal: "start", vertical: "start" },
-              x: measured.x,
-              y: measured.y,
+              x: measured.x - shift.x,
+              y: measured.y - shift.y,
             };
 
       edits.set(layer.id, patch);
@@ -1349,10 +1358,10 @@ function Editor() {
 
     for (const layer of layers) {
       const measured = scene.byId.get(layer.id) ?? layer;
+      const container = layer.parent === null ? undefined : scene.byId.get(layer.parent);
+      const cleared = clearAxisItemStyles(layer, container?.layout?.direction, side, mode);
 
       if (mode === "relative") {
-        const container = layer.parent === null ? undefined : scene.byId.get(layer.parent);
-
         if (container === undefined) continue;
 
         const percent = relativePercent(
@@ -1362,14 +1371,18 @@ function Editor() {
           flowAxis(container, layer) !== undefined,
         );
 
-        edits.set(layer.id, { [field]: relativeSizing(percent, layer[field]) });
-      } else if (mode === "fixed" && layer[field]?.mode === "relative") {
+        edits.set(layer.id, { ...cleared, [field]: relativeSizing(percent, layer[field]) });
+      } else if (
+        mode === "fixed" &&
+        (layer[field]?.mode === "relative" || hasFlexItemSizing(layerItemStyles(layer)))
+      ) {
         edits.set(layer.id, {
+          ...cleared,
           [side]: Math.max(1, measured[side]),
           [field]: sizingWithMode(layer[field], "fixed"),
         });
       } else {
-        edits.set(layer.id, { [field]: sizingWithMode(layer[field], mode) });
+        edits.set(layer.id, { ...cleared, [field]: sizingWithMode(layer[field], mode) });
       }
     }
 

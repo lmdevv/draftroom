@@ -235,7 +235,8 @@ export function needsFittedWidth({ scene, parent, node }: Placed): boolean {
   );
 }
 
-const layered = /^(?:isolation|perspective|clip-path|mask|will-change|contain|backface)/;
+const layered =
+  /^(?:isolation|perspective|clip-path|mask|will-change|contain|backface|z-index|translate|transform)/;
 
 /** Whether CSS paints a flow child above its siblings that have no position. */
 function isRaised(layer: Layer): boolean {

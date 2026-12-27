@@ -6,6 +6,7 @@ import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
 import { memo, useContext, type ReactNode } from "react";
 import {
   dropShadows,
+  hasSizingOtherStyle,
   isShaderFill,
   typographyOf,
   type Command,
@@ -164,7 +165,8 @@ const LayerBranch = memo(function LayerBranch({
         node.widthSizing !== undefined ||
         node.heightSizing !== undefined ||
         node.pins?.horizontal === "scale" ||
-        node.pins?.vertical === "scale"
+        node.pins?.vertical === "scale" ||
+        hasSizingOtherStyle(node)
           ? true
           : undefined
       }
@@ -179,8 +181,7 @@ const LayerBranch = memo(function LayerBranch({
         ...paint,
         ...(dropShadows(node).length > 0 && plainArtboard),
         pointerEvents: node.locked || node.path ? "none" : undefined,
-        fontSize: node.fontSize,
-        fontWeight: node.bold ? 800 : 400,
+        ...(text && { fontSize: node.fontSize, fontWeight: node.bold ? 800 : 400 }),
       }}
     >
       {liveShader ? (
