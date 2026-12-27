@@ -46,7 +46,7 @@
 .color-popover {
   --cp-surface: #ffffff;
   --cp-text: #242429;
-  --cp-muted: #74747f;
+  --cp-muted: #696974;
   --cp-soft: #f4f4f7;
   --cp-soft-hover: #eaeaf0;
   --cp-line: #e4e4ea;
@@ -95,6 +95,12 @@
     --cp-tab-active-bg: #3e3e4b;
     --cp-tab-active-shadow: 0 1px 2px #00000040;
   }
+}
+
+/* Hidden without losing the focus, which returns to the picker after sampling. */
+.color-popover.is-sampling {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .cp-header {
@@ -328,6 +334,10 @@
   inset: 0;
 }
 
+.cp-compare-paint.is-mixed {
+  background: linear-gradient(135deg, #dadbe1 50%, #ffffff 50%);
+}
+
 .cp-compare-label {
   position: relative;
   z-index: 1;
@@ -524,4 +534,22 @@
 .cp-menu-check svg {
   width: 13px;
   height: 13px;
+}
+
+/* The controls go below the area where they would otherwise lose their numbers. */
+@media (max-width: 545px) {
+  .cp-body {
+    flex-wrap: wrap;
+  }
+
+  .cp-controls {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 545px), (max-height: 310px) {
+  .color-popover {
+    max-height: calc(100vh - 16px);
+    overflow-y: auto;
+  }
 }

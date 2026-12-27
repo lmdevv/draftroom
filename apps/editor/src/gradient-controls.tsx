@@ -1,7 +1,8 @@
-import { Equal } from "effect";
+import { Equal, Struct } from "effect";
 import { useRef, useState } from "react";
 import { AlignHorizontalSpaceAround, ArrowLeftRight, Minus, Plus, RotateCcw } from "lucide-react";
 import { gradientMixOf, gradientReach, type GradientBox, type GradientMix } from "@draftroom/core";
+import type { ColorPanelChange } from "./color-panel-target.ts";
 import { ColorPicker } from "./color-picker.tsx";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import {
@@ -52,11 +53,14 @@ const MIDPOINT_SNAP_PX = 2;
 
 /** Commit each stop, midpoint, mixing, or direction change in one history entry. */
 export function GradientControls({
+  slot,
   change,
   preview,
   gradient,
   size,
 }: {
+  /** The fill that holds the gradient, for the color picker. */
+  slot: { readonly id: string; readonly others: unknown };
   /** Layers with the same gradient can differ in size, so each one gets its own result. */
   change: (paint: (size: GradientBox) => Gradient, mergeKey?: string) => void;
   preview?: (paint: (size: GradientBox) => Gradient) => void;
@@ -95,7 +99,7 @@ export function GradientControls({
     );
   }
 
-  function previewStop(index: number, patch: Partial<Pick<ColorStop, "color" | "opacity">>) {
+  function previewStop(index: number, patch: ColorPanelChange) {
     if (preview === undefined) return;
     const nextStops = stops.map((stop, i) => (i === index ? { ...stop, ...patch } : stop));
     preview(() => ({ ...gradient, stops: nextStops }));
@@ -421,16 +425,18 @@ export function GradientControls({
         return (
           <div className="stop-row" key={i}>
             <ColorPicker
-              slotId={"stop:" + String(i)}
               label={name}
               value={stop.color}
-              opacity={stop.opacity}
-              onPreview={({ color, opacity }) =>
-                previewStop(i, { color, ...(opacity !== undefined && { opacity }) })
-              }
-              onCommitPaint={({ color, opacity }, mergeKey) =>
-                edit(i, { color, ...(opacity !== undefined && { opacity }) }, mergeKey)
-              }
+              panel={{
+                id: slot.id + ":stop:" + String(i),
+                opacity: stop.opacity,
+                place: {
+                  others: [slot.others, stops.toSpliced(i, 1)],
+                  settings: Struct.omit(stop, ["color", "opacity"]),
+                },
+                onPreview: (next) => previewStop(i, next),
+                onCommit: (next, mergeKey) => edit(i, next, mergeKey),
+              }}
               onCommit={(color) => edit(i, { color })}
             />
             <NumberField

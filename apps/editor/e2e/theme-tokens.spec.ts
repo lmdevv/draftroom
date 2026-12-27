@@ -45,7 +45,7 @@ async function openTokenKind(page: Page, trigger: "create" | "plus", kind: strin
   await menu.locator('[data-menu-item="' + kind + '"]').click();
 }
 
-async function setNumberField(page: Page, name: string, value: string) {
+async function enterValue(page: Page, name: string, value: string) {
   const input = field(page, name);
   await input.fill(value);
   await input.press("Enter");
@@ -91,32 +91,26 @@ test("creates all 11 token kinds from the menu, binds every bindable kind, follo
   // 1. Color (--color-*)
   await menu.locator('[data-menu-item="color"]').click();
   await field(page, "Token name").fill("accent");
-  await field(page, "Token value color").fill("#1f7a5a");
+  await enterValue(page, "Token value hex", "#1f7a5a");
   await button(page, "Save token").click();
 
   // 2. Opacity (--opacity-*)
-  await createToken(page, "plus", "opacity", "muted", () =>
-    setNumberField(page, "Token value", "60"),
-  );
+  await createToken(page, "plus", "opacity", "muted", () => enterValue(page, "Token value", "60"));
 
   // 3. Radius (--radius-*)
-  await createToken(page, "plus", "radius", "card", () =>
-    setNumberField(page, "Token value", "16"),
-  );
+  await createToken(page, "plus", "radius", "card", () => enterValue(page, "Token value", "16"));
 
   // 4. Spacing (--spacing-*)
-  await createToken(page, "plus", "spacing", "room", () =>
-    setNumberField(page, "Token value", "24"),
-  );
+  await createToken(page, "plus", "spacing", "room", () => enterValue(page, "Token value", "24"));
 
   // 5. Container (--container-*)
   await createToken(page, "plus", "container", "narrow", () =>
-    setNumberField(page, "Token value", "360"),
+    enterValue(page, "Token value", "360"),
   );
 
   // 6. Breakpoint (--breakpoint-*)
   await createToken(page, "plus", "breakpoint", "tablet", () =>
-    setNumberField(page, "Token value", "768"),
+    enterValue(page, "Token value", "768"),
   );
 
   // 7. Font family (--font-*) picked using the app's existing FontMenu
@@ -131,12 +125,12 @@ test("creates all 11 token kinds from the menu, binds every bindable kind, follo
 
   // 8. Font weight (--font-weight-*)
   await createToken(page, "plus", "fontWeight", "strong", () =>
-    setNumberField(page, "Token value", "700"),
+    enterValue(page, "Token value", "700"),
   );
 
   // 9. Font size (--text-*)
   await createToken(page, "plus", "fontSize", "headline", () =>
-    setNumberField(page, "Token value", "28"),
+    enterValue(page, "Token value", "28"),
   );
 
   // 10. Line height (--leading-*)
@@ -211,7 +205,7 @@ test("creates all 11 token kinds from the menu, binds every bindable kind, follo
 
   // Color edit + single undo/redo
   await panel(page, "Theme").locator('[data-token-kind="color"] .theme-token-main').click();
-  await field(page, "Token value color").fill("#c2410c");
+  await enterValue(page, "Token value hex", "#c2410c");
   await button(page, "Save token").click();
   await expect(card).toHaveCSS("background-color", "rgb(194, 65, 12)");
   await button(page, "Undo").click();
@@ -221,26 +215,26 @@ test("creates all 11 token kinds from the menu, binds every bindable kind, follo
 
   // Opacity edit
   await panel(page, "Theme").locator('[data-token-kind="opacity"] .theme-token-main').click();
-  await setNumberField(page, "Token value", "40");
+  await enterValue(page, "Token value", "40");
   await button(page, "Save token").click();
   await expect(badge).toHaveCSS("opacity", "0.4");
 
   // Radius edit
   await panel(page, "Theme").locator('[data-token-kind="radius"] .theme-token-main').click();
-  await setNumberField(page, "Token value", "28");
+  await enterValue(page, "Token value", "28");
   await button(page, "Save token").click();
   await expect(card).toHaveCSS("border-radius", "28px");
 
   // Spacing edit
   await panel(page, "Theme").locator('[data-token-kind="spacing"] .theme-token-main').click();
-  await setNumberField(page, "Token value", "32");
+  await enterValue(page, "Token value", "32");
   await button(page, "Save token").click();
   await expect(card.locator(":scope > .contents")).toHaveCSS("padding", "32px");
   await expect(card.locator(":scope > .contents")).toHaveCSS("row-gap", "32px");
 
   // Container edit
   await panel(page, "Theme").locator('[data-token-kind="container"] .theme-token-main').click();
-  await setNumberField(page, "Token value", "420");
+  await enterValue(page, "Token value", "420");
   await button(page, "Save token").click();
   await expect(card).toHaveCSS("width", "420px");
 
@@ -256,12 +250,12 @@ test("creates all 11 token kinds from the menu, binds every bindable kind, follo
   await expect(heading).toHaveCSS("font-family", /JetBrains Mono/);
 
   await panel(page, "Theme").locator('[data-token-kind="fontWeight"] .theme-token-main').click();
-  await setNumberField(page, "Token value", "500");
+  await enterValue(page, "Token value", "500");
   await button(page, "Save token").click();
   await expect(heading).toHaveCSS("font-weight", "500");
 
   await panel(page, "Theme").locator('[data-token-kind="fontSize"] .theme-token-main').click();
-  await setNumberField(page, "Token value", "34");
+  await enterValue(page, "Token value", "34");
   await button(page, "Save token").click();
   await expect(heading).toHaveCSS("font-size", "34px");
 
@@ -304,9 +298,9 @@ test("starter theme fills all 11 kinds without overwriting user tokens, search f
 
   // Create custom colliding tokens before running Use starter theme.
   await createToken(page, "create", "color", "Accent", async () => {
-    await field(page, "Token value color").fill("#ff0055");
+    await enterValue(page, "Token value hex", "#ff0055");
   });
-  await createToken(page, "plus", "spacing", "md", () => setNumberField(page, "Token value", "44"));
+  await createToken(page, "plus", "spacing", "md", () => enterValue(page, "Token value", "44"));
   await expect(page.getByTestId("token-count")).toHaveText("2");
 
   // Apply starter theme via the + menu.

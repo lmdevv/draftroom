@@ -13,22 +13,19 @@ import {
   type Color,
   type ColorSpace,
 } from "@draftroom/core";
-import { ColorSwatchButton, type ColorPanelChange, type ColorPanelTarget } from "./color-panel.tsx";
-import { colorPreview } from "./color-preview.ts";
+import { ColorSwatchButton } from "./color-panel.tsx";
+import type { ColorPanelTarget } from "./color-panel-target.ts";
 import "./color-picker.css";
+
+/** What a field adds to its floating picker beyond the color itself. */
+export type PaintPanel = Partial<Omit<ColorPanelTarget, "label" | "value" | "mixed">>;
 
 export type ColorPickerProps = {
   readonly label: string;
   readonly value: Color;
   readonly onCommit: (value: Color) => void;
   readonly enabled?: boolean;
-  /** Defined only for fields that own an opacity value in [0, 1]. */
-  readonly opacity?: number;
-  readonly onPreview?: (next: ColorPanelChange) => void;
-  readonly onCommitPaint?: (next: ColorPanelChange, mergeKey?: string) => void;
-  readonly slotId?: string;
-  readonly supportsWideGamut?: boolean;
-  readonly supportsOklch?: boolean;
+  readonly panel?: PaintPanel;
 };
 
 function commitCssText(raw: string, value: Color, onCommit: (value: Color) => void): boolean {
@@ -41,20 +38,15 @@ function commitCssText(raw: string, value: Color, onCommit: (value: Color) => vo
   return true;
 }
 
-function panelTargetOf(props: ColorPickerProps): ColorPanelTarget {
+function panelTargetOf({ label, value, onCommit, panel }: ColorPickerProps): ColorPanelTarget {
   return {
-    id: props.slotId ?? "color:" + props.label,
-    label: props.label,
-    value: props.value,
-    ...(props.opacity !== undefined && { opacity: props.opacity }),
-    ...(props.supportsWideGamut !== undefined && { supportsWideGamut: props.supportsWideGamut }),
-    ...(props.supportsOklch !== undefined && { supportsOklch: props.supportsOklch }),
-    ...(props.onPreview !== undefined && { onPreview: props.onPreview }),
-    onCancelPreview: () => colorPreview.clear(),
-    onCommit: (next, mergeKey) => {
-      if (props.onCommitPaint !== undefined) props.onCommitPaint(next, mergeKey);
-      else props.onCommit(next.color);
+    id: "color:" + label,
+    onCommit: ({ color }) => {
+      if (color !== undefined) onCommit(color);
     },
+    ...panel,
+    label,
+    value,
   };
 }
 

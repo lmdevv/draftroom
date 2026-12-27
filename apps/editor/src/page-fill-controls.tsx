@@ -28,23 +28,18 @@ export function PageFillControls({ page }: { readonly page: Page }): ReactElemen
       <div className="fields paint-fields">
         <ColorPicker
           key={page.id}
-          slotId={"page:" + page.id}
           label="Page"
           value={current.color}
-          opacity={current.opacity}
-          onPreview={({ color, opacity }) =>
-            colorPreview.setPageFill(page.id, { color, opacity: opacity ?? current.opacity })
-          }
-          onCommitPaint={({ color, opacity }, mergeKey) =>
-            session.pageCommand(
-              {
-                kind: "fill",
-                id: page.id,
-                fill: { color, opacity: opacity ?? current.opacity },
-              },
-              mergeKey,
-            )
-          }
+          panel={{
+            id: "page:" + page.id,
+            opacity: current.opacity,
+            onPreview: (next) => colorPreview.setPageFill({ ...current, ...next }),
+            onCommit: (next, mergeKey) =>
+              session.pageCommand(
+                { kind: "fill", id: page.id, fill: { ...current, ...next } },
+                mergeKey,
+              ),
+          }}
           onCommit={(color) =>
             session.pageCommand({
               kind: "fill",

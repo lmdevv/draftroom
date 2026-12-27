@@ -5,17 +5,19 @@ import {
   FontAxisTag,
   FontFeatureTag,
   parseOpaqueCssColor,
+  typographyOf,
   underlineBounds,
   type underlineStyles,
   type FontAxes,
   type FontFeatures,
+  type Layer,
   type TextUnderline,
   type Typography,
 } from "@draftroom/core";
 import { ColorSwatchButton } from "./color-panel.tsx";
-import { colorPreview } from "./color-preview.ts";
 import type { FontCapabilities, InspectorAxis } from "./font-inspector.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
+import { restorePaints, savePaints } from "./inspector-selection.ts";
 import { isDefaultOnOpenTypeFeature, openTypeFeatureLabel } from "./opentype-tables.ts";
 
 const isColor = Schema.is(Color);
@@ -299,6 +301,15 @@ export function TextDetailsPanel({
   );
 }
 
+/** An underline without a color of its own takes the color of its text. */
+function automaticUnderline(type: Typography): Typography {
+  const rest = Struct.omit(type.underline ?? {}, ["color"]);
+
+  return Object.keys(rest).length > 0
+    ? { ...type, underline: rest }
+    : Struct.omit(type, ["underline"]);
+}
+
 /** Dedicated Underline section with colour, thickness, offset and style in one undo step per edit. */
 export function UnderlineSection({
   typography,
@@ -306,9 +317,12 @@ export function UnderlineSection({
   read,
   preview,
   change,
+  layers,
 }: {
   readonly typography: Typography;
   readonly fallbackColor: string;
+  /** The edited layers, unless a token is edited. */
+  readonly layers?: readonly Layer[];
   readonly read: <T>(get: (type: Typography) => T) => T | undefined;
   readonly preview?: (edit: (type: Typography) => Typography) => void;
   readonly change: (edit: (type: Typography) => Typography, mergeKey?: string) => void;
@@ -338,13 +352,7 @@ export function UnderlineSection({
   }
 
   function clearColor() {
-    change((type) => {
-      const rest = Struct.omit(type.underline ?? {}, ["color"]);
-
-      return Object.keys(rest).length > 0
-        ? { ...type, underline: rest }
-        : Struct.omit(type, ["underline"]);
-    });
+    change(automaticUnderline);
   }
 
   return (
@@ -373,9 +381,31 @@ export function UnderlineSection({
               label: "Underline",
               value: colorValue,
               ...(color === undefined && { mixed: true }),
-              onPreview: ({ color: next }) => previewUnderline({ color: next }),
-              onCancelPreview: () => colorPreview.clear(),
-              onCommit: ({ color: next }, mergeKey) => commitUnderline({ color: next }, mergeKey),
+              ...(layers !== undefined && {
+                capture: () =>
+                  savePaints(layers, (layer) => {
+                    const own = typographyOf(layer).underline?.color;
+
+                    return own === undefined ? {} : { color: own };
+                  }),
+                onRestore: (saved) =>
+                  restorePaints(layers, saved, (layer, paint) => {
+                    const type = typographyOf(layer);
+
+                    return {
+                      typography:
+                        paint.color === undefined
+                          ? automaticUnderline(type)
+                          : { ...type, underline: { ...type.underline, color: paint.color } },
+                    };
+                  }),
+              }),
+              onPreview: ({ color: next }) => {
+                if (next !== undefined) previewUnderline({ color: next });
+              },
+              onCommit: ({ color: next }, mergeKey) => {
+                if (next !== undefined) commitUnderline({ color: next }, mergeKey);
+              },
             }}
           />
           <input

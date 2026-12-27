@@ -1,6 +1,7 @@
 import { ColorPicker } from "./color-picker.tsx";
 import { colorPreview } from "./color-preview.ts";
 import { newShadow, type Layer, type Shadow } from "@draftroom/core";
+import { Struct } from "effect";
 import { ArrowUp, ArrowDown, Eye, EyeOff, Minus, Plus } from "lucide-react";
 import { editLayers, layerEdits, shared } from "./inspector-selection.ts";
 import { NumberField } from "./inspector-fields.tsx";
@@ -128,22 +129,18 @@ export function ShadowControls({
                 ),
               )}
               <ColorPicker
-                slotId={"shadow:" + String(index)}
                 label={name}
                 value={shadow.color}
-                opacity={shadow.opacity}
-                onPreview={({ color, opacity }) =>
-                  previewShadows(
-                    shadows.with(index, {
-                      ...shadow,
-                      color,
-                      ...(opacity !== undefined && { opacity }),
-                    }),
-                  )
-                }
-                onCommitPaint={({ color, opacity }, mergeKey) =>
-                  change({ color, ...(opacity !== undefined && { opacity }) }, mergeKey)
-                }
+                panel={{
+                  id: "shadow:" + String(index),
+                  opacity: shadow.opacity,
+                  place: {
+                    others: shadows.toSpliced(index, 1),
+                    settings: Struct.omit(shadow, ["color", "opacity"]),
+                  },
+                  onPreview: (next) => previewShadows(shadows.with(index, { ...shadow, ...next })),
+                  onCommit: change,
+                }}
                 onCommit={(color) => change({ color })}
               />
               <NumberField

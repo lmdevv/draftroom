@@ -6,6 +6,7 @@ import { layerFlipCss, layerTransformCss, type Layer, type LayerId } from "@draf
 import { radiusStyle } from "./corners.ts";
 import { axis, type Scene } from "./geometry.ts";
 import { pinLines } from "./pin-lines.ts";
+import { usePreviewedLayer } from "./color-preview.ts";
 import { GradientHandles } from "./gradient-handles.tsx";
 import { LayoutGuides } from "./guide-overlay.tsx";
 import { TransformHandles } from "./transform-handles.tsx";
@@ -49,6 +50,11 @@ function SelectionBounds({
       ) : null}
     </span>
   );
+}
+
+/** The handles show the colors of the gradient, also while one of them is dragged. */
+function PaintHandles({ layer, index, zoom }: { layer: Layer; index: number; zoom: number }) {
+  return <GradientHandles layer={paintLayer(usePreviewedLayer(layer), index)} zoom={zoom} />;
 }
 
 /** Dashed lines from the only selected layer to the sides of its frame that hold it. */
@@ -173,7 +179,7 @@ function renderBranch(
               handles={handles === "transform"}
             />
             {!Predicate.isString(handles) ? (
-              <GradientHandles layer={paintLayer(node, handles.gradientIndex)} zoom={zoom} />
+              <PaintHandles layer={node} index={handles.gradientIndex} zoom={zoom} />
             ) : null}
           </>
         ) : null}

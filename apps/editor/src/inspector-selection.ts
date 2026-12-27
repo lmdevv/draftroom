@@ -6,6 +6,7 @@ import {
   type Typography,
 } from "@draftroom/core";
 import { Equal, Struct } from "effect";
+import type { SavedPaint, SavedPaints } from "./color-panel-target.ts";
 import { session } from "./session.ts";
 
 /** Compare only the displayed property across the items that support this field. */
@@ -48,6 +49,27 @@ export function editLayers(
   merge?: string,
 ): void {
   dispatchEdits(layerEdits(layers, patch), merge);
+}
+
+/** Remember the paint of each layer, for Previous in the color picker. */
+export function savePaints(
+  layers: readonly Layer[],
+  read: (layer: Layer) => SavedPaint,
+): SavedPaints {
+  return new Map(layers.map((layer) => [layer.id, read(layer)]));
+}
+
+/** Give each layer its remembered paint back in one undo step. */
+export function restorePaints(
+  layers: readonly Layer[],
+  saved: SavedPaints,
+  patch: (layer: Layer, paint: SavedPaint) => Patch,
+): void {
+  editLayers(layers, (layer) => {
+    const paint = saved.get(layer.id);
+
+    return paint === undefined ? {} : patch(layer, paint);
+  });
 }
 
 /** Edit the type style of each layer and keep its bold flag in step with the weight. */

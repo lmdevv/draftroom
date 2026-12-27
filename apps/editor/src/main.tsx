@@ -60,6 +60,7 @@ import {
   Magnet,
 } from "lucide-react";
 import {
+  fillIds,
   activePage,
   apply,
   type Command,
@@ -97,7 +98,6 @@ import {
 } from "@draftroom/core";
 import { ShaderMenu } from "./shader-menu.tsx";
 import { ColorPanelProvider } from "./color-panel.tsx";
-import { colorPreview } from "./color-preview.ts";
 import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
 import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
 import { ArtboardPresets } from "./artboard-presets.tsx";
@@ -306,6 +306,18 @@ function isEditing(target: EventTarget | null) {
   );
 }
 
+/** The row of the chosen fill, which others can move or remove in a room. */
+function focusedFill(
+  focus: { readonly index: number; readonly id: string | undefined } | undefined,
+  count: number,
+  names: readonly string[],
+): number | undefined {
+  if (focus === undefined) return undefined;
+  const index = focus.id === undefined ? focus.index : names.indexOf(focus.id);
+
+  return index >= 0 && index < count ? index : undefined;
+}
+
 function Editor() {
   const {
     sheet,
@@ -316,6 +328,7 @@ function Editor() {
     future,
     file: activeFile,
     directory,
+    replica: sharedReplica,
   } = useSyncExternalStore(session.subscribe, session.get);
 
   const collabState = useSyncExternalStore(collab.subscribe, collab.getSnapshot);
@@ -361,6 +374,8 @@ function Editor() {
   const [paintFocus, setPaintFocus] = useState<{
     selection: ReadonlySet<LayerId>;
     index: number;
+    /** The name of the fill in a room, where others can move it. */
+    id: string | undefined;
   }>();
 
   const [gradientSelection, setGradientSelection] = useState<ReadonlySet<LayerId> | null>(null);
@@ -1024,10 +1039,19 @@ function Editor() {
 
     if (restored === undefined) return;
     const present = new Set(session.get().sheet.layers.map((layer) => layer.id));
-    const kept = new Set(restored.filter((id) => present.has(id)));
+    const ids = restored.filter((id) => present.has(id));
+
+    // The same selection keeps its chosen fill, and an open color picker stays open.
+    const same =
+      session.get().design.activePageId === design.activePageId &&
+      ids.length === selection.size &&
+      ids.every((id) => selection.has(id));
+
+    const kept = same ? selection : new Set(ids);
     clear();
     setSelection(kept);
-    restoredSelection.current = kept;
+
+    if (!same) restoredSelection.current = kept;
   }
 
   function setAbsolute(layers: readonly Layer[], mode: "flow" | "absolute") {
@@ -1194,7 +1218,7 @@ function Editor() {
       stage === null ||
       hasActiveGesture() ||
       temporaryNavigation !== null ||
-      document.querySelector("dialog[open], :popover-open") !== null ||
+      document.querySelector("dialog[open]:not(.color-popover), :popover-open") !== null ||
       (target !== "clipboard" && !layers.some((layer) => layer.group !== true))
     )
       return;
@@ -1239,19 +1263,6 @@ function Editor() {
     });
   }
 
-  const liveColorPreview = useSyncExternalStore(colorPreview.subscribe, colorPreview.getSnapshot);
-
-  const canvasDoc = useMemo(() => {
-    if (liveColorPreview?.kind !== "layers") return sheet;
-
-    return apply(sheet, { kind: "change", edits: liveColorPreview.edits });
-  }, [sheet, liveColorPreview]);
-
-  const canvasPageFill =
-    liveColorPreview?.kind === "page" && liveColorPreview.pageId === design.activePageId
-      ? liveColorPreview.fill
-      : activePage(design).fill;
-
   const colorSelectionKey = useMemo(
     () =>
       directory.current.id +
@@ -1266,11 +1277,22 @@ function Editor() {
 
   const firstSurface = members.find((item) => item.group !== true);
 
+  const fillRecord =
+    selection.size === 1 && firstSurface !== undefined
+      ? sharedReplica?.layers[firstSurface.id]
+      : undefined;
+
+  const fillNames = fillRecord === undefined ? [] : fillIds(fillRecord);
+
   const fillIndex = firstSurface
-    ? paintFocus?.selection === selection && orderedFills(firstSurface)[paintFocus.index]
-      ? paintFocus.index
-      : primaryIndex(firstSurface)
+    ? (focusedFill(
+        paintFocus?.selection === selection ? paintFocus : undefined,
+        orderedFills(firstSurface).length,
+        fillNames,
+      ) ?? primaryIndex(firstSurface))
     : 0;
+
+  const fillName = fillNames[fillIndex];
 
   const activePaint = first && paintLayer(first, fillIndex);
 
@@ -1284,7 +1306,7 @@ function Editor() {
       : undefined;
 
   function focusPaint(index: number) {
-    setPaintFocus({ selection, index });
+    setPaintFocus({ selection, index, id: fillNames[index] });
     setGradientSelection(null);
   }
 
@@ -2744,12 +2766,7 @@ function Editor() {
       return;
     }
 
-    if (
-      e.target instanceof Element &&
-      e.target.closest("dialog.color-popover") !== null &&
-      !(command && key === "z")
-    )
-      return;
+    if (e.target instanceof Element && e.target.closest("dialog.color-popover") !== null) return;
 
     if (desktop?.shortcut(e) === true) return;
 
@@ -2987,6 +3004,7 @@ function Editor() {
     <ColorPanelProvider
       selectionKey={colorSelectionKey}
       onStartSample={beginColorSample}
+      onStep={step}
       sampling={sample !== null}
       readOnly={viewer}
     >
@@ -3474,7 +3492,7 @@ function Editor() {
           lastText={lastText}
           previewSelection={previewSelection}
           resizing={resizing}
-          pageFill={canvasPageFill}
+          pageFill={activePage(design).fill}
           working={activity?.file === activeFile ? activity.boards : undefined}
           dropImages={addImages}
           cssHost={cssHost}
@@ -3486,7 +3504,7 @@ function Editor() {
           resizeSelection={resizeSelection}
           rightClickPan={navigationPreferences.value.rightClickPan}
           openMenu={(kind, anchor, under) => setMenu({ kind, anchor, under })}
-          doc={canvasDoc}
+          doc={sheet}
           tool={
             viewer
               ? tool === "Hand"
@@ -3805,6 +3823,7 @@ function Editor() {
               active: gradientEditing,
               toggle: toggleGradient,
               index: fillIndex,
+              ...(fillName !== undefined && { id: fillName }),
               select: focusPaint,
             }}
             guides={{ shown: showGuides, setShown: setShowGuides }}

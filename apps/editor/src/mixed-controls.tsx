@@ -1,8 +1,8 @@
 import { parseOpaqueCssColor, type Color } from "@draftroom/core";
 import type { ReactElement } from "react";
-import { ColorSwatchButton, type ColorPanelChange } from "./color-panel.tsx";
-import { ColorPicker } from "./color-picker.tsx";
-import { colorPreview } from "./color-preview.ts";
+import { ColorSwatchButton } from "./color-panel.tsx";
+import type { ColorPanelTarget } from "./color-panel-target.ts";
+import { ColorPicker, type PaintPanel } from "./color-picker.tsx";
 import "./mixed-controls.css";
 
 /** A single explicit action replaces unlike lists before individual rows can be edited. */
@@ -31,20 +31,17 @@ export function ReplaceMixed({
 export function SharedColor({
   label,
   value,
+  first,
   enabled,
-  opacity,
-  slotId,
-  onPreview,
-  onCommitPaint,
+  panel,
   onCommit,
 }: {
   readonly label: string;
   readonly value: Color | undefined;
+  /** The first layer's color, where the picker starts when the layers differ. */
+  readonly first: Color;
   readonly enabled: boolean;
-  readonly opacity?: number;
-  readonly slotId?: string;
-  readonly onPreview?: (next: ColorPanelChange) => void;
-  readonly onCommitPaint?: (next: ColorPanelChange, mergeKey?: string) => void;
+  readonly panel: PaintPanel & Pick<ColorPanelTarget, "id" | "onCommit">;
   readonly onCommit: (color: Color) => void;
 }): ReactElement {
   if (value !== undefined)
@@ -53,10 +50,7 @@ export function SharedColor({
         label={label}
         enabled={enabled}
         value={value}
-        {...(opacity !== undefined && { opacity })}
-        {...(slotId !== undefined && { slotId })}
-        {...(onPreview !== undefined && { onPreview })}
-        {...(onCommitPaint !== undefined && { onCommitPaint })}
+        panel={panel}
         onCommit={onCommit}
       />
     );
@@ -66,19 +60,7 @@ export function SharedColor({
       <ColorSwatchButton
         ariaLabel={label + " color"}
         title="Mixed"
-        target={{
-          id: slotId ?? "mixed:" + label,
-          label,
-          value: "#000000",
-          mixed: true,
-          ...(opacity !== undefined && { opacity }),
-          ...(onPreview !== undefined && { onPreview }),
-          onCancelPreview: () => colorPreview.clear(),
-          onCommit: (next, mergeKey) => {
-            if (onCommitPaint !== undefined) onCommitPaint(next, mergeKey);
-            else onCommit(next.color);
-          },
-        }}
+        target={{ ...panel, label, value: first, mixed: true }}
       />
       <input
         aria-label={label + " hex"}

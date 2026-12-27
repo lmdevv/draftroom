@@ -290,6 +290,7 @@ function TypeFields({
         typography={typography}
         fallbackColor={fallbackColor}
         {...(layers !== undefined && {
+          layers,
           preview: (edit) =>
             colorPreview.setLayers(
               layerEdits(layers, (layer) => {

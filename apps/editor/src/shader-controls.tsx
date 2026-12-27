@@ -16,7 +16,6 @@ import {
   type ShaderParamValue,
 } from "@draftroom/core";
 import { ColorSwatchButton } from "./color-panel.tsx";
-import { colorPreview } from "./color-preview.ts";
 import { imageTypes, readImage } from "./import-image.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import { onShaderAssetReady, shaderImageError } from "./shader-gl.ts";
@@ -87,10 +86,13 @@ function matchingPresetName(shader: ShaderFill): string {
  * directly from `shaderDefinition(shader.kind)` with one undo step per committed edit.
  */
 export function ShaderControls({
+  slot,
   shader,
   preview,
   apply,
 }: {
+  /** The fill that holds the shader, for the color picker. */
+  readonly slot: { readonly id: string; readonly others: unknown };
   readonly shader: ShaderFill;
   readonly preview?: (next: ShaderFill) => void;
   readonly apply: (next: ShaderFill, mergeKey?: string) => void;
@@ -232,14 +234,17 @@ export function ShaderControls({
                 ariaLabel={ariaLabel}
                 title={hex}
                 target={{
-                  id: "shader-param:" + param.key,
+                  id: [slot.id, shader.kind, param.key].join(":"),
                   label: ariaLabel,
                   value: rgb,
-                  supportsWideGamut: false,
-                  supportsOklch: false,
-                  onPreview: ({ color }) => previewParam(param.key, color),
-                  onCancelPreview: () => colorPreview.clear(),
-                  onCommit: ({ color }, mergeKey) => setParam(param.key, color, mergeKey),
+                  hexOnly: true,
+                  place: { others: slot.others, settings: null },
+                  onPreview: ({ color }) => {
+                    if (color !== undefined) previewParam(param.key, color);
+                  },
+                  onCommit: ({ color }, mergeKey) => {
+                    if (color !== undefined) setParam(param.key, color, mergeKey);
+                  },
                 }}
               />
               <span>{param.label}</span>
@@ -431,14 +436,17 @@ export function ShaderControls({
                     ariaLabel={"Shader color " + number}
                     title={hex}
                     target={{
-                      id: "shader-color:" + number,
+                      id: [slot.id, shader.kind, "color", number].join(":"),
                       label: "Shader color " + number,
                       value: hex.slice(0, 7),
-                      supportsWideGamut: false,
-                      supportsOklch: false,
-                      onPreview: ({ color }) => previewColor(index, color),
-                      onCancelPreview: () => colorPreview.clear(),
-                      onCommit: ({ color }, mergeKey) => setColor(index, color, mergeKey),
+                      hexOnly: true,
+                      place: { others: [slot.others, colors.toSpliced(index, 1)], settings: null },
+                      onPreview: ({ color }) => {
+                        if (color !== undefined) previewColor(index, color);
+                      },
+                      onCommit: ({ color }, mergeKey) => {
+                        if (color !== undefined) setColor(index, color, mergeKey);
+                      },
                     }}
                   />
                   <span>{hex.slice(1).toUpperCase()}</span>

@@ -274,7 +274,7 @@ test("per-fill Multiply blends within the layer only, matches PNG, keeps mode ac
   const chip = page.locator('[data-name="Chip"]');
   await chip.click();
   await button(page, "Add fill").click();
-  await field(page, "Color").fill("#ff8080");
+  await change(page, "Fill hex", "#ff8080");
   await expect(rows(page)).toHaveCount(2);
 
   // Only non-bottom fills have the blend mode drop button.
@@ -415,7 +415,7 @@ test("per-fill Multiply blends within the layer only, matches PNG, keeps mode ac
   });
   const headline = page.locator('[data-name="Headline"]');
   await button(page, "Add fill").click();
-  await field(page, "Color").fill("#ff8080");
+  await change(page, "Fill hex", "#ff8080");
   await button(page, "Blend mode for fill 1").click();
   await page
     .getByRole("menu", { name: "Fill 1 blend mode" })
@@ -490,9 +490,9 @@ test("only fills above the lowest visible one offer a blend mode, and Normal twi
 }) => {
   const menu = page.getByRole("menu", { name: "Fill 2 blend mode" });
   await button(page, "Add fill").click();
-  await field(page, "Color").fill("#ff8080");
+  await change(page, "Fill hex", "#ff8080");
   await button(page, "Add fill").click();
-  await field(page, "Color").fill("#80c0ff");
+  await change(page, "Fill hex", "#80c0ff");
   await button(page, "Move fill 3 up").click();
   await expect(button(page, "Blend mode for fill 1")).toBeVisible();
   await expect(button(page, "Blend mode for fill 2")).toBeVisible();
@@ -503,7 +503,7 @@ test("only fills above the lowest visible one offer a blend mode, and Normal twi
   await button(page, "Undo").click();
   await button(page, "Tidepool").click();
   await button(page, "Edit fill 3").click();
-  await expect(field(page, "Color")).toHaveValue("#245678");
+  await expect(field(page, "Fill hex")).toHaveValue("#245678");
   await button(page, "Redo").click();
   await button(page, "Tidepool").click();
 

@@ -3,6 +3,7 @@ import { toSrgbHex, type Color } from "./color.ts";
 import type { Patch } from "./index.ts";
 import {
   isShaderFill,
+  type BorderEdge,
   type ColorToken,
   type Fill,
   type FillPaint,
@@ -19,6 +20,10 @@ export type SelectionColorEntry = {
   readonly color: Color;
   readonly layerCount: number;
   readonly tokenNames: readonly string[];
+  /** Every place that has this color. A place keeps its name when its color changes. */
+  readonly uses: ReadonlySet<string>;
+  /** Whether these are the uses that the caller asked to keep apart. */
+  readonly held: boolean;
 };
 
 function colorKey(color: string): string {
@@ -80,307 +85,251 @@ export function selectionColorScope(
   return result;
 }
 
-type Bucket = {
-  readonly color: Color;
-  readonly layers: Set<LayerId>;
-  readonly tokenNames: Set<string>;
-};
+type Border = NonNullable<Layer["border"]>;
 
-function recordPaintColors(
-  fill: Fill,
-  layerId: LayerId,
-  add: (color: Color, layerId: LayerId, tokenName?: string) => void,
-  tokenName?: string,
-) {
-  if (Predicate.isString(fill)) {
-    add(fill, layerId, tokenName);
+type Visit = (color: Color, place: string) => Color;
 
-    return;
-  }
+function visitFill(fill: Fill, place: string, visit: Visit): Fill {
+  if (Predicate.isString(fill)) return visit(fill, place);
 
   if (isGradient(fill)) {
-    for (const stop of fill.stops) add(stop.color, layerId);
+    const stops = fill.stops.map((stop, index) => {
+      const color = visit(stop.color, place + "/stop/" + String(index));
 
-    return;
+      return color === stop.color ? stop : { ...stop, color };
+    });
+
+    return stops.some((stop, index) => stop !== fill.stops[index]) ? { ...fill, stops } : fill;
   }
 
-  if (isShaderFill(fill)) {
-    const values = [
-      ...(fill.colors ?? []),
-      ...shaderColorKeys(fill).map((key) => fill.params[key]),
-    ];
+  if (!isShaderFill(fill)) return fill;
 
-    for (const value of values) {
-      const color = shaderColor(value);
+  const recolor = (value: string, name: string) => {
+    const color = shaderColor(value);
 
-      if (color !== undefined) add(color, layerId);
-    }
+    if (color === undefined) return value;
+    const next = visit(color, place + "/shader/" + name);
+
+    return next === color ? value : toSrgbHex(next) + value.slice(opaqueLength);
+  };
+
+  const colors = fill.colors?.map((value, index) => recolor(value, String(index)));
+  const params = { ...fill.params };
+
+  for (const key of shaderColorKeys(fill)) {
+    const value = params[key];
+
+    if (Predicate.isString(value)) params[key] = recolor(value, key);
   }
+
+  const changed =
+    shaderColorKeys(fill).some((key) => params[key] !== fill.params[key]) ||
+    (colors ?? []).some((color, index) => color !== fill.colors?.[index]);
+
+  if (!changed) return fill;
+
+  return colors === undefined ? { ...fill, params } : { ...fill, params, colors };
 }
 
-/** List every distinct color used across fills, gradients, borders, outlines, shadows, text and runs. */
+function visitStack(paints: readonly FillPaint[], place: string, visit: Visit) {
+  const next = paints.map((paint, index) => {
+    if (!paint.fillEnabled) return paint;
+    const fill = visitFill(paint.fill, place + "/" + String(index), visit);
+
+    return fill === paint.fill ? paint : { ...paint, fill };
+  });
+
+  return next.some((paint, index) => paint !== paints[index]) ? next : paints;
+}
+
+function visitBorder(border: Border, visit: Visit): Border {
+  const tint = (edge: BorderEdge, side: string) =>
+    edgeVisible(edge) ? visit(edge.color, "border/" + side) : edge.color;
+
+  const color = tint(border, "top");
+  const next = color === border.color ? border : { ...border, color };
+
+  if (border.sides === undefined) return next;
+  const { sides } = border;
+  const right = tint(sides.right, "right");
+  const bottom = tint(sides.bottom, "bottom");
+  const left = tint(sides.left, "left");
+
+  if (right === sides.right.color && bottom === sides.bottom.color && left === sides.left.color)
+    return next;
+
+  return {
+    ...next,
+    sides: {
+      right: { ...sides.right, color: right },
+      bottom: { ...sides.bottom, color: bottom },
+      left: { ...sides.left, color: left },
+    },
+  };
+}
+
+/** Visit every visible color of a layer in the order they are listed, and collect the changes. */
+function visitLayer(layer: Layer, visit: Visit): Patch | undefined {
+  if (layer.group === true || layer.hidden || layer.locked) return undefined;
+  let patch: Patch = {};
+
+  if (layer.fillEnabled !== false) {
+    const fill = visitFill(layer.fill, "fill", visit);
+
+    if (fill !== layer.fill) patch = { ...patch, fill };
+  }
+
+  if (layer.fillStack !== undefined) {
+    const above = visitStack(layer.fillStack.above, "above", visit);
+    const below = visitStack(layer.fillStack.below, "below", visit);
+
+    if (above !== layer.fillStack.above || below !== layer.fillStack.below)
+      patch = { ...patch, fillStack: { above, below } };
+  }
+
+  const border = visibleStroke(layer.border);
+
+  if (border !== undefined) {
+    const next = visitBorder(border, visit);
+
+    if (next !== border) patch = { ...patch, border: next };
+  }
+
+  if (layer.kind === "Text") {
+    const stroke = visibleStroke(layer.textStroke);
+
+    if (stroke !== undefined) {
+      const color = visit(stroke.color, "text-stroke");
+
+      if (color !== stroke.color) patch = { ...patch, textStroke: { ...stroke, color } };
+    }
+
+    const runs = layer.runs?.map((run) => {
+      if (run.color === undefined) return run;
+      const color = visit(run.color, "run/" + String(run.start) + "-" + String(run.end));
+
+      return color === run.color ? run : { ...run, color };
+    });
+
+    if (runs?.some((run, index) => run !== layer.runs?.[index]) === true)
+      patch = { ...patch, runs };
+    const underline = visibleUnderlineColor(layer);
+
+    if (underline !== undefined) {
+      const color = visit(underline, "underline");
+      const type = typographyOf(layer);
+
+      if (color !== underline)
+        patch = { ...patch, typography: { ...type, underline: { ...type.underline, color } } };
+    }
+  }
+
+  const outline = visibleOutline(layer.outline);
+
+  if (outline !== undefined) {
+    const color = visit(outline.color, "outline");
+
+    if (color !== outline.color) patch = { ...patch, outline: { ...outline, color } };
+  }
+
+  const shadows = layer.shadows?.map((shadow, index) => {
+    if (!shadow.visible) return shadow;
+    const color = visit(shadow.color, "shadow/" + String(index));
+
+    return color === shadow.color ? shadow : { ...shadow, color };
+  });
+
+  if (shadows?.some((shadow, index) => shadow !== layer.shadows?.[index]) === true)
+    patch = { ...patch, shadows };
+
+  return Object.keys(patch).length > 0 ? patch : undefined;
+}
+
+const useKey = (layer: Layer, place: string) => layer.id + "/" + place;
+
+/** The name of the use that a layer's own fill has in {@link SelectionColorEntry}. */
+export function ownFillUse(id: LayerId): string {
+  return id + "/fill";
+}
+
+type Use = { readonly key: string; readonly layerId: LayerId; readonly token: string | undefined };
+
+function entryOf(color: Color, uses: readonly Use[], held: boolean): SelectionColorEntry {
+  const names = uses.flatMap(({ token }) => (token === undefined ? [] : [token]));
+
+  return {
+    color,
+    layerCount: new Set(uses.map(({ layerId }) => layerId)).size,
+    tokenNames: Array.from(new Set(names)),
+    uses: new Set(uses.map(({ key }) => key)),
+    held,
+  };
+}
+
+/**
+ * List every distinct color used across fills, gradients, borders, outlines, shadows, text and runs.
+ *
+ * `held` names uses that stay in an entry of their own, also when another use has the same color.
+ * They stop being held once they no longer share one color.
+ */
 export function collectSelectionColors(
   layers: readonly Layer[],
   tokens?: readonly ColorToken[],
+  held: ReadonlySet<string> = new Set(),
 ): readonly SelectionColorEntry[] {
   const tokenById = new Map((tokens ?? []).map((token) => [token.id, token.name]));
-  const buckets = new Map<string, Bucket>();
-
-  function add(color: Color, layerId: LayerId, tokenName?: string) {
-    const key = colorKey(color);
-    let bucket = buckets.get(key);
-
-    if (bucket === undefined) {
-      bucket = { color, layers: new Set(), tokenNames: new Set() };
-      buckets.set(key, bucket);
-    }
-
-    bucket.layers.add(layerId);
-
-    if (tokenName !== undefined) bucket.tokenNames.add(tokenName);
-  }
+  const buckets = new Map<string, { readonly color: Color; readonly uses: Use[] }>();
 
   for (const layer of layers) {
-    if (layer.group === true || layer.hidden || layer.locked) continue;
+    const fillToken = layer.fillToken === undefined ? undefined : tokenById.get(layer.fillToken);
+    const solid = Predicate.isString(layer.fill);
 
-    if (layer.fillEnabled !== false) {
-      const tokenName = layer.fillToken === undefined ? undefined : tokenById.get(layer.fillToken);
+    visitLayer(layer, (color, place) => {
+      const bucket = buckets.get(colorKey(color)) ?? { color, uses: [] };
+      buckets.set(colorKey(color), bucket);
+      bucket.uses.push({
+        key: useKey(layer, place),
+        layerId: layer.id,
+        token: solid && place === "fill" ? fillToken : undefined,
+      });
 
-      recordPaintColors(layer.fill, layer.id, add, tokenName);
-    }
-
-    if (layer.fillStack !== undefined) {
-      for (const paint of [...layer.fillStack.above, ...layer.fillStack.below]) {
-        if (paint.fillEnabled) recordPaintColors(paint.fill, layer.id, add);
-      }
-    }
-
-    const border = visibleStroke(layer.border);
-
-    if (border !== undefined) {
-      if (border.sides === undefined || edgeVisible(border)) add(border.color, layer.id);
-
-      if (border.sides !== undefined) {
-        for (const edge of [border.sides.right, border.sides.bottom, border.sides.left]) {
-          if (edgeVisible(edge)) add(edge.color, layer.id);
-        }
-      }
-    }
-
-    if (layer.kind === "Text") {
-      const textStroke = visibleStroke(layer.textStroke);
-
-      if (textStroke !== undefined) add(textStroke.color, layer.id);
-
-      for (const run of layer.runs ?? []) {
-        if (run.color !== undefined) add(run.color, layer.id);
-      }
-
-      const underline = visibleUnderlineColor(layer);
-
-      if (underline !== undefined) add(underline, layer.id);
-    }
-
-    const outline = visibleOutline(layer.outline);
-
-    if (outline !== undefined) add(outline.color, layer.id);
-
-    for (const shadow of layer.shadows ?? []) {
-      if (shadow.visible) add(shadow.color, layer.id);
-    }
+      return color;
+    });
   }
 
-  return Array.from(buckets.values(), ({ color, layers: owners, tokenNames }) => ({
-    color,
-    layerCount: owners.size,
-    tokenNames: Array.from(tokenNames),
-  })).toSorted((left, right) => right.layerCount - left.layerCount);
-}
+  return Array.from(buckets.values())
+    .flatMap(({ color, uses }) => {
+      const kept = uses.filter(({ key }) => held.has(key));
+      const rest = uses.filter(({ key }) => !held.has(key));
 
-function replaceInFill(fill: Fill, targetKey: string, nextColor: Color): Fill | undefined {
-  if (Predicate.isString(fill)) {
-    return colorKey(fill) === targetKey ? nextColor : undefined;
-  }
+      if (kept.length === 0 || kept.length < held.size) return [entryOf(color, uses, false)];
 
-  if (isGradient(fill)) {
-    const stops = fill.stops.map((stop) =>
-      colorKey(stop.color) === targetKey ? { ...stop, color: nextColor } : stop,
-    );
+      const own = entryOf(color, kept, true);
 
-    return stops.some((stop, index) => stop !== fill.stops[index]) ? { ...fill, stops } : undefined;
-  }
-
-  if (isShaderFill(fill)) {
-    const hex = toSrgbHex(nextColor);
-    const params = { ...fill.params };
-
-    const replace = (value: string) => {
-      const color = shaderColor(value);
-
-      return color === undefined || colorKey(color) !== targetKey
-        ? value
-        : hex + value.slice(opaqueLength);
-    };
-
-    for (const key of shaderColorKeys(fill)) {
-      const value = params[key];
-
-      if (Predicate.isString(value)) params[key] = replace(value);
-    }
-
-    const colors = fill.colors?.map(replace);
-
-    const changed =
-      shaderColorKeys(fill).some((key) => params[key] !== fill.params[key]) ||
-      (colors ?? []).some((color, index) => color !== fill.colors?.[index]);
-
-    if (!changed) return undefined;
-
-    return colors === undefined ? { ...fill, params } : { ...fill, params, colors };
-  }
-
-  return undefined;
-}
-
-function replaceInStack(
-  paints: readonly FillPaint[],
-  targetKey: string,
-  nextColor: Color,
-): readonly FillPaint[] | undefined {
-  const updated = paints.map((paint) => {
-    if (!paint.fillEnabled) return paint;
-    const nextFill = replaceInFill(paint.fill, targetKey, nextColor);
-
-    return nextFill === undefined ? paint : { ...paint, fill: nextFill };
-  });
-
-  return updated.some((paint, index) => paint !== paints[index]) ? updated : undefined;
+      return rest.length === 0 ? [own] : [own, entryOf(color, rest, false)];
+    })
+    .toSorted((left, right) => right.layerCount - left.layerCount);
 }
 
 /**
  * Build a single atomic change map replacing every visible use of `from` with `to`
- * across the given selection scope.
+ * across the given selection scope, or only the given uses of it.
  */
 export function replaceSelectionColor(
   layers: readonly Layer[],
   from: Color,
   to: Color,
+  uses?: ReadonlySet<string>,
 ): ReadonlyMap<LayerId, Patch> {
   const edits = new Map<LayerId, Patch>();
-  const targetKey = colorKey(from);
+  const target = colorKey(from);
 
-  if (targetKey === colorKey(to)) return edits;
+  if (target === colorKey(to)) return edits;
 
   for (const layer of layers) {
-    if (layer.group === true || layer.hidden || layer.locked) continue;
-    let patch: Patch | undefined;
-
-    const assign = (update: Patch) => {
-      patch = patch === undefined ? update : { ...patch, ...update };
-    };
-
-    if (layer.fillEnabled !== false) {
-      const nextFill = replaceInFill(layer.fill, targetKey, to);
-
-      if (nextFill !== undefined) assign({ fill: nextFill });
-    }
-
-    if (layer.fillStack !== undefined) {
-      const above = replaceInStack(layer.fillStack.above, targetKey, to);
-      const below = replaceInStack(layer.fillStack.below, targetKey, to);
-
-      if (above !== undefined || below !== undefined) {
-        assign({
-          fillStack: {
-            above: above ?? layer.fillStack.above,
-            below: below ?? layer.fillStack.below,
-          },
-        });
-      }
-    }
-
-    const border = visibleStroke(layer.border);
-
-    if (border !== undefined) {
-      let borderChanged = false;
-      let nextBorder = border;
-
-      if (
-        (border.sides === undefined || edgeVisible(border)) &&
-        colorKey(border.color) === targetKey
-      ) {
-        borderChanged = true;
-        nextBorder = { ...nextBorder, color: to };
-      }
-
-      if (border.sides !== undefined) {
-        const right =
-          edgeVisible(border.sides.right) && colorKey(border.sides.right.color) === targetKey
-            ? { ...border.sides.right, color: to }
-            : border.sides.right;
-
-        const bottom =
-          edgeVisible(border.sides.bottom) && colorKey(border.sides.bottom.color) === targetKey
-            ? { ...border.sides.bottom, color: to }
-            : border.sides.bottom;
-
-        const left =
-          edgeVisible(border.sides.left) && colorKey(border.sides.left.color) === targetKey
-            ? { ...border.sides.left, color: to }
-            : border.sides.left;
-
-        if (
-          right !== border.sides.right ||
-          bottom !== border.sides.bottom ||
-          left !== border.sides.left
-        ) {
-          borderChanged = true;
-          nextBorder = { ...nextBorder, sides: { right, bottom, left } };
-        }
-      }
-
-      if (borderChanged) assign({ border: nextBorder });
-    }
-
-    if (layer.kind === "Text") {
-      const textStroke = visibleStroke(layer.textStroke);
-
-      if (textStroke !== undefined && colorKey(textStroke.color) === targetKey) {
-        assign({ textStroke: { ...textStroke, color: to } });
-      }
-
-      const underline = visibleUnderlineColor(layer);
-
-      if (underline !== undefined && colorKey(underline) === targetKey) {
-        const type = typographyOf(layer);
-        assign({ typography: { ...type, underline: { ...type.underline, color: to } } });
-      }
-
-      if (layer.runs !== undefined) {
-        const nextRuns = layer.runs.map((run) =>
-          run.color !== undefined && colorKey(run.color) === targetKey
-            ? { ...run, color: to }
-            : run,
-        );
-
-        if (nextRuns.some((run, index) => run !== layer.runs?.[index])) assign({ runs: nextRuns });
-      }
-    }
-
-    const outline = visibleOutline(layer.outline);
-
-    if (outline !== undefined && colorKey(outline.color) === targetKey) {
-      assign({ outline: { ...outline, color: to } });
-    }
-
-    if (layer.shadows !== undefined) {
-      const nextShadows = layer.shadows.map((shadow) =>
-        shadow.visible && colorKey(shadow.color) === targetKey ? { ...shadow, color: to } : shadow,
-      );
-
-      if (nextShadows.some((shadow, index) => shadow !== layer.shadows?.[index]))
-        assign({ shadows: nextShadows });
-    }
+    const patch = visitLayer(layer, (color, place) =>
+      colorKey(color) === target && uses?.has(useKey(layer, place)) !== false ? to : color,
+    );
 
     if (patch !== undefined) edits.set(layer.id, patch);
   }

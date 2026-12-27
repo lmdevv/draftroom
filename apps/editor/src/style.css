@@ -420,6 +420,9 @@ main[data-interface="hidden"] {
   background-color: #f3f3f6;
   background-image: radial-gradient(circle, #d9d9e1 0.8px, transparent 1px);
 }
+.stage[data-page-preview] {
+  background: var(--page-preview) !important;
+}
 .camera {
   position: absolute;
   left: 0;

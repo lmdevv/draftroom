@@ -327,20 +327,102 @@ test("supports keyboard sliders with merged arrow undo, closes on selection chan
   await expect(dialog(page)).toHaveAttribute("aria-label", "Stop 2 color picker");
 });
 
-test("captures visual screenshots of both tabs in light and dark modes", async ({ page }, info) => {
+/** The text in the picker that is cut off or has less contrast than WCAG AA asks for. */
+function unreadable(page: Page) {
+  return dialog(page).evaluate((panel) => {
+    const context = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+
+    if (context === null) throw new Error("Missing canvas context");
+
+    // The WCAG luminance of colors that are painted from the back to the front.
+    const luminance = (colors: readonly string[]) => {
+      context.fillStyle = "#ffffff";
+      context.fillRect(0, 0, 1, 1);
+
+      for (const color of colors) {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+      }
+
+      const [red = 0, green = 0, blue = 0] = Array.from(
+        context.getImageData(0, 0, 1, 1).data,
+        (value) => (value <= 10 ? value / 255 / 12.92 : ((value / 255 + 0.055) / 1.055) ** 2.4),
+      );
+
+      return 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    };
+
+    const backgrounds = (element: Element | null): readonly string[] =>
+      element === null
+        ? []
+        : [...backgrounds(element.parentElement), getComputedStyle(element).backgroundColor];
+
+    return [...panel.querySelectorAll("button, input, span, output")].flatMap((element) => {
+      const editable = element instanceof HTMLInputElement && element.type !== "range";
+
+      const text = editable
+        ? element.value
+        : element.childElementCount === 0 && element.textContent;
+
+      // The names on the color swatches lie on the edited color itself.
+      if (text === false || text === "" || element.closest(".cp-compare") !== null) return [];
+
+      const behind = backgrounds(element);
+      const front = luminance([...behind, getComputedStyle(element).color]);
+      const back = luminance(behind);
+      const contrast = (Math.max(front, back) + 0.05) / (Math.min(front, back) + 0.05);
+      const cut = element.scrollWidth > element.clientWidth + 1 && element.clientWidth > 0;
+
+      return cut || contrast < 4.5 ? [text + " " + contrast.toFixed(1) + (cut ? " cut" : "")] : [];
+    });
+  });
+}
+
+const brightness = (page: Page) =>
+  dialog(page).evaluate((panel) => {
+    const context = document.createElement("canvas").getContext("2d");
+
+    if (context === null) throw new Error("Missing canvas context");
+    context.fillStyle = getComputedStyle(panel).backgroundColor;
+    context.fillRect(0, 0, 1, 1);
+
+    return context.getImageData(0, 0, 1, 1).data[0] ?? 0;
+  });
+
+test("is readable beside the inspector in both tabs and both color schemes", async ({
+  page,
+}, info) => {
   await page.setViewportSize({ width: 1120, height: 680 });
   await button(page, "Iris").click();
   await page.getByRole("button", { name: "Color", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
 
-  await pickerTab(page, "sRGB").click();
-  await page.screenshot({ path: info.outputPath("color-picker-srgb-light.png") });
-  await pickerTab(page, "Display P3").click();
-  await page.screenshot({ path: info.outputPath("color-picker-p3-light.png") });
+  for (const [scheme, tab, name] of [
+    ["light", "sRGB", "srgb-light"],
+    ["light", "Display P3", "p3-light"],
+    ["dark", "sRGB", "srgb-dark"],
+    ["dark", "Display P3", "p3-dark"],
+  ] as const) {
+    // oxlint-disable-next-line no-await-in-loop -- One page shows the four looks in turn.
+    await test.step(name, async () => {
+      await page.emulateMedia({ colorScheme: scheme });
+      await pickerTab(page, tab).click();
+      await expect(pickerTab(page, tab)).toHaveAttribute("aria-selected", "true");
+      await expect(dialog(page).getByLabel(tab + " red", { exact: true })).toBeVisible();
 
-  await page.emulateMedia({ colorScheme: "dark" });
-  await pickerTab(page, "sRGB").click();
-  await page.screenshot({ path: info.outputPath("color-picker-srgb-dark.png") });
-  await pickerTab(page, "Display P3").click();
-  await page.screenshot({ path: info.outputPath("color-picker-p3-dark.png") });
+      if (scheme === "light") expect(await brightness(page)).toBeGreaterThan(200);
+      else expect(await brightness(page)).toBeLessThan(80);
+      expect(await unreadable(page)).toEqual([]);
+
+      const [panel, side] = await Promise.all([
+        dialog(page).boundingBox(),
+        page.locator("aside.right").boundingBox(),
+      ]);
+
+      expect(panel?.y).toBeGreaterThanOrEqual(0);
+      expect((panel?.y ?? 0) + (panel?.height ?? Infinity)).toBeLessThanOrEqual(680);
+      expect((panel?.x ?? 0) + (panel?.width ?? Infinity)).toBeLessThanOrEqual(side?.x ?? 0);
+      await page.screenshot({ path: info.outputPath("color-picker-" + name + ".png") });
+    });
+  }
 });

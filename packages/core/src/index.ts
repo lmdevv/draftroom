@@ -165,6 +165,7 @@ export { pasteAtTargets, type PasteMode } from "./paste-at.ts";
 export {
   selectionColorScope,
   collectSelectionColors,
+  ownFillUse,
   replaceSelectionColor,
   type SelectionColorEntry,
 } from "./selection-colors.ts";

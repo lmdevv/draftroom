@@ -1,39 +1,56 @@
-import { assert, it } from "vitest";
-import { LayerId, PageId } from "@draftroom/core";
+import { afterEach, assert, it } from "vitest";
+import { LayerId } from "@draftroom/core";
 import { colorPreview } from "./color-preview.ts";
 
-it("publishes and clears transient layer and page previews without touching document history", () => {
-  const notifications: number[] = [];
+const first = LayerId.make("first");
 
-  const unsubscribe = colorPreview.subscribe(() => {
-    notifications.push(notifications.length + 1);
+const second = LayerId.make("second");
+
+afterEach(colorPreview.clear);
+
+function countCalls(subscribe: (listener: () => void) => () => void) {
+  const calls = { count: 0 };
+
+  const stop = subscribe(() => {
+    calls.count += 1;
   });
 
-  try {
-    colorPreview.clear();
-    assert.isNull(colorPreview.getSnapshot());
+  return { calls, stop };
+}
 
-    const layerId = LayerId.make("swatch");
-    colorPreview.setLayers(new Map([[layerId, { fill: "#123456" }]]));
-    const layerSnap = colorPreview.getSnapshot();
-    assert.strictEqual(layerSnap?.kind, "layers");
+it("tells only the layers whose preview changed", () => {
+  const one = countCalls((listener) => colorPreview.subscribeLayer(first, listener));
+  const two = countCalls((listener) => colorPreview.subscribeLayer(second, listener));
+  const page = countCalls(colorPreview.subscribePage);
+  const kept = { fill: "#123456" };
 
-    if (layerSnap?.kind === "layers")
-      assert.strictEqual(layerSnap.edits.get(layerId)?.fill, "#123456");
+  colorPreview.setLayers(new Map([[first, kept]]));
+  assert.deepEqual(colorPreview.layer(first), kept);
+  colorPreview.setLayers(
+    new Map([
+      [first, kept],
+      [second, { fill: "#654321" }],
+    ]),
+  );
+  assert.deepEqual([one.calls.count, two.calls.count, page.calls.count], [1, 1, 0]);
 
-    const pageId = PageId.make("page-1");
-    colorPreview.setPageFill(pageId, { color: "#abcdef", opacity: 0.5 });
-    const pageSnap = colorPreview.getSnapshot();
-    assert.strictEqual(pageSnap?.kind, "page");
+  colorPreview.clear();
+  assert.isUndefined(colorPreview.layer(first));
+  colorPreview.clear();
+  assert.deepEqual([one.calls.count, two.calls.count], [2, 2]);
 
-    if (pageSnap?.kind === "page")
-      assert.deepEqual(pageSnap.fill, { color: "#abcdef", opacity: 0.5 });
+  one.stop();
+  two.stop();
+  page.stop();
+  colorPreview.setLayers(new Map([[first, kept]]));
+  assert.strictEqual(one.calls.count, 2);
+});
 
-    colorPreview.clear();
-    assert.isNull(colorPreview.getSnapshot());
-    assert.strictEqual(notifications.length, 3);
-  } finally {
-    unsubscribe();
-    colorPreview.clear();
-  }
+it("shows either layers or the page", () => {
+  colorPreview.setLayers(new Map([[first, { fill: "#123456" }]]));
+  colorPreview.setPageFill({ color: "#abcdef", opacity: 0.5 });
+  assert.isUndefined(colorPreview.layer(first));
+  assert.deepEqual(colorPreview.pageFill(), { color: "#abcdef", opacity: 0.5 });
+  colorPreview.setLayers(new Map([[second, { fill: "#123456" }]]));
+  assert.isUndefined(colorPreview.pageFill());
 });
