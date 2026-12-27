@@ -18,6 +18,7 @@ import {
   type LinkTarget,
 } from "./deep-link.ts";
 import { desktopKey } from "./desktop-access.ts";
+import { isAddressSyncHistoryState } from "./address-sync.ts";
 import type { Directory, FileId } from "./file-directory.ts";
 import { session } from "./session.ts";
 
@@ -53,6 +54,8 @@ export type DeepLinkActions = {
   readonly copyPageLink: (pageId: PageId) => void;
   readonly copyLayerLink: (layerId: LayerId, pageId?: PageId) => void;
   readonly copyCommentLink: (threadId: CommentThreadId, pageId: PageId) => void;
+  /** True while a startup or followed link is still resolving. */
+  readonly pending: boolean;
 };
 
 /**
@@ -87,6 +90,7 @@ export function useDeepLink({
   const roomConnected = room?.connected ?? true;
   const roomOffline = room?.offline ?? false;
   const source = useRef<LinkSource>("startup");
+  const keepReloadCamera = useRef(isAddressSyncHistoryState(window.history.state));
   const reportedOffline = useRef<LinkTarget | null>(null);
 
   const [pending, setPending] = useState<LinkTarget | null>(
@@ -95,6 +99,7 @@ export function useDeepLink({
 
   useEffect(() => {
     if (externalTarget === undefined || externalTarget === null) return;
+    keepReloadCamera.current = false;
     setPending(externalTarget);
     consumeExternal();
   }, [externalTarget]);
@@ -105,6 +110,7 @@ export function useDeepLink({
 
       if (parsed.target === null) return;
       source.current = "followed";
+      keepReloadCamera.current = false;
       setPending(parsed.target);
     }
 
@@ -243,7 +249,7 @@ export function useDeepLink({
     }
 
     if (resolved.kind === "page") {
-      center("page");
+      if (!keepReloadCamera.current) center("page");
       setPending(null);
 
       return;
@@ -252,7 +258,8 @@ export function useDeepLink({
     expand(resolved.pageId);
     const nextSelection = new Set<LayerId>([resolved.layerId]);
     select(nextSelection);
-    center(nextSelection);
+
+    if (!keepReloadCamera.current) center(nextSelection);
     setPending(null);
   }, [
     pending,
@@ -313,5 +320,5 @@ export function useDeepLink({
     [copyLink],
   );
 
-  return { copyPageLink, copyLayerLink, copyCommentLink };
+  return { copyPageLink, copyLayerLink, copyCommentLink, pending: pending !== null };
 }

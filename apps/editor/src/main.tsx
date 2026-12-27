@@ -239,6 +239,11 @@ import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./vi
 import { CollabNotices } from "./collab-notices.tsx";
 import { useCommentFocus } from "./use-comment-focus.ts";
 import { useDeepLink, type LinkSource } from "./use-deep-link.ts";
+import {
+  ADDRESS_SYNC_HISTORY_STATE,
+  createAddressSync,
+  type AddressSyncController,
+} from "./address-sync.ts";
 
 /** What a page looked like when it was left. */
 type PageView = { readonly camera: Camera; readonly selection: ReadonlySet<LayerId> };
@@ -2138,7 +2143,12 @@ function Editor() {
     if (preferenceWarning !== null) session.reportNotice(preferenceWarning);
   }, [preferenceWarning]);
 
-  const { copyPageLink, copyLayerLink, copyCommentLink } = useDeepLink({
+  const {
+    copyPageLink,
+    copyLayerLink,
+    copyCommentLink,
+    pending: deepLinkPending,
+  } = useDeepLink({
     design,
     directory,
     room:
@@ -2183,6 +2193,87 @@ function Editor() {
   );
 
   desktopActionsRef.current = desktop;
+
+  const addressSync = useRef<AddressSyncController | null>(null);
+
+  useEffect(() => {
+    if (desktopKey !== undefined) return undefined;
+
+    const controller = createAddressSync({
+      history: {
+        currentHash: () => window.location.hash,
+        replaceHash: (hash) => {
+          window.history.replaceState(
+            ADDRESS_SYNC_HISTORY_STATE,
+            "",
+            window.location.pathname + window.location.search + hash,
+          );
+        },
+      },
+      clock: {
+        now: () => performance.now(),
+        schedule: (callback, delayMs) => {
+          const timer = window.setTimeout(callback, delayMs);
+
+          return () => window.clearTimeout(timer);
+        },
+      },
+    });
+
+    addressSync.current = controller;
+
+    function handleFlush() {
+      controller.flush();
+    }
+
+    window.addEventListener("beforeunload", handleFlush);
+    window.addEventListener("pagehide", handleFlush);
+
+    return () => {
+      window.removeEventListener("beforeunload", handleFlush);
+      window.removeEventListener("pagehide", handleFlush);
+      controller.dispose();
+      addressSync.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    const controller = addressSync.current;
+
+    if (desktopKey !== undefined || controller === null) return;
+
+    if (
+      deepLinkPending ||
+      pendingInvite !== null ||
+      (collabState.roomId !== null && !collabState.documentLoaded)
+    ) {
+      controller.pause();
+
+      return;
+    }
+
+    const singleId = selection.size === 1 ? selection.values().next().value : undefined;
+    const validLayerId = singleId !== undefined && tree.byId.has(singleId) ? singleId : undefined;
+
+    controller.sync({
+      context:
+        collabState.roomId !== null && collabState.wsUrl !== null
+          ? { kind: "room", roomId: collabState.roomId, wsUrl: collabState.wsUrl }
+          : { kind: "local", fileId: directory.current.id },
+      pageId: design.activePageId,
+      ...(validLayerId !== undefined && { layerId: validLayerId }),
+    });
+  }, [
+    collabState.documentLoaded,
+    collabState.roomId,
+    collabState.wsUrl,
+    deepLinkPending,
+    design.activePageId,
+    directory.current.id,
+    pendingInvite,
+    selection,
+    tree,
+  ]);
 
   useEffect(() => {
     if (desktopKey !== undefined || collabState.roomId === null || collabState.wsUrl === null)
@@ -3381,6 +3472,7 @@ function Editor() {
                 openFolds={openFolds}
                 scene={tree}
                 selected={marked ?? selection}
+                marqueeActive={marked !== null}
                 select={selectRow}
                 reparent={reparent}
                 renamingId={renamingId}
