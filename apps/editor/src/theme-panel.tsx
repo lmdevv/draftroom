@@ -314,14 +314,18 @@ export function ThemeTokensSection({
     function place() {
       if (menuAnchor === null) return;
       const rect = menuAnchor.getBoundingClientRect();
-      const menuWidth = 218;
-      const estimatedHeight = 400;
+      const menuWidth = menuRef.current?.offsetWidth ?? 218;
+      const menuHeight = menuRef.current?.offsetHeight ?? 390;
+      const minTop = 62;
       const left = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
 
       const top =
-        rect.bottom + 4 + estimatedHeight <= window.innerHeight - 8
-          ? rect.bottom + 4
-          : Math.max(8, rect.top - estimatedHeight - 4);
+        rect.bottom + 4 + menuHeight <= window.innerHeight - 8
+          ? Math.max(minTop, rect.bottom + 4)
+          : Math.max(
+              minTop,
+              Math.min(rect.top - menuHeight - 4, window.innerHeight - menuHeight - 8),
+            );
 
       setMenuPos({ left: Math.round(left), top: Math.round(top) });
     }
