@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 import { LayerId, newLayer, typographyOf, type Sheet } from "@draftroom/core";
-import { comparePixels } from "./compare-pixels.ts";
+import { comparePixels, differentShare } from "./compare-pixels.ts";
 import { renderPdfPagePng } from "./pdf-verify.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
@@ -67,10 +67,10 @@ test("switches text stroke above and below fill across UI, HTML import, exports 
   // Open Text stroke order menu: Below fill is checked; switch to Above fill.
   await button(page, "Headline").click();
   await button(page, "Text stroke order").click();
-  await expect(page.getByRole("radio", { name: /Below fill/ })).toBeChecked();
-  await expect(page.getByRole("radio", { name: /Above fill/ })).not.toBeChecked();
+  await expect(page.getByRole("menuitemradio", { name: /Below fill/ })).toBeChecked();
+  await expect(page.getByRole("menuitemradio", { name: /Above fill/ })).not.toBeChecked();
   await page.screenshot({ path: info.outputPath("stroke-order-menu.png") });
-  await page.getByRole("radio", { name: /Above fill/ }).click();
+  await page.getByRole("menuitemradio", { name: /Above fill/ }).click();
 
   await expect(text).toHaveCSS("paint-order", "normal");
 
@@ -119,8 +119,14 @@ test("switches text stroke above and below fill across UI, HTML import, exports 
   await format.selectOption("pdf");
   const pdfPath = info.outputPath("stroke-above-export.pdf");
   await (await download(page, "Download PDF")).saveAs(pdfPath);
-  const pdfPngPath = renderPdfPagePng(pdfPath, 1, info.outputPath("stroke-above-pdf"), 72);
-  expect((await readFile(pdfPngPath)).byteLength).toBeGreaterThan(200);
+
+  const printed = await readFile(
+    renderPdfPagePng(pdfPath, 1, info.outputPath("stroke-above-pdf"), 96),
+  );
+
+  // Only edges differ from the canvas, while a stroke below the fill looks clearly different.
+  expect(await differentShare(page, aboveShot, printed)).toBeLessThan(0.03);
+  expect(await differentShare(page, belowShot, printed)).toBeGreaterThan(0.1);
 
   const offline = await browser.newPage({
     offline: true,
@@ -162,11 +168,16 @@ test("switches text stroke above and below fill across UI, HTML import, exports 
       `<div style="width:300px;height:140px;background:#fff">
         <p layer-name="NoOrder" style="color:#facc15;font-size:32px;-webkit-text-stroke:3px #111827">Above</p>
         <p layer-name="BelowOrder" style="color:#facc15;font-size:32px;-webkit-text-stroke:3px #111827;paint-order:stroke">Below</p>
+        <p layer-name="Struck">One <u style="text-decoration:line-through">two</u></p>
       </div>`,
     ),
   });
   await expect(page.locator('[data-name="NoOrder"]')).toHaveCSS("paint-order", "normal");
   await expect(page.locator('[data-name="BelowOrder"]')).toHaveCSS("paint-order", "stroke");
+  await expect(page.locator('[data-name="Struck"]').getByText("two", { exact: true })).toHaveCSS(
+    "text-decoration-line",
+    "line-through",
+  );
 });
 
 test("underline supports opacity, empty default offset, and separate hide/show and remove with one undo step", async ({
@@ -250,4 +261,125 @@ test("underline supports opacity, empty default offset, and separate hide/show a
   await button(page, "Undo").click();
   await expect(copy).toHaveCSS("text-decoration-line", "underline");
   await expect(copy).toHaveCSS("text-decoration-color", "rgba(225, 29, 72, 0.5)");
+});
+
+const strokedText = (id: string, y: number, fill: string) => ({
+  ...newLayer(LayerId.make(id), "Text", { x: 40, y, width: 240, height: 50 }),
+  name: id,
+  text: id,
+  fontSize: 32,
+  fill,
+  typography: { ...typographyOf({ bold: false }), decoration: "underline" as const },
+});
+
+test("underline opacity on several texts keeps the color of each one", async ({ page }) => {
+  await openSheet(page, {
+    version: 1,
+    name: "Underlines",
+    layers: [strokedText("Red", 40, "#ff0000"), strokedText("Blue", 120, "#0000ff")],
+  });
+  await button(page, "Red").click();
+  await button(page, "Blue").click({ modifiers: ["ControlOrMeta"] });
+  const opacity = field(page, "Underline opacity");
+  await opacity.fill("50");
+  await opacity.press("Enter");
+
+  const line = (id: string) => page.locator('[data-id="' + id + '"] .copy');
+  await expect(line("Red")).toHaveCSS("text-decoration-color", "rgba(255, 0, 0, 0.5)");
+  await expect(line("Blue")).toHaveCSS("text-decoration-color", "rgba(0, 0, 255, 0.5)");
+
+  await button(page, "Undo").click();
+  await expect(line("Red")).toHaveCSS("text-decoration-color", "rgb(255, 0, 0)");
+  await expect(line("Blue")).toHaveCSS("text-decoration-color", "rgb(0, 0, 255)");
+});
+
+test("the stroke order, shadow and text settings work from the keyboard and the canvas ignores their keys", async ({
+  page,
+}, info) => {
+  await openSheet(page, {
+    version: 1,
+    name: "Keys",
+    layers: [
+      {
+        ...strokedText("Sign", 60, "#facc15"),
+        textStroke: { width: 4, color: "#111827" },
+        shadows: [
+          {
+            inset: false,
+            visible: true,
+            x: 4,
+            y: 4,
+            blur: 0,
+            spread: 0,
+            color: "#0000ff",
+            opacity: 1,
+          },
+        ],
+      },
+    ],
+  });
+  await button(page, "Sign").click();
+  const sign = page.locator('[data-id="Sign"]');
+  const x = page.getByRole("spinbutton", { name: "x", exact: true });
+  const left = await x.inputValue();
+  const option = (name: RegExp) => page.getByRole("menuitemradio", { name });
+
+  const order = button(page, "Text stroke order");
+  await order.focus();
+  await page.keyboard.press("Enter");
+  await expect(option(/^Below fill/)).toBeFocused();
+  await page.keyboard.press("Home");
+  await expect(option(/^Above fill/)).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(option(/^Below fill/)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(option(/^Above fill/)).toBeFocused();
+  await page.screenshot({ path: info.outputPath("stroke-order-keyboard.png") });
+  await page.keyboard.press("Enter");
+  await expect(order).toBeFocused();
+  await expect(sign).toHaveCSS("paint-order", "normal");
+  await page.keyboard.press("Space");
+  await expect(option(/^Above fill/)).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Escape");
+  await expect(option(/^Above fill/)).toBeHidden();
+  await expect(order).toBeFocused();
+  await expect(sign).toHaveCSS("paint-order", "normal");
+
+  const shadow = button(page, "Shadow settings");
+  await shadow.focus();
+  await page.keyboard.press("Space");
+  await expect(option(/^Box shadow/)).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.screenshot({ path: info.outputPath("shadow-type-keyboard.png") });
+  await page.keyboard.press("Space");
+  await expect(shadow).toBeFocused();
+  await expect(sign).toHaveCSS("filter", /drop-shadow/);
+
+  const settings = button(page, "Text settings");
+  const panel = page.getByRole("region", { name: "Formatting" });
+
+  const choice = (group: string, name: string) =>
+    panel.getByRole("group", { name: group, exact: true }).getByRole("button", { name });
+
+  await settings.focus();
+  await page.keyboard.press("Enter");
+  await expect(choice("Alignment", "Left")).toBeFocused();
+  await page.keyboard.press("ArrowRight");
+  await expect(choice("Alignment", "Center")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-id="Sign"] .copy')).toHaveCSS("text-align", "center");
+  await page.keyboard.press("Home");
+  await expect(button(page, "Close formatting")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(panel).toHaveCount(0);
+  await expect(settings).toBeFocused();
+  await page.keyboard.press("Space");
+  await expect(panel).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeFocused();
+
+  // The layer neither moved nor opened for typing.
+  await expect(x).toHaveValue(left);
+  await expect(page.locator(".inline-text")).toHaveCount(0);
 });
