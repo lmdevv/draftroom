@@ -12,7 +12,7 @@ import {
   type RemovedFill,
   type StoredFill,
 } from "./collab-schema.ts";
-import { Fill, type FillPaint, type LayerId } from "./model.ts";
+import { Fill, type FillPaint, type Layer, type LayerId } from "./model.ts";
 import {
   compareByOrderThenId,
   initialOrderKeys,
@@ -42,8 +42,19 @@ const ownFillKeys = [
   "fillToken",
 ] as const satisfies readonly (keyof LayerFieldsRecord)[];
 
+type FillStackSource = Pick<
+  LayerFieldsRecord,
+  | "fill"
+  | "fillEnabled"
+  | "fillOpacity"
+  | "fillBlendMode"
+  | "fillToken"
+  | "fillStack"
+  | "tokenBindings"
+>;
+
 /** A layer's own paint, with the opacity link that the layer keeps next to its other links. */
-function ownPaint(fields: LayerFieldsRecord): StoredFill {
+function ownPaint(fields: FillStackSource): StoredFill {
   const link = fields.tokenBindings?.fillOpacity;
 
   return {
@@ -230,8 +241,26 @@ function moveEntry<Entry extends FillRow>(entry: Entry, id: FillId, order: Order
   return entry.id === id ? { ...entry, order } : entry;
 }
 
+/** One named paint row tracked across edits. */
+export type NamedFill<Id extends string = string> = {
+  readonly id: Id;
+  readonly paint: StoredFill;
+};
+
+/** A layer's paints paired with stable names, front to back. */
+export type NamedFills<Id extends string = string> = {
+  readonly primary: Id;
+  readonly rows: readonly NamedFill<Id>[];
+};
+
 /** Removing the layer's own fill promotes the next paint below it, or else the one above. */
-function heirOf({ rows, primary }: FillRows): FillRow | undefined {
+function heirOf<Row extends NamedFill<Id>, Id extends string>({
+  rows,
+  primary,
+}: {
+  readonly rows: readonly Row[];
+  readonly primary: Id;
+}): Row | undefined {
   const index = rows.findIndex((row) => row.id === primary);
 
   return rows[index + 1] ?? rows[index - 1];
@@ -347,7 +376,7 @@ type WantedFill = { readonly primary: boolean; readonly paint: StoredFill };
 
 const extraFill = (paint: FillPaint): WantedFill => ({ primary: false, paint });
 
-function wantedFills(fields: LayerFieldsRecord): readonly WantedFill[] {
+function wantedFills(fields: FillStackSource): readonly WantedFill[] {
   const { above = [], below = [] } = fields.fillStack ?? {};
 
   return [
@@ -367,7 +396,10 @@ export function samePaint(a: StoredFill, b: StoredFill): boolean {
 }
 
 /** Whether an edit removed the layer's own fill, so that another paint took its place. */
-function lostPrimary(state: FillRows, wanted: readonly WantedFill[]): boolean {
+function lostPrimary<Id extends string>(
+  state: NamedFills<Id>,
+  wanted: readonly WantedFill[],
+): boolean {
   const heir = heirOf(state);
   const before = state.rows.find((row) => row.id === state.primary);
   const after = wanted.find((entry) => entry.primary);
@@ -393,14 +425,14 @@ function lostPrimary(state: FillRows, wanted: readonly WantedFill[]): boolean {
  * Find the paint each wanted row came from. An added row often repeats the paint below it, so equal
  * rows pair up from the back first. Rows left over on both sides changed in place.
  */
-export function matchRows(
-  { rows, primary }: Pick<FillRows, "rows" | "primary">,
+export function matchRows<Row extends NamedFill<Id>, Id extends string>(
+  { rows, primary }: { readonly rows: readonly Row[]; readonly primary: Id },
   wanted: readonly WantedFill[],
-) {
-  const matched = Array.from<FillRow | undefined>({ length: wanted.length });
+): readonly (Row | undefined)[] {
+  const matched = Array.from<Row | undefined>({ length: wanted.length });
   const left = new Set(rows);
 
-  const pair = (row: FillRow | undefined, index: number, exact: boolean): boolean => {
+  const pair = (row: Row | undefined, index: number, exact: boolean): boolean => {
     const entry = wanted[index];
 
     if (row === undefined || entry === undefined) return false;
@@ -431,6 +463,54 @@ export function matchRows(
   }
 
   return matched;
+}
+
+/**
+ * Reconcile stable fill names for a layer outside a room using the room's fill matching rules.
+ *
+ * Existing fills keep their names across reorders, edits, undo and redo, while new fills receive
+ * fresh names from `nextId` and removed fills drop theirs.
+ */
+export function reconcileFillNames(
+  previous: NamedFills | undefined,
+  layer: Layer,
+  nextId: () => string,
+): NamedFills {
+  const wanted = wantedFills(layer);
+
+  if (previous === undefined) {
+    return {
+      primary: firstFill,
+      rows: wanted.map(({ primary, paint }) => ({
+        id: primary ? firstFill : nextId(),
+        paint,
+      })),
+    };
+  }
+
+  const heir = lostPrimary(previous, wanted) ? heirOf(previous) : undefined;
+
+  const state: NamedFills =
+    heir === undefined
+      ? previous
+      : {
+          primary: heir.id,
+          rows: previous.rows.filter((row) => row.id !== previous.primary),
+        };
+
+  const matched = matchRows(state, wanted);
+
+  const rows = wanted.map(({ primary, paint }, index) => ({
+    id: matched[index]?.id ?? (primary ? firstFill : nextId()),
+    paint,
+  }));
+
+  const primaryIndex = wanted.findIndex((entry) => entry.primary);
+
+  return {
+    primary: rows[primaryIndex]?.id ?? firstFill,
+    rows,
+  };
 }
 
 /**

@@ -6,6 +6,7 @@ import {
   primaryIndex,
   orderedFills,
 } from "./fill-stack.ts";
+import { useFillNames } from "./use-fill-names.ts";
 import { Effect, Predicate, Result } from "effect";
 import { ArtworkBar } from "./artwork-bar.tsx";
 import { type GenerateHandle, GeneratePanel } from "./generate-panel.tsx";
@@ -382,7 +383,7 @@ function Editor() {
   const [paintFocus, setPaintFocus] = useState<{
     selection: ReadonlySet<LayerId>;
     index: number;
-    /** The name of the fill in a room, where others can move it. */
+    /** The stable ID of the focused fill across reorders and remote edits. */
     id: string | undefined;
   }>();
 
@@ -1268,7 +1269,7 @@ function Editor() {
       ? sharedReplica?.layers[firstSurface.id]
       : undefined;
 
-  const fillNames = fillRecord === undefined ? [] : fillIds(fillRecord);
+  const { fillNames, noteFillMove } = useFillNames(activeFile, firstSurface, fillRecord);
 
   const fillIndex = firstSurface
     ? (focusedFill(
@@ -1291,8 +1292,14 @@ function Editor() {
       ? { layer: first, index: fillIndex, image: activePaint.fill }
       : undefined;
 
-  function focusPaint(index: number) {
-    setPaintFocus({ selection, index, id: fillNames[index] });
+  function focusPaint(index: number, id?: string) {
+    const latestRecord =
+      selection.size === 1 && firstSurface !== undefined
+        ? session.get().replica?.layers[firstSurface.id]
+        : undefined;
+
+    const latestNames = latestRecord === undefined ? undefined : fillIds(latestRecord);
+    setPaintFocus({ selection, index, id: id ?? latestNames?.[index] });
     setGradientSelection(null);
   }
 
@@ -3827,7 +3834,9 @@ function Editor() {
           </>
         )}
       </main>
-      {sample === null ? null : <Eyedropper request={sample} dismiss={() => setSample(null)} />}
+      {sample === null ? null : (
+        <Eyedropper request={sample} sheet={sheet} dismiss={() => setSample(null)} />
+      )}
       {commentsPanelOpen ? (
         <CommentPanel
           design={design}
@@ -3863,6 +3872,8 @@ function Editor() {
               toggle: toggleGradient,
               index: fillIndex,
               ...(fillName !== undefined && { id: fillName }),
+              ids: fillNames,
+              onMoveFill: noteFillMove,
               select: focusPaint,
             }}
             guides={{ shown: showGuides, setShown: setShowGuides }}

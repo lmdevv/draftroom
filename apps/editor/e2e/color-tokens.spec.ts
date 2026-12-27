@@ -59,7 +59,9 @@ test("Cove changes two pages from one token, with undo, reload and JSON reopen",
   await field(page, "Token hex").press("Enter");
   await button(page, "Save token").scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("cove-edit.png") });
-  await expect(layer(page, "Flag")).toHaveCSS("color", "rgb(34, 100, 111)");
+  // The canvas shows the color that waits in the form, and the file keeps the saved one.
+  await expect(layer(page, "Flag")).toHaveCSS("color", "rgb(173, 62, 48)");
+  expect((await saved(page)).colorTokens).toEqual([{ id, name: "Deep teal", value: "#22646f" }]);
   await button(page, "Save token").click();
   await expect(layer(page, "Flag")).toHaveCSS("color", "rgb(173, 62, 48)");
   await expect(layer(page, "Fin")).toHaveCSS("background-color", "rgb(34, 100, 111)");
@@ -182,8 +184,10 @@ test("duplicate names, cancelled edits and whitespace leave the saved file uncha
   await button(page, "Edit color token").click();
   await field(page, "Token hex").fill("#89ab23");
   await field(page, "Token hex").press("Enter");
+  await expect(layer(page, "Sail")).toHaveCSS("background-color", "rgb(137, 171, 35)");
   await field(page, "Color token name").press("Escape");
   await expect(field(page, "Token color")).toHaveCount(0);
+  await expect(layer(page, "Sail")).toHaveCSS("background-color", "rgb(34, 100, 111)");
   await expect(field(page, "Fill hex")).toHaveValue("#22646f");
   await button(page, "Flag").click();
   await button(page, "Create color token").click();
