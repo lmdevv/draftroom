@@ -58,6 +58,7 @@ import { flexLayoutOf, type SpacingHandleKind } from "./spacing-handles.ts";
 import { spacingDrag } from "./spacing-handles.tsx";
 import { SelectionSize } from "./selection-size.tsx";
 import { SelectionProjection } from "./selection-projection.tsx";
+import { selectionChrome, useSelectionChromeHidden } from "./selection-chrome.ts";
 import { visibleGuide } from "./layout-guides.ts";
 import { guideSession, type GuideFrame } from "./smart-guides.ts";
 import { HoverFeedback, SnapFeedback } from "./measurements.tsx";
@@ -718,6 +719,20 @@ export function Canvas({
       ? new Set(pending.roots)
       : new Set(editableRoots(doc.layers, marked).map((layer) => layer.id));
   }, [doc.layers, marked, pen.active, pending]);
+
+  const chromeHidden = useSelectionChromeHidden();
+
+  useEffect(() => {
+    function reveal(event: globalThis.PointerEvent) {
+      selectionChrome.revealOnPointerMove(event.clientX, event.clientY);
+    }
+
+    window.addEventListener("pointermove", reveal, { passive: true });
+
+    return () => window.removeEventListener("pointermove", reveal);
+  }, []);
+
+  const visibleOutlines = chromeHidden ? none : outlines;
 
   const guided = useMemo(() => {
     const result = new Set<LayerId>();
@@ -1789,7 +1804,7 @@ export function Canvas({
                 key={layer.id}
                 layer={layer}
                 zoom={camera.zoom}
-                selected={outlines.has(layer.id)}
+                selected={visibleOutlines.has(layer.id)}
                 editing={editing?.kind === "title" && editing.id === layer.id}
                 finish={() => setEditing(null)}
               />
@@ -1817,16 +1832,20 @@ export function Canvas({
                   : [],
               )
             : null}
-          {guided.size > 0 || outlines.size > 0 || spacingTarget !== undefined ? (
+          {guided.size > 0 ||
+          visibleOutlines.size > 0 ||
+          (!chromeHidden && spacingTarget !== undefined) ? (
             <SelectionOverlay
-              showSize={editing === null}
-              transforms={!readOnly && tool === "Select" && editing === null && !pen.active}
-              gradientIndex={editingPaint ? fillIndex : undefined}
-              spacingTarget={spacingTarget}
+              showSize={editing === null && !chromeHidden}
+              transforms={
+                !readOnly && tool === "Select" && editing === null && !pen.active && !chromeHidden
+              }
+              gradientIndex={editingPaint && !chromeHidden ? fillIndex : undefined}
+              spacingTarget={chromeHidden ? undefined : spacingTarget}
               spacingActive={drop?.spacing?.kind}
               doc={previewDoc}
               guided={guided}
-              outlines={outlines}
+              outlines={visibleOutlines}
               zoom={camera.zoom}
             />
           ) : null}
@@ -1852,8 +1871,8 @@ export function Canvas({
             doc={doc}
             scene={active}
             selection={selection}
-            measuring={measuring && outlines.size > 0}
-            outlines={outlines}
+            measuring={measuring && visibleOutlines.size > 0}
+            outlines={visibleOutlines}
             deep={deepSelection}
           />
         ) : null}

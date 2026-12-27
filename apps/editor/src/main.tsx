@@ -133,6 +133,7 @@ import {
 } from "./preferences.ts";
 import { usePageGoogleFonts } from "./google-fonts-loader.ts";
 import { useNudgeSettings } from "./nudge.ts";
+import { selectionChrome } from "./selection-chrome.ts";
 import type { Side } from "./fit-frame.ts";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
 import { measureNow } from "./measure-sheet.tsx";
@@ -1042,6 +1043,7 @@ function Editor() {
     setSelection(kept);
 
     if (!same) restoredSelection.current = { restored: kept, departing };
+    selectionChrome.hideTemporarily();
   }
 
   function setAbsolute(layers: readonly Layer[], mode: "flow" | "absolute") {
@@ -3039,6 +3041,7 @@ function Editor() {
 
         if (direction !== undefined) {
           session.dispatch({ kind: "order", ids: selection, direction, flow: true });
+          selectionChrome.hideTemporarily();
           e.preventDefault();
 
           return;
@@ -3055,6 +3058,8 @@ function Editor() {
         if (edits.size > 0) {
           const burst = (command ? "resize " : "nudge ") + JSON.stringify([...edits.keys()]);
           session.dispatch({ kind: "change", edits }, { merge: burst });
+
+          if (!command) selectionChrome.hideTemporarily();
         }
       }
 

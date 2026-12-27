@@ -154,3 +154,130 @@ test.describe("text editing across window blur and recovery", () => {
     await recovered.close();
   });
 });
+
+test.describe("selection chrome hides temporarily on nudge, undo/redo, and Selection colors", () => {
+  const frameId = LayerId.make("card");
+
+  const sheet: Sheet = {
+    version: 1,
+    name: "ChromeHide",
+    layers: [
+      {
+        ...newLayer(frameId, "Frame", { x: 80, y: 80, width: 320, height: 200 }),
+        name: "Card",
+        fill: "#ffffff",
+      },
+      {
+        ...newLayer(
+          LayerId.make("chip-a"),
+          "Rectangle",
+          { x: 24, y: 24, width: 100, height: 70 },
+          frameId,
+        ),
+        name: "Chip A",
+        fill: "#3b82f6",
+      },
+      {
+        ...newLayer(
+          LayerId.make("chip-b"),
+          "Rectangle",
+          { x: 148, y: 24, width: 100, height: 70 },
+          frameId,
+        ),
+        name: "Chip B",
+        fill: "#3b82f6",
+      },
+    ],
+  };
+
+  test("hides outlines, handles, and size label while nudging and on undo/redo, returning after timeout or pointer move", async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 1484, height: 1066 });
+    await openSheet(page, sheet);
+
+    await button(page, "Chip A").click();
+    const outlines = page.locator(".selection-overlay .bounds");
+    const handles = page.locator(".selection-overlay [data-handle]");
+    const sizeLabel = page.getByTestId("selection-size");
+
+    await expect(outlines).toHaveCount(1);
+    await expect(handles).not.toHaveCount(0);
+    await expect(sizeLabel).toBeVisible();
+
+    // Nudging hides outlines, handles, and the size label immediately.
+    await page.keyboard.press("ArrowRight");
+    await expect(outlines).toHaveCount(0);
+    await expect(handles).toHaveCount(0);
+    await expect(sizeLabel).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("chrome-hidden-nudge.png") });
+
+    // They return automatically shortly after the last arrow key.
+    await expect(outlines).toHaveCount(1);
+    await expect(handles).not.toHaveCount(0);
+    await expect(sizeLabel).toBeVisible();
+
+    // Pointer movement restores them immediately without waiting for the timer.
+    await page.keyboard.press("ArrowDown");
+    await expect(outlines).toHaveCount(0);
+    await page.mouse.move(400, 400);
+    await expect(outlines).toHaveCount(1);
+    await expect(sizeLabel).toBeVisible();
+
+    // Undo and redo also hide outlines, handles, and size label briefly.
+    await page.keyboard.press("Control+z");
+    await expect(outlines).toHaveCount(0);
+    await expect(handles).toHaveCount(0);
+    await expect(sizeLabel).toHaveCount(0);
+    await page.mouse.move(440, 420);
+    await expect(outlines).toHaveCount(1);
+
+    await page.keyboard.press("Control+Shift+z");
+    await expect(outlines).toHaveCount(0);
+    await expect(sizeLabel).toHaveCount(0);
+    await expect(outlines).toHaveCount(1);
+    await expect(sizeLabel).toBeVisible();
+  });
+
+  test("hides selection chrome while changing a color in Selection colors", async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 1484, height: 1066 });
+    await openSheet(page, sheet);
+
+    await button(page, "Card").click();
+    const outlines = page.locator(".selection-overlay .bounds");
+    const handles = page.locator(".selection-overlay [data-handle]");
+    const sizeLabel = page.getByTestId("selection-size");
+
+    await expect(outlines).toHaveCount(1);
+    await expect(sizeLabel).toBeVisible();
+
+    const swatch = page.getByRole("button", { name: "Selection color swatch #3B82F6" });
+    await swatch.click();
+    await expect(
+      page.getByRole("dialog", { name: "Selection color #3B82F6 color picker" }),
+    ).toBeVisible();
+
+    // Even as the pointer moves inside the color picker, outlines stay hidden.
+    await expect(outlines).toHaveCount(0);
+    await expect(handles).toHaveCount(0);
+    await expect(sizeLabel).toHaveCount(0);
+    await page.screenshot({ path: info.outputPath("chrome-hidden-selection-colors.png") });
+
+    // Closing the picker restores selection chrome.
+    await page.keyboard.press("Escape");
+    await expect(outlines).toHaveCount(1);
+    await expect(handles).not.toHaveCount(0);
+    await expect(sizeLabel).toBeVisible();
+
+    // Editing a Selection colors hex field directly also hides chrome briefly.
+    const hexField = page.getByLabel("Selection color #3B82F6", { exact: true });
+    await hexField.fill("#059669");
+    await hexField.press("Enter");
+    await expect(outlines).toHaveCount(0);
+    await expect(sizeLabel).toHaveCount(0);
+    await expect(outlines).toHaveCount(1);
+    await expect(sizeLabel).toBeVisible();
+  });
+});

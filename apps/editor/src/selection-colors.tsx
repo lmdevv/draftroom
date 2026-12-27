@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from "react";
+import { useEffect, useState, type ReactElement } from "react";
 import {
   collectSelectionColors,
   ownFillUse,
@@ -17,6 +17,7 @@ import type { ColorPanelTarget, SavedPaint } from "./color-panel-target.ts";
 import { colorPreview } from "./color-preview.ts";
 import type { Scene } from "./geometry.ts";
 import { dispatchEdits } from "./inspector-selection.ts";
+import { selectionChrome } from "./selection-chrome.ts";
 import "./selection-colors.css";
 
 function parseColorInput(raw: string): Color | undefined {
@@ -59,6 +60,15 @@ export function SelectionColorsControls({
 }): ReactElement | null {
   const openId = useOpenColor();
   const [held, setHeld] = useState<HeldColor | null>(null);
+  const pickerActive = openId !== null && openId.startsWith("selection-color:");
+
+  useEffect(() => {
+    if (!pickerActive) return undefined;
+    selectionChrome.hold("selection-colors");
+
+    return () => selectionChrome.release("selection-colors");
+  }, [pickerActive]);
+
   const hasChildren = roots.some((layer) => (scene.children.get(layer.id)?.length ?? 0) > 0);
 
   if (roots.length <= 1 && !hasChildren) return null;
@@ -173,6 +183,7 @@ export function SelectionColorsControls({
                       parsed.toLowerCase() !== entry.color.toLowerCase()
                     ) {
                       dispatchEdits(recolor(entry, parsed));
+                      selectionChrome.hideTemporarily();
                     } else {
                       event.currentTarget.value = display;
                     }
@@ -217,6 +228,7 @@ export function SelectionColorsControls({
                       dispatchEdits(
                         replaceSelectionColorOpacity(scope, entry.color, parsed / 100, entry.uses),
                       );
+                      selectionChrome.hideTemporarily();
                     } else {
                       event.currentTarget.value = shownOpacity;
                     }
