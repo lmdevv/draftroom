@@ -471,4 +471,138 @@ describe("planComponentEdit", () => {
 
     assert.isTrue(rejected);
   });
+
+  it("sets and resets border, radius, outline, shadows, filters, and layout overrides via update_props and reset_overrides", () => {
+    const file = buildComponentFixture();
+
+    const updated = Effect.runSync(
+      planComponentEdit(
+        {
+          name: "update_props",
+          arguments: {
+            updates: [
+              {
+                nodeId: headerInstId,
+                overrides: {
+                  [headerInstId]: {
+                    border: {
+                      width: 3,
+                      color: "#dc2626",
+                      style: "dashed",
+                      enabled: true,
+                    },
+                    radius: { topLeft: 24, topRight: 8, bottomRight: 24, bottomLeft: 8 },
+                    outline: { width: 2, color: "#2563eb", style: "solid", enabled: true },
+                    shadows: {
+                      shadows: [
+                        {
+                          inset: false,
+                          visible: true,
+                          x: 0,
+                          y: 6,
+                          blur: 16,
+                          spread: 0,
+                          color: "#000000",
+                          opacity: 0.4,
+                        },
+                      ],
+                    },
+                    filters: [
+                      { kind: "blur", target: "layer", visible: true, value: 2, unit: "px" },
+                    ],
+                    layout: {
+                      direction: "row",
+                      padding: { padding: 16, paddingSides: { right: 24, bottom: 16, left: 24 } },
+                      gap: 12,
+                      align: "baseline",
+                    },
+                  },
+                },
+              },
+            ],
+          },
+        },
+        file,
+      ),
+    );
+
+    const inst = indexBranches(updated.design)(headerInstId)?.[0];
+    const sibling = indexBranches(updated.design)(screenInstId)?.[0];
+    assert.isDefined(inst);
+    assert.isDefined(sibling);
+    assert.strictEqual(inst.border?.width, 3);
+    assert.deepEqual(inst.radius, { topLeft: 24, topRight: 8, bottomRight: 24, bottomLeft: 8 });
+    assert.strictEqual(inst.outline?.color, "#2563eb");
+    assert.lengthOf(inst.shadows ?? [], 1);
+    assert.lengthOf(inst.filters ?? [], 1);
+    assert.strictEqual(inst.layout?.padding, 16);
+    assert.strictEqual(inst.layout?.gap, 12);
+    assert.strictEqual(inst.layout?.align, "baseline");
+    assert.isUndefined(sibling.border);
+    assert.isUndefined(sibling.outline);
+
+    // Explicit null border override removes inherited border without affecting sibling.
+    const removedBorder = Effect.runSync(
+      planComponentEdit(
+        {
+          name: "update_props",
+          arguments: {
+            updates: [{ nodeId: headerInstId, overrides: { [cardId]: { border: null } } }],
+          },
+        },
+        updated.design,
+      ),
+    );
+
+    const withoutBorder = indexBranches(removedBorder.design)(headerInstId)?.[0];
+    assert.isUndefined(withoutBorder?.border);
+    assert.strictEqual(withoutBorder?.overrides?.[cardId]?.border, null);
+
+    // Reset targeted new override keys while leaving others intact.
+    const partialReset = Effect.runSync(
+      planComponentEdit(
+        {
+          name: "reset_overrides",
+          arguments: {
+            nodeIds: [headerInstId],
+            keys: ["border", "outline", "shadows", "filters", "layout"],
+          },
+        },
+        removedBorder.design,
+      ),
+    );
+
+    const afterPartial = indexBranches(partialReset.design)(headerInstId)?.[0];
+    assert.deepEqual(afterPartial?.radius, {
+      topLeft: 24,
+      topRight: 8,
+      bottomRight: 24,
+      bottomLeft: 8,
+    });
+    assert.isUndefined(afterPartial?.outline);
+    assert.isUndefined(afterPartial?.shadows);
+    assert.isUndefined(afterPartial?.filters);
+    assert.isUndefined(afterPartial?.overrides?.[cardId]?.border);
+    assert.isUndefined(afterPartial?.overrides?.[cardId]?.layout);
+
+    // Schema accepts all new override keys in reset_overrides and overrides-only update_props.
+    const isEdit = Schema.is(EditCall);
+    assert.isTrue(
+      isEdit({
+        name: "reset_overrides",
+        arguments: {
+          nodeIds: [headerInstId],
+          keys: ["border", "radius", "outline", "shadows", "filters", "layout"],
+        },
+      }),
+    );
+    assert.isTrue(
+      isEdit({
+        name: "update_props",
+        arguments: {
+          updates: [{ nodeId: headerInstId, overrides: { [cardId]: { border: null } } }],
+        },
+      }),
+    );
+  });
 });

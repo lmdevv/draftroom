@@ -440,4 +440,120 @@ describe("remote calls that need a browser", () => {
     assert.isArray(nodes);
     assert.strictEqual(JSON.stringify(nodes).includes('"align":"last baseline"'), true);
   });
+
+  it("reads, sets, and resets border, radius, outline, shadows, filters, and layout overrides on instances", async () => {
+    const readFrom = Effect.fnUntraced(function* (
+      design: DesignFile,
+      name: string,
+      args: Schema.Json,
+    ) {
+      const call = yield* decodeRead({ name, arguments: args });
+      assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
+
+      return yield* executeServerReadTool(call, design);
+    });
+
+    const result = await Effect.runPromise(
+      Effect.gen(function* () {
+        let current = yield* fixture;
+
+        // Give main component a border, radius, outline, shadow, filter, and flex row layout.
+        current = yield* edit(
+          current,
+          "update_styles",
+          style("pill", {
+            border: "2px solid #1f2937",
+            borderRadius: "12px",
+            outline: "1px solid #475569",
+            boxShadow: "0px 2px 6px rgba(0, 0, 0, 0.2)",
+            filter: "blur(1px)",
+            display: "flex",
+            flexDirection: "row",
+            padding: "8px 14px",
+            gap: "6px",
+          }),
+        );
+
+        // Override styles on the instance via update_styles.
+        current = yield* edit(
+          current,
+          "update_styles",
+          style("copy", {
+            border: "4px dashed #dc2626",
+            borderRadius: "24px",
+            outline: "2px solid #2563eb",
+            boxShadow:
+              "0px 6px 16px rgba(0, 0, 0, 0.4), inset 0px 1px 2px rgba(255, 255, 255, 0.5)",
+            filter: "blur(3px)",
+            paddingBlock: "16px",
+            paddingInline: "24px",
+          }),
+        );
+
+        // Update main component gap and border: instance keeps its overrides AND follows gap!
+        current = yield* edit(
+          current,
+          "update_styles",
+          style("pill", { border: "3px solid #0f766e", gap: "18px" }),
+        );
+
+        const afterStyleOverrides = current;
+        const info = yield* readFrom(current, "get_node_info", { nodeIds: ["copy"] });
+
+        // Explicitly remove border via update_props overrides: { pill: { border: null } }.
+        const removedBorder = yield* edit(current, "update_props", {
+          updates: [{ nodeId: "copy", overrides: { pill: { border: null } } }],
+        });
+
+        const infoRemoved = yield* readFrom(removedBorder, "get_node_info", { nodeIds: ["copy"] });
+
+        // Reset border and layout overrides, then reset all overrides.
+        const resetPartial = yield* edit(removedBorder, "reset_overrides", {
+          nodeIds: ["copy"],
+          keys: ["border", "layout"],
+        });
+
+        const resetAll = yield* edit(resetPartial, "reset_overrides", { nodeIds: ["copy"] });
+
+        return { afterStyleOverrides, info, removedBorder, infoRemoved, resetPartial, resetAll };
+      }),
+    );
+
+    const copy = layerIn(result.afterStyleOverrides, "copy");
+    assert.strictEqual(copy.border?.width, 4);
+    assert.strictEqual(copy.border?.style, "dashed");
+    assert.strictEqual(copy.border?.color, "#dc2626");
+    assert.strictEqual(copy.radius, 24);
+    assert.strictEqual(copy.outline?.color, "#2563eb");
+    assert.lengthOf(copy.shadows ?? [], 2);
+    assert.strictEqual(copy.filters?.[0]?.kind, "blur");
+    assert.strictEqual(copy.filters?.[0]?.value, 3);
+    assert.strictEqual(copy.layout?.padding, 16);
+    assert.deepEqual(copy.layout?.paddingSides, { right: 24, bottom: 16, left: 24 });
+    // Unedited gap followed main component update!
+    assert.strictEqual(copy.layout?.gap, 18);
+
+    // get_node_info exposes overrides map including explicit null removals.
+    assert.strictEqual(JSON.stringify(result.info.data.nodes).includes('"overrides"'), true);
+    assert.isUndefined(layerIn(result.removedBorder, "copy").border);
+    const pillId = layerIn(result.removedBorder, "pill").id;
+    assert.strictEqual(layerIn(result.removedBorder, "copy").overrides?.[pillId]?.border, null);
+    assert.strictEqual(
+      JSON.stringify(result.infoRemoved.data.nodes).includes('"border":null'),
+      true,
+    );
+
+    // Partial reset restored main's border and padding while keeping radius/outline/shadows/filters.
+    const partial = layerIn(result.resetPartial, "copy");
+    assert.strictEqual(partial.border?.color, "#0f766e");
+    assert.strictEqual(partial.layout?.padding, 8);
+    assert.strictEqual(partial.radius, 24);
+    assert.strictEqual(partial.outline?.color, "#2563eb");
+
+    // Full reset restored every field to main.
+    const allReset = layerIn(result.resetAll, "copy");
+    assert.strictEqual(allReset.radius, 12);
+    assert.strictEqual(allReset.outline?.color, "#475569");
+    assert.isUndefined(allReset.overrides);
+  });
 });
