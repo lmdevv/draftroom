@@ -1751,8 +1751,7 @@ export function Inspector({
         <CornerControls layers={layers} themeTokens={themeTokens} />
         <PaintControls
           visibility={<LayerVisibility scene={scene} selection={selection} />}
-          colorTokens={colorTokens}
-          themeTokens={themeTokens}
+          design={design}
           paintMode={paintMode}
           styles={styles}
           sample={sample}

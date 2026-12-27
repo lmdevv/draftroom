@@ -23,7 +23,6 @@ import {
   type ThemeTokenKind,
   type TypographyToken,
 } from "@draftroom/core";
-import { ColorPicker } from "./color-picker.tsx";
 import { DesktopFonts } from "./desktop-bridge.ts";
 import { FontMenu } from "./font-menu.tsx";
 import { collectFileFamilies, fontFamilyLabel } from "./font-menu-model.ts";
@@ -31,6 +30,7 @@ import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import { MenuButton } from "./menu-buttons.tsx";
 import { Menu, type MenuAnchor } from "./menu.tsx";
 import { session } from "./session.ts";
+import { TokenColorField } from "./token-color-field.tsx";
 import { tokenId } from "./token-controls.tsx";
 import { formatThemeTokenDisplay } from "./token-binding-select.tsx";
 
@@ -760,8 +760,15 @@ export function ThemeTokensSection({
               ) : null}
 
               {draft.kind === "color" ? (
-                <ColorPicker
+                <TokenColorField
                   label="Token value"
+                  design={design}
+                  {...(draft.mode === "edit" && {
+                    token: {
+                      id: draft.id,
+                      ...(draft.theme !== undefined && { modeId: draft.theme.id }),
+                    },
+                  })}
                   value={draft.value}
                   onCommit={(value) => {
                     setError(undefined);

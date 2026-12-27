@@ -50,6 +50,7 @@ import { FilterControls } from "./filter-controls.tsx";
 import { paddingBox } from "./geometry.ts";
 import { OutlineControls } from "./outline-controls.tsx";
 import { TokenBindingSelect } from "./token-binding-select.tsx";
+import { TokenColorField } from "./token-color-field.tsx";
 import { TokenControls } from "./token-controls.tsx";
 import { stopActivationKeys } from "./activation-keys.ts";
 import { ShadowControls } from "./shadow-controls.tsx";
@@ -133,8 +134,7 @@ function fillChange({ color, opacity }: ColorPanelChange): Partial<FillPaint> {
 /** A shared swap command applies to each selected layer's own paints. */
 export function PaintControls({
   visibility,
-  colorTokens,
-  themeTokens,
+  design,
   paintMode,
   styles,
   layers,
@@ -147,8 +147,7 @@ export function PaintControls({
   inFlow,
 }: {
   visibility: ReactNode;
-  colorTokens: DesignFile["colorTokens"];
-  themeTokens?: DesignFile["themeTokens"];
+  design: DesignFile;
   paintMode: PaintMode;
   styles: (action: StyleAction) => void;
   layers: readonly Layer[];
@@ -449,11 +448,17 @@ export function PaintControls({
               layerId={first.id}
               binding={first.fillToken}
               kind="color"
-              tokens={colorTokens ?? []}
+              tokens={design.colorTokens ?? []}
               identify={(id) => ColorTokenId.make(id)}
               dispatch={session.colorToken}
-              renderFields={(value, change) => (
-                <ColorPicker label="Token" value={value} onCommit={change} />
+              renderFields={(value, change, token) => (
+                <TokenColorField
+                  label="Token"
+                  design={design}
+                  token={token}
+                  value={value}
+                  onCommit={change}
+                />
               )}
             />
           ) : null}
@@ -463,7 +468,7 @@ export function PaintControls({
               property="fillOpacity"
               label="Fill opacity token"
               binding={first.tokenBindings?.fillOpacity}
-              tokens={themeTokens}
+              tokens={design.themeTokens}
             />
           ) : null}
           <div className="wrap-actions">
@@ -528,7 +533,7 @@ export function PaintControls({
             property="opacity"
             label="Layer opacity token"
             binding={layer.tokenBindings?.opacity}
-            tokens={themeTokens}
+            tokens={design.themeTokens}
           />
         ) : null}
       </section>

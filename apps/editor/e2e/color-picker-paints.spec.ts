@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   activePage,
   ColorTokenId,
@@ -27,12 +27,16 @@ import {
   slider,
   valueField,
 } from "./color-picker-page.ts";
+import { showTab } from "./menu.ts";
 
 const area = "Saturation and brightness";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
 const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
+
+const backgroundOf = (layer: Locator) =>
+  layer.evaluate((element) => getComputedStyle(element).backgroundColor);
 
 const accent = ColorTokenId.make("accent");
 
@@ -512,6 +516,48 @@ test("edits the page fill with live preview and one undo step", async ({ page })
   await expect(stage).not.toHaveCSS("background-color", before);
   await page.keyboard.press("ControlOrMeta+z");
   await expect(stage).toHaveCSS("background-color", before);
+});
+
+test("previews a token while its color is dragged, and changes the layers on save", async ({
+  page,
+}, info) => {
+  const linked = canvasLayer(page, "Linked");
+  const original = await backgroundOf(linked);
+  await showTab(page, "Theme");
+  const row = page.locator('[data-token-kind="color"] .theme-token-main');
+  await row.click();
+  await openPicker(page, "Token value color");
+
+  // The picker stands beside the panel that holds the form, and hides neither.
+  const [frame, side] = await Promise.all([
+    picker(page).boundingBox(),
+    page.locator("aside.left").boundingBox(),
+  ]);
+
+  expect(frame?.x).toBeGreaterThanOrEqual((side?.x ?? 0) + (side?.width ?? Infinity));
+  await holdSlider(page, area, [0.3, 0.3], [0.8, 0.5]);
+  await expect.poll(() => backgroundOf(linked)).not.toBe(original);
+  await page.screenshot({ path: info.outputPath("token-picker.png") });
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
+  await expect.poll(() => backgroundOf(linked)).toBe(original);
+
+  // The released color waits in the form until it is saved.
+  await holdSlider(page, area, [0.3, 0.3], [0.8, 0.5]);
+  const recolored = await backgroundOf(linked);
+  expect(recolored).not.toBe(original);
+  await page.mouse.up();
+  await expect.poll(() => backgroundOf(linked)).toBe(original);
+  expect((await savedDesign(page)).colorTokens?.[0]?.value).toBe("#10b981");
+  await expect(picker(page)).toBeVisible();
+  await button(page, "Save token").click();
+  await expect(picker(page)).toHaveCount(0);
+  await expect.poll(() => backgroundOf(linked)).toBe(recolored);
+  const layer = await savedLayer(page, "Linked");
+  expect(layer.fill).toBe((await savedDesign(page)).colorTokens?.[0]?.value);
+  expect(layer.fillToken).toBe(accent);
+  await button(page, "Undo").click();
+  await expect.poll(() => backgroundOf(linked)).toBe(original);
 });
 
 test("shows its numbers in a narrow window", async ({ page }, info) => {
