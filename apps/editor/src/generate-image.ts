@@ -1,4 +1,4 @@
-import { Context, Effect, Predicate, Schema } from "effect";
+import { Context, Effect, Equal, Predicate, Schema } from "effect";
 import {
   editableRoots,
   ImageFill,
@@ -165,32 +165,36 @@ export type ImageTarget = {
   readonly image: ImageFill;
 };
 
+function imagePlaces(layer: Layer, { src }: ImageFill) {
+  return orderedFills(layer).flatMap(({ fill }, index) =>
+    !Predicate.isString(fill) && fill.kind === "image" && fill.src === src
+      ? [{ index, image: fill }]
+      : [],
+  );
+}
+
 /**
  * Find the image that a request was made for, as it is now. Returns undefined when it was replaced,
  * locked, hidden or deleted meanwhile, because the result must then not take its place.
  */
 export function unchangedImage(
   layers: readonly Layer[],
-  { layer: { id }, index, image }: ImageTarget,
+  { layer: before, index, image }: ImageTarget,
 ): ImageTarget | undefined {
-  const [layer] = editableRoots(layers, new Set([id]));
+  const [layer] = editableRoots(layers, new Set([before.id]));
 
   if (layer === undefined) return undefined;
-  const rows = orderedFills(layer);
+  const places = imagePlaces(layer, image);
+  const only = places.length === 1 && imagePlaces(before, image).length <= 1;
 
-  // Fills above or below it may have come or gone, so look for the image itself.
-  const places = [index, ...rows.keys()].flatMap((place) => {
-    const fill = rows[place]?.fill;
+  // Fills around the image may change. With copies of it, only an untouched stack tells which is meant.
+  const place = only
+    ? places[0]
+    : places.find(
+        (found) => found.index === index && Equal.equals(orderedFills(before), orderedFills(layer)),
+      );
 
-    return fill !== undefined &&
-      !Predicate.isString(fill) &&
-      fill.kind === "image" &&
-      fill.src === image.src
-      ? [{ layer, index: place, image: fill }]
-      : [];
-  });
-
-  return places[0];
+  return place && { layer, ...place };
 }
 
 /** Tell a user or an agent why paid artwork is not where they asked for it. */

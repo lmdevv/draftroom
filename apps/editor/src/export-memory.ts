@@ -1,3 +1,4 @@
+import { useLayoutEffect, useRef } from "react";
 import { Schema } from "effect";
 import type { LayerId } from "@draftroom/core";
 import { pdfQualityPresets, type PdfQualityValue } from "./pdf-vector.ts";
@@ -54,29 +55,43 @@ const limit = 200;
 /** Remember how each layer was last exported. The document itself never changes. */
 export function useExportMemory(file: string) {
   const { value, change, warning } = useLocalPreference(memoryPreference);
+  const latest = useRef(file);
+  /** Every name the open document has had since it was opened. */
+  const names = useRef<ReadonlySet<string>>(new Set());
+
+  useLayoutEffect(() => {
+    latest.current = file;
+  }, [file]);
 
   return {
     warning,
     find: (layer: LayerId): SavedExport | undefined =>
       value.find((entry) => entry.layer === layer && entry.file === file)?.settings,
     /** Save one set of settings for every exported layer. */
-    save: (layers: readonly LayerId[], next: SavedExport) =>
+    save: (layers: readonly LayerId[], next: SavedExport) => {
+      // A long export may finish after its document was saved under another name.
+      const target =
+        names.current.has(file) && names.current.has(latest.current) ? latest.current : file;
+
       change((current) =>
         [
-          ...layers.map((layer) => ({ file, layer, settings: next })),
+          ...layers.map((layer) => ({ file: target, layer, settings: next })),
           ...current.filter(
-            (entry) => entry.file !== file || !layers.some((layer) => layer === entry.layer),
+            (entry) => entry.file !== target || !layers.some((layer) => layer === entry.layer),
           ),
         ].slice(0, limit),
-      ),
+      );
+    },
     /** Give another file the same settings, for example the file a document is saved to. */
-    copy: (from: string, to: string) =>
+    copy: (from: string, to: string) => {
+      names.current = new Set([...(names.current.has(from) ? names.current : [from]), to]);
       change((current) =>
         [
           ...current.flatMap((entry) => (entry.file === from ? [{ ...entry, file: to }] : [])),
           ...current.filter((entry) => entry.file !== to),
         ].slice(0, limit),
-      ),
+      );
+    },
   };
 }
 

@@ -849,6 +849,9 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
       ) {
         const { weight: _weight, ...rest } = range;
         range = { ...rest, bold: bold !== "false" };
+
+        if (parent.hasAttribute("data-draftroom-explicit-weight") && style.fontWeight !== "")
+          range = { ...range, weight: nested.typography.weight };
       } else if (style.fontWeight !== "") {
         const { bold: _bold, ...rest } = range;
         range = { ...rest, weight: nested.typography.weight };

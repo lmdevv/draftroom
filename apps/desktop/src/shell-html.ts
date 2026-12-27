@@ -196,9 +196,6 @@ export const shellScript = `(() => {
     draggedTabId = null;
     release();
   });
-  window.addEventListener("blur", () => {
-    if (!draggedTabId) release();
-  });
   window.addEventListener("dragend", () => {
     draggedTabId = null;
     release();

@@ -568,7 +568,11 @@ function render(
           }
 
           if (target === "html") {
-            if (run.bold !== undefined) part.dataset.draftroomBold = String(run.bold);
+            if (run.bold !== undefined) {
+              part.dataset.draftroomBold = String(run.bold);
+
+              if (run.weight !== undefined) part.dataset.draftroomExplicitWeight = "";
+            }
 
             if (run.decoration === undefined) part.dataset.draftroomInheritedDecoration = "";
           }

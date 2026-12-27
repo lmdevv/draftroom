@@ -2479,6 +2479,9 @@ test("A tab drag survives a change to another tab", async () => {
     await tabs.nth(1).dispatchEvent("pointerdown", { button: 0, buttons: 1 });
     await rename("Missed");
     await expect(tabs.nth(1)).toContainText("Dropped");
+    // Switching tabs from the keyboard moves the focus while the button is still down.
+    await shell.evaluate(() => window.dispatchEvent(new Event("blur")));
+    await expect(tabs.nth(1)).toContainText("Dropped");
     await tabs.nth(1).dispatchEvent("pointermove", { buttons: 0 });
     await expect(tabs.nth(1)).toContainText("Missed");
   } finally {
@@ -2534,6 +2537,7 @@ test("Desktop export settings of an unsaved file stay in its tab and follow it w
   const info = test.info();
   const profile = info.outputPath("unsaved-export-profile");
   const saved = info.outputPath("Poster.draftroom");
+  const second = info.outputPath("Second.draftroom");
   await mkdir(profile, { recursive: true });
   const electronApp = await launchDesktop({ profileDir: profile, entry: testEntry });
 
@@ -2565,6 +2569,28 @@ test("Desktop export settings of an unsaved file stay in its tab and follow it w
     await page.keyboard.press("Control+s");
     await expect(tabs.nth(0)).toHaveAttribute("title", saved);
     await expect(exports).toContainText(again);
+
+    // An export that is still running during the save belongs to the new file too.
+    await page.getByLabel("Export format").selectOption("mp4");
+    await page.evaluate(() => {
+      const released = new Promise((done) => {
+        window.addEventListener("release-export", done, { once: true });
+      });
+
+      globalThis.VideoEncoder = class extends VideoEncoder {
+        override async flush() {
+          await released;
+          await super.flush();
+        }
+      };
+    });
+    await button(page, "Download MP4").click();
+    await expect(page.getByLabel("Cancel video export")).toBeVisible();
+    await queueSave(electronApp, second);
+    await page.keyboard.press("Control+Shift+s");
+    await expect(tabs.nth(0)).toHaveAttribute("title", second);
+    await page.evaluate(() => window.dispatchEvent(new Event("release-export")));
+    await expect(exports).toContainText("exports MP4");
   } finally {
     await electronApp.close();
   }

@@ -37,6 +37,18 @@ describe("unchangedImage", () => {
     ]);
   });
 
+  it("never takes a copy of the image for the replaced one", () => {
+    const twice: Layer = {
+      ...layer,
+      fill: image,
+      fillStack: { above: [{ ...row(image), fillEnabled: false }], below: [] },
+    };
+
+    const target = { layer: twice, index: primaryIndex(twice), image };
+    expect(unchangedImage([{ ...twice, name: "Renamed" }], target)?.index).toBe(1);
+    expect(unchangedImage([{ ...twice, fill: picture("CCCC") }], target)).toBeUndefined();
+  });
+
   it("finds nothing when the image was replaced", () => {
     const target = { layer, index: primaryIndex(layer), image };
     expect(unchangedImage([{ ...layer, fill: picture("CCCC") }], target)).toBeUndefined();

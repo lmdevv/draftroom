@@ -1,7 +1,8 @@
-import { readFile } from "node:fs/promises";
+import { text } from "node:stream/consumers";
 import { pathToFileURL } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { LayerId, newLayer, type Sheet } from "@draftroom/core";
+import { Effect } from "effect";
+import { activePage, LayerId, newLayer, readDesign, type Sheet } from "@draftroom/core";
 
 const title = {
   ...newLayer(LayerId.make("label"), "Text", { x: 0, y: 0, width: 440, height: 70 }),
@@ -53,9 +54,16 @@ async function download(page: Page, format: string) {
   const pending = page.waitForEvent("download");
   await button(page, "Download " + extension.toUpperCase()).click();
   const path = test.info().outputPath(format + "." + extension);
-  await (await pending).saveAs(path);
+  const file = await pending;
+  await file.saveAs(path);
 
-  return path;
+  return { file, path };
+}
+
+async function downloadSource(page: Page, format: "tsx" | "tailwind") {
+  const { file } = await download(page, format);
+
+  return text(await file.createReadStream());
 }
 
 async function checkCopy(copy: Locator) {
@@ -126,9 +134,9 @@ test("formats a selection, edits its edges and commits the entire session once",
   await page.screenshot({ path: info.outputPath("mixed-copy.png") });
 
   await button(page, "Notice").click();
-  const html = await download(page, "html");
-  const inline = await readFile(await download(page, "tsx"), "utf8");
-  const tailwind = await readFile(await download(page, "tailwind"), "utf8");
+  const { path: html } = await download(page, "html");
+  const inline = await downloadSource(page, "tsx");
+  const tailwind = await downloadSource(page, "tailwind");
 
   for (const source of [inline, tailwind]) {
     expect(source).toContain('<a href={"' + url + '"} rel={"noopener noreferrer"}');
@@ -187,7 +195,7 @@ test("copies and pastes a clipped range with its formatting and preserves the PN
   await expect(copy.locator("span").last()).toHaveText("ide");
   await expect(copy.locator("span").last()).toHaveCSS("text-decoration-line", "line-through");
   await expect(copy.locator("span").last()).toHaveCSS("color", "rgb(203, 40, 50)");
-  const path = await download(page, "png");
+  const { path } = await download(page, "png");
   const image = await page.context().newPage();
 
   try {
@@ -291,4 +299,33 @@ test("keeps toolbar state, focus and keyboard isolation in sync across control t
   await page.keyboard.press("Backspace");
   await expect(page.locator('[data-name="Notice"]')).toHaveCount(1);
   await expect(field).toBeVisible();
+});
+
+test("round trips explicit weights alongside bold overrides through HTML and saved JSON", async ({
+  page,
+}) => {
+  const runs = [
+    { start: 0, end: 3, bold: true, weight: 720 },
+    { start: 4, end: 8, bold: false, weight: 400 },
+    { start: 12, end: 16, bold: true },
+  ];
+
+  const source = { ...sheet, layers: [{ ...title, runs }] };
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "weights.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(source)),
+  });
+  await button(page, "Notice").click();
+  const { path: html } = await download(page, "html");
+  await button(page, "New document").click();
+  await page.getByLabel("Open file").setInputFiles(html);
+  await expect(canvas(page)).toHaveText(title.text);
+  const pending = page.waitForEvent("download");
+  await button(page, "Download document").click();
+  const file = await pending;
+  const json = await text(await file.createReadStream());
+  const restored = activePage(await Effect.runPromise(readDesign(json)));
+  expect(restored.layers[0]?.runs).toEqual(runs);
 });
