@@ -3,11 +3,11 @@ import { aliasRoots, type Token } from "./aliases.ts";
 import {
   applyFillOp,
   captureFillDelta,
+  diffFills,
   firstFill,
   firstFillFields,
   ownFillUnset,
   ownFillWrite,
-  planFillOps,
   primaryFill,
   replaceFillStack,
   undoFillDelta,
@@ -1370,7 +1370,7 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
 
         if (prev.order !== order) ops.push({ op: "layer.order", id: layer.id, value: order });
 
-        const fillOps = planFillOps(layer.id, prev, nextFields, opId);
+        const fillOps = diffFills(layer.id, prev, nextFields, opId);
         ops.push(...fillOps);
         // The own fill fields may hold another paint now, so compare them after the stack changes.
         const filled = fillOps.reduce(applyFillOp, prev);
@@ -1716,7 +1716,8 @@ export function applyPatch(
       case "layer.fill.remove":
       case "layer.fill.restore":
       case "layer.fill.order":
-      case "layer.fill.set": {
+      case "layer.fill.set":
+      case "layer.fill.replace": {
         const cur = layers[op.id];
 
         if (cur !== undefined) layers[op.id] = applyFillOp(cur, op);
@@ -3385,7 +3386,8 @@ export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly Re
       case "layer.fill.remove":
       case "layer.fill.restore":
       case "layer.fill.order":
-      case "layer.fill.set": {
+      case "layer.fill.set":
+      case "layer.fill.replace": {
         const cur = before.layers[op.id];
         const delta = cur === undefined ? undefined : captureFillDelta(cur, op);
 
@@ -3909,7 +3911,8 @@ export function buildUndoPatch(
 
       case "layer.fill.alive":
       case "layer.fill.order":
-      case "layer.fill.write": {
+      case "layer.fill.write":
+      case "layer.fill.list": {
         const cur = current.layers[delta.id];
         const undone = cur === undefined ? undefined : undoFillDelta(cur, delta);
 

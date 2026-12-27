@@ -1,5 +1,6 @@
 import {
   ClientId,
+  ColorTokenId,
   LayerId,
   OperationSeq,
   ServerSeq,
@@ -99,7 +100,9 @@ const recolor =
 
 function edited(design: DesignFile, edit: Edit): DesignFile {
   return withLayer(design, (layer) => {
-    const next = { ...layer, ...edit(layer) };
+    const changed = { ...layer, ...edit(layer) };
+    // The editor detaches a color token from a fill that no longer has its color.
+    const next = changed.fill === layer.fill ? changed : Struct.omit(changed, ["fillToken"]);
 
     return next.fillBlendMode === "normal" ? Struct.omit(next, ["fillBlendMode"]) : next;
   });
@@ -216,6 +219,156 @@ describe("fills that two people edit at once", () => {
   });
 });
 
+const plain = () =>
+  withLayer(roomOf([paint("#000001")], 0), (layer) => Struct.omit(layer, ["fillStack"]));
+
+/** Sets every fill of the layer, as a pasted style does. The first one becomes the layer's own. */
+const setAll =
+  (own: FillPaint, ...below: readonly FillPaint[]): Edit =>
+  () => ({ fillBlendMode: "normal", ...own, fillStack: { above: [], below } });
+
+const styleOne = setAll(paint("#aa0000", 0.5), paint("#bb0000"), paint("#cc0000"));
+
+const styleTwo = setAll(paint("#00aa00"), paint("#00bb00", 0.25));
+
+const rowsOf = (replica: Replica) => orderedFills(layerOf(normalizeReplica(replica)));
+
+const oneRows = [paint("#aa0000", 0.5), paint("#bb0000"), paint("#cc0000")];
+
+const twoRows = [paint("#00aa00"), paint("#00bb00", 0.25)];
+
+function undoIn(room: Replica, undo: ReturnType<typeof captureUndoEntry>, id: OpId) {
+  const { patch, inverse } = buildUndoPatch(room, undo, id);
+
+  return { room: applyPatch(room, send(patch)), redo: inverse };
+}
+
+describe("two people who each replace the whole list of fills", () => {
+  it.each([
+    ["a plain layer", plain],
+    ["a layer with several fills", abc],
+  ])("keeps one copy of a style that both paste on %s, and undoes it as a whole", (_, start) => {
+    const { rooms, undone } = race(start(), styleOne, styleOne);
+
+    for (const room of rooms) assert.deepEqual(rowsOf(room), oneRows);
+
+    for (const room of undone) assert.deepEqual(rowsOf(room), orderedFills(layerOf(start())));
+  });
+
+  it.each([
+    ["a plain layer", plain],
+    ["a layer with several fills", abc],
+  ])("keeps the last of two styles on %s, and undoes only your own", (_, start) => {
+    const { rooms, undone } = race(start(), styleOne, styleTwo);
+    assert.deepEqual(rooms.map(rowsOf), [twoRows, oneRows]);
+    assert.deepEqual(undone.map(rowsOf), [twoRows, orderedFills(layerOf(start()))]);
+  });
+
+  it("keeps the last of two styles with as many fills as the layer had", () => {
+    const start = roomOf([paint("#000001"), paint("#00000a")], 0);
+    const three = setAll(paint("#0000aa"), paint("#0000bb"));
+
+    assert.deepEqual(race(start, styleTwo, three).rooms.map(colors), [
+      ["#0000aa", "#0000bb"],
+      ["#00aa00", "#00bb00"],
+    ]);
+  });
+
+  it("keeps the last style when one has a single fill", () => {
+    const single = setAll(paint("#0000aa"));
+
+    assert.deepEqual(race(abc(), styleOne, single).rooms.map(colors), [
+      ["#0000aa"],
+      ["#aa0000", "#bb0000", "#cc0000"],
+    ]);
+  });
+
+  it("still merges a single edit into the list that replaced the old one", () => {
+    const [pastedFirst] = race(plain(), styleOne, add).rooms;
+    assert.isDefined(pastedFirst);
+    assert.deepEqual(colors(pastedFirst).slice(1), ["#aa0000", "#bb0000", "#cc0000"]);
+  });
+
+  it("undoes a paste around the edits that someone made since", () => {
+    const start = designToReplica(abc());
+    const mine = patchFor(start, styleOne, opId("a", 1));
+    const undo = captureUndoEntry(start, mine);
+    const pasted = applyPatch(start, mine);
+    const grown = applyPatch(pasted, patchFor(pasted, add, opId("b", 1)));
+    const room = applyPatch(grown, patchFor(grown, recolor(1, "#ff0000"), opId("b", 2)));
+    const back = undoIn(room, undo, opId("a", 2));
+
+    assert.deepEqual(colors(back.room), ["#aa0000", "#ff0000", "#00000a", "#00000b", "#00000c"]);
+
+    const again = undoIn(back.room, back.redo, opId("a", 3)).room;
+    assert.deepEqual(rowsOf(again), rowsOf(room));
+  });
+
+  it("does not bring a deleted fill back into a list that replaced its own", () => {
+    const start = designToReplica(abc());
+    const mine = patchFor(start, remove(2), opId("a", 1));
+    const undo = captureUndoEntry(start, mine);
+    const removed = applyPatch(start, mine);
+    const theirs = patchFor(removed, styleOne, opId("b", 1));
+    const pasted = applyPatch(removed, theirs);
+
+    assert.deepEqual(rowsOf(undoIn(pasted, undo, opId("a", 2)).room), oneRows);
+
+    const undone = undoIn(pasted, captureUndoEntry(removed, theirs), opId("b", 2)).room;
+    assert.deepEqual(rowsOf(undoIn(undone, undo, opId("a", 2)).room), orderedFills(layerOf(abc())));
+  });
+});
+
+function churn(start: Replica, client: string): Replica {
+  let room = start;
+
+  for (let count = 1; count <= 40; count++) {
+    const edit = count % 2 === 1 ? add : remove(0);
+    room = applyPatch(room, patchFor(room, edit, opId(client, 100 + count)));
+  }
+
+  return room;
+}
+
+describe("undoing the deletion of a fill after many others were deleted", () => {
+  const brand = ColorTokenId.make("brand");
+
+  const linked = () => ({
+    ...withLayer(abc(), (layer) => ({ ...layer, fillToken: brand })),
+    colorTokens: [{ id: brand, name: "Brand", value: "#000001" }],
+  });
+
+  it("brings back its color token and its place as the layer's own fill", () => {
+    const start = designToReplica(linked());
+    const mine = patchFor(start, remove(0), opId("a", 1));
+    const undo = captureUndoEntry(start, mine);
+    const room = churn(applyPatch(start, mine), "b");
+
+    assert.strictEqual(
+      canonicalDesignJson(normalizeReplica(undoIn(room, undo, opId("a", 2)).room)),
+      canonicalDesignJson(linked()),
+    );
+  });
+
+  it("does so when the undo was sent before the other deletions arrived", () => {
+    const start = designToReplica(linked());
+    const mine = patchFor(start, remove(0), opId("a", 1));
+    const removed = applyPatch(start, mine);
+    const undo = buildUndoPatch(removed, captureUndoEntry(start, mine), opId("a", 2)).patch;
+
+    assert.strictEqual(
+      canonicalDesignJson(normalizeReplica(applyPatch(churn(removed, "b"), send(undo)))),
+      canonicalDesignJson(linked()),
+    );
+  });
+
+  it("does not grow the room without a limit", () => {
+    const start = designToReplica(linked());
+    const once = churn(start, "b");
+    assert.isAtMost(churn(once, "c").layers[rect]?.fills?.removed.length ?? 0, 16);
+  });
+});
+
 /** A small seeded generator, so a failure repeats. */
 function numbers(seed: number) {
   let state = seed;
@@ -230,7 +383,13 @@ function numbers(seed: number) {
 /** One change to the paint with this opacity, which no edit in the model changes. */
 type Intent =
   | { readonly kind: "add" | "remove" | "move"; readonly tag: number }
-  | { readonly kind: "recolor"; readonly tag: number; readonly fill: string };
+  | { readonly kind: "recolor"; readonly tag: number; readonly fill: string }
+  /** The new list, front to back. Its first paint takes over from the layer's own fill `tag`. */
+  | {
+      readonly kind: "replace";
+      readonly tag: number;
+      readonly rows: readonly { readonly tag: number; readonly fill: string }[];
+    };
 
 type Sent = { readonly patch: SyncPatch; readonly intent: Intent };
 
@@ -258,7 +417,26 @@ class Model {
     const rows = orderedFills(layerOf(design));
     const index = this.pick(rows.length);
     const tag = Math.round((rows[index]?.fillOpacity ?? 0) * 1000);
-    const kind = this.pick(6);
+    const kind = this.pick(7);
+
+    if (kind === 6) {
+      const list = Array.from({ length: 5 }, () => ({
+        tag: this.nextTag++,
+        fill: "#" + (0x100000 + this.pick(0xefffff)).toString(16),
+      }));
+
+      const [own, ...below] = list.map((row) => paint(row.fill, row.tag / 1000));
+      assert.isDefined(own);
+
+      return {
+        patch: patchFor(replica, setAll(own, ...below), id),
+        intent: {
+          kind: "replace",
+          tag: Math.round((layerOf(design).fillOpacity ?? 1) * 1000),
+          rows: list,
+        },
+      };
+    }
 
     if (kind === 0) {
       const added = this.nextTag++;
@@ -294,21 +472,41 @@ class Model {
   }
 }
 
-/** Colors by paint after the edits took effect in this order. A removed paint stays removed. */
+/**
+ * Colors by paint after the edits took effect in this order. A removed paint stays removed. In a
+ * replaced list, the new own fill goes by the name of the old one and the others get new names.
+ */
 function expected(start: DesignFile, sent: readonly Intent[]): ReadonlyMap<number, unknown> {
-  const paints = new Map<number, unknown>(
-    orderedFills(layerOf(start)).map((row) => [Math.round(row.fillOpacity * 1000), row.fill]),
+  type Entry = { readonly tag: number; readonly fill: unknown };
+
+  const names = new Map<number, number>();
+  const nameOf = (tag: number) => names.get(tag) ?? tag;
+
+  let paints = new Map<number, Entry>(
+    orderedFills(layerOf(start)).map((row) => {
+      const tag = Math.round(row.fillOpacity * 1000);
+
+      return [tag, { tag, fill: row.fill }];
+    }),
   );
 
-  const removed = new Set<number>();
-
   for (const intent of sent) {
-    if (intent.kind === "add") paints.set(intent.tag, undefined);
-    else if (intent.kind === "recolor") paints.set(intent.tag, intent.fill);
-    else if (intent.kind === "remove") removed.add(intent.tag);
+    const name = nameOf(intent.tag);
+    const entry = paints.get(name);
+
+    if (intent.kind === "add") paints.set(name, { tag: intent.tag, fill: undefined });
+    else if (intent.kind === "recolor" && entry !== undefined)
+      paints.set(name, { ...entry, fill: intent.fill });
+    else if (intent.kind === "remove") paints.delete(name);
+    else if (intent.kind === "replace") {
+      const [own] = intent.rows;
+
+      if (own !== undefined) names.set(own.tag, name);
+      paints = new Map(intent.rows.map((row) => [nameOf(row.tag), row]));
+    }
   }
 
-  return new Map([...paints].filter(([tag]) => !removed.has(tag)));
+  return new Map([...paints.values()].map(({ tag, fill }) => [tag, fill]));
 }
 
 function assertPaints(design: DesignFile, wanted: ReadonlyMap<number, unknown>, trial: number) {
@@ -451,11 +649,12 @@ describe("random edits of one fill stack", () => {
       const room = rebasePending(replica, [mine.patch, theirs.patch]);
       const after = applyPatch(room, send(buildUndoPatch(room, undo, opId("a", 2)).patch));
 
-      // When both removed the same fill, an undo brings it back. Layers do the same.
+      // When both removed the same fill, an undo brings it back. Layers do the same. A replacement
+      // removes every fill of the old list.
       const both =
-        mine.intent.kind === "remove" &&
         theirs.intent.kind === "remove" &&
-        mine.intent.tag === theirs.intent.tag;
+        (mine.intent.kind === "replace" ||
+          (mine.intent.kind === "remove" && mine.intent.tag === theirs.intent.tag));
 
       const wanted = expected(start, both ? [] : [theirs.intent]);
       assertPaints(normalizeReplica(after), wanted, trial);
