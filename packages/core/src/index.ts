@@ -49,6 +49,7 @@ export {
 } from "./color-input.ts";
 
 export {
+  dropLostOverrideTokens,
   changeComponent,
   detachInstance,
   propagateComponents,

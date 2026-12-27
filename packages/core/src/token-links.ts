@@ -316,7 +316,11 @@ export function followThemeTokens(
   return next;
 }
 
-/** Match an edit against the old scope before resolving the new parent or document mode. */
+/**
+ * Match an edit against the old scope before resolving the new parent or document mode.
+ *
+ * A value that already fits the new scope keeps its token, so reconciling twice changes nothing.
+ */
 export function reconcileTokens(file: DesignFile, previous?: DesignFile): DesignFile {
   const colors = new Map((file.colorTokens ?? []).map((token) => [token.id, token]));
   const numbers = new Map((file.numberVariables ?? []).map((token) => [token.id, token]));
@@ -352,6 +356,7 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
 
       const matches = (valid: (candidate: ThemeModeId | null) => boolean) =>
         valid(source) ||
+        valid(mode) ||
         (old === undefined &&
           previous !== undefined &&
           themes.size > 0 &&
@@ -406,6 +411,19 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
       return result;
     },
     unchanged,
+  );
+
+  return pages === file.pages ? file : { ...file, pages };
+}
+
+/** Give every selected layer the value its typed tokens have in the theme mode around it. */
+export function followTokens(file: DesignFile, selects: (layer: Layer) => boolean): DesignFile {
+  const typed = new Map((file.themeTokens ?? []).map((token) => [token.id, token]));
+
+  const pages = mapPages(file, (layer, mode) =>
+    layer.tokenBindings !== undefined && selects(layer)
+      ? followThemeTokens(layer, typed, mode)
+      : layer,
   );
 
   return pages === file.pages ? file : { ...file, pages };

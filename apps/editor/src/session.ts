@@ -60,6 +60,7 @@ import {
   withSheet,
   writeDesign,
   writeDesignWithComments,
+  dropLostOverrideTokens,
   importTokens,
   exportTokens,
   type BreakpointCommand,
@@ -414,7 +415,13 @@ function replace(current: State, sheet: Sheet, syncFrom?: Replica | null, merge?
 
   return next === current.design
     ? Effect.succeed({ ...current, message: "Edit the main component to change its structure." })
-    : record(current, reconcileTokens(next, current.design), false, syncFrom, merge);
+    : record(
+        current,
+        dropLostOverrideTokens(reconcileTokens(next, current.design)),
+        false,
+        syncFrom,
+        merge,
+      );
 }
 
 /** A second digit can replace the first only while its exact revision is current. */
@@ -514,7 +521,9 @@ function designAction<
 
               return record(
                 current,
-                linked === design ? design : reconcileTokens(linked, design),
+                dropLostOverrideTokens(
+                  linked === design ? design : reconcileTokens(linked, design),
+                ),
               ).pipe(Effect.map((next) => [undefined, next] as const));
             },
           }),

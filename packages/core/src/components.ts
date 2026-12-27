@@ -12,8 +12,14 @@ import {
   validTree,
   ordinaryLayer,
   type SlotOverrides,
+  numberProperties,
+  textTokenBindingProperties,
+  tokenBindingProperties,
+  type ThemeTokenId,
+  type TokenBindingProperty,
 } from "./model.ts";
 import type { DesignFile } from "./pages.ts";
+import { detachNumber, followTokens, reconcileTokens } from "./token-links.ts";
 
 type Selection = NonNullable<Layer["variantProps"]>;
 
@@ -195,6 +201,117 @@ const typeFields = [
   "verticalAlign",
 ] as const;
 
+/** The token links that each value override decides, instead of the main component. */
+const linksOfValue = {
+  opacity: ["opacity"],
+  fill: ["fillOpacity"],
+  typography: textTokenBindingProperties,
+} as const satisfies Partial<Record<keyof SlotOverrides, readonly TokenBindingProperty[]>>;
+
+const valuesWithLinks = Struct.keys(linksOfValue);
+
+type TokenLinks = Partial<Record<TokenBindingProperty, ThemeTokenId | null>>;
+
+function withTokenLinks(value: SlotOverrides, links: TokenLinks): SlotOverrides {
+  const rest = Struct.omit(value, ["tokenBindings"]);
+
+  return Object.keys(links).length === 0 ? rest : { ...rest, tokenBindings: links };
+}
+
+function withoutTokenLinks(
+  value: SlotOverrides,
+  properties: readonly TokenBindingProperty[],
+): SlotOverrides {
+  return value.tokenBindings === undefined
+    ? value
+    : withTokenLinks(value, Struct.omit(value.tokenBindings, properties));
+}
+
+/** Keep what the layer shows in one value override. */
+function withShownValue(
+  value: SlotOverrides,
+  layer: Layer,
+  key: keyof typeof linksOfValue,
+): SlotOverrides {
+  switch (key) {
+    case "opacity":
+      return { ...value, opacity: layer.opacity };
+    case "fill":
+      return layer.group === true ? value : { ...value, fill: Struct.pick(layer, paints) };
+    case "typography":
+      return layer.kind === "Text"
+        ? { ...value, typography: Struct.pick(layer, typeFields) }
+        : value;
+  }
+
+  return key satisfies never;
+}
+
+/** Record the links that changed, and those of every value that this instance now decides. */
+function captureTokenLinks(before: Layer, node: Layer, value: SlotOverrides): SlotOverrides {
+  const links: TokenLinks = { ...value.tokenBindings };
+  let result = value;
+
+  for (const property of tokenBindingProperties) {
+    const id = node.tokenBindings?.[property];
+
+    if (id !== before.tokenBindings?.[property]) links[property] = id ?? null;
+  }
+
+  for (const key of valuesWithLinks) {
+    const properties = linksOfValue[key];
+
+    // Without its token, the value on screen is this instance's own.
+    if (
+      properties.some(
+        (property) =>
+          before.tokenBindings?.[property] !== undefined &&
+          node.tokenBindings?.[property] === undefined,
+      )
+    )
+      result = withShownValue(result, node, key);
+
+    if (result[key] === undefined) continue;
+
+    for (const property of properties) {
+      const id = node.tokenBindings?.[property];
+
+      if (id !== undefined) links[property] = id;
+    }
+  }
+
+  return withTokenLinks(result, links);
+}
+
+function resolveTokenLinks(layer: Layer, override: SlotOverrides): Layer {
+  const links: Partial<Record<TokenBindingProperty, ThemeTokenId>> = { ...layer.tokenBindings };
+  let result = layer;
+
+  for (const key of valuesWithLinks) {
+    if (override[key] === undefined) continue;
+
+    for (const property of linksOfValue[key]) delete links[property];
+  }
+
+  for (const property of tokenBindingProperties) {
+    const id = override.tokenBindings?.[property];
+
+    if (id === undefined) continue;
+
+    if (id === null) delete links[property];
+    else {
+      links[property] = id;
+      const number = numberProperties.find((key) => key === property);
+
+      if (number !== undefined) result = detachNumber(result, number);
+    }
+  }
+
+  return Object.keys(links).length === 0
+    ? Struct.omit(result, ["tokenBindings"])
+    : { ...result, tokenBindings: links };
+}
+
 function capture(before: Layer, node: Layer, existing: SlotOverrides): SlotOverrides {
   let result = existing;
 
@@ -215,12 +332,12 @@ function capture(before: Layer, node: Layer, existing: SlotOverrides): SlotOverr
   if (!Equal.equals(before.exports ?? [], node.exports ?? []))
     result = { ...result, exports: node.exports ?? [] };
 
-  return result;
+  return captureTokenLinks(before, node, result);
 }
 
 function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
   if (!override) return node;
-  const { fill, typography, exports, ...rest } = override;
+  const { fill, typography, exports, tokenBindings: _links, ...rest } = override;
   let result = { ...node, ...rest };
 
   if (override.text !== undefined && override.runs === undefined && node.runs !== undefined)
@@ -233,7 +350,7 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
 
   if (exports !== undefined) result = { ...result, exports };
 
-  return result;
+  return resolveTokenLinks(result, override);
 }
 
 function collectOverrides(
@@ -352,15 +469,18 @@ export function detachInstance(file: DesignFile, id: LayerId): DesignFile {
  * user's pre-resolution edits with the last snapshot, never two inherited versions.
  * Invalid structural moves (including cycles) leave the previous revision intact.
  */
-export function propagateComponents(file: DesignFile, previous: DesignFile): DesignFile {
+export function propagateComponents(edited: DesignFile, previous: DesignFile): DesignFile {
   if (
-    !file.pages.some((page) =>
+    !edited.pages.some((page) =>
       page.layers.some(
         (node) => node.componentId ?? node.variantOf ?? node.instanceOf ?? node.sourceNodeId,
       ),
     )
   )
-    return file;
+    return edited;
+
+  // From here a layer names a token only when its value comes from that token.
+  const file = reconcileTokens(edited, previous);
   const index = componentIndex(file.pages);
 
   if (!index) return previous;
@@ -439,11 +559,17 @@ export function propagateComponents(file: DesignFile, previous: DesignFile): Des
     next = replaceBranches(next, replacements);
   }
 
-  return validComponents(next.pages) ? next : previous;
+  // A main and its instances can sit in different theme modes.
+  const settled = followTokens(
+    next,
+    (layer) => layer.instanceOf !== undefined || layer.sourceNodeId !== undefined,
+  );
+
+  return validComponents(settled.pages) ? settled : previous;
 }
 
 function withoutLostToken(value: SlotOverrides, layer: Layer): SlotOverrides {
-  const { fill, typography } = value;
+  const { fill, typography, tokenBindings } = value;
   let next = value;
 
   if (fill?.fillToken !== undefined && layer.fillToken === undefined)
@@ -452,7 +578,22 @@ function withoutLostToken(value: SlotOverrides, layer: Layer): SlotOverrides {
   if (typography?.typographyToken !== undefined && layer.typographyToken === undefined)
     next = { ...next, typography: Struct.omit(typography, ["typographyToken"]) };
 
-  return next;
+  const lost = tokenBindingProperties.filter(
+    (property) =>
+      tokenBindings?.[property] != null && layer.tokenBindings?.[property] === undefined,
+  );
+
+  if (lost.length === 0) return next;
+
+  for (const key of valuesWithLinks) {
+    if (linksOfValue[key].some((property) => lost.includes(property)))
+      next = withShownValue(next, layer, key);
+  }
+
+  return withTokenLinks(next, {
+    ...next.tokenBindings,
+    ...Object.fromEntries(lost.map((property) => [property, null])),
+  });
 }
 
 /**
@@ -466,8 +607,10 @@ export function dropLostOverrideTokens(file: DesignFile): DesignFile {
   const roots = file.pages.flatMap((page) =>
     page.layers.filter((layer) =>
       Object.values(layer.overrides ?? {}).some(
-        ({ fill, typography }) =>
-          fill?.fillToken !== undefined || typography?.typographyToken !== undefined,
+        ({ fill, typography, tokenBindings }) =>
+          fill?.fillToken !== undefined ||
+          typography?.typographyToken !== undefined ||
+          tokenBindings !== undefined,
       ),
     ),
   );
@@ -602,12 +745,27 @@ function setProperty(main: Layer, property: ComponentProp): Layer {
   return { ...main, componentProps };
 }
 
+/** A value that goes back to the main component also gets the main component's token links. */
+function withoutFields(
+  value: SlotOverrides,
+  keys: readonly (keyof SlotOverrides)[],
+): SlotOverrides {
+  const links = valuesWithLinks
+    .filter((key) => keys.includes(key))
+    .flatMap((key) => linksOfValue[key]);
+
+  return Struct.omit(
+    withoutTokenLinks(value, links),
+    keys.includes("text") ? [...keys, "runs"] : keys,
+  );
+}
+
 function reset(
   overrides: Overrides,
   field: { slot: LayerId; key: keyof SlotOverrides },
 ): Overrides {
   const { slot, key } = field;
-  const rest = Struct.omit(overrides[slot] ?? {}, key === "text" ? ["text", "runs"] : [key]);
+  const rest = withoutFields(overrides[slot] ?? {}, [key]);
 
   return Object.keys(rest).length === 0
     ? Struct.omit(overrides, [slot])
@@ -631,7 +789,7 @@ function resetSlots(
       continue;
     }
 
-    const rest = Struct.omit(existing, keys);
+    const rest = withoutFields(existing, keys);
     next = Object.keys(rest).length === 0 ? Struct.omit(next, [slot]) : { ...next, [slot]: rest };
   }
 
@@ -793,7 +951,16 @@ function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefin
       )
         return undefined;
 
-      let value = { ...node.overrides?.[slot], ...command.value };
+      const replaced = valuesWithLinks
+        .filter((key) => command.value[key] !== undefined)
+        .flatMap((key) => linksOfValue[key]);
+
+      const prior = withoutTokenLinks(node.overrides?.[slot] ?? {}, replaced);
+
+      let value: SlotOverrides = withTokenLinks(
+        { ...prior, ...command.value },
+        { ...prior.tokenBindings, ...command.value.tokenBindings },
+      );
 
       if (
         command.value.text !== undefined &&

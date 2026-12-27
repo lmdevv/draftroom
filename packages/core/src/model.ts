@@ -943,6 +943,30 @@ export const ComponentLink = Schema.Struct({
 /** Code import binding for a main component frame. */
 export type ComponentLink = typeof ComponentLink.Type;
 
+const linkOverride = Schema.optionalKey(Schema.NullOr(ThemeTokenId));
+
+/** An override can also say that a property follows no token, where the main component has one. */
+const tokenLinkOverrides = Schema.Struct({
+  opacity: linkOverride,
+  fillOpacity: linkOverride,
+  radius: linkOverride,
+  topLeft: linkOverride,
+  topRight: linkOverride,
+  bottomRight: linkOverride,
+  bottomLeft: linkOverride,
+  padding: linkOverride,
+  gap: linkOverride,
+  lineGap: linkOverride,
+  width: linkOverride,
+  minWidth: linkOverride,
+  maxWidth: linkOverride,
+  fontFamily: linkOverride,
+  fontWeight: linkOverride,
+  fontSize: linkOverride,
+  lineHeight: linkOverride,
+  letterSpacing: linkOverride,
+} satisfies Record<TokenBindingProperty, typeof linkOverride>);
+
 const overrides = Schema.Struct({
   runs: Schema.optionalKey(Schema.Array(TextRun)),
   text: Schema.optionalKey(Schema.String),
@@ -967,6 +991,7 @@ const overrides = Schema.Struct({
     }),
   ),
   exports: Schema.optionalKey(LayerExports),
+  tokenBindings: Schema.optionalKey(tokenLinkOverrides),
 }).check(
   Schema.makeFilter(
     ({ text, runs }) => runs === undefined || (text !== undefined && validTextRuns(text, runs)),
