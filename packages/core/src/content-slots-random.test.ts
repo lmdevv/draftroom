@@ -27,8 +27,10 @@ import {
   type Layer,
   type RegisterDelta,
   type Replica,
+  type Shown,
   type SyncPatch,
 } from "./index.ts";
+import { stackBoxes } from "./stack-boxes.ts";
 import { applyMatrix, layerMatrix } from "./transforms.ts";
 
 /** The same seed always gives the same run, so a failure names the run to repeat. */
@@ -85,23 +87,41 @@ function branchOf(file: DesignFile, roots: readonly LayerId[]): ReadonlySet<Laye
   return branch;
 }
 
+/** What a browser would draw. A stack puts its children elsewhere than their saved positions say. */
+function drawn(file: DesignFile): Shown {
+  return () => {
+    const layers = layersOf(file);
+    const boxOf = stackBoxes(layers);
+
+    return new Map(
+      layers.map((layer) => {
+        const { x, y, width, height } = boxOf(layer);
+
+        return [layer.id, { ...layer, x, y, width, height }];
+      }),
+    );
+  };
+}
+
 /** Edit the open page the way the editor does, or refuse. */
 function dispatch(file: DesignFile, command: Command): DesignFile | undefined {
   const page = activePage(file);
   const sheet = { version: 1 as const, name: file.name, layers: page.layers };
-  const next = Effect.runSync(Effect.option(commit(sheet, command)));
+  const next = Effect.runSync(Effect.option(commit(sheet, command, drawn(file))));
 
   if (Option.isNone(next) || next.value === sheet) return undefined;
 
   const [first, ...rest] = file.pages;
   const design: DesignFile = { ...file, pages: [{ ...first, layers: next.value.layers }, ...rest] };
-  const settled = settleEdit(file, design, false);
+  const settled = settleEdit(file, design, false, drawn(file));
 
   return settled === file ? undefined : settled;
 }
 
 function change(file: DesignFile, command: ComponentCommand): DesignFile | undefined {
-  return Option.getOrUndefined(Effect.runSync(Effect.option(changeComponent(file, command))));
+  return Option.getOrUndefined(
+    Effect.runSync(Effect.option(changeComponent(file, command, drawn(file)))),
+  );
 }
 
 function must(file: DesignFile | undefined): DesignFile {
@@ -164,19 +184,31 @@ function startFile(): DesignFile {
   );
 }
 
-/** Where the middle of a layer is on the page. */
-function placeOf(byId: ReadonlyMap<LayerId, Layer>, layer: Layer): string {
-  let x = layer.x + layer.width / 2;
-  let y = layer.y + layer.height / 2;
+type PageBoxes = {
+  readonly byId: ReadonlyMap<LayerId, Layer>;
+  readonly boxOf: ReturnType<typeof stackBoxes>;
+};
+
+const boxesOf = (file: DesignFile): PageBoxes => {
+  const layers = layersOf(file);
+
+  return { byId: new Map(layers.map((layer) => [layer.id, layer])), boxOf: stackBoxes(layers) };
+};
+
+/** Where the middle of a layer is drawn on the page. */
+function placeOf({ byId, boxOf }: PageBoxes, layer: Layer): string {
+  const box = boxOf(layer);
+  let x = box.x + box.width / 2;
+  let y = box.y + box.height / 2;
   let { parent } = layer;
 
   while (parent !== null) {
     const around = byId.get(parent);
     assert.isDefined(around, "every parent is in the file");
-    const { width, height } = around;
+    const { width, height, ...corner } = boxOf(around);
     const turned = applyMatrix(layerMatrix(around), { x: x - width / 2, y: y - height / 2 });
-    x = around.x + width / 2 + turned.x;
-    y = around.y + height / 2 + turned.y;
+    x = corner.x + width / 2 + turned.x;
+    y = corner.y + height / 2 + turned.y;
     ({ parent } = around);
   }
 
@@ -430,8 +462,12 @@ function checkKept(
 ) {
   const all = layersOf(after);
   assert.strictEqual(new Set(all.map((layer) => layer.id)).size, all.length, run + ": one ID each");
-  const now = new Map(all.map((layer) => [layer.id, layer]));
-  const then = new Map(layersOf(before).map((layer) => [layer.id, layer]));
+  const boxesNow = boxesOf(after);
+  const boxesThen = boxesOf(before);
+  const now = boxesNow.byId;
+  const then = boxesThen.byId;
+  const drawnAt = (layer: Layer) => placeOf(boxesNow, layer);
+  const drawnBefore = (layer: Layer) => placeOf(boxesThen, layer);
   const components = componentsOf(after);
 
   for (const { id: layerId, instanceOf } of then.values()) {
@@ -451,7 +487,7 @@ function checkKept(
 
     if (layer.parent === prior.parent)
       assert.deepEqual([layer.x, layer.y], [prior.x, prior.y], run + ": moved " + layerId);
-    else assert.strictEqual(placeOf(now, layer), placeOf(then, prior), run + ": moved " + layerId);
+    else assert.strictEqual(drawnAt(layer), drawnBefore(prior), run + ": moved " + layerId);
   }
 }
 
@@ -466,7 +502,7 @@ const seedsUpTo = (last: number) => Array.from({ length: last }, (_, index) => i
 const fileSeeds = seedsUpTo(14);
 
 // The seeds above 100 found a layer that jumped or got lost.
-const roomSeeds = [...seedsUpTo(4), 140, 208, 244, 330];
+const roomSeeds = [...seedsUpTo(4), 140, 208, 244, 330, 1218, 1331];
 
 describe("random edits around content slots", () => {
   it.effect("keep every own layer once and in place in a file that saves after each step", () =>

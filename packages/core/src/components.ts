@@ -2,6 +2,7 @@ import { applyTextEdit } from "./rich-text.ts";
 import { Array as Arr, Effect, Equal, Predicate, Result, Schema, Struct } from "effect";
 import { borderInsets } from "./borders.ts";
 import { indexBranches } from "./copy.ts";
+import { flowAxis } from "./layer-style.ts";
 import { isBaselineAlign, setLayoutDirection, type FrameLayout, type RowAlign } from "./layout.ts";
 import { assignNumber, detachNumber, followTokens, reconcileTokens } from "./token-links.ts";
 import {
@@ -43,6 +44,8 @@ import {
 } from "./transforms.ts";
 import { typographyOf } from "./typography.ts";
 import { freezeFill, settleFitted, unmeasured, type Shown } from "./resize.ts";
+import { stackBoxes, type Box } from "./stack-boxes.ts";
+import { axisFields } from "./stretch.ts";
 
 type Selection = NonNullable<Layer["variantProps"]>;
 
@@ -1975,16 +1978,16 @@ function inspectOldInstance(
 }
 
 /** The box of a layer on screen, in the coordinates of its parent. */
-type Boxes = (layer: Layer) => Pick<Layer, "x" | "y" | "width" | "height">;
-
-/** Without a browser the saved box is the best one there is. */
-const savedBoxes: Boxes = (layer) => layer;
+type Boxes = (layer: Layer) => Box;
 
 /**
  * Prefer the box that a browser drew before the edit. A stack draws its children elsewhere than
- * their saved positions say. An edit that moved or resized a layer itself wins over the old drawing.
+ * their saved positions say, so without a browser that place is worked out. An edit that moved or
+ * resized a layer itself wins over the old drawing.
  */
 function drawnBoxes(before: ReadonlyMap<LayerId, Layer>, shown: Shown): Boxes {
+  let stacked: Boxes | undefined;
+
   return (layer) => {
     const prior = before.get(layer.id);
 
@@ -1998,7 +2001,12 @@ function drawnBoxes(before: ReadonlyMap<LayerId, Layer>, shown: Shown): Boxes {
     )
       return layer;
 
-    return shown().get(layer.id) ?? layer;
+    const drawn = shown().get(layer.id);
+
+    if (drawn !== undefined) return drawn;
+    stacked ??= stackBoxes([...before.values()]);
+
+    return stacked(prior);
   };
 }
 
@@ -2141,6 +2149,50 @@ function rescueLayer(
   };
 }
 
+/** Whether the middle of a layer lies in a frame that is somewhere else in the tree. */
+function liesIn(
+  layer: Layer,
+  frame: Layer,
+  byId: ReadonlyMap<LayerId, Layer>,
+  boxOf: Boxes,
+): boolean {
+  const { x, y } = placedInParent(layer, frame.id, byId, boxOf);
+  const { width, height } = boxOf(layer);
+  const around = boxOf(frame);
+  const middle = { x: x + width / 2, y: y + height / 2 };
+
+  return middle.x >= 0 && middle.y >= 0 && middle.x <= around.width && middle.y <= around.height;
+}
+
+/**
+ * How far a stack moves its late layers along its axis, when its other layers were rescued before.
+ *
+ * The stack is empty by now, so the first late layer would get the first place in it, where it
+ * covers or hides under the others. It goes after them instead, and the next ones follow it.
+ */
+function lateShift(
+  first: Layer,
+  stack: Layer,
+  earlier: readonly Layer[],
+  byId: ReadonlyMap<LayerId, Layer>,
+  boxOf: Boxes,
+): Pick<Layer, "x" | "y"> {
+  const direction = flowAxis(stack, first);
+
+  if (stack.layout === undefined || direction === undefined || earlier.length === 0)
+    return { x: 0, y: 0 };
+
+  const { origin, length } = axisFields[direction === "row" ? "horizontal" : "vertical"];
+
+  const ends = earlier.map(
+    (other) => placedInParent(other, stack.id, byId, boxOf)[origin] + boxOf(other)[length],
+  );
+
+  const by = Math.max(0, Math.max(...ends) + stack.layout.gap - boxOf(first)[origin]);
+
+  return { x: 0, y: 0, [origin]: by };
+}
+
 /**
  * Rescue the layers of one page whose place is gone.
  *
@@ -2186,17 +2238,49 @@ export function rescueStrandedLayers(
   }
 
   const newest = new Map<LayerId, LayerId>();
+  const rescuedBefore = new Map<LayerId, readonly Layer[]>();
+  const shifts = new Map<LayerId, Pick<Layer, "x" | "y">>();
+  const boxOf = stackBoxes(layers);
+
+  /** The person who removed the frame took its other layers out. They follow the branch directly. */
+  const followers = (after: LayerId, refuge: LayerId | null): readonly Layer[] => {
+    const branch = byId.get(after);
+    const siblings = children.get(refuge) ?? [];
+    const next = siblings.slice(siblings.indexOf(after) + 1).flatMap((id) => byId.get(id) ?? []);
+
+    return branch === undefined
+      ? []
+      : Arr.takeWhile(
+          next,
+          (layer) => !deleted.has(layer.id) && liesIn(layer, branch, byId, boxOf),
+        );
+  };
 
   // Outer layers come first, so a layer inside a rescued instance starts from its new place.
   for (const { id } of stranded) {
     const layer = byId.get(id);
 
-    if (layer === undefined) continue;
-    const { after, layer: rescued } = rescueLayer(layer, byId, deleted, savedBoxes);
+    if (layer === undefined || layer.parent === null) continue;
+    const frame = byId.get(layer.parent);
+
+    if (frame === undefined) continue;
+    const { after, layer: found } = rescueLayer(layer, byId, deleted, boxOf);
+    const others = rescuedBefore.get(after) ?? followers(after, found.parent);
+    rescuedBefore.set(after, others);
+    const earlier = others.filter((other) => liesIn(other, frame, byId, boxOf));
+    const shift = shifts.get(frame.id) ?? lateShift(layer, frame, earlier, byId, boxOf);
+    shifts.set(frame.id, shift);
+
+    const { layer: rescued } = rescueLayer(layer, byId, deleted, (other) => {
+      const box = boxOf(other);
+
+      return other === layer ? { ...box, x: box.x + shift.x, y: box.y + shift.y } : box;
+    });
+
     const old = children.get(layer.parent);
     old?.splice(old.indexOf(id), 1);
     const siblings = children.get(rescued.parent) ?? [];
-    siblings.splice(siblings.indexOf(newest.get(after) ?? after) + 1, 0, id);
+    siblings.splice(siblings.indexOf(newest.get(after) ?? others.at(-1)?.id ?? after) + 1, 0, id);
     children.set(rescued.parent, siblings);
     newest.set(after, id);
     byId.set(id, rescued);

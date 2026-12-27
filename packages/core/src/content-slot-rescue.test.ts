@@ -353,6 +353,72 @@ describe("a shared room with content slots", () => {
     }
   });
 
+  it("keeps a rescued layer in place when someone moves the instance later", () => {
+    for (const room of inBothOrders(cards(), [deleteSlot], [fillSlot])) {
+      const design = saved(replicaToDesign(room));
+
+      const moved = edit(design, {
+        kind: "change",
+        edits: new Map([[id("one"), { x: 440, y: 50 }]]),
+      });
+
+      const patch = diffReplica(room, moved, opId("late"));
+      const after = saved(replicaToDesign(applyPatch(room, patch)));
+      assert.deepEqual(placeOf(after, "one"), [440, 50]);
+      assert.deepEqual(placeOf(after, "mine"), [366, 84]);
+    }
+  });
+
+  it("puts late layers where the stack drew them, after the ones rescued before", () => {
+    const column = {
+      layout: { direction: "column", gap: 10, padding: 12, align: "start", justify: "start" },
+    } as const;
+
+    const stack = frame("stack", [1000, 0, 400, 600], undefined, column);
+
+    const stacked = edit(cards([stack], "stack"), {
+      kind: "change",
+      edits: new Map([
+        [id("card"), column],
+        [id("body"), column],
+      ]),
+    });
+
+    const header: Command = {
+      kind: "add",
+      layers: [frame("header", [0, 0, 200, 40], "card")],
+      before: id("body"),
+    };
+
+    const file = edit(edit(stacked, header), add(mark("first", slot)));
+
+    // What a browser draws: 12 px of padding three times, and the header with its gap.
+    const shown: Shown = () =>
+      new Map(
+        [
+          { ...get(file, "one"), x: 12, y: 12 },
+          { ...get(file, slot), x: 12, y: 62 },
+          { ...get(file, "first"), x: 12, y: 12 },
+        ].map((layer) => [layer.id, layer]),
+      );
+
+    for (const room of inBothOrders(
+      file,
+      [(start) => edit(start, remove("body"), shown)],
+      [(start) => edit(start, add(mark("second", slot), mark("third", slot)))],
+    )) {
+      const after = saved(replicaToDesign(room));
+      assert.deepEqual(placeOf(after, "first"), [1036, 86]);
+      assert.deepEqual(placeOf(after, "second"), [1036, 126]);
+      assert.deepEqual(placeOf(after, "third"), [1036, 166]);
+
+      assert.deepEqual(
+        after.pages[0].layers.filter(({ parent }) => parent === "stack").map(({ name }) => name),
+        [get(after, "one").name, "first", "second", "third"],
+      );
+    }
+  });
+
   it("keeps a new layer in place when another person deletes the plain frame around it", () => {
     const file = cards([frame("plain", [500, 500, 100, 100])]);
 
