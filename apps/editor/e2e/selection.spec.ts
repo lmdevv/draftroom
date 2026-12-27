@@ -428,6 +428,8 @@ test("blocked preference writes keep the new step in this tab and document autos
   await page.keyboard.press("Shift+ArrowRight");
   expect((await bounds(mint)).x).toBe(before.x + 16);
   await page.reload();
+  await expect(item(page, "Mint")).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("Shift+Escape");
   await expect(large).toHaveValue("8");
   await item(page, "Mint").click();
   await expect(page.getByLabel("x", { exact: true })).toHaveValue("16");
@@ -595,6 +597,8 @@ test("a denied preference write changes only the current tab and leaves the artw
   await layer(page, "mint").click();
   await expect(chosen(page)).toHaveText(["Mint"]);
   await page.reload();
+  await expect(chosen(page)).toHaveText(["Mint"]);
+  await page.keyboard.press("Shift+Escape");
   await expect(deepSelection(page)).not.toBeChecked();
   await layer(page, "mint").click();
   await expect(chosen(page)).toHaveText(["Palette"]);

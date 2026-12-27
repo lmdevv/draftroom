@@ -35,6 +35,16 @@ describe("row-name navigation", () => {
     assert.deepEqual(visibleEditableRows(scene, new Set([outer.id])), [outer.id, tail.id]);
   });
 
+  it("skips the parts of a component copy, whose names come from the component", () => {
+    const copy = frame("copy");
+    const part = frame("part", copy.id, { sourceNodeId: id("main-part") });
+    const own = rect("own", part.id);
+    const layers = [outer, copy, part, own, tail];
+    const copied = indexScene({ version: 1, name: "Copies", layers });
+    assert.deepEqual(visibleEditableRows(copied, new Set()), [outer.id, copy.id, own.id, tail.id]);
+    assert.equal(nextRenameTarget(copied, new Set(), copy.id, 1), own.id);
+  });
+
   it("steps forward and backward with wrap-around across visible editable rows", () => {
     const open = new Set<LayerId>();
     assert.equal(nextRenameTarget(scene, open, outer.id, 1), child.id);

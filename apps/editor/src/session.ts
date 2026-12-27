@@ -219,6 +219,8 @@ type State = {
   readonly message: string;
   /** `outdated` means another tab changed the stored files. */
   readonly autosave: "ready" | "paused" | "failed" | "outdated";
+  /** The open design is the stored file that `directory` names. A design from a room is not. */
+  readonly localFileOpen: boolean;
   readonly past: readonly HistoryEntry[];
   readonly future: readonly HistoryEntry[];
 };
@@ -339,6 +341,7 @@ const state = Effect.runSync(
     sheet: project(initial.design),
     message: initial.message,
     autosave: initial.readable ? "ready" : "paused",
+    localFileOpen: desktopKey === undefined && !collab.isCollaborative() && initial.readable,
     past: [],
     future: [],
   }),
@@ -376,7 +379,14 @@ const persist = Effect.fn("document.persist")(function* (
 
   return yield* saveFiles(next.design, next.directory, previous).pipe(
     Effect.match({
-      onSuccess: (): State => ({ ...next, autosave: "ready", message: "Saved locally" }),
+      onSuccess: (): State => ({
+        ...next,
+        autosave: "ready",
+        // A change to the file list alone does not store the open design.
+        localFileOpen:
+          next.localFileOpen || previous === undefined || previous !== next.directory.current.id,
+        message: "Saved locally",
+      }),
       onFailure: (error): State => ({
         ...(previous !== undefined && before ? before : next),
         autosave: Predicate.isTagged(error, "FilesChanged") ? "outdated" : "failed",
@@ -1615,6 +1625,7 @@ export const session = {
     Effect.runSync(
       SubscriptionRef.update(state, (current) => ({
         ...current,
+        localFileOpen: false,
         replica: null,
         past: [],
         future: [],

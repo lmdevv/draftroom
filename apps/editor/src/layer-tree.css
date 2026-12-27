@@ -1,5 +1,115 @@
+.layer-tree {
+  /* The space of rows that are not mounted is a margin, which must stay inside the list. */
+  display: flow-root;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  position: relative;
+  width: max-content;
+  min-width: 100%;
+}
+
 .row {
   position: relative;
+  width: 100%;
+  min-width: max-content;
+  overflow: clip;
+}
+
+/* The line stands on the edge of the row. */
+.row:has(> .drop-line) {
+  overflow: visible;
+}
+
+.row .item {
+  flex: 1 0 auto;
+  min-width: max-content;
+}
+
+.row .item .layer-label {
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+  flex-shrink: 0;
+}
+
+.row .item .layer-icon-absolute {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  overflow: visible;
+  color: #52525e;
+}
+
+.row .item .layer-icon-absolute.component-icon {
+  color: var(--accent);
+}
+
+.row .item .layer-icon-absolute.instance-icon {
+  color: var(--instance-accent);
+}
+
+.row.chosen .item .layer-icon-absolute {
+  color: inherit;
+}
+
+.row .absolute-brackets {
+  position: absolute;
+  inset: -3px;
+  width: 20px !important;
+  height: 20px !important;
+  pointer-events: none;
+  color: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  position: sticky;
+  /*
+   * The background reaches the panel's edge, or a long name would show beside the buttons. The
+   * buttons are at the same place whether the list is wider than the panel or not: 4px of the row
+   * and 8px of the panel from the edge.
+   */
+  right: -8px;
+  margin: 0 -12px 0 auto;
+  padding-right: 12px;
+  border-radius: 6px;
+}
+
+.row-actions[data-visible="true"] {
+  background: white;
+}
+
+.row:hover .row-actions,
+.row:focus-within .row-actions {
+  background: var(--soft);
+}
+
+.row.chosen .row-actions[data-visible="true"],
+.row.chosen:hover .row-actions,
+.row.chosen:focus-within .row-actions {
+  background: #eeeaff;
+}
+
+/*
+ * A finger does not hover first, so it would press a button that nobody has seen. The browser
+ * counts a tap as a hover before it presses, so only a chosen or focused row has its buttons.
+ */
+@media (hover: none) {
+  .row:not(:focus-within, .chosen) .row-actions .hover {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 
 .item[draggable="true"] {
@@ -64,6 +174,7 @@
   font-weight: 500;
   position: sticky;
   bottom: 8px;
+  left: 0;
 }
 
 .drop-root.drop-target {
@@ -87,11 +198,12 @@
   align-items: center;
   gap: 7px;
   height: 26px;
-  min-width: 0;
+  min-width: 120px;
 }
 
 .row-name-input {
   flex: 1;
+  width: 0;
   min-width: 0;
   height: 24px;
   padding: 0 5px;
