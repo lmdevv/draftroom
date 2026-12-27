@@ -81,6 +81,14 @@ function isStackFrame(layer: Layer | undefined): boolean {
   return layer?.layout !== undefined && layer.layout.direction !== "free";
 }
 
+const doubleClickMs = 500;
+
+const doubleClickDistance = 6;
+
+function selectionSignature(ids: ReadonlySet<LayerId>): string {
+  return Array.from(ids).toSorted().join("\0");
+}
+
 const previewPins = { horizontal: "start", vertical: "start" } as const;
 
 /** Lift layers out of the flow of their stack, at the size on screen that the stack gives them. */
@@ -840,6 +848,20 @@ export function Canvas({
   });
 
   const lastDrag = useRef<DragPointer | null>(null);
+
+  const lastPress = useRef<{
+    readonly at: number;
+    readonly x: number;
+    readonly y: number;
+    readonly signature: string;
+  } | null>(null);
+
+  const openedOnPress = useRef<{
+    readonly id: LayerId;
+    readonly edit: boolean;
+    readonly shift: boolean;
+  } | null>(null);
+
   const keepParent = useRef(false);
   const copies = useRef<ReturnType<typeof prepareCopies> | null>(null);
   const dragMoved = useRef(false);
@@ -929,14 +951,27 @@ export function Canvas({
       gestureKey(e);
     }
 
+    function handleOutsidePress(e: globalThis.PointerEvent) {
+      if (!(e.target instanceof Node) || stage.current?.contains(e.target) !== true) {
+        lastPress.current = null;
+      }
+    }
+
+    function handleBlur() {
+      lastPress.current = null;
+      cancelOnBlur();
+    }
+
     window.addEventListener("keydown", handleKey, true);
     window.addEventListener("keyup", handleKey, true);
-    window.addEventListener("blur", cancelOnBlur);
+    window.addEventListener("pointerdown", handleOutsidePress, true);
+    window.addEventListener("blur", handleBlur);
 
     return () => {
       window.removeEventListener("keydown", handleKey, true);
       window.removeEventListener("keyup", handleKey, true);
-      window.removeEventListener("blur", cancelOnBlur);
+      window.removeEventListener("pointerdown", handleOutsidePress, true);
+      window.removeEventListener("blur", handleBlur);
     };
   }, []);
   useEffect(() => {
@@ -1183,8 +1218,9 @@ export function Canvas({
 
     const id = direct?.dataset.id;
     const deep = e.ctrlKey || e.metaKey;
+    openedOnPress.current = null;
 
-    const hit =
+    let hit =
       id === undefined
         ? undefined
         : pointerTarget(
@@ -1195,16 +1231,22 @@ export function Canvas({
           );
 
     if (pen.begin(scene, hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null), at, target)) {
+      lastPress.current = null;
       e.preventDefault();
 
       return;
     }
 
-    if (tool === "Comment") return;
+    if (tool === "Comment") {
+      lastPress.current = null;
+
+      return;
+    }
 
     if (title && tool !== "Select") choose("Select");
 
     if (!title && tool !== "Select") {
+      lastPress.current = null;
       const parent = hit?.kind === "Frame" ? hit.id : (hit?.parent ?? null);
       const origin = insideParent(scene, parent, at);
       const drawn = drawnLayer(fresh(), tool, origin, parent, pixels.point);
@@ -1228,10 +1270,35 @@ export function Canvas({
       return;
     }
 
+    if (id !== undefined && !title && !deep && e.button === 0) {
+      const prev = lastPress.current;
+
+      const repeatPress =
+        prev !== null &&
+        prev.signature === selectionSignature(selection) &&
+        e.timeStamp - prev.at <= doubleClickMs &&
+        Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= doubleClickDistance;
+
+      if (repeatPress) {
+        const opened = doubleClickTarget(scene, LayerId.make(id), selection);
+
+        if (
+          opened !== undefined &&
+          !isArtboardBody(scene, opened.layer, selection) &&
+          (!e.shiftKey ||
+            pointerTarget(scene, opened.layer.id, selection, "shallow") !== opened.layer)
+        ) {
+          hit = opened.layer;
+          openedOnPress.current = { id: opened.layer.id, edit: opened.edit, shift: e.shiftKey };
+        }
+      }
+    } else lastPress.current = null;
+
     const body = hit !== undefined && !title && isArtboardBody(scene, hit, selection);
 
     // Command, or Ctrl outside a Mac, selects through frames. A drag with it is always a marquee.
     if (hit === undefined || body || (!title && (e.metaKey || (e.ctrlKey && !isMac)))) {
+      lastPress.current = null;
       start({
         kind: "marquee",
         start: point,
@@ -1245,8 +1312,14 @@ export function Canvas({
       return;
     }
 
-    const chosen = selection.has(hit.id);
+    const drilled = openedOnPress.current !== null && !openedOnPress.current.edit;
+    const chosen = !drilled && selection.has(hit.id);
     const next = new Set(chosen || e.shiftKey ? selection : []);
+
+    if (drilled) {
+      for (const parent of ancestry(scene, hit.parent)) next.delete(parent.id);
+    }
+
     next.add(hit.id);
 
     if (!chosen) setSelection(next);
@@ -1256,6 +1329,15 @@ export function Canvas({
 
     if (chosen && e.shiftKey) click = new Set([...selection].filter((item) => item !== hit.id));
     else if (chosen && selection.size > 1) click = new Set([hit.id]);
+
+    if (id !== undefined && !title && !deep && e.button === 0) {
+      lastPress.current = {
+        at: e.timeStamp,
+        x: e.clientX,
+        y: e.clientY,
+        signature: selectionSignature(click ?? next),
+      };
+    }
 
     if (hit.parent !== null) {
       const direction = flowAxis(scene.byId.get(hit.parent), hit);
@@ -1468,6 +1550,12 @@ export function Canvas({
 
     if (!e.isPrimary || gesture === null) return;
     const hadMotion = dragMoved.current;
+
+    if (hadMotion) {
+      lastPress.current = null;
+      openedOnPress.current = null;
+    }
+
     cancelPendingMove();
 
     if (gesture.kind === "pan") {
@@ -1753,11 +1841,26 @@ export function Canvas({
           const element = canvasLayer(target);
 
           if (element?.dataset.id === undefined) return;
+          const title = target.closest("[data-artboard]") !== null;
+
+          if (!title && openedOnPress.current !== null) {
+            const pressed = openedOnPress.current;
+            openedOnPress.current = null;
+
+            if (pressed.edit && !pressed.shift) {
+              const targetLayer = active.byId.get(pressed.id);
+
+              if (targetLayer && (targetLayer.kind === "Text" || targetLayer.path))
+                edit(pressed.id);
+            }
+
+            return;
+          }
+
           const opened = doubleClickTarget(active, LayerId.make(element.dataset.id), selection);
 
           if (opened === undefined) return;
           const hit = opened.layer;
-          const title = target.closest("[data-artboard]") !== null;
 
           if (!title && isArtboardBody(active, hit, selection)) return;
 

@@ -543,3 +543,100 @@ test.describe("Enter on a hidden text layer shows it and opens the editor", () =
     await expect(page.locator('[data-id="secret"] .copy')).toHaveText("Revealed note");
   });
 });
+
+test.describe("double-click, hold and drag moves the inner layer at every depth", () => {
+  const boardId = LayerId.make("board");
+  const outerId = LayerId.make("outer");
+  const middleId = LayerId.make("middle");
+  const innerId = LayerId.make("inner");
+
+  const sheet: Sheet = {
+    version: 1,
+    name: "DeepHoldDrag",
+    layers: [
+      {
+        ...newLayer(boardId, "Frame", { x: 60, y: 60, width: 420, height: 320 }),
+        name: "Board",
+        fill: "#ffffff",
+      },
+      {
+        ...newLayer(outerId, "Frame", { x: 30, y: 30, width: 340, height: 240 }, boardId),
+        name: "Outer",
+        fill: "#eef2ff",
+      },
+      {
+        ...newLayer(middleId, "Frame", { x: 30, y: 30, width: 220, height: 150 }, outerId),
+        name: "Middle",
+        fill: "#dbeafe",
+      },
+      {
+        ...newLayer(innerId, "Rectangle", { x: 30, y: 30, width: 80, height: 60 }, middleId),
+        name: "Inner",
+        fill: "#2563eb",
+      },
+    ],
+  };
+
+  test("selects on the second press and drags the nested layer at 2 and 3 levels deep", async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 1484, height: 1066 });
+    await openSheet(page, sheet);
+
+    const outer = page.locator('[data-id="outer"]');
+    const middle = page.locator('[data-id="middle"]');
+    const inner = page.locator('[data-id="inner"]');
+
+    const beforeOuter = await outer.boundingBox();
+    const beforeMiddle = await middle.boundingBox();
+    const beforeInner = await inner.boundingBox();
+
+    if (beforeOuter === null || beforeMiddle === null || beforeInner === null)
+      throw new Error("Missing nested geometry");
+
+    const x = beforeInner.x + beforeInner.width / 2;
+    const y = beforeInner.y + beforeInner.height / 2;
+
+    // Click 1 selects Outer; second press immediately selects Middle and drags ONLY Middle.
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.mouse.down();
+    await expect(page.getByLabel("Layer name", { exact: true })).toHaveValue("Middle");
+    await page.mouse.move(x + 40, y + 25, { steps: 5 });
+    await page.mouse.up();
+
+    const afterOuter1 = await outer.boundingBox();
+    const afterMiddle1 = await middle.boundingBox();
+
+    if (afterOuter1 === null || afterMiddle1 === null) throw new Error("Missing boxes after drag");
+    expect(afterOuter1.x).toBeCloseTo(beforeOuter.x, 1);
+    expect(afterOuter1.y).toBeCloseTo(beforeOuter.y, 1);
+    expect(afterMiddle1.x).toBeCloseTo(beforeMiddle.x + 40, 1);
+    expect(afterMiddle1.y).toBeCloseTo(beforeMiddle.y + 25, 1);
+
+    // Undo and test a rapid triple-click-hold-drag straight down to Inner (3 levels deep).
+    await page.keyboard.press("Control+z");
+    await page.keyboard.press("Shift+Escape");
+
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.mouse.down();
+    await page.mouse.up();
+    await page.mouse.down();
+    await expect(page.getByLabel("Layer name", { exact: true })).toHaveValue("Inner");
+    await page.mouse.move(x + 50, y + 30, { steps: 5 });
+    await page.mouse.up();
+
+    const afterMiddle2 = await middle.boundingBox();
+    const afterInner2 = await inner.boundingBox();
+
+    if (afterMiddle2 === null || afterInner2 === null) throw new Error("Missing inner boxes");
+    expect(afterMiddle2.x).toBeCloseTo(beforeMiddle.x, 1);
+    expect(afterMiddle2.y).toBeCloseTo(beforeMiddle.y, 1);
+    expect(afterInner2.x).toBeCloseTo(beforeInner.x + 50, 1);
+    expect(afterInner2.y).toBeCloseTo(beforeInner.y + 30, 1);
+    await page.screenshot({ path: info.outputPath("double-click-hold-drag-inner.png") });
+  });
+});
