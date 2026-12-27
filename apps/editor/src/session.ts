@@ -50,6 +50,8 @@ import {
   diffReplica,
   normalizeReplica,
   reconcileTokens,
+  findLostEdit,
+  lostEditReason,
   settleEdit,
   changeTypographyToken,
   fromSheet,
@@ -489,7 +491,11 @@ const setOpacity = Effect.fn("document.setOpacity")(function* (
 });
 
 function designAction<
-  Action extends { readonly kind: string },
+  Action extends {
+    readonly kind: string;
+    readonly layerId?: LayerId;
+    readonly frameId?: LayerId;
+  },
   Failure extends { readonly reason: string },
 >(change: (design: DesignFile, command: Action) => Effect.Effect<DesignFile, Failure>) {
   return (command: Action) => {
@@ -498,14 +504,21 @@ function designAction<
         change(current.design, command).pipe(
           Effect.matchEffect({
             onFailure: ({ reason }) => Effect.succeed([reason, current] as const),
-            onSuccess: (design) => {
+            onSuccess: (design): Effect.Effect<readonly [string | undefined, State]> => {
               if (design === current.design) return Effect.succeed([undefined, current] as const);
 
               // Binding a token edits a single slot. Global token edits already update every use.
+              const target = command.layerId ?? command.frameId;
+
               const linked =
-                "layerId" in command || "frameId" in command
-                  ? propagateComponents(design, current.design)
-                  : design;
+                target === undefined ? design : propagateComponents(design, current.design);
+
+              if (
+                target !== undefined &&
+                findLostEdit(current.design, design, linked, { changed: [target], removed: [] }) !==
+                  undefined
+              )
+                return Effect.succeed([lostEditReason, current] as const);
 
               return record(
                 current,
