@@ -1,4 +1,4 @@
-import { fromSheet, LayerId, type DesignFile } from "@draftroom/core";
+import { fromSheet, LayerId, randomFileName, type DesignFile } from "@draftroom/core";
 import {
   Archive,
   ArrowLeft,
@@ -1052,7 +1052,7 @@ export function Dashboard({
                 save(directory, {
                   id,
                   folder: inRecents ? null : folder,
-                  design: fromSheet({ version: 1, name: "Untitled", layers: [] }),
+                  design: fromSheet({ version: 1, name: randomFileName(), layers: [] }),
                   createdAt: stamp,
                   updatedAt: stamp,
                 });

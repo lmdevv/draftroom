@@ -66,6 +66,7 @@ import {
   settleEdit,
   changeTypographyToken,
   fromSheet,
+  randomFileName,
   readDesign,
   readDesignWithComments,
   withSheet,
@@ -2253,9 +2254,11 @@ export const session = {
       SubscriptionRef.modifyEffect(state, (current) =>
         collab.isCollaborative()
           ? Effect.succeed([null, { ...current, message: ROOM_FILE_SWITCH_NOTICE }] as const)
-          : record(current, fromSheet({ version: 1, name: "Untitled", layers: [] }), true).pipe(
-              Effect.map((next) => [next.directory.current.id, next] as const),
-            ),
+          : record(
+              current,
+              fromSheet({ version: 1, name: randomFileName(), layers: [] }),
+              true,
+            ).pipe(Effect.map((next) => [next.directory.current.id, next] as const)),
       ),
     );
 

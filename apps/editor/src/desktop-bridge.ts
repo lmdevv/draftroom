@@ -9,6 +9,7 @@ import {
 import { Effect, Option, Redacted, Schema } from "effect";
 import {
   fromSheet,
+  randomFileName,
   readDesignWithComments,
   writeDesignWithComments,
   type CommentThread,
@@ -588,7 +589,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
           }
         }
 
-        const blank = fromSheet({ version: 1, name: "Untitled", layers: [] });
+        const blank = fromSheet({ version: 1, name: randomFileName(), layers: [] });
         send(request.Detach.make({}));
         setDiskCopy({ path: "", saved: blank, conflict: false });
         session.loadDesktop(blank);

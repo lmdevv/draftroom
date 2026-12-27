@@ -100,10 +100,11 @@ test("Recents orders files across folders by last use and allows creating files 
   await button(page, "Recents").click();
   await expect(titles).toHaveText(["Mid Poster", "Latest Deck", "Old Atlas"]);
 
-  // Create a new file from Recents.
+  // Create a new file from Recents; it starts with a friendly two-word sentence-case name.
   await button(page, "New file").click();
   await expect(page.getByRole("dialog")).toHaveCount(0);
   const nameField = page.getByLabel("Document name");
+  await expect(nameField).toHaveValue(/^[A-Z][a-z]+ [a-z]+$/);
   await nameField.fill("Fresh From Recents");
   await nameField.press("Enter");
 

@@ -17,6 +17,8 @@ import { applyTextEdit } from "./rich-text.ts";
 import { axis, flowAxis } from "./layer-style.ts";
 import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 
+export { randomFileName } from "./file-names.ts";
+
 export {
   applyTextEdit,
   readRangePaint,
