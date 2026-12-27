@@ -13,12 +13,22 @@ import { indexScene } from "./geometry.ts";
 import {
   canDropComponentIn,
   centeredPlacement,
+  componentsWithin,
   listComponents,
   planComponentDrop,
+  planInsideSelection,
   stackDropLine,
+  visibleCanvas,
 } from "./component-drop.ts";
 
 const identity = (point: { readonly x: number; readonly y: number }) => point;
+
+function namedFrame(name: string, x: number, parent: LayerId | null = null) {
+  return {
+    ...newLayer(LayerId.make(name), "Frame", { x, y: 0, width: 100, height: 100 }, parent),
+    name,
+  };
+}
 
 describe("component-drop", () => {
   it("lists components from every page in document order with their branches", () => {
@@ -151,16 +161,154 @@ describe("component-drop", () => {
     });
 
     // Cannot drop a component into itself or a locked frame.
-    expect(canDropComponentIn(scene, source, source)).toBe(false);
-    expect(canDropComponentIn(scene, source, boardLayer)).toBe(true);
+    const within = componentsWithin(file, source);
+    expect(canDropComponentIn(scene, within, source)).toBe(false);
+    expect(canDropComponentIn(scene, within, boardLayer)).toBe(true);
   });
 
   it("centers one-click instances in the visible canvas across pan and zoom", () => {
     const chip = newLayer(LayerId.make("chip"), "Frame", { x: 0, y: 0, width: 100, height: 40 });
 
     expect(
-      centeredPlacement({ width: 800, height: 600 }, { x: 100, y: 50, zoom: 2 }, chip, 999),
+      centeredPlacement(
+        { left: 0, width: 800, height: 600 },
+        { x: 100, y: 50, zoom: 2 },
+        chip,
+        999,
+      ),
     ).toEqual({ x: 100, y: 105 });
+  });
+
+  it("centers beside a panel that lies over the canvas", () => {
+    const canvas = { left: 0, right: 516, width: 516, height: 744 };
+    expect(visibleCanvas(canvas, undefined)).toEqual({ left: 0, width: 516, height: 744 });
+
+    expect(visibleCanvas(canvas, { left: 0, right: 232 })).toEqual({
+      left: 232,
+      width: 284,
+      height: 744,
+    });
+
+    // In a wide window the panel ends where the canvas starts.
+    const wide = { left: 232, right: 1232, width: 1000, height: 900 };
+    expect(visibleCanvas(wide, { left: 0, right: 232 }).left).toBe(0);
+
+    const chip = newLayer(LayerId.make("chip"), "Frame", { x: 0, y: 0, width: 100, height: 40 });
+    const viewport = visibleCanvas(canvas, { left: 0, right: 232 });
+    expect(centeredPlacement(viewport, { x: 0, y: 0, zoom: 1 }, chip, 0)).toEqual({
+      x: 324,
+      y: 352,
+    });
+  });
+
+  it("refuses every frame that would draw the component inside itself", () => {
+    const inner = namedFrame("inner", 0);
+    const middle = namedFrame("middle", 200);
+    const outer = namedFrame("outer", 400);
+    const plain = namedFrame("plain", 600);
+    const box = namedFrame("box", 10, inner.id);
+
+    let file = fromSheet({
+      version: 1,
+      name: "Nested",
+      layers: [inner, box, middle, outer, plain],
+    });
+
+    for (const { id } of [inner, middle, outer])
+      file = Effect.runSync(changeComponent(file, { kind: "promote", id }));
+
+    for (const [source, parent] of [
+      [inner, middle],
+      [middle, outer],
+    ] as const)
+      file = Effect.runSync(
+        changeComponent(file, {
+          kind: "instantiate",
+          id: LayerId.make(source.id + "-in-" + parent.id),
+          source: source.id,
+          parent: parent.id,
+          x: 0,
+          y: 0,
+        }),
+      );
+
+    const scene = indexScene({ version: 1, name: file.name, layers: activePage(file).layers });
+
+    const accepts = (source: string) => {
+      const main = scene.byId.get(LayerId.make(source));
+
+      if (main === undefined) throw new Error("Expected " + source);
+      const within = componentsWithin(file, main);
+
+      return [inner, box, middle, outer, plain].flatMap(({ id }) => {
+        const target = scene.byId.get(id);
+
+        return target !== undefined && canDropComponentIn(scene, within, target)
+          ? [String(id)]
+          : [];
+      });
+    };
+
+    expect(accepts("outer")).toEqual(["plain"]);
+    expect(accepts("middle")).toEqual(["outer", "plain"]);
+    expect(accepts("inner")).toEqual(["middle", "outer", "plain"]);
+  });
+
+  it("plans a place in the selected frame, or in the frame around another layer", () => {
+    const chip = newLayer(LayerId.make("chip"), "Frame", { x: 0, y: 0, width: 80, height: 32 });
+
+    const board = newLayer(LayerId.make("board"), "Frame", {
+      x: 200,
+      y: 0,
+      width: 300,
+      height: 200,
+    });
+
+    const stack = {
+      ...newLayer(
+        LayerId.make("stack"),
+        "Frame",
+        { x: 10, y: 10, width: 200, height: 60 },
+        board.id,
+      ),
+      layout: {
+        direction: "row" as const,
+        gap: 10,
+        padding: 10,
+        align: "center" as const,
+        justify: "start" as const,
+      },
+    };
+
+    const label = newLayer(
+      LayerId.make("label"),
+      "Text",
+      { x: 0, y: 0, width: 60, height: 20 },
+      stack.id,
+    );
+
+    const loose = newLayer(LayerId.make("loose"), "Text", { x: 0, y: 400, width: 60, height: 20 });
+
+    const file = Effect.runSync(
+      changeComponent(
+        fromSheet({ version: 1, name: "Inside", layers: [chip, board, stack, label, loose] }),
+        { kind: "promote", id: chip.id },
+      ),
+    );
+
+    const scene = indexScene({ version: 1, name: file.name, layers: activePage(file).layers });
+    const source = scene.byId.get(chip.id);
+
+    if (source === undefined) throw new Error("Expected the main component");
+    const within = componentsWithin(file, source);
+    const inside = (id: LayerId) => planInsideSelection(scene, source, within, id);
+    const atEnd = { parent: stack.id, x: 0, y: 0, before: null, insertion: undefined };
+
+    expect(inside(board.id)).toEqual({ ...atEnd, parent: board.id, x: 110, y: 84 });
+    expect(inside(stack.id)).toEqual(atEnd);
+    expect(inside(label.id)).toEqual(atEnd);
+    expect(inside(loose.id)).toBeUndefined();
+    expect(inside(chip.id)).toBeUndefined();
   });
 
   it("computes stack insertion line geometry between siblings, at the end, and in empty stacks", () => {

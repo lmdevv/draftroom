@@ -161,6 +161,7 @@ export function ComponentsPanel({
       <ComponentLibrary
         design={design}
         scene={scene}
+        selected={target}
         shown={open}
         camera={camera}
         stage={stage}

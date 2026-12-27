@@ -3,13 +3,14 @@ import {
   indexBranches,
   toWorld,
   type Camera,
+  type ComponentId,
   type DesignFile,
   type Layer,
   type PageId,
   type Point,
 } from "@draftroom/core";
 import { drawnBefore } from "./flow-insertion.ts";
-import { ancestry, axis, insideParent, type Scene } from "./geometry.ts";
+import { ancestry, axis, insideParent, paddingBox, type Scene } from "./geometry.ts";
 import { worldPose } from "./hierarchy.ts";
 import { pixelSnapping } from "./pixel-snapping.ts";
 
@@ -79,8 +80,46 @@ export function listComponents(design: DesignFile): readonly ComponentEntry[] {
   return entries;
 }
 
-/** Whether a frame on the active page can receive a dropped instance of `source`. */
-export function canDropComponentIn(scene: Scene, source: Layer, container: Layer): boolean {
+/** The component that `source` belongs to, and every component drawn somewhere inside it. */
+export function componentsWithin(design: DesignFile, source: Layer): ReadonlySet<ComponentId> {
+  const uses = new Map<ComponentId, ComponentId[]>();
+
+  for (const page of design.pages) {
+    const owners = new Map<LayerId, ComponentId>();
+
+    for (const layer of page.layers) {
+      const outer = layer.parent === null ? undefined : owners.get(layer.parent);
+      const own = layer.componentId ?? layer.variantOf;
+      const used = own ?? layer.instanceOf;
+
+      if (outer !== undefined && used !== undefined)
+        uses.set(outer, [...(uses.get(outer) ?? []), used]);
+
+      const owner = own ?? outer;
+
+      if (owner !== undefined) owners.set(layer.id, owner);
+    }
+  }
+
+  const start = source.componentId ?? source.variantOf;
+  const found = new Set(start === undefined ? [] : [start]);
+
+  // A set also visits the values that are added to it on the way.
+  for (const id of found) for (const used of uses.get(id) ?? []) found.add(used);
+
+  return found;
+}
+
+/**
+ * Whether a frame on the active page can receive an instance.
+ *
+ * @param within - Components that the instance draws. None of them can contain the instance.
+ */
+export function canDropComponentIn(
+  scene: Scene,
+  within: ReadonlySet<ComponentId>,
+  container: Layer,
+): boolean {
   if (container.kind !== "Frame" || container.group === true) return false;
 
   for (const frame of ancestry(scene, container.id)) {
@@ -88,12 +127,9 @@ export function canDropComponentIn(scene: Scene, source: Layer, container: Layer
 
     if (frame.instanceOf !== undefined || frame.sourceNodeId !== undefined) return false;
 
-    if (
-      frame.id === source.id ||
-      (source.componentId !== undefined &&
-        (frame.componentId === source.componentId || frame.variantOf === source.componentId))
-    )
-      return false;
+    const component = frame.componentId ?? frame.variantOf;
+
+    if (component !== undefined && within.has(component)) return false;
   }
 
   return true;
@@ -143,9 +179,54 @@ export function planComponentDrop(
   return { parent: parent.id, x: at.x, y: at.y, before: null, insertion: undefined };
 }
 
+/**
+ * Where an instance goes without a pointer: at the end of the selected frame, or in the middle of a
+ * frame without a layout. Another selected layer stands for the closest frame around it.
+ */
+export function planInsideSelection(
+  scene: Scene,
+  source: Layer,
+  within: ReadonlySet<ComponentId>,
+  selected: LayerId,
+): ComponentDropTarget | undefined {
+  const frame = ancestry(scene, selected).find((layer) => canDropComponentIn(scene, within, layer));
+
+  if (frame === undefined) return undefined;
+  const inside = paddingBox(frame);
+  const free = axis(frame) === undefined && frame.layout?.direction !== "grid";
+
+  return {
+    parent: frame.id,
+    x: free ? Math.round((inside.width - source.width) / 2) : 0,
+    y: free ? Math.round((inside.height - source.height) / 2) : 0,
+    before: null,
+    insertion: undefined,
+  };
+}
+
+/** A horizontal part of the canvas, measured from the left edge of the canvas. */
+type VisibleCanvas = {
+  readonly left: number;
+  readonly width: number;
+  readonly height: number;
+};
+
+/** The part of the canvas that a panel over its left side leaves free. */
+export function visibleCanvas(
+  canvas: Pick<DOMRect, "left" | "right" | "width" | "height">,
+  panel: Pick<DOMRect, "left" | "right"> | undefined,
+): VisibleCanvas {
+  const covered =
+    panel === undefined || panel.left >= canvas.right ? 0 : Math.max(0, panel.right - canvas.left);
+
+  return covered >= canvas.width
+    ? { left: 0, width: canvas.width, height: canvas.height }
+    : { left: covered, width: canvas.width - covered, height: canvas.height };
+}
+
 /** Top-left world coordinate that centers `source` in the visible canvas viewport. */
 export function centeredPlacement(
-  viewport: { readonly width: number; readonly height: number } | null,
+  viewport: VisibleCanvas | null,
   camera: Camera,
   source: Layer,
   fallbackX: number,
@@ -154,7 +235,10 @@ export function centeredPlacement(
     return { x: fallbackX, y: source.y };
   }
 
-  const middle = toWorld(camera, { x: viewport.width / 2, y: viewport.height / 2 });
+  const middle = toWorld(camera, {
+    x: viewport.left + viewport.width / 2,
+    y: viewport.height / 2,
+  });
 
   return {
     x: Math.round(middle.x - source.width / 2),
@@ -169,7 +253,7 @@ export function centeredPlacement(
 function findDropFrame(
   stage: HTMLElement,
   scene: Scene,
-  source: Layer,
+  within: ReadonlySet<ComponentId>,
   client: Point,
 ): Layer | null | undefined {
   const rect = stage.getBoundingClientRect();
@@ -182,7 +266,14 @@ function findDropFrame(
   )
     return undefined;
 
-  for (const element of document.elementsFromPoint(client.x, client.y)) {
+  const elements = document.elementsFromPoint(client.x, client.y);
+
+  // In small windows a panel lies over the canvas. The tools on the canvas belong to it.
+  const [top] = elements;
+
+  if (top === undefined || !(stage.closest("main") ?? stage).contains(top)) return undefined;
+
+  for (const element of elements) {
     if (element === stage) return null;
 
     if (!stage.contains(element)) continue;
@@ -191,7 +282,7 @@ function findDropFrame(
     if (frame?.dataset.id === undefined) continue;
     const candidate = scene.byId.get(LayerId.make(frame.dataset.id));
 
-    if (candidate !== undefined && canDropComponentIn(scene, source, candidate)) return candidate;
+    if (candidate !== undefined && canDropComponentIn(scene, within, candidate)) return candidate;
   }
 
   return null;
@@ -203,10 +294,11 @@ export function resolveComponentDrop(
   scene: Scene,
   camera: Camera,
   source: Layer,
+  within: ReadonlySet<ComponentId>,
   client: Point,
   snapPixels: boolean,
 ): ComponentDropTarget | null {
-  const parent = findDropFrame(stage, scene, source, client);
+  const parent = findDropFrame(stage, scene, within, client);
 
   if (parent === undefined) return null;
   const rect = stage.getBoundingClientRect();
