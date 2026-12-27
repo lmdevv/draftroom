@@ -6,6 +6,7 @@ export type FoldState = ReadonlyMap<PageId, ReadonlySet<LayerId>>;
 
 type FoldAction =
   | { readonly kind: "toggle"; readonly page: PageId; readonly id: LayerId }
+  | { readonly kind: "open"; readonly page: PageId; readonly ids: readonly LayerId[] }
   | { readonly kind: "collapse"; readonly page: PageId; readonly scene: Scene }
   | { readonly kind: "expand"; readonly page: PageId }
   | {
@@ -21,12 +22,15 @@ export function foldLayers(state: FoldState, action: FoldAction): FoldState {
   if (action.kind === "reset") return state.size === 0 ? state : new Map();
 
   const current = state.get(action.page);
-  const keeps = action.kind === "toggle" || action.kind === "reveal";
+  const keeps = action.kind === "toggle" || action.kind === "open" || action.kind === "reveal";
   const folded = new Set(keeps ? current : undefined);
 
   switch (action.kind) {
     case "toggle":
       if (!folded.delete(action.id)) folded.add(action.id);
+      break;
+    case "open":
+      for (const id of action.ids) folded.delete(id);
       break;
     case "collapse":
       for (const [parent, children] of action.scene.children) {

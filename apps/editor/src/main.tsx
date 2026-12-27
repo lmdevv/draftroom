@@ -123,10 +123,11 @@ import {
   wrapLayers,
   removeAutoLayout,
   relativePose,
-  relocate,
+  moveRows,
 } from "./hierarchy.ts";
 import { type FitTarget, nextZoom, fit, reveal, selectionBounds } from "./viewport.ts";
 import type { CopyCommit } from "./drag-copy.ts";
+import { visibleEditableRows } from "./row-name.tsx";
 import {
   ancestry,
   axis,
@@ -438,7 +439,7 @@ function Editor() {
   const images = useRef<HTMLInputElement>(null);
   const generator = useRef<GenerateHandle>(null);
   const offline = useRef<GenerateHandle>(null);
-  const layerName = useRef<HTMLInputElement>(null);
+  const [renamingId, setRenamingId] = useState<LayerId | null>(null);
   const opacityEntry = useRef<OpacityEntry | undefined>(undefined);
   const temporaryNavigation = navigation?.mode ?? null;
 
@@ -1039,14 +1040,15 @@ function Editor() {
   }
 
   const reparent = useCallback(
-    (id: LayerId, parent: LayerId | null) => {
+    (ids: ReadonlySet<LayerId>, parent: LayerId | null, before?: LayerId | null) => {
+      const roots = editableRoots(sheet.layers, ids);
       const scene = indexScene(sheet, main.current ?? undefined);
-      const command = relocate(scene, id, parent, { x: 0, y: 0 });
+      const command = moveRows(scene, roots, parent, before);
 
       if (command === null) return;
       session.dispatch(command);
       choose("Select");
-      setSelection(new Set([id]));
+      setSelection(new Set(roots.map((layer) => layer.id)));
     },
     [sheet],
   );
@@ -1069,6 +1071,18 @@ function Editor() {
   );
 
   const toggleFold = useCallback((id: LayerId) => fold({ kind: "toggle", page, id }), [page]);
+
+  const openFolds = useCallback(
+    (ids: readonly LayerId[]) => fold({ kind: "open", page, ids }),
+    [page],
+  );
+
+  const stopRename = useCallback(() => setRenamingId(null), []);
+
+  // Someone else can lock, hide or delete the layer. End the rename then, so that the field does not
+  // come back with the layer and rows can be dragged again.
+  if (renamingId !== null && (viewer || !visibleEditableRows(tree, folded).includes(renamingId)))
+    setRenamingId(null);
 
   // Collapsing keeps the branches of selected layers open.
   const openFor = new Set(
@@ -1944,10 +1958,13 @@ function Editor() {
   }
 
   function renameLayer() {
-    if (hasActiveGesture() || selection.size !== 1 || layerName.current === null) return;
+    if (hasActiveGesture() || selection.size !== 1 || first === undefined) return;
     showInterface("full");
-    layerName.current.focus();
-    layerName.current.select();
+    setLeftTab("design");
+    const parents = ancestry(tree, first.parent).map((layer) => layer.id);
+
+    if (parents.some((id) => folded.has(id))) openFolds(parents);
+    setRenamingId(first.id);
   }
 
   const desktopActionsRef = useRef<Pick<
@@ -3230,10 +3247,14 @@ function Editor() {
                 key={design.activePageId}
                 folded={folded}
                 toggleFold={toggleFold}
+                openFolds={openFolds}
                 scene={tree}
                 selected={marked ?? selection}
                 select={selectRow}
                 reparent={reparent}
+                renamingId={renamingId}
+                startRename={setRenamingId}
+                stopRename={stopRename}
                 openMenu={openTreeMenu}
               />
             )}
@@ -3593,7 +3614,6 @@ function Editor() {
             stage={main}
             resizeSelection={resizeSelection}
             sample={beginSample}
-            nameRef={layerName}
             styles={(action) => {
               void transfer(action);
             }}

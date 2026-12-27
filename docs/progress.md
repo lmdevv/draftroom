@@ -740,6 +740,8 @@ A comment thread can be deleted, marked as unread and linked to. People who shar
 
 A pasted drawing stays outside the page's document, so nothing in it can run or load. A middle click on Linux no longer pastes the selected text onto the canvas.
 
+Layers can be dropped at a place inside a stack and dragged and renamed in the layer list. Several layers keep their list order, a loose layer joins a stack only when the dragged one does, and a drop between grid cells goes before the next cell. `stack-drops.spec.ts` and `layer-list-drag-rename.spec.ts` cover it.
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
