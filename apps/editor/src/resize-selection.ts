@@ -1,4 +1,4 @@
-import type { Layer, LayerId, Patch } from "@draftroom/core";
+import { sizingWithMode, type Layer, type LayerId, type Patch } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { fitFrame, type Side } from "./fit-frame.ts";
 
@@ -15,7 +15,7 @@ export function canResize(scene: Scene, layer: Layer, action: ResizeAction) {
 }
 
 function sizing(mode: "hug" | "fill", limits: Layer["widthSizing"]) {
-  return { mode, min: limits?.min ?? null, max: limits?.max ?? null };
+  return sizingWithMode(limits, mode);
 }
 
 /** Use live sizing where the browser can measure intrinsic content. */

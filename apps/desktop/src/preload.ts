@@ -4,6 +4,7 @@ import {
   IpcCollabContinuationPayload,
   IpcPrepareCollabServerResult,
   IpcRenameDocumentPayload,
+  IpcRoomLinks,
   IpcSaveDialogResult,
   type DesktopCommand,
   type DesktopPreload,
@@ -30,6 +31,10 @@ const decodeCollabServers = Schema.decodeUnknownOption(Schema.Array(Schema.NonEm
 const decodePrepareCollabResult = Schema.decodeUnknownOption(IpcPrepareCollabServerResult);
 
 const decodeCollabContinuation = Schema.decodeUnknownOption(IpcCollabContinuationPayload);
+
+const decodeRoomLinks = Schema.decodeUnknownOption(IpcRoomLinks, {
+  onExcessProperty: "error",
+});
 
 const api: DesktopPreload = {
   platform: process.platform,
@@ -169,6 +174,19 @@ const api: DesktopPreload = {
   },
   reportRoomState: (payload: typeof IpcRoomStatePayload.Type) => {
     ipcRenderer.send(desktopIpcChannels.roomState, payload);
+  },
+  onRoomLinkWaiting: (listener: () => void) => {
+    const handler = () => listener();
+    ipcRenderer.on(desktopIpcChannels.roomLinkWaiting, handler);
+
+    return () => {
+      ipcRenderer.off(desktopIpcChannels.roomLinkWaiting, handler);
+    };
+  },
+  takeRoomLinks: async () => {
+    const result: unknown = await ipcRenderer.invoke(desktopIpcChannels.takeRoomLinks);
+
+    return Option.getOrElse(decodeRoomLinks(result), () => []);
   },
 };
 

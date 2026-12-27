@@ -1,15 +1,31 @@
-import type { Box, Layer, LayerId } from "@draftroom/core";
+import { formatPercent, stretchPercent, type Box, type Layer, type LayerId } from "@draftroom/core";
 import type { ReactElement } from "react";
 import { axis, type Scene } from "./geometry.ts";
 import { relativePose } from "./hierarchy.ts";
 
-function dimension(size: number, sizing?: Layer["widthSizing"], layer?: Layer) {
+function dimension(
+  size: number,
+  side: "width" | "height",
+  sizing?: Layer["widthSizing"],
+  layer?: Layer,
+  parent?: Layer,
+) {
   const value = String(Number(size.toFixed(2)));
+  const pinAxis = side === "width" ? "horizontal" : "vertical";
+
+  if (layer?.pins?.[pinAxis] === "scale" && parent !== undefined) {
+    const percent = stretchPercent(layer, pinAxis, parent);
+
+    return percent === undefined ? value : formatPercent(percent) + " " + value;
+  }
 
   if (sizing?.mode === "hug" && (layer?.kind === "Text" || axis(layer) !== undefined))
     return "Fit " + value;
 
   if (sizing?.mode === "fill" && layer?.parent != null) return "Fill " + value;
+
+  if (sizing?.mode === "relative" && layer?.parent != null)
+    return formatPercent(sizing.percent) + " " + value;
 
   return value;
 }
@@ -28,6 +44,12 @@ export function SelectionSize({
 }): ReactElement | null {
   const [id] = outlines;
   const layer = id !== undefined && outlines.size === 1 ? scene.byId.get(id) : undefined;
+
+  const parent =
+    layer?.parent !== null && layer?.parent !== undefined
+      ? scene.byId.get(layer.parent)
+      : undefined;
+
   const box = group ?? layer;
 
   if (box === undefined) return null;
@@ -37,12 +59,23 @@ export function SelectionSize({
       ? { ...box, rotation: 0 }
       : relativePose(scene, { ...layer, flipX: false, flipY: false }, null, { x: 0, y: 0 });
 
-  const width = dimension(box.width, layer?.widthSizing, layer);
-  const height = dimension(box.height, layer?.heightSizing, layer);
+  const width = dimension(box.width, "width", layer?.widthSizing, layer, parent);
+  const height = dimension(box.height, "height", layer?.heightSizing, layer, parent);
+
+  const isInstance =
+    outlines.size > 0 &&
+    [...outlines].every((selectedId) => {
+      const node = scene.byId.get(selectedId);
+
+      return (
+        node !== undefined && (node.instanceOf !== undefined || node.sourceNodeId !== undefined)
+      );
+    });
 
   return (
     <span
       data-testid="selection-size"
+      data-instance={isInstance ? "true" : undefined}
       style={{
         position: "absolute",
         pointerEvents: "none",
@@ -51,7 +84,7 @@ export function SelectionSize({
         top: pose.y + box.height / 2,
         transformOrigin: "0 0",
         transform: `rotate(${pose.rotation}deg) translateY(${box.height / 2}px) scale(${1 / zoom}) translate(-50%, 8px)`,
-        background: "#326ada",
+        background: isInstance ? "var(--instance-accent)" : "#326ada",
         color: "white",
         borderRadius: 4,
         padding: "0 6px",

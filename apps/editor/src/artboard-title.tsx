@@ -75,6 +75,7 @@ export function ArtboardTitle({
           className="caption"
           data-artboard={layer.id}
           data-selected={selected || undefined}
+          data-instance={layer.instanceOf !== undefined ? "true" : undefined}
           title={
             activeBreakpoint === undefined
               ? layer.name

@@ -27,6 +27,7 @@ import {
   type DesktopFont,
   type IpcCollabContinuationPayload,
   type IpcConfirmPayload,
+  type IpcRoomLink,
   type IpcReloadDocumentState,
   type IpcSaveDialogResult,
   type IpcSaveOutcome,
@@ -89,6 +90,23 @@ function registerFonts(fonts: readonly (typeof DesktopFont.Type)[]) {
   };
 }
 
+type RoomLink = typeof IpcRoomLink.Type;
+
+/** Remember how this tab opened its room, so that restoring the tab gives the same access. */
+function rememberRoomAccess(config: RoomConfig) {
+  const tabId = desktopTabId();
+
+  if (tabId === undefined) return;
+  saveTabRoomAuth(tabId, {
+    httpUrl: config.httpUrl,
+    roomId: config.roomId,
+    ...(config.token !== undefined && { token: config.token }),
+    ...(config.tokenKind !== undefined && { tokenKind: config.tokenKind }),
+    ...(config.shareToken !== undefined && { shareToken: config.shareToken }),
+    ...(config.fromMember !== undefined && { fromMember: config.fromMember }),
+  });
+}
+
 type EditorActions = {
   step: (forward: boolean) => void;
   stepZoom: (direction: "in" | "out") => void;
@@ -103,6 +121,7 @@ type EditorActions = {
   /** The open document now belongs to another file. */
   moved: (from: string, to: string) => void;
   onCollabContinuation?: (continuation: typeof IpcCollabContinuationPayload.Type) => void;
+  onRoomLink?: (link: RoomLink) => void;
 };
 
 async function confirmDialog(options: typeof IpcConfirmPayload.Type): Promise<boolean> {
@@ -261,6 +280,9 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
   const pendingComments = useRef(commentStore.getThreadsForExport());
   const comments = useSyncExternalStore(commentStore.subscribe, commentStore.getSnapshot);
   const [activeCollabOrigin, setActiveCollabOrigin] = useState<string | undefined>(undefined);
+  const [linksWaiting, setLinksWaiting] = useState(0);
+  const [offers, setOffers] = useState<readonly RoomLink[]>([]);
+  const offering = useRef(false);
 
   // Room tabs sync through IndexedDB + the collaboration server; only mark dirty when offline durability failed or a backup awaits download.
   const dirty = inRoom
@@ -670,9 +692,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
           wsUrl: next.room.wsUrl,
           name: next.room.name,
           color: next.room.color,
-          ...(tabAuth?.token !== undefined && { token: tabAuth.token }),
-          ...(tabAuth?.tokenKind !== undefined && { tokenKind: tabAuth.tokenKind }),
-          ...(tabAuth?.shareToken !== undefined && { shareToken: tabAuth.shareToken }),
+          ...tabAuth,
         };
 
         void collab.openRoom(roomConfig);
@@ -844,6 +864,38 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     actions.renameDocument(nextName);
   });
 
+  const nativeRoomLinkWaiting = useEffectEvent(() => setLinksWaiting((count) => count + 1));
+
+  const takeRoomLinks = useEffectEvent(async () => {
+    const links = (await desktopPreload?.takeRoomLinks()) ?? [];
+    const here = links.filter((link) => link.roomId === collab.getSnapshot().roomId);
+    const target = here.findLast((link) => link.pageId !== undefined || link.layerId !== undefined);
+
+    if (target !== undefined) actions.onRoomLink?.(target);
+
+    if (here.length > 0) setOffers((current) => [...current, ...here]);
+  });
+
+  /** One at a time, because each link is compared with the access that the last one gave. */
+  const offerNextLink = useEffectEvent(async () => {
+    const [link] = offers;
+
+    if (link === undefined || offering.current) return;
+    offering.current = true;
+
+    try {
+      const changed = await collab.offerLink({
+        ...(link.token !== undefined && { token: Redacted.make(link.token) }),
+        ...(link.fromMember !== undefined && { fromMember: link.fromMember }),
+      });
+
+      if (changed !== null) rememberRoomAccess(changed);
+    } finally {
+      offering.current = false;
+      setOffers((current) => current.filter((item) => item !== link));
+    }
+  });
+
   const handlePrepareReload = useEffectEvent((requestId: string) => {
     if (desktopPreload === undefined) return;
 
@@ -929,9 +981,11 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     const unsubscribeCommand = desktopPreload?.onCommand(nativeCommand);
     const unsubscribeRename = desktopPreload?.onRenameDocument(nativeRename);
     const unsubscribePrepareReload = desktopPreload?.onPrepareReload(handlePrepareReload);
+    const unsubscribeRoomLinks = desktopPreload?.onRoomLinkWaiting(nativeRoomLinkWaiting);
 
     return () => {
       window.removeEventListener("keydown", captureShellShortcut, true);
+      unsubscribeRoomLinks?.();
       unsubscribePrepareReload?.();
       unsubscribeRename?.();
       unsubscribeCommand?.();
@@ -1028,6 +1082,20 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     // The host can have noted a finished save for the wrong file, so any change on disk counts.
   }, [design, comments.threads, path, dirty, conflict, ready, inRoom, copies, openFile]);
 
+  // The desktop app keeps the links to this room until the room can use them.
+  const { roomId, documentLoaded, connected } = collabState;
+  const refused = collabState.accessError !== null;
+
+  useEffect(() => {
+    if (roomId !== null && (documentLoaded || refused)) void takeRoomLinks();
+  }, [roomId, documentLoaded, refused, linksWaiting]);
+
+  useEffect(() => {
+    if (offers.length > 0 && (connected || refused)) void offerNextLink();
+  }, [offers, connected, refused]);
+
+  useEffect(() => setOffers([]), [roomId]);
+
   useEffect(() => {
     if (!desktopKey || !ready || !inRoom) return;
 
@@ -1044,6 +1112,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
         name: collabState.name,
         color: collabState.color,
       },
+      loaded: documentLoaded,
     });
   }, [
     ready,
@@ -1054,6 +1123,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     collabState.name,
     collabState.color,
     design.name,
+    documentLoaded,
   ]);
 
   if (!desktopKey) return null;
@@ -1087,17 +1157,7 @@ export function useDesktop(design: DesignFile, directory: Directory, actions: Ed
     setDiskCopy({ path: "", saved: null, conflict: false });
     setError("");
 
-    const tabId = desktopTabId();
-
-    if (tabId !== undefined) {
-      saveTabRoomAuth(tabId, {
-        httpUrl: config.httpUrl,
-        roomId: config.roomId,
-        ...(config.token !== undefined && { token: config.token }),
-        ...(config.tokenKind !== undefined && { tokenKind: config.tokenKind }),
-        ...(config.shareToken !== undefined && { shareToken: config.shareToken }),
-      });
-    }
+    rememberRoomAccess(config);
 
     desktopPreload?.reportRoomState({
       room: {

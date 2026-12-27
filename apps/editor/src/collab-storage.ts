@@ -1,27 +1,51 @@
-import { Option, Schema } from "effect";
-import { ClientId, Replica, RoomId, ServerSeq, SyncPatch } from "@draftroom/core";
+import { Schema } from "effect";
+import { ClientId, Replica, RoomId, RoomVersion, ServerSeq, SyncPatch } from "@draftroom/core";
+import {
+  createMemoryRooms,
+  indexedDbRooms,
+  webLocks,
+  type LegacyRoom,
+  type RoomDatabase,
+  type ServerRoom,
+  type StorageResult,
+  type TabLockProvider,
+} from "./room-database.ts";
+import { openRoomTab, type UnclaimedEdits } from "./room-tab.ts";
+import { legacyRoomServers } from "./share-client.ts";
 
-const DB_NAME = "draftroom.collab.v2";
+const RoomSnapshotRecord = Schema.Struct({
+  server: Schema.NonEmptyString,
+  roomId: RoomId,
+  lastSeq: ServerSeq,
+  confirmed: Schema.NullOr(Replica),
+  /**
+   * Version of the app that received this copy in full from the server. Later changes build on that
+   * copy, so saving it again keeps the version. Null for a copy from before the version was saved.
+   */
+  copyVersion: Schema.NullOr(RoomVersion),
+});
 
-const DB_VERSION = 1;
+/** Room-level last confirmed replica snapshot persisted separately from per-tab pending queues. */
+type RoomSnapshotRecord = typeof RoomSnapshotRecord.Type;
 
-const ROOMS_STORE = "rooms";
+/** Per-tab identity and unacknowledged pending patches (never stores the full confirmed replica). */
+const TabQueueRecord = Schema.Struct({
+  server: Schema.NonEmptyString,
+  roomId: RoomId,
+  clientId: ClientId,
+  nextOpSeq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(1)),
+  pending: Schema.Array(SyncPatch),
+});
 
-const TABS_STORE = "tabs";
-
-const TABS_BY_ROOM_INDEX = "byRoom";
-
-const RoomSnapshotRecordSchema = Schema.Struct({
+/** Version 2 named the room but not its server. */
+const LegacyRoomRecord = Schema.Struct({
   version: Schema.Literal(2),
   roomId: RoomId,
   lastSeq: ServerSeq,
   confirmed: Schema.NullOr(Replica),
 });
 
-/** Room-level last confirmed replica snapshot persisted separately from per-tab pending queues. */
-type RoomSnapshotRecord = typeof RoomSnapshotRecordSchema.Type;
-
-const TabQueueRecordSchema = Schema.Struct({
+const LegacyTabRecord = Schema.Struct({
   version: Schema.Literal(2),
   key: Schema.NonEmptyString,
   roomId: RoomId,
@@ -30,37 +54,8 @@ const TabQueueRecordSchema = Schema.Struct({
   pending: Schema.Array(SyncPatch),
 });
 
-/** Per-tab identity and unacknowledged pending patch queue (never stores the full confirmed replica). */
-type TabQueueRecord = typeof TabQueueRecordSchema.Type;
-
-const decodeRoomRecord = Schema.decodeUnknownOption(RoomSnapshotRecordSchema, {
-  onExcessProperty: "error",
-});
-
-const decodeTabRecord = Schema.decodeUnknownOption(TabQueueRecordSchema, {
-  onExcessProperty: "error",
-});
-
-const encodeRoomRecord = Schema.encodeSync(RoomSnapshotRecordSchema);
-
-const encodeTabRecord = Schema.encodeSync(TabQueueRecordSchema);
-
-/** Result of persisting collaboration state to browser storage. */
-export type StorageResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
-
 /** Persistence backend for collaboration room snapshots and per-tab pending queues. */
-export interface CollabStorageBackend {
-  readonly loadRoom: (roomId: RoomId) => Promise<RoomSnapshotRecord | null>;
-  readonly saveRoom: (record: RoomSnapshotRecord) => Promise<StorageResult>;
-  readonly listTabs: (roomId: RoomId) => Promise<readonly TabQueueRecord[]>;
-  readonly saveTab: (record: TabQueueRecord) => Promise<StorageResult>;
-  readonly deleteTab: (roomId: RoomId, clientId: ClientId) => Promise<void>;
-}
-
-/** Exclusive non-blocking lock provider used to assign one live identity per browser tab. */
-export interface TabLockProvider {
-  readonly tryAcquire: (lockName: string) => Promise<(() => void) | null>;
-}
+export type CollabStorageBackend = RoomDatabase<RoomSnapshotRecord, SyncPatch>;
 
 /** Active tab's adopted or newly minted identity, hydrated state, and incremental persistence writers. */
 export interface TabStorageSession {
@@ -68,11 +63,14 @@ export interface TabStorageSession {
   readonly nextOpSeq: number;
   readonly lastSeq: ServerSeq;
   readonly confirmed: Replica | null;
+  readonly copyVersion: RoomVersion | null;
   readonly pending: readonly SyncPatch[];
+  readonly unclaimed: UnclaimedEdits<RoomSnapshotRecord, SyncPatch> | null;
   readonly initialSaveError: string | null;
   readonly saveRoomSnapshot: (
     lastSeq: ServerSeq,
     confirmed: Replica | null,
+    copyVersion: RoomVersion | null,
   ) => Promise<StorageResult>;
   readonly saveTabQueue: (
     nextOpSeq: number,
@@ -81,368 +79,30 @@ export interface TabStorageSession {
   readonly release: () => void;
 }
 
-function tabStorageKey(roomId: RoomId, clientId: ClientId): string {
-  return roomId + ":" + clientId;
-}
-
-function tabLockName(roomId: RoomId, clientId: ClientId): string {
-  return "draftroom.collab.tab." + roomId + "." + clientId;
-}
-
-function errorMessage(error: DOMException | Error | null | undefined, fallback: string): string {
-  if (error === null || error === undefined) return fallback;
-
-  if (error.name === "QuotaExceededError") return "Browser storage quota exceeded";
-
-  return error.message.length > 0 ? error.message : fallback;
-}
-
-function openDatabase(): Promise<IDBDatabase | null> {
-  if (!("indexedDB" in globalThis)) return Promise.resolve(null);
-
-  return new Promise((resolve) => {
-    try {
-      const request = globalThis.indexedDB.open(DB_NAME, DB_VERSION);
-
-      request.addEventListener("upgradeneeded", () => {
-        const db = request.result;
-
-        if (!db.objectStoreNames.contains(ROOMS_STORE)) {
-          db.createObjectStore(ROOMS_STORE, { keyPath: "roomId" });
-        }
-
-        if (!db.objectStoreNames.contains(TABS_STORE)) {
-          const tabs = db.createObjectStore(TABS_STORE, { keyPath: "key" });
-          tabs.createIndex(TABS_BY_ROOM_INDEX, "roomId", { unique: false });
-        }
-      });
-
-      request.addEventListener("success", () => resolve(request.result), { once: true });
-      request.addEventListener("error", () => resolve(null), { once: true });
-      request.addEventListener("blocked", () => resolve(null), { once: true });
-    } catch {
-      resolve(null);
-    }
-  });
-}
-
-function indexedDbBackend(): CollabStorageBackend {
-  let dbPromise: Promise<IDBDatabase | null> | null = null;
-
-  function getDb(): Promise<IDBDatabase | null> {
-    dbPromise ??= openDatabase();
-
-    return dbPromise;
-  }
-
-  return {
-    loadRoom: async (roomId) => {
-      const db = await getDb();
-
-      if (db === null) return null;
-
-      return await new Promise<RoomSnapshotRecord | null>((resolve) => {
-        try {
-          const tx = db.transaction(ROOMS_STORE, "readonly");
-          const req = tx.objectStore(ROOMS_STORE).get(roomId);
-
-          req.addEventListener(
-            "success",
-            () => {
-              const parsed = decodeRoomRecord(req.result);
-              resolve(Option.isSome(parsed) ? parsed.value : null);
-            },
-            { once: true },
-          );
-
-          req.addEventListener("error", () => resolve(null), { once: true });
-        } catch {
-          resolve(null);
-        }
-      });
-    },
-
-    saveRoom: async (record) => {
-      const db = await getDb();
-
-      if (db === null) return { ok: false, reason: "IndexedDB is unavailable in this browser" };
-
-      return await new Promise<StorageResult>((resolve) => {
-        let settled = false;
-
-        const finish = (result: StorageResult) => {
-          if (settled) return;
-          settled = true;
-          resolve(result);
-        };
-
-        try {
-          const tx = db.transaction(ROOMS_STORE, "readwrite");
-          const encoded = encodeRoomRecord(record);
-          const req = tx.objectStore(ROOMS_STORE).put(encoded);
-
-          tx.addEventListener("complete", () => finish({ ok: true }), { once: true });
-          tx.addEventListener(
-            "abort",
-            () =>
-              finish({
-                ok: false,
-                reason: errorMessage(tx.error, "Could not save room snapshot"),
-              }),
-            { once: true },
-          );
-          tx.addEventListener(
-            "error",
-            () =>
-              finish({
-                ok: false,
-                reason: errorMessage(tx.error, "Could not save room snapshot"),
-              }),
-            { once: true },
-          );
-          req.addEventListener(
-            "error",
-            () =>
-              finish({
-                ok: false,
-                reason: errorMessage(req.error, "Could not save room snapshot"),
-              }),
-            { once: true },
-          );
-        } catch (error) {
-          finish({
-            ok: false,
-            reason:
-              error instanceof Error ? error.message : "Could not write room snapshot to IndexedDB",
-          });
-        }
-      });
-    },
-
-    listTabs: async (roomId) => {
-      const db = await getDb();
-
-      if (db === null) return [];
-
-      return await new Promise<readonly TabQueueRecord[]>((resolve) => {
-        try {
-          const tx = db.transaction(TABS_STORE, "readonly");
-          const index = tx.objectStore(TABS_STORE).index(TABS_BY_ROOM_INDEX);
-          const req = index.getAll(roomId);
-
-          req.addEventListener(
-            "success",
-            () => {
-              const rows: TabQueueRecord[] = [];
-
-              if (Array.isArray(req.result)) {
-                for (const item of req.result) {
-                  const parsed = decodeTabRecord(item);
-
-                  if (Option.isSome(parsed)) rows.push(parsed.value);
-                }
-              }
-
-              resolve(rows);
-            },
-            { once: true },
-          );
-
-          req.addEventListener("error", () => resolve([]), { once: true });
-        } catch {
-          resolve([]);
-        }
-      });
-    },
-
-    saveTab: async (record) => {
-      const db = await getDb();
-
-      if (db === null) return { ok: false, reason: "IndexedDB is unavailable in this browser" };
-
-      return await new Promise<StorageResult>((resolve) => {
-        let settled = false;
-
-        const finish = (result: StorageResult) => {
-          if (settled) return;
-          settled = true;
-          resolve(result);
-        };
-
-        try {
-          const tx = db.transaction(TABS_STORE, "readwrite");
-          const encoded = encodeTabRecord(record);
-          const req = tx.objectStore(TABS_STORE).put(encoded);
-
-          tx.addEventListener("complete", () => finish({ ok: true }), { once: true });
-          tx.addEventListener(
-            "abort",
-            () =>
-              finish({
-                ok: false,
-                reason: errorMessage(tx.error, "Could not save offline edits"),
-              }),
-            { once: true },
-          );
-          tx.addEventListener(
-            "error",
-            () =>
-              finish({
-                ok: false,
-                reason: errorMessage(tx.error, "Could not save offline edits"),
-              }),
-            { once: true },
-          );
-          req.addEventListener(
-            "error",
-            () =>
-              finish({
-                ok: false,
-                reason: errorMessage(req.error, "Could not save offline edits"),
-              }),
-            { once: true },
-          );
-        } catch (error) {
-          finish({
-            ok: false,
-            reason:
-              error instanceof Error ? error.message : "Could not write offline edits to IndexedDB",
-          });
-        }
-      });
-    },
-
-    deleteTab: async (roomId, clientId) => {
-      const db = await getDb();
-
-      if (db === null) return;
-
-      await new Promise<void>((resolve) => {
-        try {
-          const tx = db.transaction(TABS_STORE, "readwrite");
-          tx.objectStore(TABS_STORE).delete(tabStorageKey(roomId, clientId));
-          tx.addEventListener("complete", () => resolve(), { once: true });
-          tx.addEventListener("abort", () => resolve(), { once: true });
-          tx.addEventListener("error", () => resolve(), { once: true });
-        } catch {
-          resolve();
-        }
-      });
-    },
-  };
-}
-
-function webLockProvider(): TabLockProvider {
-  return {
-    tryAcquire: (lockName) => {
-      if (!("navigator" in globalThis) || !("locks" in globalThis.navigator)) {
-        // Without locks a saved identity may belong to a live tab, so never adopt one.
-        return Promise.resolve(null);
-      }
-
-      const locks = globalThis.navigator.locks;
-
-      return new Promise<(() => void) | null>((resolve) => {
-        let settled = false;
-
-        void locks
-          .request(lockName, { mode: "exclusive", ifAvailable: true }, (lock) => {
-            if (lock === null) {
-              if (!settled) {
-                settled = true;
-                resolve(null);
-              }
-
-              return Promise.resolve();
-            }
-
-            return new Promise<void>((release) => {
-              if (!settled) {
-                settled = true;
-                resolve(() => release());
-              } else {
-                release();
-              }
-            });
-          })
-          .catch(() => {
-            if (!settled) {
-              settled = true;
-              resolve(null);
-            }
-          });
-      });
-    },
-  };
-}
-
 /** Faithful in-memory storage backend for deterministic unit tests (supports failure injection). */
 export function createMemoryCollabStorage(options?: {
-  failRoomSaves?: () => string | null;
-  failTabSaves?: () => string | null;
-}): CollabStorageBackend & {
-  readonly roomSaveCount: () => number;
-  readonly tabSaveCount: () => number;
-} {
-  const rooms = new Map<RoomId, RoomSnapshotRecord>();
-  const tabs = new Map<string, TabQueueRecord>();
-  let roomSaves = 0;
-  let tabSaves = 0;
-
-  return {
-    roomSaveCount: () => roomSaves,
-    tabSaveCount: () => tabSaves,
-    loadRoom: (roomId) => Promise.resolve(rooms.get(roomId) ?? null),
-    saveRoom: (record) => {
-      roomSaves += 1;
-      const err = options?.failRoomSaves?.() ?? null;
-
-      if (err !== null) return Promise.resolve({ ok: false, reason: err });
-      rooms.set(record.roomId, record);
-
-      return Promise.resolve({ ok: true });
-    },
-    listTabs: (roomId) =>
-      Promise.resolve([...tabs.values()].filter((entry) => entry.roomId === roomId)),
-    saveTab: (record) => {
-      tabSaves += 1;
-      const err = options?.failTabSaves?.() ?? null;
-
-      if (err !== null) return Promise.resolve({ ok: false, reason: err });
-      tabs.set(record.key, record);
-
-      return Promise.resolve({ ok: true });
-    },
-    deleteTab: (roomId, clientId) => {
-      tabs.delete(tabStorageKey(roomId, clientId));
-
-      return Promise.resolve();
-    },
-  };
+  readonly failRoomSaves?: () => string | null;
+  readonly failTabSaves?: () => string | null;
+  readonly legacy?: LegacyRoom<RoomSnapshotRecord, SyncPatch>;
+}) {
+  return createMemoryRooms<RoomSnapshotRecord, SyncPatch>(options ?? {});
 }
 
-/** Faithful in-memory exclusive Web Lock provider for multi-tab and duplicated-tab unit tests. */
-export function createMemoryLockProvider(): TabLockProvider {
-  const held = new Set<string>();
-
-  return {
-    tryAcquire: (lockName) => {
-      if (held.has(lockName)) return Promise.resolve(null);
-      held.add(lockName);
-      let released = false;
-
-      return Promise.resolve(() => {
-        if (released) return;
-        released = true;
-        held.delete(lockName);
-      });
-    },
-  };
-}
-
-const defaultBackend = indexedDbBackend();
-
-const defaultLocks = webLockProvider();
+const defaultBackend: CollabStorageBackend = indexedDbRooms({
+  name: "draftroom.collab.v3",
+  legacyName: "draftroom.collab.v2",
+  room: RoomSnapshotRecord,
+  tab: TabQueueRecord,
+  legacyRoom: LegacyRoomRecord,
+  legacyTab: LegacyTabRecord,
+  withServer: ({ version: _version, ...record }, server) => ({
+    ...record,
+    server,
+    copyVersion: null,
+  }),
+  saveRoomFailed: "Could not save room snapshot",
+  saveTabFailed: "Could not save offline edits",
+});
 
 /** Write one record at a time. Records replaced while waiting are skipped, never written late. */
 function latestWriter<Record>(write: (record: Record) => Promise<StorageResult>) {
@@ -470,137 +130,42 @@ function latestWriter<Record>(write: (record: Record) => Promise<StorageResult>)
   };
 }
 
-/**
- * Acquire a per-tab exclusive Web Lock identity for `roomId`, adopting any orphaned tab's
- * unacknowledged offline queue (from a previously closed tab) while guaranteeing that two live
- * tabs—or a duplicated tab—never share a `clientId` or overwrite each other's pending queue.
- */
+/** Open this tab's saved identity and unsent edits for one room on one server. */
 export async function openTabStorage(
-  roomId: RoomId,
+  room: ServerRoom,
   options?: {
     readonly backend?: CollabStorageBackend;
     readonly locks?: TabLockProvider;
+    readonly legacyServers?: readonly string[];
   },
 ): Promise<TabStorageSession> {
   const backend = options?.backend ?? defaultBackend;
-  const locks = options?.locks ?? defaultLocks;
+  const { server, roomId } = room;
 
-  const [roomRecord, existingTabs] = await Promise.all([
-    backend.loadRoom(roomId),
-    backend.listTabs(roomId),
-  ]);
-
-  // Prefer adopting an unlocked slot that still has unsynced offline edits.
-  const sortedTabs = existingTabs.toSorted((a, b) => b.pending.length - a.pending.length);
-
-  const lockAttempts = await Promise.all(
-    sortedTabs.map((tab) => locks.tryAcquire(tabLockName(roomId, tab.clientId))),
-  );
-
-  let adoptedTab: TabQueueRecord | null = null;
-  let releasePrimary: (() => void) | null = null;
-  const adoptedPending: SyncPatch[] = [];
-  const mergedExtraTabs: { readonly tab: TabQueueRecord; readonly release: () => void }[] = [];
-
-  for (const [idx, tab] of sortedTabs.entries()) {
-    const release = lockAttempts[idx] ?? null;
-
-    if (release === null) continue;
-
-    if (adoptedTab === null) {
-      adoptedTab = tab;
-      releasePrimary = release;
-
-      for (const patch of tab.pending) adoptedPending.push(patch);
-    } else {
-      for (const patch of tab.pending) adoptedPending.push(patch);
-      mergedExtraTabs.push({ tab, release });
-    }
-  }
-
-  let clientId: ClientId;
-  let nextOpSeq: number;
-  let initialSaveError: string | null = null;
-
-  if (adoptedTab !== null && releasePrimary !== null) {
-    clientId = adoptedTab.clientId;
-    nextOpSeq = adoptedTab.nextOpSeq;
-
-    if (mergedExtraTabs.length > 0) {
-      const savedMerged = await backend.saveTab({
-        version: 2,
-        key: tabStorageKey(roomId, clientId),
-        roomId,
-        clientId,
-        nextOpSeq,
-        pending: adoptedPending,
-      });
-
-      if (savedMerged.ok) {
-        await Promise.all(
-          mergedExtraTabs.map(({ tab }) => backend.deleteTab(roomId, tab.clientId)),
-        );
-      } else {
-        initialSaveError = savedMerged.reason;
-      }
-
-      for (const { release } of mergedExtraTabs) release();
-    }
-  } else {
-    clientId = ClientId.make(crypto.randomUUID());
-    nextOpSeq = 1;
-    const freshLock = await locks.tryAcquire(tabLockName(roomId, clientId));
-
-    releasePrimary =
-      freshLock ??
-      (() => {
-        // Fallback no-op when locks are unavailable.
-      });
-
-    const created = await backend.saveTab({
-      version: 2,
-      key: tabStorageKey(roomId, clientId),
-      roomId,
-      clientId,
-      nextOpSeq,
-      pending: [],
-    });
-
-    if (!created.ok) initialSaveError = created.reason;
-  }
-
-  let released = false;
+  const tab = await openRoomTab({
+    room,
+    database: backend,
+    locks: options?.locks ?? webLocks,
+    lockPrefix: "draftroom.collab.tab.",
+    legacyServers: options?.legacyServers ?? legacyRoomServers(roomId),
+  });
 
   const saveRoomRecord = latestWriter(backend.saveRoom);
-
   const saveTabRecord = latestWriter(backend.saveTab);
 
-  const saveRoomSnapshot = (lastSeq: ServerSeq, confirmed: Replica | null) =>
-    saveRoomRecord({ version: 2, roomId, lastSeq, confirmed });
-
-  const saveTabQueue = (seq: number, pending: readonly SyncPatch[]) =>
-    saveTabRecord({
-      version: 2,
-      key: tabStorageKey(roomId, clientId),
-      roomId,
-      clientId,
-      nextOpSeq: seq,
-      pending,
-    });
-
   return {
-    clientId,
-    nextOpSeq,
-    lastSeq: roomRecord?.lastSeq ?? ServerSeq.make(0),
-    confirmed: roomRecord?.confirmed ?? null,
-    pending: adoptedPending,
-    initialSaveError,
-    saveRoomSnapshot,
-    saveTabQueue,
-    release: () => {
-      if (released) return;
-      released = true;
-      releasePrimary();
-    },
+    clientId: tab.clientId,
+    nextOpSeq: tab.nextOpSeq,
+    lastSeq: tab.room?.lastSeq ?? ServerSeq.make(0),
+    confirmed: tab.room?.confirmed ?? null,
+    copyVersion: tab.room?.copyVersion ?? null,
+    pending: tab.pending,
+    unclaimed: tab.unclaimed,
+    initialSaveError: tab.saveError,
+    saveRoomSnapshot: (lastSeq, confirmed, copyVersion) =>
+      saveRoomRecord({ server, roomId, lastSeq, confirmed, copyVersion }),
+    saveTabQueue: (nextOpSeq, pending) =>
+      saveTabRecord({ server, roomId, clientId: tab.clientId, nextOpSeq, pending }),
+    release: tab.release,
   };
 }
