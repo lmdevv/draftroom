@@ -8,6 +8,7 @@ type Side = "start" | "end";
 
 const crossArm = 8;
 
+/** A Stretch layer keeps a part of its frame on each side, so no side holds it at a distance. */
 function pinnedSides(pin: NonNullable<Layer["pins"]>["horizontal"]): readonly Side[] {
   switch (pin) {
     case "start":
@@ -17,6 +18,7 @@ function pinnedSides(pin: NonNullable<Layer["pins"]>["horizontal"]): readonly Si
     case "stretch":
       return ["start", "end"];
     case "center":
+    case "scale":
       return [];
   }
 

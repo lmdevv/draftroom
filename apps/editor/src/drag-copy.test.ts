@@ -10,6 +10,8 @@ const id = (name: string) => LayerId.make(name);
 
 const at = { x: 0, y: 0, rotation: 0 };
 
+const unmeasured = () => new Map<LayerId, Layer>();
+
 function counter() {
   let next = 0;
 
@@ -28,7 +30,7 @@ it("keeps each copy with its own contents when the move reorders the originals",
     [line.id, line],
   ]);
 
-  const copy = prepareCopies(doc, moving, counter()).place({
+  const copy = prepareCopies(doc, moving, counter(), () => new Map(moving)).place({
     kind: "reparent",
     parent: null,
     placements: new Map([...moving.keys()].map((item) => [item, at])),
@@ -80,7 +82,7 @@ it("places a drag copy dropped into a stack into flow at the requested slot", ()
   const loose = newLayer(id("loose"), "Ellipse", { ...box, y: 200 });
   const doc = { version: 1, name: "Stack copy", layers: [stack, first, second, loose] } as const;
 
-  const copy = prepareCopies(doc, new Map([[loose.id, loose]]), counter()).place({
+  const copy = prepareCopies(doc, new Map([[loose.id, loose]]), counter(), unmeasured).place({
     kind: "reparent",
     parent: stack.id,
     before: second.id,
@@ -123,7 +125,7 @@ it("copies only the layers of the stack when the grabbed one moves to another sl
   } as const;
 
   const moving = new Map<LayerId, Layer>([loose, b, c, badge].map((layer) => [layer.id, layer]));
-  const copies = prepareCopies(doc, moving, counter());
+  const copies = prepareCopies(doc, moving, counter(), unmeasured);
   const copy = copies.place({ kind: "insert", id: c.id, before: a.id });
 
   if (copy === null) throw new Error("Expected copies");
@@ -167,6 +169,7 @@ it("copies layers from several frames into a stack in the order the layer list s
       [inFirst.id, inFirst],
     ]),
     counter(),
+    unmeasured,
   ).place({
     kind: "reparent",
     parent: stack.id,

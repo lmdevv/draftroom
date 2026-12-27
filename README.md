@@ -79,7 +79,7 @@ Set **Direction** to **Grid** for rows and columns. Try `repeat(3, minmax(0, 1fr
 
 Select a child and set **Grid column** or **Grid row** to `auto`, `span 2` or a line range like `1 / -1`. Set sizing to Fill to stretch across the cell. Switching to absolute positioning frees the cell. Returning to flow restores the placement.
 
-Choose Width sizing and Height sizing separately. Hug fits text or a stack to its content. Fill shares available space with other Fill layers along the stack and stretches across it. Use Size limits to set optional minimums and maximums. Fixed restores the saved dimension. Dragging a resize handle sets the axes you change to Fixed.
+Choose Width sizing and Height sizing separately. Hug fits text or a stack to its content. Fill shares available space with other Fill layers along the stack and stretches across it. Relative takes a percentage of the parent. Use Size limits to set optional minimums and maximums. Fixed restores the saved dimension. Dragging a resize handle sets the axes you change to Fixed.
 
 Use **Fit content** in the inspector or double-click a corner handle to fit both directions. Double-click an edge handle to fit only that direction. Text and flex frames switch to Hug. Freeform frames resize once to enclose their visible children. **Fill container** fills both axes inside a parent. Alt/Option-double-click does the same for the directions of the handle. A pinned layer keeps its pins for when you switch back to Fixed. The numbers beside Layout show the rounded size in document pixels, independent of zoom and rotation.
 

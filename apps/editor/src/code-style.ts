@@ -6,6 +6,8 @@ import {
   expandedCorners,
   flowAxis,
   formatFilterCss,
+  formatPercent,
+  formatSignedPercent,
   hasStack,
   imageStyle,
   isGradient,
@@ -13,8 +15,10 @@ import {
   isShaderFill,
   orderedFills,
   otherStyleReactKey,
+  parentContentBox,
   primaryIndex,
   radiusStyle,
+  stretchShares,
   textWrapCss,
   typographyOf,
   underlineCss,
@@ -747,15 +751,42 @@ export function buildLayerPresentation(
       liveShader ||
       (placed !== undefined && needsStacking(placed)));
 
+  const inner = isFreeChild && parent !== undefined ? parentContentBox(parent, false) : undefined;
+
+  const sharesX =
+    inner !== undefined && node.pins?.horizontal === "scale"
+      ? stretchShares(node, "horizontal", inner.width)
+      : undefined;
+
+  const sharesY =
+    inner !== undefined && node.pins?.vertical === "scale"
+      ? stretchShares(node, "vertical", inner.height)
+      : undefined;
+
   if (isFreeChild) {
+    const insets = [
+      ...(sharesX === undefined
+        ? [["left", node.x] as const]
+        : [
+            ["left", formatSignedPercent(sharesX.start)] as const,
+            ["right", formatSignedPercent(sharesX.end)] as const,
+          ]),
+      ...(sharesY === undefined
+        ? [["top", node.y] as const]
+        : [
+            ["top", formatSignedPercent(sharesY.start)] as const,
+            ["bottom", formatSignedPercent(sharesY.end)] as const,
+          ]),
+    ];
+
     if (styleMode === "tailwind") {
-      classes.push("absolute", twLength("left", node.x), twLength("top", node.y));
+      classes.push("absolute", ...insets.map(([side, inset]) => twLength(side, inset)));
 
       if (node.pins != null && axis(parent) !== undefined) classes.push("z-1");
     } else {
       react.set("position", "absolute");
-      react.set("left", node.x);
-      react.set("top", node.y);
+
+      for (const [side, inset] of insets) react.set(side, inset);
 
       if (node.pins != null && axis(parent) !== undefined) react.set("zIndex", 1);
     }
@@ -835,6 +866,19 @@ export function buildLayerPresentation(
     else if (intrinsic && node.heightSizing?.mode === "hug") heightVal = undefined;
     else heightVal = node.height;
   }
+
+  if (!isRoot && node.widthSizing?.mode === "relative")
+    widthVal = formatPercent(node.widthSizing.percent);
+
+  if (!isRoot && node.heightSizing?.mode === "relative")
+    heightVal = formatPercent(node.heightSizing.percent);
+
+  // Two insets size a box, but a browser gives a drawing between them its own size.
+  if (sharesX !== undefined)
+    widthVal = isPath ? formatPercent(100 - sharesX.start - sharesX.end) : undefined;
+
+  if (sharesY !== undefined)
+    heightVal = isPath ? formatPercent(100 - sharesY.start - sharesY.end) : undefined;
 
   if (styleMode === "tailwind") {
     classes.push(...twSize(widthVal, heightVal));

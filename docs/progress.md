@@ -748,11 +748,15 @@ A link whose tab closes no longer ends the desktop app or blocks later links. A 
 
 Unsent edits and comments are saved by server and room. Older ones are sent only when their server is certain or the person confirms it. Someone who is already a member cannot sign the desktop app in with their own address yet, because servers do not invite a member twice. Next is a sign-in method on the server. See [the decision](decisions/0008-links-and-offline-edits.md). `desktop.spec.ts` and `offline-edits.spec.ts` cover it. macOS, Windows and really registered `draftroom://` links are untested.
 
+## Percent sizes and Stretch pins
+
+A Relative side is a share of the parent's content box. A Stretch pin saves the exact percentages it leaves free on both sides, so resizing a parent and back gives the first box again, also past a limit. Edits start from the size on screen. One core rule makes a Fit stack Fixed when a child becomes Relative, for commands, components, agents and rooms. A percentage and a width token replace each other. Copied code and HTML keep percentages, and import keeps one only when it draws the measured size. The hosted server cannot measure and uses saved sizes. See the [share tests](../packages/core/src/percent-shares.test.ts), [token tests](../packages/core/src/percent-tokens.test.ts) and [browser tests](../apps/editor/e2e/percent-layers.spec.ts).
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
 
-1. Close the gaps that the audit found on 2026-12-27: relative sizes and stretch pins. See [the gap audit](gap-audit.md).
+1. Close the gaps that the audit found on 2026-12-27. See [the gap audit](gap-audit.md).
 2. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
 
 On 2026-12-26 the owner decided that selection changes stay out of undo, that different quick edits stay separate steps, and that the current defaults stay: agent sign-ins do not expire, Google Fonts are on, new files use version 2 and the desktop app recognizes approved agents by name.

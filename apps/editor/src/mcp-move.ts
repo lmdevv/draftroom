@@ -9,7 +9,7 @@ import {
 } from "@draftroom/core";
 import { relocate } from "./hierarchy.ts";
 import { editable, indexFile, pageSheet, reject, replaceLayers, type Page } from "./mcp-pages.ts";
-import { keepMeasuredStacks, measureSheet } from "./measure-sheet.tsx";
+import { commitShown, measureSheet } from "./measure-sheet.tsx";
 import { keepEmptiedStacks } from "./stack-size.ts";
 import type { EditCall } from "./mcp-protocol.ts";
 
@@ -97,15 +97,16 @@ const moveOne = Effect.fn("mcp.moveOne")(function* (
       const combined: Sheet =
         from === to ? source : { ...source, layers: [...source.layers, ...dest.layers] };
 
-      const moved = yield* commit(combined, command);
+      const shown = () => scene.byId;
+      const moved = yield* commit(combined, command, shown);
 
-      if (from === to) dest = keepEmptiedStacks(source, moved, () => scene);
+      if (from === to) dest = keepEmptiedStacks(source, moved, shown);
       else
-        dest = yield* commit(dest, {
-          kind: "add",
-          layers: moved.layers.filter((item) => branch.has(item.id)),
-          before,
-        });
+        dest = yield* commit(
+          dest,
+          { kind: "add", layers: moved.layers.filter((item) => branch.has(item.id)), before },
+          shown,
+        );
     } else {
       dest = yield* commit(dest, {
         kind: "add",
@@ -115,9 +116,9 @@ const moveOne = Effect.fn("mcp.moveOne")(function* (
     }
 
     if (from !== to) {
-      const remaining = yield* keepMeasuredStacks(
+      const remaining = yield* commitShown(
         source,
-        yield* commit(source, { kind: "remove", ids: new Set([id]) }),
+        [{ kind: "remove", ids: new Set([id]) }],
         from.layers === live.layers ? stage : undefined,
       );
 

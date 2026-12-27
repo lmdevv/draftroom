@@ -10,6 +10,8 @@ import {
   setLayoutAlign,
   setLayoutDirection,
   visibleStroke,
+  relativePercent,
+  relativeSizing,
   type Layer,
   type LayerId,
   type Point,
@@ -362,17 +364,35 @@ export function addAutoLayout(scene: Scene, frame: Layer): Command | null {
       ? even
       : { ...even, paddingSides: { right: inline, bottom: block, left: inline } };
 
+  const patch: Patch = {
+    layout,
+    ...(direction === "row"
+      ? { widthSizing: hug }
+      : fixedDimensions(frame, inline * 2 + widest, undefined)),
+    heightSizing: hug,
+  };
+
+  const childEdits = new Map<LayerId, Patch>();
+
+  // The padding leaves less room for a percentage, so it changes to keep the width on screen. The
+  // sides that fit their content take the sizes of their children, which turn Fixed on their own.
+  if (direction === "column") {
+    for (const item of scene.children.get(frame.id) ?? []) {
+      const child = scene.byId.get(item.id) ?? item;
+
+      if (child.widthSizing?.mode !== "relative") continue;
+      const inFlow = children.includes(child);
+      const percent = relativePercent(child.width, { ...frame, ...patch }, "width", inFlow);
+      childEdits.set(child.id, { widthSizing: relativeSizing(percent, child.widthSizing) });
+    }
+  }
+
   return {
     kind: "stack",
     id: frame.id,
     children: along(children, direction).map((child) => child.id),
-    patch: {
-      layout,
-      ...(direction === "row"
-        ? { widthSizing: hug }
-        : fixedDimensions(frame, inline * 2 + widest, undefined)),
-      heightSizing: hug,
-    },
+    ...(childEdits.size > 0 && { childEdits }),
+    patch,
   };
 }
 
@@ -491,7 +511,11 @@ export function removeAutoLayout(scene: Scene, frame: Layer): Command | null {
     const child = scene.byId.get(item.id) ?? item;
 
     if (child.pins != null) {
-      edits.set(child.id, { x: item.x, y: item.y, width: item.width, height: item.height });
+      // The shares of a Stretch pin keep its place, and the saved pixels can be older than that.
+      edits.set(child.id, {
+        ...(child.pins.horizontal !== "scale" && { x: item.x, width: item.width }),
+        ...(child.pins.vertical !== "scale" && { y: item.y, height: item.height }),
+      });
     } else if (!child.hidden) {
       edits.set(child.id, { x: child.x, y: child.y, ...freezeFill(child) });
     }
