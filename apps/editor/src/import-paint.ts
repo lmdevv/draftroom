@@ -31,6 +31,19 @@ function parseTokenColorFallback(value: string): ParsedCssColor | undefined {
     }
   }
 
+  const plainMix =
+    /^color-mix\(\s*in\s+[a-z0-9-]+\s*,\s*(#[0-9a-f]+|(?:color|oklch)\([^()]*\))\s+([0-9.]+)%\s*,\s*transparent\s*\)$/i.exec(
+      value,
+    );
+
+  if (plainMix?.[1] !== undefined && plainMix[2] !== undefined) {
+    const base = parseCssColor(plainMix[1]);
+    const share = Number.parseFloat(plainMix[2]) / 100;
+
+    if (base !== undefined && share >= 0 && share <= 1)
+      return { color: base.color, opacity: base.opacity * share };
+  }
+
   const varMatch = /^var\(\s*--color-[a-z0-9-]+\s*,(.+)\)$/i.exec(value);
 
   if (varMatch?.[1] !== undefined) return parseCssColor(varMatch[1].trim());

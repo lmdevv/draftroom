@@ -2,10 +2,12 @@ import {
   parseBackgroundBlendMode,
   solidFromGradient,
   splitTopLevel,
+  type ColorTokenId,
   type FillPaint,
   type GradientBox,
   type ImageFill,
 } from "@draftroom/core";
+import { flatColor, importWrappedImage, splitCssList } from "./import-code-fills.ts";
 import { importGradient } from "./import-gradient.ts";
 import { extractCssBackgroundUrl } from "./import-remote-images.ts";
 
@@ -18,9 +20,13 @@ export type BackgroundCss = {
   readonly repeat: string;
 };
 
+type LinkedPaint = { readonly index: number; readonly token: ColorTokenId };
+
 export type ImportedBackgrounds = {
   /** Front to back. Undefined leaves a single image without a color below it to the caller. */
   readonly paints: readonly FillPaint[] | undefined;
+  /** The first of the paints that a color token drives. */
+  readonly linked: LinkedPaint | undefined;
   /** Part of the background was left out or looks different. */
   readonly skipped: boolean;
   readonly invalidBlend: boolean;
@@ -36,6 +42,7 @@ const axes = ["x", "y"] as const;
 
 const noBackgrounds: ImportedBackgrounds = {
   paints: undefined,
+  linked: undefined,
   skipped: false,
   invalidBlend: false,
   failedImage: undefined,
@@ -161,6 +168,8 @@ export function importBackgrounds(
     readonly overColor: boolean;
     readonly box: GradientBox | undefined;
     readonly loadImage: (url: string) => ImageFill | undefined;
+    /** Copied code writes a single solid fill as an image too, and names its color token. */
+    readonly token?: ((color: string) => ColorTokenId | undefined) | undefined;
   },
 ): ImportedBackgrounds {
   const blend = css.blendMode.trim().toLowerCase();
@@ -168,14 +177,17 @@ export function importBackgrounds(
   const modes = plainBlend ? undefined : parseBackgroundBlendMode(blend);
   const invalidBlend = !plainBlend && modes === undefined;
   const image = css.image.trim();
-  const parts = splitTopLevel(image, ",");
+  // A picture address in quotes may hold a lone parenthesis.
+  const parts = splitCssList(image);
 
-  if (image === "" || image === "none" || image === "initial" || parts === undefined)
+  if (image === "" || image === "none" || image === "initial")
     return { ...noBackgrounds, invalidBlend };
 
-  const alone = parts.length === 1 && !options.overColor && modes === undefined;
+  const solid = options.token !== undefined && flatColor(image) !== undefined;
+  const alone = parts.length === 1 && !options.overColor && modes === undefined && !solid;
   const paints: FillPaint[] = [];
   let imageFit: ImageFill["fit"] | undefined;
+  let linked: LinkedPaint | undefined;
   let skipped = false;
 
   for (const [index, part] of parts.entries()) {
@@ -189,6 +201,21 @@ export function importBackgrounds(
 
     const mode = modes?.[index % modes.length] ?? "normal";
     const blended = mode === "normal" ? undefined : { fillBlendMode: mode };
+    const color = flatColor(part);
+
+    if (color !== undefined) {
+      if (!coversBox(placed, true, options.box)) {
+        skipped = true;
+        continue;
+      }
+
+      const token = options.token?.(color.css);
+
+      if (token !== undefined) linked ??= { index: paints.length, token };
+      paints.push({ fill: color.color, fillEnabled: true, fillOpacity: color.opacity, ...blended });
+      continue;
+    }
+
     const gradient = importGradient(part, options.box);
 
     if (gradient !== undefined) {
@@ -205,6 +232,19 @@ export function importBackgrounds(
       continue;
     }
 
+    const wrapped = importWrappedImage(part, placed.size);
+
+    if (wrapped !== undefined) {
+      if (!placeImage(placed, wrapped.fill, options.box).exact) skipped = true;
+      paints.push({
+        fill: wrapped.fill,
+        fillEnabled: true,
+        fillOpacity: wrapped.opacity,
+        ...blended,
+      });
+      continue;
+    }
+
     const url = extractCssBackgroundUrl(part);
 
     if (url === undefined) {
@@ -217,7 +257,7 @@ export function importBackgrounds(
     if (loaded === undefined) {
       if (alone) break;
 
-      return { paints: undefined, skipped, invalidBlend, failedImage: url };
+      return { ...noBackgrounds, skipped, invalidBlend, failedImage: url };
     }
 
     const { fit, exact } = placeImage(placed, loaded, options.box);
@@ -230,7 +270,12 @@ export function importBackgrounds(
       paints.push({ fill: { ...loaded, fit }, fillEnabled: true, fillOpacity: 1, ...blended });
   }
 
-  if (alone) return { paints: undefined, skipped, invalidBlend, failedImage: undefined, imageFit };
-
-  return { paints, skipped, invalidBlend, failedImage: undefined };
+  return {
+    ...noBackgrounds,
+    paints: alone ? undefined : paints,
+    linked,
+    imageFit: alone ? imageFit : undefined,
+    skipped,
+    invalidBlend,
+  };
 }

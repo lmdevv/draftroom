@@ -901,13 +901,55 @@ describe("copied code matches the canvas", () => {
     );
   });
 
+  it("writes the blend modes of fills and only the sides of a border that show", () => {
+    const root = frame("root", box(300, 200), undefined, {});
+    const below = [{ fill: "#ff0000", fillEnabled: true, fillOpacity: 1 }];
+
+    const blended = both(
+      root,
+      rect("a", box(50, 50), root, { fillBlendMode: "multiply", fillStack: { above: [], below } }),
+    );
+
+    expect(blended.tw).toContain("[background-blend-mode:multiply,normal]");
+    expect(blended.react).toContain("backgroundBlendMode: 'multiply, normal'");
+
+    // CSS has this mode only for whole layers, so the canvas shows it as normal too.
+    const lighter = both(
+      root,
+      rect("a", box(50, 50), root, {
+        fillBlendMode: "plus-lighter",
+        fillStack: { above: [], below },
+      }),
+    );
+
+    expect(lighter.tw).not.toContain("blend");
+    const edge = { width: 4, color: "#aa0000" };
+
+    const open = both(
+      root,
+      rect("a", box(50, 50), root, {
+        border: {
+          ...edge,
+          sides: { right: edge, bottom: { ...edge, visible: false }, left: edge },
+        },
+      }),
+    );
+
+    expect(open.tw).toContain("border-t-4");
+    expect(open.tw).not.toMatch(/border-b\b|border-4/);
+    expect(open.react).not.toContain("borderBottom");
+  });
+
   it("writes text that every compiler and Chrome read back unchanged", () => {
     const root = frame("root", box(300, 200), undefined, {});
     const text = (extra: Partial<Layer>) => both(root, label("t", box(100, 40), root, extra)).tw;
     const ellipsis = { ...inter17Semi, overflow: "ellipsis" } as const;
 
-    expect(text({ text: "one\ntwo", typography: ellipsis })).toContain("one two");
+    expect(text({ text: "one\ntwo", typography: ellipsis })).toContain("one{'\\n'}two");
     expect(text({ text: "\u00a0a\tb\u00a0" })).toContain("&nbsp;a{'\\t'}b&nbsp;");
+    expect(text({ text: "a\tb" })).toContain("[tab-size:8]");
+    expect(text({ text: "a\tb", otherStyles: { "tab-size": "2" } })).not.toContain("tab-size:8");
+    expect(text({ text: "a b" })).not.toContain("tab-size");
     expect(text({ text: "long", keepWords: true })).toContain("break-keep wrap-normal");
 
     // Chrome would continue the word of the label before this one.

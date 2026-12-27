@@ -1,5 +1,5 @@
 import { Predicate } from "effect";
-import { borderStyle, paintedBorder } from "./borders.ts";
+import { borderInsets, borderStyle, paintedBorder } from "./borders.ts";
 import { radiusStyle } from "./corners.ts";
 import { hasStack, imageStyle, stackStyle, type ShaderSurface } from "./fill-css.ts";
 import { formatFilterCss } from "./filters.ts";
@@ -14,6 +14,7 @@ import { gradientCss, isGradient, paintColor } from "./paint-css.ts";
 import { edgeVisible, visibleStroke } from "./paints.ts";
 import { formatPercent, formatSignedPercent, parentContentBox } from "./resize.ts";
 import { stretchShares } from "./stretch.ts";
+import type { ShaderFill } from "./shaders.ts";
 import { layerTransformCss } from "./transforms.ts";
 import { typeCss } from "./type-style.ts";
 import { typographyOf, type Typography } from "./typography.ts";
@@ -101,6 +102,26 @@ function sizeStyle(
   };
 }
 
+/** The editor mounts a shader in the area inside the border, so its picture fills that area too. */
+function shaderPaint(node: Layer, fill: ShaderFill, shader: ShaderSurface) {
+  const { top, right, bottom, left } = borderInsets(node.border);
+  const opacity = node.fillOpacity ?? 1;
+
+  if (node.kind === "Text" || Math.max(top, right, bottom, left) === 0)
+    return shader(fill, { width: node.width, height: node.height }, opacity);
+
+  const area = {
+    width: Math.max(1, node.width - left - right),
+    height: Math.max(1, node.height - top - bottom),
+  };
+
+  return {
+    ...shader(fill, area, opacity),
+    backgroundOrigin: "padding-box",
+    backgroundClip: "padding-box" as const,
+  };
+}
+
 type LayerStyleOptions = {
   /** Leave out a shader fill that a mounted component paints by itself. */
   readonly liveShader?: boolean;
@@ -176,7 +197,7 @@ export function layerStyle(
 
   const raster =
     fill !== undefined && isShaderFill(fill) && (text || options.liveShader !== true)
-      ? shader(fill, { width: node.width, height: node.height }, node.fillOpacity ?? 1)
+      ? shaderPaint(node, fill, shader)
       : undefined;
 
   const solid = Predicate.isString(fill)
@@ -191,9 +212,9 @@ export function layerStyle(
     color: text ? (solid ?? "transparent") : undefined,
     backgroundImage: gradient,
     ...(image && imageStyle(image, node.fillOpacity)),
-    ...raster,
     backgroundClip:
       text && (image || raster || gradient !== undefined) ? ("text" as const) : undefined,
+    ...raster,
     ...(stacked && stackStyle(node, shader)),
     paintOrder: glyphs === undefined || glyphs.order === "above" ? undefined : "stroke",
     WebkitTextStrokeWidth: glyphs === undefined ? undefined : String(glyphs.width) + "px",

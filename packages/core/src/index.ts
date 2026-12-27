@@ -210,6 +210,7 @@ export {
   orderedFills,
   paintSurface,
   addBackdropFill,
+  fillBlendCss,
   fillBlendModes,
   lowestVisibleFill,
   parseBackgroundBlendMode,
@@ -469,7 +470,7 @@ export {
   type ThemeTokenCommand,
 } from "./tokens.ts";
 
-export { reconcileTokens } from "./token-links.ts";
+export { assignNumber, assignTokenValues, reconcileTokens } from "./token-links.ts";
 
 export {
   identityMatrix,

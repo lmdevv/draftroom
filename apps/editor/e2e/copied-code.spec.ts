@@ -8,6 +8,7 @@ import {
   LayerId,
   PageId,
   activeOtherStyles,
+  isShaderFill,
   newLayer,
   readDesign,
   textStrokeOrderOf,
@@ -1049,6 +1050,7 @@ const boardNames: readonly CodeBoard[] = [
   "BorderPanels",
   "WordPanels",
   "DetailPanels",
+  "LinkPanels",
   "PartPanels",
 ];
 
@@ -1073,8 +1075,56 @@ const limitsOf = (sizing: Layer["widthSizing"]) => [
   sizing?.max ?? null,
 ];
 
-const paintOf = (fill: Layer["fill"]) =>
-  Predicate.isString(fill) ? fill.toLowerCase() : [fill.kind, "stops" in fill ? fill.stops : null];
+const paintOf = (fill: Layer["fill"]) => {
+  if (Predicate.isString(fill)) return fill.toLowerCase();
+
+  return isShaderFill(fill) ? fill : [fill.kind];
+};
+
+/** The four sides of a border. A side without a line has no color to show. */
+const sidesOf = (border: NonNullable<Layer["border"]>) => {
+  const { right, bottom, left } = border.sides ?? { right: border, bottom: border, left: border };
+
+  return [border, right, bottom, left].map((edge) =>
+    edge.width === 0 || edge.visible === false
+      ? 0
+      : [edge.width, edge.color.toLowerCase(), round(edge.opacity ?? 1), edge.style ?? "solid"],
+  );
+};
+
+/** CSS has no opacity for a whole gradient, so copied code writes it into the colors. */
+function strengthOf({ fill, fillOpacity = 1 }: Pick<Layer, "fill" | "fillOpacity">) {
+  if (Predicate.isString(fill) || !("stops" in fill)) return { opacity: round(fillOpacity) };
+
+  return {
+    stops: fill.stops.map((stop) => [
+      stop.position,
+      stop.color.toLowerCase(),
+      round(stop.opacity * fillOpacity),
+    ]),
+  };
+}
+
+/** The fills that show, front to back. Any of them may be the main one, so only their order counts. */
+function fillsOf(layer: Layer) {
+  const { fillStack } = layer;
+
+  if (fillStack === undefined && layer.fillEnabled === false) return "off";
+  const rows = [...(fillStack?.above ?? []), layer, ...(fillStack?.below ?? [])];
+
+  // Copied code has no place for a fill that is off below or above others.
+  return rows.flatMap((paint) =>
+    paint.fillEnabled === false
+      ? []
+      : [
+          {
+            fill: paintOf(paint.fill),
+            ...strengthOf(paint),
+            blend: paint.fillBlendMode ?? "normal",
+          },
+        ],
+  );
+}
 
 /** What a person would miss when a pasted layer lost it. Names, IDs and defaults may differ. */
 function describeLayer(layer: Layer, parent: Layer | undefined) {
@@ -1103,20 +1153,9 @@ function describeLayer(layer: Layer, parent: Layer | undefined) {
     ),
     shares: layer.pins?.shares ?? null,
     // Any fill in a stack may be the main one, so only their order counts.
-    fills: [...(layer.fillStack?.above ?? []), layer, ...(layer.fillStack?.below ?? [])].map(
-      (paint) =>
-        paint.fillEnabled === false ? "off" : [paintOf(paint.fill), round(paint.fillOpacity ?? 1)],
-    ),
-    border:
-      border === undefined
-        ? null
-        : [
-            border.width,
-            border.color.toLowerCase(),
-            round(border.opacity ?? 1),
-            border.style ?? "solid",
-            border.placement ?? "inside",
-          ],
+    fills: fillsOf(layer),
+    border: border === undefined ? null : [border.placement ?? "inside", ...sidesOf(border)],
+    links: [layer.fillToken ?? null, layer.tokenBindings ?? null, layer.numberBindings ?? null],
     turn: [round(layer.rotation), layer.flipX === true, layer.flipY === true],
     look: [round(layer.opacity), layer.radius, layer.shadows?.length ?? 0],
     outline: layer.outline === undefined ? null : [layer.outline.width, layer.outline.offset ?? 0],
@@ -1129,6 +1168,7 @@ function describeLayer(layer: Layer, parent: Layer | undefined) {
             layout.justify,
             layout.gap,
             layout.padding,
+            layout.paddingSides ?? null,
             layout.wrap?.enabled === true ? layout.wrap : null,
             layout.grid?.columns ?? null,
           ],
@@ -1197,8 +1237,7 @@ for (const name of boardNames) {
     await context.grantPermissions(["clipboard-read", "clipboard-write"]);
     await page.goto("/");
     const file = codeBoardFile(name);
-    // Pasted shaders become pictures or are named as skipped, which another test covers.
-    const layers = file.pages[0].layers.filter((layer) => !layer.name.startsWith("texture"));
+    const { layers } = file.pages[0];
     const [root] = layers;
 
     if (root === undefined) throw new Error("Missing board");
@@ -1208,8 +1247,10 @@ for (const name of boardNames) {
     });
     const { react, tailwind } = await copyBoard(page, name);
 
+    const { colorTokens = [], numberVariables = [], themeTokens = [] } = file;
+
     const pasteBack = async (code: string) => {
-      await openDesign(page, blankFile);
+      await openDesign(page, { ...blankFile, colorTokens, numberVariables, themeTokens });
       await pasteText(page, code);
       await expect(page.locator('[data-kind="Frame"]').first()).toBeVisible();
       await expect(page.locator("output.status")).not.toContainText("omitted");
@@ -1226,6 +1267,32 @@ for (const name of boardNames) {
     expect(await pasteBack(tailwind)).toEqual(describeTree(layers, root));
   });
 }
+
+test("a downloaded HTML file opens with the same shaders under their borders", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await openDesign(page, codeBoardFile("BorderPanels"));
+
+  const shaders = async () =>
+    (await savedLayers(page))
+      .filter(({ fill }) => isShaderFill(fill))
+      .map((layer) => describeLayer(layer, layer))
+      .map(({ fills, border, look, styles }) => ({ fills, border, look, styles }));
+
+  const original = await shaders();
+  expect(original).toHaveLength(2);
+  await page.getByRole("button", { name: "BorderPanels", exact: true }).click();
+  await page.getByLabel("Export format").selectOption("html");
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Download HTML", exact: true }).click();
+  const path = info.outputPath("borders.html");
+  await (await pending).saveAs(path);
+
+  await openDesign(page, blankFile);
+  await page.getByLabel("Open file").setInputFiles(path);
+  await expect.poll(shaders).toEqual(original);
+});
 
 test("pasting Draftroom copied React CSS and Tailwind code back onto the canvas preserves layers", async ({
   page,
@@ -1251,6 +1318,9 @@ test("pasting Draftroom copied React CSS and Tailwind code back onto the canvas 
   await page.keyboard.press("ControlOrMeta+v");
   await expect(page.locator("output.status")).not.toContainText("Nothing");
   await expect(page.locator("output.status")).not.toContainText("Invalid");
+  await expect
+    .poll(async () => (await savedLayers(page)).length)
+    .toBeGreaterThan(fixture.pages[0].layers.length);
 
   // Copy TypePathBoard as Tailwind, paste onto canvas
   await page.getByRole("button", { name: "TypePathBoard", exact: true }).click();

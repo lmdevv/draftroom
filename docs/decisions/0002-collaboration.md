@@ -39,6 +39,7 @@ A `SyncPatch` carries an `OpId` (`clientId` + monotonic `seq`) and an ordered li
 - The server assigns every accepted patch a monotonically increasing `ServerSeq`. That total order is the conflict rule across all replicas.
 - Clients apply local patches optimistically onto their local view, persist pending patches locally, and rebase remaining pending patches over each confirmed `ServerSeq` from the server.
 - Resending an `OpId` is idempotent: the server records `(room_id, client_id, op_seq) -> (server_seq, patch digest)` in SQLite, kept across log compaction, and confirms an exact retry without applying it again. It keeps a digest, not a second copy, so embedded images are not stored twice.
+- Room version 3 adds separate registers for extra CSS, and values that version 2 refuses: percentage sizes, Stretch pins with their shares, off switches for extra CSS and the opacity of a color on a part of a text. An older app that receives one of them asks for a reload and keeps its unsent edits.
 - A client that sees a gap in `ServerSeq` rejoins instead of applying the later patch. A client ahead of a restored server receives a full snapshot.
 
 ### 3. Deterministic normalization rules
