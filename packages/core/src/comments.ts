@@ -370,16 +370,29 @@ export class CommentLimitExceededError extends Schema.TaggedError<
 /** Role union accepted by pure comment authorization checks. */
 export type CommentAccessRole = "viewer" | "editor" | "admin";
 
-/** True when `authorId` with `role` may delete the whole thread (first-message author or admin). */
+/** Whether an author ID belongs to one person or to everyone who joined with the same room token. */
+export const CommentIdentity = Schema.Literals(["personal", "shared"]);
+
+export type CommentIdentity = typeof CommentIdentity.Type;
+
+/**
+ * True when the author may delete the whole thread. An admin always may. The author of the first
+ * message may too, except that a shared identity cannot delete replies that others may have written.
+ */
 export function canDeleteCommentThread(
   thread: CommentThread,
   authorId: CommentAuthorId,
   role: CommentAccessRole,
   canComment = true,
+  identity: CommentIdentity = "personal",
 ): boolean {
   if (!canComment) return false;
 
-  return thread.messages[0].author.id === authorId || role === "admin";
+  if (role === "admin") return true;
+
+  if (thread.messages[0].author.id !== authorId) return false;
+
+  return identity === "personal" || thread.messages.length === 1;
 }
 
 /**
@@ -389,6 +402,8 @@ export function canDeleteCommentThread(
  *   other teams visiting via a public link) are read-only and may not mutate comments.
  * - Authenticated room members (`viewer`, `editor`, `admin`) may create threads, reply, react,
  *   edit or delete their own messages, and delete threads whose first message they authored.
+ * - People who joined with one room token share an author ID, so they may only delete a thread
+ *   without replies.
  * - `editor` and `admin` may resolve or reopen threads (`SetThreadStatus`).
  * - `admin` may also delete any message or thread (but cannot edit another author's message).
  */
@@ -398,6 +413,7 @@ export function authorizeCommentAction(
   threads: readonly CommentThread[],
   action: CommentAction,
   canComment = true,
+  identity: CommentIdentity = "personal",
 ): Effect.Effect<void, CommentUnauthorizedError | CommentNotFoundError> {
   if (!canComment) {
     return Effect.fail(
@@ -478,10 +494,13 @@ export function authorizeCommentAction(
         return Effect.fail(new CommentNotFoundError({ reason: "Comment thread not found" }));
       }
 
-      if (!canDeleteCommentThread(thread, authorId, role, canComment)) {
+      if (!canDeleteCommentThread(thread, authorId, role, canComment, identity)) {
         return Effect.fail(
           new CommentUnauthorizedError({
-            reason: "Only the thread author or an admin can delete this comment thread",
+            reason:
+              thread.messages[0].author.id === authorId
+                ? "Only an admin can delete a thread with replies in a room joined with a shared link"
+                : "Only the thread author or an admin can delete this comment thread",
           }),
         );
       }

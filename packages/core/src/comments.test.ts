@@ -748,6 +748,14 @@ it.effect(
       assert.isFalse(canDeleteCommentThread(thread1, bob.id, "editor", true));
       assert.isFalse(canDeleteCommentThread(thread1, alice.id, "admin", false));
 
+      // Everyone with the same room token is one author, so replies may be somebody else's.
+      const quiet = { ...thread1, messages: [thread1.messages[0]] as const };
+      assert.isAbove(thread1.messages.length, 1);
+      assert.isFalse(canDeleteCommentThread(thread1, alice.id, "editor", true, "shared"));
+      assert.isTrue(canDeleteCommentThread(quiet, alice.id, "editor", true, "shared"));
+      assert.isFalse(canDeleteCommentThread(quiet, bob.id, "editor", true, "shared"));
+      assert.isTrue(canDeleteCommentThread(thread1, alice.id, "admin", true, "shared"));
+
       const deleteT1 = CommentAction.cases.DeleteThread.make({ threadId: t1 });
 
       // Non-author editor (who replied to the thread) is rejected.

@@ -1247,6 +1247,7 @@ export function openCommentStore(
         scopedThreads,
         mutation.action,
         author.canComment,
+        author.identity,
       ).pipe(
         Effect.catchTag("CommentNotFoundError", (error) =>
           Effect.gen(function* () {

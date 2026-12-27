@@ -4,6 +4,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { WebSocket } from "ws";
 import {
+  addRoomVersion,
   applyCommentAction,
   ClientId,
   ClientMessage,
@@ -55,7 +56,7 @@ async function connectClient(
   wsUrl: string,
   origin = "http://127.0.0.1:5173",
 ): Promise<ClientHarness> {
-  const socket = new WebSocket(wsUrl, { headers: { Origin: origin } });
+  const socket = new WebSocket(addRoomVersion(wsUrl), { headers: { Origin: origin } });
   const queue: ServerMessage[] = [];
   const waiters: ((msg: ServerMessage) => void)[] = [];
 
