@@ -353,13 +353,6 @@ textarea {
   appearance: none;
   margin: 0;
 }
-.field input[type="color"] {
-  appearance: auto;
-  cursor: pointer;
-  width: 22px;
-  height: 27px;
-  flex-shrink: 0;
-}
 .actions {
   gap: 5px;
   margin: 10px 0 -6px;

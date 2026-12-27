@@ -74,6 +74,7 @@ import {
   zoomAt,
   type Camera,
   type ClientId,
+  type Color,
   type CommentAnchor,
   type CommentAttachment,
   type CommentThreadId,
@@ -89,6 +90,8 @@ import {
   type Box,
 } from "@draftroom/core";
 import { ShaderMenu } from "./shader-menu.tsx";
+import { ColorPanelProvider } from "./color-panel.tsx";
+import { colorPreview } from "./color-preview.ts";
 import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
 import { PixelGrid, pixelGridThreshold } from "./pixel-grid.tsx";
 import { ArtboardPresets } from "./artboard-presets.tsx";
@@ -1057,6 +1060,55 @@ function Editor() {
       background: getComputedStyle(surface).backgroundColor,
     });
   }
+
+  function beginColorSample(onPick: (color: Color) => void) {
+    const stage = main.current;
+
+    if (
+      stage === null ||
+      hasActiveGesture() ||
+      temporaryNavigation !== null ||
+      document.querySelector("dialog[open]:not(.color-popover), :popover-open") !== null
+    )
+      return;
+    const surface = stage.querySelector(".stage");
+
+    if (surface === null) return;
+    setSample({
+      sheet,
+      layers: members,
+      fillIndex,
+      target: "fill",
+      camera,
+      scene: indexScene(sheet, stage),
+      rect: stage.getBoundingClientRect(),
+      background: getComputedStyle(surface).backgroundColor,
+      onPick,
+    });
+  }
+
+  const liveColorPreview = useSyncExternalStore(colorPreview.subscribe, colorPreview.getSnapshot);
+
+  const canvasDoc = useMemo(() => {
+    if (liveColorPreview?.kind !== "layers") return sheet;
+
+    return apply(sheet, { kind: "change", edits: liveColorPreview.edits });
+  }, [sheet, liveColorPreview]);
+
+  const canvasPageFill =
+    liveColorPreview?.kind === "page" && liveColorPreview.pageId === design.activePageId
+      ? liveColorPreview.fill
+      : activePage(design).fill;
+
+  const colorSelectionKey = useMemo(
+    () =>
+      directory.current.id +
+      "::" +
+      design.activePageId +
+      "::" +
+      Array.from(selection).toSorted().join(","),
+    [directory.current.id, design.activePageId, selection],
+  );
 
   const first = members[0];
 
@@ -2363,6 +2415,13 @@ function Editor() {
       return;
     }
 
+    if (
+      e.target instanceof Element &&
+      e.target.closest("dialog.color-popover") !== null &&
+      !(command && key === "z")
+    )
+      return;
+
     if (desktop?.shortcut(e) === true) return;
 
     if (key === "contextmenu" || (key === "f10" && e.shiftKey && !command && !e.altKey)) {
@@ -2584,7 +2643,12 @@ function Editor() {
   );
 
   return (
-    <>
+    <ColorPanelProvider
+      selectionKey={colorSelectionKey}
+      onStartSample={beginColorSample}
+      sampling={sample !== null}
+      readOnly={viewer}
+    >
       {dashboard && (
         <Dashboard
           readOnly={viewer}
@@ -3057,7 +3121,7 @@ function Editor() {
           readOnly={viewer}
           lastText={lastText}
           previewSelection={previewSelection}
-          pageFill={activePage(design).fill}
+          pageFill={canvasPageFill}
           working={activity?.file === activeFile ? activity.boards : undefined}
           dropImages={addImages}
           cssHost={cssHost}
@@ -3068,7 +3132,7 @@ function Editor() {
           resizeSelection={resizeSelection}
           rightClickPan={navigationPreferences.value.rightClickPan}
           openMenu={(kind, anchor, under) => setMenu({ kind, anchor, under })}
-          doc={sheet}
+          doc={canvasDoc}
           tool={
             viewer
               ? tool === "Hand"
@@ -3449,7 +3513,7 @@ function Editor() {
           close={() => setMenu(null)}
         />
       )}
-    </>
+    </ColorPanelProvider>
   );
 }
 

@@ -8,9 +8,11 @@ import {
   type Outline,
   type PaintChannel,
 } from "@draftroom/core";
+import { colorPreview } from "./color-preview.ts";
 import { SharedColor } from "./mixed-controls.tsx";
-import { editLayers, shared } from "./inspector-selection.ts";
+import { editLayers, layerEdits, shared } from "./inspector-selection.ts";
 import { NumberField, SelectField } from "./inspector-fields.tsx";
+import { session } from "./session.ts";
 
 const styleChoices = outlineStyles.map((value) => ({
   value,
@@ -29,11 +31,24 @@ export function OutlineControls({
 }): ReactElement {
   const enabled = shared(layers, (layer) => visibleOutline(layer.outline) !== undefined);
 
-  function change(patch: Partial<Outline>) {
-    const shown = patch.width === undefined && patch.offset === undefined ? {} : { enabled: true };
-    editLayers(layers, (layer) => ({
-      outline: { ...outlineOf(layer.outline), ...shown, ...patch },
-    }));
+  function outlineEdits(patch: Partial<Outline>, enableWidth = false) {
+    return layerEdits(layers, (layer) => {
+      const current = outlineOf(layer.outline);
+      const width = enableWidth && current.width === 0 ? 1 : (patch.width ?? current.width);
+
+      const shown =
+        patch.width !== undefined || patch.offset !== undefined || enableWidth
+          ? { enabled: true }
+          : {};
+
+      return { outline: { ...current, ...shown, ...patch, width } };
+    });
+  }
+
+  function change(patch: Partial<Outline>, mergeKey?: string) {
+    const edits = outlineEdits(patch);
+
+    if (edits.size > 0) session.dispatch({ kind: "change", edits }, mergeKey);
   }
 
   return (
@@ -70,9 +85,21 @@ export function OutlineControls({
       </div>
       <div className="fields paint-fields stroke-fields">
         <SharedColor
+          slotId="outline"
           enabled={enabled !== false}
           label="Outline"
           value={shared(layers, (layer) => outlineOf(layer.outline).color)}
+          opacity={shared(layers, (layer) => outlineOf(layer.outline).opacity ?? 1) ?? 1}
+          onPreview={({ color, opacity }) =>
+            colorPreview.setLayers(
+              outlineEdits({ color, ...(opacity !== undefined && { opacity }) }, true),
+            )
+          }
+          onCommitPaint={({ color, opacity }, mergeKey) => {
+            const edits = outlineEdits({ color, ...(opacity !== undefined && { opacity }) }, true);
+
+            if (edits.size > 0) session.dispatch({ kind: "change", edits }, mergeKey);
+          }}
           onCommit={(color) => setColor("outline", color)}
         />
         <NumberField

@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactElement } from "react";
 import { pageFillOf, type DesignFile, type PageFill } from "@draftroom/core";
 import { ColorPicker } from "./color-picker.tsx";
+import { colorPreview } from "./color-preview.ts";
 import { NumberField } from "./inspector-fields.tsx";
 import { paintColor } from "./paint-css.ts";
 import { session } from "./session.ts";
@@ -26,9 +27,24 @@ export function PageFillControls({ page }: { readonly page: Page }): ReactElemen
       <h2>Page</h2>
       <div className="fields paint-fields">
         <ColorPicker
-          key={page.id + ":" + current.color}
+          key={page.id}
+          slotId={"page:" + page.id}
           label="Page"
           value={current.color}
+          opacity={current.opacity}
+          onPreview={({ color, opacity }) =>
+            colorPreview.setPageFill(page.id, { color, opacity: opacity ?? current.opacity })
+          }
+          onCommitPaint={({ color, opacity }, mergeKey) =>
+            session.pageCommand(
+              {
+                kind: "fill",
+                id: page.id,
+                fill: { color, opacity: opacity ?? current.opacity },
+              },
+              mergeKey,
+            )
+          }
           onCommit={(color) =>
             session.pageCommand({
               kind: "fill",

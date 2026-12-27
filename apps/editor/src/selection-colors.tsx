@@ -4,11 +4,12 @@ import {
   parseOpaqueCssColor,
   replaceSelectionColor,
   selectionColorScope,
-  toSrgbHex,
   type Color,
   type ColorToken,
   type Layer,
 } from "@draftroom/core";
+import { ColorSwatchButton } from "./color-panel.tsx";
+import { colorPreview } from "./color-preview.ts";
 import type { Scene } from "./geometry.ts";
 import { session } from "./session.ts";
 import "./selection-colors.css";
@@ -43,10 +44,10 @@ export function SelectionColorsControls({
 
   if (entries.length === 0) return null;
 
-  function commitColor(from: Color, to: Color) {
+  function commitColor(from: Color, to: Color, mergeKey?: string) {
     const edits = replaceSelectionColor(scope, from, to);
 
-    if (edits.size > 0) session.dispatch({ kind: "change", edits });
+    if (edits.size > 0) session.dispatch({ kind: "change", edits }, mergeKey);
   }
 
   return (
@@ -55,7 +56,6 @@ export function SelectionColorsControls({
       <div className="selection-colors-list">
         {entries.map((entry) => {
           const display = entry.color.startsWith("#") ? entry.color.toUpperCase() : entry.color;
-          const swatchHex = toSrgbHex(entry.color);
 
           const countTitle =
             String(entry.layerCount) + (entry.layerCount === 1 ? " layer" : " layers");
@@ -68,22 +68,19 @@ export function SelectionColorsControls({
               key={entry.color.toLowerCase()}
               data-selection-color={entry.color.toLowerCase()}
             >
-              <input
-                type="color"
-                aria-label={"Selection color swatch " + display}
-                defaultValue={swatchHex}
-                ref={(input) => {
-                  if (input === null) return undefined;
-
-                  const onChange = () => {
-                    if (input.value.toLowerCase() !== entry.color.toLowerCase()) {
-                      commitColor(entry.color, input.value.toLowerCase());
-                    }
-                  };
-
-                  input.addEventListener("change", onChange);
-
-                  return () => input.removeEventListener("change", onChange);
+              <ColorSwatchButton
+                ariaLabel={"Selection color swatch " + display}
+                target={{
+                  id: "selection-color:" + entry.color.toLowerCase(),
+                  label: "Selection color " + display,
+                  value: entry.color,
+                  onPreview: ({ color }) =>
+                    colorPreview.setLayers(replaceSelectionColor(scope, entry.color, color)),
+                  onCancelPreview: () => colorPreview.clear(),
+                  onCommit: ({ color }, mergeKey) => {
+                    if (color.toLowerCase() !== entry.color.toLowerCase())
+                      commitColor(entry.color, color, mergeKey);
+                  },
                 }}
               />
               <div className="selection-color-meta">

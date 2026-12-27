@@ -533,7 +533,7 @@ function designAction<
   };
 }
 
-function pageCommand(command: PageCommand) {
+function pageCommand(command: PageCommand, merge?: string) {
   Effect.runSync(
     SubscriptionRef.updateEffect(state, (current) => {
       const design = changePage(current.design, command);
@@ -542,7 +542,7 @@ function pageCommand(command: PageCommand) {
 
       if (command.kind === "select") return persist({ ...current, design, sheet: project(design) });
 
-      return record(current, design);
+      return record(current, design, false, undefined, merge);
     }),
   );
 }

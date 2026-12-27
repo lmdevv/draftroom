@@ -17,7 +17,8 @@ import { editedWeight, webFontFor, webFonts } from "./web-fonts.ts";
 import { TokenControls } from "./token-controls.tsx";
 import { session } from "./session.ts";
 import { MetricInput, NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
-import { shared, editLayers, editTypography } from "./inspector-selection.ts";
+import { colorPreview } from "./color-preview.ts";
+import { shared, editLayers, editTypography, layerEdits } from "./inspector-selection.ts";
 import { FontMenu } from "./font-menu.tsx";
 import { collectFileFamilies } from "./font-menu-model.ts";
 import { useFontCapabilities } from "./font-inspector.ts";
@@ -287,6 +288,17 @@ function TypeFields({
         read={read}
         typography={typography}
         fallbackColor={fallbackColor}
+        {...(layers !== undefined && {
+          preview: (edit) =>
+            colorPreview.setLayers(
+              layerEdits(layers, (layer) => {
+                const before = typographyOf(layer);
+                const next = edit(before);
+
+                return next === before ? {} : { typography: next };
+              }),
+            ),
+        })}
         change={change}
       />
     </div>

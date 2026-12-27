@@ -18,8 +18,11 @@ export function shared<Item, T>(items: readonly Item[], read: (item: Item) => T)
   return items.every((item) => Equal.equals(value, read(item))) ? value : undefined;
 }
 
-/** Derive each patch from its own layer and commit the changed fields together. */
-export function editLayers(layers: readonly Layer[], patch: (layer: Layer) => Patch): void {
+/** Collect changed layer patches without dispatching them yet (used by live preview and commits). */
+export function layerEdits(
+  layers: readonly Layer[],
+  patch: (layer: Layer) => Patch,
+): Map<LayerId, Patch> {
   const edits = new Map<LayerId, Patch>();
 
   for (const layer of layers) {
@@ -29,7 +32,18 @@ export function editLayers(layers: readonly Layer[], patch: (layer: Layer) => Pa
       edits.set(layer.id, next);
   }
 
-  if (edits.size > 0) session.dispatch({ kind: "change", edits });
+  return edits;
+}
+
+/** Derive each patch from its own layer and commit the changed fields together. */
+export function editLayers(
+  layers: readonly Layer[],
+  patch: (layer: Layer) => Patch,
+  merge?: string,
+): void {
+  const edits = layerEdits(layers, patch);
+
+  if (edits.size > 0) session.dispatch({ kind: "change", edits }, merge);
 }
 
 /** Edit the type style of each layer and keep its bold flag in step with the weight. */

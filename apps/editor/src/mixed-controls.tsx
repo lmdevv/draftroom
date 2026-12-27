@@ -1,6 +1,8 @@
-import { parseOpaqueCssColor } from "@draftroom/core";
+import { parseOpaqueCssColor, type Color } from "@draftroom/core";
 import type { ReactElement } from "react";
+import { ColorSwatchButton, type ColorPanelChange } from "./color-panel.tsx";
 import { ColorPicker } from "./color-picker.tsx";
+import { colorPreview } from "./color-preview.ts";
 import "./mixed-controls.css";
 
 /** A single explicit action replaces unlike lists before individual rows can be edited. */
@@ -30,28 +32,52 @@ export function SharedColor({
   label,
   value,
   enabled,
+  opacity,
+  slotId,
+  onPreview,
+  onCommitPaint,
   onCommit,
 }: {
-  label: string;
-  value: string | undefined;
-  enabled: boolean;
-  onCommit: (color: string) => void;
+  readonly label: string;
+  readonly value: Color | undefined;
+  readonly enabled: boolean;
+  readonly opacity?: number;
+  readonly slotId?: string;
+  readonly onPreview?: (next: ColorPanelChange) => void;
+  readonly onCommitPaint?: (next: ColorPanelChange, mergeKey?: string) => void;
+  readonly onCommit: (color: Color) => void;
 }): ReactElement {
   if (value !== undefined)
-    return <ColorPicker label={label} enabled={enabled} value={value} onCommit={onCommit} />;
+    return (
+      <ColorPicker
+        label={label}
+        enabled={enabled}
+        value={value}
+        {...(opacity !== undefined && { opacity })}
+        {...(slotId !== undefined && { slotId })}
+        {...(onPreview !== undefined && { onPreview })}
+        {...(onCommitPaint !== undefined && { onCommitPaint })}
+        onCommit={onCommit}
+      />
+    );
 
   return (
     <div className="field mixed-color">
-      <input
-        type="color"
-        aria-label={label + " color"}
+      <ColorSwatchButton
+        ariaLabel={label + " color"}
         title="Mixed"
-        ref={(input) => {
-          if (!input) return undefined;
-          const commit = () => onCommit(input.value);
-          input.addEventListener("change", commit);
-
-          return () => input.removeEventListener("change", commit);
+        target={{
+          id: slotId ?? "mixed:" + label,
+          label,
+          value: "#000000",
+          mixed: true,
+          ...(opacity !== undefined && { opacity }),
+          ...(onPreview !== undefined && { onPreview }),
+          onCancelPreview: () => colorPreview.clear(),
+          onCommit: (next, mergeKey) => {
+            if (onCommitPaint !== undefined) onCommitPaint(next, mergeKey);
+            else onCommit(next.color);
+          },
         }}
       />
       <input

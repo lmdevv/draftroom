@@ -4,7 +4,7 @@ import {
   Color,
   FontAxisTag,
   FontFeatureTag,
-  toSrgbHex,
+  parseOpaqueCssColor,
   underlineBounds,
   type underlineStyles,
   type FontAxes,
@@ -12,6 +12,8 @@ import {
   type TextUnderline,
   type Typography,
 } from "@draftroom/core";
+import { ColorSwatchButton } from "./color-panel.tsx";
+import { colorPreview } from "./color-preview.ts";
 import type { FontCapabilities, InspectorAxis } from "./font-inspector.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import { isDefaultOnOpenTypeFeature, openTypeFeatureLabel } from "./opentype-tables.ts";
@@ -302,20 +304,33 @@ export function UnderlineSection({
   typography,
   fallbackColor,
   read,
+  preview,
   change,
 }: {
   readonly typography: Typography;
   readonly fallbackColor: string;
   readonly read: <T>(get: (type: Typography) => T) => T | undefined;
-  readonly change: (edit: (type: Typography) => Typography) => void;
+  readonly preview?: (edit: (type: Typography) => Typography) => void;
+  readonly change: (edit: (type: Typography) => Typography, mergeKey?: string) => void;
 }) {
   const active = read((type) => type.decoration === "underline");
   const color = read((type) => type.underline?.color ?? null);
   const underline = typography.underline ?? {};
   const colorValue = underline.color ?? (isColor(fallbackColor) ? fallbackColor : "#22222a");
 
-  function commitUnderline(patch: Partial<TextUnderline>) {
-    change((type) => ({
+  function commitUnderline(patch: Partial<TextUnderline>, mergeKey?: string) {
+    change(
+      (type) => ({
+        ...type,
+        decoration: "underline",
+        underline: { ...type.underline, ...patch },
+      }),
+      mergeKey,
+    );
+  }
+
+  function previewUnderline(patch: Partial<TextUnderline>) {
+    preview?.((type) => ({
       ...type,
       decoration: "underline",
       underline: { ...type.underline, ...patch },
@@ -351,15 +366,16 @@ export function UnderlineSection({
       <div className="fields underline-fields">
         <div className="field underline-color-field">
           <span>Color</span>
-          <input
-            type="color"
-            aria-label="Underline color"
-            key={colorValue}
-            defaultValue={toSrgbHex(colorValue)}
-            onChange={(event) => {
-              const next = event.currentTarget.value.toLowerCase();
-
-              if (isColor(next)) commitUnderline({ color: next });
+          <ColorSwatchButton
+            ariaLabel="Underline color"
+            target={{
+              id: "underline-color",
+              label: "Underline",
+              value: colorValue,
+              ...(color === undefined && { mixed: true }),
+              onPreview: ({ color: next }) => previewUnderline({ color: next }),
+              onCancelPreview: () => colorPreview.clear(),
+              onCommit: ({ color: next }, mergeKey) => commitUnderline({ color: next }, mergeKey),
             }}
           />
           <input
@@ -381,12 +397,10 @@ export function UnderlineSection({
                 return;
               }
 
-              const candidate = trimmed.startsWith("color(")
-                ? trimmed
-                : "#" + trimmed.replace(/^#/, "").toLowerCase();
+              const parsed = parseOpaqueCssColor(trimmed, { allowBareHex: true });
 
-              if (isColor(candidate) && candidate !== color) {
-                commitUnderline({ color: candidate });
+              if (parsed !== undefined && parsed !== color) {
+                commitUnderline({ color: parsed });
               } else {
                 event.currentTarget.value = color ?? "";
               }

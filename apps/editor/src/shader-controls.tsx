@@ -15,6 +15,8 @@ import {
   type ShaderParamDef,
   type ShaderParamValue,
 } from "@draftroom/core";
+import { ColorSwatchButton } from "./color-panel.tsx";
+import { colorPreview } from "./color-preview.ts";
 import { imageTypes, readImage } from "./import-image.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 import { onShaderAssetReady, shaderImageError } from "./shader-gl.ts";
@@ -86,10 +88,12 @@ function matchingPresetName(shader: ShaderFill): string {
  */
 export function ShaderControls({
   shader,
+  preview,
   apply,
 }: {
-  shader: ShaderFill;
-  apply: (next: ShaderFill) => void;
+  readonly shader: ShaderFill;
+  readonly preview?: (next: ShaderFill) => void;
+  readonly apply: (next: ShaderFill, mergeKey?: string) => void;
 }) {
   const def = shaderDefinition(shader.kind);
   const colors = shader.colors;
@@ -113,17 +117,39 @@ export function ShaderControls({
     })),
   ];
 
-  function setParam(key: string, value: ShaderParamValue) {
-    apply({
+  function setParam(key: string, value: ShaderParamValue, mergeKey?: string) {
+    apply(
+      {
+        ...shader,
+        params: { ...shader.params, [key]: value },
+      },
+      mergeKey,
+    );
+  }
+
+  function previewParam(key: string, value: ShaderParamValue) {
+    preview?.({
       ...shader,
       params: { ...shader.params, [key]: value },
     });
   }
 
-  function setColor(index: number, color: string) {
+  function setColor(index: number, color: string, mergeKey?: string) {
     if (colors === undefined) return;
 
-    apply({
+    apply(
+      {
+        ...shader,
+        colors: colors.map((entry, i) => (i === index ? color : entry)),
+      },
+      mergeKey,
+    );
+  }
+
+  function previewColor(index: number, color: string) {
+    if (colors === undefined) return;
+
+    preview?.({
       ...shader,
       colors: colors.map((entry, i) => (i === index ? color : entry)),
     });
@@ -201,16 +227,23 @@ export function ShaderControls({
 
         return (
           <div key={param.key} className="shader-param-color">
-            <label className="field">
-              <input
-                type="color"
-                aria-label={ariaLabel}
+            <div className="field">
+              <ColorSwatchButton
+                ariaLabel={ariaLabel}
                 title={hex}
-                value={rgb}
-                onChange={(event) => setParam(param.key, event.currentTarget.value)}
+                target={{
+                  id: "shader-param:" + param.key,
+                  label: ariaLabel,
+                  value: rgb,
+                  supportsWideGamut: false,
+                  supportsOklch: false,
+                  onPreview: ({ color }) => previewParam(param.key, color),
+                  onCancelPreview: () => colorPreview.clear(),
+                  onCommit: ({ color }, mergeKey) => setParam(param.key, color, mergeKey),
+                }}
               />
               <span>{param.label}</span>
-            </label>
+            </div>
             {param.key === "colorBack" ? (
               <button
                 type="button"
@@ -393,16 +426,23 @@ export function ShaderControls({
                 }}
                 onDragEnd={() => setDragIndex(null)}
               >
-                <label className="field">
-                  <input
-                    type="color"
-                    aria-label={"Shader color " + number}
+                <div className="field">
+                  <ColorSwatchButton
+                    ariaLabel={"Shader color " + number}
                     title={hex}
-                    value={hex.slice(0, 7)}
-                    onChange={(event) => setColor(index, event.currentTarget.value)}
+                    target={{
+                      id: "shader-color:" + number,
+                      label: "Shader color " + number,
+                      value: hex.slice(0, 7),
+                      supportsWideGamut: false,
+                      supportsOklch: false,
+                      onPreview: ({ color }) => previewColor(index, color),
+                      onCancelPreview: () => colorPreview.clear(),
+                      onCommit: ({ color }, mergeKey) => setColor(index, color, mergeKey),
+                    }}
                   />
                   <span>{hex.slice(1).toUpperCase()}</span>
-                </label>
+                </div>
                 <button
                   type="button"
                   className="fill-toggle"

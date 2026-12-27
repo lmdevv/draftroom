@@ -1,4 +1,5 @@
-import { editLayers, shared } from "./inspector-selection.ts";
+import { editLayers, layerEdits, shared } from "./inspector-selection.ts";
+import { colorPreview } from "./color-preview.ts";
 import { ReplaceMixed, SharedColor } from "./mixed-controls.tsx";
 import { ColorPicker } from "./color-picker.tsx";
 import { FillRows } from "./fill-rows.tsx";
@@ -153,10 +154,15 @@ export function PaintControls({
   const shadows = shared(surfaces, (item) => item.shadows ?? []);
   const filters = shared(surfaces, (item) => item.filters ?? []);
 
-  const editEach = (patch: (item: Layer) => Partial<FillPaint>) =>
-    editLayers(surfaces, (item) => paintPatch(item, paintMode.index, patch(item)));
+  const editEach = (patch: (item: Layer) => Partial<FillPaint>, merge?: string) =>
+    editLayers(surfaces, (item) => paintPatch(item, paintMode.index, patch(item)), merge);
 
-  const edit = (patch: Partial<FillPaint>) => editEach(() => patch);
+  const previewEach = (patch: (item: Layer) => Partial<FillPaint>) =>
+    colorPreview.setLayers(
+      layerEdits(surfaces, (item) => paintPatch(item, paintMode.index, patch(item))),
+    );
+
+  const edit = (patch: Partial<FillPaint>, merge?: string) => editEach(() => patch, merge);
 
   const add = () => {
     const change = changeStack(layer, { kind: "add" });
@@ -261,9 +267,28 @@ export function PaintControls({
             {common ? (
               Predicate.isString(first.fill) ? (
                 <ColorPicker
+                  slotId={"fill:" + String(paintMode.index)}
                   label="Fill"
                   enabled={fill}
                   value={first.fill}
+                  opacity={first.fillOpacity ?? 1}
+                  onPreview={({ color, opacity }) =>
+                    previewEach(() => ({
+                      fill: color,
+                      fillEnabled: true,
+                      ...(opacity !== undefined && { fillOpacity: opacity }),
+                    }))
+                  }
+                  onCommitPaint={({ color, opacity }, mergeKey) =>
+                    edit(
+                      {
+                        fill: color,
+                        fillEnabled: true,
+                        ...(opacity !== undefined && { fillOpacity: opacity }),
+                      },
+                      mergeKey,
+                    )
+                  }
                   onCommit={(color) => edit({ fill: color, fillEnabled: true })}
                 />
               ) : first.fill.kind === "image" ? (
@@ -326,7 +351,8 @@ export function PaintControls({
             {common && isShaderFill(first.fill) ? (
               <ShaderControls
                 shader={first.fill}
-                apply={(shader) => edit({ fill: shader, fillEnabled: true })}
+                preview={(shader) => previewEach(() => ({ fill: shader, fillEnabled: true }))}
+                apply={(shader, mergeKey) => edit({ fill: shader, fillEnabled: true }, mergeKey)}
               />
             ) : null}
             {common && isGradient(first.fill) ? (
@@ -348,8 +374,14 @@ export function PaintControls({
                 <GradientControls
                   gradient={first.fill}
                   size={paintSize(layer)}
-                  change={(paint) =>
-                    editEach((item) => ({ fill: paint(paintSize(item)), fillEnabled: true }))
+                  preview={(paint) =>
+                    previewEach((item) => ({ fill: paint(paintSize(item)), fillEnabled: true }))
+                  }
+                  change={(paint, mergeKey) =>
+                    editEach(
+                      (item) => ({ fill: paint(paintSize(item)), fillEnabled: true }),
+                      mergeKey,
+                    )
                   }
                 />
               </>
@@ -523,22 +555,37 @@ function StrokeEditor({
     return stroke.sides && side !== "top" && independent === true ? stroke.sides[side] : stroke;
   }
 
-  function change(patch: Partial<BorderEdge>) {
-    editLayers(layers, (layer) => {
+  function strokeEdits(patch: Partial<BorderEdge>, enableWidth = false) {
+    return layerEdits(layers, (layer) => {
       const stroke = strokeOf(layer);
-      const shown = patch.width === undefined ? {} : { enabled: true };
+      const baseEdge = edgeOf(layer);
+
+      const width =
+        enableWidth &&
+        baseEdge.width === 0 &&
+        (stroke.width === 0 || (independent === true && side !== "top"))
+          ? 1
+          : (patch.width ?? baseEdge.width);
+
+      const shown = patch.width !== undefined || enableWidth ? { enabled: true } : {};
 
       const next =
         stroke.sides && side !== "top" && independent === true
           ? {
               ...stroke,
               ...shown,
-              sides: { ...stroke.sides, [side]: { ...edgeOf(layer), ...patch } },
+              sides: { ...stroke.sides, [side]: { ...baseEdge, ...patch, width } },
             }
-          : { ...stroke, ...shown, ...patch };
+          : { ...stroke, ...shown, ...patch, width };
 
       return strokePatch(layer, next);
     });
+  }
+
+  function change(patch: Partial<BorderEdge>, merge?: string) {
+    const edits = strokeEdits(patch);
+
+    if (edits.size > 0) session.dispatch({ kind: "change", edits }, merge);
   }
 
   return (
@@ -630,9 +677,27 @@ function StrokeEditor({
           </fieldset>
         ) : null}
         <SharedColor
+          slotId={"stroke:" + (text ? "text" : path ? "path" : "border") + ":" + channel}
           enabled={enabled !== false}
           label={text ? "Text stroke" : path ? "Stroke" : "Border"}
           value={shared(layers, (layer) => edgeOf(layer).color)}
+          opacity={shared(layers, (layer) => edgeOf(layer).opacity ?? 1) ?? 1}
+          onPreview={({ color, opacity }) =>
+            colorPreview.setLayers(
+              strokeEdits({ color, ...(opacity !== undefined && { opacity }) }, true),
+            )
+          }
+          onCommitPaint={({ color, opacity }, mergeKey) => {
+            if (opacity === undefined) {
+              const edits = paintEdits(layers, channel, color);
+
+              if (edits.size > 0) session.dispatch({ kind: "change", edits }, mergeKey);
+            } else {
+              const edits = strokeEdits({ color, opacity }, true);
+
+              if (edits.size > 0) session.dispatch({ kind: "change", edits }, mergeKey);
+            }
+          }}
           onCommit={(color) => setColor(channel, color)}
         />
         <NumberField

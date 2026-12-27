@@ -1,7 +1,8 @@
 import { ColorPicker } from "./color-picker.tsx";
+import { colorPreview } from "./color-preview.ts";
 import { newShadow, type Layer, type Shadow } from "@draftroom/core";
 import { ArrowUp, ArrowDown, Eye, EyeOff, Minus, Plus } from "lucide-react";
-import { editLayers, shared } from "./inspector-selection.ts";
+import { editLayers, layerEdits, shared } from "./inspector-selection.ts";
 import { NumberField } from "./inspector-fields.tsx";
 import { ShadowTypeMenu } from "./shadow-type-menu.tsx";
 
@@ -24,7 +25,12 @@ export function ShadowControls({
 }) {
   const type = shared(layers, (layer) => layer.shadowType ?? "box");
   const dropped = type === "drop";
-  const save = (next: readonly Shadow[]) => editLayers(layers, () => ({ shadows: next }));
+
+  const save = (next: readonly Shadow[], mergeKey?: string) =>
+    editLayers(layers, () => ({ shadows: next }), mergeKey);
+
+  const previewShadows = (next: readonly Shadow[]) =>
+    colorPreview.setLayers(layerEdits(layers, () => ({ shadows: next })));
 
   return (
     <section className="shadow-controls">
@@ -51,8 +57,8 @@ export function ShadowControls({
       {shadows.map((shadow, index) => {
         const name = "Shadow " + String(index + 1);
 
-        const change = (patch: Partial<Shadow>) =>
-          save(shadows.with(index, { ...shadow, ...patch }));
+        const change = (patch: Partial<Shadow>, mergeKey?: string) =>
+          save(shadows.with(index, { ...shadow, ...patch }), mergeKey);
 
         const move = (to: number) => save(shadows.toSpliced(index, 1).toSpliced(to, 0, shadow));
 
@@ -122,8 +128,22 @@ export function ShadowControls({
                 ),
               )}
               <ColorPicker
+                slotId={"shadow:" + String(index)}
                 label={name}
                 value={shadow.color}
+                opacity={shadow.opacity}
+                onPreview={({ color, opacity }) =>
+                  previewShadows(
+                    shadows.with(index, {
+                      ...shadow,
+                      color,
+                      ...(opacity !== undefined && { opacity }),
+                    }),
+                  )
+                }
+                onCommitPaint={({ color, opacity }, mergeKey) =>
+                  change({ color, ...(opacity !== undefined && { opacity }) }, mergeKey)
+                }
                 onCommit={(color) => change({ color })}
               />
               <NumberField

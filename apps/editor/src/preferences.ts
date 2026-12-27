@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Effect, Schema } from "effect";
+import { ColorNotation, HueChangeRule } from "@draftroom/core";
 import type { WheelOptions } from "./wheel.ts";
 
 class PreferenceStorageError extends Schema.TaggedError<
@@ -221,4 +222,25 @@ export function useGoogleFontsPreference(): GoogleFontsPreference {
   }
 
   return { enabled, warning, update };
+}
+
+const colorPickerOptions = Schema.Struct({
+  notation: ColorNotation,
+  hueRule: HueChangeRule,
+});
+
+/** Device-local floating color picker view settings (notation and hue-change rule). */
+export type ColorPickerPreferences = typeof colorPickerOptions.Type;
+
+const colorPickerPreference: PreferenceOptions<ColorPickerPreferences> = {
+  key: "draftroom.color-picker.v1",
+  codec: Schema.fromJsonString(colorPickerOptions),
+  defaultValue: { notation: "hex", hueRule: "closest" },
+  readWarning: "Could not read color picker settings. Using defaults until you change one.",
+  saveWarning: "Could not save color picker settings. Changes apply to this tab only.",
+};
+
+/** Persist the floating color picker notation and hue-change rule on this device. */
+export function useColorPickerPreferences(): LocalPreference<ColorPickerPreferences> {
+  return useLocalPreference(colorPickerPreference);
 }

@@ -6,6 +6,7 @@ import { Pipette } from "lucide-react";
 import {
   paintEdits,
   type Camera,
+  type Color,
   type Layer,
   type LayerId,
   type Patch,
@@ -29,6 +30,8 @@ export interface SampleRequest {
   readonly rect: DOMRect;
   readonly camera: Camera;
   readonly background: string;
+  /** Optional custom receiver (used by the floating color picker for any paint slot). */
+  readonly onPick?: (color: Color) => void;
 }
 
 function atPixel(image: ImageData, rect: DOMRect, point: Point) {
@@ -146,6 +149,12 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
     dismiss();
 
     if (!pixel || session.get().sheet !== request.sheet) return;
+
+    if (request.onPick !== undefined) {
+      request.onPick(pixel.hex.toLowerCase());
+
+      return;
+    }
 
     if (target === "clipboard") {
       void session.copyColor(pixel.hex);

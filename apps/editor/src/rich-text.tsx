@@ -7,10 +7,10 @@ import {
   styleRange,
   TextRun,
   textWrapCss,
-  toSrgbHex,
   typographyOf,
   validTextRuns,
   verticalAlignCss,
+  type Color,
   type Layer,
   type Patch,
   type Point,
@@ -28,6 +28,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { ColorSwatchButton } from "./color-panel.tsx";
 import { hasStack } from "./stack-style.ts";
 import { typingShift } from "./sizing.ts";
 import { boldWeight, copyStyle, isBold, runStyle, typeStyle } from "./typography.ts";
@@ -128,8 +129,13 @@ export function InlineText({
   const [range, setRange] = useState({ start: 0, end: layer.text.length });
   const [weightDraft, setWeightDraft] = useState<RangeDraft | null>(null);
   const [linkDraft, setLinkDraft] = useState<RangeDraft | null>(null);
+  const [previewColor, setPreviewColor] = useState<Color | null>(null);
   const { text, runs } = draft;
   const { start, end } = range;
+
+  const renderedRuns =
+    previewColor === null ? runs : styleRange(text, runs, start, end, { color: previewColor });
+
   const type = typographyOf(layer);
 
   // The editor shows every line, so it leaves out the clipping that the sizing copy keeps.
@@ -274,7 +280,8 @@ export function InlineText({
 
     if (
       target === input.current ||
-      (target instanceof Node && bar.current?.contains(target) === true)
+      (target instanceof Node && bar.current?.contains(target) === true) ||
+      (target instanceof Element && target.closest(".color-popover") !== null)
     )
       return;
 
@@ -323,7 +330,7 @@ export function InlineText({
   }
 
   const accent = hasStack(layer) || !Predicate.isString(layer.fill) || layer.fillEnabled === false;
-  const rich = runs.length > 0;
+  const rich = renderedRuns.length > 0;
 
   return (
     <>
@@ -347,13 +354,13 @@ export function InlineText({
             className="copy"
             aria-hidden="true"
             data-final-line={text === "" || text.endsWith("\n") ? true : undefined}
-            style={{ ...copyStyle({ ...layer, runs }), visibility: "hidden" }}
+            style={{ ...copyStyle({ ...layer, runs: renderedRuns }), visibility: "hidden" }}
           >
-            <RichText text={text} runs={runs} type={type} />
+            <RichText text={text} runs={renderedRuns} type={type} />
           </span>
           {rich ? (
             <span className="copy inline-paint" aria-hidden="true" style={style}>
-              <RichText text={text} runs={runs} type={type} />
+              <RichText text={text} runs={renderedRuns} type={type} />
             </span>
           ) : null}
           <textarea
@@ -467,12 +474,21 @@ export function InlineText({
                 }
               }}
             />
-            <input
-              type="color"
-              aria-label="Range color"
+            <ColorSwatchButton
+              ariaLabel="Range color"
               title="Text color"
-              value={toSrgbHex(color)}
-              onChange={(event) => format({ color: event.currentTarget.value })}
+              className="color-swatch-btn range-color-swatch"
+              target={{
+                id: "range-color",
+                label: "Range",
+                value: color,
+                onPreview: ({ color: next }) => setPreviewColor(next),
+                onCancelPreview: () => setPreviewColor(null),
+                onCommit: ({ color: next }) => {
+                  setPreviewColor(null);
+                  format({ color: next });
+                },
+              }}
             />
             <form
               onSubmit={(event) => {
