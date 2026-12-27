@@ -1417,8 +1417,12 @@ test("keeps smaller layers aligned after a larger layer grows the shared WebGL c
   expect(avgFrameMs).toBeGreaterThan(0);
 });
 
-/** The size that the comparison screenshots of the shader window and panels have. */
+/**
+ * An empty document at the size of the comparison screenshots. Shaders stand still, because large
+ * live ones make every step slow without a graphics card. Other tests check that they move.
+ */
 async function openWide(page: Page) {
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 1484, height: 1066 });
   await page.goto("/");
   await button(page, "New document").click();
@@ -1580,9 +1584,7 @@ test("the Halftone CMYK panel has its sections in order", async ({ page }, info)
   await page.screenshot({ path: info.outputPath("panel-halftone-cmyk-lower.png") });
 });
 
-test("the Mesh Gradient panel shows its defaults and edits two layers in one undo step", async ({
-  page,
-}, info) => {
+test("the Mesh Gradient panel shows its defaults", async ({ page }, info) => {
   await openWide(page);
 
   // Place Mesh Gradient and capture screenshot at 1484x1066.
@@ -1592,6 +1594,13 @@ test("the Mesh Gradient panel shows its defaults and edits two layers in one und
   await expect(field(page, "Shader color 1 hex")).toHaveValue("9F50D3");
   await scrollInspectorTo(page, "Presets");
   await page.screenshot({ path: info.outputPath("panel-mesh-gradient.png") });
+});
+
+test("the shader panel shows mixed values and edits two layers in one undo step", async ({
+  page,
+}) => {
+  await openWide(page);
+  await placeFromWindow(page, "mesh-gradient");
 
   // Multi-select two Mesh Gradient layers with different distortion -> shows mixed and edits both in one undo step.
   await button(page, "Duplicate").click();

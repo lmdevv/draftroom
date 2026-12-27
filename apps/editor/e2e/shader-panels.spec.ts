@@ -219,6 +219,8 @@ test("the canvas follows a slider drag, which saves one undo step on release", a
 test("the gallery keeps every key, and arrow keys, Tab, Enter and Escape work in it", async ({
   page,
 }) => {
+  // The shaders placed at the end stand still, which keeps the test short without a graphics card.
+  await page.emulateMedia({ reducedMotion: "reduce" });
   await open(page, designOf(rectangle(card, "Card", 0, "#336699")), "Card");
   await page.keyboard.press("s");
   await expect(field(page, "Search shaders")).toBeFocused();

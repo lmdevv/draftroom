@@ -218,6 +218,11 @@
   gap: 4px;
 }
 
+/* The same distance between two rows that stand in a section without a list. */
+:not(.shader-color-list) > .shader-color-entry + .shader-color-entry {
+  margin-top: 5px;
+}
+
 .shader-color-line {
   display: flex;
   align-items: center;
