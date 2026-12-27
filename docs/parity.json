@@ -2298,7 +2298,7 @@
         "productTest": "apps/editor/e2e/selection-colors.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "The panel covers fills, gradients, shader settings, borders, outlines, shadows, text, runs and underlines. Editing a color bound to a token detaches the selected layers and leaves the token alone. Partly compared with Paper on 2026-12-27."
+      "notes": "The panel covers fills, gradients, shader settings, borders, outlines, shadows, text, runs and underlines. Editing a color bound to a token detaches the selected layers and leaves the token alone. Partly compared with Paper on 2026-12-27. Opacity also applies to a color on part of a text."
     },
     {
       "id": "rendering.oklch-colors",
@@ -2532,7 +2532,7 @@
         "productTest": "apps/editor/e2e/other-styles.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending."
+      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending. Combined and image masks match the canvas in PDFs from the browser and the desktop app (apps/editor/e2e/other-styles.spec.ts, desktop.spec.ts)."
     },
     {
       "id": "mcp.stdio-relay",
