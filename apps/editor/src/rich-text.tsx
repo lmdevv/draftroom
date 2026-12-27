@@ -42,6 +42,7 @@ import { createPortal } from "react-dom";
 import { ColorSwatchButton } from "./color-panel.tsx";
 import type { ColorPanelChange } from "./color-panel-target.ts";
 import { historyStep } from "./history-keys.ts";
+import { holdOpenEdit } from "./open-edit.ts";
 import { hasStack } from "./stack-style.ts";
 import { typingShift } from "./sizing.ts";
 import {
@@ -138,20 +139,47 @@ function placesItself(layer: Layer, element: HTMLElement) {
   );
 }
 
+/** Persist in-progress text after a brief pause so crashes do not lose typing. */
+const checkpointDelayMs = 200;
+
 /** Keep all text and formatting changes local until focus leaves both editor and toolbar. */
 export function InlineText({
   layer,
+  checkpoint,
   finish,
 }: {
   layer: Layer;
+  checkpoint?: (patch: Patch) => void;
   finish: (patch?: Patch) => void;
 }): ReactNode {
+  const root = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   const opened = useRef<ReturnType<typeof drawnSize> | null>(null);
+
+  const origin = useRef({
+    text: layer.text,
+    runs: layer.runs ?? [],
+    hadRuns: layer.runs !== undefined,
+    x: layer.x,
+    y: layer.y,
+  });
+
+  const persisted = useRef({
+    text: layer.text,
+    runs: layer.runs ?? [],
+    x: layer.x,
+    y: layer.y,
+  });
+
+  const hasCheckpointed = useRef(false);
   const shift = useRef<Point>({ x: 0, y: 0 });
   const [draft, setDraft] = useState({ text: layer.text, runs: layer.runs ?? [] });
   const [range, setRange] = useState({ start: 0, end: layer.text.length });
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const rangeRef = useRef(range);
+  rangeRef.current = range;
   const [weightDraft, setWeightDraft] = useState<RangeDraft | null>(null);
   const [linkDraft, setLinkDraft] = useState<RangeDraft | null>(null);
   const [previewPaint, setPreviewPaint] = useState<ColorPanelChange | null>(null);
@@ -255,7 +283,9 @@ export function InlineText({
     opened.current ??= size;
     const { x, y } = typingShift(layer, opened.current, size);
     shift.current = { x, y };
-    element.style.translate = String(x) + "px " + String(y) + "px";
+    const dx = origin.current.x + x - layer.x;
+    const dy = origin.current.y + y - layer.y;
+    element.style.translate = dx === 0 && dy === 0 ? "" : String(dx) + "px " + String(dy) + "px";
 
     return () => {
       element.style.removeProperty("translate");
@@ -348,28 +378,90 @@ export function InlineText({
     input.current?.focus();
   }
 
-  /** The editor continues in its toolbar and in the color picker that the toolbar opens. */
+  /** The editor continues in its box, its toolbar and in the color picker that the toolbar opens. */
   function continues(target: EventTarget | null) {
     return (
       target === input.current ||
+      (target instanceof Node && root.current?.contains(target) === true) ||
       (target instanceof Node && bar.current?.contains(target) === true) ||
       (target instanceof Element && target.closest(".color-popover, .eyedropper") !== null)
     );
   }
 
+  function flushCheckpoint() {
+    if (saved.current || checkpoint === undefined) return;
+    const { text: currentText, runs: currentRuns } = draftRef.current;
+    const targetX = origin.current.x + shift.current.x;
+    const targetY = origin.current.y + shift.current.y;
+
+    if (
+      currentText === persisted.current.text &&
+      Equal.equals(currentRuns, persisted.current.runs) &&
+      targetX === persisted.current.x &&
+      targetY === persisted.current.y
+    ) {
+      return;
+    }
+
+    const moved =
+      targetX === persisted.current.x && targetY === persisted.current.y
+        ? undefined
+        : { x: targetX, y: targetY };
+
+    const patch: Patch =
+      !origin.current.hadRuns && currentRuns.length === 0 && persisted.current.runs.length === 0
+        ? { ...moved, text: currentText }
+        : { ...moved, text: currentText, runs: currentRuns };
+
+    persisted.current = { text: currentText, runs: currentRuns, x: targetX, y: targetY };
+    hasCheckpointed.current = true;
+    checkpoint(patch);
+  }
+
   function blur(event: FocusEvent) {
-    if (!continues(event.relatedTarget)) save();
+    if (continues(event.relatedTarget)) return;
+
+    // Switching tabs or apps blurs the field without moving focus inside the page.
+    if (
+      event.relatedTarget === null &&
+      (!document.hasFocus() || document.hidden || continues(document.activeElement))
+    ) {
+      flushCheckpoint();
+
+      return;
+    }
+
+    save();
   }
 
   function save() {
     if (saved.current) return;
     saved.current = true;
+    const { text: currentText, runs: currentRuns } = draftRef.current;
     const { x, y } = shift.current;
-    const moved = x === 0 && y === 0 ? undefined : { x: layer.x + x, y: layer.y + y };
+    const targetX = origin.current.x + x;
+    const targetY = origin.current.y + y;
 
-    if (Equal.equals(runs, layer.runs ?? []) && text === layer.text) finish();
-    else if (layer.runs === undefined && runs.length === 0) finish({ ...moved, text });
-    else finish({ ...moved, text, runs });
+    const backToOrigin =
+      Equal.equals(currentRuns, origin.current.runs) &&
+      currentText === origin.current.text &&
+      x === 0 &&
+      y === 0;
+
+    if (backToOrigin && !hasCheckpointed.current) {
+      finish();
+
+      return;
+    }
+
+    const moved =
+      targetX === persisted.current.x && targetY === persisted.current.y
+        ? undefined
+        : { x: targetX, y: targetY };
+
+    if (!origin.current.hadRuns && currentRuns.length === 0 && persisted.current.runs.length === 0)
+      finish({ ...moved, text: currentText });
+    else finish({ ...moved, text: currentText, runs: currentRuns });
   }
 
   const leaveByFocus = useEffectEvent(({ target }: globalThis.FocusEvent) => {
@@ -377,26 +469,60 @@ export function InlineText({
   });
 
   const leaveByPointer = useEffectEvent(({ target }: PointerEvent) => {
-    const field = input.current;
-    const focused = document.activeElement;
-
-    if (field === null || continues(target)) return;
-
-    if (focused !== field && bar.current?.contains(focused) !== true)
-      field.focus({ preventScroll: true });
+    if (input.current === null || continues(target)) return;
+    save();
   });
 
-  // With the focus in the picker, a press elsewhere never blurs the text. Give the focus back
-  // first, so that leaving works as it does without the picker.
+  const flushNow = useEffectEvent(() => flushCheckpoint());
+
+  const saveNow = useEffectEvent(() => save());
+
+  const restoreOnFocus = useEffectEvent(() => {
+    if (saved.current) return;
+    const field = input.current;
+
+    if (field === null || continues(document.activeElement)) return;
+    const { start: from, end: to } = rangeRef.current;
+    field.focus({ preventScroll: true });
+    field.setSelectionRange(from, to);
+  });
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => flushNow(), checkpointDelayMs);
+
+    return () => window.clearTimeout(timer);
+  }, [draft]);
+
   useEffect(() => {
     const onFocus = (event: globalThis.FocusEvent) => leaveByFocus(event);
     const onPointer = (event: PointerEvent) => leaveByPointer(event);
+    const onWindowBlur = () => flushNow();
+    const onWindowFocus = () => restoreOnFocus();
+
+    const onVisibility = () => {
+      if (document.hidden) flushNow();
+    };
+
+    const onLeave = () => flushNow();
+    const release = holdOpenEdit(() => saveNow());
+
     document.addEventListener("focusin", onFocus);
     document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("blur", onWindowBlur);
+    window.addEventListener("focus", onWindowFocus);
+    window.addEventListener("pagehide", onLeave);
+    window.addEventListener("beforeunload", onLeave);
 
     return () => {
+      release();
       document.removeEventListener("focusin", onFocus);
       document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("blur", onWindowBlur);
+      window.removeEventListener("focus", onWindowFocus);
+      window.removeEventListener("pagehide", onLeave);
+      window.removeEventListener("beforeunload", onLeave);
     };
   }, []);
 
@@ -443,6 +569,7 @@ export function InlineText({
   return (
     <>
       <div
+        ref={root}
         className="inline-text"
         style={{ alignContent: verticalAlignCss(layer) }}
         onPointerDown={(event) => {
@@ -522,7 +649,7 @@ export function InlineText({
               } else if (event.key === "Escape" || (event.key === "Enter" && command)) {
                 event.preventDefault();
                 event.stopPropagation();
-                event.currentTarget.blur();
+                save();
               }
             }}
             onBlur={blur}

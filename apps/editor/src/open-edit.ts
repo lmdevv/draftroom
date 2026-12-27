@@ -1,20 +1,21 @@
-/** Saves and closes a window that keeps its changes until it closes. */
+/** Saves and closes windows that keep their changes until they close. */
 type SaveOpenEdit = () => void;
 
-let current: SaveOpenEdit | undefined;
+const openEdits = new Set<SaveOpenEdit>();
 
-/** Register the window that is open now. Returns how to take it back. */
+/** Register an open window or inline editor. Returns how to take it back. */
 export function holdOpenEdit(save: SaveOpenEdit): () => void {
-  current = save;
+  openEdits.add(save);
 
   return () => {
-    if (current === save) current = undefined;
+    openEdits.delete(save);
   };
 }
 
-/** Save what an open window holds, before its file goes away. */
+/** Save what open windows hold, before their file goes away. */
 export function saveOpenEdit(): void {
-  const save = current;
-  current = undefined;
-  save?.();
+  const pending = [...openEdits];
+  openEdits.clear();
+
+  for (const save of pending) save();
 }

@@ -555,11 +555,13 @@ export function Canvas({
   });
 
   const [editing, setEditing] = useState<
-    | { kind: "title" | "text"; id: LayerId }
+    | { kind: "title"; id: LayerId }
+    | { kind: "text"; id: LayerId; sessionKey: string; fromDraft?: true }
     // New text stays out of the document and its history until it has content.
     | {
         kind: "text";
         id: LayerId;
+        sessionKey: string;
         draft: Layer;
         before: LayerId | null;
         previous: ReadonlySet<LayerId>;
@@ -583,31 +585,94 @@ export function Canvas({
         ? null
         : {
             id: editing.id,
-            render: (layer) => (
-              <InlineText
-                layer={layer}
-                finish={(patch) => {
-                  if ("draft" in editing) {
-                    const text = patch?.text ?? "";
+            render: (layer) => {
+              const merge = { key: editing.sessionKey, session: true as const };
 
-                    if (text !== "") {
+              return (
+                <InlineText
+                  layer={layer}
+                  checkpoint={(patch) => {
+                    const exists = session
+                      .get()
+                      .sheet.layers.some((item) => item.id === editing.id);
+
+                    if ("draft" in editing && !exists) {
+                      const text = patch.text ?? "";
+
+                      if (text === "") return;
                       session.select(editing.previous);
-                      session.dispatch({
-                        kind: "add",
-                        layers: [{ ...editing.draft, ...patch, name: nameFromText(text) }],
-                        before: editing.before,
+                      session.dispatch(
+                        {
+                          kind: "add",
+                          layers: [{ ...editing.draft, ...patch, name: nameFromText(text) }],
+                          before: editing.before,
+                        },
+                        { merge },
+                      );
+                      setSelection(new Set([editing.id]));
+                      setEditing({
+                        kind: "text",
+                        id: editing.id,
+                        sessionKey: editing.sessionKey,
+                        fromDraft: true,
                       });
-                      setSelection(new Set([layer.id]));
+                    } else {
+                      const text = patch.text;
+
+                      const nextPatch =
+                        ("draft" in editing || editing.fromDraft === true) &&
+                        text !== undefined &&
+                        text !== ""
+                          ? { ...patch, name: nameFromText(text) }
+                          : patch;
+
+                      session.dispatch(
+                        { kind: "change", edits: new Map([[editing.id, nextPatch]]) },
+                        { merge },
+                      );
                     }
-                  } else if (patch?.text === "" && layer.sourceNodeId === undefined) {
-                    // An empty text would stay behind as an invisible layer.
-                    session.dispatch({ kind: "remove", ids: new Set([layer.id]) });
-                  } else if (patch)
-                    session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
-                  setEditing(null);
-                }}
-              />
-            ),
+                  }}
+                  finish={(patch) => {
+                    const exists = session
+                      .get()
+                      .sheet.layers.some((item) => item.id === editing.id);
+
+                    if ("draft" in editing && !exists) {
+                      const text = patch?.text ?? "";
+
+                      if (text !== "") {
+                        session.select(editing.previous);
+                        session.dispatch(
+                          {
+                            kind: "add",
+                            layers: [{ ...editing.draft, ...patch, name: nameFromText(text) }],
+                            before: editing.before,
+                          },
+                          { merge },
+                        );
+                        setSelection(new Set([layer.id]));
+                      }
+                    } else if (patch?.text === "" && layer.sourceNodeId === undefined) {
+                      // An empty text would stay behind as an invisible layer.
+                      session.dispatch({ kind: "remove", ids: new Set([layer.id]) }, { merge });
+                    } else if (patch) {
+                      const nextPatch =
+                        ("draft" in editing || editing.fromDraft === true) &&
+                        patch.text !== undefined
+                          ? { ...patch, name: nameFromText(patch.text) }
+                          : patch;
+
+                      session.dispatch(
+                        { kind: "change", edits: new Map([[layer.id, nextPatch]]) },
+                        { merge },
+                      );
+                    }
+
+                    setEditing(null);
+                  }}
+                />
+              );
+            },
           },
     [editing, setSelection],
   );
@@ -711,7 +776,7 @@ export function Canvas({
     }
 
     if (layer === undefined || layer.kind !== "Text" || layer.hidden) return false;
-    setEditing({ kind: "text", id: layer.id });
+    setEditing({ kind: "text", id: layer.id, sessionKey: "inline-text:" + crypto.randomUUID() });
 
     return true;
   }
@@ -1403,6 +1468,7 @@ export function Canvas({
           setEditing({
             kind: "text",
             id: draft.id,
+            sessionKey: "inline-text:" + crypto.randomUUID(),
             draft,
             before: gesture.before,
             previous: selection,

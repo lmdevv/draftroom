@@ -9,6 +9,7 @@ import { readImage } from "./import-image.ts";
 import {
   Duration,
   Effect,
+  Equal,
   Fiber,
   Option,
   Predicate,
@@ -449,6 +450,11 @@ function record(
   if (!collab.isCollaborative()) {
     const joined = burst(current, merge);
 
+    const reverted =
+      joined?.kind === "snapshot" &&
+      joined.merge?.session === true &&
+      Equal.equals(design, joined.design);
+
     const entry: HistoryEntry = {
       ...mark(merge),
       kind: "snapshot",
@@ -469,8 +475,9 @@ function record(
         design,
         replica: null,
         sheet: project(design),
-        past:
-          joined?.kind === "snapshot"
+        past: reverted
+          ? current.past.slice(0, -1)
+          : joined?.kind === "snapshot"
             ? [
                 ...current.past.slice(0, -1),
                 { ...joined, ...mark(merge), selection: joined.selection },
@@ -510,6 +517,12 @@ function record(
   const combined =
     joined?.kind === "patch" ? mergeUndoEntries(joined.deltas, deltas, nextReplica) : undefined;
 
+  const reverted =
+    joined?.kind === "patch" &&
+    joined.merge?.session === true &&
+    combined !== undefined &&
+    combined.length === 0;
+
   const entry: HistoryEntry = {
     ...mark(merge),
     kind: "patch",
@@ -525,7 +538,9 @@ function record(
       design,
       replica: nextReplica,
       sheet: project(design),
-      past: [...(combined ? current.past.slice(0, -1) : current.past.slice(-99)), entry],
+      past: reverted
+        ? current.past.slice(0, -1)
+        : [...(combined ? current.past.slice(0, -1) : current.past.slice(-99)), entry],
       future: [],
     },
     current,
