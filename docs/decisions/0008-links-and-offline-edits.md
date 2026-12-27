@@ -1,0 +1,59 @@
+# 8. Links to the desktop app and offline edits by server
+
+Accepted for `draftroom://` links to rooms, the choice between browser and desktop app, and the storage of edits that a server has not received.
+
+## Context
+
+A room ID is only unique on one server. A copied server has the same IDs, and a link can name any server. Offline edits were saved by room ID alone ([ADR 0002](0002-collaboration.md)), so a second server with the same ID could receive edits made for the first one.
+
+A `draftroom://` link comes from outside the app. A page can send many of them, and a person can close a tab or a window while one opens.
+
+## Decisions
+
+### 1. Offline edits belong to a server and a room
+
+Document edits are in IndexedDB `draftroom.collab.v3` and comment changes in `draftroom.comments.v2`. The keys are the server's HTTP origin, the room ID and, for a tab's queue, the client ID. `room-database.ts` holds the storage code for both, and `room-tab.ts` decides which saved identity a tab takes.
+
+The saved copy of a room also has the room version of the app that received it in full from the server (`copyVersion`). An app that later applies changes to the copy keeps that version, because the changes build on it. A copy from the earlier database has no version. The version only records this: nothing reads it to decide what to send yet.
+
+The same server under another address counts as another server. Its edits wait under the address they were made on.
+
+### 2. Older edits move only when their server is certain
+
+The earlier databases (`draftroom.collab.v2`, `draftroom.comments.v1`) name no server. On the first start of this version the editor writes down which servers it knows for each room ID, from the saved access of desktop tabs and the cached share links of the tab. A room opened later cannot change this list.
+
+- **One known server, and it is this one**: each queue is copied to the new database, then deleted from the old one. A failed copy leaves the old queue in place. Client IDs, operation numbers and lock names stay the same, so a repeated send is not applied twice and a tab of the earlier version that is still open keeps its queue.
+- **Only other servers are known**: nothing is read or shown. The edits wait for their own server.
+- **No server or several are known**: the edits stay in the old database and are never sent on their own. The room shows how many there are and names its server. The person can send them there, download a copy or leave them for later. A browser tab usually has no record of its server, so this is the normal case there.
+
+Records that cannot be read are never deleted.
+
+### 3. Refused edits stay saved
+
+When access is lost, the edits that the server refused are offered as a download and also stay in the tab's queue. Better access sends them.
+
+### 4. A link never lowers the access of an open tab
+
+A link to a room that is already open selects its tab. If the link has another token, the editor asks the server which role that token gives. It changes the token only when the role is higher, or when the tab has no access now. The unsent edits stay with the tab and are sent with the new access.
+
+### 5. A link never carries a sign-in
+
+A link from a signed-in browser has `member=1`, which only says that its sender is signed in. If the desktop app has no session on that server and cannot edit, it says so and accepts an invitation link, which is the only way to sign in there. An existing member needs an invitation to another email address, because the server does not invite a member twice.
+
+### 6. Links wait for their tab
+
+The main process keeps the links to a tab's room until the editor asks for them, which it does once the room has loaded. The last link with a page decides which page opens. If the saved copy of the room does not have that page, the editor waits for the server.
+
+### 7. Links are limited
+
+`link-queue.ts` opens links one at a time. A link that is already waiting is not added again, at most five wait, and a failed link does not stop the next one. Closing a tab or a window while it loads is not a failure. After a refusal, links to the same server are ignored for five seconds. While five tabs from links have not shown a file in the last 30 seconds, further links open no tab. The app says when it ignored links for these limits.
+
+### 8. The browser keeps the rooms it opened
+
+With **Open links in desktop app** on, a browser tab remembers the rooms that it opened in `sessionStorage`. This covers **Continue here**, a shared file and an accepted invitation. A reload or a step back stays in the browser. Other tabs and other rooms still go to the desktop app.
+
+## Consequences
+
+- An old edit in a browser is sent only after a person confirms its server.
+- If a desktop tab used one room ID on two servers before this version, only the last server is known. The edits then move to that server.
+- Someone who is a member already cannot sign the desktop app in with their own address. This needs a sign-in method on the server.

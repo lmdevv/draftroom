@@ -14,7 +14,8 @@ function settled(value: number) {
 
 /** The browser rounds fixed CSS boxes. A matching saved size is already fitted. */
 function halfChange(target: number, saved: number, measured: number, sizing: Layer["widthSizing"]) {
-  if (sizing?.mode !== "fill" && settled(target - saved) === 0) return 0;
+  if (sizing?.mode !== "fill" && sizing?.mode !== "relative" && settled(target - saved) === 0)
+    return 0;
 
   return settled(target - measured) / 2;
 }
@@ -52,8 +53,14 @@ export function fitFrame(scene: Scene, frame: Layer, side?: Side): ReadonlyMap<L
   const dh = down ? halfChange(height, frame.height, measured.height, frame.heightSizing) : 0;
   const left = across ? settled(box.x) : 0;
   const top = down ? settled(box.y) : 0;
-  const fixWidth = across && (dw !== 0 || frame.widthSizing?.mode === "fill");
-  const fixHeight = down && (dh !== 0 || frame.heightSizing?.mode === "fill");
+
+  const fixWidth =
+    across &&
+    (dw !== 0 || frame.widthSizing?.mode === "fill" || frame.widthSizing?.mode === "relative");
+
+  const fixHeight =
+    down &&
+    (dh !== 0 || frame.heightSizing?.mode === "fill" || frame.heightSizing?.mode === "relative");
 
   if (!fixWidth && !fixHeight && left === 0 && top === 0) return edits;
 
@@ -84,8 +91,16 @@ export function fitFrame(scene: Scene, frame: Layer, side?: Side): ReadonlyMap<L
 
   for (const child of children) {
     const measuredChild = scene.byId.get(child.id) ?? child;
-    const freezeWidth = !child.hidden && dw !== 0 && child.widthSizing?.mode === "fill";
-    const freezeHeight = !child.hidden && dh !== 0 && child.heightSizing?.mode === "fill";
+
+    const freezeWidth =
+      !child.hidden &&
+      dw !== 0 &&
+      (child.widthSizing?.mode === "fill" || child.widthSizing?.mode === "relative");
+
+    const freezeHeight =
+      !child.hidden &&
+      dh !== 0 &&
+      (child.heightSizing?.mode === "fill" || child.heightSizing?.mode === "relative");
 
     if (left === 0 && top === 0 && child.pins == null && !freezeWidth && !freezeHeight) continue;
     // Explicit geometry takes precedence over automatic pin offsets in the same change.

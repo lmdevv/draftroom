@@ -48,7 +48,11 @@ export function OutlineControls({
   function change(patch: Partial<Outline>, mergeKey?: string) {
     const edits = outlineEdits(patch);
 
-    if (edits.size > 0) session.dispatch({ kind: "change", edits }, mergeKey);
+    if (edits.size > 0)
+      session.dispatch(
+        { kind: "change", edits },
+        mergeKey === undefined ? {} : { merge: mergeKey },
+      );
   }
 
   return (
@@ -98,7 +102,11 @@ export function OutlineControls({
           onCommitPaint={({ color, opacity }, mergeKey) => {
             const edits = outlineEdits({ color, ...(opacity !== undefined && { opacity }) }, true);
 
-            if (edits.size > 0) session.dispatch({ kind: "change", edits }, mergeKey);
+            if (edits.size > 0)
+              session.dispatch(
+                { kind: "change", edits },
+                mergeKey === undefined ? {} : { merge: mergeKey },
+              );
           }}
           onCommit={(color) => setColor("outline", color)}
         />

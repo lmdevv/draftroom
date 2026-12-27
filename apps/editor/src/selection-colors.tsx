@@ -47,7 +47,11 @@ export function SelectionColorsControls({
   function commitColor(from: Color, to: Color, mergeKey?: string) {
     const edits = replaceSelectionColor(scope, from, to);
 
-    if (edits.size > 0) session.dispatch({ kind: "change", edits }, mergeKey);
+    if (edits.size > 0)
+      session.dispatch(
+        { kind: "change", edits },
+        mergeKey === undefined ? {} : { merge: mergeKey },
+      );
   }
 
   return (

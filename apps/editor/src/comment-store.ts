@@ -34,7 +34,7 @@ import {
   type RoomId,
 } from "@draftroom/core";
 import type { CollabClient } from "./collab-client.ts";
-import type { StorageResult, TabLockProvider } from "./collab-storage.ts";
+import { wsUrlToHttpUrl } from "./collab-config.ts";
 import {
   clearCommentAttachmentCache,
   loadCommentAttachmentDataUrl,
@@ -51,6 +51,7 @@ import {
 } from "./comment-storage.ts";
 import type { FileId } from "./file-directory.ts";
 import { cannotShare, commentActionKind } from "./older-server.ts";
+import type { StorageResult, TabLockProvider } from "./room-database.ts";
 
 /** Public snapshot exposed to React via `useSyncExternalStore` and to MCP handlers. */
 export interface CommentStoreSnapshot {
@@ -77,6 +78,8 @@ export interface CommentStoreSnapshot {
   readonly unsentText: string | null;
   /** True when a local file has comment changes that its saved copy lacks. */
   readonly unsaved: boolean;
+  /** Unsent comments of an earlier version, which did not save their server. */
+  readonly unclaimedCount: number;
 }
 
 /** Result of creating a new comment thread. */
@@ -228,6 +231,7 @@ export class CommentStore {
   >();
 
   private readonly listeners = new Set<() => void>();
+  private unclaimedSent = false;
   private snapshotCache: CommentStoreSnapshot;
 
   constructor(options: CommentStoreOptions = {}) {
@@ -340,7 +344,8 @@ export class CommentStore {
 
     const snap = client.getSnapshot();
 
-    if (snap.roomId === null) return;
+    if (snap.roomId === null || snap.wsUrl === null) return;
+    const room = { server: wsUrlToHttpUrl(snap.wsUrl), roomId: snap.roomId };
 
     const generation = ++this.startGeneration;
     this.collabClient = client;
@@ -421,7 +426,7 @@ export class CommentStore {
         this.handleCommentRejected(opId, reason, message),
     });
 
-    const storage = await openCommentTabStorage(snap.roomId, {
+    const storage = await openCommentTabStorage(room, {
       ...(this.options.storageBackend !== undefined && { backend: this.options.storageBackend }),
       ...(this.options.lockProvider !== undefined && { locks: this.options.lockProvider }),
     });
@@ -433,6 +438,7 @@ export class CommentStore {
     }
 
     this.tabStorage = storage;
+    this.unclaimedSent = false;
     const earlyPending = this.pending;
     this.clientId = storage.clientId;
     this.nextOpSeq = storage.nextOpSeq;
@@ -457,6 +463,22 @@ export class CommentStore {
 
     // If the WebSocket already joined before IndexedDB hydration finished, request sync & replay now.
     client.requestCommentSync(this.lastCommentSeq);
+  }
+
+  /** Send the comments that an earlier version saved without their server to this room. */
+  async sendUnclaimedComments(): Promise<void> {
+    const storage = this.tabStorage;
+    const unclaimed = storage?.unclaimed ?? null;
+
+    if (storage === null || unclaimed === null || this.unclaimedSent) return;
+    this.unclaimedSent = true;
+    this.pending = [...this.pending, ...unclaimed.edits];
+    this.recomputeThreads();
+    this.emit();
+    this.collabClient?.requestCommentSync(this.lastCommentSeq);
+    const saved = await storage.saveTabQueue(this.nextOpSeq, [...this.pending]);
+
+    if (saved.ok) await unclaimed.forget();
   }
 
   /** Detach from collaborative sync and release tab lock. */
@@ -1156,6 +1178,7 @@ export class CommentStore {
       notice: this.notice,
       unsentText: this.unsentText,
       unsaved: this.collabClient === null && this.threads !== this.savedThreads,
+      unclaimedCount: this.unclaimedSent ? 0 : (this.tabStorage?.unclaimed?.edits.length ?? 0),
     };
   }
 

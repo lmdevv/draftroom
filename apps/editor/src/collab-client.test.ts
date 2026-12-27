@@ -14,6 +14,7 @@ import {
   OperationSeq,
   orderedFills,
   replicaToDesign,
+  ROOM_VERSION,
   RoomId,
   ServerMessage,
   ServerSeq,
@@ -37,9 +38,10 @@ import { formatPeerLabel } from "./presence-ui.tsx";
 import { createSharedRoom, inspectInvitation } from "./share-client.ts";
 import {
   createMemoryCollabStorage,
-  createMemoryLockProvider,
   openTabStorage,
+  type CollabStorageBackend,
 } from "./collab-storage.ts";
+import { createMemoryLockProvider, type ServerRoom } from "./room-database.ts";
 import { sample } from "./sample.ts";
 import { session } from "./session.ts";
 
@@ -54,6 +56,10 @@ function testRoomConfig(roomId = "room_test_1"): RoomConfig {
     name: "Alice",
     color: "#6346ed",
   };
+}
+
+function testRoom(roomId: RoomId): ServerRoom {
+  return { server: "http://127.0.0.1:41999", roomId };
 }
 
 const paint = (fill: string) => ({ fill, fillEnabled: true, fillOpacity: 1 });
@@ -102,6 +108,39 @@ afterEach(() => {
   collab.reconfigure(null);
 });
 
+/** Answer the question which rights a token gives, as the server does. */
+function stubRights(rights: Readonly<Record<string, "viewer" | "editor">>) {
+  const asked: string[] = [];
+
+  vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
+    const token = new Headers(init?.headers).get("Authorization")?.replace("Bearer ", "") ?? "";
+    const role = rights[token];
+    asked.push(token);
+
+    return Promise.resolve(
+      role === undefined
+        ? Response.json({ error: "Unauthorized", message: "No access" }, { status: 401 })
+        : Response.json({
+            roomId: "room_offer",
+            teamId: null,
+            teamName: null,
+            linkAccess: "team",
+            activeShareLink: null,
+            currentUser: {
+              principalId: "guest:1",
+              displayName: "Guest",
+              role,
+              isAnonymous: true,
+            },
+            members: [],
+            invitations: [],
+          }),
+    );
+  });
+
+  return asked;
+}
+
 describe("parseRoomFragment", () => {
   it("parses room, token, server, name, and color from URL fragment", () => {
     const config = parseRoomFragment(
@@ -145,8 +184,8 @@ describe("per-tab Web Lock identity and IndexedDB offline storage", () => {
     const locks = createMemoryLockProvider();
     const roomId = RoomId.make("room_multi_tab");
 
-    const tab1 = await openTabStorage(roomId, { backend, locks });
-    const tab2 = await openTabStorage(roomId, { backend, locks });
+    const tab1 = await openTabStorage(testRoom(roomId), { backend, locks });
+    const tab2 = await openTabStorage(testRoom(roomId), { backend, locks });
 
     // Two concurrent live tabs MUST have distinct clientIds.
     expect(tab1.clientId).not.toBe(tab2.clientId);
@@ -169,7 +208,7 @@ describe("per-tab Web Lock identity and IndexedDB offline storage", () => {
     tab1.release();
 
     // A newly opened Tab 3 adopts Tab 1's unlocked identity and pending queue without touching live Tab 2!
-    const tab3 = await openTabStorage(roomId, { backend, locks });
+    const tab3 = await openTabStorage(testRoom(roomId), { backend, locks });
     expect(tab3.clientId).toBe(tab1.clientId);
     expect(tab3.nextOpSeq).toBe(2);
     expect(tab3.pending).toEqual([patch1]);
@@ -182,8 +221,8 @@ describe("per-tab Web Lock identity and IndexedDB offline storage", () => {
     vi.stubGlobal("navigator", {});
     const backend = createMemoryCollabStorage();
     const roomId = RoomId.make("room_without_locks");
-    const first = await openTabStorage(roomId, { backend });
-    const second = await openTabStorage(roomId, { backend });
+    const first = await openTabStorage(testRoom(roomId), { backend });
+    const second = await openTabStorage(testRoom(roomId), { backend });
 
     expect(second.clientId).not.toBe(first.clientId);
     first.release();
@@ -258,7 +297,7 @@ describe("per-tab Web Lock identity and IndexedDB offline storage", () => {
     const backend = createMemoryCollabStorage();
     const locks = createMemoryLockProvider();
     const config = testRoomConfig("room_early_edit");
-    const closed = await openTabStorage(config.roomId, { backend, locks });
+    const closed = await openTabStorage(testRoom(config.roomId), { backend, locks });
     await closed.saveTabQueue(5, []);
     closed.release();
 
@@ -283,7 +322,7 @@ describe("per-tab Web Lock identity and IndexedDB offline storage", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     client.stop();
 
-    const reopened = await openTabStorage(config.roomId, { backend, locks });
+    const reopened = await openTabStorage(testRoom(config.roomId), { backend, locks });
     expect(reopened.clientId).toBe(closed.clientId);
     expect(reopened.nextOpSeq).toBe(6);
     expect(reopened.pending).toEqual([early, later]);
@@ -307,7 +346,7 @@ describe("per-tab Web Lock identity and IndexedDB offline storage", () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     client.stop();
 
-    const reopened = await openTabStorage(config.roomId, { backend, locks });
+    const reopened = await openTabStorage(testRoom(config.roomId), { backend, locks });
     expect(reopened.pending).toEqual([early]);
     reopened.release();
   });
@@ -409,7 +448,7 @@ describe("per-tab Web Lock identity and IndexedDB offline storage", () => {
     expect(backend.tabSaveCount() + backend.roomSaveCount() - savesBefore).toBeLessThan(40);
     client.stop();
 
-    const saved = await backend.loadRoom(config.roomId);
+    const saved = await backend.loadRoom(testRoom(config.roomId));
     expect(saved?.lastSeq).toBe(200);
   });
 
@@ -455,6 +494,48 @@ describe("per-tab Web Lock identity and IndexedDB offline storage", () => {
     expect(backup?.name).toBe("Kept name");
     expect(backup?.pages[0]?.layers.find((layer) => layer.id === "r1")?.x).toBe(77);
     client.stop();
+  });
+
+  it("keeps refused edits on this computer after the tab closes", async () => {
+    const backend = createMemoryCollabStorage();
+    const locks = createMemoryLockProvider();
+    const config = testRoomConfig("room_refused");
+    const client = new CollabClient(config, { storageBackend: backend, lockProvider: locks });
+    await client.start(quietHandlers());
+    client.receiveServerMessage(
+      encodeServerMessage(
+        ServerMessage.cases.Welcome.make({
+          roomId: config.roomId,
+          role: "editor",
+          seq: ServerSeq.make(0),
+          snapshot: designToReplica(twoFrameDesign()),
+          patches: [],
+          peers: [],
+        }),
+      ),
+    );
+
+    const patches = ["One", "Two"].map((value): SyncPatch => ({
+      opId: client.allocateOpId(),
+      ops: [{ op: "doc.name", value }],
+    }));
+
+    for (const patch of patches) client.enqueueLocalPatch(patch);
+
+    for (const { opId } of patches) {
+      client.receiveServerMessage(
+        encodeServerMessage(
+          ServerMessage.cases.PatchRejected.make({ opId, reason: "Unauthorized" }),
+        ),
+      );
+    }
+
+    await client.flushStorage();
+    client.stop();
+
+    const reopened = await openTabStorage(testRoom(config.roomId), { backend, locks });
+    expect(reopened.pending).toEqual(patches);
+    reopened.release();
   });
 
   it("refuses oversized patches before enqueueing and preserves unsynced edits for download on viewer downgrade", async () => {
@@ -792,7 +873,11 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
         FakeSocket.opened.push(this);
       }
 
-      send(): void {}
+      readonly sent: string[] = [];
+
+      send(message: string): void {
+        this.sent.push(message);
+      }
 
       close(): void {}
 
@@ -810,12 +895,15 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
       }
     }
 
-    async function connectClient(roomId: string) {
+    async function connectClient(
+      roomId: string,
+      storageBackend: CollabStorageBackend = createMemoryCollabStorage(),
+    ) {
       FakeSocket.opened = [];
       vi.stubGlobal("WebSocket", FakeSocket);
 
       const client = new CollabClient(testRoomConfig(roomId), {
-        storageBackend: createMemoryCollabStorage(),
+        storageBackend,
         lockProvider: createMemoryLockProvider(),
       });
 
@@ -830,6 +918,110 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
 
     afterEach(() => {
       vi.useRealTimers();
+    });
+
+    function letIn(socket: FakeSocket, roomId: string, role: "viewer" | "editor") {
+      socket.receive(
+        ServerMessage.cases.Welcome.make({
+          roomId: RoomId.make(roomId),
+          role,
+          seq: ServerSeq.make(0),
+          snapshot: designToReplica(twoFrameDesign()),
+          patches: [],
+          peers: [],
+        }),
+      );
+    }
+
+    it("keeps the version of a saved copy until the server sends the room in full", async () => {
+      const backend = createMemoryCollabStorage();
+      const room = testRoom(RoomId.make("room_old_copy"));
+      const confirmed = designToReplica(twoFrameDesign());
+      await backend.saveRoom({
+        ...room,
+        lastSeq: ServerSeq.make(1),
+        confirmed,
+        copyVersion: null,
+      });
+      const { client, socket } = await connectClient(room.roomId, backend);
+
+      const welcome = {
+        roomId: room.roomId,
+        role: "editor",
+        seq: ServerSeq.make(2),
+        patches: [],
+        peers: [],
+      } as const;
+
+      socket.receive(ServerMessage.cases.Welcome.make({ ...welcome, snapshot: null }));
+      await client.flushStorage();
+      expect(await backend.loadRoom(room)).toMatchObject({ lastSeq: 2, copyVersion: null });
+
+      socket.receive(ServerMessage.cases.Welcome.make({ ...welcome, snapshot: confirmed }));
+      await client.flushStorage();
+      expect(await backend.loadRoom(room)).toMatchObject({ lastSeq: 2, copyVersion: ROOM_VERSION });
+      client.stop();
+    });
+
+    it("sends edits that were refused once a link with more rights arrives", async () => {
+      const { client, socket } = await connectClient("room_offer");
+      letIn(socket, "room_offer", "editor");
+
+      const patches = ["First", "Second"].map((value): SyncPatch => ({
+        opId: client.allocateOpId(),
+        ops: [{ op: "doc.name", value }],
+      }));
+
+      for (const patch of patches) client.enqueueLocalPatch(patch);
+      socket.receive(
+        ServerMessage.cases.ServerError.make({ code: "LinkRevoked", message: "Revoked." }),
+      );
+      socket.closeFromServer(4403);
+      expect(client.getSnapshot().unsyncedBackup?.design.name).toBe("Second");
+
+      stubRights({ better: "editor" });
+      const changed = await client.offerLink({ token: Redacted.make("better") });
+      expect(changed?.token === undefined ? null : Redacted.value(changed.token)).toBe("better");
+      expect(client.getSnapshot()).toMatchObject({ accessError: null, unsyncedBackup: null });
+
+      const next = FakeSocket.opened[1];
+
+      if (next === undefined) throw new Error("The client did not reconnect");
+      next.dispatchEvent(new Event("open"));
+      expect(next.sent[0]).toContain('"token":"better"');
+      letIn(next, "room_offer", "editor");
+      const pushed = next.sent.filter((message) => message.includes("PushPatch"));
+      expect(pushed).toHaveLength(2);
+      expect(pushed[0]).toContain("First");
+      expect(pushed[1]).toContain("Second");
+      client.stop();
+    });
+
+    it("keeps its access when a link gives no more rights", async () => {
+      const { client, socket } = await connectClient("room_offer");
+      letIn(socket, "room_offer", "editor");
+      const asked = stubRights({ weaker: "viewer", same: "editor" });
+
+      expect(await client.offerLink({ token: Redacted.make("weaker") })).toBeNull();
+      expect(await client.offerLink({ token: Redacted.make("same") })).toBeNull();
+      expect(await client.offerLink({ token: Redacted.make("made-up") })).toBeNull();
+      expect(asked).toEqual(["weaker", "same", "made-up"]);
+      expect(await client.offerLink({ token: Redacted.make("test-token-secret") })).toBeNull();
+      expect(asked).toHaveLength(3);
+      expect(FakeSocket.opened).toHaveLength(1);
+      expect(client.getSnapshot().role).toBe("editor");
+      client.stop();
+    });
+
+    it("asks for a sign-in only when the link's sender is signed in and this app is not", async () => {
+      const { client, socket } = await connectClient("room_offer");
+      letIn(socket, "room_offer", "viewer");
+      expect(client.getSnapshot().needsSignIn).toBe(false);
+      await client.offerLink({ fromMember: true });
+      expect(client.getSnapshot().needsSignIn).toBe(true);
+      socket.receive(ServerMessage.cases.RoleChanged.make({ role: "editor", reason: "Promoted" }));
+      expect(client.getSnapshot().needsSignIn).toBe(false);
+      client.stop();
     });
 
     it("stops instead of taking the connection back from a newer tab", async () => {

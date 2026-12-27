@@ -742,11 +742,27 @@ A pasted drawing stays outside the page's document, so nothing in it can run or 
 
 Layers can be dropped at a place inside a stack and dragged and renamed in the layer list. Several layers keep their list order, a loose layer joins a stack only when the dragged one does, and a drop between grid cells goes before the next cell. `stack-drops.spec.ts` and `layer-list-drag-rename.spec.ts` cover it.
 
+## Desktop links and offline edits
+
+A link whose tab closes no longer ends the desktop app or blocks later links. A better link raises an open tab's access and never lowers it. Linked pages wait for their room, and repeated links are limited. Rooms chosen in a browser tab stay there. The desktop app says when someone must sign in there.
+
+Unsent edits and comments are saved by server and room. Older ones are sent only when their server is certain or the person confirms it. Someone who is already a member cannot sign the desktop app in with their own address yet, because servers do not invite a member twice. Next is a sign-in method on the server. See [the decision](decisions/0008-links-and-offline-edits.md). `desktop.spec.ts` and `offline-edits.spec.ts` cover it. macOS, Windows and really registered `draftroom://` links are untested.
+
+## Percent sizes and Stretch pins
+
+A Relative side is a share of the parent's content box. A Stretch pin saves the exact percentages it leaves free on both sides, so resizing a parent and back gives the first box again, also past a limit. Edits start from the size on screen. One core rule makes a Fit stack Fixed when a child becomes Relative, for commands, components, agents and rooms. A percentage and a width token replace each other. Copied code and HTML keep percentages, and import keeps one only when it draws the measured size. The hosted server cannot measure and uses saved sizes. See the [share tests](../packages/core/src/percent-shares.test.ts), [token tests](../packages/core/src/percent-tokens.test.ts) and [browser tests](../apps/editor/e2e/percent-layers.spec.ts).
+
+## Components tab
+
+Click a component, press Enter or drag it to add an instance. Shift+Enter adds it to the selected frame. A frame that would contain itself is refused. Pictures in the list are still, fit everything the main draws, and are drawn only while the tab is open. A cancelled drag adds nothing, and the keyboard stays in the list after Rename and Delete.
+
+Deleting or detaching a component inside a variant keeps the text typed on instances. Undo in a shared room restores the link and keeps other people's edits. An instance stays independent when overrides cannot hold such an edit, for example an added layer. The [placing tests](../apps/editor/e2e/component-placing.spec.ts), [picture tests](../apps/editor/e2e/component-pictures.spec.ts) and [removal tests](../packages/core/src/component-removal.test.ts) cover this. Dashboard cards still draw live shaders, and repairing a damaged file whose components contain each other still drops slots.
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
 
-1. Close the gaps that the audit found on 2026-12-27: relative sizes and stretch pins. See [the gap audit](gap-audit.md).
+1. Close the gaps that the audit found on 2026-12-27. See [the gap audit](gap-audit.md).
 2. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
 
 On 2026-12-26 the owner decided that selection changes stay out of undo, that different quick edits stay separate steps, and that the current defaults stay: agent sign-ins do not expire, Google Fonts are on, new files use version 2 and the desktop app recognizes approved agents by name.

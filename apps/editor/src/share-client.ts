@@ -23,6 +23,9 @@ const SHARE_LINKS_STORAGE_KEY = "draftroom.collab.shareLinks.v1";
 
 const TAB_AUTH_STORAGE_KEY = "draftroom.collab.tabAuth.v1";
 
+/** Servers known for each room ID when offline edits were first saved with their server. */
+const LEGACY_ROOMS_STORAGE_KEY = "draftroom.collab.legacyRooms.v1";
+
 /** Typed HTTP error returned by the collaboration server's sharing and invitation endpoints. */
 export class ShareApiError extends Schema.TaggedError<
   ShareApiError,
@@ -60,8 +63,9 @@ const StoredTabRoomAuthSchema = Schema.Struct({
   httpOrigin: Schema.NonEmptyString,
   roomId: RoomId,
   token: Schema.optionalKey(Schema.NonEmptyString),
-  tokenKind: Schema.optionalKey(Schema.Literals(["member", "share"])),
+  tokenKind: Schema.optionalKey(Schema.Literals(["member", "share", "link"])),
   shareToken: Schema.optionalKey(Schema.NonEmptyString),
+  fromMember: Schema.optionalKey(Schema.Literal(true)),
 });
 
 const StoredTabRoomAuthMapSchema = Schema.Record(Schema.String, StoredTabRoomAuthSchema);
@@ -70,11 +74,16 @@ const decodeStoredTabRoomAuthMap = Schema.decodeUnknownOption(
   Schema.fromJsonString(StoredTabRoomAuthMapSchema),
 );
 
+const decodeLegacyRooms = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Array(Schema.String))),
+);
+
 /** Decoded per-tab desktop room auth record with secrets wrapped in `Redacted`. */
 export interface SavedTabRoomAuth {
   readonly token?: Redacted.Redacted;
-  readonly tokenKind?: "member" | "share";
+  readonly tokenKind?: "member" | "share" | "link";
   readonly shareToken?: Redacted.Redacted;
+  readonly fromMember?: true;
 }
 
 /** Decoded saved team member session with secret token wrapped in `Redacted`. */
@@ -337,6 +346,7 @@ function cacheRoomShareToken(httpUrl: string, roomId: RoomId, token: Redacted.Re
   if (!("sessionStorage" in globalThis)) return;
 
   try {
+    keepLegacyRooms();
     const map = readRawShareLinks();
     map[shareLinkCacheKey(httpUrl, roomId)] = Redacted.value(token);
     globalThis.sessionStorage.setItem(SHARE_LINKS_STORAGE_KEY, JSON.stringify(map));
@@ -390,13 +400,15 @@ export function saveTabRoomAuth(
     readonly httpUrl: string;
     readonly roomId: RoomId;
     readonly token?: Redacted.Redacted;
-    readonly tokenKind?: "member" | "share";
+    readonly tokenKind?: "member" | "share" | "link";
     readonly shareToken?: Redacted.Redacted;
+    readonly fromMember?: true;
   },
 ): void {
   if (!("localStorage" in globalThis)) return;
 
   try {
+    keepLegacyRooms();
     const map = readRawTabRoomAuth();
 
     map[tabId] = {
@@ -405,6 +417,7 @@ export function saveTabRoomAuth(
       ...(input.token !== undefined && { token: Redacted.value(input.token) }),
       ...(input.tokenKind !== undefined && { tokenKind: input.tokenKind }),
       ...(input.shareToken !== undefined && { shareToken: Redacted.value(input.shareToken) }),
+      ...(input.fromMember === true && { fromMember: true as const }),
     };
 
     globalThis.localStorage.setItem(TAB_AUTH_STORAGE_KEY, JSON.stringify(map));
@@ -429,7 +442,52 @@ export function getTabRoomAuth(
     ...(entry.token !== undefined && { token: Redacted.make(entry.token) }),
     ...(entry.tokenKind !== undefined && { tokenKind: entry.tokenKind }),
     ...(entry.shareToken !== undefined && { shareToken: Redacted.make(entry.shareToken) }),
+    ...(entry.fromMember === true && { fromMember: true as const }),
   };
+}
+
+function legacyRooms(): Record<string, readonly string[]> {
+  const servers = new Map<string, Set<string>>();
+
+  const add = (roomId: string, server: string) => {
+    servers.set(roomId, (servers.get(roomId) ?? new Set()).add(server));
+  };
+
+  for (const entry of Object.values(readRawTabRoomAuth())) add(entry.roomId, entry.httpOrigin);
+
+  for (const key of Object.keys(readRawShareLinks())) {
+    const split = key.lastIndexOf("::");
+
+    if (split > 0) add(key.slice(split + 2), key.slice(0, split));
+  }
+
+  return Object.fromEntries([...servers].map(([roomId, known]) => [roomId, [...known]]));
+}
+
+/**
+ * Write down which servers this browser used for each room, once and before any later room can
+ * change the answer. Edits saved by earlier versions name only their room.
+ */
+function keepLegacyRooms(): void {
+  if (globalThis.localStorage.getItem(LEGACY_ROOMS_STORAGE_KEY) !== null) return;
+  globalThis.localStorage.setItem(LEGACY_ROOMS_STORAGE_KEY, JSON.stringify(legacyRooms()));
+}
+
+/** Servers this browser used for `roomId` before offline edits were saved with their server. */
+export function legacyRoomServers(roomId: RoomId): readonly string[] {
+  if (!("localStorage" in globalThis)) return [];
+
+  try {
+    keepLegacyRooms();
+    const saved = globalThis.localStorage.getItem(LEGACY_ROOMS_STORAGE_KEY);
+
+    const rooms = saved === null ? {} : Option.getOrElse(decodeLegacyRooms(saved), () => ({}));
+
+    return Object.entries(rooms).find(([room]) => room === roomId)?.[1] ?? [];
+  } catch {
+    // Without a saved answer, the person decides where the old edits go.
+    return [];
+  }
 }
 
 /** Delete a desktop tab's saved room credential when leaving a room. */
@@ -437,6 +495,7 @@ export function clearTabRoomAuth(tabId: string): void {
   if (!("localStorage" in globalThis)) return;
 
   try {
+    keepLegacyRooms();
     const map = readRawTabRoomAuth();
 
     if (!(tabId in map)) return;
@@ -453,6 +512,7 @@ export function clearCollabAuthForServer(httpUrl: string): void {
 
   if ("localStorage" in globalThis) {
     try {
+      keepLegacyRooms();
       const sessions = readRawSessions();
 
       if (origin in sessions) {

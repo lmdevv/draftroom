@@ -68,7 +68,10 @@ import {
   editableRoots,
   isCommentThreadUnread,
   newLayer,
+  relativePercent,
+  relativeSizing,
   shaderDefinition,
+  sizingWithMode,
   swapPaints,
   themeClipboardMarker,
   toWorld,
@@ -105,13 +108,15 @@ import { Dashboard } from "./dashboard.tsx";
 import { Pages } from "./pages.tsx";
 import { PageSwitcher } from "./page-switcher.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
-import { Canvas, fresh } from "./canvas.tsx";
+import { Canvas, fresh, type ResizePreview } from "./canvas.tsx";
 import { detachBranches, freePlace, type TransferAction } from "./layer-transfer.ts";
 import {
+  isOpenLinksInDesktopEnabled,
   useDeepSelection,
   useNumberZoom,
   useGoogleFontsPreference,
   useNavigationPreferences,
+  useOpenLinksInDesktop,
   useWheelSettings,
 } from "./preferences.ts";
 import { usePageGoogleFonts } from "./google-fonts-loader.ts";
@@ -119,8 +124,10 @@ import { useNudgeSettings } from "./nudge.ts";
 import type { Side } from "./fit-frame.ts";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
 import { measureNow } from "./measure-sheet.tsx";
+import { sizeEdits } from "./size-edits.ts";
 import { holdFilledStacks } from "./stack-size.ts";
 import { freezeFill } from "./sizing.ts";
+import type { SizeFieldValue } from "./number-entry.ts";
 import {
   addAutoLayout,
   wrapLayers,
@@ -164,6 +171,7 @@ import { MainMenuButton, ZoomMenuButton } from "./menu-buttons.tsx";
 import { Menu, type MenuAnchor, type MenuItem } from "./menu.tsx";
 import { ShortcutPanel } from "./shortcut-panel.tsx";
 import { ComponentsPanel, LeftPanel, ThemePanel, type LeftTab } from "./left-panel.tsx";
+import type { ComponentDropTarget } from "./component-drop.ts";
 import { useExportMemory } from "./export-memory.ts";
 import { textShortcuts } from "./typography.ts";
 import { McpConnection, type McpActivity } from "./mcp-connection.tsx";
@@ -187,7 +195,15 @@ import { navigationKeys, navigationShortcut } from "./temporary-navigation.ts";
 import { changeInterface, type InterfaceMode } from "./interface-mode.ts";
 import { numericShortcut } from "./numeric-shortcuts.ts";
 import { DesktopFonts, useDesktop } from "./desktop-bridge.ts";
+import {
+  buildOpenInDesktopUrl,
+  openDesktopUrl,
+  rememberBrowserRoom,
+  resolveDesktopHandoff,
+} from "./desktop-handoff.ts";
+import { DesktopHandoffView } from "./desktop-handoff.tsx";
 import { DesktopMenu } from "./desktop-menu.tsx";
+import { parseUrlFragment, type LinkTarget } from "./deep-link.ts";
 import { session, type OpacityEntry } from "./session.ts";
 import { collab } from "./collab-client.ts";
 import { commentStore } from "./comment-store.ts";
@@ -205,7 +221,6 @@ import { IpcCollabContinuationAction } from "./desktop-protocol.ts";
 import { presence } from "./presence.ts";
 import {
   AcceptInviteDialog,
-  CollabAccessBanner,
   ShareDialog,
   type DesktopShareContext,
   type PendingDesktopUpload,
@@ -224,6 +239,7 @@ import {
 } from "./figma-images.ts";
 import { FigmaImagesDialog, type FigmaImagesSubmission } from "./figma-images-dialog.tsx";
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
+import { CollabNotices } from "./collab-notices.tsx";
 import { useCommentFocus } from "./use-comment-focus.ts";
 import { useDeepLink, type LinkSource } from "./use-deep-link.ts";
 
@@ -310,7 +326,9 @@ function Editor() {
   const numberZoom = useNumberZoom();
   const wheel = useWheelSettings();
   const navigationPreferences = useNavigationPreferences();
+  const openLinksInDesktop = useOpenLinksInDesktop();
   const googleFonts = useGoogleFontsPreference();
+  const [desktopLinkTarget, setDesktopLinkTarget] = useState<LinkTarget | null>(null);
   const safariBrowser = useMemo(() => isSafariBrowser(navigator.userAgent), []);
 
   const [viewerMode, setViewerMode] = useState<ViewerMode>(() =>
@@ -432,6 +450,7 @@ function Editor() {
   const [menu, setMenu] = useState<EditorMenu | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [leftTab, setLeftTab] = useState<LeftTab>("design");
+  const [componentDrop, setComponentDrop] = useState<ComponentDropTarget | null>(null);
   const [exportRequest, setExportRequest] = useState<ExportSectionRequest | null>(null);
   const main = useRef<HTMLElement>(null);
   useEffect(
@@ -1372,16 +1391,68 @@ function Editor() {
     mode: SizingMode,
   ) {
     if (layers.length === 0) return;
+    const side = field === "widthSizing" ? "width" : "height";
     const scene = indexScene(sheet, main.current ?? undefined);
+    const edits = new Map<LayerId, Patch>();
 
-    const edits = new Map(
-      layers.map((layer) => [
-        layer.id,
-        { [field]: { min: null, max: null, ...layer[field], mode } },
-      ]),
-    );
+    for (const layer of layers) {
+      const measured = scene.byId.get(layer.id) ?? layer;
 
+      if (mode === "relative") {
+        const container = layer.parent === null ? undefined : scene.byId.get(layer.parent);
+
+        if (container === undefined) continue;
+
+        const percent = relativePercent(
+          measured[side],
+          container,
+          side,
+          flowAxis(container, layer) !== undefined,
+        );
+
+        edits.set(layer.id, { [field]: relativeSizing(percent, layer[field]) });
+      } else if (mode === "fixed" && layer[field]?.mode === "relative") {
+        edits.set(layer.id, {
+          [side]: Math.max(1, measured[side]),
+          [field]: sizingWithMode(layer[field], "fixed"),
+        });
+      } else {
+        edits.set(layer.id, { [field]: sizingWithMode(layer[field], mode) });
+      }
+    }
+
+    if (edits.size === 0) return;
     session.dispatch({ kind: "change", edits: holdFilledStacks(scene, edits) });
+  }
+
+  /** The scene at the start of a label drag. After that the canvas shows the preview. */
+  const resizingFrom = useRef<Scene | null>(null);
+  const [resizing, setResizing] = useState<ResizePreview | null>(null);
+
+  function setSize(layers: readonly Layer[], field: "width" | "height", next: SizeFieldValue) {
+    const scene = resizingFrom.current ?? indexScene(sheet, main.current ?? undefined);
+    const edits = sizeEdits(scene, layers, field, next);
+    previewSize(layers, field, null);
+
+    if (edits.size > 0) session.dispatch({ kind: "change", edits }, { scene });
+  }
+
+  /** Show a size while its label is dragged. Only the release saves it, as for canvas gestures. */
+  function previewSize(
+    layers: readonly Layer[],
+    field: "width" | "height",
+    next: SizeFieldValue | null,
+  ) {
+    if (next === null) {
+      resizingFrom.current = null;
+      setResizing(null);
+
+      return;
+    }
+
+    const scene = (resizingFrom.current ??= indexScene(sheet, main.current ?? undefined));
+    const edits = sizeEdits(scene, layers, field, next);
+    setResizing({ command: { kind: "change", edits }, scene });
   }
 
   function arrange(action: Arrangement) {
@@ -1580,7 +1651,9 @@ function Editor() {
     if (first === undefined) return;
 
     if (first.kind === "Frame") {
-      session.component({ kind: "promote", id: first.id });
+      const error = session.component({ kind: "promote", id: first.id });
+
+      if (error === undefined) session.reportNotice("Created component " + first.name + ".");
 
       return;
     }
@@ -1592,9 +1665,14 @@ function Editor() {
       : wrapLayers(indexScene(sheet, main.current ?? undefined), members, fresh(), "frame");
 
     const id = framing.kind === "wrap" ? framing.frame.id : first.id;
-    session.promoteAs({ kind: "promote", framing, id });
+    const error = session.promoteAs({ kind: "promote", framing, id });
     setSelection(new Set([id]));
     choose("Select");
+
+    if (error === undefined) {
+      const created = session.get().sheet.layers.find((layer) => layer.id === id);
+      session.reportNotice("Created component " + (created?.name ?? first.name) + ".");
+    }
   }
 
   function removeLayout() {
@@ -1716,9 +1794,9 @@ function Editor() {
 
   const repeat = useRef<{ selected: ReadonlySet<LayerId>; origins: DuplicateOrigins } | null>(null);
 
-  function commitCopies({ command, roots, sources }: CopyCommit) {
+  function commitCopies({ command, roots, sources }: CopyCommit, scene?: Scene) {
     if (roots.length === 0) return;
-    session.dispatch(command);
+    session.dispatch(command, { scene });
 
     if (session.get().sheet === sheet) return;
     const next = new Set(roots);
@@ -2073,6 +2151,12 @@ function Editor() {
           if (parsedRoom === null) return;
           desktopActionsRef.current?.enterRoom(parsedRoom);
           void collab.openRoom(parsedRoom);
+          const hashPart = rawLink.includes("#") ? rawLink.slice(rawLink.indexOf("#")) : rawLink;
+          const parsedTarget = parseUrlFragment(hashPart).target;
+
+          if (parsedTarget !== null) {
+            setDesktopLinkTarget(parsedTarget);
+          }
         },
         Invite: ({ rawLink }) => {
           const hashPart = rawLink.includes("#") ? rawLink.slice(rawLink.indexOf("#")) : rawLink;
@@ -2080,6 +2164,13 @@ function Editor() {
 
           if (invite !== null) setPendingInvite(invite);
         },
+      });
+    },
+    onRoomLink: ({ roomId, pageId, layerId }) => {
+      setDesktopLinkTarget({
+        roomId,
+        ...(pageId !== undefined && { pageId }),
+        ...(layerId !== undefined && { layerId }),
       });
     },
   });
@@ -2090,7 +2181,10 @@ function Editor() {
   );
 
   const preferenceWarning =
-    navigationPreferences.warning ?? numberZoom.warning ?? exportMemory.warning;
+    navigationPreferences.warning ??
+    openLinksInDesktop.warning ??
+    numberZoom.warning ??
+    exportMemory.warning;
 
   useEffect(() => {
     if (preferenceWarning !== null) session.reportNotice(preferenceWarning);
@@ -2110,6 +2204,8 @@ function Editor() {
           },
     roomLoaded: collabState.documentLoaded,
     desktopReady: desktop === null ? null : desktop.ready,
+    externalTarget: desktopLinkTarget,
+    onConsumeExternalTarget: () => setDesktopLinkTarget(null),
     threads: commentsState.threads,
     commentsLoaded: commentsState.loaded,
     commentsComplete: commentsState.complete,
@@ -2139,6 +2235,12 @@ function Editor() {
   );
 
   desktopActionsRef.current = desktop;
+
+  useEffect(() => {
+    if (desktopKey !== undefined || collabState.roomId === null || collabState.wsUrl === null)
+      return;
+    rememberBrowserRoom({ roomId: collabState.roomId, wsUrl: collabState.wsUrl });
+  }, [collabState.roomId, collabState.wsUrl]);
 
   const leaveActiveRoom = useCallback(() => {
     if (desktop !== null) {
@@ -2287,6 +2389,30 @@ function Editor() {
     "place-image": { run: idle(() => images.current?.click()) },
 
     dashboard: { run: idle(() => setDashboard(true)) },
+    "open-in-desktop": {
+      run: idle(() => {
+        const url = buildOpenInDesktopUrl({
+          config: collab.getConfig(),
+          pageId: design.activePageId,
+          ...(selection.size === 1 && selectedId !== undefined && { layerId: selectedId }),
+        });
+
+        if (url === null) {
+          session.reportNotice("Could not build a desktop link for this shared file.");
+
+          return;
+        }
+
+        openDesktopUrl(url);
+        session.reportNotice("Opening in the desktop app…");
+      }),
+      enabled: () => desktop === null && collabState.roomId !== null && collabState.wsUrl !== null,
+      detail: () => (collabState.roomId === null ? "Shared files only" : undefined),
+    },
+    "open-links-in-desktop": {
+      run: () => openLinksInDesktop.update(!openLinksInDesktop.value),
+      checked: () => openLinksInDesktop.value,
+    },
     "duplicate-file": {
       run: idle(session.duplicateFile),
       // The desktop app keeps files on disk, where Save As makes the copy.
@@ -2736,12 +2862,17 @@ function Editor() {
           return;
         }
 
-        const scene = command ? indexScene(sheet, main.current ?? undefined) : tree;
+        // The saved pixels of a Stretch layer can be older than its place on screen.
+        const measures =
+          command ||
+          members.some(({ pins }) => pins?.horizontal === "scale" || pins?.vertical === "scale");
+
+        const scene = measures ? indexScene(sheet, main.current ?? undefined) : tree;
         const edits = arrowEdits(scene, members, command ? "resize" : "move", delta);
 
         if (edits.size > 0) {
           const burst = (command ? "resize " : "nudge ") + JSON.stringify([...edits.keys()]);
-          session.dispatch({ kind: "change", edits }, burst);
+          session.dispatch({ kind: "change", edits }, { merge: burst });
         }
       }
 
@@ -2896,18 +3027,11 @@ function Editor() {
           desktop={desktopShareContext}
         />
       )}
-      {collabState.accessError !== null && (
-        <CollabAccessBanner
-          error={collabState.accessError}
-          hasUnsyncedBackup={collabState.unsyncedBackup !== null}
-          onDownloadBackup={() => {
-            const backup = collabState.unsyncedBackup;
-
-            if (backup !== null) session.downloadDesign(backup.design, ".unsynced");
-          }}
-          onLeaveRoom={leaveActiveRoom}
-        />
-      )}
+      <CollabNotices
+        inDesktop={desktop !== null}
+        onOpenInvite={setPendingInvite}
+        onLeaveRoom={leaveActiveRoom}
+      />
       <header>
         {desktop ? <DesktopMenu desktop={desktop} design={design} /> : null}
         <MainMenuButton
@@ -3260,7 +3384,14 @@ function Editor() {
             scene={tree}
             target={inspected}
             editable={first !== undefined}
+            readOnly={viewer}
+            open={leftTab === "components" && interfaceMode === "full"}
+            camera={camera}
+            stage={main}
+            snapPixels={snapPixels}
             focusLayer={focusLayer}
+            selectLayer={(id) => setSelection(new Set([id]))}
+            onDropPreview={setComponentDrop}
           />
         }
         theme={
@@ -3342,6 +3473,7 @@ function Editor() {
           readOnly={viewer}
           lastText={lastText}
           previewSelection={previewSelection}
+          resizing={resizing}
           pageFill={canvasPageFill}
           working={activity?.file === activeFile ? activity.boards : undefined}
           dropImages={addImages}
@@ -3349,6 +3481,7 @@ function Editor() {
           fillIndex={fillIndex}
           gradientEditing={!viewer && gradientEditing && sample === null}
           commitCopies={commitCopies}
+          componentDrop={viewer ? null : componentDrop}
           key={design.activePageId}
           resizeSelection={resizeSelection}
           rightClickPan={navigationPreferences.value.rightClickPan}
@@ -3715,6 +3848,8 @@ function Editor() {
             ungroup={canUngroup ? ungroup : undefined}
             setAbsolute={setAbsolute}
             setSizing={setSizing}
+            setSize={setSize}
+            previewSize={previewSize}
             scene={tree}
             layers={members}
             selection={selection}
@@ -3729,6 +3864,7 @@ function Editor() {
           menu={menu}
           actions={actions}
           viewer={viewer}
+          desktop={desktop !== null}
           instance={instance !== undefined}
           count={selection.size}
           nested={first !== undefined && first.parent !== null}
@@ -3810,6 +3946,27 @@ function Editor() {
   );
 }
 
+function App() {
+  const [handoffUrl, setHandoffUrl] = useState<string | null>(() => {
+    const decision = resolveDesktopHandoff({
+      hash: window.location.hash,
+      search: window.location.search,
+      isDesktop: desktopKey !== undefined,
+      openLinksInDesktop: isOpenLinksInDesktopEnabled(),
+    });
+
+    return decision.kind === "handoff" ? decision.desktopUrl : null;
+  });
+
+  if (handoffUrl !== null) {
+    return (
+      <DesktopHandoffView desktopUrl={handoffUrl} onContinueHere={() => setHandoffUrl(null)} />
+    );
+  }
+
+  return <Editor />;
+}
+
 const root = document.getElementById("root");
 
-if (root !== null) createRoot(root).render(<Editor />);
+if (root !== null) createRoot(root).render(<App />);

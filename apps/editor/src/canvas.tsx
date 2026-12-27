@@ -21,6 +21,7 @@ import {
   apply,
   LayerId,
   editableRoots,
+  freezeFill,
   toWorld,
   zoomAt,
   type Camera,
@@ -30,6 +31,7 @@ import {
   type Patch,
   type Point,
   type Sheet,
+  type Shown,
   nameFromText,
 } from "@draftroom/core";
 import { ArtboardTitle, isVisibleArtboard } from "./artboard-title.tsx";
@@ -69,6 +71,7 @@ import { renderTree, type InlineTextEditor } from "./render-tree.tsx";
 import type { TemporaryNavigationMode } from "./temporary-navigation.ts";
 import { wheelCamera, type WheelInput, type WheelOptions } from "./wheel.ts";
 import { prepareCopies, type CopyDrop } from "./drag-copy.ts";
+import { stackDropLine, type ComponentDropTarget } from "./component-drop.ts";
 import { session } from "./session.ts";
 
 function isStackFrame(layer: Layer | undefined): boolean {
@@ -77,14 +80,20 @@ function isStackFrame(layer: Layer | undefined): boolean {
 
 const previewPins = { horizontal: "start", vertical: "start" } as const;
 
+/** Lift layers out of the flow of their stack, at the size on screen that the stack gives them. */
 function floatPreviewLayers(
   layers: readonly Layer[],
   pinned: (layer: Layer) => boolean,
+  measured: (layer: Layer) => Layer | undefined,
 ): readonly Layer[] {
   const result: Layer[] = [];
 
   for (const layer of layers) {
-    result.push(pinned(layer) ? { ...layer, pins: previewPins } : layer);
+    result.push(
+      pinned(layer)
+        ? { ...layer, ...freezeFill(layer, measured(layer)), pins: previewPins }
+        : layer,
+    );
   }
 
   return result;
@@ -94,13 +103,13 @@ function floatPreviewLayers(
  * Keep layers dragged over a stack floating under the pointer while previewing so existing stack
  * siblings do not jump around before release.
  */
-function previewSheet(doc: Sheet, pending: Command | CopyDrop): Sheet {
+function previewSheet(doc: Sheet, pending: Command | CopyDrop, shown?: Shown): Sheet {
   if (pending.kind === "reparent" && pending.before !== undefined) {
-    const next = apply(doc, {
-      kind: "reparent",
-      parent: pending.parent,
-      placements: pending.placements,
-    });
+    const next = apply(
+      doc,
+      { kind: "reparent", parent: pending.parent, placements: pending.placements },
+      shown,
+    );
 
     return {
       ...next,
@@ -108,6 +117,7 @@ function previewSheet(doc: Sheet, pending: Command | CopyDrop): Sheet {
         next.layers,
         (layer) =>
           pending.placements.has(layer.id) && layer.parent === pending.parent && layer.pins == null,
+        (layer) => shown?.().get(layer.id),
       ),
     };
   }
@@ -117,18 +127,27 @@ function previewSheet(doc: Sheet, pending: Command | CopyDrop): Sheet {
     pending.marker.kind === "reparent" &&
     pending.marker.before !== undefined
   ) {
-    const copiedRoots = new Set(pending.roots);
+    const originals = new Map(pending.roots.map((id, index) => [id, pending.sources[index]?.id]));
 
-    return apply(doc, {
-      kind: "add",
-      layers: floatPreviewLayers(
-        pending.command.layers,
-        (layer) => copiedRoots.has(layer.id) && layer.pins == null,
-      ),
-    });
+    return apply(
+      doc,
+      {
+        kind: "add",
+        layers: floatPreviewLayers(
+          pending.command.layers,
+          (layer) => originals.has(layer.id) && layer.pins == null,
+          (layer) => {
+            const original = originals.get(layer.id);
+
+            return original === undefined ? undefined : shown?.().get(original);
+          },
+        ),
+      },
+      shown,
+    );
   }
 
-  return apply(doc, pending.kind === "copy" ? pending.command : pending);
+  return apply(doc, pending.kind === "copy" ? pending.command : pending, shown);
 }
 
 export function fresh() {
@@ -197,12 +216,17 @@ type Gesture =
         }
     ));
 
+/** An edit that the canvas shows before it is saved, and the scene it started from. */
+export type ResizePreview = { readonly command: Command; readonly scene: Scene };
+
 type View = {
   readOnly?: boolean;
   /** The text layer that was selected last. New text copies its style. */
   lastText: RefObject<Layer | null>;
   /** Shows what a marquee would select while it is dragged. */
   previewSelection: (ids: ReadonlySet<LayerId> | null) => void;
+  /** A size that is being dragged in the inspector. */
+  resizing: ResizePreview | null;
   pageFill: PageFill | undefined;
   working: ReadonlySet<LayerId> | undefined;
   dropImages: (files: readonly File[], point: Point) => Promise<void>;
@@ -226,7 +250,8 @@ type View = {
   resizeSelection: (action: ResizeAction, side?: Side) => void;
   rightClickPan: boolean;
   openMenu: (kind: "layers" | "canvas", at: Point, under: readonly Layer[]) => void;
-  commitCopies: (copy: CopyDrop) => void;
+  commitCopies: (copy: CopyDrop, scene: Scene | undefined) => void;
+  componentDrop?: ComponentDropTarget | null;
   onCommentClick?: (input: {
     readonly world: Point;
     readonly screen: Point;
@@ -428,6 +453,7 @@ export function Canvas({
   readOnly = false,
   lastText,
   previewSelection,
+  resizing,
   pageFill,
   working,
   dropImages,
@@ -451,6 +477,7 @@ export function Canvas({
   rightClickPan,
   openMenu,
   commitCopies,
+  componentDrop = null,
   resizeSelection,
   onCommentClick,
 }: View) {
@@ -522,7 +549,7 @@ export function Canvas({
     [editing],
   );
 
-  const pending = drop?.motion ?? pen.preview ?? typing;
+  const pending = drop?.motion ?? pen.preview ?? typing ?? resizing?.command ?? null;
 
   const editor: InlineTextEditor | null = useMemo(
     () =>
@@ -559,16 +586,21 @@ export function Canvas({
     [editing, setSelection],
   );
 
-  const held = gesture !== null && "scene" in gesture ? gesture.scene : undefined;
+  const held = gesture !== null && "scene" in gesture ? gesture.scene : resizing?.scene;
 
   const previewDoc = useMemo(() => {
     if (pending === null) return doc;
-    const next = previewSheet(doc, pending);
 
-    return held === undefined ? next : keepEmptiedStacks(doc, next, () => held);
+    if (held === undefined) return previewSheet(doc, pending);
+    const shown = () => held.byId;
+
+    return keepEmptiedStacks(doc, previewSheet(doc, pending, shown), shown);
   }, [doc, held, pending]);
 
   const active = useMemo(() => indexScene(previewDoc), [previewDoc]);
+
+  const gestureName =
+    gesture?.kind ?? (pen.dragging ? "pen" : resizing === null ? undefined : "size");
 
   const zoomDirection = temporaryNavigation === null ? null : zoomDirections[temporaryNavigation];
 
@@ -665,7 +697,7 @@ export function Canvas({
       event.key !== "Enter" ||
       (event.target instanceof Element &&
         event.target.closest(
-          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, .fill-rows, .border-side-rows, dialog, [role=menu]",
+          ".pages-section, .layers-bar, .range-toolbar, .left-tabs, .component-library, .fill-rows, .border-side-rows, dialog, [role=menu]",
         ) !== null) ||
       event.shiftKey ||
       event.ctrlKey ||
@@ -1179,7 +1211,7 @@ export function Canvas({
     if (!e.altKey || current.kind === "draw" || current.kind === "transform")
       return { motion, guides };
 
-    copies.current ??= prepareCopies(doc, current.moving, fresh);
+    copies.current ??= prepareCopies(doc, current.moving, fresh, () => current.scene.byId);
     const copy = copies.current.place(motion);
 
     return copy === null ? null : { motion: copy, guides };
@@ -1357,12 +1389,13 @@ export function Canvas({
         return;
       }
 
-      if (command?.kind === "copy") commitCopies(command);
+      if (command?.kind === "copy") commitCopies(command, held);
       else if (command !== null)
         session.dispatch(
           gesture.kind === "draw" && command.kind === "add"
             ? adoptEnclosed(gesture.scene, session.get().sheet, command)
             : command,
+          { scene: held },
         );
 
       if (gesture.kind === "draw") {
@@ -1477,6 +1510,20 @@ export function Canvas({
   // Skip dots at small scales, where they would otherwise merge into a grey fill.
   const grid = 24 * camera.zoom * 2 ** Math.max(0, Math.ceil(-1 - Math.log2(camera.zoom)));
 
+  const componentDropMarker: Command | null =
+    pending === null && componentDrop?.parent !== undefined && componentDrop.parent !== null
+      ? { kind: "reparent", parent: componentDrop.parent, placements: new Map() }
+      : null;
+
+  const componentDropLine =
+    componentDrop?.insertion !== undefined
+      ? stackDropLine(
+          indexScene(previewDoc, stage.current ?? undefined),
+          componentDrop.insertion,
+          camera.zoom,
+        )
+      : undefined;
+
   return (
     <>
       <div
@@ -1520,7 +1567,7 @@ export function Canvas({
         ref={stage}
         className="stage"
         data-readonly={readOnly ? "true" : undefined}
-        data-gesture={gesture?.kind ?? (pen.dragging ? "pen" : undefined)}
+        data-gesture={gestureName}
         data-gradient-snap={drop?.gradient?.snapped === true ? true : undefined}
         data-navigation={temporaryNavigation ?? undefined}
         data-testid="canvas"
@@ -1616,8 +1663,25 @@ export function Canvas({
             active,
             null,
             editor,
-            pending?.kind === "copy" ? pending.marker : pending,
+            pending?.kind === "copy" ? pending.marker : (pending ?? componentDropMarker),
             visibleRoots,
+          )}
+          {componentDropLine === undefined ? null : (
+            <span
+              className="component-drop-indicator"
+              data-testid="component-drop-indicator"
+              style={{
+                left: componentDropLine.x,
+                top: componentDropLine.y,
+                width: componentDropLine.width,
+                height: componentDropLine.height,
+                transformOrigin: "0 0",
+                transform:
+                  componentDropLine.rotation === 0
+                    ? undefined
+                    : "rotate(" + String(componentDropLine.rotation) + "deg)",
+              }}
+            />
           )}
           {pen.overlay}
           {active.children
@@ -1842,6 +1906,18 @@ function SelectionOverlay({
       {group === undefined || scene === undefined ? null : (
         <div
           className="group-bounds"
+          data-instance={
+            [...outlines].every((selectedId) => {
+              const node = scene.byId.get(selectedId);
+
+              return (
+                node !== undefined &&
+                (node.instanceOf !== undefined || node.sourceNodeId !== undefined)
+              );
+            })
+              ? "true"
+              : undefined
+          }
           style={{ left: group.x, top: group.y, width: group.width, height: group.height }}
         >
           {transforms ? <TransformHandles scene={scene} size={group} zoom={zoom} /> : null}

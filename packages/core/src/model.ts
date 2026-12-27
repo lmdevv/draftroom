@@ -21,11 +21,35 @@ export type LayerId = typeof LayerId.Type;
 
 const dimension = Schema.Finite.check(Schema.isGreaterThan(0));
 
-const sizing = Schema.Struct({
-  mode: Schema.Literals(["fixed", "hug", "fill"]),
+const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
+
+const sizingBounds = {
   min: Schema.NullOr(dimension),
   max: Schema.NullOr(dimension),
-}).check(Schema.makeFilter(({ min, max }) => min === null || max === null || min <= max));
+};
+
+const validSizingBounds = Schema.makeFilter(
+  ({ min, max }: { readonly min: number | null; readonly max: number | null }) =>
+    min === null || max === null || min <= max,
+);
+
+const sizing = Schema.Union([
+  Schema.Struct({
+    mode: Schema.Literals(["fixed", "hug", "fill"]),
+    ...sizingBounds,
+  }).check(validSizingBounds),
+  Schema.Struct({
+    mode: Schema.Literal("relative"),
+    percent: spacing,
+    ...sizingBounds,
+  }).check(validSizingBounds),
+]);
+
+/** Sizing rule for one axis of a layer, including optional min/max pixel limits. */
+export type LayerSizing = typeof sizing.Type;
+
+/** Supported sizing modes along one axis of a layer. */
+export type SizingMode = LayerSizing["mode"];
 
 /** The ID also forms the suffix of a CSS custom property. */
 const tokenId = Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/));
@@ -112,8 +136,6 @@ export const Breakpoint = Schema.Struct({
 export type Breakpoint = typeof Breakpoint.Type;
 
 const opacity = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
-
-const spacing = Schema.Finite.check(Schema.isGreaterThanOrEqualTo(0));
 
 /** Furthest percentage a gradient stop or center can lie from its box. */
 export const gradientReach = 1_000_000;
@@ -818,9 +840,25 @@ const textLayout = {
   verticalAlign: Schema.optionalKey(Schema.Literals(verticalAligns)),
 };
 
-const pin = Schema.Literals(["start", "center", "end", "stretch"]);
+const pin = Schema.Literals(["start", "center", "end", "stretch", "scale"]);
 
-const pins = Schema.Struct({ horizontal: pin, vertical: pin });
+/** Free space before and after a layer, in percent of its parent's inner size. */
+const shares = Schema.Struct({ start: Schema.Finite, end: Schema.Finite });
+
+const pins = Schema.Struct({
+  horizontal: pin,
+  vertical: pin,
+  /**
+   * What each "scale" pin keeps. The pixel box is only the size it had when last saved. Older files
+   * have no shares, so the box in its parent gives them.
+   */
+  shares: Schema.optionalKey(
+    Schema.Struct({
+      horizontal: Schema.optionalKey(shares),
+      vertical: Schema.optionalKey(shares),
+    }),
+  ),
+});
 
 const packing = Schema.Literals([
   "start",
@@ -1208,6 +1246,9 @@ export function numberValue(layer: Layer, property: NumberProperty): number | un
       return flow?.wrap?.enabled === true ? flow.wrap.gap : undefined;
     case "width":
     case "height":
+      if (layer.pins?.[property === "width" ? "horizontal" : "vertical"] === "scale")
+        return undefined;
+
       return (layer[property === "width" ? "widthSizing" : "heightSizing"]?.mode ?? "fixed") ===
         "fixed"
         ? layer[property]
@@ -1436,6 +1477,12 @@ export function validTree(doc: Pick<Sheet, "layers">) {
       return false;
 
     if (layer.parent === null && layer.pins != null) return false;
+
+    if (
+      layer.parent === null &&
+      (layer.widthSizing?.mode === "relative" || layer.heightSizing?.mode === "relative")
+    )
+      return false;
 
     if (
       layer.kind !== "Text" &&

@@ -1,10 +1,10 @@
-import { Effect, Schema } from "effect";
+import { Effect, MutableRef, Schema } from "effect";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
-import type { Sheet } from "@draftroom/core";
+import { commit, type Command, type Sheet, type Shown } from "@draftroom/core";
 import { indexScene, type Scene } from "./geometry.ts";
 import { renderTree } from "./render-tree.tsx";
-import { emptiedStacks, keepEmptiedStacks } from "./stack-size.ts";
+import { keepEmptiedStacks } from "./stack-size.ts";
 
 /** CSS and geometry from one canvas render. DOM references live only inside the request scope. */
 export type MeasuredSheet = {
@@ -76,9 +76,8 @@ function isWhole(stage: HTMLElement) {
   return stage.querySelector("[data-culled]") === null;
 }
 
-/** Measure at once for an edit that cannot wait. Fonts that are still loading count as missing. */
-export function measureNow(sheet: Sheet, stage: HTMLElement | undefined): Scene {
-  if (stage === undefined || isWhole(stage)) return indexScene(sheet, stage);
+/** Measure layers that are not on the canvas. Fonts that are still loading count as missing. */
+export function measureOffscreen(sheet: Sheet): Scene {
   const { host, root } = attach();
 
   try {
@@ -89,6 +88,11 @@ export function measureNow(sheet: Sheet, stage: HTMLElement | undefined): Scene 
     root.unmount();
     host.remove();
   }
+}
+
+/** Measure at once for an edit that cannot wait. Without a canvas the stored sizes count. */
+export function measureNow(sheet: Sheet, stage: HTMLElement | undefined): Scene {
+  return stage === undefined || isWhole(stage) ? indexScene(sheet, stage) : measureOffscreen(sheet);
 }
 
 /** Read the active canvas in place or mount an inert copy when inactive or partially culled. */
@@ -114,14 +118,44 @@ export const measureSheet = Effect.fn("sheet.measure")(function* (
   });
 });
 
-/** Measure the page only when an edit empties a fitted stack. */
-export const keepMeasuredStacks = Effect.fn("sheet.keepMeasuredStacks")(function* (
-  before: Sheet,
-  after: Sheet,
+/**
+ * Run an edit that can need the sizes on screen. Most edits do not, so the page is measured, and the
+ * edit run again, only after it asked for them.
+ */
+export const withShown = Effect.fn("sheet.withShown")(function* <A, E, R>(
+  sheet: Sheet,
+  stage: HTMLElement | undefined,
+  edit: (shown: Shown) => Effect.Effect<A, E, R>,
+) {
+  const asked = MutableRef.make(false);
+
+  const draft = yield* edit(() => {
+    MutableRef.set(asked, true);
+
+    return new Map();
+  });
+
+  if (!MutableRef.get(asked)) return draft;
+  const { scene } = yield* Effect.scoped(measureSheet(sheet, stage));
+
+  return yield* edit(() => scene.byId);
+});
+
+/** Commit edits to one page with its layers as they are on screen. */
+export const commitShown = Effect.fn("sheet.commitShown")(function* (
+  sheet: Sheet,
+  commands: readonly Command[],
   stage: HTMLElement | undefined,
 ) {
-  if (emptiedStacks(before, after).length === 0) return after;
-  const { scene } = yield* Effect.scoped(measureSheet(before, stage));
+  return yield* withShown(
+    sheet,
+    stage,
+    Effect.fnUntraced(function* (shown) {
+      let next = sheet;
 
-  return keepEmptiedStacks(before, after, () => scene);
+      for (const command of commands) next = yield* commit(next, command, shown);
+
+      return keepEmptiedStacks(sheet, next, shown);
+    }),
+  );
 });

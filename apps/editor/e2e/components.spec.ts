@@ -96,7 +96,8 @@ test("linked branches follow structural edits through nested components and acro
   const second = await create(page);
   await chooseLayer(page, button(page, "Tray"), "Components");
   await button(page, "Create component").click();
-  await button(page, "Insert in frame").click();
+  await button(page, "Zoom to selection").click();
+  await button(page, "Pass").dragTo(page.locator('[data-id="tray"]'));
   await chooseLayer(page, button(page, "Tray"), "Components");
   const nested = await create(page);
   await showTab(page, "Design");
@@ -119,7 +120,7 @@ test("linked branches follow structural edits through nested components and acro
   await showTab(page, "Design");
   await addPage(page);
   await showTab(page, "Components");
-  await button(page, "Insert instance").click();
+  await button(page, "Pass").click();
   await button(page, "Go to main component").click();
   await expect(field(page, "Layer name")).toHaveValue("Pass");
   await chooseLayer(page, button(page, "Title").first(), "Components");
@@ -500,8 +501,7 @@ test("overriding instance padding or gap relayouts the instance and hug-sized pa
 
   await chooseLayer(page, button(page, "Chip"), "Components");
   await button(page, "Create component").click();
-  await chooseLayer(page, button(page, "Bar"), "Components");
-  await button(page, "Insert in frame").click();
+  await button(page, "Chip").dragTo(page.locator('[data-id="bar"]'));
 
   const barEl = page.locator('[data-id="bar"]');
   const docAfterInsert = await saved(page);
