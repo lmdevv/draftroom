@@ -1,10 +1,11 @@
 import { Predicate } from "effect";
 import { useState, type ReactNode } from "react";
-import { Component, Diamond, ArrowUpRight, Unlink, RotateCcw, Plus } from "lucide-react";
+import { Component, Hexagon, ArrowUpRight, Unlink, RotateCcw, Plus } from "lucide-react";
 import {
   ComponentPropId,
   LayerId,
   indexBranches,
+  isInstanceModified,
   variantValue,
   type Layer,
   type ComponentCommand,
@@ -320,8 +321,8 @@ function Instance({
 
   return (
     <>
-      <h2>
-        <Diamond /> {root === layer ? "Instance" : "Instance layer"}
+      <h2 className="instance-heading">
+        <Hexagon className="instance-icon" /> {root === layer ? "Instance" : "Instance layer"}
       </h2>
       <button onClick={() => focusLayer(main.id)} title={main.name}>
         <ArrowUpRight />
@@ -346,37 +347,74 @@ function Instance({
           ),
         );
       })}
-      <button
-        disabled={Object.keys(root.overrides ?? {}).length === 0 && root.variantProps === undefined}
-        onClick={() => run({ kind: "reset", id })}
-      >
+      <button disabled={!isInstanceModified(root)} onClick={() => run({ kind: "reset", id })}>
         Reset all overrides
       </button>
-      <button onClick={() => run({ kind: "detach", id })}>
-        <Unlink />
-        Detach instance
-      </button>
     </>
+  );
+}
+
+/** Header row at the top of the inspector for a selected component instance. */
+export function InstanceInspectorHeader({
+  main,
+  root,
+}: {
+  readonly main: Layer;
+  readonly root: Layer;
+}): ReactNode {
+  const modified = isInstanceModified(root);
+
+  return (
+    <section className="instance-inspector-header" aria-label="Component instance">
+      <div className="instance-header-row">
+        <span className="instance-header-title" title={main.name}>
+          <Hexagon aria-hidden="true" className="instance-icon" />
+          <span>{main.name}</span>
+        </span>
+        <div className="instance-header-actions">
+          <button
+            type="button"
+            aria-label="Detach instance"
+            title="Detach instance"
+            onClick={() => session.component({ kind: "detach", id: root.id })}
+          >
+            <Unlink aria-hidden="true" />
+          </button>
+          {modified ? (
+            <button
+              type="button"
+              aria-label="Reset instance"
+              title="Reset instance"
+              onClick={() => session.component({ kind: "reset", id: root.id })}
+            >
+              <RotateCcw aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </section>
   );
 }
 
 /** Components use the same selection, command history and ordinary style fields as other layers. */
 export function ComponentControls({ design, scene, layer, focusLayer }: Controls): ReactNode {
   const [error, setError] = useState<string>();
-  const [source, setSource] = useState<string>();
 
-  if (layer && layer.kind !== "Frame" && !layer.sourceNodeId) return null;
+  if (layer === undefined || layer.group === true) return null;
+
+  if (layer.kind !== "Frame" && !layer.sourceNodeId) return null;
   const all = design.pages.flatMap((page) => page.layers);
   const mains = all.filter((node) => node.componentId !== undefined);
-  const root = layer && ancestry(scene, layer.id).find((node) => node.instanceOf !== undefined);
-  const component = root?.instanceOf ?? layer?.componentId ?? layer?.variantOf;
+  const root = ancestry(scene, layer.id).find((node) => node.instanceOf !== undefined);
+  const component = root?.instanceOf ?? layer.componentId ?? layer.variantOf;
   const main = mains.find((node) => node.componentId === component);
-  const choices = mains.filter((item) => item !== main);
-  const selected = choices.find((item) => item.id === source) ?? choices[0];
 
   function run(command: ComponentCommand) {
     const message = session.component(command);
     setError(message);
+
+    if (message === undefined && command.kind === "promote" && layer !== undefined)
+      session.reportNotice("Created component " + layer.name + ".");
 
     if (message === undefined && (command.kind === "instantiate" || command.kind === "variant"))
       focusLayer(command.id);
@@ -393,11 +431,10 @@ export function ComponentControls({ design, scene, layer, focusLayer }: Controls
     });
   }
 
-  if ((!layer && !selected) || layer?.group) return null;
   const lookup = indexBranches(design);
 
   return (
-    <section className="component-controls" aria-label="Components">
+    <section className="component-controls components-selection" aria-label="Selected component">
       {root && main ? (
         <Instance
           main={main}
@@ -408,55 +445,32 @@ export function ComponentControls({ design, scene, layer, focusLayer }: Controls
           run={run}
           focusLayer={focusLayer}
         />
-      ) : (
+      ) : main ? (
         <>
-          {layer && main ? (
-            <>
-              <h2>
-                <Component />
-                {layer.variantOf ? "Variant" : "Main component"}
-              </h2>
-              <button className="component-primary" onClick={() => insert(layer, null)}>
-                <Diamond />
-                Create instance
-              </button>
-              {layer.variantOf ? (
-                <button onClick={() => focusLayer(main.id)}>
-                  <ArrowUpRight />
-                  Go to main component
-                </button>
-              ) : null}
-              <Definitions main={main} frame={layer} branch={lookup(main.id) ?? []} run={run} />
-            </>
-          ) : layer ? (
-            <button
-              className="component-primary"
-              onClick={() => run({ kind: "promote", id: layer.id })}
-            >
-              <Component />
-              Create component
+          <h2>
+            <Component />
+            {layer.variantOf ? "Variant" : "Main component"}
+          </h2>
+          <button className="component-primary" onClick={() => insert(layer, null)}>
+            <Hexagon />
+            Create instance
+          </button>
+          {layer.variantOf ? (
+            <button onClick={() => focusLayer(main.id)}>
+              <ArrowUpRight />
+              Go to main component
             </button>
-          ) : (
-            <h2>
-              <Component />
-              Components
-            </h2>
-          )}
-          {selected ? (
-            <>
-              <SelectField
-                label="Component"
-                value={selected.id}
-                options={choices.map((node) => ({ label: node.name, value: node.id }))}
-                onChange={setSource}
-              />
-              <button onClick={() => insert(selected, layer ?? null)}>
-                <Plus />
-                {layer ? "Insert in frame" : "Insert instance"}
-              </button>
-            </>
           ) : null}
+          <Definitions main={main} frame={layer} branch={lookup(main.id) ?? []} run={run} />
         </>
+      ) : (
+        <button
+          className="component-primary"
+          onClick={() => run({ kind: "promote", id: layer.id })}
+        >
+          <Component />
+          Create component
+        </button>
       )}
       {error !== undefined ? <p role="alert">{error}</p> : null}
     </section>

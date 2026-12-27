@@ -24,6 +24,57 @@
 .row .component-icon {
   color: var(--accent);
 }
+.component-controls h2.instance-heading,
+.row .instance-icon,
+.instance-header-title .instance-icon {
+  color: var(--instance-accent);
+}
+.instance-inspector-header {
+  padding: 12px 16px;
+}
+.instance-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.instance-header-title {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-weight: 650;
+  color: var(--instance-accent);
+}
+.instance-header-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.instance-header-title svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+.instance-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.instance-header-actions button {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  color: var(--muted);
+}
+.instance-header-actions button:hover:not(:disabled) {
+  color: #242429;
+}
+.instance-header-actions svg {
+  width: 14px;
+  height: 14px;
+}
 .component-controls svg {
   width: 15px;
   height: 15px;

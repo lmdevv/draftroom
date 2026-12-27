@@ -40,9 +40,20 @@ export function SelectionSize({
   const width = dimension(box.width, layer?.widthSizing, layer);
   const height = dimension(box.height, layer?.heightSizing, layer);
 
+  const isInstance =
+    outlines.size > 0 &&
+    [...outlines].every((selectedId) => {
+      const node = scene.byId.get(selectedId);
+
+      return (
+        node !== undefined && (node.instanceOf !== undefined || node.sourceNodeId !== undefined)
+      );
+    });
+
   return (
     <span
       data-testid="selection-size"
+      data-instance={isInstance ? "true" : undefined}
       style={{
         position: "absolute",
         pointerEvents: "none",
@@ -51,7 +62,7 @@ export function SelectionSize({
         top: pose.y + box.height / 2,
         transformOrigin: "0 0",
         transform: `rotate(${pose.rotation}deg) translateY(${box.height / 2}px) scale(${1 / zoom}) translate(-50%, 8px)`,
-        background: "#326ada",
+        background: isInstance ? "var(--instance-accent)" : "#326ada",
         color: "white",
         borderRadius: 4,
         padding: "0 6px",
