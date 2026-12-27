@@ -51,7 +51,7 @@ async function saved(page: Page) {
 }
 
 async function add(page: Page, name: string) {
-  await button(page, name).click({ modifiers: ["Shift"] });
+  await button(page, name).click({ modifiers: ["ControlOrMeta"] });
 }
 
 async function painted(page: Page) {

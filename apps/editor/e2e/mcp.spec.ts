@@ -795,7 +795,7 @@ test("MCP respects active edits, locked descendants and surviving selections", a
     expect(blocked.isError).toBe(true);
     await expect(label).toBeVisible();
     await button(page, "FORMA").click();
-    await button(page, "Orbit 2").click({ modifiers: ["Shift"] });
+    await button(page, "Orbit 2").click({ modifiers: ["ControlOrMeta"] });
     await invoke(client, "delete_nodes", { nodeIds: ["ring1"] });
     await expect(page.getByLabel("Export format")).toBeVisible();
     expect(await invoke(client, "get_selection")).toMatchObject({ selection: [{ id: "FORMA" }] });

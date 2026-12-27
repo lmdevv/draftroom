@@ -688,7 +688,7 @@ HEIC and HEIF photos import through the decoder that the browser gets from the o
 
 ## Live artwork and image tools
 
-The artwork bar creates images, GIFs and SVGs through OpenRouter, with the selection as a reference, and can compare four models at once. It can also extract colors, remove a background and vectorize. The desktop app stores the key encrypted when the system has a keyring, and otherwise keeps it until the app closes, and the development server keeps it until it stops. The key never reaches the document or the page's storage. An MCP client must name a model and the user must confirm before anything is charged. The bar offers only shapes that every chosen model supports. If the target image changed or is gone when a paid result arrives, the result becomes a new layer. The same happens when the layer holds several copies of the image and its fills changed. Opening another file or losing edit access meanwhile still discards it. If OpenRouter's model list cannot be loaded, Draftroom assumes that every model supports all seven shapes. [Browser tests](../apps/editor/e2e/live-artwork.spec.ts) and [server tests](../apps/editor/server/openrouter.test.ts) use a local stand-in. No live request has been made.
+The artwork bar creates images, GIFs and SVGs through OpenRouter, with the selection as a reference, and can compare four models at once. It can also extract colors, remove a background and vectorize. The desktop app stores the key encrypted when the system has a keyring, and otherwise keeps it until the app closes, and the development server keeps it until it stops. The key never reaches the document or the page's storage. An MCP client must name a model and the user must confirm before anything is charged. The bar offers only shapes that every chosen model supports. If the target image changed or is gone when a paid result arrives, the result becomes a new layer. The same happens when the layer holds several copies of the image and its fills changed. Opening another file or losing edit access meanwhile still discards it. If OpenRouter's model list cannot be loaded, Draftroom assumes that every model supports all seven shapes. [Browser tests](../apps/editor/e2e/live-artwork.spec.ts) and [server tests](../apps/editor/server/openrouter.test.ts) use a local stand-in.
 
 ## Editing several layers and number fields
 
@@ -714,11 +714,15 @@ Gradients mix in sRGB, OKLAB or OKLCH and have midpoints, radial sizes and even 
 
 A layer keeps a list of exports, each with a format, a size and a file suffix, and one button or Shift+Command+E writes them all. The desktop app asks once for a folder and never replaces a file in it. In a shared file the whole list is one value: if two people change it at the same moment, the later change wins, as with shadows and filters. Tests cover [gradients](../apps/editor/e2e/gradients.spec.ts), [baselines](../apps/editor/e2e/flow.spec.ts), [saved exports](../apps/editor/e2e/export-list.spec.ts), [PDF colors](../apps/editor/e2e/mcp-pdf.spec.ts) and [the desktop folder](../apps/editor/e2e/desktop.spec.ts).
 
+## Copies, names and frames measured in Paper
+
+Pasted copies now land where Paper puts them: on the original, in the middle of a frame or the view, or beside a copied artboard. Shift+click in Layers adds a range and Ctrl or Command with a click toggles a row. A text layer is named after its words, and it grows from its aligned edge while someone types. Shift+F turns a plain rectangle into a frame. The reports on [the clipboard and layer list](comparisons/2026-12-27-clipboard-and-layer-list.md) and [text, sizing and the inspector](comparisons/2026-12-27-text-sizing-and-inspector.md) list the measurements and what stays different. Tests cover [the clipboard](../apps/editor/e2e/clipboard.spec.ts), [selection](../apps/editor/e2e/selection.spec.ts), [text and frames](../apps/editor/e2e/paper-behavior.spec.ts) and [names](../packages/core/src/text-names.test.ts).
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
 
-1. Close the gaps that the audit found on 2026-12-27: component overrides, theme token types and the missing MCP tools. See [the gap audit](gap-audit.md).
+1. Close the gaps that the audit found on 2026-12-27: component overrides, theme token types, the missing MCP tools, short copied code, a blend mode for each fill, hidden border sides, relative sizes and stretch pins. See [the gap audit](gap-audit.md).
 2. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
 
 On 2026-12-26 the owner decided that selection changes stay out of undo, that different quick edits stay separate steps, and that the current defaults stay: agent sign-ins do not expire, Google Fonts are on, new files use version 2 and the desktop app recognizes approved agents by name.

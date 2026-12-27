@@ -711,7 +711,7 @@ export type Command =
   | {
       readonly kind: "shape";
       readonly ids: ReadonlySet<LayerId>;
-      readonly layerKind: "Rectangle" | "Ellipse";
+      readonly layerKind: "Rectangle" | "Ellipse" | "Frame";
     }
   | {
       readonly kind: "change";
@@ -1068,6 +1068,30 @@ function ungroup(doc: Sheet, { ids, placements }: Extract<Command, { kind: "ungr
   return { ...doc, layers };
 }
 
+/** Names a text layer after its first words, on one line. */
+export function nameFromText(text: string): string {
+  const line = text.replaceAll(/\s+/g, " ").trim();
+  const letters = Array.from(line);
+
+  if (letters.length === 0) return "Text";
+
+  return letters.length > 20 ? letters.slice(0, 20).join("") + "…" : line;
+}
+
+/** A text layer that nobody has renamed keeps the name of its words. */
+function followText(layer: Layer, edit: Patch): Patch {
+  if (
+    layer.kind !== "Text" ||
+    edit.text === undefined ||
+    edit.name !== undefined ||
+    layer.sourceNodeId !== undefined ||
+    (layer.name !== "Text" && layer.name !== nameFromText(layer.text))
+  )
+    return edit;
+
+  return { ...edit, name: nameFromText(edit.text) };
+}
+
 /** Computes the next document for both interactive previews and validated commits. */
 export function apply(doc: Sheet, command: Command): Sheet {
   switch (command.kind) {
@@ -1117,7 +1141,7 @@ export function apply(doc: Sheet, command: Command): Sheet {
           )
             return layer;
 
-          if (layer.kind === "Ellipse")
+          if (layer.kind === "Ellipse" && command.layerKind === "Rectangle")
             return {
               ...Struct.omit(layer, ["rectangleCorners"]),
               kind: "Rectangle",
@@ -1125,6 +1149,14 @@ export function apply(doc: Sheet, command: Command): Sheet {
             };
 
           if (layer.kind !== "Rectangle") return layer;
+
+          if (command.layerKind === "Frame")
+            return {
+              ...layer,
+              kind: "Frame",
+              overflow: "visible",
+              name: layer.name === "Rectangle" ? "Frame" : layer.name,
+            };
 
           return Predicate.isNumber(layer.radius)
             ? { ...layer, kind: "Ellipse" }
@@ -1137,9 +1169,10 @@ export function apply(doc: Sheet, command: Command): Sheet {
       const changed = {
         ...doc,
         layers: updateLayers(doc.layers, (layer) => {
-          const edit = command.edits.get(layer.id);
+          const own = command.edits.get(layer.id);
 
-          if (edit === undefined) return layer;
+          if (own === undefined) return layer;
+          const edit = followText(layer, own);
 
           if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
             return { ...layer, ...edit, runs: applyTextEdit(layer.text, edit.text, layer.runs) };

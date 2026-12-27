@@ -153,7 +153,9 @@ test("lists distinct colors with layer counts and updates every use in one undo 
 
   // Multi-selection also displays Selection colors with exact layer count.
   await page.getByRole("button", { name: "Swatch", exact: true }).click();
-  await page.getByRole("button", { name: "Grad", exact: true }).click({ modifiers: ["Shift"] });
+  await page
+    .getByRole("button", { name: "Grad", exact: true })
+    .click({ modifiers: ["ControlOrMeta"] });
   await expect(page.locator('[data-selection-color="#6346ed"] .selection-color-count')).toHaveText(
     "2",
   );

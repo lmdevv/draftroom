@@ -69,7 +69,7 @@ Use the alignment buttons in the inspector or hold Alt or Option and press A, W,
 
 Select three or more layers and press Control+Alt+H or Control+Alt+V to make the horizontal or vertical gaps equal. On Mac use Control+Option. The two outside layers stay put. For heavy overlap, the editor spaces the leading edges evenly to preserve layer order. It skips locked layers, hidden layers and children positioned by flex layout.
 
-Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. Alt+Shift+A removes flex or grid layout and keeps the current positions. Use Show fill in the inspector to add a background.
+Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. On one plain rectangle, Shift+F turns it into a frame. Ctrl or Command with Alt+G always adds a frame around the selection. Alt+Shift+A removes flex or grid layout and keeps the current positions. Use Show fill in the inspector to add a background.
 
 Turn on **Wrap lines** in Frame layout to move overflowing children to another row or column. Set **Row gap** and **Column gap** separately. **Pack lines** distributes the lines across the available space. Drag an item to reorder it across lines or hold Alt or Option while dragging to place a copy. Pinned children stay out of the flow.
 
@@ -109,7 +109,7 @@ Use **+** beside **Pages** to add a page. Double-click a page name to rename it.
 
 Switching pages clears the selection and restores the last pan and zoom for that page during this session.
 
-Use Ctrl or Command with **C**, **X**, **V** or **D** to copy, cut, paste or duplicate selected layers. Right-click a layer on the canvas or in **Layers** for these and other commands, or press Shift+F10. An unselected layer is selected first, and a multiple selection stays selected. Select a different frame to paste inside it, or clear the selection to paste at the center of the view. Each paste creates independent layers with fresh IDs.
+Use Ctrl or Command with **C**, **X**, **V** or **D** to copy, cut, paste or duplicate selected layers. Right-click a layer on the canvas or in **Layers** for these and other commands, or press Shift+F10. An unselected layer is selected first, and a multiple selection stays selected. Select a different frame to paste inside it. A copy that stays beside its original covers it exactly, and a copied artboard goes to the next free place on its right. Any other copy goes to the middle of the frame or the view. In **Layers**, Shift+click adds a range of rows and Ctrl or Command with a click toggles one. Each paste creates independent layers with fresh IDs.
 
 Use Ctrl or Command with **Shift+V** to paste on top or **Shift+R** to replace. Both commands are also in the right-click menu. Each selected branch gets its own copy. A locked or hidden child blocks the entire replacement. Undo reverses all the copies together.
 

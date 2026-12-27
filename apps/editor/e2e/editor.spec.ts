@@ -322,7 +322,7 @@ test("fit selection frames nested rotated siblings without changing the file or 
   const left = page.locator('[data-name="09—12 OCT"]');
   const right = page.locator('[data-name="PORTO, PT"]');
   await button(page, "09—12 OCT").click();
-  await button(page, "PORTO, PT").click({ modifiers: ["Shift"] });
+  await button(page, "PORTO, PT").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Shift+2");
   await expect(button(page, "Actual size")).not.toHaveText("100%");
   const first = await box(left);

@@ -123,7 +123,8 @@ async function saved(page: Page) {
 
 const field = (page: Page, name: string) => page.getByLabel(name, { exact: true });
 
-const extend = (page: Page, name: string) => button(page, name).click({ modifiers: ["Shift"] });
+const extend = (page: Page, name: string) =>
+  button(page, name).click({ modifiers: ["ControlOrMeta"] });
 
 async function enter(page: Page, name: string, value: string) {
   const input = field(page, name);

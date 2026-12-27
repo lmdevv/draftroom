@@ -164,7 +164,7 @@ test.describe("multiplayer collaboration and live presence", () => {
       await page.getByRole("button", { name: "Card A", exact: true }).click();
       await page
         .getByRole("button", { name: "Card B", exact: true })
-        .click({ modifiers: ["Shift"] });
+        .click({ modifiers: ["ControlOrMeta"] });
       await peer.getByRole("button", { name: "Card B", exact: true }).click();
       const x = page.getByLabel("x", { exact: true });
       const height = peer.getByLabel("height", { exact: true });

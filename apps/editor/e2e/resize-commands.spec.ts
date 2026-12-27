@@ -194,9 +194,9 @@ test("multiple flow items share fill space, keep limits and leave a root and a l
   ]);
   const before = await saved(page);
   await button(page, "Destination").click();
-  await button(page, "Pass").click({ modifiers: ["Shift"] });
-  await button(page, "Punch").click({ modifiers: ["Shift"] });
-  await button(page, "Stub").click({ modifiers: ["Shift"] });
+  await button(page, "Pass").click({ modifiers: ["ControlOrMeta"] });
+  await button(page, "Punch").click({ modifiers: ["ControlOrMeta"] });
+  await button(page, "Stub").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Meta+Alt+Shift+f");
   expect(await box(node(page, "title"))).toMatchObject({ width: 120, height: 180 });
   expect(await box(node(page, "mark"))).toMatchObject({ width: 204, height: 180 });
@@ -336,7 +336,7 @@ test("fitting a freeform frame uses the measured size of live text and skips its
   const title = node(page, "title");
   const a = await box(title);
   await button(page, "Ticket").click();
-  await button(page, "Destination").click({ modifiers: ["Shift"] });
+  await button(page, "Destination").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press(fit);
   const frame = await box(node(page, "card"));
   expect(frame.width).toBeCloseTo(a.width + 8, 1);

@@ -37,6 +37,7 @@ import {
   type PasteMode,
   editableRoots,
   activePage,
+  type Box,
   applyPatch,
   buildUndoPatch,
   captureUndoEntry,
@@ -723,10 +724,13 @@ const placeImages = Effect.fn("document.images")(function* (
               ? existing.fit
               : first.fill.fit;
 
-          edits.set(
-            layer.id,
-            paintPatch(layer, target.index, { fill: { ...first.fill, fit }, fillEnabled: true }),
-          );
+          const patch = paintPatch(layer, target.index, {
+            fill: { ...first.fill, fit },
+            fillEnabled: true,
+          });
+
+          // A layer that nobody has named takes the name of its picture.
+          edits.set(layer.id, layer.name === layer.kind ? { ...patch, name: first.name } : patch);
         }
 
         command = { kind: "change", edits };
@@ -977,7 +981,7 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
   input: LayerSource,
   scene: Scene,
   selection: readonly Layer[],
-  center: Point,
+  view: Box,
   fresh: () => LayerId,
 ) {
   const target = yield* SubscriptionRef.get(state);
@@ -992,7 +996,8 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
           fileKey: null,
         };
 
-  const { layers, roots } = placeBranches(imported.layers, scene, selection, center, fresh);
+  const placed = placeBranches(imported.layers, scene, selection, view, fresh);
+  const { layers, roots, before } = placed;
   const remapped = remapMissingFigmaImages(imported.layers, layers, imported.missingImages);
 
   const pendingImages: PendingFigmaImages | null =
@@ -1006,7 +1011,7 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
         current.sheet !== target.sheet
       )
         return yield* new StaleDocument();
-      const sheet = yield* commit(current.sheet, { kind: "add", layers });
+      const sheet = yield* commit(current.sheet, { kind: "add", layers, before });
       const next = yield* replace(current, sheet);
       const outcome: PasteOutcome = { roots, pendingImages };
 
@@ -1544,11 +1549,11 @@ export const session = {
     input: LayerSource,
     scene: Scene,
     selection: readonly Layer[],
-    center: Point,
+    view: Box,
     fresh: () => LayerId,
   ) =>
     Effect.runPromise(
-      pasteLayers(input, scene, selection, center, fresh).pipe(
+      pasteLayers(input, scene, selection, view, fresh).pipe(
         Effect.catchTags({
           StaleDocument: () => report("Page changed. Paste again."),
           FigmaClipboardError: (error) => report(error.reason),

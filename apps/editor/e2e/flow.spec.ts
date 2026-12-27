@@ -386,10 +386,10 @@ test("clip shortcut skips protected and non-frame roots in a single undoable edi
   await open(page, { ...art, layers: [frame, card, strip, sealed, chip] });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const contents = (id: string) => page.locator('[data-id="' + id + '"] > .contents');
-  await button("Card").click({ modifiers: ["Shift"] });
-  await button("Strip").click({ modifiers: ["Shift"] });
-  await button("Sealed").click({ modifiers: ["Shift"] });
-  await button("Chip").click({ modifiers: ["Shift"] });
+  await button("Card").click({ modifiers: ["ControlOrMeta"] });
+  await button("Strip").click({ modifiers: ["ControlOrMeta"] });
+  await button("Sealed").click({ modifiers: ["ControlOrMeta"] });
+  await button("Chip").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Alt+c");
   await expect(contents("board")).toHaveCSS("overflow", "visible");
   await expect(contents("card")).toHaveCSS("overflow", "hidden");
@@ -618,14 +618,14 @@ test("Align changes grids, alone and together with rows and columns", async ({ p
   await align.selectOption("last baseline");
   await css("grid", "last baseline");
 
-  await pick("Row frame").click({ modifiers: ["Shift"] });
+  await pick("Row frame").click({ modifiers: ["ControlOrMeta"] });
   await expect(align.locator("option:checked")).toHaveText("–");
   await align.selectOption("center");
   await css("grid", "center");
   await css("row", "center");
 
   // A column cannot hold baseline, so it stays as it is.
-  await pick("Column frame").click({ modifiers: ["Shift"] });
+  await pick("Column frame").click({ modifiers: ["ControlOrMeta"] });
   await align.selectOption("baseline");
   await css("grid", "baseline");
   await css("row", "baseline");

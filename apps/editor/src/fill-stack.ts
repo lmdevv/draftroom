@@ -1,8 +1,13 @@
 import { orderedFills, primaryIndex, type Layer, type Patch } from "@draftroom/core";
-import { Equal, Struct } from "effect";
+import { Equal, Predicate, Struct } from "effect";
 import { changeFill } from "./gradients.ts";
 
 export { orderedFills, primaryIndex } from "@draftroom/core";
+
+/** Whether any paint of the layer is a picture. */
+export function hasImage(layer: Layer) {
+  return orderedFills(layer).some(({ fill }) => !Predicate.isString(fill) && fill.kind === "image");
+}
 
 /** Present the requested row to single-paint tools without moving its document binding. */
 export function paintLayer(layer: Layer, index: number | undefined): Layer {

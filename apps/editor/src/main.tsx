@@ -1,4 +1,11 @@
-import { paintEditsAt, paintRow, paintLayer, primaryIndex, orderedFills } from "./fill-stack.ts";
+import {
+  hasImage,
+  paintEditsAt,
+  paintRow,
+  paintLayer,
+  primaryIndex,
+  orderedFills,
+} from "./fill-stack.ts";
 import { Effect, Predicate, Result } from "effect";
 import { ArtworkBar } from "./artwork-bar.tsx";
 import { type GenerateHandle, GeneratePanel } from "./generate-panel.tsx";
@@ -78,6 +85,7 @@ import {
   type Point,
   type ShaderKind,
   canDissolve,
+  type Box,
 } from "@draftroom/core";
 import { ShaderMenu } from "./shader-menu.tsx";
 import { Eyedropper, type SampleRequest, type SampleTarget } from "./eyedropper.tsx";
@@ -124,7 +132,15 @@ import {
   indexScene,
   type Scene,
 } from "./geometry.ts";
-import { arrowEdits, clippingEdits, flowStep, navigate, protectionEdits } from "./selection.ts";
+import {
+  arrowEdits,
+  clippingEdits,
+  flowStep,
+  navigate,
+  protectionEdits,
+  type RowClick,
+  rowSelection,
+} from "./selection.ts";
 import { Inspector, Layers, Toolbar, type SizingMode, type Tool } from "./panels.tsx";
 import { arrangementEdits, type Arrangement } from "./arrange.ts";
 import { orderRoom } from "./stack-controls.tsx";
@@ -786,21 +802,14 @@ function Editor() {
     choose("Select");
   }
 
-  const select = useCallback((layer: Layer, extend: boolean) => {
-    setSelection((current) => {
-      const next = new Set(extend ? current : []);
-
-      if (next.has(layer.id)) next.delete(layer.id);
-      else next.add(layer.id);
-
-      return next;
-    });
+  function select(layer: Layer) {
+    setSelection(new Set([layer.id]));
     choose("Select");
-  }, []);
+  }
 
   function jump(layer: Layer) {
     if (hasActiveGesture() || sample !== null) return;
-    select(layer, false);
+    select(layer);
     center(new Set([layer.id]));
   }
 
@@ -943,6 +952,18 @@ function Editor() {
   const page = design.activePageId;
   const emptyFolds = useMemo(() => new Set<LayerId>(), []);
   const folded = folds.get(page) ?? emptyFolds;
+
+  const clickedRow = useRef<LayerId | null>(null);
+
+  const selectRow = useCallback(
+    ({ id }: Layer, click: RowClick) => {
+      const anchor = clickedRow.current;
+      clickedRow.current = id;
+      setSelection((current) => rowSelection(tree, current, { id, click, anchor }, folded));
+      choose("Select");
+    },
+    [tree, folded],
+  );
 
   const toggleFold = useCallback((id: LayerId) => fold({ kind: "toggle", page, id }), [page]);
   const allClosed = tree.children.keys().every((id) => id === null || folded.has(id));
@@ -1332,6 +1353,19 @@ function Editor() {
     choose("Select");
   }
 
+  /** One plain rectangle becomes the frame. Pictures and other layers go inside a new one. */
+  function makeFrame() {
+    if (
+      members.length === 1 &&
+      first?.kind === "Rectangle" &&
+      first.sourceNodeId === undefined &&
+      !hasImage(first)
+    ) {
+      session.dispatch({ kind: "shape", ids: new Set([first.id]), layerKind: "Frame" });
+      choose("Select");
+    } else wrap("frame");
+  }
+
   function removeLayout() {
     if (!canRemoveLayout || first === undefined) return;
     const scene = indexScene(sheet, main.current ?? undefined);
@@ -1598,9 +1632,9 @@ function Editor() {
     source: LayerSource,
     scene: Scene,
     selectedMembers: readonly Layer[],
-    at: { readonly x: number; readonly y: number },
+    view: Box,
   ) {
-    const outcome = await session.pasteLayers(source, scene, selectedMembers, at, fresh);
+    const outcome = await session.pasteLayers(source, scene, selectedMembers, view, fresh);
 
     if (outcome === undefined) return;
     selectPasted(outcome.roots);
@@ -1679,8 +1713,10 @@ function Editor() {
 
     if (source.format === "native" || source.format === "figma") {
       if (selection.size > 0 && members.length === 0) return true;
-      const at = toWorld(camera, { x: stage.clientWidth / 2, y: stage.clientHeight / 2 });
-      void pasteBranchesFromClipboard(source, indexScene(sheet, stage), members, at);
+      const { x, y } = toWorld(camera, { x: 0, y: 0 });
+      const end = toWorld(camera, { x: stage.clientWidth, y: stage.clientHeight });
+      const view = { x, y, width: end.x - x, height: end.y - y };
+      void pasteBranchesFromClipboard(source, indexScene(sheet, stage), members, view);
 
       return true;
     }
@@ -2086,6 +2122,7 @@ function Editor() {
     "distribute-vertical": align("distribute-vertical"),
 
     "frame-selection": { run: idle(() => wrap("frame")), enabled: () => canWrap },
+    "make-frame": { run: idle(makeFrame), enabled: () => canWrap },
     "wrap-flex": { run: idle(() => wrap("flex")), enabled: () => canWrap },
     "remove-flex": { run: idle(removeLayout), enabled: () => canRemoveLayout },
     group: { run: idle(() => wrap("group")), enabled: () => canGroup },
@@ -2196,7 +2233,7 @@ function Editor() {
     if (row !== null && rowLayer !== undefined) {
       const box = row.getBoundingClientRect();
 
-      if (!selection.has(rowLayer.id)) select(rowLayer, false);
+      if (!selection.has(rowLayer.id)) select(rowLayer);
       setMenu({ kind: "tree", anchor: { x: box.left + 24, y: box.bottom } });
 
       return;
@@ -2936,7 +2973,7 @@ function Editor() {
                 toggleFold={toggleFold}
                 scene={tree}
                 selected={marked ?? selection}
-                select={select}
+                select={selectRow}
                 reparent={reparent}
                 openMenu={openTreeMenu}
               />

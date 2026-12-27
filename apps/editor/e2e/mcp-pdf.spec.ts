@@ -252,7 +252,7 @@ test("Atlas exports vector PDFs in canvas and request order with selectable text
 }, info) => {
   await openAtlas(page);
   await button(page, "Sage").click();
-  await button(page, "Elm").click({ modifiers: ["Shift"] });
+  await button(page, "Elm").click({ modifiers: ["ControlOrMeta"] });
   const { client } = await enable(page);
 
   try {

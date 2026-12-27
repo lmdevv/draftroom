@@ -198,7 +198,7 @@ test("a rotated parent uses its local pixel axes at fractional zoom", async ({ p
 test("snapping a selection keeps fractional distances between siblings", async ({ page }) => {
   await open(page);
   await button(page, "Tile").click();
-  await button(page, "Stamp").click({ modifiers: ["Shift"] });
+  await button(page, "Stamp").click({ modifiers: ["ControlOrMeta"] });
   await drag(page, page.locator('[data-id="tile"]'), 6, 5);
   const layers = await saved(page);
   expect(layers[1]).toMatchObject({ x: 11, y: 10 });
@@ -229,7 +229,7 @@ test("selected layers in different frames travel together across rotated axes", 
   ];
 
   await fitPair(page, { ...sample, layers });
-  await button(page, "Stamp").click({ modifiers: ["Shift"] });
+  await button(page, "Stamp").click({ modifiers: ["ControlOrMeta"] });
   const block = page.locator('[data-id="tile"]');
   const mark = page.locator('[data-id="stamp"]');
   const start = await box(block);

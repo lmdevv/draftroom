@@ -308,7 +308,7 @@ test("nudges of different layers never share an undo step", async ({ page }) => 
   await row("a b").click();
   await page.keyboard.press("ArrowRight");
   await row("a").click();
-  await row("b").click({ modifiers: ["Shift"] });
+  await row("b").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Control+z");
   await row("a b").click();
@@ -332,4 +332,68 @@ test("selections are not undo steps, and different quick edits undo one at a tim
   await expect(field(page, "x")).toHaveValue("1");
   await page.keyboard.press("Control+z");
   await expect(field(page, "x")).toHaveValue("0");
+});
+
+test("text grows away from the side it is aligned to and names its own layer", async ({
+  page,
+}, info) => {
+  const inline = page.getByRole("textbox", { name: "Edit on canvas" });
+  const text = layers(page);
+
+  async function edges() {
+    const box = await text.boundingBox();
+
+    if (box === null) throw new Error("Missing text");
+
+    return { left: box.x, middle: box.x + box.width / 2, right: box.x + box.width };
+  }
+
+  async function type(words: string) {
+    await page.keyboard.press("Enter");
+    await inline.fill(words);
+    const typing = await edges();
+    await inline.press("Escape");
+    await expect(inline).toHaveCount(0);
+    // Nothing jumps when the edit is committed.
+    const { left, right } = await edges();
+    expect(left).toBeCloseTo(typing.left, 1);
+    expect(right).toBeCloseTo(typing.right, 1);
+  }
+
+  async function staysPut(align: string, side: "left" | "middle" | "right") {
+    await page.getByLabel("Text align", { exact: true }).selectOption(align);
+    await page.getByTestId("canvas").focus();
+    const start = await edges();
+    await type("The night ferry leaves at ten");
+    expect((await edges())[side]).toBeCloseTo(start[side], 1);
+    await type("Pier");
+    expect((await edges())[side]).toBeCloseTo(start[side], 1);
+  }
+
+  await page.keyboard.press("t");
+  await page.mouse.click(600, 300);
+  await inline.fill("Pier");
+  await inline.press("Escape");
+  await expect(page.getByRole("button", { name: "Pier", exact: true })).toBeVisible();
+
+  await staysPut("left", "left");
+  await staysPut("center", "middle");
+  await staysPut("right", "right");
+  await type("The night ferry leaves at ten");
+  await expect(page.getByRole("button", { name: "The night ferry leav…" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("text-names.png") });
+});
+
+test("Shift+F turns one rectangle into a frame and wraps anything else", async ({ page }) => {
+  await draw(page, "r", [500, 300], [580, 360]);
+  const id = await layers(page).getAttribute("data-id");
+  await page.keyboard.press("Shift+f");
+  await expect(layers(page)).toHaveCount(1);
+  await expect(layers(page)).toHaveAttribute("data-kind", "Frame");
+  expect(await layers(page).getAttribute("data-id")).toBe(id);
+  await page.keyboard.press("Shift+f");
+  await expect(layers(page)).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  await expect(layers(page)).toHaveAttribute("data-kind", "Rectangle");
 });

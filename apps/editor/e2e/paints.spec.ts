@@ -130,8 +130,8 @@ test("mixed selections skip locked layers and undo together while focused fields
   await input.press("Shift+X");
   await expect(input).toHaveValue("X");
   await input.press("Escape");
-  await button(page, "Sun").click({ modifiers: ["Shift"] });
-  await button(page, "Edge").click({ modifiers: ["Shift"] });
+  await button(page, "Sun").click({ modifiers: ["ControlOrMeta"] });
+  await button(page, "Edge").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.down("Shift");
   await page.keyboard.down("x");
   await page.keyboard.down("x");

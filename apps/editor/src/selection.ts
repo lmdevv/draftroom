@@ -109,6 +109,63 @@ export function isArtboardBody(scene: Scene, layer: Layer, selection: ReadonlySe
   );
 }
 
+/** The rows the layer list shows, from top to bottom. */
+function visibleRows(scene: Scene, folded: ReadonlySet<LayerId>) {
+  const rows: LayerId[] = [];
+  const stack = [...(scene.children.get(null) ?? [])].toReversed();
+
+  for (let row = stack.pop(); row !== undefined; row = stack.pop()) {
+    rows.push(row.id);
+
+    if (!folded.has(row.id))
+      for (const child of (scene.children.get(row.id) ?? []).toReversed()) stack.push(child);
+  }
+
+  return rows;
+}
+
+/** What a click on a layer row does: select it alone, toggle it, or add the rows up to it. */
+export type RowClick = "only" | "toggle" | "range";
+
+/**
+ * A range starts at the last clicked row that is still selected, and only ever adds rows.
+ * A layer inside a selected frame is left out, because the frame already carries it.
+ */
+export function rowSelection(
+  scene: Scene,
+  selection: ReadonlySet<LayerId>,
+  { id, click, anchor }: { id: LayerId; click: RowClick; anchor: LayerId | null },
+  folded: ReadonlySet<LayerId>,
+) {
+  if (click === "only") return new Set([id]);
+  const next = new Set(selection);
+
+  if (click === "toggle") {
+    if (!next.delete(id)) next.add(id);
+  } else {
+    const rows = visibleRows(scene, folded);
+
+    const from =
+      anchor !== null && selection.has(anchor)
+        ? anchor
+        : [...selection].findLast((item) => rows.includes(item));
+
+    const start = from === undefined ? 0 : Math.max(rows.indexOf(from), 0);
+    const end = rows.indexOf(id);
+
+    for (const row of rows.slice(Math.min(start, end), Math.max(start, end) + 1)) next.add(row);
+  }
+
+  return new Set(
+    [...next].filter(
+      (item) =>
+        !ancestry(scene, scene.byId.get(item)?.parent ?? null).some((parent) =>
+          next.has(parent.id),
+        ),
+    ),
+  );
+}
+
 type Navigation = "parent" | "children" | "all" | "others" | "next" | "previous";
 
 const open = (layer: Layer) => !layer.locked && !layer.hidden;

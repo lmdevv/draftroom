@@ -106,6 +106,14 @@ async function center(item: Locator) {
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
 }
 
+async function corner(item: Locator) {
+  const b = await item.boundingBox();
+
+  if (b === null) throw new Error("Missing layer bounds");
+
+  return { x: b.x, y: b.y };
+}
+
 function stamps(page: Page) {
   return node(page, "board").locator(':scope > .contents > [data-name="Stamp"]');
 }
@@ -119,7 +127,7 @@ test("paste on top repeats above the selection without disturbing sibling order"
   await page.keyboard.press("Control+Shift+v");
   const placed = stamps(page);
   await expect(placed).toHaveCount(1);
-  expect(await center(placed)).toEqual(await center(node(page, "slot")));
+  expect(await corner(placed)).toEqual(await corner(node(page, "slot")));
   await expect(outlines(page)).toHaveCount(1);
   await expect(node(page, "core")).toHaveCount(1);
   const first = await placed.getAttribute("data-id");
@@ -129,7 +137,7 @@ test("paste on top repeats above the selection without disturbing sibling order"
     "data-bounds",
     (await placed.last().getAttribute("data-id")) ?? "",
   );
-  expect(await center(placed.last())).toEqual(await center(node(page, "slot")));
+  expect(await corner(placed.last())).toEqual(await corner(node(page, "slot")));
   const twice = await layers(page);
   const siblings = twice.filter((layer) => layer.parent === board.id);
   expect(siblings.map((item) => item.name)).toEqual([
@@ -157,8 +165,8 @@ test("paste to replace honors each slot, ignores selected descendants and remove
   await open(page);
   const before = await saved(page);
   await button(page, "Square").click();
-  await button(page, "Window").click({ modifiers: ["Shift"] });
-  await button(page, "Disk").click({ modifiers: ["Shift"] });
+  await button(page, "Window").click({ modifiers: ["ControlOrMeta"] });
+  await button(page, "Disk").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Control+Shift+r");
   const placed = stamps(page);
   await expect(placed).toHaveCount(2);
@@ -169,8 +177,8 @@ test("paste to replace honors each slot, ignores selected descendants and remove
   const after = await layers(page);
   const siblings = after.filter((item) => item.parent === board.id);
   expect(siblings.map((item) => item.name)).toEqual(["Stamp", "Stamp", "Stripe"]);
-  expect(siblings[0]).toMatchObject({ x: 73, y: 88 });
-  expect(siblings[1]).toMatchObject({ x: 234, y: 88 });
+  expect(siblings[0]).toMatchObject({ x: 55, y: 70 });
+  expect(siblings[1]).toMatchObject({ x: 216, y: 70 });
   expect(after.filter((item) => item.name === "Code").map((item) => item.parent)).toEqual([
     seal.id,
     siblings[0]?.id,
@@ -202,16 +210,18 @@ test("context commands work at 125% under a rotated, scrolled frame with a borde
       el.scrollTop = el.scrollHeight;
     });
   await button(page, "Window").click();
-  const original = await center(node(page, "slot"));
   await node(page, "slot").click({ button: "right" });
   await expect(menuItem(page, "Paste on top")).toBeVisible();
   await page.screenshot({ path: info.outputPath("at-menu.png") });
   await pick(page, "Paste on top");
   const placed = stamps(page);
   await expect(placed).toHaveCount(1);
-  const over = await center(placed);
-  expect(over.x).toBeCloseTo(original.x, 1);
-  expect(over.y).toBeCloseTo(original.y, 1);
+
+  const copy = (await layers(page)).find(
+    (item) => item.parent === board.id && item.name === "Stamp",
+  );
+
+  expect(copy).toMatchObject({ x: 55, y: 344, pins: { horizontal: "end", vertical: "center" } });
   await page.screenshot({ path: info.outputPath("at-rotated.png") });
   await button(page, "Undo").click();
   await button(page, "Window").click();
@@ -220,7 +230,7 @@ test("context commands work at 125% under a rotated, scrolled frame with a borde
   await expect(placed).toHaveCount(1);
   expect(
     (await layers(page)).find((item) => item.parent === board.id && item.name === "Stamp"),
-  ).toMatchObject({ x: 73, y: 362, pins: { horizontal: "end", vertical: "center" } });
+  ).toMatchObject({ x: 55, y: 344, pins: { horizontal: "end", vertical: "center" } });
 });
 
 test("a row overlay stays out of flow while replacement occupies the target slot", async ({
@@ -238,12 +248,12 @@ test("a row overlay stays out of flow while replacement occupies the target slot
     other,
   ]);
   const before = await saved(page);
-  const at = await center(node(page, "slot"));
+  const at = await corner(node(page, "slot"));
   const next = await center(node(page, "other"));
   await button(page, "Window").click();
   await page.keyboard.press("Control+Shift+v");
   await expect(stamps(page)).toHaveCount(1);
-  expect(await center(stamps(page))).toEqual(at);
+  expect(await corner(stamps(page))).toEqual(at);
   expect(await center(node(page, "other"))).toEqual(next);
 
   const pasted = () =>
@@ -357,8 +367,8 @@ test("replacement rejects partial input and accepts the HTML clipboard rendition
   await page.keyboard.press("Control+Shift+r");
   await expect(button(page, "Badge")).toHaveAttribute("aria-pressed", "true");
   expect((await layers(page)).find((item) => item.name === "Badge")).toMatchObject({
-    x: 252,
-    y: 100,
+    x: 216,
+    y: 70,
     width: 44,
     height: 36,
     parent: board.id,
@@ -390,10 +400,12 @@ test("paste as plain text remains native while editing a layer name", async ({ p
   await expect(stamps(page)).toHaveCount(0);
 });
 
-test("two copied roots keep their relative positions around a new center", async ({ page }) => {
+test("two copied roots keep their relative positions from the corner they replace", async ({
+  page,
+}) => {
   await open(page);
   await button(page, "Square").click();
-  await button(page, "Window").click({ modifiers: ["Shift"] });
+  await button(page, "Window").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Control+c");
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain("Square");
   await button(page, "Stamp").click();
@@ -401,8 +413,8 @@ test("two copied roots keep their relative positions around a new center", async
   await expect(node(page, "seal")).toHaveCount(0);
   const roots = (await layers(page)).filter((item) => item.parent === null);
   expect(roots.map((item) => item.name)).toEqual(["Window", "Square", "Postcard"]);
-  expect(roots[0]).toMatchObject({ x: -98.5, y: 47 });
-  expect(roots[1]).toMatchObject({ x: 62.5, y: 47 });
+  expect(roots[0]).toMatchObject({ x: 0, y: 65 });
+  expect(roots[1]).toMatchObject({ x: 161, y: 65 });
   await expect(outlines(page)).toHaveCount(2);
 });
 
@@ -412,7 +424,7 @@ test("protected content blocks the entire replacement but allows a sibling overl
   await open(page, [seal, letter, board, slot, other, { ...inside, locked: true }, stripe]);
   const before = await saved(page);
   await button(page, "Square").click();
-  await button(page, "Window").click({ modifiers: ["Shift"] });
+  await button(page, "Window").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Control+Shift+r");
   await expect(status(page)).toHaveText(
     "Cannot replace a layer containing locked or hidden descendants",
@@ -435,7 +447,7 @@ test("a clipboard with only readText can still paste a native branch", async ({ 
   );
   await page.keyboard.press("Control+Shift+v");
   await expect(stamps(page)).toHaveCount(1);
-  expect(await center(stamps(page))).toEqual(await center(node(page, "other")));
+  expect(await corner(stamps(page))).toEqual(await corner(node(page, "other")));
 });
 
 test("paste to replace loads images and leaves the target alone when one cannot load", async ({

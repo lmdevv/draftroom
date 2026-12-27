@@ -635,3 +635,22 @@ test("deep preference changes point selection without turning a frame drag into 
   await expect(deepSelection(page)).toBeChecked();
   await expect(item(page, "Redo")).toBeEnabled();
 });
+
+test("Shift adds a range of layer rows, and Command or Control toggles one", async ({
+  page,
+}, info) => {
+  await open(page, tree);
+  await item(page, "Mint").click();
+  await item(page, "Sunset").click({ modifiers: ["Shift"] });
+  await expect(chosen(page)).toHaveText(["Mint", "Plum", "Safe", "Invisible", "Sunset"]);
+  await page.screenshot({ path: info.outputPath("row-range.png") });
+  await item(page, "Plum").click({ modifiers: ["ControlOrMeta"] });
+  await expect(chosen(page)).toHaveText(["Mint", "Safe", "Invisible", "Sunset"]);
+  // A frame in the selection carries its children.
+  await item(page, "Palette").click({ modifiers: ["ControlOrMeta"] });
+  await expect(chosen(page)).toHaveText(["Palette", "Sunset"]);
+  await item(page, "Mint").click({ modifiers: ["ControlOrMeta"] });
+  await expect(chosen(page)).toHaveText(["Palette", "Sunset"]);
+  await item(page, "Mint").click();
+  await expect(chosen(page)).toHaveText(["Mint"]);
+});

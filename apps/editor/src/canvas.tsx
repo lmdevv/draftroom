@@ -30,6 +30,7 @@ import {
   type Patch,
   type Point,
   type Sheet,
+  nameFromText,
 } from "@draftroom/core";
 import { ArtboardTitle, isVisibleArtboard } from "./artboard-title.tsx";
 import { BreakpointPreviewStrip } from "./breakpoint-controls.tsx";
@@ -480,7 +481,7 @@ export function Canvas({
                       session.select(editing.previous);
                       session.dispatch({
                         kind: "add",
-                        layers: [{ ...editing.draft, ...patch }],
+                        layers: [{ ...editing.draft, ...patch, name: nameFromText(text) }],
                         before: editing.before,
                       });
                       setSelection(new Set([layer.id]));

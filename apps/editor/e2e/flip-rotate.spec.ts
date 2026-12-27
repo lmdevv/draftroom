@@ -198,7 +198,7 @@ test("flips and rotates single and multiple selections with intact handles, resi
   await page.getByRole("button", { name: "Left Box", exact: true }).click();
   await page
     .getByRole("button", { name: "Right Box", exact: true })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
 
   await expect(rotate90).toBeVisible();
   await expect(flipH).toBeVisible();
@@ -223,7 +223,7 @@ test("flips and rotates single and multiple selections with intact handles, resi
   await page.getByRole("button", { name: "Left Box", exact: true }).click();
   await page
     .getByRole("button", { name: "Right Box", exact: true })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   await flipH.click();
   const afterMultiFlip = await savedLayers(page);
   expect(afterMultiFlip.find((item) => item.id === leftBox.id)?.x).toBe(470);

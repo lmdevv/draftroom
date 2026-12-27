@@ -114,7 +114,7 @@ test("the canvas offers commands that fit one layer, several layers and the empt
 
   // An unselected layer replaces the selection, and a selected one keeps all of it.
   await button(page, "Ticket").click();
-  await button(page, "Lamp").click({ modifiers: ["Shift"] });
+  await button(page, "Lamp").click({ modifiers: ["ControlOrMeta"] });
   await node(page, "lamp").click({ button: "right" });
   await expectSelected(page, "Ticket", "Lamp");
   await expectItems(page, "Layer menu", [
@@ -263,7 +263,7 @@ test("copy formats and pictures of several layers", async ({ page, context }) =>
 
   // One image holds both layers and the gap between them.
   await button(page, "Ticket").click();
-  await button(page, "Lamp").click({ modifiers: ["Shift"] });
+  await button(page, "Lamp").click({ modifiers: ["ControlOrMeta"] });
   await node(page, "lamp").click({ button: "right" });
   await pick(page, "Copy as PNG");
   await expect(status).toHaveText("Copied PNG");
@@ -291,7 +291,7 @@ test("rows in Layers open the same menu", async ({ page }) => {
   await expect(button(page, "Seat")).toHaveCount(0);
 
   await button(page, "Expand all layers").click();
-  await button(page, "Berth").click({ modifiers: ["Shift"] });
+  await button(page, "Berth").click({ modifiers: ["ControlOrMeta"] });
   await button(page, "Seat").click({ button: "right" });
   await expectSelected(page, "Seat", "Berth");
   await pick(page, "Frame selection");
@@ -405,7 +405,7 @@ test("Enter in the menu never starts editing the selected text", async ({ page, 
 test("a gap inside a multiple selection belongs to it", async ({ page }) => {
   await open(page);
   await button(page, "Seat").click();
-  await button(page, "Berth").click({ modifiers: ["Shift"] });
+  await button(page, "Berth").click({ modifiers: ["ControlOrMeta"] });
 
   const [left, right] = [
     await node(page, "seat").boundingBox(),

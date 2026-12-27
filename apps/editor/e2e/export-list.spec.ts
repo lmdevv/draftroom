@@ -313,7 +313,7 @@ test("multi-select edits common rows in one undo step, shows Mixed otherwise, an
   });
 
   await button(page, "Icon").click();
-  await button(page, "Badge").click({ modifiers: ["Shift"] });
+  await button(page, "Badge").click({ modifiers: ["ControlOrMeta"] });
 
   // Common rows are shown directly and edited together in one undo step.
   await expect(field(page, "Export 1 format")).toHaveValue("png");
@@ -342,7 +342,7 @@ test("multi-select edits common rows in one undo step, shows Mixed otherwise, an
   await field(page, "Export 1 format").selectOption("pdf");
 
   await button(page, "Icon").click();
-  await button(page, "Badge").click({ modifiers: ["Shift"] });
+  await button(page, "Badge").click({ modifiers: ["ControlOrMeta"] });
   await expect(button(page, "Replace mixed exports")).toBeVisible();
 
   const mixedFiles = await collectDownloads(page, 3, () => button(page, "Export").click());
@@ -617,11 +617,10 @@ test("the export shortcut works from the panel, runs one batch at a time and nam
   expect(files.map((file) => file.name)).toEqual(["Hero.svg", "Hero.css"]);
   await expect(status(page)).toHaveText("Exported 2 files");
 
-  // A layer selected inside another selected one has rows of its own.
-  await button(page, "Child").click({ modifiers: ["Shift"] });
-  await button(page, "Icon").click({ modifiers: ["Shift"] });
+  await button(page, "Child").click();
+  await button(page, "Icon").click({ modifiers: ["ControlOrMeta"] });
 
-  const nested = await collectDownloads(page, 3, () => page.keyboard.press("Control+Shift+e"));
-  expect(nested.map((file) => file.name)).toEqual(["Hero.svg", "Hero.css", "Child.svg"]);
-  await expect(status(page)).toHaveText("Exported 3 files · Icon has no saved exports.");
+  const mixed = await collectDownloads(page, 1, () => page.keyboard.press("Control+Shift+e"));
+  expect(mixed.map((file) => file.name)).toEqual(["Child.svg"]);
+  await expect(status(page)).toHaveText("Downloaded Child.svg · Icon has no saved exports.");
 });

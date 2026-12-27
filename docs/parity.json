@@ -478,9 +478,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/clipboard.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "https://paper.design/docs/support documents the shortcuts. Bay tests nested copy, cross-file cut and paste, independent IDs, flex order, protected descendants and rotated parents. Denied or delayed writes preserve the source. Compare default destinations, offsets and root pins directly in Paper."
+      "notes": "https://paper.design/docs/support documents the shortcuts. Bay tests nested copy, cross-file cut and paste, independent IDs, flex order, protected descendants and rotated parents. Denied or delayed writes preserve the source. Destinations and offsets match Paper as measured on 2026-12-27. Root pins and pasting an artboard from another file still need comparison."
     },
     {
       "id": "input.paste-placement",
@@ -494,9 +494,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/paste-at.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "https://paper.design/docs/support lists both commands. Draftroom centers each copy in local coordinates, pins overlays in flex layouts and replaces in sibling order. Compare positioning, sizing, protection and multi-selection directly."
+      "notes": "https://paper.design/docs/support lists both commands. Copies line up with the top left corner of their target, as measured in Paper on 2026-12-27. Overlays are pinned in flex layouts and replacements keep sibling order. Rotated originals and targets still need comparison."
     },
     {
       "id": "input.lock-hide-guards",
@@ -561,9 +561,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/sizing.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-text-sizing-and-inspector.md"
       },
-      "notes": "Stack frames and text support Hug. Children support Fill. Fixed sizes persist under automatic sizing and min/max limits. Freeform parents have no intrinsic flow to hug. A live comparison is pending."
+      "notes": "Stack frames and text support Hug. Children support Fill. Fixed sizes persist under automatic sizing and min/max limits. Freeform parents have no intrinsic flow to hug. Paper's menus were compared on 2026-12-27. Its relative sizes are missing in Draftroom."
     },
     {
       "id": "layout.resize-shortcuts",
@@ -747,9 +747,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/hierarchy.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "Chromium covers sibling reorder, frame and canvas drops, zoom, rotation, scroll, locked and cyclic destinations, group deletion, undo and reload. Groups currently require freeform siblings. https://paper.design/docs/support lists the Backspace shortcut. Direct comparison pending."
+      "notes": "Chromium covers sibling reorder, frame and canvas drops, zoom, rotation, scroll, locked and cyclic destinations, group deletion, undo and reload. Groups currently require freeform siblings. https://paper.design/docs/support lists the Backspace shortcut. Range and toggle clicks in the list match Paper as measured on 2026-12-27. Dragging rows still needs comparison."
     },
     {
       "id": "documents.collapse-tree",
@@ -779,9 +779,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/folding.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-text-sizing-and-inspector.md"
       },
-      "notes": "Chromium checks the inspector name field and layer tree with a nested shape. https://paper.design/docs/support documents the shortcut. Compare field location, empty names and multi-selection behavior in Paper."
+      "notes": "Chromium checks the inspector name field and layer tree with a nested shape. https://paper.design/docs/support documents the shortcut. New text and picture layers take their names as in Paper, measured on 2026-12-27. Paper keeps an empty name and Draftroom goes back to the last one. Several selected layers still need comparison."
     },
     {
       "id": "documents.multi-page",
@@ -880,9 +880,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/typography.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-text-sizing-and-inspector.md"
       },
-      "notes": "The browser tests cover Hug, explicit trailing lines, wrapping, clip, ellipsis, line clamping, inline edits, undo and reload."
+      "notes": "The browser tests cover Hug, explicit trailing lines, wrapping, clip, ellipsis, line clamping, inline edits, undo and reload. Text grows from its aligned edge while someone types, as measured in Paper on 2026-12-27. Paper rounds a fitted width up to a whole pixel and Draftroom keeps the fraction. Truncation still needs comparison."
     },
     {
       "id": "text.rich-ranges",
@@ -1351,9 +1351,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/export.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "Chromium reads back inline JSX and compares the 3× PNG from the inspector with both shortcut paths. https://paper.design/docs/support documents the PNG shortcut. Alt or Option with R uses the selected layer’s measured dimensions. Tests also cover editing focus, multiple selections and clipboard denial. Compare against https://paper.design/build-log on the same fixture in a live session."
+      "notes": "Chromium reads back inline JSX and compares the 3× PNG from the inspector with both shortcut paths. https://paper.design/docs/support documents the PNG shortcut. Alt or Option with R uses the selected layer’s measured dimensions. Tests also cover editing focus, multiple selections and clipboard denial. The size and crop of a copied PNG match Paper as measured on 2026-12-27. Paper's React code is shorter."
     },
     {
       "id": "output.copy-tailwind",
@@ -1367,9 +1367,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/export.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "The Chromium client copies JSX, checks Alt or Option with T, scans the clipboard text with Tailwind 4.3.5 and renders the downloaded component with that CSS in an offline tab. MCP accepts the same style option. Compare with Paper on an original fixture."
+      "notes": "The Chromium client copies JSX, checks Alt or Option with T, scans the clipboard text with Tailwind 4.3.5 and renders the downloaded component with that CSS in an offline tab. MCP accepts the same style option. Compared on 2026-12-27: Paper's code is shorter and uses the default Tailwind scale."
     },
     {
       "id": "output.svg-export",

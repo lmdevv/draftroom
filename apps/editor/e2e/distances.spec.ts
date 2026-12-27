@@ -120,7 +120,7 @@ test("measure the whole selection and clear on exit, zoom or a pointer gesture",
   page,
 }) => {
   await open(page, { ...sheet, layers: [paper, label, { ...tag, y: 84 }, footer] });
-  await button(page, "Tag").click({ modifiers: ["Shift"] });
+  await button(page, "Tag").click({ modifiers: ["ControlOrMeta"] });
   const overlay = guides(page);
   const foot = page.locator('[data-id="footer"]');
   await foot.hover();

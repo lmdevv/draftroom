@@ -498,7 +498,7 @@ test("right-click takes over an unrelated layer, keeps a multiple selection and 
   const words = page.getByRole("button", { name: title.name, exact: true });
   await expect(words).toHaveAttribute("aria-pressed", "true");
   await page.keyboard.press("Escape");
-  await ink.click({ modifiers: ["Shift"] });
+  await ink.click({ modifiers: ["ControlOrMeta"] });
   await stampLayer.click({ button: "right" });
   await expect(menuItem(page, "Copy 2 layers")).toBeVisible();
   await expect(words).toHaveAttribute("aria-pressed", "true");
@@ -525,7 +525,9 @@ test("copy shortcuts respect text editing and selection boundaries, and denied w
   await editing.press("Control+Shift+c");
   await editing.press("Meta+Shift+c");
   await editing.press("Escape");
-  await page.getByRole("button", { name: "Ink", exact: true }).click({ modifiers: ["Shift"] });
+  await page
+    .getByRole("button", { name: "Ink", exact: true })
+    .click({ modifiers: ["ControlOrMeta"] });
   await expect(page.getByRole("button", { name: "Copy React" })).toHaveCount(0);
   await page.keyboard.press("Alt+r");
   await page.keyboard.press("Alt+t");
