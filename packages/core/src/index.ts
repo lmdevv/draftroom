@@ -83,7 +83,19 @@ export {
 } from "./color-input.ts";
 
 export {
+  canBeContentSlot,
+  canResetContentSlots,
+  contentSlotFrames,
+  contentSlotProblem,
+  defaultContentSlot,
   dropLostOverrideTokens,
+  enclosingInstanceOf,
+  instanceContentSlots,
+  instanceStructure,
+  isInstanceContentSlot,
+  isOwnContentSlot,
+  nextContentSlotName,
+  reachableComponents,
   changeComponent,
   detachInstance,
   isInstanceModified,
@@ -425,6 +437,7 @@ export {
   ComponentId,
   ComponentLink,
   ComponentPropId,
+  ContentSlotName,
   LayoutOverrides,
   SlotOverridesSchema,
   VariantId,
@@ -653,6 +666,7 @@ export { renameFills, type FillRenames } from "./collab-fill-names.ts";
 export {
   addRoomVersion,
   canReadCommentAction,
+  CONTENT_SLOTS_ROOM_VERSION,
   parseRoomVersion,
   ROOM_VERSION,
   roomVersionParameter,
@@ -774,6 +788,9 @@ export {
   buildUndoPatch,
   canonicalDesignJson,
   canonicalJson,
+  hasContentSlots,
+  namesContentSlots,
+  withoutDeletedSlots,
   captureUndoEntry,
   mergeUndoEntries,
   designToReplica,
@@ -1441,7 +1458,19 @@ export function apply(doc: Sheet, command: Command, shown: Shown = unmeasured): 
       ? next.layers
       : settlePlaced(doc.layers, next.layers, { ...placedBy(doc, command), shown });
 
-  return { ...next, layers: settleFitted(placed, doc.layers, shown) };
+  return { ...next, layers: dropRootSlots(settleFitted(placed, doc.layers, shown)) };
+}
+
+/** Nothing on the page itself belongs to a component, so a slot that lands there is a plain frame. */
+function dropRootSlots(layers: readonly Layer[]): readonly Layer[] {
+  if (!layers.some((layer) => layer.parent === null && layer.contentSlot !== undefined))
+    return layers;
+
+  return layers.map((layer) =>
+    layer.parent === null && layer.contentSlot !== undefined
+      ? Struct.omit(layer, ["contentSlot", "contentSlotCleared"])
+      : layer,
+  );
 }
 
 function run(doc: Sheet, command: Command, shown: Shown): Sheet {

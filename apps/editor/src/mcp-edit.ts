@@ -3,6 +3,7 @@ import {
   activePage,
   type Layer,
   copyLayers,
+  defaultContentSlot,
   PageId,
   DividerId,
   type DesignFile,
@@ -14,6 +15,9 @@ import {
   editableRoots,
   findLostEdit,
   freezeFill,
+  indexBranches,
+  instanceContentSlots,
+  isInstanceContentSlot,
   type ImageFill,
   LayerId,
   lostEditReason,
@@ -323,11 +327,24 @@ export const requestPaidArtwork = Effect.fn("mcp.requestPaidArtwork")(function* 
 /** An ID always names one layer. A name must too, or the markup could land in the wrong place. */
 const resolveSlotTarget = Effect.fn("mcp.resolveSlotTarget")(function* (
   sheet: Sheet,
-  containerId: LayerId,
+  file: DesignFile,
+  container: Layer,
   slot: string,
 ) {
-  const inside = descendants(sheet, new Set([containerId]));
-  inside.delete(containerId);
+  if (container.instanceOf !== undefined) {
+    const branch = indexBranches(file)(container.id) ?? [];
+    const contentSlots = instanceContentSlots(branch);
+    const exactSlot = contentSlots.find((item) => item.contentSlot === slot);
+
+    if (exactSlot !== undefined) return exactSlot;
+    const lowerSlot = slot.toLowerCase();
+    const ciSlot = contentSlots.find((item) => item.contentSlot?.toLowerCase() === lowerSlot);
+
+    if (ciSlot !== undefined) return ciSlot;
+  }
+
+  const inside = descendants(sheet, new Set([container.id]));
+  inside.delete(container.id);
   const candidates = sheet.layers.filter((item) => inside.has(item.id));
 
   const byId =
@@ -418,22 +435,89 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       const { targetNodeId, mode, html, slot } = call.arguments;
       const container = yield* lookup(targetNodeId);
 
+      const defaultInstanceSlot =
+        slot === undefined && container.instanceOf !== undefined && mode === "insert-children"
+          ? instanceContentSlots(indexBranches(file)(container.id) ?? []).find(
+              (item) => item.contentSlot?.toLowerCase() === defaultContentSlot,
+            )
+          : undefined;
+
       const target =
-        slot === undefined
-          ? container
-          : yield* lookup((yield* resolveSlotTarget(sheet, container.id, slot)).id);
+        slot !== undefined
+          ? yield* lookup((yield* resolveSlotTarget(sheet, file, container, slot)).id)
+          : defaultInstanceSlot !== undefined
+            ? yield* lookup(defaultInstanceSlot.id)
+            : container;
 
       const replace = mode === "replace";
+      const replacingSlotContent = replace && isInstanceContentSlot(target);
 
       if (!replace && target.kind !== "Frame") return yield* reject("Expected a frame");
 
-      const host = replace
-        ? target.parent === null
-          ? undefined
-          : sheet.layers.find((item) => item.id === target.parent)
-        : target;
+      const host =
+        replace && !replacingSlotContent
+          ? target.parent === null
+            ? undefined
+            : sheet.layers.find((item) => item.id === target.parent)
+          : target;
 
       const branch = yield* importMcpHtml(html, fresh, file, host);
+
+      if (replacingSlotContent) {
+        const layers = branch.layers.map((item) => {
+          if (item.parent !== null) return item;
+          const explicitPin = item.pins != null;
+
+          return {
+            ...item,
+            parent: target.id,
+            pins: explicitPin ? item.pins : null,
+            x: explicitPin ? item.x : 0,
+            y: explicitPin ? item.y : 0,
+          };
+        });
+
+        const existingChildren = sheet.layers
+          .filter((item) => item.parent === target.id)
+          .map((item) => item.id);
+
+        const removed = existingChildren.length > 0 ? yield* removal(sheet, existingChildren) : [];
+
+        const commands: Command[] = [
+          ...(removed.length > 0 ? [{ kind: "remove" as const, ids: new Set(removed) }] : []),
+          { kind: "add" as const, layers },
+        ];
+
+        return {
+          commands,
+          changed: layers.map((item) => item.id),
+          removed,
+          ...(branch.notes.length > 0 && { note: Array.from(new Set(branch.notes)).join(" ") }),
+        };
+      }
+
+      if (!replace && isInstanceContentSlot(target)) {
+        const layers = branch.layers.map((item) => {
+          if (item.parent !== null) return item;
+          const explicitPin = item.pins != null;
+
+          return {
+            ...item,
+            parent: target.id,
+            pins: explicitPin ? item.pins : null,
+            x: explicitPin ? item.x : 0,
+            y: explicitPin ? item.y : 0,
+          };
+        });
+
+        return {
+          commands: [{ kind: "add" as const, layers }],
+          changed: layers.map((item) => item.id),
+          removed: [],
+          ...(branch.notes.length > 0 && { note: Array.from(new Set(branch.notes)).join(" ") }),
+        };
+      }
+
       const [first, ...children] = branch.layers;
 
       const root = first.id;

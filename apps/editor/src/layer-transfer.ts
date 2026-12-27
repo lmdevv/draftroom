@@ -34,7 +34,9 @@ export function detachBranches(
 
     const layer = scene.byId.get(item.id) ?? item;
     const pose = siblings ? {} : relativePose(scene, layer, null, { x: 0, y: 0 });
-    layers.push({ ...layer, ...pose, parent: null });
+    // A copy has no component around it, so its frame is no slot.
+    const { contentSlot: _slot, contentSlotCleared: _cleared, ...frame } = layer;
+    layers.push({ ...frame, ...pose, parent: null });
   }
 
   return layers;

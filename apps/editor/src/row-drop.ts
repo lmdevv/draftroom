@@ -1,4 +1,12 @@
-import { editableRoots, type Layer, type LayerId } from "@draftroom/core";
+import {
+  editableRoots,
+  isInstanceContentSlot,
+  reachableComponents,
+  type ComponentId,
+  type DesignFile,
+  type Layer,
+  type LayerId,
+} from "@draftroom/core";
 import { ancestry, type Scene } from "./geometry.ts";
 
 /** Horizontal indent in pixels per nesting depth in the layer list. */
@@ -19,6 +27,7 @@ export type RowDrop = {
 /** Inputs required to resolve a layer list drop purely from scene geometry and pointer coordinates. */
 export type RowDropInput = {
   readonly scene: Scene;
+  readonly design?: DesignFile;
   readonly folded: ReadonlySet<LayerId>;
   readonly dragged: ReadonlySet<LayerId>;
   readonly target: LayerId;
@@ -28,8 +37,12 @@ export type RowDropInput = {
   readonly x: number;
 };
 
-function isInstanceNode(layer: Layer): boolean {
-  return layer.instanceOf !== undefined || layer.sourceNodeId !== undefined;
+function isEditableDropContainer(layer: Layer): boolean {
+  if (layer.kind !== "Frame") return false;
+
+  if (layer.instanceOf !== undefined) return false;
+
+  return layer.sourceNodeId === undefined || isInstanceContentSlot(layer);
 }
 
 function collectSubtree(scene: Scene, roots: readonly Layer[]): ReadonlySet<LayerId> {
@@ -46,17 +59,60 @@ function collectSubtree(scene: Scene, roots: readonly Layer[]): ReadonlySet<Laye
   return result;
 }
 
-function canPlaceIn(scene: Scene, subtree: ReadonlySet<LayerId>, parent: LayerId | null): boolean {
+function createsComponentCycle(
+  scene: Scene,
+  subtree: ReadonlySet<LayerId>,
+  parent: LayerId,
+  design?: DesignFile,
+): boolean {
+  const ancestorComponents = new Set<ComponentId>();
+
+  for (const frame of ancestry(scene, parent)) {
+    const id = frame.componentId ?? frame.variantOf ?? frame.instanceOf;
+
+    if (id !== undefined) ancestorComponents.add(id);
+  }
+
+  if (ancestorComponents.size === 0) return false;
+  const draggedComponents = new Set<ComponentId>();
+
+  for (const id of subtree) {
+    const node = scene.byId.get(id);
+    const comp = node?.componentId ?? node?.variantOf ?? node?.instanceOf;
+
+    if (comp !== undefined) draggedComponents.add(comp);
+  }
+
+  if (draggedComponents.size === 0) return false;
+  const reachable = design === undefined ? undefined : reachableComponents(design.pages);
+
+  for (const comp of draggedComponents) {
+    if (ancestorComponents.has(comp)) return true;
+
+    for (const dep of reachable?.get(comp) ?? []) {
+      if (ancestorComponents.has(dep)) return true;
+    }
+  }
+
+  return false;
+}
+
+function canPlaceIn(
+  scene: Scene,
+  subtree: ReadonlySet<LayerId>,
+  parent: LayerId | null,
+  design?: DesignFile,
+): boolean {
   if (parent === null) return true;
   const frame = scene.byId.get(parent);
 
-  if (frame?.kind !== "Frame" || subtree.has(parent)) return false;
+  if (frame === undefined || !isEditableDropContainer(frame) || subtree.has(parent)) return false;
 
   for (const ancestor of ancestry(scene, parent)) {
-    if (ancestor.locked || ancestor.hidden || isInstanceNode(ancestor)) return false;
+    if (ancestor.locked || ancestor.hidden) return false;
   }
 
-  return true;
+  return !createsComponentCycle(scene, subtree, parent, design);
 }
 
 function nextSibling(scene: Scene, layer: Layer): LayerId | null {
@@ -96,6 +152,26 @@ function isNoOp(
   return next.every((item, position) => item.id === siblings[position]?.id);
 }
 
+/** Whether the dragged layer set can be dropped into a projected content slot frame (e.g. via its placeholder row). */
+export function canDropIntoContentSlot(
+  scene: Scene,
+  dragged: ReadonlySet<LayerId>,
+  slotId: LayerId,
+  design?: DesignFile,
+): boolean {
+  if (dragged.size === 0) return false;
+  const moving = editableRoots([...scene.byId.values()], dragged);
+
+  if (moving.length !== dragged.size || moving.some((item) => item.sourceNodeId !== undefined))
+    return false;
+  const slot = scene.byId.get(slotId);
+
+  if (slot === undefined || !isInstanceContentSlot(slot)) return false;
+  const subtree = collectSubtree(scene, moving);
+
+  return canPlaceIn(scene, subtree, slotId, design);
+}
+
 /** Whether the dragged layer set can be lifted onto the "Move to canvas" drop target. */
 export function canMoveToCanvas(scene: Scene, dragged: ReadonlySet<LayerId>): boolean {
   if (dragged.size === 0) return false;
@@ -114,6 +190,7 @@ export function canMoveToCanvas(scene: Scene, dragged: ReadonlySet<LayerId>): bo
  */
 export function resolveRowDrop({
   scene,
+  design,
   folded,
   dragged,
   target,
@@ -132,9 +209,25 @@ export function resolveRowDrop({
   const movingIds = new Set(moving.map((item) => item.id));
   const subtree = collectSubtree(scene, moving);
   const rowDepth = ancestry(scene, row.parent).length;
-  const isContainer = row.kind === "Frame" && !isInstanceNode(row);
+  const isContainer = isEditableDropContainer(row);
   const children = scene.children.get(row.id) ?? [];
-  const openWithChildren = isContainer && children.length > 0 && !folded.has(row.id);
+
+  const hasCustomChildren =
+    !isInstanceContentSlot(row) || children.some((child) => child.sourceNodeId === undefined);
+
+  const openWithChildren =
+    isContainer && hasCustomChildren && children.length > 0 && !folded.has(row.id);
+
+  // Dropping onto an inherited default child inside an untouched slot fills that slot.
+  if (row.sourceNodeId !== undefined && !isInstanceContentSlot(row) && row.parent !== null) {
+    const parentRow = scene.byId.get(row.parent);
+
+    if (parentRow !== undefined && isInstanceContentSlot(parentRow)) {
+      if (!canPlaceIn(scene, subtree, parentRow.id, design)) return undefined;
+
+      return { parent: parentRow.id, before: null, depth: rowDepth, indicator: "inside" };
+    }
+  }
 
   function resolveGapBelow(): RowDrop | undefined {
     const candidates: Array<{
@@ -178,12 +271,12 @@ export function resolveRowDrop({
             depth: rowDepth + 1,
             indicator: "below",
           };
-  } else if (fraction < 0.25) {
+  } else if (fraction < 0.25 && !isInstanceContentSlot(row)) {
     candidate = { parent: row.parent, before: row.id, depth: rowDepth, indicator: "above" };
-  } else if (fraction <= 0.75) {
+  } else if (fraction <= 0.75 || isInstanceContentSlot(row)) {
     candidate = {
       parent: row.id,
-      before: children[0]?.id ?? null,
+      before: hasCustomChildren ? (children[0]?.id ?? null) : null,
       depth: rowDepth + 1,
       indicator: "inside",
     };
@@ -191,7 +284,8 @@ export function resolveRowDrop({
     candidate = resolveGapBelow();
   }
 
-  if (candidate === undefined || !canPlaceIn(scene, subtree, candidate.parent)) return undefined;
+  if (candidate === undefined || !canPlaceIn(scene, subtree, candidate.parent, design))
+    return undefined;
 
   if (isNoOp(scene, moving, movingIds, candidate.parent, candidate.before)) return undefined;
 

@@ -7,6 +7,7 @@ import {
   canReadPatch,
   ClientId,
   ClientMessage,
+  namesContentSlots,
   normalizeReplica,
   OperationSeq,
   PageId,
@@ -963,7 +964,10 @@ export class CollabClient {
     this.held = {
       from: patch.opId,
       serverVersion,
-      warning: cannotShare("linked shader colors and new shader values", serverVersion),
+      warning: cannotShare(
+        namesContentSlots(patch) ? "component slots" : "linked shader colors and new shader values",
+        serverVersion,
+      ),
     };
 
     return false;

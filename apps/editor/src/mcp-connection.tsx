@@ -409,6 +409,7 @@ export function McpConnection(editor: LiveEditor) {
               pageId: batch.pageId,
               name: batch.name,
               props: [...batch.props],
+              slots: [...batch.slots],
               updatedInstances: [...batch.updatedInstances],
             },
           };

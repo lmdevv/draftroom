@@ -446,6 +446,8 @@ test("every shader animates, survives a reload and matches its PNG export", asyn
 test("opens shader library with S, places shaders in one undo step, edits controls, stabilizes when paused, and survives reload", async ({
   page,
 }, info) => {
+  // Without a graphics card the previews and samples take 20 seconds alone and more under load.
+  test.slow();
   await page.goto("/");
   await button(page, "New document").click();
 

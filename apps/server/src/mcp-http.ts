@@ -58,7 +58,7 @@ import { patchDeletesLayers, reconcileDeletedLayerAnchors } from "./comments-han
 import type { CommentStore } from "./comments-store.ts";
 import { executeServerReadTool, planServerEditTool } from "./mcp-tools.ts";
 import { clientAddress, type SlidingWindowLimiter } from "./rate-limit.ts";
-import type { CommitResult, RoomNotFound, RoomStore, StorageError } from "./storage.ts";
+import type { NewCommit, RoomNotFound, RoomStore, StorageError } from "./storage.ts";
 
 const DEFAULT_MAX_MCP_BODY_BYTES = 2 * 1024 * 1024;
 
@@ -166,7 +166,7 @@ export interface McpHttpContext {
   readonly readBody: (req: IncomingMessage, maxBytes: number) => Promise<string | null>;
   readonly broadcastRoomMessage: (roomId: RoomId, message: ServerMessage) => void;
   /** Send a new change to everyone in the room, in the form that each app can read. */
-  readonly broadcastPatch: (roomId: RoomId, committed: CommitResult) => void;
+  readonly broadcastPatch: (roomId: RoomId, committed: NewCommit) => void;
   readonly setRemoteAgentPresence: (
     roomId: RoomId,
     agentId: ClientId,

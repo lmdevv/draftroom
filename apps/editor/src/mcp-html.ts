@@ -13,12 +13,14 @@ export const importMcpHtml = Effect.fn("mcp.importHtml")(function* (
   fresh: () => LayerId,
   file: DesignFile,
   parent?: Layer,
+  allowContentSlots?: boolean,
 ) {
   const images = yield* resolveHtmlRemoteImages(html, imageDeadlineMs);
 
   const imported = yield* importHtml(html, { x: 0, y: 0 }, fresh, file, {
     images,
     ...(parent !== undefined && { parent }),
+    ...(allowContentSlots === true && { allowContentSlots: true }),
   });
 
   if (imported.skipped) return yield* reject(["Unsupported markup", ...imported.notes].join(". "));

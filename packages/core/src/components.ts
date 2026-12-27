@@ -1,11 +1,14 @@
 import { applyTextEdit } from "./rich-text.ts";
-import { Array as Arr, Effect, Equal, Predicate, Schema, Struct } from "effect";
+import { Array as Arr, Effect, Equal, Predicate, Result, Schema, Struct } from "effect";
+import { borderInsets } from "./borders.ts";
 import { indexBranches } from "./copy.ts";
+import { flowAxis } from "./layer-style.ts";
 import { isBaselineAlign, setLayoutDirection, type FrameLayout, type RowAlign } from "./layout.ts";
 import { assignNumber, detachNumber, followTokens, reconcileTokens } from "./token-links.ts";
 import {
   ComponentId,
   ComponentPropId,
+  ContentSlotName,
   LayerId,
   VariantId,
   type BorderEdge,
@@ -13,6 +16,7 @@ import {
   type ComponentLink,
   type ComponentProp,
   type GridDefinition,
+  isUsablePropName,
   Layer,
   type LayoutOverrides,
   numberProperties,
@@ -32,14 +36,318 @@ import type { DesignFile } from "./pages.ts";
 import { textStrokeOrderOf, visibleStroke } from "./paints.ts";
 import { alignShaderTokens, hasShaderLinks, lostShaderLinks } from "./shader-links.ts";
 import { nameFromText } from "./text-names.ts";
+import {
+  applyMatrix,
+  decomposeOrthogonal,
+  invertOrthogonal,
+  layerMatrix,
+  mulMatrix,
+} from "./transforms.ts";
 import { typographyOf } from "./typography.ts";
 import { freezeFill, settleFitted, unmeasured, type Shown } from "./resize.ts";
+import { stackBoxes, type Box } from "./stack-boxes.ts";
+import { axisFields } from "./stretch.ts";
 
 type Selection = NonNullable<Layer["variantProps"]>;
 
 type Overrides = NonNullable<Layer["overrides"]>;
 
 type Pages = readonly Pick<DesignFile["pages"][number], "layers">[];
+
+/** Name of the default component content slot (maps to JSX `children`). */
+export const defaultContentSlot = "children";
+
+/** Whether `layer` is an own content slot frame declared inside a main component or variant. */
+export function isOwnContentSlot(layer: Layer): boolean {
+  return layer.contentSlot !== undefined && layer.sourceNodeId === undefined;
+}
+
+/** Whether `layer` is a projected content slot container inside a component instance. */
+export function isInstanceContentSlot(layer: Layer): boolean {
+  return layer.contentSlot !== undefined && layer.sourceNodeId !== undefined;
+}
+
+/**
+ * Find the instance root that directly owns `layer` as structural content.
+ * Ordinary layers placed inside a filled content slot return `undefined`.
+ */
+export function enclosingInstanceOf(
+  byId: ReadonlyMap<LayerId, Layer>,
+  layer: Layer,
+): Layer | undefined {
+  if (layer.instanceOf !== undefined) return layer;
+
+  if (layer.sourceNodeId === undefined) return undefined;
+  let cursor = layer.parent;
+
+  while (cursor !== null) {
+    const parent = byId.get(cursor);
+
+    if (parent === undefined) return undefined;
+
+    if (parent.instanceOf !== undefined) return parent;
+
+    if (parent.sourceNodeId === undefined) return undefined;
+    cursor = parent.parent;
+  }
+
+  return undefined;
+}
+
+/**
+ * Return the owning main component or variant frame when `layer` can be marked or unmarked as a
+ * content slot, or `undefined` otherwise.
+ */
+export function canBeContentSlot(
+  byId: ReadonlyMap<LayerId, Layer>,
+  layer: Layer,
+): Layer | undefined {
+  if (
+    layer.kind !== "Frame" ||
+    layer.group === true ||
+    layer.parent === null ||
+    layer.componentId !== undefined ||
+    layer.variantOf !== undefined ||
+    layer.instanceOf !== undefined ||
+    layer.sourceNodeId !== undefined
+  )
+    return undefined;
+
+  let cursor: LayerId | null = layer.parent;
+
+  while (cursor !== null) {
+    const parent = byId.get(cursor);
+
+    if (parent === undefined) return undefined;
+
+    if (parent.componentId !== undefined || parent.variantOf !== undefined) return parent;
+
+    if (isOwnContentSlot(parent)) return undefined;
+    cursor = parent.parent;
+  }
+
+  return undefined;
+}
+
+const slotNameTaken = "This component already has a slot with that name.";
+
+const slotNameIsProperty = "This component already has a property with that name.";
+
+const slotInSlot = "This frame has a slot inside. A slot cannot contain another slot.";
+
+/**
+ * Say why the slots of a component cannot work, for callers that get a whole component at once.
+ *
+ * @param branch - The main component or a variant, with everything in it.
+ */
+export function contentSlotProblem(branch: readonly Layer[]): string | undefined {
+  const [root, ...parts] = branch;
+
+  if (root === undefined) return undefined;
+
+  if (root.contentSlot !== undefined)
+    return (
+      "The outermost element is the component itself, so it cannot be the slot “" +
+      root.contentSlot +
+      "”. Put the slot in an element inside it."
+    );
+
+  const byId = new Map(branch.map((layer) => [layer.id, layer]));
+  const names = new Set<string>();
+  const props = new Set((root.componentProps ?? []).map(({ name }) => name.toLowerCase()));
+
+  for (const layer of parts) {
+    if (layer.contentSlot === undefined || layer.sourceNodeId !== undefined) continue;
+    const name = layer.contentSlot.toLowerCase();
+    const inside = framesAround(byId, layer.parent);
+
+    if (layer.kind !== "Frame" || layer.group === true || layer.instanceOf !== undefined)
+      return "The slot “" + layer.contentSlot + "” has to be a plain frame.";
+
+    if (inside.some(isOwnContentSlot)) return slotInSlot;
+
+    if (inside.some(({ instanceOf }) => instanceOf !== undefined))
+      return (
+        "The slot “" +
+        layer.contentSlot +
+        "” is inside an instance of another component. Put it in an element of this component."
+      );
+
+    if (names.has(name)) return slotNameTaken;
+
+    if (props.has(name)) return slotNameIsProperty;
+    names.add(name);
+  }
+
+  return undefined;
+}
+
+/** Return the own content slot frames of a component or variant branch. */
+export function contentSlotFrames(branch: readonly Layer[]): readonly Layer[] {
+  const root = branch[0];
+
+  if (root === undefined) return [];
+  const nested = new Set<LayerId>();
+  const result: Layer[] = [];
+
+  for (const node of branch.slice(1)) {
+    if (node.parent !== null && nested.has(node.parent)) {
+      nested.add(node.id);
+      continue;
+    }
+
+    if (node.instanceOf !== undefined) {
+      nested.add(node.id);
+      continue;
+    }
+
+    if (isOwnContentSlot(node)) result.push(node);
+  }
+
+  return result;
+}
+
+/**
+ * Return the instance root and its own projected structural layers, stopping before any custom
+ * layers placed inside filled content slots.
+ */
+export function instanceStructure(branch: readonly Layer[]): readonly Layer[] {
+  const root = branch[0];
+
+  if (root?.instanceOf === undefined) return [];
+  const structure = new Set<LayerId>([root.id]);
+  const result: Layer[] = [root];
+
+  for (const node of branch.slice(1)) {
+    if (node.parent !== null && structure.has(node.parent) && node.sourceNodeId !== undefined) {
+      structure.add(node.id);
+      result.push(node);
+    }
+  }
+
+  return result;
+}
+
+/** Return the projected content slot frames directly owned by an instance branch. */
+export function instanceContentSlots(branch: readonly Layer[]): readonly Layer[] {
+  return instanceStructure(branch).filter(isInstanceContentSlot);
+}
+
+function camelCaseSlot(name: string): string {
+  const parts = name
+    .replaceAll(/[^A-Za-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((part) => part.length > 0);
+
+  if (parts.length === 0) return "slot";
+  const [first, ...rest] = parts;
+  const head = (first ?? "slot").toLowerCase();
+  const tail = rest.map((part) => (part[0]?.toUpperCase() ?? "") + part.slice(1)).join("");
+  const combined = head + tail;
+
+  return /^[A-Za-z_$]/.test(combined) ? combined : "slot" + combined;
+}
+
+/** Pick a unique default content slot name for a frame inside a component or variant. */
+export function nextContentSlotName(file: DesignFile, owner: Layer, frameName: string): string {
+  const branch = indexBranches(file)(owner.id) ?? [owner];
+  const taken = new Set<string>();
+
+  for (const slotFrame of contentSlotFrames(branch)) {
+    if (slotFrame.contentSlot !== undefined) taken.add(slotFrame.contentSlot.toLowerCase());
+  }
+
+  const componentId = owner.componentId ?? owner.variantOf;
+
+  const main =
+    componentId === undefined
+      ? undefined
+      : file.pages
+          .flatMap((page) => page.layers)
+          .find((layer) => layer.componentId === componentId);
+
+  for (const prop of main?.componentProps ?? []) taken.add(prop.name.toLowerCase());
+
+  if (!taken.has(defaultContentSlot)) return defaultContentSlot;
+  const name = camelCaseSlot(frameName);
+  const base = isUsablePropName(name) ? name : name + "Slot";
+
+  if (!taken.has(base.toLowerCase())) return base;
+  let suffix = 2;
+
+  while (taken.has((base + String(suffix)).toLowerCase())) suffix += 1;
+
+  return base + String(suffix);
+}
+
+/**
+ * Whether resetting content slots on `instanceId` (or a single `slotLayerId` inside it) would
+ * change the rendered content of any targeted slot.
+ */
+export function canResetContentSlots(
+  file: DesignFile,
+  instanceId: LayerId,
+  slotLayerId?: LayerId,
+): boolean {
+  const lookup = indexBranches(file);
+  const branch = lookup(instanceId);
+  const root = branch?.[0];
+
+  if (!root?.instanceOf || !branch) return false;
+  const index = componentIndex(file.pages);
+  const main = index?.mains.get(root.instanceOf);
+
+  if (!main || !index) return false;
+
+  const variant = index.variants
+    .get(root.instanceOf)
+    ?.find((frame) => matches(main, frame, root.variantProps ?? {}));
+
+  const source = lookup(variant?.id ?? main.id) ?? [];
+  const sourceChildren = new Map<LayerId, Layer[]>();
+
+  for (const item of source) {
+    if (item.parent === null) continue;
+    const siblings = sourceChildren.get(item.parent) ?? [];
+    siblings.push(item);
+    sourceChildren.set(item.parent, siblings);
+  }
+
+  const branchChildren = new Map<LayerId, Layer[]>();
+
+  for (const item of branch) {
+    if (item.parent === null) continue;
+    const siblings = branchChildren.get(item.parent) ?? [];
+    siblings.push(item);
+    branchChildren.set(item.parent, siblings);
+  }
+
+  const targets = instanceContentSlots(branch).filter(
+    (slotFrame) => slotLayerId === undefined || slotFrame.id === slotLayerId,
+  );
+
+  for (const slotFrame of targets) {
+    const direct = branchChildren.get(slotFrame.id) ?? [];
+
+    if (direct.some((child) => child.sourceNodeId === undefined)) return true;
+
+    if (slotFrame.contentSlotCleared === true) {
+      const sourceSlot =
+        source.find((item) => (item.slotId ?? item.id) === slotFrame.sourceNodeId) ??
+        source.find(
+          (item) =>
+            isOwnContentSlot(item) &&
+            item.contentSlot?.toLowerCase() === slotFrame.contentSlot?.toLowerCase(),
+        );
+
+      if (sourceSlot !== undefined && (sourceChildren.get(sourceSlot.id)?.length ?? 0) > 0)
+        return true;
+    }
+  }
+
+  return false;
+}
 
 /** Read the option for this axis, including a set's default on older variants. */
 export function variantValue(
@@ -123,7 +431,62 @@ function componentIndex(pages: Pages) {
 
   for (const id of mains.keys()) if (!visit(id)) return undefined;
 
-  return { mains, variants, ordered };
+  const reachable = new Map<ComponentId, ReadonlySet<ComponentId>>();
+
+  for (const id of mains.keys()) {
+    const seen = new Set<ComponentId>([id]);
+
+    for (const current of seen) {
+      for (const dep of dependencies.get(current) ?? []) seen.add(dep);
+    }
+
+    reachable.set(id, seen);
+  }
+
+  return { mains, variants, ordered, reachable };
+}
+
+/** For every component in `pages`, compute itself plus all components transitively referenced inside it. */
+export function reachableComponents(
+  pages: Pages,
+): ReadonlyMap<ComponentId, ReadonlySet<ComponentId>> {
+  const dependencies = new Map<ComponentId, Set<ComponentId>>();
+  const owners = new Map<LayerId, ComponentId>();
+  const allComponents = new Set<ComponentId>();
+
+  for (const page of pages) {
+    for (const node of page.layers) {
+      const parent = node.parent === null ? undefined : owners.get(node.parent);
+      const own = node.componentId ?? node.variantOf;
+      const target = own ?? node.instanceOf;
+
+      if (node.componentId !== undefined) allComponents.add(node.componentId);
+
+      if (parent !== undefined && target !== undefined) {
+        const edges = dependencies.get(parent) ?? new Set<ComponentId>();
+        edges.add(target);
+        dependencies.set(parent, edges);
+      }
+
+      const owner = own ?? parent;
+
+      if (owner !== undefined) owners.set(node.id, owner);
+    }
+  }
+
+  const result = new Map<ComponentId, ReadonlySet<ComponentId>>();
+
+  for (const id of allComponents) {
+    const seen = new Set<ComponentId>([id]);
+
+    for (const current of seen) {
+      for (const dep of dependencies.get(current) ?? []) seen.add(dep);
+    }
+
+    result.set(id, seen);
+  }
+
+  return result;
 }
 
 /** Check references and reject recursive expansion before accepting a stored file. */
@@ -134,11 +497,19 @@ export function validComponents(pages: Pages): boolean {
 
   if (index.mains.size === 0)
     return pages.every((page) =>
-      page.layers.every((layer) => !layer.variantOf && !layer.instanceOf && !layer.sourceNodeId),
+      page.layers.every(
+        (layer) =>
+          !layer.variantOf &&
+          !layer.instanceOf &&
+          !layer.sourceNodeId &&
+          layer.contentSlot === undefined &&
+          layer.contentSlotCleared === undefined,
+      ),
     );
 
   const children = new Map<LayerId, Layer[]>();
   const projected = new Map<LayerId, Layer>();
+  const ownSlotParents = new Set<LayerId>();
 
   for (const page of pages) {
     for (const layer of page.layers) {
@@ -149,11 +520,84 @@ export function validComponents(pages: Pages): boolean {
     }
   }
 
-  for (const page of pages) {
-    for (const layer of page.layers) {
-      const parent = layer.parent === null ? undefined : projected.get(layer.parent);
+  const slotNamesByOwner = new Map<LayerId, Set<string>>();
 
-      if ((parent !== undefined) !== (layer.sourceNodeId !== undefined)) return false;
+  for (const page of pages) {
+    const ancestorComponents = new Map<LayerId, ReadonlySet<ComponentId>>();
+    const ownComponentFrame = new Map<LayerId, LayerId>();
+    const insideOwnSlot = new Set<LayerId>();
+
+    for (const layer of page.layers) {
+      const parentAncestors =
+        layer.parent === null ? undefined : ancestorComponents.get(layer.parent);
+
+      const targetComponent = layer.componentId ?? layer.variantOf ?? layer.instanceOf;
+
+      if (targetComponent !== undefined) {
+        const reached = index.reachable.get(targetComponent);
+
+        if (parentAncestors !== undefined) {
+          if (parentAncestors.has(targetComponent)) return false;
+
+          if (reached !== undefined) {
+            for (const dep of reached) {
+              if (parentAncestors.has(dep)) return false;
+            }
+          }
+        }
+
+        const nextAncestors = new Set(parentAncestors ?? []);
+        nextAncestors.add(targetComponent);
+        ancestorComponents.set(layer.id, nextAncestors);
+      } else if (parentAncestors !== undefined) {
+        ancestorComponents.set(layer.id, parentAncestors);
+      }
+
+      if (layer.componentId !== undefined || layer.variantOf !== undefined) {
+        ownComponentFrame.set(layer.id, layer.id);
+      } else if (layer.instanceOf === undefined && layer.parent !== null) {
+        const inheritedOwner = ownComponentFrame.get(layer.parent);
+
+        if (inheritedOwner !== undefined) ownComponentFrame.set(layer.id, inheritedOwner);
+      }
+
+      const parentInOwnSlot = layer.parent !== null && insideOwnSlot.has(layer.parent);
+
+      if (layer.contentSlot !== undefined && layer.sourceNodeId === undefined) {
+        const ownerFrameId = ownComponentFrame.get(layer.id);
+
+        if (ownerFrameId === undefined || parentInOwnSlot) return false;
+        const lower = layer.contentSlot.toLowerCase();
+        const taken = slotNamesByOwner.get(ownerFrameId) ?? new Set<string>();
+
+        if (taken.has(lower)) return false;
+        taken.add(lower);
+        slotNamesByOwner.set(ownerFrameId, taken);
+
+        const ownerLayer = page.layers.find((candidate) => candidate.id === ownerFrameId);
+        const compId = ownerLayer?.componentId ?? ownerLayer?.variantOf;
+        const mainLayer = compId === undefined ? undefined : index.mains.get(compId);
+
+        if (mainLayer?.componentProps?.some((prop) => prop.name.toLowerCase() === lower) === true)
+          return false;
+
+        insideOwnSlot.add(layer.id);
+      } else if (
+        parentInOwnSlot &&
+        layer.componentId === undefined &&
+        layer.variantOf === undefined
+      ) {
+        insideOwnSlot.add(layer.id);
+      }
+
+      const parent = layer.parent === null ? undefined : projected.get(layer.parent);
+      const parentIsOwnSlot = layer.parent !== null && ownSlotParents.has(layer.parent);
+
+      if (parent !== undefined) {
+        if (!parentIsOwnSlot && layer.sourceNodeId === undefined) return false;
+      } else if (layer.sourceNodeId !== undefined) {
+        return false;
+      }
 
       const id = layer.variantOf ?? layer.instanceOf;
 
@@ -182,17 +626,52 @@ export function validComponents(pages: Pages): boolean {
       const source = projected.get(layer.id);
 
       if (source) {
+        const isSlot = isOwnContentSlot(source);
+        const expectedSlotName = isSlot ? source.contentSlot : undefined;
+
+        if (layer.contentSlot !== expectedSlotName) return false;
+
         const original = children.get(source.id) ?? [];
         const copies = children.get(layer.id) ?? [];
 
-        if (original.length !== copies.length) return false;
+        if (!isSlot) {
+          if (layer.contentSlotCleared !== undefined) return false;
 
-        for (const [position, child] of original.entries()) {
-          const copy = copies[position];
+          if (original.length !== copies.length) return false;
 
-          if (!copy || copy.kind !== child.kind || copy.sourceNodeId !== (child.slotId ?? child.id))
-            return false;
-          projected.set(copy.id, child);
+          for (const [position, child] of original.entries()) {
+            const copy = copies[position];
+
+            if (
+              !copy ||
+              copy.kind !== child.kind ||
+              copy.sourceNodeId !== (child.slotId ?? child.id)
+            )
+              return false;
+            projected.set(copy.id, child);
+          }
+        } else {
+          ownSlotParents.add(layer.id);
+
+          if (layer.contentSlotCleared === true) {
+            if (copies.length !== 0) return false;
+          } else if (copies.some((copy) => copy.sourceNodeId === undefined)) {
+            if (copies.some((copy) => copy.sourceNodeId !== undefined)) return false;
+          } else {
+            if (original.length !== copies.length) return false;
+
+            for (const [position, child] of original.entries()) {
+              const copy = copies[position];
+
+              if (
+                !copy ||
+                copy.kind !== child.kind ||
+                copy.sourceNodeId !== (child.slotId ?? child.id)
+              )
+                return false;
+              projected.set(copy.id, child);
+            }
+          }
         }
       }
 
@@ -1343,7 +1822,7 @@ function collectOverrides(
 
   const next: Record<LayerId, SlotOverrides> = { ...branch[0]?.overrides };
 
-  for (const node of branch) {
+  for (const node of instanceStructure(branch)) {
     const prior = before.get(node.id);
 
     if (!prior) continue;
@@ -1357,16 +1836,534 @@ function collectOverrides(
   return next;
 }
 
+type OldContentSlot = {
+  readonly oldSlot: Layer;
+  readonly slotName: string;
+  readonly state: "filled" | "cleared" | "default";
+  readonly customSubtrees: readonly (readonly Layer[])[];
+};
+
+function collectSubtreeFrom(
+  root: Layer,
+  childrenByParent: ReadonlyMap<LayerId, readonly Layer[]>,
+): Layer[] {
+  const result: Layer[] = [];
+  const stack: Layer[] = [root];
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (current === undefined) break;
+    result.push(current);
+    const direct = childrenByParent.get(current.id);
+
+    if (direct === undefined) continue;
+
+    for (let index = direct.length - 1; index >= 0; index -= 1) {
+      const child = direct[index];
+
+      if (child !== undefined) stack.push(child);
+    }
+  }
+
+  return result;
+}
+
+function inspectOldInstance(
+  old: readonly Layer[],
+  source: readonly Layer[],
+  before: ReadonlyMap<LayerId, Layer>,
+  previousChildren: ReadonlyMap<LayerId, readonly Layer[]>,
+  resetContentSlotIds?: ReadonlySet<LayerId>,
+):
+  | {
+      readonly structural: readonly Layer[];
+      readonly slots: readonly OldContentSlot[];
+    }
+  | undefined {
+  const root = old[0];
+
+  if (root === undefined) return { structural: [], slots: [] };
+  const childrenByParent = new Map<LayerId, Layer[]>();
+
+  for (const node of old.slice(1)) {
+    if (node.parent === null) continue;
+    const siblings = childrenByParent.get(node.parent) ?? [];
+    siblings.push(node);
+    childrenByParent.set(node.parent, siblings);
+  }
+
+  const sourceChildren = new Map<LayerId, Layer[]>();
+
+  for (const node of source.slice(1)) {
+    if (node.parent === null) continue;
+    const siblings = sourceChildren.get(node.parent) ?? [];
+    siblings.push(node);
+    sourceChildren.set(node.parent, siblings);
+  }
+
+  const ownSourceSlots = contentSlotFrames(source);
+  const structural: Layer[] = [root];
+  const structuralSet = new Set<LayerId>([root.id]);
+  const slotFrameSet = new Set<LayerId>();
+
+  for (const node of old.slice(1)) {
+    if (node.parent === null || !structuralSet.has(node.parent)) continue;
+
+    if (node.sourceNodeId === undefined) {
+      // Ordinary layers are only permitted directly inside a content slot frame.
+      if (!slotFrameSet.has(node.parent)) return undefined;
+      continue;
+    }
+
+    structural.push(node);
+    structuralSet.add(node.id);
+    const prior = before.get(node.id);
+
+    if (node.contentSlot !== undefined || prior?.contentSlot !== undefined) {
+      slotFrameSet.add(node.id);
+    }
+  }
+
+  const slots: OldContentSlot[] = [];
+
+  for (const oldSlot of structural) {
+    if (!slotFrameSet.has(oldSlot.id)) continue;
+    const prior = before.get(oldSlot.id);
+    const slotName = oldSlot.contentSlot ?? prior?.contentSlot;
+
+    if (slotName === undefined) continue;
+
+    if (resetContentSlotIds?.has(oldSlot.id) === true) {
+      slots.push({ oldSlot, slotName, state: "default", customSubtrees: [] });
+      continue;
+    }
+
+    const direct = childrenByParent.get(oldSlot.id) ?? [];
+    const ordinaryDirect = direct.filter((child) => child.sourceNodeId === undefined);
+    const defaultDirect = direct.filter((child) => child.sourceNodeId !== undefined);
+    const prevDirect = previousChildren.get(oldSlot.id) ?? [];
+    const hadOrdinary = prevDirect.some((child) => child.sourceNodeId === undefined);
+    const hadDefault = prevDirect.some((child) => child.sourceNodeId !== undefined);
+
+    if (ordinaryDirect.length > 0) {
+      slots.push({
+        oldSlot,
+        slotName,
+        state: "filled",
+        customSubtrees: ordinaryDirect.map((child) => collectSubtreeFrom(child, childrenByParent)),
+      });
+      continue;
+    }
+
+    if (oldSlot.contentSlotCleared === true || hadOrdinary) {
+      slots.push({ oldSlot, slotName, state: "cleared", customSubtrees: [] });
+      continue;
+    }
+
+    const matchedSourceSlot =
+      ownSourceSlots.find((item) => (item.slotId ?? item.id) === oldSlot.sourceNodeId) ??
+      ownSourceSlots.find((item) => item.contentSlot?.toLowerCase() === slotName.toLowerCase());
+
+    const sourceHasDefault =
+      matchedSourceSlot !== undefined &&
+      (sourceChildren.get(matchedSourceSlot.id)?.length ?? 0) > 0;
+
+    if (hadDefault && defaultDirect.length === 0 && sourceHasDefault) {
+      slots.push({ oldSlot, slotName, state: "cleared", customSubtrees: [] });
+      continue;
+    }
+
+    slots.push({ oldSlot, slotName, state: "default", customSubtrees: [] });
+  }
+
+  return { structural, slots };
+}
+
+/** The box of a layer on screen, in the coordinates of its parent. */
+type Boxes = (layer: Layer) => Box;
+
+/**
+ * Prefer the box that a browser drew before the edit. A stack draws its children elsewhere than
+ * their saved positions say, so without a browser that place is worked out. An edit that moved or
+ * resized a layer itself wins over the old drawing.
+ */
+function drawnBoxes(before: ReadonlyMap<LayerId, Layer>, shown: Shown): Boxes {
+  let stacked: Boxes | undefined;
+
+  return (layer) => {
+    const prior = before.get(layer.id);
+
+    if (
+      prior === undefined ||
+      prior.parent !== layer.parent ||
+      prior.x !== layer.x ||
+      prior.y !== layer.y ||
+      prior.width !== layer.width ||
+      prior.height !== layer.height
+    )
+      return layer;
+
+    const drawn = shown().get(layer.id);
+
+    if (drawn !== undefined) return drawn;
+    stacked ??= stackBoxes([...before.values()]);
+
+    return stacked(prior);
+  };
+}
+
+/** The frames around a layer, starting with `parent`. */
+function framesAround(byId: ReadonlyMap<LayerId, Layer>, parent: LayerId | null): readonly Layer[] {
+  const chain: Layer[] = [];
+  let cursor = parent;
+
+  while (cursor !== null) {
+    const frame = byId.get(cursor);
+
+    if (frame === undefined) break;
+    chain.push(frame);
+    cursor = frame.parent;
+  }
+
+  return chain;
+}
+
+/** Give a layer the position and turn in `parent` that keep it where it is on the page. */
+function placedInParent(
+  layer: Layer,
+  parent: LayerId | null,
+  byId: ReadonlyMap<LayerId, Layer>,
+  boxOf: Boxes,
+): Layer {
+  const inner = framesAround(byId, layer.parent);
+  const outer = framesAround(byId, parent).toReversed();
+  const box = boxOf(layer);
+  let x = box.x + box.width / 2;
+  let y = box.y + box.height / 2;
+  let linear = layerMatrix(layer);
+
+  for (const frame of inner) {
+    const around = boxOf(frame);
+    const inset = borderInsets(frame.border);
+    const matrix = layerMatrix(frame);
+
+    const center = applyMatrix(matrix, {
+      x: x - around.width / 2 + inset.left,
+      y: y - around.height / 2 + inset.top,
+    });
+
+    x = around.x + around.width / 2 + center.x;
+    y = around.y + around.height / 2 + center.y;
+    linear = mulMatrix(matrix, linear);
+  }
+
+  for (const frame of outer) {
+    const around = boxOf(frame);
+    const inset = borderInsets(frame.border);
+    const inverse = invertOrthogonal(layerMatrix(frame));
+
+    const center = applyMatrix(inverse, {
+      x: x - around.x - around.width / 2,
+      y: y - around.y - around.height / 2,
+    });
+
+    x = center.x + around.width / 2 - inset.left;
+    y = center.y + around.height / 2 - inset.top;
+    linear = mulMatrix(inverse, linear);
+  }
+
+  const moved = {
+    ...layer,
+    parent,
+    x: Math.round((x - box.width / 2) * 1000) / 1000 + 0,
+    y: Math.round((y - box.height / 2) * 1000) / 1000 + 0,
+  };
+
+  if (Equal.equals(linear, layerMatrix(layer))) return moved;
+  const { rotation, flipX, flipY } = decomposeOrthogonal(linear);
+
+  return {
+    ...Struct.omit(moved, ["flipX", "flipY"]),
+    rotation,
+    ...(flipX && { flipX }),
+    ...(flipY && { flipY }),
+  };
+}
+
+/** A layer in its new place, and the sibling that it comes right after. */
+type Rescued = { readonly layer: Layer; readonly after: LayerId };
+
+/**
+ * Move a layer out of a frame that can no longer hold it, without moving it on the page.
+ *
+ * This is the one rule for slot content whose slot is gone, in a file as well as in a shared room:
+ * the layer goes to the closest frame around the instance that can hold layers, right after the
+ * branch it came from. It keeps its box, turn and size, and stays invisible when it was inside
+ * something hidden.
+ *
+ * @param lost - Frames that cannot hold the layer although they are still in `byId`.
+ */
+function rescueLayer(
+  layer: Layer,
+  byId: ReadonlyMap<LayerId, Layer>,
+  lost: ReadonlySet<LayerId>,
+  boxOf: Boxes,
+): Rescued {
+  let after = layer.id;
+  let refuge: Layer | undefined;
+  let hidden = layer.hidden;
+
+  for (const frame of framesAround(byId, layer.parent)) {
+    const holds =
+      !lost.has(frame.id) &&
+      frame.instanceOf === undefined &&
+      (frame.sourceNodeId === undefined || frame.contentSlot !== undefined);
+
+    if (holds) {
+      refuge = frame;
+      break;
+    }
+
+    after = frame.id;
+    hidden ||= frame.hidden;
+  }
+
+  const placed = placedInParent(layer, refuge?.id ?? null, byId, boxOf);
+  const { width, height } = boxOf(layer);
+
+  const stretched = {
+    ...(layer.pins?.horizontal === "scale" && { width }),
+    ...(layer.pins?.vertical === "scale" && { height }),
+  };
+
+  // A stack would line the layer up with its other children, so there it keeps its place by pins.
+  const flows = refuge?.layout !== undefined && refuge.layout.direction !== "free";
+
+  return {
+    after,
+    layer: {
+      ...Struct.omit(placed, ["pins", "gridCell"]),
+      ...stretched,
+      ...freezeFill(placed, { width, height }),
+      ...(flows && { pins: { horizontal: "start", vertical: "start" } }),
+      hidden,
+    },
+  };
+}
+
+/** Whether the middle of a layer lies in a frame that is somewhere else in the tree. */
+function liesIn(
+  layer: Layer,
+  frame: Layer,
+  byId: ReadonlyMap<LayerId, Layer>,
+  boxOf: Boxes,
+): boolean {
+  const { x, y } = placedInParent(layer, frame.id, byId, boxOf);
+  const { width, height } = boxOf(layer);
+  const around = boxOf(frame);
+  const middle = { x: x + width / 2, y: y + height / 2 };
+
+  return middle.x >= 0 && middle.y >= 0 && middle.x <= around.width && middle.y <= around.height;
+}
+
+/**
+ * How far a stack moves its late layers along its axis, when its other layers were rescued before.
+ *
+ * The stack is empty by now, so the first late layer would get the first place in it, where it
+ * covers or hides under the others. It goes after them instead, and the next ones follow it.
+ */
+function lateShift(
+  first: Layer,
+  stack: Layer,
+  earlier: readonly Layer[],
+  byId: ReadonlyMap<LayerId, Layer>,
+  boxOf: Boxes,
+): Pick<Layer, "x" | "y"> {
+  const direction = flowAxis(stack, first);
+
+  if (stack.layout === undefined || direction === undefined || earlier.length === 0)
+    return { x: 0, y: 0 };
+
+  const { origin, length } = axisFields[direction === "row" ? "horizontal" : "vertical"];
+
+  const ends = earlier.map(
+    (other) => placedInParent(other, stack.id, byId, boxOf)[origin] + boxOf(other)[length],
+  );
+
+  const by = Math.max(0, Math.max(...ends) + stack.layout.gap - boxOf(first)[origin]);
+
+  return { x: 0, y: 0, [origin]: by };
+}
+
+/**
+ * Rescue the layers of one page whose place is gone.
+ *
+ * Two people in a room can fill a frame and remove it at once. Then a layer sits in a frame that was
+ * deleted, or in a part of an instance that is no slot.
+ *
+ * @param layers - The layers of a page, also the deleted frames that still have content.
+ * @param deleted - The deleted frames in `layers`. They tell where their content was, and go.
+ */
+export function rescueStrandedLayers(
+  layers: readonly Layer[],
+  deleted: ReadonlySet<LayerId>,
+): readonly Layer[] {
+  const byId = new Map(layers.map((layer) => [layer.id, layer]));
+  const structure = new Set<LayerId>();
+  const stranded: Layer[] = [];
+
+  for (const layer of layers) {
+    const parent = layer.parent === null ? undefined : byId.get(layer.parent);
+    const inside = parent !== undefined && structure.has(parent.id);
+
+    if (layer.instanceOf !== undefined || (inside && layer.sourceNodeId !== undefined))
+      structure.add(layer.id);
+
+    if (parent === undefined || deleted.has(layer.id)) continue;
+
+    const misplaced =
+      inside &&
+      layer.sourceNodeId === undefined &&
+      (parent.sourceNodeId === undefined || parent.contentSlot === undefined);
+
+    if (deleted.has(parent.id) || misplaced) stranded.push(layer);
+  }
+
+  if (stranded.length === 0) return layers;
+  const children = new Map<LayerId | null, LayerId[]>();
+
+  for (const { id, parent } of layers) {
+    const siblings = children.get(parent);
+
+    if (siblings === undefined) children.set(parent, [id]);
+    else siblings.push(id);
+  }
+
+  const newest = new Map<LayerId, LayerId>();
+  const rescuedBefore = new Map<LayerId, readonly Layer[]>();
+  const shifts = new Map<LayerId, Pick<Layer, "x" | "y">>();
+  const boxOf = stackBoxes(layers);
+
+  /** The person who removed the frame took its other layers out. They follow the branch directly. */
+  const followers = (after: LayerId, refuge: LayerId | null): readonly Layer[] => {
+    const branch = byId.get(after);
+    const siblings = children.get(refuge) ?? [];
+    const next = siblings.slice(siblings.indexOf(after) + 1).flatMap((id) => byId.get(id) ?? []);
+
+    return branch === undefined
+      ? []
+      : Arr.takeWhile(
+          next,
+          (layer) => !deleted.has(layer.id) && liesIn(layer, branch, byId, boxOf),
+        );
+  };
+
+  // Outer layers come first, so a layer inside a rescued instance starts from its new place.
+  for (const { id } of stranded) {
+    const layer = byId.get(id);
+
+    if (layer === undefined || layer.parent === null) continue;
+    const frame = byId.get(layer.parent);
+
+    if (frame === undefined) continue;
+    const { after, layer: found } = rescueLayer(layer, byId, deleted, boxOf);
+    const others = rescuedBefore.get(after) ?? followers(after, found.parent);
+    rescuedBefore.set(after, others);
+    const earlier = others.filter((other) => liesIn(other, frame, byId, boxOf));
+    const shift = shifts.get(frame.id) ?? lateShift(layer, frame, earlier, byId, boxOf);
+    shifts.set(frame.id, shift);
+
+    const { layer: rescued } = rescueLayer(layer, byId, deleted, (other) => {
+      const box = boxOf(other);
+
+      return other === layer ? { ...box, x: box.x + shift.x, y: box.y + shift.y } : box;
+    });
+
+    const old = children.get(layer.parent);
+    old?.splice(old.indexOf(id), 1);
+    const siblings = children.get(rescued.parent) ?? [];
+    siblings.splice(siblings.indexOf(newest.get(after) ?? others.at(-1)?.id ?? after) + 1, 0, id);
+    children.set(rescued.parent, siblings);
+    newest.set(after, id);
+    byId.set(id, rescued);
+  }
+
+  const result: Layer[] = [];
+
+  const visit = (parent: LayerId | null) => {
+    for (const id of children.get(parent) ?? []) {
+      const layer = byId.get(id);
+
+      if (layer !== undefined && !deleted.has(id)) result.push(layer);
+      visit(id);
+    }
+  };
+
+  visit(null);
+
+  return result;
+}
+
+type ClonedInstanceResult = {
+  readonly layers: Layer[];
+  readonly lostSlots: readonly OldContentSlot[];
+};
+
 function cloneInstance(
   instance: Layer,
   main: Layer,
   source: readonly Layer[],
-  previous: readonly Layer[],
+  previousStructural: readonly Layer[],
+  oldSlots: readonly OldContentSlot[],
   overrides: Overrides,
   fresh: (slot: LayerId) => LayerId,
-): Layer[] {
-  const current = new Map(previous.map((layer) => [layer.sourceNodeId, layer]));
+): ClonedInstanceResult {
+  const current = new Map(previousStructural.map((layer) => [layer.sourceNodeId, layer]));
+  const ownSourceSlots = contentSlotFrames(source);
+  const ownSourceSlotIds = new Set(ownSourceSlots.map((layer) => layer.id));
+
+  // Match previous content slots to new source slots: first by sourceNodeId (preserves content on rename),
+  // then by contentSlot name (preserves content across variant switches).
+  const matchedOldBySourceId = new Map<LayerId, OldContentSlot>();
+  const usedOld = new Set<OldContentSlot>();
+
+  for (const sourceSlot of ownSourceSlots) {
+    const key = sourceSlot.slotId ?? sourceSlot.id;
+
+    const bySource = oldSlots.find(
+      (entry) => !usedOld.has(entry) && entry.oldSlot.sourceNodeId === key,
+    );
+
+    if (bySource !== undefined) {
+      matchedOldBySourceId.set(sourceSlot.id, bySource);
+      usedOld.add(bySource);
+    }
+  }
+
+  for (const sourceSlot of ownSourceSlots) {
+    if (matchedOldBySourceId.has(sourceSlot.id) || sourceSlot.contentSlot === undefined) continue;
+    const expected = sourceSlot.contentSlot.toLowerCase();
+
+    const byName = oldSlots.find(
+      (entry) => !usedOld.has(entry) && entry.slotName.toLowerCase() === expected,
+    );
+
+    if (byName !== undefined) {
+      matchedOldBySourceId.set(sourceSlot.id, byName);
+      usedOld.add(byName);
+    }
+  }
+
+  const keys = new Set(source.map((layer) => layer.slotId ?? layer.id));
+
+  // A slot name can go to another part. The old frame still stands for its own part if there is one.
+  const freed = (frame: Layer) =>
+    frame.sourceNodeId !== undefined && keys.has(frame.sourceNodeId) ? undefined : frame;
+
+  const kept = new Set<OldContentSlot>();
   const ids = new Map<LayerId, LayerId>();
+  const skipSourceDescendants = new Set<LayerId>();
   const result: Layer[] = [];
   const hasOverrides = Object.keys(overrides).length > 0;
 
@@ -1394,27 +2391,68 @@ function cloneInstance(
       continue;
     }
 
+    if (layer.parent !== null && skipSourceDescendants.has(layer.parent)) {
+      skipSourceDescendants.add(layer.id);
+      continue;
+    }
+
     const slot = layer.slotId ?? layer.id;
-    const old = current.get(slot);
+    const isSlot = ownSourceSlotIds.has(layer.id) && layer.contentSlot !== undefined;
+    const matchedSlot = isSlot ? matchedOldBySourceId.get(layer.id) : undefined;
+    const old = current.get(slot) ?? (matchedSlot && freed(matchedSlot.oldSlot));
     const id = old?.id ?? fresh(slot);
     const parent = layer.parent === null ? undefined : ids.get(layer.parent);
 
     if (!parent) continue;
     ids.set(layer.id, id);
-    const child = { ...ordinaryLayer(layer), id, parent, sourceNodeId: slot };
-    result.push(resolve(old?.slotId ? { ...child, slotId: old.slotId } : child, overrides[slot]));
+
+    const slotName = isSlot ? layer.contentSlot : undefined;
+
+    const baseChild: Layer = {
+      ...ordinaryLayer(layer),
+      id,
+      parent,
+      sourceNodeId: slot,
+      ...(slotName !== undefined && { contentSlot: slotName }),
+      ...(matchedSlot?.state === "cleared" && { contentSlotCleared: true as const }),
+    };
+
+    result.push(
+      resolve(old?.slotId ? { ...baseChild, slotId: old.slotId } : baseChild, overrides[slot]),
+    );
+
+    if (matchedSlot?.state === "filled") {
+      kept.add(matchedSlot);
+      skipSourceDescendants.add(layer.id);
+
+      for (const subtree of matchedSlot.customSubtrees) {
+        const [first, ...rest] = subtree;
+
+        if (first === undefined) continue;
+        result.push(first.parent === id ? first : { ...first, parent: id });
+
+        for (const descendant of rest) result.push(descendant);
+      }
+    } else if (matchedSlot?.state === "cleared") {
+      skipSourceDescendants.add(layer.id);
+    }
   }
 
-  return result;
+  // A slot can also be gone because the slot around it got content of its own.
+  const lostSlots = oldSlots.filter((entry) => entry.state === "filled" && !kept.has(entry));
+
+  return { layers: result, lostSlots };
 }
 
 function replaceBranches(
   file: DesignFile,
   replacements: ReadonlyMap<LayerId, readonly Layer[]>,
+  rescuedAfter?: ReadonlyMap<LayerId, readonly Layer[]>,
 ): DesignFile {
   const pages = Arr.map(file.pages, (page) => {
     const replaced = new Set<LayerId>();
     const layers: Layer[] = [];
+    let changed = false;
 
     for (const node of page.layers) {
       if (node.parent !== null && replaced.has(node.parent)) {
@@ -1425,13 +2463,30 @@ function replaceBranches(
       const branch = replacements.get(node.id);
 
       if (branch) {
+        changed = true;
         replaced.add(node.id);
 
         for (const item of branch) layers.push(item);
-      } else layers.push(node);
+
+        const rescued = rescuedAfter?.get(node.id);
+
+        if (rescued !== undefined) {
+          for (const item of rescued) layers.push(item);
+        }
+      } else {
+        layers.push(node);
+
+        const rescued = rescuedAfter?.get(node.id);
+
+        if (rescued !== undefined) {
+          changed = true;
+
+          for (const item of rescued) layers.push(item);
+        }
+      }
     }
 
-    return replaced.size === 0 ? page : { ...page, layers };
+    return !changed ? page : { ...page, layers };
   });
 
   return { ...file, pages };
@@ -1482,10 +2537,13 @@ export function detachInstance(file: DesignFile, id: LayerId): DesignFile {
 
   if (!branch?.[0]?.instanceOf) return file;
   const inVariant = isInsideVariant(file, id);
+  const owned = new Set(instanceStructure(branch).map((layer) => layer.id));
 
   return replaceBranches(
     file,
-    new Map([[id, branch.map((layer) => freezeLayer(layer, inVariant))]]),
+    new Map([
+      [id, branch.map((layer) => (owned.has(layer.id) ? freezeLayer(layer, inVariant) : layer))],
+    ]),
   );
 }
 
@@ -1505,8 +2563,11 @@ function freezeOrphans(file: DesignFile, mains: ReadonlyMap<ComponentId, Layer>)
     const layers = page.layers.map((layer) => {
       const outer = layer.parent === null ? undefined : enclosing.get(layer.parent);
 
+      // Ordinary layers placed inside a content slot do not inherit an enclosing orphan instance.
+      const inheritedOrphan = outer?.orphan === true && layer.sourceNodeId !== undefined;
+
       const orphan =
-        outer?.orphan === true || (layer.instanceOf !== undefined && !mains.has(layer.instanceOf));
+        inheritedOrphan || (layer.instanceOf !== undefined && !mains.has(layer.instanceOf));
 
       const own =
         layer.variantOf === undefined ? undefined : mains.has(layer.variantOf) ? "live" : "orphan";
@@ -1517,9 +2578,17 @@ function freezeOrphans(file: DesignFile, mains: ReadonlyMap<ComponentId, Layer>)
 
       if (orphan || own === "orphan") return freezeLayer(layer, outer?.variant === "live");
 
-      return outer?.variant === "orphan" && layer.slotId !== undefined
-        ? Struct.omit(layer, ["slotId"])
-        : layer;
+      if (outer?.variant === "orphan") {
+        let cleaned = layer;
+
+        if (cleaned.slotId !== undefined) cleaned = Struct.omit(cleaned, ["slotId"]);
+
+        if (isOwnContentSlot(cleaned)) cleaned = Struct.omit(cleaned, ["contentSlot"]);
+
+        return cleaned;
+      }
+
+      return layer;
     });
 
     return layers.every((layer, index) => layer === page.layers[index])
@@ -1530,36 +2599,185 @@ function freezeOrphans(file: DesignFile, mains: ReadonlyMap<ComponentId, Layer>)
   return pages.every((page, index) => page === file.pages[index]) ? file : { ...file, pages };
 }
 
+/** Change layers one by one. Pages, and a file, without a change stay the same object. */
+function mapLayers(file: DesignFile, change: (layer: Layer) => Layer): DesignFile {
+  const pages = Arr.map(file.pages, (page) => {
+    const layers = page.layers.map(change);
+
+    return layers.every((layer, index) => layer === page.layers[index])
+      ? page
+      : { ...page, layers };
+  });
+
+  return pages.every((page, index) => page === file.pages[index]) ? file : { ...file, pages };
+}
+
+/** The closest component or variant frame around each layer that belongs to one. */
+function componentFrames(pages: Pages): ReadonlyMap<LayerId, LayerId> {
+  const frames = new Map<LayerId, LayerId>();
+
+  for (const { layers } of pages) {
+    for (const { id, parent, componentId, variantOf, instanceOf } of layers) {
+      const around = parent === null ? undefined : frames.get(parent);
+
+      if (componentId !== undefined || variantOf !== undefined) frames.set(id, id);
+      else if (around !== undefined && instanceOf === undefined) frames.set(id, around);
+    }
+  }
+
+  return frames;
+}
+
+/** Like {@link componentFrames}, with the layers inside instances. */
+function nearestComponents(pages: Pages): ReadonlyMap<LayerId, LayerId> {
+  const frames = new Map<LayerId, LayerId>();
+
+  for (const { layers } of pages) {
+    for (const { id, parent, componentId, variantOf } of layers) {
+      const around = parent === null ? undefined : frames.get(parent);
+
+      if (componentId !== undefined || variantOf !== undefined) frames.set(id, id);
+      else if (around !== undefined) frames.set(id, around);
+    }
+  }
+
+  return frames;
+}
+
+/**
+ * A slot belongs to the component around it. A frame that an edit moves out of its component, or
+ * into another slot, is an ordinary frame from then on.
+ */
+function dropMovedSlots(file: DesignFile, before: ReadonlyMap<LayerId, Layer>, previous: Pages) {
+  if (!file.pages.some(({ layers }) => layers.some(isOwnContentSlot))) return file;
+  const frames = componentFrames(file.pages);
+  const framesBefore = componentFrames(previous);
+
+  const byId = new Map(
+    file.pages.flatMap(({ layers }) => layers.map((layer) => [layer.id, layer] as const)),
+  );
+
+  return mapLayers(file, (layer) => {
+    if (!isOwnContentSlot(layer)) return layer;
+    const around = framesAround(byId, layer.parent);
+    const frame = around.findIndex(({ id }) => id === frames.get(layer.id));
+
+    const owner =
+      before.get(layer.id)?.contentSlot === undefined ? undefined : framesBefore.get(layer.id);
+
+    return frame >= 0 &&
+      !around.slice(0, frame).some(isOwnContentSlot) &&
+      (owner === undefined || around.some(({ id }) => id === owner))
+      ? layer
+      : Struct.omit(layer, ["contentSlot"]);
+  });
+}
+
+/**
+ * A variant part names the part of the main component that it stands for. Two layers of one
+ * component cannot stand for the same part, so a layer that joins one with that part gets none.
+ */
+function dropSharedParts(file: DesignFile, previous: Pages): DesignFile {
+  if (!file.pages.some(({ layers }) => layers.some((layer) => layer.slotId !== undefined)))
+    return file;
+
+  const frames = nearestComponents(file.pages);
+  const framesBefore = nearestComponents(previous);
+  const claimed = new Map<LayerId, Map<LayerId, LayerId>>();
+
+  const claim = (frame: LayerId, part: LayerId, id: LayerId) => {
+    const parts = claimed.get(frame) ?? new Map<LayerId, LayerId>();
+    claimed.set(frame, parts);
+
+    if (!parts.has(part)) parts.set(part, id);
+  };
+
+  // The part itself cannot stand for anything else, so it comes before its copies. Among those, one
+  // that was here already comes before one that joins.
+  const rank = ({ id, slotId }: Layer) =>
+    slotId === undefined ? 0 : framesBefore.get(id) === frames.get(id) ? 1 : 2;
+
+  const all = file.pages.flatMap(({ layers }) => layers);
+
+  for (const layer of all.toSorted((a, b) => rank(a) - rank(b))) {
+    const frame = frames.get(layer.id);
+
+    if (frame !== undefined) claim(frame, layer.slotId ?? layer.id, layer.id);
+  }
+
+  return mapLayers(file, (layer) => {
+    const frame = frames.get(layer.id);
+
+    return layer.slotId === undefined ||
+      frame === undefined ||
+      claimed.get(frame)?.get(layer.slotId) === layer.id
+      ? layer
+      : Struct.omit(layer, ["slotId"]);
+  });
+}
+
+class ComponentError extends Schema.TaggedError<
+  ComponentError,
+  { readonly brand: unique symbol }
+>()("ComponentError", { reason: Schema.String }) {}
+
+const circularReason = "Check for a circular link or a duplicate property or variant.";
+
+const structureReason = "Edit the main component to change its structure.";
+
 /**
  * Resolve inner sets first so outer slots see the final nested tree. Compare only the
  * user's pre-resolution edits with the last snapshot, never two inherited versions.
- * Invalid structural moves (including cycles) leave the previous revision intact.
  *
  * @param shown - The layers at their size on screen before the edit, when a browser can tell.
+ * @returns The settled file, or why components cannot hold this edit. The result is always a file
+ *   that can be saved.
  */
-export function propagateComponents(
+function settleComponents(
   edited: DesignFile,
   previous: DesignFile,
-  shown: Shown = unmeasured,
-): DesignFile {
+  shown: Shown,
+  resetContentSlotIds?: ReadonlySet<LayerId>,
+): Result.Result<DesignFile, ComponentError> {
   if (
     !edited.pages.some((page) =>
       page.layers.some(
-        (node) => node.componentId ?? node.variantOf ?? node.instanceOf ?? node.sourceNodeId,
+        (node) =>
+          node.componentId !== undefined ||
+          node.variantOf !== undefined ||
+          node.instanceOf !== undefined ||
+          node.sourceNodeId !== undefined ||
+          node.contentSlot !== undefined,
       ),
     )
   )
-    return edited;
-
-  // From here a layer names a token only when its value comes from that token.
-  const file = reconcileTokens(edited, previous);
-  const index = componentIndex(file.pages);
-
-  if (!index) return previous;
+    return Result.succeed(edited);
 
   const before = new Map(
     previous.pages.flatMap((page) => page.layers.map((node) => [node.id, node] as const)),
   );
+
+  // From here a layer names a token only when its value comes from that token.
+  const file = dropSharedParts(
+    dropMovedSlots(reconcileTokens(edited, previous), before, previous.pages),
+    previous.pages,
+  );
+
+  const index = componentIndex(file.pages);
+
+  if (!index) return Result.fail(new ComponentError({ reason: circularReason }));
+  const boxOf = drawnBoxes(before, shown);
+
+  const previousChildren = new Map<LayerId, Layer[]>();
+
+  for (const page of previous.pages) {
+    for (const node of page.layers) {
+      if (node.parent === null) continue;
+      const siblings = previousChildren.get(node.parent) ?? [];
+      siblings.push(node);
+      previousChildren.set(node.parent, siblings);
+    }
+  }
 
   const taken = new Set(file.pages.flatMap((page) => page.layers.map((node) => node.id)));
   const instances = new Map<ComponentId, Layer[]>();
@@ -1580,12 +2798,20 @@ export function propagateComponents(
 
     if (!main || !group) continue;
     const lookup = indexBranches(next);
+
+    const pageById = new Map(
+      next.pages.flatMap((page) => page.layers.map((layer) => [layer.id, layer] as const)),
+    );
+
     const replacements = new Map<LayerId, readonly Layer[]>();
+    const rescuedAfter = new Map<LayerId, Layer[]>();
 
-    for (const instance of group) {
-      const old = lookup(instance.id) ?? [];
+    for (const { id: instanceId } of group) {
+      const old = lookup(instanceId) ?? [];
+      // A component settled before this one can have moved the instance out of a slot it lost.
+      const [instance] = old;
 
-      if (old.slice(1).some((node) => node.sourceNodeId === undefined)) return previous;
+      if (instance === undefined) continue;
 
       const variant = index.variants
         .get(id)
@@ -1593,24 +2819,54 @@ export function propagateComponents(
 
       const source = lookup(variant?.id ?? main.id);
 
-      if (!source) return previous;
+      if (!source) return Result.fail(new ComponentError({ reason: circularReason }));
+
+      const inspected = inspectOldInstance(
+        old,
+        source,
+        before,
+        previousChildren,
+        resetContentSlotIds,
+      );
+
+      if (inspected === undefined)
+        return Result.fail(new ComponentError({ reason: structureReason }));
+
       const overrides = collectOverrides(old, main, source, before);
       const root = variant ? instance : Struct.omit(instance, ["variantProps"]);
 
-      const resolved = cloneInstance(root, main, source, old, overrides, (slot) => {
-        const base = instance.id + "/" + slot;
-        let key = LayerId.make(base);
+      const cloned = cloneInstance(
+        root,
+        main,
+        source,
+        inspected.structural,
+        inspected.slots,
+        overrides,
+        (slot) => {
+          const base = instance.id + "/" + slot;
+          let key = LayerId.make(base);
 
-        while (taken.has(key)) key = LayerId.make(key + "-");
-        taken.add(key);
+          while (taken.has(key)) key = LayerId.make(key + "-");
+          taken.add(key);
 
-        return key;
-      });
+          return key;
+        },
+      );
 
-      replacements.set(instance.id, resolved);
+      replacements.set(instance.id, cloned.layers);
+
+      const parts = new Set(inspected.structural.map((part) => part.id));
+
+      for (const { customSubtrees } of cloned.lostSlots) {
+        for (const [first, ...rest] of customSubtrees) {
+          if (first === undefined) continue;
+          const { after, layer } = rescueLayer(first, pageById, parts, boxOf);
+          rescuedAfter.set(after, [...(rescuedAfter.get(after) ?? []), layer, ...rest]);
+        }
+      }
     }
 
-    next = settlePages(replaceBranches(next, replacements), previous, shown);
+    next = settlePages(replaceBranches(next, replacements, rescuedAfter), previous, shown);
   }
 
   // A main and its instances can sit in different theme modes.
@@ -1619,7 +2875,24 @@ export function propagateComponents(
     (layer) => layer.instanceOf !== undefined || layer.sourceNodeId !== undefined,
   );
 
-  return validComponents(settled.pages) ? settled : previous;
+  return settled.pages.every(validTree) && validComponents(settled.pages)
+    ? Result.succeed(settled)
+    : Result.fail(new ComponentError({ reason: circularReason }));
+}
+
+/**
+ * Bring every instance up to date after an edit.
+ *
+ * @param shown - The layers at their size on screen before the edit, when a browser can tell.
+ * @returns The settled file, or `previous` when components cannot hold this edit, such as one that
+ *   puts a component inside itself.
+ */
+export function propagateComponents(
+  edited: DesignFile,
+  previous: DesignFile,
+  shown: Shown = unmeasured,
+): DesignFile {
+  return Result.getOrElse(settleComponents(edited, previous, shown), () => previous);
 }
 
 /** The override field that holds the value of each linked property. */
@@ -1777,7 +3050,7 @@ function repairOverrides(
   );
 
   if (roots.length === 0) return file;
-  const branch = indexBranches(file);
+  const branchOf = indexBranches(file);
 
   const mains = new Map(
     file.pages.flatMap((page) => page.layers.map((layer) => [layer.componentId, layer.id])),
@@ -1786,7 +3059,15 @@ function repairOverrides(
   const repaired = new Map<LayerId, Overrides>();
 
   for (const root of roots) {
-    const slots = new Map(branch(root.id)?.map((layer) => [layer.sourceNodeId, layer]));
+    const branch = branchOf(root.id);
+
+    const slots = new Map(
+      (branch === undefined ? [] : instanceStructure(branch)).map((layer) => [
+        layer.sourceNodeId,
+        layer,
+      ]),
+    );
+
     // The root's own override is stored under its main component's layer ID.
     slots.set(mains.get(root.instanceOf), root);
     let changed = false;
@@ -1839,12 +3120,22 @@ export type ComponentCommand =
       slots?: readonly LayerId[];
       keys?: readonly (keyof SlotOverrides)[];
     }
+  | { kind: "setContentSlot"; id: LayerId; name: string | null }
+  | { kind: "clearContentSlot"; id: LayerId; slotLayerId: LayerId }
+  | { kind: "resetContentSlots"; id: LayerId; slotLayerId?: LayerId }
   | { kind: "link"; id: LayerId; link: ComponentLink | null };
 
-class ComponentError extends Schema.TaggedError<
-  ComponentError,
-  { readonly brand: unique symbol }
->()("ComponentError", { reason: Schema.String }) {}
+/** The names of all slots that a main component and its variants have. */
+function slotsOfComponent(file: DesignFile, component: ComponentId): readonly string[] {
+  const branchOf = indexBranches(file);
+
+  return file.pages.flatMap(({ layers }) =>
+    layers
+      .filter((layer) => layer.componentId === component || layer.variantOf === component)
+      .flatMap((layer) => contentSlotFrames(branchOf(layer.id) ?? []))
+      .flatMap(({ contentSlot }) => (contentSlot === undefined ? [] : [contentSlot])),
+  );
+}
 
 function revise(file: DesignFile, layer: Layer): DesignFile {
   return {
@@ -1998,7 +3289,15 @@ function resetSlots(
   return next;
 }
 
-function edit(file: DesignFile, command: ComponentCommand, shown: Shown): DesignFile | undefined {
+function refuse(reason: string) {
+  return new ComponentError({ reason });
+}
+
+function edit(
+  file: DesignFile,
+  command: ComponentCommand,
+  shown: Shown,
+): DesignFile | ComponentError | undefined {
   const lookup = indexBranches(file);
   const node = lookup(command.id)?.[0];
 
@@ -2086,6 +3385,9 @@ function edit(file: DesignFile, command: ComponentCommand, shown: Shown): Design
     case "promote":
       if (node.componentId || node.instanceOf || node.variantOf) return undefined;
 
+      if (node.contentSlot !== undefined)
+        return refuse("Stop using this frame as a slot before you make it a component.");
+
       return revise(file, { ...node, componentId: ComponentId.make(node.id) });
     case "rename": {
       const componentId = node.componentId;
@@ -2121,14 +3423,148 @@ function edit(file: DesignFile, command: ComponentCommand, shown: Shown): Design
       return { ...file, pages };
     }
 
-    case "demote":
+    case "demote": {
       if (node.componentId === undefined) return undefined;
+      const inVariant = isInsideVariant(file, node.id);
 
-      return revise(file, freezeLayer(node, isInsideVariant(file, node.id)));
+      return revise(file, freezeLayer(node, inVariant));
+    }
+
+    case "setContentSlot": {
+      const page = file.pages.find((item) => item.layers.some((layer) => layer.id === node.id));
+
+      if (page === undefined) return undefined;
+      const byId = new Map(page.layers.map((layer) => [layer.id, layer]));
+      const owner = canBeContentSlot(byId, node);
+
+      if (owner === undefined) return undefined;
+
+      if (command.name === null) {
+        if (node.contentSlot === undefined) return file;
+
+        return revise(file, Struct.omit(node, ["contentSlot"]));
+      }
+
+      const trimmed = command.name.trim();
+
+      if (!Schema.is(ContentSlotName)(trimmed))
+        return refuse(
+          "Choose another slot name. Code cannot use “" + trimmed + "” as the name of a prop.",
+        );
+
+      if (node.contentSlot === trimmed) return file;
+
+      if (lookup(node.id)?.slice(1).some(isOwnContentSlot) === true) return refuse(slotInSlot);
+      const ownerBranch = lookup(owner.id) ?? [];
+      const lower = trimmed.toLowerCase();
+
+      if (
+        contentSlotFrames(ownerBranch).some(
+          (item) => item.id !== node.id && item.contentSlot?.toLowerCase() === lower,
+        )
+      )
+        return refuse(slotNameTaken);
+
+      const compId = owner.componentId ?? owner.variantOf;
+      const main = compId === undefined ? undefined : componentIndex(file.pages)?.mains.get(compId);
+
+      if (main?.componentProps?.some((prop) => prop.name.toLowerCase() === lower) === true)
+        return refuse(slotNameIsProperty);
+
+      return revise(file, { ...node, contentSlot: trimmed });
+    }
+
+    case "clearContentSlot": {
+      if (!node.instanceOf) return undefined;
+      const branch = lookup(node.id);
+
+      if (branch === undefined) return undefined;
+
+      const targetSlot = instanceContentSlots(branch).find(
+        (item) => item.id === command.slotLayerId,
+      );
+
+      if (targetSlot === undefined) return undefined;
+      const removed = new Set<LayerId>();
+
+      for (const item of branch) {
+        if (item.parent === targetSlot.id || (item.parent !== null && removed.has(item.parent))) {
+          removed.add(item.id);
+        }
+      }
+
+      if (removed.size === 0 && targetSlot.contentSlotCleared === true) return file;
+
+      const pages = Arr.map(file.pages, (page) => {
+        if (!page.layers.some((item) => item.id === targetSlot.id)) return page;
+
+        return {
+          ...page,
+          layers: page.layers.flatMap((item) => {
+            if (removed.has(item.id)) return [];
+
+            if (item.id === targetSlot.id) return [{ ...item, contentSlotCleared: true as const }];
+
+            return [item];
+          }),
+        };
+      });
+
+      return { ...file, pages };
+    }
+
+    case "resetContentSlots": {
+      if (!node.instanceOf) return undefined;
+      const branch = lookup(node.id);
+
+      if (branch === undefined) return undefined;
+
+      const slots = instanceContentSlots(branch).filter(
+        (item) => command.slotLayerId === undefined || item.id === command.slotLayerId,
+      );
+
+      if (slots.length === 0) return undefined;
+
+      if (!canResetContentSlots(file, node.id, command.slotLayerId)) return file;
+      const targetIds = new Set(slots.map((item) => item.id));
+      const removed = new Set<LayerId>();
+
+      for (const item of branch) {
+        if (
+          (item.parent !== null && targetIds.has(item.parent) && item.sourceNodeId === undefined) ||
+          (item.parent !== null && removed.has(item.parent))
+        ) {
+          removed.add(item.id);
+        }
+      }
+
+      const pages = Arr.map(file.pages, (page) => {
+        if (!page.layers.some((item) => item.id === node.id)) return page;
+
+        return {
+          ...page,
+          layers: page.layers.flatMap((item) => {
+            if (removed.has(item.id)) return [];
+
+            if (targetIds.has(item.id) && item.contentSlotCleared !== undefined)
+              return [Struct.omit(item, ["contentSlotCleared"])];
+
+            return [item];
+          }),
+        };
+      });
+
+      return { ...file, pages };
+    }
+
     case "property": {
       const prop = command.property;
 
       if (!node.componentId) return undefined;
+      const taken = prop.name.toLowerCase();
+
+      if (slotsOfComponent(file, node.componentId).some((slot) => slot.toLowerCase() === taken))
+        return refuse(slotNameTaken);
 
       if (prop.kind !== "variant") {
         if (
@@ -2190,8 +3626,14 @@ function edit(file: DesignFile, command: ComponentCommand, shown: Shown): Design
       const { slot, value } = command;
       const main = componentIndex(file.pages)?.mains.get(node.instanceOf);
 
+      const branch = lookup(node.id);
+
       const target =
-        slot === main?.id ? node : lookup(node.id)?.find((child) => child.sourceNodeId === slot);
+        slot === main?.id
+          ? node
+          : branch === undefined
+            ? undefined
+            : instanceStructure(branch).find((child) => child.sourceNodeId === slot);
 
       if (!target || !validSlotOverride(target, value)) return undefined;
       const next = resolve(target, value);
@@ -2256,7 +3698,7 @@ function edit(file: DesignFile, command: ComponentCommand, shown: Shown): Design
       if (command.slots !== undefined) {
         const valid = new Set<LayerId>([main.id]);
 
-        for (const item of branch) {
+        for (const item of instanceStructure(branch)) {
           if (item.sourceNodeId !== undefined) valid.add(item.sourceNodeId);
         }
 
@@ -2306,6 +3748,8 @@ export const changeComponent = Effect.fn("components.change")(function* (
   if (!edited)
     return yield* new ComponentError({ reason: "Choose a compatible component and layer." });
 
+  if (Predicate.isTagged(edited, "ComponentError")) return yield* edited;
+
   if (edited === file) return file;
   const ids = new Set<LayerId>();
   const isLayer = Schema.is(Layer);
@@ -2323,12 +3767,14 @@ export const changeComponent = Effect.fn("components.change")(function* (
     }
   }
 
-  const result = propagateComponents(edited, file, shown);
+  const resetContentSlotIds =
+    command.kind === "resetContentSlots"
+      ? new Set(
+          command.slotLayerId !== undefined
+            ? [command.slotLayerId]
+            : instanceContentSlots(indexBranches(file)(command.id) ?? []).map((item) => item.id),
+        )
+      : undefined;
 
-  if (result === file)
-    return yield* new ComponentError({
-      reason: "Check for a circular link or a duplicate property or variant.",
-    });
-
-  return result;
+  return yield* Effect.fromResult(settleComponents(edited, file, shown, resetContentSlotIds));
 });

@@ -1,10 +1,13 @@
 import type { CSSProperties } from "react";
 import { Effect, Predicate } from "effect";
 import {
+  defaultContentSlot,
   flowAxis,
   googleFamilyName,
   hasStack,
   isGoogleFamily,
+  isInstanceContentSlot,
+  isOwnContentSlot,
   isShaderFill,
   segmentText,
   typographyOf,
@@ -376,7 +379,7 @@ function findSlotLayer(
   while (stack.length > 0) {
     const current = stack.pop();
 
-    if (current === undefined) break;
+    if (current === undefined || current.sourceNodeId === undefined) continue;
 
     if (current.sourceNodeId === slot) return current;
     const children = scene.children.get(current.id);
@@ -387,6 +390,62 @@ function findSlotLayer(
   }
 
   return undefined;
+}
+
+function collectInstanceSlotFrames(scene: Scene, instance: Layer): readonly Layer[] {
+  const result: Layer[] = [];
+  const stack: Layer[] = [...(scene.children.get(instance.id) ?? [])].toReversed();
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (current === undefined || current.sourceNodeId === undefined) continue;
+
+    if (isInstanceContentSlot(current)) result.push(current);
+    const children = scene.children.get(current.id);
+
+    if (children === undefined) continue;
+
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      const child = children[index];
+
+      if (child !== undefined) stack.push(child);
+    }
+  }
+
+  return result;
+}
+
+function collectComponentSlotNames(scene: Scene, root: Layer): readonly string[] {
+  const names: string[] = [];
+  const stack: Layer[] = [...(scene.children.get(root.id) ?? [])].toReversed();
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (current === undefined || current.instanceOf !== undefined) continue;
+
+    if (isOwnContentSlot(current) && current.contentSlot !== undefined) {
+      names.push(current.contentSlot);
+      continue;
+    }
+
+    const children = scene.children.get(current.id);
+
+    if (children === undefined) continue;
+
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      const child = children[index];
+
+      if (child !== undefined) stack.push(child);
+    }
+  }
+
+  return names;
+}
+
+function propAccess(name: string): string {
+  return jsIdentifier.test(name) ? "props." + name : "props[" + doubleQuote(name) + "]";
 }
 
 function resolveInstanceProps(
@@ -600,13 +659,14 @@ function serializeBranch(
   collector: ImportCollector,
   options: {
     readonly definitions: readonly ComponentProp[];
+    readonly emitContentSlots?: boolean;
     readonly linkedComponents?: ReadonlyMap<ComponentId, LinkedComponentTarget>;
     readonly liveShaders: boolean;
     readonly shader: ShaderSurface;
   },
   baseDepth: number,
 ): string {
-  const { definitions, linkedComponents, liveShaders, shader } = options;
+  const { definitions, emitContentSlots = false, linkedComponents, liveShaders, shader } = options;
   const rootHasText = subtreeContainsText(scene, root, definitions);
 
   function findBinding(layer: Layer, kind: "text" | "boolean") {
@@ -623,11 +683,74 @@ function serializeBranch(
 
       if (target !== undefined) {
         const localName = collector.register(target.link);
+        const attrParts: string[] = [];
         const formatted = formatLinkedProps(resolveInstanceProps(scene, node, target.main));
 
-        return formatted.length === 0
-          ? pad + "<" + localName + " />"
-          : pad + "<" + localName + " " + formatted + " />";
+        if (formatted.length > 0) attrParts.push(formatted);
+
+        const slotFrames = collectInstanceSlotFrames(scene, node);
+
+        let childrenSlot:
+          | {
+              readonly cleared: boolean;
+              readonly children: readonly Layer[];
+              readonly slotFrame: Layer;
+            }
+          | undefined;
+
+        const spreadSlots: string[] = [];
+
+        for (const slotFrame of slotFrames) {
+          const slotName = slotFrame.contentSlot;
+
+          if (slotName === undefined) continue;
+
+          const own = (scene.children.get(slotFrame.id) ?? []).filter(
+            (child) => child.sourceNodeId === undefined,
+          );
+
+          const custom = own.filter((child) => !child.hidden);
+
+          if (own.length === 0 && slotFrame.contentSlotCleared !== true) continue;
+
+          if (slotName.toLowerCase() === defaultContentSlot) {
+            childrenSlot = {
+              cleared: custom.length === 0,
+              children: custom,
+              slotFrame,
+            };
+            continue;
+          }
+
+          const expr =
+            custom.length === 0
+              ? "null"
+              : custom.length === 1 && custom[0] !== undefined
+                ? emitNode(custom[0], slotFrame, depth + 1).trimStart()
+                : "<>\n" +
+                  custom.map((child) => emitNode(child, slotFrame, depth + 2)).join("\n") +
+                  "\n" +
+                  pad +
+                  "  </>";
+
+          if (jsIdentifier.test(slotName)) attrParts.push(slotName + "={" + expr + "}");
+          else spreadSlots.push(doubleQuote(slotName) + ": " + expr);
+        }
+
+        if (spreadSlots.length > 0) attrParts.push("{...{" + spreadSlots.join(", ") + "}}");
+
+        const openingTag =
+          attrParts.length === 0 ? "<" + localName : "<" + localName + " " + attrParts.join(" ");
+
+        if (childrenSlot === undefined) return pad + openingTag + " />";
+
+        if (childrenSlot.cleared) return pad + openingTag + ">{null}</" + localName + ">";
+
+        const body = childrenSlot.children.map((child) =>
+          emitNode(child, childrenSlot.slotFrame, depth + 1),
+        );
+
+        return [pad + openingTag + ">", ...body, pad + "</" + localName + ">"].join("\n");
       }
     }
 
@@ -757,23 +880,49 @@ function serializeBranch(
     if (node.kind === "Frame") {
       const rawChildren = scene.children.get(node.id) ?? [];
       const childDepth = presentation.content !== undefined ? depth + 2 : depth + 1;
+      const slotName = emitContentSlots && isOwnContentSlot(node) ? node.contentSlot : undefined;
       const childLines: string[] = [];
 
-      for (const child of rawChildren) {
-        const boolBinding = findBinding(child, "boolean");
+      if (slotName !== undefined) {
+        const visibleDefaults = rawChildren.filter(
+          (child) => !child.hidden || findBinding(child, "boolean") !== undefined,
+        );
 
-        if (child.hidden && boolBinding === undefined) continue;
+        const slotPad = "  ".repeat(childDepth);
 
-        if (boolBinding !== undefined) {
-          const childPad = "  ".repeat(childDepth);
-          const cond = "props[" + doubleQuote(boolBinding.name) + "] ?? " + String(!child.hidden);
-          childLines.push(
-            childPad + "{(" + cond + ") && (",
-            emitNode(child, node, childDepth + 1),
-            childPad + ")}",
-          );
+        // An emptied slot is null, and only a slot that nobody filled shows the default.
+        if (visibleDefaults.length === 0) {
+          childLines.push(slotPad + "{" + propAccess(slotName) + "}");
         } else {
-          childLines.push(emitNode(child, node, childDepth));
+          childLines.push(
+            slotPad + "{" + propAccess(slotName) + " === undefined ? (",
+            slotPad + "  <>",
+            ...visibleDefaults.map((child) => emitNode(child, node, childDepth + 2)),
+            slotPad + "  </>",
+            slotPad + ") : (",
+            slotPad + "  " + propAccess(slotName),
+            slotPad + ")}",
+          );
+        }
+      } else {
+        for (const child of rawChildren) {
+          const boolBinding = findBinding(child, "boolean");
+
+          if (child.hidden && boolBinding === undefined) continue;
+
+          if (boolBinding !== undefined) {
+            const childPad = "  ".repeat(childDepth);
+
+            const cond = "props[" + doubleQuote(boolBinding.name) + "] ?? " + String(!child.hidden);
+
+            childLines.push(
+              childPad + "{(" + cond + ") && (",
+              emitNode(child, node, childDepth + 1),
+              childPad + ")}",
+            );
+          } else {
+            childLines.push(emitNode(child, node, childDepth));
+          }
         }
       }
 
@@ -948,9 +1097,6 @@ export const exportIdiomaticComponent = Effect.fn("code.exportComponent")(functi
   options: IdiomaticComponentOptions = {},
 ) {
   const definitions = node.componentProps ?? [];
-  const named = options.named === true || definitions.length > 0;
-  const fnName = cleanComponentIdentifier(node.name);
-  const propsTypeName = fnName + "Props";
 
   const variantEntries: readonly { readonly scene: Scene; readonly frame: Layer }[] =
     options.variants ??
@@ -961,6 +1107,22 @@ export const exportIdiomaticComponent = Effect.fn("code.exportComponent")(functi
       : []);
 
   const allEntries = [...variantEntries, { scene, frame: node }];
+  const slotNames: string[] = [];
+  const seenSlotNames = new Set<string>();
+
+  for (const entry of [{ scene, frame: node }, ...variantEntries]) {
+    for (const slotName of collectComponentSlotNames(entry.scene, entry.frame)) {
+      const lower = slotName.toLowerCase();
+
+      if (seenSlotNames.has(lower)) continue;
+      seenSlotNames.add(lower);
+      slotNames.push(slotName);
+    }
+  }
+
+  const named = options.named === true || definitions.length > 0 || slotNames.length > 0;
+  const fnName = cleanComponentIdentifier(node.name);
+  const propsTypeName = fnName + "Props";
 
   if (options.liveShaders !== true) {
     for (const entry of allEntries) {
@@ -998,11 +1160,16 @@ export const exportIdiomaticComponent = Effect.fn("code.exportComponent")(functi
   const hasFontCss = fontCss.length > 0;
   const variants = variantEntries.map((entry) => entry.frame);
   const axes = definitions.filter((prop) => prop.kind === "variant");
-  const collector = new ImportCollector(named ? [fnName, propsTypeName] : []);
+
+  const collector = new ImportCollector([
+    ...(named ? [fnName, propsTypeName] : []),
+    ...(slotNames.length > 0 ? ["ReactNode"] : []),
+  ]);
+
   const shader = options.shader ?? shaderSurface(shaderMinLivePixelRatio);
   const fnLines: string[] = [];
 
-  if (definitions.length > 0) {
+  if (definitions.length > 0 || slotNames.length > 0) {
     fnLines.push("export type " + propsTypeName + " = {");
 
     for (const prop of definitions) {
@@ -1014,6 +1181,11 @@ export const exportIdiomaticComponent = Effect.fn("code.exportComponent")(functi
           : { boolean: "boolean", text: "string" }[prop.kind];
 
       fnLines.push("  " + doubleQuote(prop.name) + "?: " + type + ";");
+    }
+
+    for (const slotName of slotNames) {
+      const propKey = jsIdentifier.test(slotName) ? slotName : doubleQuote(slotName);
+      fnLines.push("  " + propKey + "?: ReactNode;");
     }
 
     fnLines.push(
@@ -1037,6 +1209,7 @@ export const exportIdiomaticComponent = Effect.fn("code.exportComponent")(functi
       collector,
       {
         definitions,
+        emitContentSlots: true,
         ...(options.linkedComponents !== undefined && {
           linkedComponents: options.linkedComponents,
         }),
@@ -1083,7 +1256,12 @@ export const exportIdiomaticComponent = Effect.fn("code.exportComponent")(functi
   fnLines.push("}");
 
   const header = formatHeaderComment(options.link, options.now);
-  const importLines = collector.lines();
+
+  const importLines = [
+    ...(slotNames.length > 0 ? ['import type { ReactNode } from "react";'] : []),
+    ...collector.lines(),
+  ];
+
   const sections: string[] = [header];
 
   if (importLines.length > 0) sections.push(importLines.join("\n"));

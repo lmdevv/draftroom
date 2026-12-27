@@ -1,6 +1,12 @@
 import { Equal, Predicate, Struct } from "effect";
 import type { FillId, LayerRecord, PatchOp, Replica, SyncPatch } from "./collab-schema.ts";
-import { applyPatch, normalizeReplica, shownFills, type ShownFills } from "./collab-replica.ts";
+import {
+  applyPatch,
+  namesContentSlots,
+  normalizeReplica,
+  shownFills,
+  type ShownFills,
+} from "./collab-replica.ts";
 import { everyFill, firstFill, firstFillFields, paintOf } from "./collab-fills.ts";
 import {
   isShaderFill,
@@ -10,7 +16,7 @@ import {
   type PageId,
   type SlotOverrides,
 } from "./model.ts";
-import { shaderLinkVersion, type RoomVersion } from "./room-version.ts";
+import { CONTENT_SLOTS_ROOM_VERSION, shaderLinkVersion, type RoomVersion } from "./room-version.ts";
 import { fillAt, hasShaderLinks, mapShaderFills, type FillPlace } from "./shader-links.ts";
 import {
   carryShaderLinks,
@@ -294,11 +300,12 @@ function mapOps(patch: SyncPatch, revise: (op: PatchOp) => PatchOp): SyncPatch {
   return ops.every((op, index) => op === patch.ops[index]) ? patch : { ...patch, ops };
 }
 
-/** Whether a side with this version can read every shader in the patch. */
+/** Whether a side with this version can read every shader and content slot in the patch. */
 export function canReadPatch(version: RoomVersion, patch: SyncPatch): boolean {
   return (
-    version >= shaderLinkVersion ||
-    patch.ops.every((op) => mapShaders(op, (fill) => plainShader(fill)) === op)
+    (version >= CONTENT_SLOTS_ROOM_VERSION || !namesContentSlots(patch)) &&
+    (version >= shaderLinkVersion ||
+      patch.ops.every((op) => mapShaders(op, (fill) => plainShader(fill)) === op))
   );
 }
 

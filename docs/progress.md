@@ -792,9 +792,21 @@ A shader color can follow a color token. Token changes, one or many at once, rec
 
 Tests: [links](../packages/core/src/shader-links.test.ts), [older apps](../packages/core/src/older-app.test.ts), [old files](../packages/core/src/shaders.test.ts), [panels and rooms](../apps/editor/e2e/shader-panels.spec.ts) and [the gallery](../apps/editor/e2e/shaders.spec.ts).
 
+## Component slots
+
+A frame inside a main component or variant can be a slot, called `children` or by a name of its own. Each instance fills it with ordinary layers, so drawing, exports, comments and copying need nothing special. An untouched slot shows the content of the main component. An emptied slot stays empty, and **Reset slots** brings the main content back. Switching variants keeps content in slots of the same name.
+
+The review found that losing a slot with a nested instance made a file that could not be saved, and that layers jumped to the corner of the page in rooms. One rule now moves such layers beside the instance, in files and rooms, at the same place, turn and size. An edit that would give an invalid file is refused with a reason. Random runs with hundreds of steps check that every layer exists once and that the file can always be saved.
+
+Slots need room version 6. An older app leaves such a room with a request to update and keeps its unsent edits. See [the decision](decisions/0002-collaboration.md).
+
+Known gaps: in rooms, layers rescued from wrapped stacks and grids get an approximate place. They do not take over the opacity or lock of the instance. A component put into its own slot gives a general error. Renaming a slot does not rename it in the other variants.
+
+Tests: [slots](../packages/core/src/content-slots.test.ts), [rescue](../packages/core/src/content-slot-rescue.test.ts), [random edits](../packages/core/src/content-slots-random.test.ts), [the editor](../apps/editor/e2e/component-slots.spec.ts) and [lost slots](../apps/editor/e2e/component-slot-loss.spec.ts).
+
 ## Next
 
-All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
+All 166 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
 
 1. Close the gaps that the audit found on 2026-12-27. See [the gap audit](gap-audit.md).
 2. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.

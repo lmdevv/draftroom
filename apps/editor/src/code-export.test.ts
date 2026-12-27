@@ -23,6 +23,8 @@ import {
 } from "./code-export.ts";
 import { readTailwindClasses, twPadding, twRadius, twSize, twSpacing } from "./code-tailwind.ts";
 import { indexScene } from "./geometry.ts";
+import { jsxToHtml } from "./import-jsx.ts";
+import { staticJsx } from "../server/static-jsx.ts";
 
 const fixedDate = new Date(2026, 11, 27);
 
@@ -727,6 +729,102 @@ describe("text escaping, tokens, linked components, and component props", () => 
     expect(exported.code).toContain("export type StatusCardProps = {");
     expect(exported.code).toContain('props["Title"] ?? "Ready"');
     expect(exported.code).toContain('props["Show icon"] ?? true');
+  });
+});
+
+const slotPart = (id: string, parent: Layer, extra: Partial<Layer> = {}): Layer => ({
+  ...newLayer(LayerId.make(id), "Frame", { x: 0, y: 0, width: 200, height: 60 }, parent.id),
+  name: id,
+  ...extra,
+});
+
+const words = (text: string, parent: Layer, extra: Partial<Layer> = {}): Layer => ({
+  ...newLayer(LayerId.make(text), "Text", { x: 0, y: 0, width: 80, height: 20 }, parent.id),
+  text,
+  ...extra,
+});
+
+describe("content slots in copied code", () => {
+  const card = ComponentId.make("card");
+
+  const main: Layer = {
+    ...newLayer(LayerId.make("card"), "Frame", { x: 0, y: 0, width: 200, height: 160 }),
+    name: "Card",
+    componentId: card,
+  };
+
+  const copy = (
+    scene: ReturnType<typeof sceneOf>,
+    root: Layer,
+    styles: "inline" | "tailwind",
+    named = true,
+  ) =>
+    Effect.runPromise(
+      exportIdiomaticComponent(scene, root, styles, {
+        now: fixedDate,
+        named,
+        linkedComponents: new Map([
+          [card, { main, link: { importPath: "./card", exportName: "Card" } }],
+        ]),
+      }),
+    ).then(({ code }) => code);
+
+  it.each(["inline", "tailwind"] as const)(
+    "shows the default of a slot only when nobody passed the prop, with %s styles",
+    async (styles) => {
+      const body = slotPart("body", main, { contentSlot: "children" });
+      const footer = slotPart("footer", main, { contentSlot: "Page footer" });
+
+      const scene = sceneOf(
+        main,
+        body,
+        words("Default text", body),
+        footer,
+        words("Default end", footer),
+      );
+
+      const code = await copy(scene, main, styles);
+
+      assertValidTsx(code);
+      expect(code).toContain("{props.children === undefined ? (");
+      expect(code).toContain('{props["Page footer"] === undefined ? (');
+      expect(code).not.toContain("??");
+
+      const html = Effect.runSync(
+        staticJsx(code, { allowComponents: true, allowComponentSlots: true }),
+      );
+
+      expect(html).toContain('data-content-slot="children"');
+      expect(html).toContain('data-content-slot="Page footer"');
+      expect(html).toContain("Default text");
+
+      // A paste reads only code without a name, because a name belongs to somebody's project.
+      const unnamed = await copy(scene, main, styles, false);
+      expect(jsxToHtml(unnamed)).toContain("Default text");
+    },
+  );
+
+  it("passes null for a slot that is empty or shows nothing", async () => {
+    const page = slotPart("page", main, { parent: null });
+    const instance = slotPart("instance", page, { instanceOf: card });
+
+    const slot = (name: string, contentSlot: string, cleared: boolean) =>
+      slotPart(name, instance, {
+        contentSlot,
+        sourceNodeId: LayerId.make(name.replace("instance/", "")),
+        ...(cleared && { contentSlotCleared: true as const }),
+      });
+
+    const emptied = slot("instance/body", "children", true);
+    const footer = slot("instance/footer", "footer", false);
+
+    const code = await copy(
+      sceneOf(page, instance, emptied, footer, words("Hidden", footer, { hidden: true })),
+      page,
+      "tailwind",
+    );
+
+    expect(code).toContain("<Card footer={null}>{null}</Card>");
   });
 });
 

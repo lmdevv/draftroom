@@ -185,6 +185,7 @@ const LayerBranch = memo(function LayerBranch({
       data-id={node.id}
       data-kind={node.kind}
       data-name={node.name}
+      data-content-slot={node.contentSlot}
       style={{
         ...paint,
         ...(dropShadows(node).length > 0 && plainArtboard),
@@ -228,6 +229,14 @@ const LayerBranch = memo(function LayerBranch({
           }}
         >
           {children}
+          {still === undefined &&
+          node.contentSlot !== undefined &&
+          node.sourceNodeId !== undefined &&
+          (scene.children.get(node.id)?.length ?? 0) === 0 ? (
+            <span className="slot-empty-canvas" data-slot-empty="true" aria-hidden="true">
+              {node.contentSlot}
+            </span>
+          ) : null}
         </div>
       ) : null}
       {edge ? <span aria-hidden="true" data-border={node.border?.placement} style={edge} /> : null}

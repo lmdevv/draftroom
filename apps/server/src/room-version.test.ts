@@ -3,6 +3,8 @@ import { Effect, Predicate, Redacted, Schema } from "effect";
 import { WebSocket } from "ws";
 import {
   applyPatch,
+  buildUndoPatch,
+  captureUndoEntry,
   ClientId,
   ClientMessage,
   ColorTokenId,
@@ -10,7 +12,9 @@ import {
   CommentMessageId,
   CommentSeq,
   CommentThreadId,
+  ComponentId,
   defaultShaderFill,
+  diffReplica,
   EmailAddress,
   fromSheet,
   isShaderFill,
@@ -19,12 +23,14 @@ import {
   normalizeReplica,
   OperationSeq,
   PageId,
+  replicaToDesign,
   ROOM_VERSION,
   RoomId,
   ServerMessage,
   ServerSeq,
   withShaderColorToken,
   type DesignFile,
+  type Layer,
   type PatchOp,
   type Replica,
   type ShaderFill,
@@ -201,6 +207,37 @@ const reply = (id: string, message: string) =>
 const deleteThread = (id: string) =>
   CommentAction.cases.DeleteThread.make({ threadId: CommentThreadId.make(id) });
 
+const setLayers =
+  (change: (layers: readonly Layer[]) => readonly Layer[]) =>
+  (file: DesignFile): DesignFile => ({
+    ...file,
+    pages: [{ ...file.pages[0], layers: change(file.pages[0].layers) }, ...file.pages.slice(1)],
+  });
+
+const slotCard: Layer = {
+  ...newLayer(LayerId.make("slot-card"), "Frame", { x: 0, y: 0, width: 240, height: 160 }),
+  componentId: ComponentId.make("slot-card"),
+};
+
+const body: Layer = {
+  ...newLayer(
+    LayerId.make("slot-body"),
+    "Frame",
+    { x: 12, y: 12, width: 216, height: 136 },
+    slotCard.id,
+  ),
+  contentSlot: "children",
+};
+
+const note = (id: string): Layer =>
+  newLayer(LayerId.make(id), "Rectangle", { x: 300, y: 0, width: 20, height: 20 });
+
+const addSlot = setLayers((layers) => [...layers, slotCard, body]);
+
+const removeSlot = setLayers((layers) =>
+  layers.filter(({ id }) => id !== slotCard.id && id !== body.id),
+);
+
 describe("apps of different versions in one room", () => {
   let server: CollabServer;
   let room: RoomAccess;
@@ -338,6 +375,139 @@ describe("apps of different versions in one room", () => {
   it("tells an app when its author name stands for everyone with the same token", async () => {
     const shared = await join(server, room, "shared", currentVersion);
     expect(decodeObject(shared.received[0]?.raw ?? "{}")["commentIdentity"]).toBe("shared");
+  });
+
+  /** Edit the room like an app does: change the design, and send the difference. */
+  const editor = (app: Awaited<ReturnType<typeof join>>, name: string) => {
+    let seq = 100;
+
+    return async (edit: (file: DesignFile) => DesignFile) => {
+      const replica = await Effect.runPromise(server.store.currentReplica(room.roomId));
+      seq += 1;
+      const opId = { clientId: ClientId.make(name), seq: OperationSeq.make(seq) };
+      const patch = diffReplica(replica, edit(replicaToDesign(replica)), opId);
+      app.socket.send(encodeClient(ClientMessage.cases.PushPatch.make({ patch })));
+
+      return { patch, inverse: captureUndoEntry(replica, patch) };
+    };
+  };
+
+  it("never rejects an edit that an older app sent before it heard of a slot", async () => {
+    const older = await join(server, room, "older", "?roomVersion=5");
+    const current = await join(server, room, "current", currentVersion);
+    const replica = await Effect.runPromise(server.store.currentReplica(room.roomId));
+
+    const unsent = diffReplica(
+      replica,
+      setLayers((layers) => [...layers, note("unsent")])(replicaToDesign(replica)),
+      { clientId: ClientId.make("older"), seq: OperationSeq.make(1) },
+    );
+
+    await editor(current, "current")(addSlot);
+    older.socket.send(encodeClient(ClientMessage.cases.PushPatch.make({ patch: unsent })));
+    await older.until(() => older.count("ServerError") > 0);
+    await new Promise<void>((resolve) => {
+      if (older.socket.readyState === WebSocket.CLOSED) resolve();
+      else older.socket.once("close", () => resolve());
+    });
+
+    // A rejection makes an app forget the edit. The error makes it offer a copy of all of them.
+    expect(older.count("PatchRejected")).toBe(0);
+    expect(older.received.some((item) => item.raw.includes("contentSlot"))).toBe(false);
+
+    // Once updated, the app sends the edit again.
+    const updated = await join(server, room, "older", currentVersion);
+    updated.socket.send(encodeClient(ClientMessage.cases.PushPatch.make({ patch: unsent })));
+    await updated.until(() => updated.count("PatchAccepted") === 1);
+
+    const after = replicaToDesign(
+      await Effect.runPromise(server.store.currentReplica(room.roomId)),
+    );
+
+    expect(after.pages[0].layers.map(({ id }) => id)).toEqual(
+      expect.arrayContaining(["slot-card", "slot-body", "unsent"]),
+    );
+  });
+
+  it("opens for an older app after the last slot is gone, until a slot comes back", async () => {
+    const current = await join(server, room, "current", currentVersion);
+    const push = editor(current, "current");
+    await push(addSlot);
+    await current.until(() => current.count("PatchAccepted") === 1);
+    const removal = await push(removeSlot);
+    await current.until(() => current.count("PatchAccepted") === 2);
+
+    const older = await join(server, room, "older", "?roomVersion=5");
+    expect(older.count("Welcome")).toBe(1);
+    expect(older.received.some((item) => item.raw.includes("contentSlot"))).toBe(false);
+    await editor(older, "older")(setLayers((layers) => [...layers, note("from-older")]));
+    await current.until(() => current.count("PatchAccepted") === 3);
+    expect(older.count("PatchRejected")).toBe(0);
+
+    // The undo only says that the layers are back. It names no slot.
+    const replica = await Effect.runPromise(server.store.currentReplica(room.roomId));
+    const opId = { clientId: ClientId.make("current"), seq: OperationSeq.make(200) };
+    const { patch } = buildUndoPatch(replica, removal.inverse, opId);
+    current.socket.send(encodeClient(ClientMessage.cases.PushPatch.make({ patch })));
+    await current.until(() => current.count("PatchAccepted") === 4);
+    await older.until(() => older.count("ServerError") === 1);
+    expect(older.count("PatchAccepted")).toBe(1);
+  });
+
+  it("blocks an older app from joining or destroying slot content once a room uses component slots", async () => {
+    const older = await join(server, room, "older", "?roomVersion=5");
+    const current = await join(server, room, "current", currentVersion);
+
+    await editor(current, "current")(addSlot);
+    await current.until(() => current.count("PatchAccepted") === 1);
+
+    // Older connected client gets a clean ServerError instead of an undecodable slot patch.
+    await older.until(() => older.count("ServerError") === 1);
+    expect(older.received.some((item) => item.raw.includes("contentSlot"))).toBe(false);
+    expect(older.received.at(-1)?.raw).toContain("component slots");
+
+    // A newly connecting older client is also refused cleanly before Welcome.
+    const lateOlder = new WebSocket(server.wsUrl + "?roomVersion=5", {
+      headers: { Origin: "http://127.0.0.1:5173" },
+    });
+
+    const lateMessages: string[] = [];
+    lateOlder.on("message", (data) => {
+      if (Buffer.isBuffer(data)) lateMessages.push(data.toString("utf8"));
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      lateOlder.once("open", () => resolve());
+      lateOlder.once("error", reject);
+    });
+
+    lateOlder.send(
+      encodeClient(
+        ClientMessage.cases.Join.make({
+          roomId: room.roomId,
+          clientId: ClientId.make("late-older"),
+          token: Redacted.value(room.token),
+          lastSeq: ServerSeq.make(0),
+          presence: {
+            name: "late-older",
+            color: "#6346ed",
+            kind: "user",
+            pageId: PageId.make("canvas"),
+            cursor: null,
+            selection: [],
+          },
+        }),
+      ),
+    );
+
+    await new Promise<void>((resolve) => {
+      lateOlder.once("close", () => resolve());
+    });
+
+    expect(
+      lateMessages.some((raw) => raw.includes("ServerError") && raw.includes("component slots")),
+    ).toBe(true);
+    expect(lateMessages.some((raw) => raw.includes("Welcome"))).toBe(false);
   });
 });
 

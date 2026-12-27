@@ -312,15 +312,39 @@ class JsxReader {
     return this.skipGroup("{", "}");
   }
 
-  /** Read `props["Name"] ?? fallback`, which copied components write for each property. */
+  /** Read the name after `props`. */
+  private readPropName(): string | undefined {
+    if (!this.next("[")) return this.next(".") ? this.take(identifier) : undefined;
+    this.skipTrivia();
+    const name = this.readString();
+
+    return this.next("]") ? name : undefined;
+  }
+
+  /**
+   * Read `props["Name"] ?? fallback`, which copied components write for each property, or
+   * `props.name === undefined ? (fallback) : (props.name)`, which they write for each slot.
+   */
   private readProp(depth: number): Expression | undefined {
-    if (this.next("[")) {
-      this.skipTrivia();
+    const name = this.readPropName();
 
-      if (this.readString() === undefined || !this.next("]")) return undefined;
-    } else if (!this.next(".") || this.take(identifier) === undefined) return undefined;
+    if (name === undefined) return undefined;
 
-    return this.next("??") ? this.readExpression(depth) : undefined;
+    if (this.next("??")) return this.readExpression(depth);
+
+    if (!this.next("===")) return undefined;
+    this.skipTrivia();
+
+    if (!this.keyword("undefined") || !this.next("?")) return undefined;
+    const fallback = this.readExpression(depth);
+
+    if (!this.next(":")) return undefined;
+    const wrapped = this.next("(");
+    this.skipTrivia();
+
+    if (!this.keyword("props") || this.readPropName() !== name) return undefined;
+
+    return !wrapped || this.next(")") ? fallback : undefined;
   }
 
   private readOperand(depth: number): Expression | undefined {

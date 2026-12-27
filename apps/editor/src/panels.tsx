@@ -39,6 +39,7 @@ import {
   Rows2,
   Sparkles,
   Square,
+  SquareDashed,
   Trash2,
   Type,
   Ungroup,
@@ -46,9 +47,11 @@ import {
 import {
   activePage,
   editableRoots,
+  enclosingInstanceOf,
   formatFilterCss,
   isBaselineAlign,
   isBreakpointArtboard,
+  isInstanceContentSlot,
   setLayoutAlign,
   setLayoutDirection,
   sizingLimits,
@@ -70,7 +73,7 @@ import { LayerVisibility } from "./layer-visibility.tsx";
 import { editLayers, shared } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
 import { InstanceInspectorHeader } from "./component-controls.tsx";
-import { ancestry, axis, flowAxis, type Scene } from "./geometry.ts";
+import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { ResizeControls, RenderedSize, useRenderedLayers } from "./resize-controls.tsx";
 import type { ResizeAction } from "./resize-selection.ts";
 import { foldedSelection } from "./layer-folds.ts";
@@ -103,7 +106,13 @@ import {
   type Choice,
 } from "./inspector-fields.tsx";
 import type { SizeFieldValue } from "./number-entry.ts";
-import { canMoveToCanvas, LAYER_INDENT, resolveRowDrop, type RowDrop } from "./row-drop.ts";
+import {
+  canDropIntoContentSlot,
+  canMoveToCanvas,
+  LAYER_INDENT,
+  resolveRowDrop,
+  type RowDrop,
+} from "./row-drop.ts";
 import { nextRenameTarget, RowName } from "./row-name.tsx";
 import { isNudgeDistance, type NudgeSettings } from "./nudge.ts";
 
@@ -181,6 +190,7 @@ export function Toolbar({
 
 type LayerProps = {
   readOnly?: boolean;
+  design?: DesignFile;
   folded: ReadonlySet<LayerId>;
   toggleFold: (id: LayerId) => void;
   openFolds: (ids: readonly LayerId[]) => void;
@@ -197,6 +207,7 @@ type LayerProps = {
 
 type ActiveDrop =
   | { readonly kind: "row"; readonly row: LayerId; readonly drop: RowDrop }
+  | { readonly kind: "slot"; readonly slotId: LayerId }
   | { readonly kind: "root" };
 
 const stackIcons = new Map<string | undefined, typeof Rows2>([
@@ -206,6 +217,8 @@ const stackIcons = new Map<string | undefined, typeof Rows2>([
 ]);
 
 function rowIcon(layer: Layer) {
+  if (layer.contentSlot !== undefined) return SquareDashed;
+
   if (layer.componentId || layer.variantOf) return Component;
 
   if (layer.instanceOf) return Hexagon;
@@ -222,6 +235,7 @@ function rowIcon(layer: Layer) {
 /** Drag state is local to the tree. External transfers cannot move document layers. */
 export const Layers = memo(function Layers({
   readOnly = false,
+  design,
   scene,
   selected,
   select,
@@ -256,12 +270,50 @@ export const Layers = memo(function Layers({
 
     return resolveRowDrop({
       scene,
+      ...(design !== undefined && { design }),
       folded,
       dragged: dragging,
       target: id,
       fraction,
       x: event.clientX - iconLeft,
     });
+  }
+
+  function placeholderDropEvents(slotId: LayerId) {
+    if (dragging === null || !canDropIntoContentSlot(scene, dragging, slotId, design)) return {};
+
+    function over(event: DragEvent<HTMLElement>) {
+      event.preventDefault();
+      event.dataTransfer.dropEffect = "move";
+      setTarget((current) =>
+        current?.kind === "slot" && current.slotId === slotId ? current : { kind: "slot", slotId },
+      );
+    }
+
+    return {
+      onDragEnter: over,
+      onDragOver: over,
+      onDragLeave(event: DragEvent<HTMLElement>) {
+        if (
+          event.relatedTarget instanceof Node &&
+          event.currentTarget.contains(event.relatedTarget)
+        )
+          return;
+        setTarget((current) =>
+          current?.kind === "slot" && current.slotId === slotId ? undefined : current,
+        );
+      },
+      onDrop(event: DragEvent<HTMLElement>) {
+        event.preventDefault();
+        const dragged = dragging;
+        endDrag();
+
+        if (!canDropIntoContentSlot(scene, dragged, slotId, design)) return;
+
+        if (folded.has(slotId)) openFolds([slotId]);
+        reparent(dragged, slotId, null);
+      },
+    };
   }
 
   function rowDropEvents(id: LayerId, depth: number) {
@@ -361,12 +413,18 @@ export const Layers = memo(function Layers({
       const activeDrop = target?.kind === "row" && target.row === id ? target.drop : undefined;
       const edge = activeDrop?.indicator;
       const isDropTarget = edge === "inside";
+      const isDimmed = layer.sourceNodeId !== undefined && layer.contentSlot === undefined;
+      const isEmptyInstanceSlot = isInstanceContentSlot(layer) && !scene.children.has(id);
+      const isSlotPlaceholderTarget = target?.kind === "slot" && target.slotId === id;
 
-      const iconClass = layer.instanceOf
-        ? "instance-icon"
-        : layer.componentId || layer.variantOf
-          ? "component-icon"
-          : undefined;
+      const iconClass =
+        layer.contentSlot !== undefined
+          ? "slot-icon"
+          : layer.instanceOf
+            ? "instance-icon"
+            : layer.componentId || layer.variantOf
+              ? "component-icon"
+              : undefined;
 
       return (
         <div key={id}>
@@ -384,7 +442,7 @@ export const Layers = memo(function Layers({
                 style={{ left: activeDrop.depth * LAYER_INDENT + 27 }}
               />
             ) : null}
-            {scene.children.has(id) ? (
+            {scene.children.has(id) || isEmptyInstanceSlot ? (
               <button
                 aria-expanded={!closed}
                 aria-label={closed ? "Expand" : "Collapse"}
@@ -413,12 +471,22 @@ export const Layers = memo(function Layers({
             ) : (
               <button
                 className={
-                  "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
+                  "item" +
+                  (isDimmed ? " dimmed" : "") +
+                  (isDragging ? " dragging" : "") +
+                  (isDropTarget ? " drop-target" : "")
                 }
                 aria-pressed={selected.has(id)}
                 data-row={id}
+                data-dimmed={isDimmed ? "true" : undefined}
+                data-content-slot={layer.contentSlot}
                 title={containsSelection.has(id) ? "Contains selection" : undefined}
-                draggable={!readOnly && !blockedBranch && renamingId === null}
+                draggable={
+                  !readOnly &&
+                  !blockedBranch &&
+                  renamingId === null &&
+                  layer.sourceNodeId === undefined
+                }
                 data-edge={edge}
                 data-dragging={isDragging ? "true" : undefined}
                 data-drop-target={isDropTarget ? "true" : undefined}
@@ -429,6 +497,7 @@ export const Layers = memo(function Layers({
                   if (
                     !readOnly &&
                     !blockedBranch &&
+                    layer.sourceNodeId === undefined &&
                     !e.shiftKey &&
                     !e.metaKey &&
                     !e.ctrlKey &&
@@ -443,7 +512,12 @@ export const Layers = memo(function Layers({
                   openMenu({ x: event.clientX, y: event.clientY });
                 }}
                 onDragStart={(e) => {
-                  if (readOnly || blockedBranch || renamingId !== null) {
+                  if (
+                    readOnly ||
+                    blockedBranch ||
+                    renamingId !== null ||
+                    layer.sourceNodeId !== undefined
+                  ) {
                     e.preventDefault();
 
                     return;
@@ -465,13 +539,18 @@ export const Layers = memo(function Layers({
                   }
                 }}
                 onDragEnd={endDrag}
-                style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
+                style={{ opacity: hidden || isDragging ? 0.45 : isDimmed ? 0.58 : 1 }}
               >
                 <Icon
                   className={iconClass}
                   data-layer-icon={hasShader(layer) ? "shader" : undefined}
                 />
                 <span>{layer.name}</span>
+                {layer.contentSlot !== undefined ? (
+                  <span className="slot-badge" title={"Slot: " + layer.contentSlot}>
+                    {layer.contentSlot}
+                  </span>
+                ) : null}
                 {containsSelection.has(id) ? (
                   <span className="selection-dot" aria-hidden="true" />
                 ) : null}
@@ -501,7 +580,35 @@ export const Layers = memo(function Layers({
               </>
             )}
           </div>
-          {closed ? null : branch(id, depth + 1, blockedBranch)}
+          {closed ? null : isEmptyInstanceSlot ? (
+            <div
+              className="row slot-placeholder-row"
+              style={{ paddingLeft: (depth + 1) * LAYER_INDENT + 21 }}
+              {...(readOnly || renamingId !== null ? {} : placeholderDropEvents(id))}
+            >
+              <button
+                type="button"
+                className={"slot-placeholder" + (isSlotPlaceholderTarget ? " drop-target" : "")}
+                data-slot-placeholder={id}
+                data-content-slot={layer.contentSlot}
+                data-drop-target={isSlotPlaceholderTarget ? "true" : undefined}
+                onClick={(e) =>
+                  select(layer, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "only")
+                }
+                onContextMenu={(event) => {
+                  event.preventDefault();
+
+                  if (!selected.has(id)) select(layer, "only");
+                  openMenu({ x: event.clientX, y: event.clientY });
+                }}
+              >
+                <SquareDashed size={13} aria-hidden="true" />
+                <span>Empty slot</span>
+              </button>
+            </div>
+          ) : (
+            branch(id, depth + 1, blockedBranch)
+          )}
         </div>
       );
     });
@@ -1512,10 +1619,7 @@ export function Inspector({
   const isFrame = kind === "Frame" && first.group !== true;
   const theme = currentMode(design, scene, first);
 
-  const instanceRoot =
-    layers.length === 1
-      ? ancestry(scene, first.id).find((node) => node.instanceOf !== undefined)
-      : undefined;
+  const instanceRoot = layers.length === 1 ? enclosingInstanceOf(scene.byId, first) : undefined;
 
   const instanceMain =
     instanceRoot === undefined

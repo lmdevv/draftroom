@@ -123,12 +123,16 @@ export type LoadedRoom = {
 };
 
 export type CommitResult = {
-  readonly deduplicated: boolean;
   readonly confirmed: ConfirmedPatch;
   readonly compacted: boolean;
-  /** What the patch changed. Absent when it was committed before. */
-  readonly change?: RoomChange;
-};
+} & (
+  | { readonly deduplicated: true }
+  /** `change` is what the patch did to the room. */
+  | { readonly deduplicated: false; readonly change: RoomChange }
+);
+
+/** A patch that is new to the room, so everybody in it needs it. */
+export type NewCommit = Extract<CommitResult, { readonly deduplicated: false }>;
 
 /** What a commit needs besides the patch. */
 type CommitOptions = {
