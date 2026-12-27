@@ -259,7 +259,9 @@ test("copy formats and pictures of several layers", async ({ page, context }) =>
   await node(page, "lamp").click({ button: "right" });
   await pick(page, "Copy as", "Copy as React CSS");
   await expect(status).toHaveText("Copied React");
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("Lamp");
+  const copiedLamp = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copiedLamp).toContain("export default function ()");
+  expect(copiedLamp).toContain("#F4B942");
 
   // One image holds both layers and the gap between them.
   await button(page, "Ticket").click();
