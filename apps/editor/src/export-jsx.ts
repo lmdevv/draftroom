@@ -59,7 +59,6 @@ const editorOnlyAttributes = new Set([
   "id",
   "layer-name",
   "data-paper-locked",
-  "data-final-line",
   "data-draftroom-shader",
 ]);
 
@@ -74,14 +73,21 @@ function cleanComponentIdentifier(name: string): string {
 
   const pascal = parts.map((part) => (part[0]?.toUpperCase() ?? "") + part.slice(1)).join("");
 
-  return /^[A-Za-z_$]/.test(pascal) ? pascal : "Component" + pascal;
+  if (!/^[A-Za-z_$]/.test(pascal)) return "Component" + pascal;
+
+  return pascal === "React" ? "ReactComponent" : pascal;
 }
 
 const jsxIdentifier = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 class ImportCollector {
   private readonly byKey = new Map<string, LinkedImport>();
-  private readonly usedNames = new Set<string>();
+  private readonly usedNames: Set<string>;
+
+  /** @param reserved - Names the surrounding module declares, which an import would redeclare. */
+  constructor(reserved: Iterable<string> = []) {
+    this.usedNames = new Set(reserved);
+  }
 
   register(link: LinkedInstance["link"]): string {
     const isDefault = link.isDefault === true;
@@ -350,7 +356,9 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
   } else lines.push("export default function " + fnName + "() {");
   const fonts = new Set<string>();
   const missingFonts = new Set<string>();
-  const collector = new ImportCollector();
+
+  // Classic JSX compiles to React.createElement, so an import must not take that name either.
+  const collector = new ImportCollector([fnName, propsTypeName, "props", "styles", "React"]);
 
   for (const entry of [...variantEntries, { scene, frame: node }]) {
     const { frame, scene: frameScene } = entry;
