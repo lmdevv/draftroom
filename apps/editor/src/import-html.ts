@@ -1046,7 +1046,10 @@ function parse(
       const resolved = images?.get(bgUrl);
 
       if (resolved?.ok === true) {
-        remoteBgFill = { ...resolved.fill, fit: backgroundSizeToImageFit(style.backgroundSize) };
+        remoteBgFill = {
+          ...resolved.fill,
+          fit: cssBackgrounds?.imageFit ?? backgroundSizeToImageFit(style.backgroundSize),
+        };
       } else {
         bgFailed = true;
         failedImages.push(labelName ?? imageUrlLabel(bgUrl));
@@ -1599,16 +1602,21 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
       if (style.color !== "" && style.color !== "inherit") {
         const paint = importColor(style.color);
 
-        if (paint) range = { ...range, color: paint.color };
+        if (paint) {
+          const { colorOpacity: _colorOpacity, ...rest } = range;
+          range = { ...rest, color: paint.color };
+
+          if (paint.opacity < 1) range = { ...range, colorOpacity: paint.opacity };
+        }
       }
 
       if (!parent.hasAttribute("data-draftroom-inherited-decoration")) {
-        if (style.textDecorationLine !== "" || style.textDecoration !== "")
+        if (style.textDecorationLine !== "" || style.textDecoration !== "") {
           range = { ...range, decoration: nested.typography.decoration };
 
-        if (nested.typography.decoration === "underline")
-          underlines.push(nested.typography.underline ?? {});
-        else if (tagName === "U") range = { ...range, decoration: "underline" };
+          if (nested.typography.decoration === "underline")
+            underlines.push(nested.typography.underline ?? {});
+        } else if (tagName === "U") range = { ...range, decoration: "underline" };
         else if (tagName === "S") range = { ...range, decoration: "line-through" };
       }
     }

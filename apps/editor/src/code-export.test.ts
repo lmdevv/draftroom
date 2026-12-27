@@ -1052,6 +1052,14 @@ describe("copied code matches the canvas", () => {
     expect(plain.react).toContain("textDecoration: 'underline'");
     expect(plain.react).not.toContain("DC2626");
 
+    const faded = both(
+      root,
+      line("faded", { runs: [{ start: 0, end: 4, color: "#dc2626", colorOpacity: 0.4 }] }),
+    );
+
+    expect(faded.react).toContain("#DC262666");
+    expect(faded.tw).toContain("#DC262666");
+
     const off = both(root, line("off", {}, { color: "#dc2626", enabled: false }));
     expect(off.react).not.toContain("textDecoration");
     expect(off.tw).not.toMatch(/underline|decoration/);

@@ -535,7 +535,10 @@ const details: readonly Panel[] = [
       "lines",
       "Only one word",
       at(10, 105, 160, 30),
-      { fontSize: 20, runs: [{ start: 0, end: 4, decoration: "underline" }] },
+      {
+        fontSize: 20,
+        runs: [{ start: 0, end: 4, decoration: "underline", color: "#cc0000", colorOpacity: 0.5 }],
+      },
       { underline: { color: "#0000cc", opacity: 0.4, thickness: 3 } },
     ),
   ]),

@@ -234,7 +234,7 @@ export function collectSelectionColors(
       if (textStroke !== undefined) add(textStroke.color, layer.id, textStroke.opacity ?? 1);
 
       for (const run of layer.runs ?? []) {
-        if (run.color !== undefined) add(run.color, layer.id, 1);
+        if (run.color !== undefined) add(run.color, layer.id, run.colorOpacity ?? 1);
       }
 
       const underline = visibleLayerUnderline(layer);
@@ -644,6 +644,22 @@ export function replaceSelectionColorOpacity(
           },
         });
       }
+
+      const nextRuns = layer.runs?.map((run) => {
+        if (
+          run.color === undefined ||
+          colorKey(run.color) !== targetKey ||
+          (run.colorOpacity ?? 1) === clamped
+        )
+          return run;
+
+        const opaque = Struct.omit(run, ["colorOpacity"]);
+
+        return clamped === 1 ? opaque : { ...opaque, colorOpacity: clamped };
+      });
+
+      if (nextRuns?.some((run, index) => run !== layer.runs?.[index]) === true)
+        assign({ runs: nextRuns });
     }
 
     const outline = visibleOutline(layer.outline);

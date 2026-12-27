@@ -126,6 +126,19 @@ describe("CSS backgrounds as fills", () => {
     expect(fills({ image, size: "auto, 40px 40px" })).toEqual(["#ff0000"]);
   });
 
+  it("fills the layer with a picture that is sized to the box in pixels", () => {
+    const image = red + ", " + picture;
+    const exact = read({ image, size: "auto, 200px 100px", position: "0px 0px" });
+    expect(exact).toMatchObject({ skipped: false, paints: [{}, { fill: { fit: "fill" } }] });
+    expect(read({ image, size: "auto, 200px 60px" }).skipped).toBe(true);
+
+    expect(read({ image: picture, size: "200px 100px" }, false)).toMatchObject({
+      skipped: false,
+      imageFit: "fill",
+    });
+    expect(read({ image: picture, size: "50px 50px" }, false).skipped).toBe(true);
+  });
+
   it("leaves a single background without a color to the caller", () => {
     expect(read({ image: fade }, false)).toMatchObject({ paints: undefined, skipped: false });
     expect(read({ image: picture }, false)).toMatchObject({ paints: undefined, skipped: false });

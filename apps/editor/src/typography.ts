@@ -1,5 +1,6 @@
 import {
   automaticLineHeight,
+  formatCssColor,
   fontStack,
   googleFamilyName,
   isGoogleFamily,
@@ -206,7 +207,12 @@ export function runStyle(run: TextRun, type: Typography): CSSProperties {
   return {
     fontWeight: run.weight ?? (run.bold === undefined ? undefined : run.bold ? 800 : 400),
     fontStyle: run.italic === undefined ? undefined : run.italic ? "italic" : "normal",
-    color: run.color ?? (run.href === undefined ? undefined : "inherit"),
+    color:
+      run.color === undefined
+        ? run.href === undefined
+          ? undefined
+          : "inherit"
+        : formatCssColor(run.color, run.colorOpacity ?? 1),
     textDecoration: decoration,
     ...underlineCss(type, decoration === "underline"),
   };

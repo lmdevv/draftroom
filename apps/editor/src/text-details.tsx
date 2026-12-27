@@ -300,6 +300,9 @@ export function TextDetailsPanel({
   );
 }
 
+/** Edits a type style. `ink` is the color its text has, which an underline without a color shares. */
+export type TypeEdit = (type: Typography, ink: Color) => Typography;
+
 /** Dedicated Underline section with thickness, offset, color, opacity, hide/show and removal in one undo step per edit. */
 export function UnderlineSection({
   typography,
@@ -308,9 +311,9 @@ export function UnderlineSection({
   change,
 }: {
   readonly typography: Typography;
-  readonly fallbackColor: string;
+  readonly fallbackColor: Color;
   readonly read: <T>(get: (type: Typography) => T) => T | undefined;
-  readonly change: (edit: (type: Typography) => Typography) => void;
+  readonly change: (edit: TypeEdit) => void;
 }) {
   const hasUnderline = read((type) => type.decoration === "underline");
   const visible = read((type) => isUnderlineVisible(type));
@@ -318,8 +321,7 @@ export function UnderlineSection({
   const colorVisible = read((type) => type.underline?.colorEnabled !== false);
   const offset = read((type) => type.underline?.offset ?? null);
   const underline = typography.underline ?? {};
-  const fallback = isColor(fallbackColor) ? fallbackColor : "#22222a";
-  const colorValue = underline.color ?? fallback;
+  const colorValue = underline.color ?? fallbackColor;
 
   function commitUnderline(patch: Partial<TextUnderline>) {
     change((type) => {
@@ -373,9 +375,9 @@ export function UnderlineSection({
   function commitColorOpacity(percent: number) {
     const nextOpacity = Math.max(0, Math.min(100, percent)) / 100;
 
-    change((type) => {
+    change((type, ink) => {
       const existing = type.underline ?? {};
-      const resolvedColor = existing.color ?? fallback;
+      const resolvedColor = existing.color ?? ink;
       const base = Struct.omit(existing, ["opacity", "colorEnabled"]);
 
       return {

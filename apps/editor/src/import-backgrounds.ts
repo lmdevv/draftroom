@@ -26,6 +26,8 @@ export type ImportedBackgrounds = {
   readonly invalidBlend: boolean;
   /** Address of an image that is not available. */
   readonly failedImage: string | undefined;
+  /** How a picture without other paints fills its box, for the caller that reads it. */
+  readonly imageFit?: ImageFill["fit"] | undefined;
 };
 
 type Axis = "x" | "y";
@@ -56,17 +58,23 @@ function sizeOn(size: string, axis: Axis): string {
   return axis === "x" ? width : height;
 }
 
-/** Whether a paint without its own size spans the box on this axis. */
-function spans(size: string, axis: Axis, box: GradientBox | undefined): boolean {
-  if (size === "cover" || size === "contain") return true;
+/** Whether a size is the full side of the box, as a percentage or in pixels. */
+function fillsSide(size: string, axis: Axis, box: GradientBox | undefined): boolean {
   const value = sizeOn(size, axis);
 
-  if (value === "auto" || value === "100%") return true;
+  if (value === "100%") return true;
   const side = axis === "x" ? box?.width : box?.height;
 
   return (
     side !== undefined && value.endsWith("px") && Math.abs(Number.parseFloat(value) - side) < 0.5
   );
+}
+
+/** Whether a paint without its own size spans the box on this axis. */
+function spans(size: string, axis: Axis, box: GradientBox | undefined): boolean {
+  if (size === "cover" || size === "contain" || sizeOn(size, axis) === "auto") return true;
+
+  return fillsSide(size, axis, box);
 }
 
 function repeatsOn(repeat: string, axis: Axis): boolean {
@@ -117,7 +125,7 @@ function placeImage(
   image: ImageFill,
   box: GradientBox | undefined,
 ): ImagePlacement {
-  if (axes.every((axis) => sizeOn(size, axis) === "100%"))
+  if (axes.every((axis) => fillsSide(size, axis, box)))
     return { fit: "fill", exact: !hasOffset(position) };
 
   if (axes.every((axis) => sizeOn(size, axis) === "auto") && size !== "cover")
@@ -167,6 +175,7 @@ export function importBackgrounds(
 
   const alone = parts.length === 1 && !options.overColor && modes === undefined;
   const paints: FillPaint[] = [];
+  let imageFit: ImageFill["fit"] | undefined;
   let skipped = false;
 
   for (const [index, part] of parts.entries()) {
@@ -212,6 +221,7 @@ export function importBackgrounds(
     }
 
     const { fit, exact } = placeImage(placed, loaded, options.box);
+    imageFit = fit;
 
     // One picture without any size or position keeps filling its layer, as it always did.
     if (!exact && (parts.length > 1 || fit === undefined)) skipped = true;
@@ -220,5 +230,7 @@ export function importBackgrounds(
       paints.push({ fill: { ...loaded, fit }, fillEnabled: true, fillOpacity: 1, ...blended });
   }
 
-  return { paints: alone ? undefined : paints, skipped, invalidBlend, failedImage: undefined };
+  if (alone) return { paints: undefined, skipped, invalidBlend, failedImage: undefined, imageFit };
+
+  return { paints, skipped, invalidBlend, failedImage: undefined };
 }

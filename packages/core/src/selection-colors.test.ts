@@ -296,3 +296,30 @@ it("orders selection colors by count then contents before frame, exposes layerId
   assert.strictEqual(opacityEdits.get(redWithBlue.id)?.fillOpacity, 0.25);
   assert.strictEqual(opacityEdits.get(redTwo.id)?.fillOpacity, 0.25);
 });
+
+it("reads and sets the opacity of a color on a part of a text, together with its fill", () => {
+  const red = "#ff0000";
+
+  const text: Layer = {
+    ...newLayer(LayerId.make("words"), "Text", { x: 0, y: 0, width: 200, height: 40 }),
+    text: "Red word",
+    fill: red,
+    runs: [{ start: 4, end: 8, color: red, bold: true }],
+  };
+
+  const faded: Layer = { ...text, ...replaceSelectionColorOpacity([text], red, 0.4).get(text.id) };
+  assert.strictEqual(faded.fillOpacity, 0.4);
+  assert.deepEqual(faded.runs, [{ start: 4, end: 8, color: red, bold: true, colorOpacity: 0.4 }]);
+  assert.strictEqual(collectSelectionColors([faded])[0]?.opacity, 0.4);
+  assert.strictEqual(replaceSelectionColorOpacity([faded], red, 0.4).size, 0);
+
+  // A word with an opacity of its own makes the field mixed.
+  assert.isUndefined(collectSelectionColors([{ ...faded, fillOpacity: 1 }])[0]?.opacity);
+
+  const opaque = replaceSelectionColorOpacity([faded], red, 1).get(text.id);
+  assert.deepEqual(opaque?.runs, text.runs);
+
+  // A new color keeps the opacity.
+  const blue = replaceSelectionColor([faded], red, "#0000ff").get(text.id);
+  assert.strictEqual(blue?.runs?.[0]?.colorOpacity, 0.4);
+});

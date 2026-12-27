@@ -277,3 +277,76 @@ test("orders contents before frame, hides for single leaf, selects layers on cou
     "false",
   );
 });
+
+test("selection color opacity fades a colored word with the text around it, in one undo step", async ({
+  page,
+}, info) => {
+  const red = "#ff0000";
+  const words = { x: 40, y: 40, width: 300, height: 40 };
+
+  const same: Layer = {
+    ...newLayer(LayerId.make("same"), "Text", words),
+    name: "Same",
+    text: "Red word",
+    fontSize: 24,
+    fill: red,
+    runs: [{ start: 4, end: 8, color: red, italic: true }],
+  };
+
+  const mixed: Layer = {
+    ...newLayer(LayerId.make("mixed"), "Text", { ...words, y: 120 }),
+    name: "Mixed",
+    text: "Dark word",
+    fontSize: 24,
+    fill: "#111827",
+    runs: [{ start: 5, end: 9, color: red }],
+  };
+
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "words.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ version: 1, name: "Words", layers: [same, mixed] })),
+  });
+  await page.getByRole("button", { name: "Same", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Mixed", exact: true })
+    .click({ modifiers: ["ControlOrMeta"] });
+
+  const opacity = page.getByLabel("Selection color opacity #FF0000", { exact: true });
+
+  const word = (id: string, text: string) =>
+    page.locator('[data-id="' + id + '"] .copy span', { hasText: new RegExp("^" + text + "$") });
+
+  await expect(opacity).toHaveValue("100");
+  await opacity.fill("40");
+  await opacity.press("Enter");
+
+  await expect(opacity).toHaveValue("40");
+  await expect(word("same", "word")).toHaveCSS("color", "rgba(255, 0, 0, 0.4)");
+  await expect(word("mixed", "word")).toHaveCSS("color", "rgba(255, 0, 0, 0.4)");
+  await expect(word("mixed", "Dark ")).toHaveCSS("color", "rgb(17, 24, 39)");
+  await page.screenshot({ path: info.outputPath("faded-words.png") });
+
+  const faded = (await savedDesign(page)).pages[0].layers;
+  expect(faded.find((layer) => layer.id === same.id)?.fillOpacity).toBe(0.4);
+
+  // Exported HTML brings the faded word back.
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Mixed", exact: true }).click();
+  await page.getByRole("button", { name: "Export HTML", exact: true }).click();
+  const html = info.outputPath("mixed.html");
+  await (await pending).saveAs(html);
+
+  await page.keyboard.press("Control+z");
+  await expect(word("same", "word")).toHaveCSS("color", "rgb(255, 0, 0)");
+  await expect(word("mixed", "word")).toHaveCSS("color", "rgb(255, 0, 0)");
+  expect((await savedDesign(page)).pages[0].layers).toEqual([same, mixed]);
+
+  await page.getByRole("button", { name: "New document", exact: true }).click();
+  await page.getByLabel("Open file").setInputFiles(html);
+  await expect(page.locator('[data-name="Mixed"] .copy span').last()).toHaveCSS(
+    "color",
+    "rgba(255, 0, 0, 0.4)",
+  );
+});

@@ -1164,6 +1164,7 @@ function describeLayer(layer: Layer, parent: Layer | undefined) {
               run.end,
               run.href ?? null,
               run.color?.toLowerCase() ?? null,
+              round(run.colorOpacity ?? 1),
               run.italic ?? null,
               run.decoration ?? null,
             ]),

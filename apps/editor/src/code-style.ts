@@ -1553,7 +1553,7 @@ export function buildRunPresentation(
   }
 
   if (run.color !== undefined) {
-    const color = formatExportColor(run.color, 1);
+    const color = formatExportColor(run.color, run.colorOpacity ?? 1);
 
     if (styleMode === "tailwind") classes.push(twColor("text", color));
     else react.set("color", color);
