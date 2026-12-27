@@ -9,12 +9,12 @@ import {
   type Layer,
   type LayerExport,
 } from "@draftroom/core";
-import type { CopyOptions } from "./copy-layer.ts";
+import type { CopyCodeContext, CopyOptions } from "./copy-layer.ts";
+import { exportIdiomaticComponent } from "./code-export.ts";
 import type { Scene } from "./geometry.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { layerCss } from "./layer-css.ts";
 import { collectVisibleSubtree, exportHtml } from "./export-html.ts";
-import { exportComponent } from "./export-jsx.ts";
 import { encodePdf, PdfFailure } from "./pdf.ts";
 import {
   buildPrintablePage,
@@ -75,6 +75,7 @@ export const exportLayer = Effect.fn("layer.export")(function* (
   layer: Layer,
   options: ExportOptions,
   fileName?: string,
+  context?: CopyCodeContext,
 ) {
   const outputName = fileName ?? exportFileName(layer.name, undefined, options.format);
 
@@ -113,11 +114,19 @@ export const exportLayer = Effect.fn("layer.export")(function* (
 
     case "tailwind":
     case "tsx": {
-      const { code: component, missingFonts } = yield* exportComponent(
+      const { code: component, missingFonts } = yield* exportIdiomaticComponent(
         scene,
         layer,
         options.format === "tsx" ? "inline" : "tailwind",
-        { liveShaders: options.liveShaders === true },
+        {
+          liveShaders: options.liveShaders === true,
+          embedFonts: true,
+          named: layer.componentId !== undefined,
+          ...(context?.link !== undefined && { link: context.link }),
+          ...(context?.linkedComponents !== undefined && {
+            linkedComponents: context.linkedComponents,
+          }),
+        },
       );
 
       return {

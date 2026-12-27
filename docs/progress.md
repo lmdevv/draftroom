@@ -728,11 +728,13 @@ Selecting a layer opens the layer list as far as that layer, and **Collapse all*
 
 The desktop app can also set up Antigravity and fx. The MCP panel has three example prompts to copy. A [comparison](comparisons/2026-12-27-shaders-components-and-generation.md) covers shaders, components, pasted HTML, generated artwork and connecting an agent.
 
+Copied code matches the canvas and pastes back with its vectors, pictures and text. Live shaders are skipped on paste, and a frame smaller than its padding still looks different.
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
 
-1. Close the gaps that the audit found on 2026-12-27: component overrides, theme token types, the missing MCP tools, short copied code, a blend mode for each fill, hidden border sides, relative sizes and stretch pins. See [the gap audit](gap-audit.md).
+1. Close the gaps that the audit found on 2026-12-27: component overrides, theme token types, the missing MCP tools, a blend mode for each fill, hidden border sides, relative sizes and stretch pins. See [the gap audit](gap-audit.md).
 2. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
 
 On 2026-12-26 the owner decided that selection changes stay out of undo, that different quick edits stay separate steps, and that the current defaults stay: agent sign-ins do not expire, Google Fonts are on, new files use version 2 and the desktop app recognizes approved agents by name.

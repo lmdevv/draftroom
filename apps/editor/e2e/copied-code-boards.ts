@@ -1,0 +1,503 @@
+import {
+  LayerId,
+  PageId,
+  SafeUrl,
+  defaultShaderFill,
+  newLayer,
+  typographyOf,
+  type DesignFile,
+  type Layer,
+  type VectorPath,
+} from "@draftroom/core";
+import { Schema } from "effect";
+
+/** A 2x2 image with a red, a green, a blue and a yellow pixel. */
+export const samplePngDataUrl =
+  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAGklEQVR4nGP4z8DwH4j/AwEjEwMDwwIGBgYACfECf1Q+84MAAAAASUVORK5CYII=";
+
+type Box = Pick<Layer, "x" | "y" | "width" | "height">;
+
+type Paint = Partial<Omit<Layer, "id" | "kind" | "name" | "parent" | keyof Box>>;
+
+type Panel = (place: Pick<Box, "x" | "y">) => readonly Layer[];
+
+type Row = NonNullable<Layer["layout"]>;
+
+type Outline = VectorPath;
+
+const panelSize = { width: 200, height: 140 };
+
+const gutter = 12;
+
+const at = (x: number, y: number, width = 60, height = 40): Box => ({ x, y, width, height });
+
+const layer = (
+  kind: Layer["kind"],
+  id: string,
+  parent: string,
+  box: Partial<Box>,
+  paint: Paint,
+): Layer => ({
+  ...newLayer(LayerId.make(id), kind, { ...at(0, 0), ...box }, LayerId.make(parent)),
+  name: id,
+  ...paint,
+});
+
+const rect = (id: string, parent: string, box: Partial<Box> = {}, paint: Paint = {}) =>
+  layer("Rectangle", id, parent, box, { fill: "#3366cc", ...paint });
+
+const green: Paint = { fill: "#228844" };
+
+const frame = (id: string, parent: string, box: Partial<Box> = {}, paint: Paint = {}) =>
+  layer("Frame", id, parent, box, { fill: "#ffcc66", ...paint });
+
+const words = (
+  id: string,
+  parent: string,
+  text: string,
+  box: Partial<Box> = {},
+  paint: Paint = {},
+  type: Partial<NonNullable<Layer["typography"]>> = {},
+) =>
+  layer("Text", id, parent, box, {
+    text,
+    fill: "#112233",
+    fontSize: 14,
+    typography: {
+      ...typographyOf({ bold: false }),
+      family: "Inter Variable",
+      weight: 500,
+      lineHeight: "auto",
+      letterSpacing: "0px",
+      ...type,
+    },
+    ...paint,
+  });
+
+const size = (
+  mode: "fixed" | "hug" | "fill",
+  min: number | null = null,
+  max: number | null = null,
+) => ({ mode, min, max });
+
+const hug = { widthSizing: size("hug"), heightSizing: size("hug") };
+
+type Spacing = Partial<Pick<Row, "align" | "gap" | "padding" | "wrap">>;
+
+const packing = { align: "start", justify: "start", gap: 0, padding: 0 } as const;
+
+const row = (extra: Spacing = {}): Row => ({ direction: "row", ...packing, ...extra });
+
+const column: Row = { direction: "column", ...packing };
+
+const cells: Row = {
+  direction: "grid",
+  ...packing,
+  gap: 8,
+  padding: 8,
+  grid: { columns: "repeat(2, 1fr)", rows: "auto", rowGap: 6, autoFlow: "row" },
+};
+
+const spread = { x: 0, y: 0, blur: 0, spread: 12, color: "#cc0000", opacity: 1 };
+
+/** A white frame that holds one case. */
+const panel =
+  (name: string, paint: Paint, children: readonly Layer[]): Panel =>
+  (place) => [
+    layer("Frame", name, "board", { ...place, ...panelSize }, { fill: "#ffffff", ...paint }),
+    ...children,
+  ];
+
+const pinned = { pins: { horizontal: "start", vertical: "start" } } as const;
+
+const flow: readonly Panel[] = [
+  panel("shrink", { layout: row() }, [
+    rect("shrink-a", "shrink", { width: 120 }),
+    frame("shrink-b", "shrink", {}, { widthSizing: size("fill"), layout: row({ padding: 8 }) }),
+    rect("shrink-c", "shrink-b", { width: 130 }, green),
+    rect("shrink-d", "shrink", { width: 30 }),
+  ]),
+  panel("tall", { layout: column }, [
+    rect("tall-a", "tall", { height: 80 }),
+    frame("tall-b", "tall", { width: 100 }, { heightSizing: size("fill"), layout: column }),
+    rect("tall-c", "tall-b", { height: 110 }, green),
+    rect("tall-d", "tall", { height: 20 }),
+  ]),
+  panel("above", { layout: row({ padding: 24 }) }, [
+    rect(
+      "above-a",
+      "above",
+      { width: 70, height: 70 },
+      { opacity: 0.9, shadows: [{ ...spread, inset: false, visible: true }] },
+    ),
+    rect("above-b", "above", { width: 70, height: 70 }, green),
+  ]),
+  panel("turned", { layout: row({ padding: 32 }) }, [
+    rect("turned-a", "turned", { width: 70 }, { rotation: 45 }),
+    rect("turned-b", "turned", { width: 60, height: 70 }, green),
+  ]),
+  panel("cells", { layout: cells }, [
+    frame("cells-a", "cells", {}, { ...hug, layout: row({ padding: 6 }) }),
+    words("cells-b", "cells-a", "Tag", {}, hug),
+    rect("cells-c", "cells", {}, green),
+    rect(
+      "cells-d",
+      "cells",
+      { height: 30 },
+      { gridCell: { column: "span 2", row: "auto" }, widthSizing: size("fill") },
+    ),
+  ]),
+  panel(
+    "wrapped",
+    { layout: row({ gap: 6, padding: 8, wrap: { enabled: true, gap: 14, align: "start" } }) },
+    [70, 80, 50, 60].map((width, index) =>
+      rect("wrapped-" + String(index), "wrapped", { width, height: 30 }, index % 2 ? green : {}),
+    ),
+  ),
+  panel("pinned", { layout: row({ gap: 8, padding: 8 }) }, [
+    rect("pinned-a", "pinned", { x: 20, y: 20, width: 100 }, { ...pinned, fill: "#aa2288" }),
+    rect("pinned-b", "pinned", { height: 80 }),
+    rect("pinned-c", "pinned", { height: 80 }, green),
+  ]),
+  panel("limits", { layout: row({ gap: 8, padding: 8 }) }, [
+    rect("limits-a", "limits", {}, { widthSizing: size("fill", null, 30) }),
+    rect("limits-b", "limits", {}, { ...green, widthSizing: size("fill", 90) }),
+    frame(
+      "limits-c",
+      "limits",
+      {},
+      { widthSizing: size("hug", 40), heightSizing: size("hug", 70), layout: row() },
+    ),
+    rect("limits-d", "limits-c", { width: 10, height: 10 }),
+  ]),
+  panel("letters", { layout: row({ align: "baseline", gap: 8, padding: 10 }) }, [
+    words("letters-a", "letters", "Big", {}, { ...hug, fontSize: 36 }),
+    frame("letters-b", "letters", {}, { ...hug, layout: row({ padding: 8 }) }),
+    words("letters-c", "letters-b", "small", {}, hug),
+    words("letters-d", "letters", "two\nlines", {}, hug),
+  ]),
+];
+
+const star = (nodes: Outline["nodes"], extra: Partial<Outline> = {}): Outline => ({
+  width: 80,
+  height: 60,
+  closed: true,
+  nodes,
+  ...extra,
+});
+
+const borders: readonly Panel[] = [
+  panel("tip", {}, [
+    layer("Path", "tip-a", "tip", at(60, 60, 80, 60), {
+      fill: "#facc15",
+      border: { width: 8, color: "#0f172a", placement: "center" },
+      path: star(
+        [
+          { x: 40, y: 11 },
+          { x: 50, y: 49 },
+          { x: 30, y: 49 },
+        ],
+        { lineJoin: "miter" },
+      ),
+    }),
+  ]),
+  panel("inside", { layout: row({ padding: 8, gap: 6 }), border: { width: 6, color: "#aa0000" } }, [
+    rect("inside-a", "inside", { width: 40 }),
+    frame(
+      "inside-b",
+      "inside",
+      { width: 80, height: 80 },
+      { border: { width: 5, color: "#0000aa" }, radius: 14 },
+    ),
+    rect("inside-c", "inside-b", { x: 4, y: 4, width: 90 }, green),
+  ]),
+  panel("photo", {}, [
+    rect("photo-a", "photo", at(10, 10, 80, 60), {
+      border: { width: 8, color: "#000000", opacity: 0.4 },
+      fill: { kind: "image", src: samplePngDataUrl, width: 2, height: 2, fit: "contain" },
+    }),
+    rect("photo-b", "photo", at(104, 10, 80, 60), {
+      border: { width: 6, color: "#00aa00", placement: "center" },
+      fill: {
+        kind: "image",
+        src: samplePngDataUrl,
+        width: 2,
+        height: 2,
+        fit: "cover",
+        crop: { x: -0.2, y: 0, width: 1.5, height: 1.2 },
+      },
+      fillOpacity: 0.6,
+      radius: 14,
+    }),
+    rect("photo-c", "photo", at(10, 80, 174, 40), {
+      border: { width: 8, color: "#000000", opacity: 0.4 },
+      fill: {
+        kind: "linear",
+        angle: 90,
+        stops: [
+          { position: 0, color: "#ff0000", opacity: 1, hint: 20 },
+          { position: 100, color: "#0000ff", opacity: 1 },
+        ],
+      },
+    }),
+  ]),
+  panel("outside", { layout: row({ padding: 20, gap: 10 }) }, [
+    frame(
+      "outside-a",
+      "outside",
+      {},
+      {
+        widthSizing: size("fill"),
+        heightSizing: size("hug"),
+        border: { width: 6, color: "#0000aa", placement: "outside" },
+        layout: row({ padding: 5 }),
+        radius: 12,
+      },
+    ),
+    rect("outside-b", "outside-a"),
+    rect("outside-c", "outside-a", { x: 40, y: 10 }, { ...green, ...pinned }),
+  ]),
+  panel("flipped", {}, [
+    layer("Path", "flipped-a", "flipped", at(20, 40, 80, 60), {
+      ...green,
+      flipX: true,
+      rotation: 20,
+      path: star([
+        { x: 0, y: 0 },
+        { x: 80, y: 20 },
+        { x: 10, y: 60 },
+      ]),
+    }),
+    rect("flipped-b", "flipped", at(120, 30, 50, 70), {
+      flipY: true,
+      fill: {
+        kind: "linear",
+        angle: 0,
+        stops: [
+          { position: 0, color: "#ff0000", opacity: 1 },
+          { position: 100, color: "#ffff00", opacity: 1 },
+        ],
+      },
+    }),
+  ]),
+  panel("spill", { overflow: "visible" }, [
+    // Its nodes lie outside its own box, where an SVG would cut them off.
+    layer("Path", "spill-a", "spill", at(60, 40, 80, 60), {
+      fill: "#aa2288",
+      path: star([
+        { x: -20, y: -16 },
+        { x: 96, y: 10 },
+        { x: 30, y: 76 },
+      ]),
+    }),
+  ]),
+  panel("hollow", {}, [
+    rect("hollow-a", "hollow", at(16, 16, 80, 60), {
+      fillEnabled: false,
+      border: { width: 2, color: "#0000ff", style: "dashed" },
+    }),
+    rect("hollow-b", "hollow", at(110, 16, 70, 60), { fillEnabled: false }),
+    rect("hollow-c", "hollow", at(110, 90, 60, 30), {
+      outline: { width: 3, color: "#000000", style: "solid", offset: -6, enabled: true },
+    }),
+  ]),
+  panel("layers", {}, [
+    rect("layers-a", "layers", at(16, 16, 80, 60), {
+      fill: "#ffcc66",
+      fillStack: {
+        above: [{ fill: "#ff0000", fillEnabled: true, fillOpacity: 0.3 }],
+        below: [],
+      },
+    }),
+    layer("Ellipse", "layers-b", "layers", at(110, 16, 70, 60), {
+      ...green,
+      border: { width: 4, color: "#112233", placement: "outside" },
+    }),
+  ]),
+  panel("texture", {}, [
+    rect("texture-a", "texture", at(20, 20, 100, 80), {
+      border: { width: 6, color: "#000000" },
+      fill: { ...defaultShaderFill("paper-texture"), speed: 0 },
+    }),
+  ]),
+];
+
+const docs = Schema.decodeSync(SafeUrl)("https://example.com/?a&amp;b=1&copy=2");
+
+const writing: readonly Panel[] = [
+  panel("long", {}, [
+    words("long-a", "long", "Internationalization of words", at(10, 10, 80, 50), {
+      keepWords: true,
+    }),
+    words("long-b", "long", "Never wrapped long label", at(10, 80, 80, 30), { textWrap: "none" }),
+  ]),
+  panel("cut", {}, [
+    words(
+      "cut-a",
+      "cut",
+      "first line second line that is long",
+      at(10, 10, 140, 24),
+      {},
+      {
+        overflow: "ellipsis",
+      },
+    ),
+    words(
+      "cut-b",
+      "cut",
+      "clipped words here and more of them",
+      at(20, 60, 110, 36),
+      { border: { width: 6, color: "#aa0000", placement: "outside" } },
+      { overflow: "clip" },
+    ),
+  ]),
+  panel("clamped", {}, [
+    words(
+      "clamped-a",
+      "clamped",
+      "One two three four five six seven eight nine ten eleven",
+      at(10, 10, 80, 100),
+      {},
+      { overflow: "clamp", lines: 2 },
+    ),
+    words(
+      "clamped-b",
+      "clamped",
+      "One two three four five six seven eight nine",
+      at(108, 20, 80, 40),
+      { heightSizing: size("hug"), border: { width: 6, color: "#aa0000", placement: "outside" } },
+      { overflow: "clamp", lines: 2 },
+    ),
+    words(
+      "clamped-c",
+      "clamped",
+      "Short",
+      at(10, 112, 80, 24),
+      {},
+      { overflow: "clamp", lines: 1 },
+    ),
+    words(
+      "clamped-d",
+      "clamped",
+      "Middle",
+      at(108, 84, 80, 44),
+      { verticalAlign: "middle" },
+      { overflow: "clamp", lines: 1 },
+    ),
+  ]),
+  panel("boxed", {}, [
+    words(
+      "boxed-a",
+      "boxed",
+      "Boxed words",
+      at(10, 10, 140, 44),
+      { border: { width: 5, color: "#aa0000" }, verticalAlign: "middle" },
+      { align: "center" },
+    ),
+    words(
+      "boxed-b",
+      "boxed",
+      "Text in a border that is long",
+      at(10, 70, 140, 44),
+      { border: { width: 5, color: "#aa0000" } },
+      { overflow: "ellipsis" },
+    ),
+  ]),
+  panel("parts", {}, [
+    words("parts-a", "parts", "Hello big world and a link end", at(10, 10, 150, 90), {
+      runs: [
+        { start: 0, end: 5, weight: 800, color: "#cc0000" },
+        { start: 6, end: 9, italic: true, decoration: "underline" },
+        { start: 22, end: 26, href: docs, decoration: "underline" },
+      ],
+    }),
+  ]),
+  panel("spaces", {}, [
+    words("spaces-a", "spaces", "a b\tc  d", at(10, 10, 160, 24)),
+    words("spaces-b", "spaces", "ends with space ", at(10, 40, 80, 40), {}, { align: "right" }),
+    words("spaces-c", "spaces", "C:\\new {x} &nbsp; \u00a0y", at(10, 90, 180, 24)),
+  ]),
+  panel("styled", { otherStyles: { "word-spacing": "9px" } }, [
+    words("styled-a", "styled", "inherits css", at(10, 10, 160, 24)),
+    words("styled-b", "styled", "columns of text in two", at(10, 40, 170, 60), {
+      otherStyles: { "column-count": "2" },
+    }),
+  ]),
+  panel("capitals", {}, [
+    words("capitals-a", "capitals", "early", at(10, 10, 60, 24), {}, { transform: "capitalize" }),
+    words("capitals-b", "capitals", "late", at(80, 10, 60, 24), {}, { transform: "capitalize" }),
+    words("capitals-c", "capitals", "Stacked", at(10, 50, 140, 40), {
+      fontSize: 24,
+      fill: "#0000ff",
+      fillStack: {
+        above: [{ fill: "#00aa00", fillEnabled: true, fillOpacity: 0.5 }],
+        below: [],
+      },
+    }),
+  ]),
+  panel("filled", { layout: row({ align: "center", gap: 10, padding: 10 }) }, [
+    rect("filled-a", "filled", { width: 30, height: 30 }),
+    words(
+      "filled-b",
+      "filled",
+      "Fills the row and wraps",
+      {},
+      {
+        widthSizing: size("fill"),
+        heightSizing: size("hug"),
+      },
+    ),
+  ]),
+];
+
+const codeBoards = { FlowPanels: flow, BorderPanels: borders, WordPanels: writing } as const;
+
+/** The name of a board. */
+export type CodeBoard = keyof typeof codeBoards;
+
+/** A document with one board of small panels, three in a row. */
+export function codeBoardFile(name: CodeBoard): DesignFile {
+  const panels: readonly Panel[] = codeBoards[name];
+  const span = panelSize.width + gutter;
+  const rise = panelSize.height + gutter;
+
+  const root: Layer = {
+    ...newLayer(LayerId.make("board"), "Frame", {
+      x: 0,
+      y: 0,
+      width: gutter + span * 3,
+      height: gutter + rise * Math.ceil(panels.length / 3),
+    }),
+    name,
+    fill: "#e5e7eb",
+  };
+
+  return {
+    version: 2,
+    name,
+    activePageId: PageId.make("page-1"),
+    pages: [
+      {
+        id: PageId.make("page-1"),
+        name: "Page 1",
+        layers: [
+          root,
+          ...panels.flatMap((place, index) =>
+            place({
+              x: gutter + span * (index % 3),
+              y: gutter + rise * Math.floor(index / 3),
+            }),
+          ),
+        ],
+      },
+    ],
+  };
+}
+
+/** A document with nothing in it. */
+export const blankFile: DesignFile = {
+  version: 2,
+  name: "Blank",
+  activePageId: PageId.make("page-1"),
+  pages: [{ id: PageId.make("page-1"), name: "Page 1", layers: [] }],
+};

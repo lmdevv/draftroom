@@ -640,7 +640,7 @@ export const editTools = [
   ),
   tool(
     "write_jsx",
-    "Insert or replace a branch from static JSX markup in one undo step. Supports HTML elements with literal React style objects, <x-draftroom-clone node-id='ID' /> (or <x-paper-clone>), component instances via PascalCase component tags with literal props, and optional named slot targeting inside targetNodeId. Returns created IDs.",
+    "Insert or replace a branch from static JSX markup in one undo step. Supports HTML elements with literal React style objects or the Tailwind classes that export_jsx writes, <svg> drawings, https links, <x-draftroom-clone node-id='ID' /> (or <x-paper-clone>), component instances via PascalCase component tags with literal props, and optional named slot targeting inside targetNodeId. Returns created IDs.",
     Schema.Struct({
       targetNodeId: LayerId,
       jsx: Schema.NonEmptyString,

@@ -1353,7 +1353,7 @@
         "productTest": "apps/editor/e2e/export.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "Chromium reads back inline JSX and compares the 3× PNG from the inspector with both shortcut paths. https://paper.design/docs/support documents the PNG shortcut. Alt or Option with R uses the selected layer’s measured dimensions. Tests also cover editing focus, multiple selections and clipboard denial. The size and crop of a copied PNG match Paper as measured on 2026-12-27. Paper's React code is shorter."
+      "notes": "Chromium reads back inline JSX and compares the 3× PNG from the inspector with both shortcut paths. https://paper.design/docs/support documents the PNG shortcut. Alt or Option with R uses the selected layer’s measured dimensions. Tests also cover editing focus, multiple selections and clipboard denial. The size and crop of a copied PNG match Paper as measured on 2026-12-27. Copied React and Tailwind match the canvas on 8 boards and paste back as the same layers, except live shaders (apps/editor/e2e/copied-code.spec.ts)."
     },
     {
       "id": "output.copy-tailwind",
@@ -1369,7 +1369,7 @@
         "productTest": "apps/editor/e2e/export.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "The Chromium client copies JSX, checks Alt or Option with T, scans the clipboard text with Tailwind 4.3.5 and renders the downloaded component with that CSS in an offline tab. MCP accepts the same style option. Compared on 2026-12-27: Paper's code is shorter and uses the default Tailwind scale."
+      "notes": "The Chromium client copies JSX, checks Alt or Option with T, scans the clipboard text with Tailwind 4.3.5 and renders the downloaded component with that CSS in an offline tab. MCP accepts the same style option. Compared with Paper on 2026-12-27. Copied code now uses the default Tailwind scale and leaves out default styles, as Paper does (apps/editor/e2e/copied-code.spec.ts)."
     },
     {
       "id": "output.svg-export",
