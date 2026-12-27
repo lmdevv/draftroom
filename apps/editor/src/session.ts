@@ -262,13 +262,17 @@ const state = Effect.runSync(
   }),
 );
 
-const persist = Effect.fn("document.persist")(function* (next: State, before?: State) {
+const persist = Effect.fn("document.persist")(function* (
+  next: State,
+  before?: State,
+  saveDirectory: boolean = before !== undefined && before.directory !== next.directory,
+) {
   if (desktopKey || collab.isCollaborative()) return { ...next, message: "" };
 
   if (next.autosave === "paused") return { ...next, message: "Autosave paused. Download a copy." };
 
   const update =
-    before && before.directory !== next.directory
+    saveDirectory && before !== undefined
       ? { directory: next.directory, previous: before.directory.current.id }
       : undefined;
 
@@ -317,10 +321,18 @@ function record(
       returnPage: design.activePageId,
     };
 
+    const now = Date.now();
+
     return persist(
       {
         ...current,
-        ...switchTo(current, { id: FileId.make(crypto.randomUUID()), folder: null, design }),
+        ...switchTo(current, {
+          id: FileId.make(crypto.randomUUID()),
+          folder: null,
+          design,
+          createdAt: now,
+          updatedAt: now,
+        }),
         past: [...current.past.slice(-99), entry],
         future: [],
       },
@@ -340,9 +352,15 @@ function record(
       returnPage: design.activePageId,
     };
 
+    const directory: Directory = {
+      ...current.directory,
+      current: { ...current.directory.current, updatedAt: Date.now() },
+    };
+
     return persist(
       {
         ...current,
+        directory,
         design,
         replica: null,
         sheet: project(design),
@@ -356,6 +374,7 @@ function record(
         future: [],
       },
       current,
+      false,
     );
   }
 
@@ -1789,12 +1808,15 @@ export const session = {
           return Effect.succeed({ ...current, message: ROOM_FILE_SWITCH_NOTICE });
 
         if (current.autosave !== "ready") return Effect.succeed(current);
+        const now = Date.now();
         const name = current.design.name + " copy";
 
         const copy: FileEntry = {
           ...current.directory.current,
           id: FileId.make(crypto.randomUUID()),
           design: { ...current.design, name },
+          createdAt: now,
+          updatedAt: now,
         };
 
         const directory = { ...current.directory, files: [copy, ...current.directory.files] };
