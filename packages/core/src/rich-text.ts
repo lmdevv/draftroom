@@ -161,6 +161,132 @@ export function styleRange(
   return result;
 }
 
+/** Color, opacity, or both to apply to a selected text range. */
+export type TextRangePaint = {
+  readonly color?: Color;
+  readonly opacity?: number;
+};
+
+/** Effective color and opacity summary for a non-empty list of selected text segments. */
+export type SelectedRangePaint = {
+  readonly color: Color;
+  readonly colorMixed: boolean;
+  /** Present only when the layer has a solid fill or every selected character has its own color. */
+  readonly opacity?: number;
+  readonly opacityMixed: boolean;
+};
+
+/** Summarize the effective color and opacity across selected text segments. */
+export function readRangePaint(
+  segments: readonly TextRun[],
+  fallbackColor: Color | undefined,
+  fallbackOpacity = 1,
+): SelectedRangePaint {
+  const first = segments[0];
+
+  if (fallbackColor === undefined) {
+    const color = first?.color ?? "#000000";
+    const firstKey = first?.color?.toLowerCase();
+    const colorMixed = segments.some((run) => run.color?.toLowerCase() !== firstKey);
+
+    if (segments.length === 0 || segments.some((run) => run.color === undefined)) {
+      return { color, colorMixed, opacityMixed: false };
+    }
+
+    const opacity = first?.colorOpacity ?? 1;
+    const firstOpacityPercent = Math.round(opacity * 100);
+
+    return {
+      color,
+      colorMixed,
+      opacity,
+      opacityMixed: segments.some(
+        (run) => Math.round((run.colorOpacity ?? 1) * 100) !== firstOpacityPercent,
+      ),
+    };
+  }
+
+  const effectiveColor = (run: TextRun) => run.color ?? fallbackColor;
+
+  const effectiveOpacity = (run: TextRun) =>
+    run.color === undefined ? fallbackOpacity : (run.colorOpacity ?? 1);
+
+  const color = first === undefined ? fallbackColor : effectiveColor(first);
+  const opacity = first === undefined ? fallbackOpacity : effectiveOpacity(first);
+  const firstColorKey = color.toLowerCase();
+  const firstOpacityPercent = Math.round(opacity * 100);
+
+  return {
+    color,
+    colorMixed: segments.some((run) => effectiveColor(run).toLowerCase() !== firstColorKey),
+    opacity,
+    opacityMixed: segments.some(
+      (run) => Math.round(effectiveOpacity(run) * 100) !== firstOpacityPercent,
+    ),
+  };
+}
+
+/**
+ * Apply color and/or opacity to a text range without overwriting existing colors when only
+ * opacity changes. Uncolored characters inherit `fallbackColor` when the layer fill is solid;
+ * when `fallbackColor` is absent (gradient, image or shader text), uncolored characters stay
+ * untouched on opacity-only edits instead of turning into a solid color.
+ */
+export function styleRangePaint(
+  text: string,
+  runs: Runs = [],
+  start: number,
+  end: number,
+  paint: TextRangePaint,
+  fallbackColor: Color | undefined,
+  fallbackOpacity = 1,
+): Runs {
+  if (
+    (paint.color === undefined && paint.opacity === undefined) ||
+    !Number.isInteger(start) ||
+    !Number.isInteger(end) ||
+    start < 0 ||
+    end > text.length ||
+    start >= end
+  )
+    return runs;
+
+  const clampedOpacity =
+    paint.opacity === undefined ? undefined : Math.max(0, Math.min(1, paint.opacity));
+
+  const opacityPatch =
+    clampedOpacity === undefined ? undefined : clampedOpacity >= 1 ? null : clampedOpacity;
+
+  if (paint.color !== undefined) {
+    return styleRange(text, runs, start, end, {
+      color: paint.color,
+      ...(opacityPatch !== undefined && { colorOpacity: opacityPatch }),
+    });
+  }
+
+  let next = runs;
+
+  for (const segment of segmentText(text, runs)) {
+    if (segment.end <= start || segment.start >= end) continue;
+
+    if (segment.color === undefined) {
+      if (fallbackColor === undefined) continue;
+
+      if (opacityPatch === null && fallbackOpacity >= 1) continue;
+    }
+
+    const from = Math.max(start, segment.start);
+    const to = Math.min(end, segment.end);
+
+    next = styleRange(text, next, from, to, {
+      ...(segment.color === undefined && fallbackColor !== undefined && { color: fallbackColor }),
+      colorOpacity: opacityPatch ?? null,
+    });
+  }
+
+  return next;
+}
+
 /** Replace one selection. Typing strictly inside a run inherits it, typing at either edge does not. */
 export function replaceTextRange(
   runs: Runs,

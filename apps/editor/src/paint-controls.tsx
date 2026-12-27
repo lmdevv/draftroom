@@ -111,9 +111,12 @@ function PaintToggle({
 /** Selected inspector paint and its optional canvas handles. */
 export type PaintMode = {
   readonly index: number;
-  /** The name that the paint keeps when others move it. Only documents in a room have names. */
+  /** The stable ID of the active fill. */
   readonly id?: string;
-  readonly select: (index: number) => void;
+  /** Stable IDs of the layer's fills, front to back. */
+  readonly ids?: readonly string[];
+  readonly onMoveFill?: (from: number, to: number) => void;
+  readonly select: (index: number, id?: string) => void;
   readonly active: boolean;
   readonly toggle: () => void;
 };
@@ -316,6 +319,8 @@ export function PaintControls({
             onCommitFillOpacity={(fillOpacity) => edit({ fillOpacity })}
             fillOpacityToken={fillOpacityToken}
             paintIndex={paintMode.index}
+            {...(paintMode.ids !== undefined && { fillIds: paintMode.ids })}
+            {...(paintMode.onMoveFill !== undefined && { onMoveFill: paintMode.onMoveFill })}
             selectPaint={paintMode.select}
             sample={() => sample("fill")}
             styles={styles}
@@ -364,6 +369,8 @@ export function PaintControls({
               layers={surfaces}
               layer={layer}
               index={paintMode.index}
+              {...(paintMode.ids !== undefined && { fillIds: paintMode.ids })}
+              {...(paintMode.onMoveFill !== undefined && { onMoveFill: paintMode.onMoveFill })}
               select={paintMode.select}
             />
           ) : null}

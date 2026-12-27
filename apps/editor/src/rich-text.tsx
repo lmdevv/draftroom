@@ -1,16 +1,17 @@
 import {
   applyTextEdit,
+  readRangePaint,
   sliceTextRuns,
   replaceTextRange,
   SafeUrl,
   segmentText,
   styleRange,
+  styleRangePaint,
   TextRun,
   textWrapCss,
   typographyOf,
   validTextRuns,
   verticalAlignCss,
-  type Color,
   type Layer,
   type Patch,
   type Point,
@@ -39,6 +40,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { ColorSwatchButton } from "./color-swatch.tsx";
+import type { ColorPanelChange } from "./color-panel-target.ts";
 import { historyStep } from "./history-keys.ts";
 import { hasStack } from "./stack-style.ts";
 import { typingShift } from "./sizing.ts";
@@ -152,15 +154,21 @@ export function InlineText({
   const [range, setRange] = useState({ start: 0, end: layer.text.length });
   const [weightDraft, setWeightDraft] = useState<RangeDraft | null>(null);
   const [linkDraft, setLinkDraft] = useState<RangeDraft | null>(null);
-  const [previewColor, setPreviewColor] = useState<Color | null>(null);
+  const [previewPaint, setPreviewPaint] = useState<ColorPanelChange | null>(null);
+  const savedRuns = useRef<NonNullable<Layer["runs"]> | null>(null);
   const saved = useRef(false);
   const history = useRef(emptyTextHistory);
   const restored = useRef<TextState | null>(null);
   const { text, runs } = draft;
   const { start, end } = range;
 
+  const fallbackColor = Predicate.isString(layer.fill) ? layer.fill : undefined;
+  const fallbackOpacity = Predicate.isString(layer.fill) ? (layer.fillOpacity ?? 1) : 1;
+
   const renderedRuns =
-    previewColor === null ? runs : styleRange(text, runs, start, end, { color: previewColor });
+    previewPaint === null
+      ? runs
+      : styleRangePaint(text, runs, start, end, previewPaint, fallbackColor, fallbackOpacity);
 
   const type = typographyOf(layer);
 
@@ -189,7 +197,7 @@ export function InlineText({
     Strikethrough: selected.every((run) => runStyle(run, type).textDecoration === "line-through"),
   };
 
-  const color = first?.color ?? (Predicate.isString(layer.fill) ? layer.fill : "#000000");
+  const rangePaint = readRangePaint(selected, fallbackColor, fallbackOpacity);
   const key = String(start) + "-" + String(end);
 
   const weightValue =
@@ -599,19 +607,48 @@ export function InlineText({
               target={{
                 id: ["range-color", layer.id, key].join(":"),
                 label: "Range",
-                value: color,
-                mixed: selected.some((run) => run.color !== first.color),
+                value: rangePaint.color,
+                mixed: rangePaint.colorMixed,
+                ...(rangePaint.opacity !== undefined && {
+                  opacity: rangePaint.opacity,
+                  opacityMixed: rangePaint.opacityMixed,
+                }),
                 avoid: () =>
                   [input.current, bar.current, ...document.querySelectorAll("aside")].filter(
                     (element) => element !== null,
                   ),
-                onPreview: ({ color: next }) => {
-                  if (next !== undefined) setPreviewColor(next);
+                capture: () => {
+                  savedRuns.current = runs;
+
+                  return new Map();
                 },
-                onCancelPreview: () => setPreviewColor(null),
-                onCommit: ({ color: next }, mergeKey) => {
-                  if (next !== undefined)
-                    format({ color: next }, mergeKey === undefined ? "other" : "color");
+                onRestore: () => {
+                  const before = savedRuns.current;
+
+                  if (before === null || Equal.equals(before, runs) || !validTextRuns(text, before))
+                    return;
+                  note("other", end);
+                  setDraft((current) => ({ ...current, runs: before }));
+                },
+                onPreview: (next) => {
+                  if (next.color !== undefined || next.opacity !== undefined) setPreviewPaint(next);
+                },
+                onCancelPreview: () => setPreviewPaint(null),
+                onCommit: (next, mergeKey) => {
+                  if (next.color === undefined && next.opacity === undefined) return;
+                  note(mergeKey === undefined ? "other" : "color", end);
+                  setDraft((current) => ({
+                    text: current.text,
+                    runs: styleRangePaint(
+                      current.text,
+                      current.runs,
+                      start,
+                      end,
+                      next,
+                      fallbackColor,
+                      fallbackOpacity,
+                    ),
+                  }));
                 },
                 onStep: (forward) => step(forward ? "redo" : "undo"),
               }}

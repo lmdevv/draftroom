@@ -1249,7 +1249,9 @@ type ShaderInspectorProps = {
   readonly onCommitFillOpacity: (opacity: number) => void;
   readonly fillOpacityToken: ReactNode;
   readonly paintIndex: number;
-  readonly selectPaint: (index: number) => void;
+  readonly fillIds?: readonly string[];
+  readonly onMoveFill?: (from: number, to: number) => void;
+  readonly selectPaint: (index: number, id?: string) => void;
   readonly sample: () => void;
   readonly styles: (action: StyleAction) => void;
   readonly singleSelection: boolean;
@@ -1304,6 +1306,8 @@ export function ShaderInspector({
   onCommitFillOpacity,
   fillOpacityToken,
   paintIndex,
+  fillIds,
+  onMoveFill,
   selectPaint,
   sample,
   styles,
@@ -1389,7 +1393,14 @@ export function ShaderInspector({
           ) : null}
         </div>
         {common && stacked ? (
-          <FillRows layers={surfaces} layer={layer} index={paintIndex} select={selectPaint} />
+          <FillRows
+            layers={surfaces}
+            layer={layer}
+            index={paintIndex}
+            {...(fillIds !== undefined && { fillIds })}
+            {...(onMoveFill !== undefined && { onMoveFill })}
+            select={selectPaint}
+          />
         ) : null}
         <div className="shader-stack">
           {backParam !== undefined ? (
