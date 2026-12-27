@@ -2355,6 +2355,12 @@ function cloneInstance(
     }
   }
 
+  const keys = new Set(source.map((layer) => layer.slotId ?? layer.id));
+
+  // A slot name can go to another part. The old frame still stands for its own part if there is one.
+  const freed = (frame: Layer) =>
+    frame.sourceNodeId !== undefined && keys.has(frame.sourceNodeId) ? undefined : frame;
+
   const kept = new Set<OldContentSlot>();
   const ids = new Map<LayerId, LayerId>();
   const skipSourceDescendants = new Set<LayerId>();
@@ -2393,7 +2399,7 @@ function cloneInstance(
     const slot = layer.slotId ?? layer.id;
     const isSlot = ownSourceSlotIds.has(layer.id) && layer.contentSlot !== undefined;
     const matchedSlot = isSlot ? matchedOldBySourceId.get(layer.id) : undefined;
-    const old = matchedSlot?.oldSlot ?? current.get(slot);
+    const old = current.get(slot) ?? (matchedSlot && freed(matchedSlot.oldSlot));
     const id = old?.id ?? fresh(slot);
     const parent = layer.parent === null ? undefined : ids.get(layer.parent);
 
@@ -2686,23 +2692,17 @@ function dropSharedParts(file: DesignFile, previous: Pages): DesignFile {
     if (!parts.has(part)) parts.set(part, id);
   };
 
+  // The part itself cannot stand for anything else, so it comes before its copies. Among those, one
+  // that was here already comes before one that joins.
+  const rank = ({ id, slotId }: Layer) =>
+    slotId === undefined ? 0 : framesBefore.get(id) === frames.get(id) ? 1 : 2;
+
   const all = file.pages.flatMap(({ layers }) => layers);
 
-  const joined = all.filter(({ id, slotId }) => {
-    const frame = frames.get(id);
+  for (const layer of all.toSorted((a, b) => rank(a) - rank(b))) {
+    const frame = frames.get(layer.id);
 
-    if (frame === undefined) return false;
-
-    if (slotId !== undefined && framesBefore.get(id) !== frame) return true;
-    claim(frame, slotId ?? id, id);
-
-    return false;
-  });
-
-  for (const { id, slotId } of joined) {
-    const frame = frames.get(id);
-
-    if (frame !== undefined) claim(frame, slotId ?? id, id);
+    if (frame !== undefined) claim(frame, layer.slotId ?? layer.id, layer.id);
   }
 
   return mapLayers(file, (layer) => {

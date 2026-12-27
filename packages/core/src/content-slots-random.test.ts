@@ -23,6 +23,7 @@ import {
   writeDesign,
   type Command,
   type ComponentCommand,
+  type ComponentId,
   type DesignFile,
   type Layer,
   type RegisterDelta,
@@ -30,6 +31,7 @@ import {
   type Shown,
   type SyncPatch,
 } from "./index.ts";
+import { reachableComponents } from "./components.ts";
 import { stackBoxes } from "./stack-boxes.ts";
 import { applyMatrix, layerMatrix } from "./transforms.ts";
 
@@ -452,6 +454,40 @@ const componentsOf = (file: DesignFile) =>
     layersOf(file).flatMap(({ componentId }) => (componentId === undefined ? [] : [componentId])),
   );
 
+type Layers = ReadonlyMap<LayerId, Layer>;
+
+/** The slot that a layer is in, by its instance and name. */
+function slotAround(byId: Layers, { parent }: Layer): string | undefined {
+  let around = parent === null ? undefined : byId.get(parent);
+  const name = around?.contentSlot?.toLowerCase();
+
+  while (around !== undefined && around.instanceOf === undefined)
+    around = around.parent === null ? undefined : byId.get(around.parent);
+
+  return name === undefined || around === undefined ? undefined : around.id + " " + name;
+}
+
+function sameSlot(now: Layers, layer: Layer, then: Layers, prior: Layer): boolean {
+  const slot = slotAround(now, layer);
+
+  return slot !== undefined && slot === slotAround(then, prior);
+}
+
+/** Whether a link to `target` closes a circle at this layer, because it leads to a component around it. */
+function closesCircle(file: DesignFile, now: Layers, layer: Layer, target: ComponentId): boolean {
+  const reached = reachableComponents(file.pages).get(target);
+  let around = layer.parent === null ? undefined : now.get(layer.parent);
+
+  while (around !== undefined) {
+    const component = around.instanceOf ?? around.componentId ?? around.variantOf;
+
+    if (component !== undefined && reached?.has(component) === true) return true;
+    around = around.parent === null ? undefined : now.get(around.parent);
+  }
+
+  return false;
+}
+
 /** Everybody's own layers exist once, and what nobody touched is where it was. */
 function checkKept(
   before: DesignFile,
@@ -474,7 +510,12 @@ function checkKept(
     if (instanceOf === undefined || !components.has(instanceOf) || touched.has(layerId)) continue;
     const layer = now.get(layerId);
 
-    if (layer !== undefined && layer.parent === then.get(layerId)?.parent)
+    // Two edits together can close a circle of components. A room breaks it by unlinking one.
+    if (
+      layer !== undefined &&
+      layer.parent === then.get(layerId)?.parent &&
+      !(layer.instanceOf === undefined && closesCircle(after, now, layer, instanceOf))
+    )
       assert.strictEqual(layer.instanceOf, instanceOf, run + ": unlinked " + layerId);
   }
 
@@ -485,7 +526,8 @@ function checkKept(
 
     if (prior === undefined || touched.has(layerId)) continue;
 
-    if (layer.parent === prior.parent)
+    // The slot itself can be another part in another variant. Its content keeps its place in it.
+    if (layer.parent === prior.parent || sameSlot(now, layer, then, prior))
       assert.deepEqual([layer.x, layer.y], [prior.x, prior.y], run + ": moved " + layerId);
     else assert.strictEqual(drawnAt(layer), drawnBefore(prior), run + ": moved " + layerId);
   }
@@ -502,7 +544,7 @@ const seedsUpTo = (last: number) => Array.from({ length: last }, (_, index) => i
 const fileSeeds = seedsUpTo(14);
 
 // The seeds above 100 found a layer that jumped or got lost.
-const roomSeeds = [...seedsUpTo(4), 140, 208, 244, 330, 1218, 1331];
+const roomSeeds = [...seedsUpTo(4), 140, 208, 244, 330, 1218, 1331, 2114, 5133];
 
 describe("random edits around content slots", () => {
   it.effect("keep every own layer once and in place in a file that saves after each step", () =>

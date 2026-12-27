@@ -265,6 +265,39 @@ describe("content of a slot that disappears", () => {
     assert.deepEqual(get(after, "mine").pins, { horizontal: "start", vertical: "start" });
   });
 
+  it("follows its slot name to another part of the variant", () => {
+    const start = edit(cards(), add(frame("header", [16, 10, 200, 40], "card")));
+
+    const varied = change(start, {
+      kind: "variant",
+      id: id("plain"),
+      source: id("card"),
+      axis: "Look",
+      option: "Plain",
+      defaultValue: "Full",
+    });
+
+    const unmarked = change(varied, {
+      kind: "setContentSlot",
+      id: id("plain/body"),
+      name: null,
+    });
+
+    const renamed = change(unmarked, {
+      kind: "setContentSlot",
+      id: id("plain/header"),
+      name: "children",
+    });
+
+    const filled = edit(renamed, add(mark("mine", slot)));
+
+    const switched = saved(change(filled, { kind: "switch", id: id("one"), frame: id("plain") }));
+
+    assert.strictEqual(get(switched, "mine").parent, get(filled, "one/header").id);
+    assert.strictEqual(get(switched, slot).contentSlot, undefined);
+    assert.strictEqual(get(switched, slot).sourceNodeId, "body");
+  });
+
   it("stays invisible when its instance was hidden", () => {
     const filled = edit(cards(), add(mark("mine", slot)));
 
@@ -419,6 +452,44 @@ describe("a shared room with content slots", () => {
         after.pages[0].layers.filter(({ parent }) => parent === "stack").map(({ name }) => name),
         [get(after, "one").name, "first", "second", "third"],
       );
+    }
+  });
+
+  it("keeps instances linked when two people move a part and its copy to one component", () => {
+    const placements = (name: string) => new Map([[id(name), { x: 2, y: 2, rotation: 0 }]]);
+
+    // The copy goes to the front of the list, so it is found before the part itself.
+    const moveTo =
+      (name: string, before: string | null): Edit =>
+      (file) =>
+        edit(file, {
+          kind: "reparent",
+          parent: id("button"),
+          placements: placements(name),
+          before: before === null ? null : id(before),
+        });
+
+    const varied = change(edit(cards(), add(mark("header", "card"))), {
+      kind: "variant",
+      id: id("plain"),
+      source: id("card"),
+      axis: "Look",
+      option: "Plain",
+      defaultValue: "Full",
+    });
+
+    const file = change(varied, instantiate("save", "button", null, 0, 600));
+
+    for (const room of inBothOrders(
+      file,
+      [moveTo("plain/header", "label")],
+      [moveTo("header", null)],
+    )) {
+      const after = saved(replicaToDesign(room));
+      assert.strictEqual(get(after, "save").instanceOf, get(file, "button").componentId);
+      assert.strictEqual(get(after, "one").instanceOf, get(file, "card").componentId);
+      assert.strictEqual(get(after, "header").parent, "button");
+      assert.strictEqual(get(after, "plain/header").parent, "button");
     }
   });
 
