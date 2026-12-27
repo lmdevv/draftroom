@@ -151,6 +151,30 @@ async function connectMcp(electronApp: ElectronApplication, page: Page) {
   return client;
 }
 
+/**
+ * Drag a tab with the mouse, as a person does. A new tab can redraw the strip at any moment, and
+ * `dragTo` then blocks its own press on the replaced tab and never releases that button.
+ */
+async function dragTab(shell: Page, from: number, to: number) {
+  // Read both places at once, so that a redraw cannot come in between.
+  const titles = await shell.evaluate(() =>
+    [...document.querySelectorAll('[role="tab"] .tab-title')].map((title) => {
+      const { x, y } = title.getBoundingClientRect();
+
+      return { x, y };
+    }),
+  );
+
+  const start = titles[from];
+  const end = titles[to];
+
+  if (start === undefined || end === undefined) throw new Error("Missing a tab to drag");
+  await shell.mouse.move(start.x + 10, start.y + 5);
+  await shell.mouse.down();
+  await shell.mouse.move(end.x + 20, end.y + 5, { steps: 4 });
+  await shell.mouse.up();
+}
+
 function makeDoc(name: string, text = "Mill WWW iii", family = "local:Absent Mill Type") {
   const layer = newLayer(LayerId.make("sign"), "Text", { x: 0, y: 0, width: 240, height: 64 });
 
@@ -503,7 +527,7 @@ test("Tabs, windows, menus, shortcuts, context menu, drag reorder, unsaved close
       });
 
       // Drag tab 0 (Alpha) onto tab 2 (last position) -> order becomes [Beta, Untitled, Alpha].
-      await shell.locator('[role="tab"]').nth(0).dragTo(shell.locator('[role="tab"]').nth(2));
+      await dragTab(shell, 0, 2);
       await expect(shell.locator('[role="tab"]').nth(0)).toContainText("Beta");
       await expect(shell.locator('[role="tab"]').nth(2)).toContainText("Alpha");
 
@@ -1266,6 +1290,7 @@ test("Reload, Force Reload, tab menu Reload, renderer crash, app crash recovery 
     const crashed = tab.waitForEvent("crash");
     await electronApp.evaluate(({ webContents }) => {
       const target = webContents.getAllWebContents().find((wc) => wc.getURL().includes("?tab="));
+
       target?.forcefullyCrashRenderer();
     });
     await crashed;
@@ -2491,6 +2516,16 @@ test("A tab drag survives a change to another tab", async () => {
     await expect(tabs.nth(1)).toContainText("Dropped");
     await tabs.nth(1).dispatchEvent("pointermove", { buttons: 0 });
     await expect(tabs.nth(1)).toContainText("Missed");
+
+    // A press right after a click holds the strip still, even before that click has ended.
+    await tabs.nth(1).evaluate((tab) => {
+      window.dispatchEvent(new PointerEvent("pointerup", { button: 0 }));
+      tab.dispatchEvent(new PointerEvent("pointerdown", { button: 0, buttons: 1, bubbles: true }));
+    });
+    await rename("Pressed again");
+    await expect(tabs.nth(1)).toContainText("Missed");
+    await tabs.nth(1).dispatchEvent("pointermove", { buttons: 0 });
+    await expect(tabs.nth(1)).toContainText("Pressed again");
 
     // Clicking another tab ends a rename and still selects that tab.
     await tabs.nth(1).dblclick();
