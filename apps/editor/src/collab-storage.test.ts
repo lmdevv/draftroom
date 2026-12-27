@@ -4,6 +4,7 @@ import {
   designToReplica,
   fromSheet,
   OperationSeq,
+  ROOM_VERSION,
   RoomId,
   ServerSeq,
   type SyncPatch,
@@ -33,7 +34,7 @@ function legacyStorage(options?: { readonly failTabSaves?: () => string | null }
   return createMemoryCollabStorage({
     ...options,
     legacy: {
-      room: { ...first, lastSeq: ServerSeq.make(7), confirmed },
+      room: { ...first, lastSeq: ServerSeq.make(7), confirmed, copyVersion: null },
       tabs: [{ ...first, clientId: oldTab, nextOpSeq: 5, pending: [oldEdit] }],
     },
   });
@@ -46,7 +47,7 @@ describe("offline edits of a room", () => {
     const tab = await openTabStorage(first, { backend, locks });
     const edit = patch(tab.clientId, 1, "For the first server");
     await tab.saveTabQueue(2, [edit]);
-    await tab.saveRoomSnapshot(ServerSeq.make(3), confirmed);
+    await tab.saveRoomSnapshot(ServerSeq.make(3), confirmed, ROOM_VERSION);
     tab.release();
 
     const other = await openTabStorage(second, { backend, locks });
@@ -55,7 +56,12 @@ describe("offline edits of a room", () => {
     other.release();
 
     const back = await openTabStorage(first, { backend, locks });
-    expect(back).toMatchObject({ clientId: tab.clientId, pending: [edit], lastSeq: 3 });
+    expect(back).toMatchObject({
+      clientId: tab.clientId,
+      pending: [edit],
+      lastSeq: 3,
+      copyVersion: ROOM_VERSION,
+    });
     back.release();
   });
 });
@@ -75,6 +81,7 @@ describe("edits saved without their server", () => {
       clientId: oldTab,
       nextOpSeq: 5,
       lastSeq: 7,
+      copyVersion: null,
       pending: [oldEdit],
       unclaimed: null,
     });

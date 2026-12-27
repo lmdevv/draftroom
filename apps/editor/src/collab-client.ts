@@ -12,6 +12,7 @@ import {
   rebasePending,
   ServerMessage,
   ServerSeq,
+  ROOM_VERSION,
   UNSTATED_ROOM_VERSION,
   type AccessRole,
   type CommentAuthorId,
@@ -411,6 +412,8 @@ export class CollabClient {
   private refused: SyncPatch[] = [];
   private accessError: CollabAccessError | null = null;
   private serverVersion: RoomVersion | null = null;
+  /** Version of this app when it received `confirmed` in full. Later changes build on that copy. */
+  private copyVersion: RoomVersion | null = null;
   private commentIdentity: CommentIdentity = "personal";
   /** Oldest first. The server answers in order, so the first one is what it could not read. */
   private unanswered: UnansweredOp[] = [];
@@ -441,6 +444,7 @@ export class CollabClient {
     this.nextOpSeq = 1;
     this.lastSeq = ServerSeq.make(0);
     this.confirmed = null;
+    this.copyVersion = null;
     this.pending = [];
     this.status = config === null ? "local" : "syncing";
     this.snapshotCache = this.buildSnapshot();
@@ -486,6 +490,7 @@ export class CollabClient {
     this.nextOpSeq = 1;
     this.lastSeq = ServerSeq.make(0);
     this.confirmed = null;
+    this.copyVersion = null;
     this.pending = [];
     this.role = "editor";
     this.principalId = null;
@@ -521,6 +526,7 @@ export class CollabClient {
 
     if (options?.initialReplica !== undefined) {
       this.confirmed = options.initialReplica;
+      this.copyVersion = ROOM_VERSION;
     }
 
     if (activeHandlers !== null) {
@@ -745,6 +751,7 @@ export class CollabClient {
 
     if (tabSession.confirmed !== null && this.confirmed === null) {
       this.confirmed = tabSession.confirmed;
+      this.copyVersion = tabSession.copyVersion;
       this.lastSeq = tabSession.lastSeq;
       const effective = rebasePending(this.confirmed, this.pending);
       handlers.onRemoteReplica(effective);
@@ -1049,10 +1056,10 @@ export class CollabClient {
     if (this.config === null || this.tabStorage === null) return;
     const storage = this.tabStorage;
     const seq = this.lastSeq;
-    const confirmed = this.confirmed;
+    const { confirmed, copyVersion } = this;
 
     const write = (async () => {
-      const result = await storage.saveRoomSnapshot(seq, confirmed);
+      const result = await storage.saveRoomSnapshot(seq, confirmed, copyVersion);
       this.handleStorageResult(result);
     })();
 
@@ -1350,6 +1357,7 @@ export class CollabClient {
 
         if (snapshot !== null) {
           this.confirmed = snapshot;
+          this.copyVersion = ROOM_VERSION;
           this.lastSeq = ServerSeq.make(0);
           roomChanged = true;
         }

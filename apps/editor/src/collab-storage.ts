@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { ClientId, Replica, RoomId, ServerSeq, SyncPatch } from "@draftroom/core";
+import { ClientId, Replica, RoomId, RoomVersion, ServerSeq, SyncPatch } from "@draftroom/core";
 import {
   createMemoryRooms,
   indexedDbRooms,
@@ -18,6 +18,11 @@ const RoomSnapshotRecord = Schema.Struct({
   roomId: RoomId,
   lastSeq: ServerSeq,
   confirmed: Schema.NullOr(Replica),
+  /**
+   * Version of the app that received this copy in full from the server. Later changes build on that
+   * copy, so saving it again keeps the version. Null for a copy from before the version was saved.
+   */
+  copyVersion: Schema.NullOr(RoomVersion),
 });
 
 /** Room-level last confirmed replica snapshot persisted separately from per-tab pending queues. */
@@ -58,12 +63,14 @@ export interface TabStorageSession {
   readonly nextOpSeq: number;
   readonly lastSeq: ServerSeq;
   readonly confirmed: Replica | null;
+  readonly copyVersion: RoomVersion | null;
   readonly pending: readonly SyncPatch[];
   readonly unclaimed: UnclaimedEdits<RoomSnapshotRecord, SyncPatch> | null;
   readonly initialSaveError: string | null;
   readonly saveRoomSnapshot: (
     lastSeq: ServerSeq,
     confirmed: Replica | null,
+    copyVersion: RoomVersion | null,
   ) => Promise<StorageResult>;
   readonly saveTabQueue: (
     nextOpSeq: number,
@@ -88,7 +95,11 @@ const defaultBackend: CollabStorageBackend = indexedDbRooms({
   tab: TabQueueRecord,
   legacyRoom: LegacyRoomRecord,
   legacyTab: LegacyTabRecord,
-  withServer: ({ version: _version, ...record }, server) => ({ ...record, server }),
+  withServer: ({ version: _version, ...record }, server) => ({
+    ...record,
+    server,
+    copyVersion: null,
+  }),
   saveRoomFailed: "Could not save room snapshot",
   saveTabFailed: "Could not save offline edits",
 });
@@ -147,11 +158,12 @@ export async function openTabStorage(
     nextOpSeq: tab.nextOpSeq,
     lastSeq: tab.room?.lastSeq ?? ServerSeq.make(0),
     confirmed: tab.room?.confirmed ?? null,
+    copyVersion: tab.room?.copyVersion ?? null,
     pending: tab.pending,
     unclaimed: tab.unclaimed,
     initialSaveError: tab.saveError,
-    saveRoomSnapshot: (lastSeq, confirmed) =>
-      saveRoomRecord({ server, roomId, lastSeq, confirmed }),
+    saveRoomSnapshot: (lastSeq, confirmed, copyVersion) =>
+      saveRoomRecord({ server, roomId, lastSeq, confirmed, copyVersion }),
     saveTabQueue: (nextOpSeq, pending) =>
       saveTabRecord({ server, roomId, clientId: tab.clientId, nextOpSeq, pending }),
     release: tab.release,

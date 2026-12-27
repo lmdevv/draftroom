@@ -14,6 +14,7 @@ import {
   OperationSeq,
   orderedFills,
   replicaToDesign,
+  ROOM_VERSION,
   RoomId,
   ServerMessage,
   ServerSeq,
@@ -35,7 +36,11 @@ import {
 import { collab, CollabClient } from "./collab-client.ts";
 import { formatPeerLabel } from "./presence-ui.tsx";
 import { createSharedRoom, inspectInvitation } from "./share-client.ts";
-import { createMemoryCollabStorage, openTabStorage } from "./collab-storage.ts";
+import {
+  createMemoryCollabStorage,
+  openTabStorage,
+  type CollabStorageBackend,
+} from "./collab-storage.ts";
 import { createMemoryLockProvider, type ServerRoom } from "./room-database.ts";
 import { sample } from "./sample.ts";
 import { session } from "./session.ts";
@@ -890,12 +895,15 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
       }
     }
 
-    async function connectClient(roomId: string) {
+    async function connectClient(
+      roomId: string,
+      storageBackend: CollabStorageBackend = createMemoryCollabStorage(),
+    ) {
       FakeSocket.opened = [];
       vi.stubGlobal("WebSocket", FakeSocket);
 
       const client = new CollabClient(testRoomConfig(roomId), {
-        storageBackend: createMemoryCollabStorage(),
+        storageBackend,
         lockProvider: createMemoryLockProvider(),
       });
 
@@ -924,6 +932,36 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
         }),
       );
     }
+
+    it("keeps the version of a saved copy until the server sends the room in full", async () => {
+      const backend = createMemoryCollabStorage();
+      const room = testRoom(RoomId.make("room_old_copy"));
+      const confirmed = designToReplica(twoFrameDesign());
+      await backend.saveRoom({
+        ...room,
+        lastSeq: ServerSeq.make(1),
+        confirmed,
+        copyVersion: null,
+      });
+      const { client, socket } = await connectClient(room.roomId, backend);
+
+      const welcome = {
+        roomId: room.roomId,
+        role: "editor",
+        seq: ServerSeq.make(2),
+        patches: [],
+        peers: [],
+      } as const;
+
+      socket.receive(ServerMessage.cases.Welcome.make({ ...welcome, snapshot: null }));
+      await client.flushStorage();
+      expect(await backend.loadRoom(room)).toMatchObject({ lastSeq: 2, copyVersion: null });
+
+      socket.receive(ServerMessage.cases.Welcome.make({ ...welcome, snapshot: confirmed }));
+      await client.flushStorage();
+      expect(await backend.loadRoom(room)).toMatchObject({ lastSeq: 2, copyVersion: ROOM_VERSION });
+      client.stop();
+    });
 
     it("sends edits that were refused once a link with more rights arrives", async () => {
       const { client, socket } = await connectClient("room_offer");
