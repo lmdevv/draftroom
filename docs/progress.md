@@ -726,6 +726,8 @@ The open text editor has its own undo: one step per burst of typing or per forma
 
 Selecting a layer opens the layer list as far as that layer, and **Collapse all** keeps the selected branch open. Each page remembers its selection. Dashed lines show the sides a selected layer is pinned to. Page dividers can be dragged and duplicated, and the page list folds. The [comparison](comparisons/2026-12-27-layer-list-and-pages.md) has the measurements. Tests cover [the layer list](../apps/editor/e2e/folding.spec.ts), [pages](../apps/editor/e2e/pages.spec.ts) and [pins](../apps/editor/e2e/flow.spec.ts).
 
+The desktop app can also set up Antigravity and fx. The MCP panel has three example prompts to copy. A [comparison](comparisons/2026-12-27-shaders-components-and-generation.md) covers shaders, components, pasted HTML, generated artwork and connecting an agent.
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

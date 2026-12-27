@@ -13,6 +13,7 @@ import { CheckCircle2, Copy, Pencil, Plug, TriangleAlert, Unplug } from "lucide-
 import type { ClientInfo, SessionMode } from "./mcp-protocol.ts";
 import { formatClientSetup, mcpClientIds, mcpClients, type McpClientId } from "./mcp-clients.ts";
 import type { FontAccess } from "./mcp-local-fonts.ts";
+import { FirstPrompts } from "./mcp-first-prompts.tsx";
 import { McpRelayPanel, type RelayPanelState } from "./mcp-relay-panel.tsx";
 import type { RelayControlAction } from "./mcp-relay-protocol.ts";
 
@@ -705,6 +706,8 @@ export function McpControls({
             </div>
           ) : null}
         </div>
+
+        <FirstPrompts />
 
         <output
           className="mcp-feedback"

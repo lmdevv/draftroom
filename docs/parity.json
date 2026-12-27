@@ -1585,9 +1585,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/components.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Detaching converts a linked instance into standalone editable layers preserving resolved geometry and overrides in one undoable history step. Direct Paper comparison remains pending."
+      "notes": "Detaching converts a linked instance into standalone editable layers preserving resolved geometry and overrides in one undoable history step. Detach and undo gave the same result in Paper on 2026-12-27."
     },
     {
       "id": "collaboration.live-presence",
@@ -1703,9 +1703,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/generate.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "GeneratePanel supports offline deterministic PNG generation and image editing from a prompt with aspect ratio and style options, single-step undo, cancellation, error handling and persistence. Unit tests live in apps/editor/src/generate-art.test.ts. Direct Paper comparison remains pending."
+      "notes": "GeneratePanel supports offline deterministic PNG generation and image editing from a prompt with aspect ratio and style options, single-step undo, cancellation, error handling and persistence. Unit tests live in apps/editor/src/generate-art.test.ts. The prompt bar, models, ratios and shortcuts were compared with Paper on 2026-12-27. Generated pictures were not compared, because no request was sent in Paper."
     },
     {
       "id": "import.generate-svg",
@@ -1719,9 +1719,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/generate.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Offline deterministic SVG generation inserts editable native vector Path layers whose anchors and handles can be dragged directly with the pen tool, saved and undone in one step. Unit tests live in apps/editor/src/generate-art.test.ts. Direct Paper comparison remains pending."
+      "notes": "Offline deterministic SVG generation inserts editable native vector Path layers whose anchors and handles can be dragged directly with the pen tool, saved and undone in one step. Unit tests live in apps/editor/src/generate-art.test.ts. The prompt bar, models and shortcuts were compared with Paper on 2026-12-27. Generated drawings were not compared."
     },
     {
       "id": "import.generate-gif",
@@ -1969,9 +1969,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/mcp-setup.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "The Local MCP panel supports Claude Code, Cursor, Codex, VS Code and Custom HTTP presets with redacted <token> DOM previews, clipboard-only setup copy, live connected client identity reporting from MCP initialize, and immediate 401 revocation on disconnect. Unit tests in apps/editor/src/mcp-clients.test.ts check JSON, TOML and shell escaping. Direct Paper comparison remains pending."
+      "notes": "The Local MCP panel supports Claude Code, Cursor, Codex, VS Code and Custom HTTP presets, three example prompts to copy, with redacted <token> DOM previews, clipboard-only setup copy, live connected client identity reporting from MCP initialize, and immediate 401 revocation on disconnect. Unit tests in apps/editor/src/mcp-clients.test.ts check JSON, TOML and shell escaping. The agent list, setup steps and example prompts were compared with Paper on 2026-12-27. No agent was connected."
     },
     {
       "id": "mcp.find-nodes",
@@ -2483,9 +2483,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/live-artwork.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. Paper offers several raster models, one GIF model and one SVG model. Paper asks for no key and its plans list an image allowance. Draftroom uses the owner's OpenRouter key, kept by the host and never by the page. An edit made while a request runs does not discard the paid result. Tests use a local stand-in for OpenRouter. No live request has been made, and the key storage of a real operating system is not checked."
+      "notes": "Seen in the Paper web editor on 2026-12-25. Paper offers several raster models, one GIF model and one SVG model. Paper asks for no key and its plans list an image allowance. Draftroom uses the owner's OpenRouter key, kept by the host and never by the page. An edit made while a request runs does not discard the paid result. Tests use a local stand-in for OpenRouter. One paid request on 2026-12-27 returned a picture. The models and ratios were compared with Paper that day. The key storage of a real operating system is not checked."
     },
     {
       "id": "styles.theme-copy",
