@@ -35,7 +35,7 @@ import { OutlineControls } from "./outline-controls.tsx";
 import { TokenControls } from "./token-controls.tsx";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
-import { ShaderControls } from "./shader-controls.tsx";
+import { ShaderControls, ShaderInspector, topShaderKind } from "./shader-controls.tsx";
 import { shaderStyle } from "./shader-render.ts";
 import { changeFill, gradientCss, isGradient, type Gradient } from "./gradients.ts";
 import { OpacityInput, NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
@@ -149,6 +149,7 @@ export function PaintControls({
   const text = surfaces.every((item) => item.kind === "Text");
 
   const common = commonFills(surfaces);
+  const topShader = topShaderKind(surfaces, paintMode.index);
 
   const shadows = shared(surfaces, (item) => item.shadows ?? []);
   const filters = shared(surfaces, (item) => item.filters ?? []);
@@ -176,9 +177,64 @@ export function PaintControls({
     paintMode.select(primaryIndex(layer));
   };
 
+  const compositing = (
+    <section className="compositing">
+      <h2>{topShader !== undefined ? "Blending" : "Layer effects"}</h2>
+      <div className="fields">
+        <SelectField
+          label="Blend mode"
+          options={blends}
+          value={shared(layers, (item) => item.blendMode ?? "normal")}
+          onChange={(blendMode) => editLayers(layers, () => ({ blendMode }))}
+        />
+        {visibility}
+        <OpacityInput layers={layers} selection={selection} />
+      </div>
+    </section>
+  );
+
   return (
     <>
-      {editable ? (
+      {editable && topShader !== undefined ? (
+        <>
+          {compositing}
+          <ShaderInspector
+            surfaces={surfaces}
+            layer={layer}
+            stacked={stacked}
+            common={common}
+            text={text}
+            fillEnabled={shared(surfaces, (item) => paintLayer(item, 0).fillEnabled !== false)}
+            fillOpacity={shared(surfaces, (item) => paintLayer(item, 0).fillOpacity ?? 1)}
+            colorTokens={colorTokens ?? []}
+            fillChoices={fills}
+            onChangeFillType={(kind) => {
+              const picked = fills.find((choice) => choice.value === kind);
+
+              if (picked === undefined) return;
+              editEach((item) => ({
+                fill:
+                  picked.value === "image"
+                    ? sampleImage
+                    : changeFill(paintLayer(item, 0).fill, picked.value, paintSize(item)),
+                fillEnabled: true,
+              }));
+            }}
+            onToggleFill={() => {
+              const enabled = shared(surfaces, (item) => paintLayer(item, 0).fillEnabled !== false);
+              edit({ fillEnabled: enabled !== true });
+            }}
+            onAddFill={add}
+            onCommitFillOpacity={(fillOpacity) => edit({ fillOpacity })}
+            paintIndex={paintMode.index}
+            selectPaint={paintMode.select}
+            sample={() => sample("fill")}
+            styles={styles}
+            singleSelection={selection.size === 1}
+          />
+        </>
+      ) : null}
+      {editable && topShader === undefined ? (
         <section>
           <div className="fill-head">
             <h2>{text ? "Color" : "Fill"}</h2>
@@ -326,6 +382,7 @@ export function PaintControls({
             {common && isShaderFill(first.fill) ? (
               <ShaderControls
                 shader={first.fill}
+                colorTokens={colorTokens ?? []}
                 apply={(shader) => edit({ fill: shader, fillEnabled: true })}
               />
             ) : null}
@@ -413,19 +470,7 @@ export function PaintControls({
           setColor={(channel, color) => applyColor(surfaces, channel, color)}
         />
       ) : null}
-      <section className="compositing">
-        <h2>Layer effects</h2>
-        <div className="fields">
-          <SelectField
-            label="Blend mode"
-            options={blends}
-            value={shared(layers, (item) => item.blendMode ?? "normal")}
-            onChange={(blendMode) => editLayers(layers, () => ({ blendMode }))}
-          />
-          {visibility}
-          <OpacityInput layers={layers} selection={selection} />
-        </div>
-      </section>
+      {topShader === undefined ? compositing : null}
       {editable ? (
         filters === undefined ? (
           <section>
