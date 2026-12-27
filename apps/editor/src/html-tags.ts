@@ -74,6 +74,9 @@ export function isImportTag(tag: string) {
  */
 export const codeMarker = "<!--copied-code-->";
 
+/** Declarations of copied code that name their variables, saved while the style holds plain values. */
+export const variablesAttribute = "data-draftroom-variables";
+
 /** Lists the utility classes and attributes of an element that no layer can hold. */
 export const ignoredAttribute = "data-draftroom-ignored";
 

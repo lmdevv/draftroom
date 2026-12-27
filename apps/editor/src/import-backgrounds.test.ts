@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ImageFill } from "@draftroom/core";
+import { ColorTokenId, imageStyle, type ImageFill } from "@draftroom/core";
 import { importBackgrounds, type BackgroundCss } from "./import-backgrounds.ts";
 import { imageUrlLabel } from "./import-remote-images.ts";
 
@@ -140,5 +140,55 @@ describe("CSS backgrounds as fills", () => {
     expect(missing.paints).toBeUndefined();
     expect(imageUrlLabel(missing.failedImage ?? "")).toBe("a,b.png");
     expect(imageUrlLabel(photo.src)).toBe("embedded image");
+  });
+
+  it("keeps every fill when a picture address holds a lone parenthesis", () => {
+    const src = "https://example.com/beach%20(1.png";
+
+    const stacked = importBackgrounds(
+      { ...plain, image: 'url("' + src + '"), ' + fade, size: "cover, auto", position: "center" },
+      {
+        overColor: false,
+        box: { width: 200, height: 200 },
+        loadImage: (url) => (url === src ? photo : undefined),
+      },
+    );
+
+    expect(stacked.paints).toMatchObject([
+      { fill: { kind: "image" } },
+      { fill: { kind: "linear" } },
+    ]);
+  });
+
+  it("reads the color token and the faded picture that copied code writes", () => {
+    const sea = ColorTokenId.make("sea");
+    const ink = "color-mix(in srgb, var(--color-sea, #22646F) 40%, transparent)";
+    const faded = imageStyle({ ...photo, crop: { x: 0.1, y: 0, width: 0.8, height: 1 } }, 0.5);
+
+    const copied = importBackgrounds(
+      {
+        image: [faded.backgroundImage, "linear-gradient(" + ink + ", " + ink + ")"].join(", "),
+        blendMode: "multiply, normal",
+        size: "cover, auto",
+        position: "center",
+        repeat: "no-repeat",
+      },
+      {
+        overColor: false,
+        box: undefined,
+        loadImage: () => undefined,
+        token: (css) => (css.includes("--color-sea,") ? sea : undefined),
+      },
+    );
+
+    expect(copied).toMatchObject({
+      linked: { index: 1, token: sea },
+      skipped: false,
+      failedImage: undefined,
+      paints: [
+        { fill: { kind: "image", crop: { x: 0.1 } }, fillOpacity: 0.5, fillBlendMode: "multiply" },
+        { fill: "#22646f", fillOpacity: 0.4 },
+      ],
+    });
   });
 });

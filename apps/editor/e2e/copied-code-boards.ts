@@ -1,7 +1,10 @@
 import {
+  ColorTokenId,
   LayerId,
+  NumberVariableId,
   PageId,
   SafeUrl,
+  ThemeTokenId,
   defaultShaderFill,
   newLayer,
   typographyOf,
@@ -111,6 +114,29 @@ const panel =
 const pinned = { pins: { horizontal: "start", vertical: "start" } } as const;
 
 const none = { width: 0, color: "#aa0000" };
+
+const line = { width: 8, color: "#aa0000" };
+
+const thin = { width: 3, color: "#0000aa" };
+
+const shown = { fillEnabled: true, fillOpacity: 1 };
+
+const photo = {
+  kind: "image",
+  src: samplePngDataUrl,
+  width: 2,
+  height: 2,
+  fit: "fill",
+} as const;
+
+const fade: Layer["fill"] = {
+  kind: "linear",
+  angle: 90,
+  stops: [
+    { position: 0, color: "#ff0000", opacity: 1 },
+    { position: 100, color: "#00ccff", opacity: 1 },
+  ],
+};
 
 const flow: readonly Panel[] = [
   panel(
@@ -244,6 +270,60 @@ const borders: readonly Panel[] = [
       radius: 16,
     }),
     rect("corners-f", "corners-e", { width: 70, height: 40 }, green),
+  ]),
+  panel("sides", {}, [
+    frame("sides-a", "sides", at(10, 10, 80, 50), {
+      border: { ...line, visible: false, sides: { right: line, bottom: thin, left: line } },
+      radius: 12,
+    }),
+    rect("sides-b", "sides-a", { width: 80, height: 50 }, green),
+    rect("sides-c", "sides", at(110, 16, 70, 44), {
+      border: {
+        ...line,
+        placement: "outside",
+        sides: { right: { ...line, visible: false }, bottom: line, left: line },
+      },
+    }),
+    rect("sides-d", "sides", at(16, 80, 70, 44), {
+      border: {
+        ...line,
+        placement: "center",
+        sides: { right: line, bottom: { ...line, visible: false }, left: thin },
+      },
+    }),
+    rect("sides-e", "sides", at(110, 80, 70, 44), {
+      border: {
+        ...line,
+        sides: { right: line, bottom: line, left: { ...line, visible: false } },
+      },
+    }),
+  ]),
+  panel("blended", {}, [
+    rect("blended-a", "blended", at(10, 10, 80, 50), {
+      fill: "#ff8800",
+      fillOpacity: 0.7,
+      fillBlendMode: "multiply",
+      fillStack: { above: [], below: [{ ...shown, fill: fade }] },
+    }),
+    rect("blended-b", "blended", at(104, 10, 80, 50), {
+      fill: "#2266cc",
+      fillStack: {
+        above: [
+          { ...shown, fill: fade, fillOpacity: 0.5, fillBlendMode: "screen" },
+          { ...shown, fill: "#00aa66", fillEnabled: false, fillBlendMode: "darken" },
+          { ...shown, fill: photo, fillBlendMode: "difference" },
+        ],
+        below: [],
+      },
+      border: { width: 6, color: "#000000", opacity: 0.4 },
+      radius: 10,
+    }),
+    words("blended-c", "blended", "Blended", at(10, 76, 174, 50), {
+      fontSize: 36,
+      fill: "#ff8800",
+      fillBlendMode: "color-burn",
+      fillStack: { above: [], below: [{ ...shown, fill: fade }] },
+    }),
   ]),
   panel("photo", {}, [
     rect("photo-a", "photo", at(10, 10, 80, 60), {
@@ -494,7 +574,108 @@ const writing: readonly Panel[] = [
   ]),
 ];
 
-const codeBoards = { FlowPanels: flow, BorderPanels: borders, WordPanels: writing } as const;
+const token = (id: string) => ThemeTokenId.make(id);
+
+const sea = ColorTokenId.make("sea");
+
+const tall = NumberVariableId.make("tall");
+
+// Tailwind has sizes such as "md" of its own, which win on a page without the theme of the file.
+const tokens = {
+  colorTokens: [{ id: sea, name: "Sea", value: "#22646f" }],
+  numberVariables: [{ id: tall, name: "Tall", value: 70 }],
+  themeTokens: [
+    { id: token("half"), name: "Half", kind: "opacity", value: 50 },
+    { id: token("dim"), name: "Dim", kind: "opacity", value: 35 },
+    { id: token("soft"), name: "Medium", kind: "radius", value: 8 },
+    { id: token("round"), name: "Large", kind: "radius", value: 20 },
+    { id: token("near"), name: "Near", kind: "spacing", value: 6 },
+    { id: token("far"), name: "Far", kind: "spacing", value: 14 },
+    { id: token("card"), name: "Card", kind: "container", value: 150 },
+    { id: token("slim"), name: "Slim", kind: "container", value: 90 },
+    { id: token("brand"), name: "Brand", kind: "fontFamily", value: "Inter Variable" },
+    { id: token("loud"), name: "Loud", kind: "fontWeight", value: 640 },
+    { id: token("body"), name: "Body", kind: "fontSize", value: 15 },
+    { id: token("auto"), name: "Automatic", kind: "lineHeight", value: "auto" },
+    { id: token("airy"), name: "Wide", kind: "letterSpacing", value: "2%" },
+  ],
+} satisfies Partial<DesignFile>;
+
+const linked: readonly Panel[] = [
+  panel("card", { layout: row({ gap: 14, padding: 14 }) }, [
+    frame(
+      "card-a",
+      "card",
+      { width: 150, height: 70 },
+      {
+        fill: "#22646f",
+        fillToken: sea,
+        fillOpacity: 0.35,
+        opacity: 0.5,
+        radius: 8,
+        border: { width: 4, color: "#aa0000", placement: "center" },
+        widthSizing: size("fixed", 90, 150),
+        layout: row({ gap: 6, padding: 14, wrap: { enabled: true, gap: 14, align: "start" } }),
+        numberBindings: { height: tall },
+        tokenBindings: {
+          opacity: token("half"),
+          fillOpacity: token("dim"),
+          radius: token("soft"),
+          padding: token("far"),
+          gap: token("near"),
+          lineGap: token("far"),
+          width: token("card"),
+          minWidth: token("slim"),
+          maxWidth: token("card"),
+        },
+      },
+    ),
+    rect("card-b", "card-a", { width: 40, height: 16 }),
+    rect("card-c", "card-a", { width: 50, height: 16 }, green),
+  ]),
+  panel("edges", { layout: { ...cells, gap: 14, padding: 0 } }, [
+    rect("edges-a", "edges", at(0, 0, 80, 50), {
+      radius: { topLeft: 8, topRight: 20, bottomRight: 0, bottomLeft: 3 },
+      tokenBindings: { topLeft: token("soft"), topRight: token("round") },
+    }),
+    rect("edges-b", "edges", at(0, 0, 80, 50), {
+      fillOpacity: 0.5,
+      fillBlendMode: "multiply",
+      fillStack: { above: [], below: [{ ...shown, fill: fade }] },
+      tokenBindings: { fillOpacity: token("half") },
+    }),
+  ]),
+  panel("type", {}, [
+    words(
+      "type-a",
+      "type",
+      "Linked type in two lines of words",
+      at(10, 10, 170, 60),
+      {
+        fontSize: 15,
+        fill: "#22646f",
+        fillToken: sea,
+        fillOpacity: 0.5,
+        tokenBindings: {
+          fillOpacity: token("half"),
+          fontFamily: token("brand"),
+          fontWeight: token("loud"),
+          fontSize: token("body"),
+          lineHeight: token("auto"),
+          letterSpacing: token("airy"),
+        },
+      },
+      { weight: 640, letterSpacing: "2%" },
+    ),
+  ]),
+];
+
+const codeBoards = {
+  FlowPanels: flow,
+  BorderPanels: borders,
+  WordPanels: writing,
+  LinkPanels: linked,
+} as const;
 
 /** The name of a board. */
 export type CodeBoard = keyof typeof codeBoards;
@@ -517,6 +698,7 @@ export function codeBoardFile(name: CodeBoard): DesignFile {
   };
 
   return {
+    ...(name === "LinkPanels" && tokens),
     version: 2,
     name,
     activePageId: PageId.make("page-1"),

@@ -6,10 +6,11 @@ import {
   isImportTag,
   isInstanceTag,
   referenceSelector,
+  variablesAttribute,
 } from "./html-tags.ts";
 import { pixels } from "./css-pixels.ts";
 import { arrangeDrawings } from "./import-inline-drawings.ts";
-import { importCodeFills, importWrappedImage } from "./import-code-fills.ts";
+import { importWrappedImage } from "./import-code-fills.ts";
 import { importSvg, isDrawingStyle, svgMarkup } from "./import-svg.ts";
 import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
@@ -50,7 +51,8 @@ import {
   type TextLayout,
 } from "@draftroom/core";
 import { importColor, importShadows } from "./import-paint.ts";
-import { importBackgrounds } from "./import-backgrounds.ts";
+import { importBackgrounds, type ImportedBackgrounds } from "./import-backgrounds.ts";
+import { declaredVariables, linkVariables } from "./import-variables.ts";
 import { importGradient } from "./import-gradient.ts";
 import {
   extractCssBackgroundUrl,
@@ -411,14 +413,30 @@ function backgroundSizeToImageFit(value: string): ImageFill["fit"] {
   return "cover";
 }
 
-/** Turn paints, front to back, into the fill fields of a layer. */
-function stackPaints(paints: readonly FillPaint[], colorBelow: FillPaint | undefined) {
-  const [first, ...below] = paints;
+/**
+ * Turn paints, front to back, into the fill fields of a layer. Copied code does not say which paint
+ * was the main one, so a color with a token or any solid color takes that place.
+ */
+function stackPaints(
+  { paints = [], linked }: ImportedBackgrounds,
+  colorBelow: FillPaint | undefined,
+  code: boolean,
+) {
+  if (paints.length === 0) return undefined;
+  const rows = colorBelow === undefined ? paints : [...paints, colorBelow];
+  const solid = code ? rows.findIndex(({ fill }) => Predicate.isString(fill)) : 0;
+  const main = linked?.index ?? Math.max(0, solid);
+  const row = rows[main];
 
-  if (first === undefined) return undefined;
-  const rows = colorBelow === undefined ? below : [...below, colorBelow];
+  if (row === undefined) return undefined;
 
-  return { ...first, ...(rows.length > 0 && { fillStack: { above: [], below: rows } }) };
+  return {
+    ...row,
+    ...(rows.length > 1 && {
+      fillStack: { above: rows.slice(0, main), below: rows.slice(main + 1) },
+    }),
+    ...(linked !== undefined && { fillToken: linked.token }),
+  };
 }
 
 const placeholderBorder: NonNullable<Layer["border"]> = {
@@ -931,20 +949,7 @@ function parse(
 
     const shader = importShaderPaint(element);
 
-    const fills =
-      code && !shader
-        ? importCodeFills(style, {
-            box: gradientBox,
-            token: (css) => extractColorTokenId(css, file),
-            image(css) {
-              const resolved = images?.get(extractCssBackgroundUrl(css) ?? "");
-
-              return resolved?.ok === true ? resolved.fill : undefined;
-            },
-          })
-        : undefined;
-
-    const stack = importStack(element) ?? fills;
+    const stack = importStack(element);
 
     const image =
       stack || shader
@@ -984,11 +989,14 @@ function parse(
 
                 return resolved?.ok === true ? resolved.fill : undefined;
               },
+              token: code ? (css) => extractColorTokenId(css, file) : undefined,
             },
           );
 
     const cssPaints = cssBackgrounds?.paints;
-    const cssStack = cssPaints === undefined ? undefined : stackPaints(cssPaints, colorBelow);
+
+    const cssStack =
+      cssBackgrounds === undefined ? undefined : stackPaints(cssBackgrounds, colorBelow, code);
 
     if (cssBackgrounds?.invalidBlend === true || cssBackgrounds?.skipped === true) skipped = true;
 
@@ -1283,6 +1291,12 @@ function parse(
     )
       skipped = true;
 
+    const declared = new Map([
+      ...(content === element ? [] : declaredVariables(content)),
+      ...declaredVariables(element),
+    ]);
+
+    const link = (layer: Layer) => linkVariables(layer, declared, file);
     const copy = flatten && children.length === 1 ? children[0]?.style : undefined;
     const textType = copy === undefined ? type : importedType(copy, type);
 
@@ -1322,31 +1336,35 @@ function parse(
       };
 
       layers.push(
-        clippedPaint
-          ? {
-              ...label,
-              fill: backgroundPaint,
-              fillEnabled: true,
-              fillOpacity: activeStack?.fillOpacity ?? image?.opacity ?? shader?.opacity ?? 1,
-            }
-          : label,
+        link(
+          clippedPaint
+            ? {
+                ...label,
+                fill: backgroundPaint,
+                fillEnabled: true,
+                fillOpacity: activeStack?.fillOpacity ?? image?.opacity ?? shader?.opacity ?? 1,
+              }
+            : label,
+        ),
       );
 
       return undefined;
     }
 
     if (!frame) {
-      layers.push({
-        ...common,
-        fill: paint ?? base.fill,
-        fillEnabled: paint !== undefined,
-        ...(bgTokenId !== undefined && backgroundPaint === undefined && { fillToken: bgTokenId }),
-      });
+      layers.push(
+        link({
+          ...common,
+          fill: paint ?? base.fill,
+          fillEnabled: paint !== undefined,
+          ...(bgTokenId !== undefined && backgroundPaint === undefined && { fillToken: bgTokenId }),
+        }),
+      );
 
       return undefined;
     }
 
-    const node: Layer = {
+    const node = link({
       ...common,
       layout,
       fillEnabled: paint !== undefined,
@@ -1358,7 +1376,7 @@ function parse(
           : ["scroll", "auto"].includes(layoutStyle.overflow)
             ? "scroll"
             : "visible",
-    };
+    });
 
     layers.push(node);
 
@@ -1453,7 +1471,13 @@ function splitDrawing(element: SVGSVGElement) {
   box.setAttribute("data-draftroom-kind", "Rectangle");
   box.style.cssText = element.getAttribute("style") ?? "";
 
-  for (const name of ["hidden", "data-paper-locked", "data-draftroom-locked", ignoredAttribute]) {
+  for (const name of [
+    "hidden",
+    "data-paper-locked",
+    "data-draftroom-locked",
+    ignoredAttribute,
+    variablesAttribute,
+  ]) {
     const value = element.getAttribute(name);
 
     if (value !== null) box.setAttribute(name, value);

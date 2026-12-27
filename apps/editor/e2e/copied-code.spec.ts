@@ -1040,7 +1040,7 @@ for (const board of parityBoards) {
   );
 }
 
-const boardNames: readonly CodeBoard[] = ["FlowPanels", "BorderPanels", "WordPanels"];
+const boardNames: readonly CodeBoard[] = ["FlowPanels", "BorderPanels", "WordPanels", "LinkPanels"];
 
 for (const name of boardNames) {
   test(
@@ -1066,12 +1066,53 @@ const limitsOf = (sizing: Layer["widthSizing"]) => [
 const paintOf = (fill: Layer["fill"]) => {
   if (Predicate.isString(fill)) return fill.toLowerCase();
 
-  return isShaderFill(fill) ? fill : [fill.kind, "stops" in fill ? fill.stops : null];
+  return isShaderFill(fill) ? fill : [fill.kind];
 };
 
-const sidesOf = ({ right, bottom, left }: NonNullable<NonNullable<Layer["border"]>["sides"]>) =>
-  // A side without a line has no color to show.
-  [right, bottom, left].map(({ width, color }) => (width === 0 ? 0 : [width, color.toLowerCase()]));
+/** The four sides of a border. A side without a line has no color to show. */
+const sidesOf = (border: NonNullable<Layer["border"]>) => {
+  const { right, bottom, left } = border.sides ?? { right: border, bottom: border, left: border };
+
+  return [border, right, bottom, left].map((edge) =>
+    edge.width === 0 || edge.visible === false
+      ? 0
+      : [edge.width, edge.color.toLowerCase(), round(edge.opacity ?? 1), edge.style ?? "solid"],
+  );
+};
+
+/** CSS has no opacity for a whole gradient, so copied code writes it into the colors. */
+function strengthOf({ fill, fillOpacity = 1 }: Pick<Layer, "fill" | "fillOpacity">) {
+  if (Predicate.isString(fill) || !("stops" in fill)) return { opacity: round(fillOpacity) };
+
+  return {
+    stops: fill.stops.map((stop) => [
+      stop.position,
+      stop.color.toLowerCase(),
+      round(stop.opacity * fillOpacity),
+    ]),
+  };
+}
+
+/** The fills that show, front to back. Any of them may be the main one, so only their order counts. */
+function fillsOf(layer: Layer) {
+  const { fillStack } = layer;
+
+  if (fillStack === undefined && layer.fillEnabled === false) return "off";
+  const rows = [...(fillStack?.above ?? []), layer, ...(fillStack?.below ?? [])];
+
+  // Copied code has no place for a fill that is off below or above others.
+  return rows.flatMap((paint) =>
+    paint.fillEnabled === false
+      ? []
+      : [
+          {
+            fill: paintOf(paint.fill),
+            ...strengthOf(paint),
+            blend: paint.fillBlendMode ?? "normal",
+          },
+        ],
+  );
+}
 
 /** What a person would miss when a pasted layer lost it. Names, IDs and defaults may differ. */
 function describeLayer(layer: Layer, parent: Layer | undefined) {
@@ -1093,21 +1134,9 @@ function describeLayer(layer: Layer, parent: Layer | undefined) {
       (layer.heightSizing?.mode ?? "fixed") === "fixed" ? round(layer.height) : null,
     ],
     // Any fill in a stack may be the main one, so only their order counts.
-    fills: [...(layer.fillStack?.above ?? []), layer, ...(layer.fillStack?.below ?? [])].map(
-      (paint) =>
-        paint.fillEnabled === false ? "off" : [paintOf(paint.fill), round(paint.fillOpacity ?? 1)],
-    ),
-    border:
-      border === undefined
-        ? null
-        : [
-            border.width,
-            border.color.toLowerCase(),
-            round(border.opacity ?? 1),
-            border.style ?? "solid",
-            border.placement ?? "inside",
-            border.sides === undefined ? null : sidesOf(border.sides),
-          ],
+    fills: fillsOf(layer),
+    border: border === undefined ? null : [border.placement ?? "inside", ...sidesOf(border)],
+    links: [layer.fillToken ?? null, layer.tokenBindings ?? null, layer.numberBindings ?? null],
     turn: [round(layer.rotation), layer.flipX === true, layer.flipY === true],
     look: [round(layer.opacity), layer.radius, layer.shadows?.length ?? 0],
     outline: layer.outline === undefined ? null : [layer.outline.width, layer.outline.offset ?? 0],
@@ -1182,8 +1211,10 @@ for (const name of boardNames) {
     });
     const { react, tailwind } = await copyBoard(page, name);
 
+    const { colorTokens = [], numberVariables = [], themeTokens = [] } = file;
+
     const pasteBack = async (code: string) => {
-      await openDesign(page, blankFile);
+      await openDesign(page, { ...blankFile, colorTokens, numberVariables, themeTokens });
       await pasteText(page, code);
       await expect(page.locator('[data-kind="Frame"]').first()).toBeVisible();
       await expect(page.locator("output.status")).not.toContainText("omitted");

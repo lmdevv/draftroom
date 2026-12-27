@@ -42,22 +42,30 @@ export function formatExportColor(color: Color, opacity = 1): string {
   return formatCssColor(color, clamped);
 }
 
-/** Format a color bound to a document color token while keeping its CSS variable reference and fallback. */
-export function exportTokenColor(color: Color, tokenId: ColorTokenId, opacity = 1): string {
-  const fallback = formatExportColor(color, 1);
-  const variable = "var(--color-" + tokenId + ", " + fallback + ")";
+type ColorLink = {
+  readonly token: ColorTokenId | undefined;
+  readonly opacity: number;
+  /** Variable that drives the opacity. */
+  readonly alpha: string | undefined;
+};
+
+/** Format a color with the variables that drive it, each with its present value as a fallback. */
+export function exportLinkedColor(color: Color, { token, opacity, alpha }: ColorLink): string {
+  if (token === undefined && alpha === undefined) return formatExportColor(color, opacity);
+  const plain = formatExportColor(color, 1);
+  const paint = token === undefined ? plain : "var(--color-" + token + ", " + plain + ")";
   const clamped = Math.max(0, Math.min(1, opacity));
 
-  if (Math.abs(clamped - 1) < EPSILON) return variable;
+  if (alpha === undefined && Math.abs(clamped - 1) < EPSILON) return paint;
 
   return (
     "color-mix(in " +
     colorSpaceOf(color) +
     ", " +
-    variable +
+    paint +
     " " +
-    cleanPercent(clamped * 100) +
-    "%, transparent)"
+    (alpha ?? cleanPercent(clamped * 100) + "%") +
+    ", transparent)"
   );
 }
 
