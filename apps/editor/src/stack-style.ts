@@ -119,7 +119,8 @@ export function importStack(element: HTMLElement) {
   if (!style.backgroundImage || style.backgroundImage !== element.style.backgroundImage)
     return undefined;
 
-  const actualBlend = rawInlineBlendMode(element);
+  // An older export can name a mode that works only on whole layers.
+  const actualBlend = rawInlineBlendMode(element).replaceAll("plus-lighter", "normal");
 
   if ("backgroundBlendMode" in expected) {
     const actualModes = parseBackgroundBlendMode(actualBlend);

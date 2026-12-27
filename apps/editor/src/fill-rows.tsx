@@ -1,12 +1,22 @@
-import { colorSpaceOf, paintSurface, type BlendMode, type Layer } from "@draftroom/core";
+import {
+  colorSpaceOf,
+  fillBlendModes,
+  lowestVisibleFill,
+  paintSurface,
+  type BlendMode,
+  type Layer,
+} from "@draftroom/core";
 import { Predicate } from "effect";
 import { ArrowDown, ArrowUp, Check, Droplet, Eye, EyeOff, Minus } from "lucide-react";
-import { useId, useRef } from "react";
-import { blendModeChoices, blendModeLabel } from "./blend-modes.ts";
+import { useId, useRef, type KeyboardEvent } from "react";
+import { stopActivationKeys } from "./activation-keys.ts";
+import { blendModeLabel, fillBlendModeChoices } from "./blend-modes.ts";
 import { changeStack, orderedFills, paintPatch, primaryIndex } from "./fill-stack.ts";
 import { shaderSurface } from "./shader-render.ts";
 import { editLayers } from "./inspector-selection.ts";
 import "./fill-rows.css";
+
+const openingKeys: ReadonlySet<string> = new Set(["Enter", " ", "ArrowDown", "ArrowUp"]);
 
 function FillBlendMenu({
   number,
@@ -20,7 +30,14 @@ function FillBlendMenu({
   const id = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
-  const blended = mode !== "normal";
+  const supported = fillBlendModes.includes(mode);
+  const blended = supported && mode !== "normal";
+
+  const title = supported
+    ? blended
+      ? "Blend mode: " + blendModeLabel(mode)
+      : "Blend mode"
+    : blendModeLabel(mode) + " has no effect on a single fill";
 
   function place() {
     const button = trigger.current?.getBoundingClientRect();
@@ -33,6 +50,69 @@ function FillBlendMenu({
       "px";
   }
 
+  function options() {
+    return [...(menu.current?.querySelectorAll<HTMLElement>("[role=menuitemradio]") ?? [])];
+  }
+
+  function open() {
+    place();
+    const items = options();
+    const selected = items.find((item) => item.getAttribute("aria-checked") === "true");
+    (selected ?? items[0])?.focus();
+  }
+
+  function close() {
+    menu.current?.hidePopover();
+    trigger.current?.focus();
+  }
+
+  function onTriggerKey(event: KeyboardEvent<HTMLButtonElement>) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+
+    if (!openingKeys.has(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+
+    // The toggle event comes later, and the next key must already reach the menu.
+    if (menu.current?.matches(":popover-open") === false) menu.current.showPopover();
+    open();
+  }
+
+  function onMenuKey(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    event.stopPropagation();
+    const items = options();
+    const focused = items.findIndex((item) => item === document.activeElement);
+
+    switch (event.key) {
+      case "ArrowDown":
+        items.at((focused + 1) % items.length)?.focus();
+        break;
+      case "ArrowUp":
+        items.at(Math.max(focused, 0) - 1)?.focus();
+        break;
+      case "Home":
+        items[0]?.focus();
+        break;
+      case "End":
+        items.at(-1)?.focus();
+        break;
+      case "Escape":
+        close();
+        break;
+      case "Tab":
+        // The browser moves on from the trigger, because the menu is closed by then.
+        close();
+
+        return;
+      default:
+        // Enter and Space press the focused option.
+        return;
+    }
+
+    event.preventDefault();
+  }
+
   return (
     <>
       <button
@@ -41,9 +121,10 @@ function FillBlendMenu({
         className="fill-blend-trigger"
         data-blended={blended ? "true" : undefined}
         aria-label={"Blend mode for fill " + number}
-        title={blended ? "Blend mode: " + blendModeLabel(mode) : "Blend mode"}
+        title={title}
         aria-haspopup="menu"
         popoverTarget={id}
+        onKeyDown={onTriggerKey}
       >
         <Droplet fill={blended ? "currentColor" : "none"} aria-hidden="true" />
       </button>
@@ -51,14 +132,17 @@ function FillBlendMenu({
         ref={menu}
         id={id}
         role="menu"
+        tabIndex={-1}
         aria-label={"Fill " + number + " blend mode"}
         className="fill-blend-menu"
         popover="auto"
+        onKeyDown={onMenuKey}
         onToggle={(event) => {
-          if (event.newState === "open") place();
+          if (event.newState === "open" && !event.currentTarget.contains(document.activeElement))
+            open();
         }}
       >
-        {blendModeChoices.map(({ value, label }) => {
+        {fillBlendModeChoices.map(({ value, label }) => {
           const selected = value === mode;
 
           return (
@@ -67,11 +151,13 @@ function FillBlendMenu({
               type="button"
               role="menuitemradio"
               aria-checked={selected}
+              tabIndex={-1}
               className="fill-blend-option"
               data-selected={selected ? "true" : undefined}
               onClick={() => {
-                onChange(value);
-                menu.current?.hidePopover();
+                // Choosing the current mode again must not add an undo step.
+                if (value !== mode) onChange(value);
+                close();
               }}
             >
               <span className="fill-blend-check" aria-hidden="true">
@@ -99,6 +185,7 @@ export function FillRows({
   select: (index: number) => void;
 }) {
   const rows = orderedFills(layer);
+  const lowestVisible = lowestVisibleFill(rows);
 
   function apply(action: Parameters<typeof changeStack>[1]) {
     const change = changeStack(layer, action);
@@ -131,6 +218,7 @@ export function FillRows({
               aria-label={"Edit fill " + number}
               title={i === primaryIndex(layer) ? "Primary fill" : label}
               aria-pressed={index === i}
+              onKeyDown={stopActivationKeys}
               onClick={() => select(i)}
             >
               <span className="fill-chip">
@@ -144,6 +232,7 @@ export function FillRows({
               aria-label={"Move fill " + number + " up"}
               title="Move up"
               disabled={i === 0}
+              onKeyDown={stopActivationKeys}
               onClick={() => apply({ kind: "move", from: i, to: i - 1 })}
             >
               <ArrowUp />
@@ -153,11 +242,12 @@ export function FillRows({
               aria-label={"Move fill " + number + " down"}
               title="Move down"
               disabled={isBottom}
+              onKeyDown={stopActivationKeys}
               onClick={() => apply({ kind: "move", from: i, to: i + 1 })}
             >
               <ArrowDown />
             </button>
-            {isBottom ? (
+            {i >= lowestVisible ? (
               <span className="fill-blend-empty" aria-hidden="true" />
             ) : (
               <FillBlendMenu
@@ -173,6 +263,7 @@ export function FillRows({
               aria-label={"Show fill " + number}
               title={fillEnabled ? "Hide fill" : "Show fill"}
               aria-pressed={fillEnabled}
+              onKeyDown={stopActivationKeys}
               onClick={() =>
                 editLayers(layers, (item) => paintPatch(item, i, { fillEnabled: !fillEnabled }))
               }
@@ -183,6 +274,7 @@ export function FillRows({
               type="button"
               aria-label={"Remove fill " + number}
               title="Remove fill"
+              onKeyDown={stopActivationKeys}
               onClick={() => apply({ kind: "remove", index: i })}
             >
               <Minus />

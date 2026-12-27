@@ -313,7 +313,7 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
   color: #5433cd;
 }
 .border-side-row[data-visible="false"] .border-side-pick,
-.border-side-row[data-visible="false"] .border-side-width,
+.border-side-row[data-visible="false"] .border-side-row input,
 .border-side-row[data-visible="false"] .border-side-select {
   opacity: 0.5;
 }
@@ -345,7 +345,7 @@ button.fill-toggle[aria-pressed="true"]:not(.item):hover {
   border-radius: 4px;
   border: 1px solid rgb(20 18 44 / 18%);
 }
-.border-side-width {
+.border-side-row input {
   width: 100%;
   min-width: 0;
   height: 26px;

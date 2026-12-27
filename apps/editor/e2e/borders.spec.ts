@@ -301,3 +301,41 @@ test("hiding one border side removes only its CSS, expands the content area, and
   await button(page, "Shoal").click();
   await expect(node).toHaveCSS("border-bottom", "6px double rgb(0, 70, 80)");
 });
+
+test("a side width follows the number fields: Escape and Enter keep the entry as one undo step", async ({
+  page,
+}) => {
+  await open(
+    page,
+    '<article layer-name="Shoal" style="width:340px;height:168px;background:#f7e9d0;border-top:10px solid #004650;border-left:9px solid #004650"></article>',
+  );
+  const node = frame(page);
+  const left = field(page, "Left border width");
+
+  const enter = async (text: string, key: string, width: string) => {
+    await left.fill(text);
+    await left.press(key);
+    await expect(node).toHaveCSS("border-left-width", width);
+    // One undo step brings back the width from the file.
+    await button(page, "Undo").click();
+    await button(page, "Shoal").click();
+    await expect(node).toHaveCSS("border-left-width", "9px");
+  };
+
+  await enter("33", "Escape", "33px");
+  await enter("4*3", "Enter", "12px");
+  await enter("-5", "Tab", "0px");
+
+  await left.press("ArrowUp");
+  await expect(node).toHaveCSS("border-left-width", "10px");
+  await left.fill("nonsense");
+  await left.press("Enter");
+  await expect(left).toHaveValue("10");
+
+  // Enter and Space press the buttons of a side instead of acting on the canvas.
+  await button(page, "Show left border").focus();
+  await page.keyboard.press("Enter");
+  await expect(node).toHaveCSS("border-left-width", "0px");
+  await page.keyboard.press("Space");
+  await expect(node).toHaveCSS("border-left-width", "10px");
+});

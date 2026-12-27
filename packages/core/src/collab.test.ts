@@ -1858,3 +1858,40 @@ it("merges two collaborators editing different fills on the same layer and isola
   assert.strictEqual(undoneRect?.fillBlendMode, "screen");
   assert.strictEqual(undoneRect?.fillStack?.below[0]?.fill, "#44aa88");
 });
+
+const authored = (client: string): OpId => ({
+  clientId: ClientId.make(client),
+  seq: OperationSeq.make(1),
+});
+
+it("drops the fill blend mode of a layer that someone else turned into a group", () => {
+  const starter = starterDesign();
+  const id = LayerId.make("frame-b");
+
+  const changed = (patch: Partial<Layer>): DesignFile => ({
+    ...starter,
+    pages: [
+      {
+        ...starter.pages[0],
+        layers: starter.pages[0].layers.map((layer) =>
+          layer.id === id ? { ...layer, ...patch } : layer,
+        ),
+      },
+    ],
+  });
+
+  const base = designToReplica(starter);
+  const blend = diffReplica(base, changed({ fillBlendMode: "multiply" }), authored("a"));
+  const group = diffReplica(base, changed({ group: true }), authored("b"));
+
+  for (const patches of [
+    [blend, group],
+    [group, blend],
+  ]) {
+    const merged = normalizeReplica(rebasePending(base, patches));
+    const layer = merged.pages[0].layers.find((item) => item.id === id);
+    assert.isTrue(layer?.group);
+    assert.isUndefined(layer.fillBlendMode);
+    assert.isTrue(isDesign(merged));
+  }
+});

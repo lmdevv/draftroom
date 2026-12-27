@@ -392,12 +392,13 @@ it("imports per-fill blend modes from Figma JSON in front-to-back order", () => 
   });
 
   const { design, omissions } = Effect.runSync(importFigma(source, ids()));
-  expect(omissions).toEqual([]);
+  // A single fill cannot use Linear Dodge, so it gets Screen and a notice.
+  expect(omissions).toEqual(["blend modes"]);
   const card = design.pages[0].layers[0];
   expect(card?.fill).toBe("#ff8080");
   expect(card?.fillBlendMode).toBe("multiply");
   expect(card?.fillStack?.below).toEqual([
-    { fill: "#339966", fillEnabled: true, fillOpacity: 1, fillBlendMode: "plus-lighter" },
+    { fill: "#339966", fillEnabled: true, fillOpacity: 1, fillBlendMode: "screen" },
     { fill: "#80bfff", fillEnabled: true, fillOpacity: 1 },
   ]);
 });

@@ -327,6 +327,27 @@ function assertPaints(design: DesignFile, wanted: ReadonlyMap<number, unknown>, 
   }
 }
 
+it("leaves a fill where someone else moved it when you undo your own move", () => {
+  const start = designToReplica(
+    roomOf([paint("#aa0000"), paint("#00bb00"), paint("#0000cc"), paint("#dddddd")], 3),
+  );
+
+  const mine = patchFor(start, move(0, 1), opId("a", 1));
+  const undo = captureUndoEntry(start, mine);
+  const moved = applyPatch(start, mine);
+  const room = applyPatch(moved, patchFor(moved, move(0, 2), opId("b", 1)));
+  const theirs = patchFor(room, move(0, 1), opId("b", 2));
+  const latest = applyPatch(room, theirs);
+  const before = orderedFills(layerOf(normalizeReplica(latest))).map((row) => row.fill);
+  const { patch } = buildUndoPatch(latest, undo, opId("a", 2));
+
+  const after = orderedFills(layerOf(normalizeReplica(applyPatch(latest, send(patch))))).map(
+    (row) => row.fill,
+  );
+
+  assert.deepEqual(after, before);
+});
+
 describe("random edits of one fill stack", () => {
   it("never loses, repeats or mixes up a paint among three people who are partly offline", () => {
     const pick = numbers(20261227);

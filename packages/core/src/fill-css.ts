@@ -1,4 +1,4 @@
-import { Predicate } from "effect";
+import { Predicate, Struct } from "effect";
 import {
   blendModes,
   isShaderFill,
@@ -121,6 +121,38 @@ export function paintSurface(
   return imageStyle(fill, fillOpacity);
 }
 
+/**
+ * CSS has Plus Lighter only for whole layers. A browser refuses a `background-blend-mode` list that
+ * names it, and the other paints would lose their modes too.
+ */
+function cssFillMode(mode: BlendMode = "normal"): BlendMode {
+  return mode === "plus-lighter" ? "normal" : mode;
+}
+
+/** The backmost visible paint has nothing to blend with. Returns -1 when every paint is hidden. */
+export function lowestVisibleFill(rows: readonly FillPaint[]): number {
+  return rows.findLastIndex((row) => row.fillEnabled);
+}
+
+/** Put a paint behind all others. The paint that was at the back keeps showing unblended. */
+export function addBackdropFill(layer: Layer, backdrop: ImageFill): Layer {
+  const primary = primaryIndex(layer);
+  const rows = orderedFills(layer);
+  const bottom = lowestVisibleFill(rows);
+
+  const cleared = rows.map((row, index) =>
+    index === bottom ? Struct.omit(row, ["fillBlendMode"]) : row,
+  );
+
+  return {
+    ...(primary === bottom ? Struct.omit(layer, ["fillBlendMode"]) : layer),
+    fillStack: {
+      above: cleared.slice(0, primary),
+      below: [...cleared.slice(primary + 1), { fill: backdrop, fillEnabled: true, fillOpacity: 1 }],
+    },
+  };
+}
+
 /** Composite visible paints from front to back into one CSS background. */
 export function stackSurface(
   rows: readonly FillPaint[],
@@ -143,7 +175,7 @@ export function stackSurface(
   if (entries.length === 0) return { backgroundImage: "none" } as const;
 
   const modes = entries.map((entry, index) =>
-    index === entries.length - 1 ? "normal" : (entry.row.fillBlendMode ?? "normal"),
+    index === entries.length - 1 ? "normal" : cssFillMode(entry.row.fillBlendMode),
   );
 
   const blended = modes.some((mode) => mode !== "normal");
@@ -158,8 +190,13 @@ export function stackSurface(
   };
 }
 
+/** Modes that work between the paints of one layer. */
+export const fillBlendModes: readonly BlendMode[] = blendModes.filter(
+  (mode) => mode !== "plus-lighter",
+);
+
 const blendModeSet: ReadonlyMap<string, BlendMode> = new Map(
-  blendModes.map((mode) => [mode, mode]),
+  fillBlendModes.map((mode) => [mode, mode]),
 );
 
 /** Parse a comma-separated CSS `background-blend-mode` list into validated blend modes. */

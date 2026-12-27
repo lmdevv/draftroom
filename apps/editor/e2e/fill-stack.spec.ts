@@ -249,8 +249,10 @@ test("three text paints clip to letters, remain editable and travel together in 
   await expect(field(page, "Edit on canvas")).not.toHaveCSS("color", "rgba(0, 0, 0, 0)");
   await field(page, "Edit on canvas").fill("Channel");
   await field(page, "Edit on canvas").press("Control+Enter");
-  await expect(label).toHaveText("Channel");
-  await expect(label).toHaveCSS("background-image", before);
+  // The layer was named after its words, so its name follows them.
+  const renamed = page.locator('[data-name="Channel"]');
+  await expect(renamed).toHaveText("Channel");
+  await expect(renamed).toHaveCSS("background-image", before);
 });
 
 test("per-fill Multiply blends within the layer only, matches PNG, keeps mode across hide/reorder/HTML, and works on text", async ({
@@ -276,7 +278,7 @@ test("per-fill Multiply blends within the layer only, matches PNG, keeps mode ac
   await expect(button(page, "Blend mode for fill 2")).toHaveCount(0);
   await expect(button(page, "Blend mode for fill 1")).not.toHaveAttribute("data-blended", "true");
 
-  // Open the menu and verify all 17 modes appear in Paper's exact order.
+  // Open the menu. Plus Lighter is missing, because CSS cannot apply it between fills.
   await button(page, "Blend mode for fill 1").click();
 
   const labels = await page
@@ -291,7 +293,6 @@ test("per-fill Multiply blends within the layer only, matches PNG, keeps mode ac
     "Color Burn",
     "Lighten",
     "Screen",
-    "Plus Lighter",
     "Color Dodge",
     "Overlay",
     "Soft Light",
@@ -417,4 +418,184 @@ test("per-fill Multiply blends within the layer only, matches PNG, keeps mode ac
     .getByRole("menuitemradio", { name: "Multiply", exact: true })
     .click();
   await expect(headline).toHaveCSS("background-blend-mode", "multiply, normal");
+});
+
+test("the blend menu works from the keyboard and the canvas ignores its keys", async ({
+  page,
+}, info) => {
+  const x = page.getByRole("spinbutton", { name: "x", exact: true });
+  const menu = page.getByRole("menu", { name: "Fill 1 blend mode" });
+  const trigger = button(page, "Blend mode for fill 1");
+
+  const option = (name: string) => menu.getByRole("menuitemradio", { name, exact: true });
+
+  await button(page, "Add fill").click();
+  const left = await x.inputValue();
+
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(option("Normal")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(option("Darken")).toBeFocused();
+  await page.keyboard.press("End");
+  await expect(option("Luminosity")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(option("Normal")).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await expect(option("Luminosity")).toBeFocused();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.screenshot({ path: info.outputPath("fill-blend-keyboard.png") });
+  await page.keyboard.press("Enter");
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(tile(page)).toHaveCSS("background-blend-mode", "multiply, normal");
+
+  await page.keyboard.press("Space");
+  await expect(option("Multiply")).toBeFocused();
+  await page.keyboard.press("ArrowUp");
+  await page.keyboard.press("Space");
+  await expect(tile(page)).toHaveCSS("background-blend-mode", "darken, normal");
+
+  // Escape closes only the menu, and the layer stays selected where it was.
+  await page.keyboard.press("ArrowDown");
+  await expect(option("Darken")).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(tile(page)).toHaveCSS("background-blend-mode", "darken, normal");
+
+  // Tab closes the menu and goes on to the next control.
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Tab");
+  await expect(menu).toBeHidden();
+  const show = button(page, "Show fill 1");
+  await expect(show).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(show).toHaveAttribute("aria-pressed", "false");
+  await page.keyboard.press("Space");
+  await expect(show).toHaveAttribute("aria-pressed", "true");
+  await expect(rows(page)).toHaveCount(2);
+  await expect(x).toHaveValue(left);
+});
+
+test("only fills above the lowest visible one offer a blend mode, and Normal twice is no edit", async ({
+  page,
+}) => {
+  const menu = page.getByRole("menu", { name: "Fill 2 blend mode" });
+  await button(page, "Add fill").click();
+  await field(page, "Color").fill("#ff8080");
+  await button(page, "Add fill").click();
+  await field(page, "Color").fill("#80c0ff");
+  await button(page, "Move fill 3 up").click();
+  await expect(button(page, "Blend mode for fill 1")).toBeVisible();
+  await expect(button(page, "Blend mode for fill 2")).toBeVisible();
+
+  // Fill 2 is the original paint of the layer. Choosing what it already has adds no undo step.
+  await button(page, "Blend mode for fill 2").click();
+  await menu.getByRole("menuitemradio", { name: "Normal", exact: true }).click();
+  await button(page, "Undo").click();
+  await button(page, "Tidepool").click();
+  await button(page, "Edit fill 3").click();
+  await expect(field(page, "Color")).toHaveValue("#245678");
+  await button(page, "Redo").click();
+  await button(page, "Tidepool").click();
+
+  await button(page, "Show fill 3").click();
+  await expect(button(page, "Blend mode for fill 1")).toBeVisible();
+  await expect(button(page, "Blend mode for fill 2")).toHaveCount(0);
+  await expect(button(page, "Blend mode for fill 3")).toHaveCount(0);
+});
+
+test("CSS backgrounds that cover only a part are left out with a notice", async ({ page }) => {
+  const omitted = page.getByText("Some HTML omitted");
+
+  const open = async (style: string) => {
+    await button(page, "New document").click();
+    await field(page, "Open file").setInputFiles({
+      name: "Placed.html",
+      mimeType: "text/html",
+      buffer: Buffer.from(
+        `<div layer-name="Placed" style="width:200px;height:100px;${style}"></div>`,
+      ),
+    });
+  };
+
+  const placed = page.locator('[data-name="Placed"]');
+  await open(
+    "background:linear-gradient(red,red) 0 0/50px 50px no-repeat, linear-gradient(blue,blue) 100% 100%/50px 50px no-repeat, #00ff00",
+  );
+  await expect(omitted).toBeVisible();
+  await expect(placed).toHaveCSS("background-image", "none");
+  await expect(placed).toHaveCSS("background-color", "rgb(0, 255, 0)");
+
+  // One sized gradient no longer hides the color below it.
+  await open("background:linear-gradient(90deg,red,blue) 0 0/50px 50px no-repeat #00ff00");
+  await expect(omitted).toBeVisible();
+  await expect(placed).toHaveCSS("background-image", "none");
+
+  // Two modes repeat over three fills.
+  await open(
+    "background-image:linear-gradient(red,red),linear-gradient(lime,lime),linear-gradient(blue,blue);background-blend-mode:multiply,screen",
+  );
+  await expect(rows(page)).toHaveCount(3);
+  await expect(placed).toHaveCSS("background-blend-mode", "multiply, screen, normal");
+  await expect(omitted).toHaveCount(0);
+});
+
+test("a shade over a photo imports as two fills, and a missing photo is named once", async ({
+  page,
+}) => {
+  const src = await page.evaluate(() => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 40;
+    canvas.height = 20;
+    const ctx = canvas.getContext("2d");
+
+    if (!ctx) throw new Error("Canvas unavailable");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, 40, 20);
+
+    return canvas.toDataURL();
+  });
+
+  const open = async (image: string, name: string) => {
+    await button(page, "New document").click();
+    await field(page, "Open file").setInputFiles({
+      name: "Photo.html",
+      mimeType: "text/html",
+      buffer: Buffer.from(
+        `<div layer-name="${name}" style="width:200px;height:100px;background:linear-gradient(rgba(0,0,0,.5),rgba(0,0,0,.5)), url(${image}) center/cover #abcdef"></div>`,
+      ),
+    });
+  };
+
+  await open(src, "Photo");
+  await expect(rows(page)).toHaveCount(3);
+  await field(page, "Export scale").selectOption("1");
+  const png = await readFile(await save(page, "Download PNG", "png"));
+
+  const middle = await page.evaluate(async (encoded) => {
+    const img = new Image();
+    img.src = "data:image/png;base64," + encoded;
+    await img.decode();
+    const ctx = document.createElement("canvas").getContext("2d");
+
+    if (!ctx) throw new Error("Canvas unavailable");
+    ctx.drawImage(img, -100, -50);
+
+    return ctx.getImageData(0, 0, 1, 1).data[0];
+  }, png.toString("base64"));
+
+  expect([127, 128]).toContain(middle);
+  await expect(page.getByText(/Could not load/)).toHaveCount(0);
+
+  await page.route("https://example.test/**", (route) => route.abort());
+  await open("https://example.test/a%2Cb.png", "Tile");
+  await expect(page.getByText(/Could not load/)).toContainText("Tile");
+  await expect(page.getByText(/Could not load/)).not.toContainText("a,b.png");
+  await open("data:image/png;base64,iVBORw0KGgoBROKENAAA", "");
+  await expect(page.getByText(/Could not load/)).not.toContainText("base64");
 });

@@ -458,7 +458,7 @@ function surface(
   const paints: FillPaint[] = [];
 
   for (const item of input.fills ?? []) {
-    const fillBlendMode = blendModeOf(item.blendMode, omitted);
+    const fillBlendMode = fillBlendModeOf(item.blendMode, omitted);
 
     if (item.type === "IMAGE") {
       if (item.imageRef !== undefined && item.imageRef !== "") {
@@ -714,6 +714,19 @@ function blendModeOf(
   if (mapped === undefined) omitted.add("blend modes");
 
   return mapped;
+}
+
+/** Plus Lighter exists only for whole layers here. Screen also adds light, but never past white. */
+function fillBlendModeOf(
+  value: string | undefined,
+  omitted: Omissions,
+): Layer["fillBlendMode"] | undefined {
+  const mode = blendModeOf(value, omitted);
+
+  if (mode !== "plus-lighter") return mode;
+  omitted.add("blend modes");
+
+  return "screen";
 }
 
 function alignment(value: string | undefined, omitted: Omissions): BasicAlign {

@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { Effect } from "effect";
 import {
+  addBackdropFill,
   blendModes,
   changeComponent,
   ColorTokenId,
@@ -8,12 +9,15 @@ import {
   decodeLayers,
   encodeLayers,
   encodeStyles,
+  fillBlendModes,
   FillPaint,
   fromSheet,
   layerClipboardMarker,
   LayerId,
   layerStyle,
   newLayer,
+  orderedFills,
+  parseBackgroundBlendMode,
   pasteStyles,
   readDesign,
   savedStyles,
@@ -21,6 +25,8 @@ import {
   stackSurface,
   writeDesign,
   type DesignFile,
+  type ImageFill,
+  type Layer,
   type ShaderSurface,
   type Sheet,
 } from "./index.ts";
@@ -281,3 +287,66 @@ it.effect(
       assert.deepEqual(instanceChild?.fillStack, blendedStack);
     }),
 );
+
+it("leaves Plus Lighter out of the CSS of a single fill so that other fills keep their modes", () => {
+  const rows = [
+    { fill: "#112233", fillEnabled: true, fillOpacity: 1, fillBlendMode: "plus-lighter" },
+    { fill: "#ff8080", fillEnabled: true, fillOpacity: 1, fillBlendMode: "multiply" },
+    { fill: "#80c0ff", fillEnabled: true, fillOpacity: 1 },
+  ] as const;
+
+  const mixed = stackSurface(rows, stubShader);
+  assert.strictEqual(
+    "backgroundBlendMode" in mixed ? mixed.backgroundBlendMode : undefined,
+    "normal, multiply, normal",
+  );
+  assert.isFalse(
+    "backgroundBlendMode" in stackSurface([rows[0], rows[2]], stubShader),
+    "a list of only normal modes",
+  );
+  assert.isUndefined(parseBackgroundBlendMode("plus-lighter, multiply"));
+  assert.isFalse(fillBlendModes.includes("plus-lighter"));
+});
+
+const multiplied = (fill: string, fillEnabled = true): FillPaint => ({
+  fill,
+  fillEnabled,
+  fillOpacity: 1,
+  fillBlendMode: "multiply",
+});
+
+it("puts a backdrop behind all fills without waking the mode of the lowest visible one", () => {
+  const backdrop: ImageFill = {
+    kind: "image",
+    src: "data:image/png;base64,AAAA",
+    width: 8,
+    height: 8,
+    fit: "fill",
+  };
+
+  const modes = (layer: Layer) =>
+    orderedFills(addBackdropFill(layer, backdrop)).map((row) => row.fillBlendMode);
+
+  const single: Layer = { ...plain, fillBlendMode: "multiply" };
+  assert.deepEqual(modes(single), [undefined, undefined]);
+
+  const stacked: Layer = {
+    ...single,
+    fillStack: { above: [multiplied("#112233")], below: [multiplied("#445566")] },
+  };
+
+  assert.deepEqual(modes(stacked), ["multiply", "multiply", undefined, undefined]);
+
+  // The lowest fill is hidden, so the primary fill is the one without anything behind it.
+  const hiddenBottom: Layer = {
+    ...single,
+    fillStack: { above: [multiplied("#112233")], below: [multiplied("#445566", false)] },
+  };
+
+  assert.deepEqual(modes(hiddenBottom), ["multiply", undefined, "multiply", undefined]);
+  assert.deepEqual(orderedFills(addBackdropFill(stacked, backdrop)).at(-1), {
+    fill: backdrop,
+    fillEnabled: true,
+    fillOpacity: 1,
+  });
+});

@@ -33,11 +33,13 @@ import { FilterControls } from "./filter-controls.tsx";
 import { paddingBox } from "./geometry.ts";
 import { OutlineControls } from "./outline-controls.tsx";
 import { TokenControls } from "./token-controls.tsx";
+import { stopActivationKeys } from "./activation-keys.ts";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
 import { ShaderControls } from "./shader-controls.tsx";
 import { shaderStyle } from "./shader-render.ts";
 import { changeFill, gradientCss, isGradient, type Gradient } from "./gradients.ts";
+import { NumberInput } from "./number-input.tsx";
 import { OpacityInput, NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 
 import { styleCommands, styleKeys, type StyleAction } from "./layer-transfer.ts";
@@ -502,49 +504,6 @@ function updateSideEdge(
   };
 }
 
-function SideWidthInput({
-  label,
-  value,
-  onCommit,
-}: {
-  readonly label: string;
-  readonly value: number | undefined;
-  readonly onCommit: (width: number) => void;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const shown = draft ?? (value === undefined ? "" : String(value));
-
-  function commit(raw: string) {
-    setDraft(null);
-    const parsed = Number.parseFloat(raw);
-
-    if (Number.isFinite(parsed) && parsed >= 0 && parsed !== value) onCommit(parsed);
-  }
-
-  return (
-    <input
-      type="number"
-      className="border-side-width"
-      aria-label={label}
-      min={0}
-      step="any"
-      placeholder={value === undefined ? "—" : undefined}
-      value={shown}
-      onChange={(event) => setDraft(event.currentTarget.value)}
-      onBlur={(event) => commit(event.currentTarget.value)}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") {
-          commit(event.currentTarget.value);
-          event.currentTarget.blur();
-        } else if (event.key === "Escape") {
-          setDraft(null);
-          event.currentTarget.blur();
-        }
-      }}
-    />
-  );
-}
-
 const lineStyles = borderStyles.map((value) => ({
   value,
   label: value.charAt(0).toUpperCase() + value.slice(1),
@@ -788,6 +747,7 @@ function StrokeEditor({
                   aria-label={"Edit " + value + " border"}
                   aria-pressed={activeSide === value}
                   title={"Edit " + value + " border"}
+                  onKeyDown={stopActivationKeys}
                   onClick={() => setSide(value)}
                 >
                   <span
@@ -795,9 +755,11 @@ function StrokeEditor({
                     style={{ backgroundColor: sideColor ?? "transparent" }}
                   />
                 </button>
-                <SideWidthInput
+                <NumberInput
                   label={sideLabels[value] + " border width"}
                   value={sideWidth}
+                  min={0}
+                  unit="px"
                   onCommit={(width) => {
                     setSide(value);
                     changeAt(value, { width });
@@ -825,6 +787,7 @@ function StrokeEditor({
                   aria-label={"Show " + value + " border"}
                   aria-pressed={sideVisible ?? "mixed"}
                   title={(sideVisible === true ? "Hide " : "Show ") + value + " border"}
+                  onKeyDown={stopActivationKeys}
                   onClick={() => changeAt(value, { visible: sideVisible !== true })}
                 >
                   {sideVisible === true ? (
@@ -837,6 +800,7 @@ function StrokeEditor({
                   type="button"
                   aria-label={"Remove " + value + " border"}
                   title={"Remove " + value + " border"}
+                  onKeyDown={stopActivationKeys}
                   onClick={() => removeSide(value)}
                 >
                   <Minus aria-hidden="true" />
