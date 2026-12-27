@@ -1,12 +1,12 @@
 # Progress
 
-Version one focuses on individual design work. Keep themes in scope. Defer team workspaces and collaboration, including MCP comment threads, until after version one. See [release scope](parity.md#version-one).
+Newer sections stand further down. An older section can call something open that a later one closed. The [inventory](parity.json) has the present state. See [release scope](parity.md#version-one).
 
 ## Browser canvas
 
 The first working slice supports an editable poster, new documents, nested frames, rectangles, ellipses, text, pan and zoom, selection, dragging, one corner resize handle, numeric properties, layer order, lock and visibility, duplication, undo, redo, autosave and JSON files. The editor stores one document and keeps up to 100 undo steps in memory.
 
-Run `pnpm check` for reproducible checks. See [browser tests](../apps/editor/e2e/editor.spec.ts) and [core tests](../packages/core/src/editor.test.ts). No side-by-side parity comparisons are complete.
+Run `pnpm check` for reproducible checks. See [browser tests](../apps/editor/e2e/editor.spec.ts) and [core tests](../packages/core/src/editor.test.ts).
 
 ## Inline text
 
@@ -36,7 +36,7 @@ Fixed keeps the saved dimensions. Hug follows the content of a stack or text lay
 
 ## Typography and text sizing
 
-Text layers now share typography settings between the canvas and inline editor. The [browser tests](../apps/editor/e2e/typography.spec.ts) use an original mill sign to cover explicit and wrapped lines, truncation without loss, font changes inside a stack, shortcuts, reload and undo. [Paper’s shortcut guide](https://paper.design/docs/support) documents the typography key combinations. The exact step sizes are Draftroom defaults pending comparison. Installed Inter and generic browser families are available. Web font discovery and formatting individual ranges remain open.
+Text layers now share typography settings between the canvas and inline editor. The [browser tests](../apps/editor/e2e/typography.spec.ts) use an original mill sign to cover explicit and wrapped lines, truncation without loss, font changes inside a stack, shortcuts, reload and undo. [Paper’s shortcut guide](https://paper.design/docs/support) documents the typography key combinations. The exact step sizes are Draftroom defaults pending comparison. Later sections cover web fonts and formatting selected characters.
 
 ## Selection and protection
 
@@ -76,11 +76,11 @@ The [Paper MCP guide](https://paper.design/docs/mcp) and published tool descript
 
 The [MCP browser tests](../apps/editor/e2e/mcp.spec.ts) request a PNG of the original Day pass stack. Chromium renders the returned image and compares it with the live card without selection handles. The client crops a chip at double size, inspects a nested Fill label, edits text and compiles the updated inline JSX with Vite. Another fixture checks the visible color before and after scrolling and verifies the scroll position. Both tools reject missing targets and descendants of hidden frames.
 
-The image renderer shares the standalone HTML layout and font embedding. It caps output at 16,777,216 pixels and 16,384 pixels per side. The JSX snippet expects the project to supply the fonts. Tailwind, component instances and direct Paper comparison remain open.
+The image renderer shares the standalone HTML layout and font embedding. It caps output at 16,777,216 pixels and 16,384 pixels per side. The JSX snippet expects the project to supply the fonts. Direct Paper comparison remains open.
 
 ## Inspector downloads
 
-Select an editable layer and scroll to Export for PNG, JPEG, WebP, React TSX or HTML. [Paper’s build log](https://paper.design/build-log) records a 2× default, size and scale presets, and WebP and AVIF options. Draftroom starts at 2× and offers 1× and 3×. JPEG uses a white background. PNG and WebP keep transparent corners. The same surface limits apply as for MCP screenshots. AVIF, target dimensions, image fills and effects remain open.
+Select an editable layer and scroll to Export for PNG, JPEG, WebP, React TSX or HTML. [Paper’s build log](https://paper.design/build-log) records a 2× default, size and scale presets, and WebP and AVIF options. Draftroom starts at 2× and offers 1× and 3×. JPEG uses a white background. PNG and WebP keep transparent corners. The same surface limits apply as for MCP screenshots. Later sections cover AVIF, target dimensions, image fills and effects.
 
 The [browser tests](../apps/editor/e2e/export.spec.ts) decode the Canal pass downloads at three scales, check file signatures and pixels, and retry after a format fallback or size error. The React module includes inline styles and the Inter fonts it uses. Vite builds the downloaded file and Chromium renders it offline at the same coordinates as the source. The test compares screenshots and checks escaped text, hidden descendants and layout. The last step in `pnpm check` typechecks the generated file with [the editor settings](../apps/editor/tsconfig.exports.json). This comparison covers Draftroom’s own rendering. A live Paper comparison remains open.
 
@@ -116,7 +116,7 @@ The local development server now offers seven edit tools behind a separate opt-i
 
 Read-only clients cannot call edit tools. A fresh token grants editing for the current file and expires on file changes, including undo and redo across file boundaries. The tests cover rejected batches, locked descendants, inline typing and pointer conflicts. A lost reply leaves the outcome uncertain. Clients should read back the document before retrying.
 
-Paper MCP tool descriptions informed the command names and inputs. The file is implicit in the Draftroom connection. Text edits accept escaped text and line breaks. HTML uses the existing importer. Rich ranges, JSX input, general CSS and direct comparison remain open.
+Paper MCP tool descriptions informed the command names and inputs. The file is implicit in the Draftroom connection. Text edits accept escaped text and line breaks. HTML uses the existing importer. Direct comparison remains open.
 
 ## Multiple pages and MCP search
 
@@ -426,7 +426,7 @@ At `bf80c26`, selecting the masthead on the Quay fixture showed only local typog
 
 The [Quay browser tests](../apps/editor/e2e/typography-tokens.spec.ts) bind a 46 px serif heading to a label on another page. One save changes both to 27 px italic monospace with custom tracking, line height, alignment and weight. Undo, redo, reload and reopening a downloaded document preserve the expected state. An offline stylesheet check renders the original size, family, weight and tracking, then overrides size, family and weight via CSS variables. [Core tests](../packages/core/src/typography-tokens.test.ts) cover protected uses, validation, legacy files, copy reconciliation and invalid definitions.
 
-I inspected the controls at 1440 and 900 pixels. The first narrow screenshot clipped the selected name to three letters. Stacking the label above the value fits “Harbour title” at that width. Shared typography applies to whole text layers. External fonts remain the consumer’s responsibility. Direct comparisons remain open.
+I inspected the controls at 1440 and 900 pixels. The first narrow screenshot clipped the selected name to three letters. Stacking the label above the value fits “Harbour title” at that width. External fonts remain the consumer’s responsibility. Direct comparisons remain open.
 
 ## Numeric variables
 
@@ -674,7 +674,7 @@ Desktop tabs can share, join and accept invitations. The app asks before it conn
 
 ## Remote MCP server
 
-An agent can edit a shared file through the self-hosted server with no browser open. A member signs it in with a one-use code from the Share dialog, and access can be revoked there. 27 of the 36 tools run on the server. The rest need a browser and say so. The editor and the server now settle every edit with the same code, so an instance keeps an edited token value after it is shared. Older files are repaired when they open. Agent sign-ins do not expire until revoked. A member who becomes a Viewer can still revoke their own agents. A sign-in code stays spent even if another save fails during its exchange. An edit that an instance cannot store, such as moving or deleting one of its layers, is refused with an error. The [remote MCP decision](decisions/0007-remote-mcp.md) explains the design. [Browser tests](../apps/editor/e2e/remote-mcp.spec.ts), a [comparison with the editor's tools](../apps/editor/e2e/mcp-parity.spec.ts) and [settle tests](../packages/core/src/settle.test.ts) cover it.
+An agent can edit a shared file through the self-hosted server with no browser open. A member signs it in with a one-use code from the Share dialog, and access can be revoked there. 32 of the 45 canvas tools run on the server. The rest need a browser and say so. The editor and the server now settle every edit with the same code, so an instance keeps an edited token value after it is shared. Older files are repaired when they open. Agent sign-ins do not expire until revoked. A member who becomes a Viewer can still revoke their own agents. A sign-in code stays spent even if another save fails during its exchange. An edit that an instance cannot store, such as moving or deleting one of its layers, is refused with an error. The [remote MCP decision](decisions/0007-remote-mcp.md) explains the design. [Browser tests](../apps/editor/e2e/remote-mcp.spec.ts), a [comparison with the editor's tools](../apps/editor/e2e/mcp-parity.spec.ts) and [settle tests](../packages/core/src/settle.test.ts) cover it.
 
 ## Video export and vectorizing
 
@@ -834,11 +834,21 @@ Tests: [paint-order-and-dropper.spec.ts](../apps/editor/e2e/paint-order-and-drop
 
 ## Large files
 
-With 5,000 layers, an edit keeps the page busy 2.6 to 7.7 times less than before, alone and in a room, not counting the layer list. Only changed layers are checked, written and compared. Unchanged layers stay the same objects, so the canvas skips them and undo steps share them. After 90 edits the page uses 25 MB instead of 70 MB. Saving still happens at once, with every check of the document. Random tests compare each shortcut with the full check.
+With 5,000 layers, an edit keeps the page busy 2.6 to 7.7 times less than before, alone and in a room, measured without the layer list. Only changed layers are checked, written and compared. Unchanged layers stay the same objects, so the canvas skips them and undo steps share them. After 90 edits the page uses 25 MB instead of 70 MB. Saving still happens at once, with every check of the document. Random tests compare each shortcut with the full check.
 
-Known gaps: the layer list still draws every row, and a room is copied whole into browser storage after each confirmed edit.
+Known gap: a room is copied whole into browser storage after each confirmed edit.
 
 Tests: [checking](../packages/core/src/checked-sheet.test.ts), [writing](../packages/core/src/design-writer.test.ts), [rooms](../packages/core/src/room-reuse.test.ts) and [the saved room](../apps/editor/src/collab-storage.test.ts).
+
+## Long layer lists and the browser address
+
+From 100 rows on, the layer list mounts only the rows near the visible part, and it keeps dragged, renamed and focused rows. With 5,000 layers, selecting a row took 325 ms and now takes 74 ms, and starting a rename went from 8 seconds to 0.1. The visible rows, the rename field and the drop target stay in place when someone else changes, moves or folds layers above them. A rename that someone else interrupts shows the typed name in a notice.
+
+In a browser, the address follows the open file or room, its page and a single selected layer, so a reload returns to the same place. A pasted link to another shared file stays in the address until a reload opens it. [The decision](decisions/0008-links-and-offline-edits.md) has the rules.
+
+Known gaps: with several tabs, a reload can open the file that another tab opened last. The list was not tried in Safari or with VoiceOver.
+
+Tests: [long lists](../apps/editor/e2e/layer-list-large.spec.ts), [two people](../apps/editor/e2e/layer-list-room.spec.ts), [icons and address](../apps/editor/e2e/layer-list-and-address.spec.ts) and [reloads](../apps/editor/e2e/address-reload.spec.ts).
 
 ## Next
 

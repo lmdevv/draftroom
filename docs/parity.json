@@ -749,7 +749,7 @@
         "productTest": "apps/editor/e2e/hierarchy.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "Chromium covers sibling reorder, frame and canvas drops, zoom, rotation, scroll, locked and cyclic destinations, group deletion, undo and reload. Groups currently require freeform siblings. https://paper.design/docs/support lists the Backspace shortcut. Range and toggle clicks in the list match Paper as measured on 2026-12-27. Dragging rows still needs comparison."
+      "notes": "Chromium covers sibling reorder, frame and canvas drops, zoom, rotation, scroll, locked and cyclic destinations, group deletion, undo and reload. Groups currently require freeform siblings. https://paper.design/docs/support lists the Backspace shortcut. Range and toggle clicks in the list match Paper as measured on 2026-12-27. Dragging rows still needs comparison. Lists of 100 rows or more mount only the rows near the visible part. layer-list-large.spec.ts covers drags, renames, focus, empty slots and zoom in such lists, and layer-list-room.spec.ts a second person who changes layers above the visible ones."
     },
     {
       "id": "documents.collapse-tree",
@@ -865,7 +865,7 @@
         "productTest": "apps/editor/e2e/typography.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "Inter and browser family choices, numeric weight, emphasis, alignment, case, decoration and metrics apply to whole layers. Paper documents text shortcuts at https://paper.design/docs/support. Shortcut steps, bold weights and automatic line height match Paper as measured on 2026-12-27. Unitless and percentage values still need comparison."
+      "notes": "Inter and browser family choices, numeric weight, emphasis, alignment, case, decoration and metrics apply to whole layers. Selected characters are covered by text.rich-ranges. Paper documents text shortcuts at https://paper.design/docs/support. Shortcut steps, bold weights and automatic line height match Paper as measured on 2026-12-27. Unitless and percentage values still need comparison."
     },
     {
       "id": "text.auto-sizing",
@@ -1150,7 +1150,7 @@
         "productTest": "apps/editor/e2e/paints.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "https://paper.design/docs/support documents Shift+X. The Poolside fixture exercises solid paint swaps, hidden paints, frame insets, multi-selection, undo, repeat and reload. Draftroom preserves positive widths and uses one pixel otherwise. Without a border the stroke becomes an outline of 1 px, as measured in Paper on 2026-12-27. A layer that already has a border still needs comparison. Multiple paints remain open under rendering.fills-strokes-corners."
+      "notes": "https://paper.design/docs/support documents Shift+X. The Poolside fixture exercises solid paint swaps, hidden paints, frame insets, multi-selection, undo, repeat and reload. Draftroom preserves positive widths and uses one pixel otherwise. Without a border the stroke becomes an outline of 1 px, as measured in Paper on 2026-12-27. A layer that already has a border still needs comparison."
     },
     {
       "id": "rendering.eyedropper",
@@ -1167,7 +1167,7 @@
         "productTest": "apps/editor/e2e/eyedropper.spec.ts",
         "parityComparison": null
       },
-      "notes": "https://paper.design/docs/support describes I for fill and hex copy. https://paper.design/build-log describes hiding the grid. Garden compares sRGB samples with Chromium screenshot pixels at 800% and with composited artwork. Tests cover scrolling, high density, locked sources, cancellation and undo. Compare destinations, clipping and precision in Paper. Display P3 remains open. The eyedropper also works from the open color picker and the token window, where it takes one color. Escape ends only the sampling. Holding Shift with a click or Enter turns a solid fill into a gradient and keeps adding evenly spaced stops as one undo step (paint-order-and-dropper.spec.ts, fill-order-room.spec.ts)."
+      "notes": "https://paper.design/docs/support describes I for fill and hex copy. https://paper.design/build-log describes hiding the grid. Garden compares sRGB samples with Chromium screenshot pixels at 800% and with composited artwork. Tests cover scrolling, high density, locked sources, cancellation and undo. Compare destinations, clipping and precision in Paper. Sampled colors are sRGB. The eyedropper also works from the open color picker and the token window, where it takes one color. Escape ends only the sampling. Holding Shift with a click or Enter turns a solid fill into a gradient and keeps adding evenly spaced stops as one undo step (paint-order-and-dropper.spec.ts, fill-order-room.spec.ts)."
     },
     {
       "id": "rendering.color-gamut",
@@ -1285,7 +1285,7 @@
         "productTest": "apps/editor/e2e/html.spec.ts",
         "parityComparison": null
       },
-      "notes": "Chromium opens a downloaded, script-free ticket offline. The test checks native flex, spacing, text, font assets, selection isolation and exact pixels at matching viewport coordinates. Freeform clips and nested Fill exports have separate checks. Grid is still open under layout.wrap-and-grid. Compare code and rendering with Paper."
+      "notes": "Chromium opens a downloaded, script-free ticket offline. The test checks native flex, spacing, text, font assets, selection isolation and exact pixels at matching viewport coordinates. Freeform clips and nested Fill exports have separate checks. layout.css-grid covers grids. Compare code and rendering with Paper."
     },
     {
       "id": "output.react-jsx-export",
@@ -1302,7 +1302,7 @@
         "productTest": "apps/editor/e2e/export.spec.ts",
         "parityComparison": null
       },
-      "notes": "Vite builds the downloaded TSX. Chromium mounts it offline and compares the result with the original Canal pass frame. pnpm check also runs strict TypeScript on the actual download. Inline styles and Tailwind have separate comparisons to the canvas. Component props and comparison with Paper remain open."
+      "notes": "Vite builds the downloaded TSX. Chromium mounts it offline and compares the result with the original Canal pass frame. pnpm check also runs strict TypeScript on the actual download. Inline styles and Tailwind have separate comparisons to the canvas. Comparison with Paper remains open."
     },
     {
       "id": "output.raster-export",
@@ -1435,7 +1435,7 @@
         "productTest": "apps/editor/e2e/mcp-pdf.spec.ts",
         "parityComparison": null
       },
-      "notes": "In the desktop app and on the local server, PDFs keep selectable text and vector shapes, embed fonts and use the exact page size. Areas behind a background blur are drawn as images. Rotated, flipped and some nested cases are exported without the blur and reported. Other browsers fall back to an image PDF and say so. Direct Paper comparison remains pending."
+      "notes": "In the desktop app and on the local server, PDFs keep selectable text and vector shapes, embed fonts and use the exact page size. People export one file for each frame. Only agents can combine frames so far. Areas behind a background blur are drawn as images. Rotated, flipped and some nested cases are exported without the blur and reported. Other browsers fall back to an image PDF and say so. Direct Paper comparison remains pending."
     },
     {
       "id": "styles.transfer",
@@ -1858,7 +1858,7 @@
         "productTest": "apps/editor/e2e/mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": "The SDK reads layers and page roots throughout the file, including measured geometry, saved geometry, styles and partial results for missing IDs. Auditorium covers large requests. Token bindings and live comparison remain open."
+      "notes": "The SDK reads layers and page roots throughout the file, including measured geometry, saved geometry, styles and partial results for missing IDs. Auditorium covers large requests. mcp.read-token-bindings covers tokens. A live comparison remains open."
     },
     {
       "id": "mcp.read-token-bindings",
@@ -1891,7 +1891,7 @@
         "productTest": "apps/editor/e2e/mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": "SDK tests build a Harbor timetable, measure Fill geometry, edit text and styles, reorder, reparent, replace and delete branches. They check atomic rejection, undo, reload, input conflicts, protected descendants and file-scoped permission. Local development server only. Direct comparison pending. The Quay tests cover mixed-page updates, rollback, undo, redo and measurement failure after a successful edit."
+      "notes": "SDK tests build a Harbor timetable, measure Fill geometry, edit text and styles, reorder, reparent, replace and delete branches. They check atomic rejection, undo, reload, input conflicts, protected descendants and file-scoped permission. Direct comparison pending. The Quay tests cover mixed-page updates, rollback, undo, redo and measurement failure after a successful edit."
     },
     {
       "id": "mcp.screenshot-and-inspect",
@@ -1908,7 +1908,7 @@
         "productTest": "apps/editor/e2e/mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": "The local client reads PNGs and React JSX with inline styles or Tailwind classes. Browser checks cover rendered pixels, zoom-independent sizing, crops, scroll, changed text, JSX compilation and hidden targets. Reusable instances and a live comparison remain open."
+      "notes": "The local client reads PNGs and React JSX with inline styles or Tailwind classes. Browser checks cover rendered pixels, zoom-independent sizing, crops, scroll, changed text, JSX compilation and hidden targets. A live comparison remains open."
     },
     {
       "id": "mcp.selection-context",
@@ -2070,7 +2070,7 @@
         "productTest": "apps/editor/e2e/mcp-jsx.spec.ts",
         "parityComparison": null
       },
-      "notes": "Parcel inserts static JSX into a frame, replaces the middle row of a flex column, checks sibling IDs and geometry, and compares pixels after get_jsx reimport and reload. The server rejects executable input before editing. apps/editor/e2e/mcp.spec.ts covers inline HTML. JSX modules, components and class-based styling are outside this static import. Direct comparison pending."
+      "notes": "Parcel inserts static JSX into a frame, replaces the middle row of a flex column, checks sibling IDs and geometry, and compares pixels after get_jsx reimport and reload. The server rejects executable input before editing. apps/editor/e2e/mcp.spec.ts covers inline HTML. mcp.component-modules covers JSX modules and components. Direct comparison pending."
     },
     {
       "id": "mcp.component-modules",
@@ -2535,7 +2535,7 @@
         "productTest": "apps/editor/e2e/layer-links.spec.ts",
         "parityComparison": null
       },
-      "notes": "Seen in the Paper web editor on 2026-12-25. The layer menu has Copy link. A link to a shared file carries no access, and a link to a local file works only in the browser that holds it."
+      "notes": "Seen in the Paper web editor on 2026-12-25. The layer menu has Copy link. A link to a shared file carries no access, and a link to a local file works only in the browser that holds it. In a browser the address follows the open file or room, its page and a single selected layer. address-reload.spec.ts covers reloads right after a change, pasted links, two servers with one room ID, refused address changes and viewers."
     },
     {
       "id": "documents.other-styles",
@@ -2584,7 +2584,7 @@
         "productTest": "apps/editor/e2e/remote-mcp.spec.ts",
         "parityComparison": null
       },
-      "notes": "27 of 36 tools run on the server with no browser open; the other 9 answer BrowserRequired. apps/editor/e2e/mcp-parity.spec.ts compares the stored result with the editor tools."
+      "notes": "32 of the 45 canvas tools run on the server with no browser open. The other 13 answer BrowserRequired. apps/editor/e2e/mcp-parity.spec.ts compares the stored result with the editor tools."
     },
     {
       "id": "desktop.tabs",

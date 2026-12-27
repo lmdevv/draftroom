@@ -152,7 +152,7 @@ import {
 } from "./hierarchy.ts";
 import { type FitTarget, nextZoom, fit, reveal, selectionBounds } from "./viewport.ts";
 import type { CopyCommit } from "./drag-copy.ts";
-import { visibleEditableRows } from "./row-name.tsx";
+import { useRowRename } from "./use-row-rename.ts";
 import {
   ancestry,
   axis,
@@ -218,7 +218,7 @@ import {
 } from "./desktop-handoff.ts";
 import { DesktopHandoffView } from "./desktop-handoff.tsx";
 import { DesktopMenu } from "./desktop-menu.tsx";
-import { parseUrlFragment, type LinkTarget } from "./deep-link.ts";
+import { parseUrlFragment, type DeepLinkContext, type LinkTarget } from "./deep-link.ts";
 import { session, type OpacityEntry } from "./session.ts";
 import { collab } from "./collab-client.ts";
 import { commentStore } from "./comment-store.ts";
@@ -257,6 +257,12 @@ import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./vi
 import { CollabNotices } from "./collab-notices.tsx";
 import { useCommentFocus } from "./use-comment-focus.ts";
 import { useDeepLink, type LinkSource } from "./use-deep-link.ts";
+import {
+  ADDRESS_SYNC_HISTORY_STATE,
+  createAddressSync,
+  type AddressSyncController,
+} from "./address-sync.ts";
+import { forgetLeftAddress, keepLeftAddress } from "./address-storage.ts";
 
 const initialFolds: FoldState = new Map();
 
@@ -335,6 +341,7 @@ function Editor() {
     sheet,
     design,
     autosave,
+    localFileOpen,
     message,
     past,
     future,
@@ -488,7 +495,6 @@ function Editor() {
   const images = useRef<HTMLInputElement>(null);
   const generator = useRef<GenerateHandle>(null);
   const offline = useRef<GenerateHandle>(null);
-  const [renamingId, setRenamingId] = useState<LayerId | null>(null);
   const opacityEntry = useRef<OpacityEntry | undefined>(undefined);
   const temporaryNavigation = navigation?.mode ?? null;
 
@@ -533,7 +539,7 @@ function Editor() {
   function hasActiveGesture() {
     return (
       main.current?.querySelector("[data-gesture]") != null ||
-      document.querySelector(".item[data-dragging]") !== null
+      document.querySelector(".layer-tree[data-row-drag]") !== null
     );
   }
 
@@ -1110,12 +1116,12 @@ function Editor() {
     [page],
   );
 
-  const stopRename = useCallback(() => setRenamingId(null), []);
-
-  // Someone else can lock, hide or delete the layer. End the rename then, so that the field does not
-  // come back with the layer and rows can be dragged again.
-  if (renamingId !== null && (viewer || !visibleEditableRows(tree, folded).includes(renamingId)))
-    setRenamingId(null);
+  const { renamingId, startRename, typeName, stopRename } = useRowRename({
+    design,
+    tree,
+    folded,
+    viewer,
+  });
 
   // Collapsing keeps the branches of selected layers open.
   const openFor = new Set(
@@ -2123,7 +2129,7 @@ function Editor() {
     const parents = ancestry(tree, first.parent).map((layer) => layer.id);
 
     if (parents.some((id) => folded.has(id))) openFolds(parents);
-    setRenamingId(first.id);
+    startRename(first.id);
   }
 
   const desktopActionsRef = useRef<Pick<
@@ -2219,9 +2225,16 @@ function Editor() {
     if (preferenceWarning !== null) session.reportNotice(preferenceWarning);
   }, [preferenceWarning]);
 
-  const { copyPageLink, copyLayerLink, copyCommentLink } = useDeepLink({
+  const {
+    copyPageLink,
+    copyLayerLink,
+    copyCommentLink,
+    pending: deepLinkPending,
+    ownAddress,
+  } = useDeepLink({
     design,
     directory,
+    localFileOpen,
     room:
       collabState.roomId === null || collabState.wsUrl === null
         ? null
@@ -2264,6 +2277,115 @@ function Editor() {
   );
 
   desktopActionsRef.current = desktop;
+
+  const addressSync = useRef<AddressSyncController | null>(null);
+
+  useEffect(() => {
+    if (desktopKey !== undefined) return undefined;
+
+    const controller = createAddressSync({
+      history: {
+        currentHash: () => window.location.hash,
+        replaceHash: (hash) => {
+          const before = window.location.hash;
+
+          // Above their limits, Safari throws and Chromium does nothing.
+          try {
+            window.history.replaceState(
+              ADDRESS_SYNC_HISTORY_STATE,
+              "",
+              window.location.pathname + window.location.search + hash,
+            );
+          } catch {
+            return false;
+          }
+
+          return window.location.hash !== before;
+        },
+      },
+      ownAddress,
+      clock: {
+        now: () => performance.now(),
+        schedule: (callback, delayMs) => {
+          const timer = window.setTimeout(callback, delayMs);
+
+          return () => window.clearTimeout(timer);
+        },
+      },
+    });
+
+    addressSync.current = controller;
+
+    forgetLeftAddress();
+
+    // A person can cancel leaving, and a later reload must not use what was kept then.
+    function handleBeforeUnload() {
+      const left = controller.leave("asked");
+
+      if (left === null) forgetLeftAddress();
+      else keepLeftAddress(left);
+    }
+
+    // The page can open another file until the browser has the next page.
+    function handlePageHide() {
+      const left = controller.leave("gone");
+
+      if (left !== null) keepLeftAddress(left);
+    }
+
+    window.addEventListener("hashchange", controller.followed);
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("pagehide", handlePageHide);
+
+    return () => {
+      window.removeEventListener("hashchange", controller.followed);
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("pagehide", handlePageHide);
+      controller.dispose();
+      addressSync.current = null;
+    };
+  }, [ownAddress]);
+
+  useEffect(() => {
+    const controller = addressSync.current;
+
+    if (desktopKey !== undefined || controller === null) return;
+
+    const context: DeepLinkContext =
+      collabState.roomId !== null && collabState.wsUrl !== null
+        ? { kind: "room", roomId: collabState.roomId, wsUrl: collabState.wsUrl }
+        : { kind: "local", fileId: directory.current.id };
+
+    if (
+      deepLinkPending ||
+      pendingInvite !== null ||
+      (collabState.roomId === null ? !localFileOpen : !collabState.documentLoaded)
+    ) {
+      controller.pause(context);
+
+      return;
+    }
+
+    const singleId = selection.size === 1 ? selection.values().next().value : undefined;
+    const validLayerId = singleId !== undefined && tree.byId.has(singleId) ? singleId : undefined;
+
+    controller.sync({
+      context,
+      pageId: design.activePageId,
+      ...(validLayerId !== undefined && { layerId: validLayerId }),
+    });
+  }, [
+    collabState.documentLoaded,
+    collabState.roomId,
+    collabState.wsUrl,
+    deepLinkPending,
+    design.activePageId,
+    directory.current.id,
+    localFileOpen,
+    pendingInvite,
+    selection,
+    tree,
+  ]);
 
   useEffect(() => {
     if (desktopKey !== undefined || collabState.roomId === null || collabState.wsUrl === null)
@@ -3515,10 +3637,12 @@ function Editor() {
                 openFolds={openFolds}
                 scene={tree}
                 selected={marked ?? selection}
+                marqueeActive={marked !== null}
                 select={selectRow}
                 reparent={reparent}
                 renamingId={renamingId}
-                startRename={setRenamingId}
+                startRename={startRename}
+                typeName={typeName}
                 stopRename={stopRename}
                 openMenu={openTreeMenu}
               />
