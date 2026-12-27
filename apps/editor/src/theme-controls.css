@@ -1,3 +1,9 @@
+.theme-controls-dock {
+  flex-shrink: 0;
+  border-top: 1px solid var(--line);
+  padding: 8px 10px 10px;
+  background: white;
+}
 .theme-controls .fill-head {
   margin-bottom: 0;
 }

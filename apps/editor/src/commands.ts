@@ -94,9 +94,9 @@ export const commands = [
   },
   { id: "cursor-chat", label: "Cursor chat", group: "Navigation", keys: ["/"], view: true },
 
-  { id: "tab-design", label: "Design", group: "Panels", keys: ["Alt+Digit1"] },
+  { id: "tab-design", label: "Design", group: "Panels", keys: ["Alt+Digit1"], view: true },
   { id: "tab-components", label: "Components", group: "Panels", keys: ["Alt+Digit2"] },
-  { id: "tab-theme", label: "Theme", group: "Panels", keys: ["Alt+Digit3"] },
+  { id: "tab-theme", label: "Theme", group: "Panels", keys: ["Alt+Digit3"], view: true },
   { id: "collapse-all", label: "Collapse all", group: "Panels", keys: ["Alt+KeyL"], view: true },
   {
     id: "hide-interface",

@@ -49,6 +49,13 @@ import {
   changeThemeToken,
   changeNumberVariable,
   convertNumberVariableKind,
+  deleteTokens,
+  duplicateTokens,
+  formatTokensCss,
+  pasteCssTokens,
+  pasteOverCssTokens,
+  reorderTokens,
+  themeClipboardMarker,
   designToReplica,
   diffReplica,
   normalizeReplica,
@@ -76,6 +83,9 @@ import {
   type RegisterDelta,
   type Replica,
   type Sheet,
+  type ThemeModeId,
+  type TokenMoveDirection,
+  type TokenRef,
   type Command,
   type Patch,
   type Layer,
@@ -1743,6 +1753,214 @@ export const session = {
             next.autosave === "failed" ? next : { ...next, message: "Added the starter theme." },
           ] as const;
         }),
+      ),
+    ),
+  reorderTokens: (refs: readonly TokenRef[], direction: TokenMoveDirection): boolean =>
+    Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
+        Effect.gen(function* () {
+          const design = reorderTokens(current.design, refs, direction);
+
+          if (design === current.design) return [false, current] as const;
+          const next = yield* record(current, design);
+
+          return [true, next] as const;
+        }),
+      ),
+    ),
+  deleteTokens: (refs: readonly TokenRef[]): boolean =>
+    Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
+        Effect.gen(function* () {
+          const design = deleteTokens(current.design, refs);
+
+          if (design === current.design) return [false, current] as const;
+          const next = yield* record(current, design);
+
+          return [true, next] as const;
+        }),
+      ),
+    ),
+  duplicateTokens: (refs: readonly TokenRef[]): readonly TokenRef[] => {
+    const empty: readonly TokenRef[] = [];
+
+    return Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
+        Effect.gen(function* () {
+          const { design, created } = duplicateTokens(current.design, refs);
+
+          if (created.length === 0) return [empty, current] as const;
+          const next = yield* record(current, design);
+
+          return [created, next] as const;
+        }),
+      ),
+    );
+  },
+  copyTokensCss: (refs: readonly TokenRef[], modeId?: ThemeModeId): Promise<boolean> =>
+    Effect.runPromise(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap(({ design }) => {
+          const css = formatTokensCss(design, refs, modeId);
+
+          if (css === "") return Effect.succeed(false);
+
+          const label =
+            refs.length === 1 ? "Copied 1 token" : "Copied " + String(refs.length) + " tokens";
+
+          return writeClipboardText(css).pipe(
+            Effect.flatMap(() => report(label)),
+            Effect.as(true),
+          );
+        }),
+        Effect.catchTag("ClipboardFailure", () =>
+          Effect.as(report("Clipboard unavailable. Tokens not copied."), false),
+        ),
+      ),
+    ),
+  cutTokensCss: (refs: readonly TokenRef[], modeId?: ThemeModeId): Promise<boolean> =>
+    Effect.runPromise(
+      SubscriptionRef.get(state).pipe(
+        Effect.flatMap(({ design }) => {
+          const css = formatTokensCss(design, refs, modeId);
+
+          if (css === "") return Effect.succeed(false);
+
+          return writeClipboardText(css).pipe(
+            Effect.flatMap(() =>
+              SubscriptionRef.modifyEffect(state, (current) =>
+                Effect.gen(function* () {
+                  const updated = deleteTokens(current.design, refs);
+
+                  if (updated === current.design) return [false, current] as const;
+                  const next = yield* record(current, updated);
+
+                  const label =
+                    refs.length === 1 ? "Cut 1 token" : "Cut " + String(refs.length) + " tokens";
+
+                  return [
+                    true,
+                    next.autosave === "failed" ? next : { ...next, message: label },
+                  ] as const;
+                }),
+              ),
+            ),
+          );
+        }),
+        Effect.catchTag("ClipboardFailure", () =>
+          Effect.as(report("Clipboard unavailable. Tokens not cut."), false),
+        ),
+      ),
+    ),
+  pasteCssTokensText: (text: string): readonly TokenRef[] => {
+    const empty: readonly TokenRef[] = [];
+
+    return Effect.runSync(
+      SubscriptionRef.modifyEffect(state, (current) =>
+        pasteCssTokens(current.design, text).pipe(
+          Effect.matchEffect({
+            onFailure: (error) =>
+              Effect.succeed([empty, { ...current, message: error.reason }] as const),
+            onSuccess: ({ design, added, renamed, created }) =>
+              record(current, design).pipe(
+                Effect.map((next) => {
+                  const base =
+                    added === 1 ? "Pasted 1 token" : "Pasted " + String(added) + " tokens";
+
+                  const note = renamed > 0 ? base + " · " + String(renamed) + " renamed" : base;
+
+                  return [
+                    created,
+                    next.autosave === "failed" ? next : { ...next, message: note },
+                  ] as const;
+                }),
+              ),
+          }),
+        ),
+      ),
+    );
+  },
+  pasteTokensFromClipboard: (): Promise<readonly TokenRef[]> => {
+    const empty: readonly TokenRef[] = [];
+
+    return Effect.runPromise(
+      readClipboardText.pipe(
+        Effect.flatMap((text) => {
+          if (text.startsWith(themeClipboardMarker)) {
+            return applyTheme(text).pipe(
+              Effect.as(empty),
+              Effect.catchTag("ThemeTransferError", (error) =>
+                Effect.as(report(error.reason), empty),
+              ),
+            );
+          }
+
+          return SubscriptionRef.modifyEffect(state, (current) =>
+            pasteCssTokens(current.design, text).pipe(
+              Effect.matchEffect({
+                onFailure: (error) =>
+                  Effect.succeed([empty, { ...current, message: error.reason }] as const),
+                onSuccess: ({ design, added, renamed, created }) =>
+                  record(current, design).pipe(
+                    Effect.map((next) => {
+                      const base =
+                        added === 1 ? "Pasted 1 token" : "Pasted " + String(added) + " tokens";
+
+                      const note = renamed > 0 ? base + " · " + String(renamed) + " renamed" : base;
+
+                      return [
+                        created,
+                        next.autosave === "failed" ? next : { ...next, message: note },
+                      ] as const;
+                    }),
+                  ),
+              }),
+            ),
+          );
+        }),
+        Effect.catchTag("ClipboardFailure", () =>
+          Effect.as(report("Clipboard unavailable. Nothing pasted."), empty),
+        ),
+      ),
+    );
+  },
+  pasteOverTokensFromClipboard: (
+    targets: readonly TokenRef[],
+    modeId?: ThemeModeId,
+  ): Promise<boolean> =>
+    Effect.runPromise(
+      readClipboardText.pipe(
+        Effect.flatMap((text) =>
+          SubscriptionRef.modifyEffect(state, (current) =>
+            pasteOverCssTokens(current.design, text, targets, modeId).pipe(
+              Effect.matchEffect({
+                onFailure: (error): Effect.Effect<readonly [boolean, State]> =>
+                  Effect.succeed([false, { ...current, message: error.reason }]),
+                onSuccess: ({ design, updated }): Effect.Effect<readonly [boolean, State]> => {
+                  if (design === current.design) {
+                    return Effect.succeed([
+                      false,
+                      { ...current, message: "Selected tokens already match." },
+                    ]);
+                  }
+
+                  const note =
+                    updated === 1 ? "Updated 1 token" : "Updated " + String(updated) + " tokens";
+
+                  return record(current, design).pipe(
+                    Effect.map((next): readonly [boolean, State] => [
+                      true,
+                      next.autosave === "failed" ? next : { ...next, message: note },
+                    ]),
+                  );
+                },
+              }),
+            ),
+          ),
+        ),
+        Effect.catchTag("ClipboardFailure", () =>
+          Effect.as(report("Clipboard unavailable. Nothing pasted."), false),
+        ),
       ),
     ),
   get: () => Effect.runSync(SubscriptionRef.get(state)),

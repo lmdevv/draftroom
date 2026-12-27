@@ -70,6 +70,7 @@ import {
   newLayer,
   shaderDefinition,
   swapPaints,
+  classifyCssTokenPaste,
   themeClipboardMarker,
   toWorld,
   zoomAt,
@@ -1912,6 +1913,12 @@ function Editor() {
       return true;
     }
 
+    if (classifyCssTokenPaste(plain) !== "not-tokens") {
+      session.pasteCssTokensText(plain);
+
+      return true;
+    }
+
     if ((source.format === "html" || source.format === "unsupported") && files.length > 0) {
       void addImages(files);
 
@@ -3206,6 +3213,7 @@ function Editor() {
             target={inspected}
             editable={first !== undefined}
             googleFontsEnabled={googleFonts.enabled}
+            readOnly={viewer}
           />
         }
         design={

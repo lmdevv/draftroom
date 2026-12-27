@@ -433,6 +433,32 @@ export {
   type ThemeTokenCommand,
 } from "./tokens.ts";
 
+export {
+  deleteTokens,
+  duplicateTokens,
+  reorderTokens,
+  type DuplicateTokensResult,
+  type TokenMoveDirection,
+  type TokenRef,
+} from "./token-batch.ts";
+
+export {
+  classifyCssTokenPaste,
+  CssTokenPasteError,
+  cssTokenPasteErrorCodes,
+  formatTokensCss,
+  maxCssTokenPasteChars,
+  maxCssTokenPasteCount,
+  parseCssTokens,
+  pasteCssTokens,
+  pasteOverCssTokens,
+  type CssTokenKind,
+  type CssTokenPasteErrorCode,
+  type CssTokenPasteOverResult,
+  type CssTokenPasteResult,
+  type ParsedCssToken,
+} from "./token-clipboard.ts";
+
 export { reconcileTokens } from "./token-links.ts";
 
 export {

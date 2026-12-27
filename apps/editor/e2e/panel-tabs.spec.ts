@@ -64,7 +64,7 @@ test("tabs switch by click, keys and arrows, and keep their scroll and the selec
 
   await page.keyboard.press("Alt+3");
   await expect(tab(page, "Theme")).toHaveAttribute("aria-selected", "true");
-  await expect(panel(page, "Theme")).toContainText("No tokens yet");
+  await expect(panel(page, "Theme")).toContainText("Theme tokens");
   await page.screenshot({ path: info.outputPath("theme-tab.png") });
   await page.keyboard.press("Alt+2");
   await expect(tab(page, "Components")).toHaveAttribute("aria-selected", "true");
@@ -120,14 +120,13 @@ test("Components turns a frame into a component and Theme starts with a small se
 
   await tab(page, "Theme").click();
   await button(page, "Use starter theme").click();
-  await expect(panel(page, "Theme")).toContainText("Accent");
-  await expect(panel(page, "Theme")).toContainText("Night");
+  await expect(panel(page, "Theme")).toContainText("84 tokens");
+  await expect(panel(page, "Theme")).toContainText("gray-50");
   await page.screenshot({ path: info.outputPath("starter-theme.png") });
   const raw = await savedText(page);
   const design = await Effect.runPromise(readDesign(raw ?? ""));
-  expect(design.colorTokens).toHaveLength(6);
-  expect(design.typographyTokens).toHaveLength(3);
-  expect(new Set(design.themeTokens?.map((token) => token.kind)).size).toBe(10);
+  expect(design.colorTokens).toHaveLength(22);
+  expect(design.themeTokens).toHaveLength(62);
 
   await button(page, "Undo").click();
   await expect.poll(() => savedText(page)).toBe(saved);
@@ -148,9 +147,16 @@ test("small windows open Components and Theme over the canvas", async ({ page },
   await expect(tab(page, "Design")).toBeHidden();
 });
 
-test("viewers see the pages and layers without tabs", async ({ page }) => {
+test("viewers see Design and Theme tabs without Components and cannot edit tokens", async ({
+  page,
+}) => {
   await page.goto("/?mode=view");
   await expect(page.locator(".viewer-bar")).toBeVisible();
-  await expect(page.getByRole("tablist", { name: "Left panel" })).toHaveCount(0);
+  await expect(tab(page, "Design")).toBeVisible();
+  await expect(tab(page, "Theme")).toBeVisible();
+  await expect(tab(page, "Components")).toHaveCount(0);
   await expect(button(page, "FORMA")).toBeVisible();
+  await tab(page, "Theme").click();
+  await expect(button(page, "Add token")).toHaveCount(0);
+  await expect(button(page, "Use starter theme")).toHaveCount(0);
 });
