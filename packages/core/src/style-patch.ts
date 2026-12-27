@@ -920,30 +920,32 @@ type ExpandedBorderSides = {
   readonly placement?: Border["placement"];
 };
 
-function expandBorderSides(current: Border): ExpandedBorderSides {
+function hiddenSide(edge: BorderEdge): BorderEdge {
+  return edge.width > 0
+    ? { ...edge, visible: false }
+    : { ...Struct.omit(edge, ["visible"]), width: 0 };
+}
+
+/** All four sides. With `asShown`, the sides of a border that is off are hidden one by one. */
+function expandBorderSides(current: Border, asShown: boolean): ExpandedBorderSides {
   const top: BorderEdge = Struct.pick(current, ["width", "color", "opacity", "style", "visible"]);
   const uniform = Struct.omit(top, ["visible"]);
+  const hide = asShown && current.enabled === false;
+  const side = (edge: BorderEdge) => (hide ? hiddenSide(edge) : edge);
 
   return {
-    top,
-    right: current.sides?.right ?? uniform,
-    bottom: current.sides?.bottom ?? uniform,
-    left: current.sides?.left ?? uniform,
+    top: side(top),
+    right: side(current.sides?.right ?? uniform),
+    bottom: side(current.sides?.bottom ?? uniform),
+    left: side(current.sides?.left ?? uniform),
     ...(current.placement !== undefined && { placement: current.placement }),
   };
 }
 
 function updateBorderSide(current: Border, side: BorderSide, parsed: BorderEdge | null): Border {
-  const expanded = expandBorderSides(current);
-  const existing = expanded[side];
-
-  const hidden: BorderEdge =
-    existing.width > 0
-      ? { ...existing, visible: false }
-      : { ...Struct.omit(existing, ["visible"]), width: 0 };
-
-  const nextEdge = parsed ?? hidden;
-  const edges = { ...expanded, [side]: nextEdge };
+  // Setting one side turns the border on, which must not bring back the other sides.
+  const expanded = expandBorderSides(current, parsed !== null);
+  const edges = { ...expanded, [side]: parsed ?? hiddenSide(expanded[side]) };
 
   return {
     ...edges.top,
@@ -1483,7 +1485,7 @@ export function stylePatch(
         layer.group === true ||
         layer.kind === "Text" ||
         borderPropsSeen.has(borderProp) ||
-        (isSide && (layer.kind === "Path" || borderPropsSeen.has("border"))) ||
+        (isSide && layer.kind === "Path") ||
         (borderProp === "border" && borderPropsSeen.size > 0)
       )
         return Effect.fail(new InvalidStyle({ property }));
