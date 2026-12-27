@@ -18,6 +18,7 @@ export class LibraryFailure extends Schema.TaggedError<
     "Archived",
     "CurrentFile",
     "SaveFailed",
+    "FilesChanged",
     "LibraryUnavailable",
   ]),
 }) {}

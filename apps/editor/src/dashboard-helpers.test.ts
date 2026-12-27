@@ -4,9 +4,11 @@ import { describe, expect, it } from "vitest";
 import {
   buildDashboardFileLink,
   duplicateFileEntries,
+  focusAfterRemoval,
   formatRelativeTime,
   libraryFailureMessage,
   resolveMenuTargets,
+  storedDate,
 } from "./dashboard-helpers.ts";
 import { changeFile, directory, FileId, type Directory, type FileEntry } from "./file-directory.ts";
 import { FolderId } from "./file-folders.ts";
@@ -29,6 +31,29 @@ describe("formatRelativeTime", () => {
     expect(formatRelativeTime(now - 95 * 86_400_000, now)).toBe("3 months ago");
     expect(formatRelativeTime(now - 365 * 86_400_000, now)).toBe("1 year ago");
     expect(formatRelativeTime(now - 800 * 86_400_000, now)).toBe("2 years ago");
+  });
+});
+
+describe("storedDate", () => {
+  it("has no date for a missing time or one that no date can hold", () => {
+    expect(storedDate(0)?.toISOString()).toBe("1970-01-01T00:00:00.000Z");
+    expect(storedDate(8_640_000_000_000_000)).toBeDefined();
+    expect(storedDate(9_000_000_000_000_000)).toBeUndefined();
+    expect(storedDate(undefined)).toBeUndefined();
+  });
+});
+
+describe("focusAfterRemoval", () => {
+  const [a, b, c, d] = ["a", "b", "c", "d"].map((id) => FileId.make(id));
+
+  if (a === undefined || b === undefined || c === undefined || d === undefined)
+    throw new Error("Expected four files");
+
+  it("prefers the next file, then the closest one before", () => {
+    expect(focusAfterRemoval([a, b, c, d], new Set([b]))).toEqual([c, d, a]);
+    expect(focusAfterRemoval([a, b, c, d], new Set([b, d]))).toEqual([c, a]);
+    expect(focusAfterRemoval([a, b], new Set([a, b]))).toEqual([]);
+    expect(focusAfterRemoval([a, b], new Set([c]))).toEqual([a, b]);
   });
 });
 
@@ -112,6 +137,9 @@ describe("buildDashboardFileLink and libraryFailureMessage", () => {
     expect(
       libraryFailureMessage(new LibraryFailure({ code: "SaveFailed" }), "Fallback", null),
     ).toContain("Save failed");
+    expect(
+      libraryFailureMessage(new LibraryFailure({ code: "FilesChanged" }), "Fallback", null),
+    ).toContain("another tab");
     expect(
       libraryFailureMessage(new LibraryFailure({ code: "CurrentFile" }), "Fallback", null),
     ).toContain("open file");

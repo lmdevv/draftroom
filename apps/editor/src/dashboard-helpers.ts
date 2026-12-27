@@ -18,6 +18,27 @@ function plural(count: number, unit: string): string {
   return String(count) + " " + unit + (count === 1 ? "" : "s") + " ago";
 }
 
+/** The date of a stored time, or undefined when it is missing or no date can hold it. */
+export function storedDate(timestamp: number | undefined): Date | undefined {
+  const date = new Date(timestamp ?? Number.NaN);
+
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+/**
+ * The files to try for the focus once `removed` are gone from the list. The next one comes first,
+ * then the ones after it, then the closest one before.
+ */
+export function focusAfterRemoval(
+  visible: readonly FileId[],
+  removed: ReadonlySet<FileId>,
+): readonly FileId[] {
+  const last = visible.findLastIndex((id) => removed.has(id));
+  const rest = [...visible.slice(last + 1), ...visible.slice(0, Math.max(last, 0)).toReversed()];
+
+  return rest.filter((id) => !removed.has(id));
+}
+
 /** Format an epoch-millisecond timestamp relative to `now` for dashboard rows. */
 export function formatRelativeTime(timestamp: number, now: number): string {
   const diff = Math.max(0, now - timestamp);
@@ -94,6 +115,7 @@ export function libraryFailureMessage(
 ): string {
   return Match.value(failure.code).pipe(
     Match.when("SaveFailed", () => "Save failed. Check available storage and reload."),
+    Match.when("FilesChanged", () => "Files changed in another tab. Reload, then try again."),
     Match.when("CurrentFile", () => "Cannot archive the open file."),
     Match.when(
       "LibraryUnavailable",
