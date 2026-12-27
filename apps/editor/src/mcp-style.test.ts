@@ -817,4 +817,39 @@ describe("stylePatch text layout and shadow updates", () => {
       "backgroundImage",
     );
   });
+
+  it("updates alignItems with first and last baseline on rows and rejects columns or shapes", () => {
+    const row: Layer = {
+      ...newLayer(LayerId.make("row"), "Frame", { x: 0, y: 0, width: 200, height: 80 }),
+      layout: { direction: "row", gap: 8, padding: 8, align: "start", justify: "start" },
+    };
+
+    const col: Layer = {
+      ...row,
+      id: LayerId.make("col"),
+      layout: {
+        direction: "column",
+        gap: 8,
+        padding: 8,
+        align: "start",
+        baseline: "baseline",
+        justify: "start",
+      },
+    };
+
+    assert.equal(succeedPatch(row, { alignItems: "baseline" }).layout?.align, "baseline");
+    assert.equal(
+      succeedPatch(row, { "align-items": "last baseline" }).layout?.align,
+      "last baseline",
+    );
+    assert.equal(succeedPatch(row, { alignItems: "first baseline" }).layout?.align, "baseline");
+    const colPatch = succeedPatch(col, { alignItems: "center" });
+    assert.equal(colPatch.layout?.align, "center");
+    assert.isFalse("baseline" in (colPatch.layout ?? {}));
+
+    assert.equal(failStyle(col, { alignItems: "baseline" }).property, "alignItems");
+    assert.equal(failStyle(col, { alignItems: "last baseline" }).property, "alignItems");
+    assert.equal(failStyle(rect, { alignItems: "baseline" }).property, "alignItems");
+    assert.equal(failStyle(group, { alignItems: "baseline" }).property, "alignItems");
+  });
 });

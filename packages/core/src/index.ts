@@ -186,6 +186,16 @@ export {
 } from "./fill-css.ts";
 
 export {
+  isBaselineAlign,
+  setLayoutAlign,
+  setLayoutDirection,
+  type BasicAlign,
+  type FrameLayout,
+  type LayoutDirection,
+  type RowAlign,
+} from "./layout.ts";
+
+export {
   axis,
   flowAxis,
   frameStyle,

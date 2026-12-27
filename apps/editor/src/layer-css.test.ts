@@ -283,3 +283,34 @@ it("preserves ordered layer and backdrop filter chains in CSS and Tailwind outpu
     "[-webkit-backdrop-filter:blur(10px)_saturate(180%)]",
   );
 });
+
+it("emits first and last baseline alignment in CSS and Tailwind 4 utilities", () => {
+  const firstRule = css({
+    ...frame,
+    layout: { direction: "row", gap: 12, padding: 8, align: "baseline", justify: "start" },
+  });
+
+  const lastRule = css({
+    ...frame,
+    layout: { direction: "row", gap: 12, padding: 8, align: "last baseline", justify: "start" },
+  });
+
+  const freeRule = css({
+    ...frame,
+    layout: {
+      direction: "free",
+      gap: 12,
+      padding: 8,
+      align: "start",
+      baseline: "last baseline",
+      justify: "start",
+    },
+  });
+
+  expect(firstRule).toContain("align-items: baseline;");
+  expect(lastRule).toContain("align-items: last baseline;");
+  expect(freeRule).not.toContain("align-items:");
+  expect(tailwindClass("align-items", "baseline")).toBe("items-baseline");
+  expect(tailwindClass("align-items", "first baseline")).toBe("items-baseline");
+  expect(tailwindClass("align-items", "last baseline")).toBe("items-baseline-last");
+});

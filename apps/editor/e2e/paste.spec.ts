@@ -888,3 +888,29 @@ test("native data-draftroom-locked, x-draftroom-clone, inputs and token-bound cl
   await button(page, "Undo").click();
   await expect(object(page, "Native")).toHaveCount(0);
 });
+
+test("HTML paste imports baseline, first baseline and last baseline rows", async ({ page }) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+  await paste(
+    page,
+    `<section layer-name="Board" style="display:flex;flex-direction:column;gap:12px;width:420px;height:260px;padding:12px">
+      <div layer-name="First" style="display:flex;gap:8px;align-items:baseline;height:60px"><p style="font-size:28px">Hi</p><p style="font-size:14px">there</p></div>
+      <div layer-name="ExplicitFirst" style="display:flex;gap:8px;align-items:first baseline;height:60px"><p style="font-size:28px">Hi</p><p style="font-size:14px">there</p></div>
+      <div layer-name="Last" style="display:flex;gap:8px;align-items:last baseline;height:60px"><p style="font-size:28px">Hi</p><p style="font-size:14px">there</p></div>
+    </section>`,
+  );
+
+  await expect(object(page, "First").locator(":scope > .contents")).toHaveCSS(
+    "align-items",
+    "baseline",
+  );
+  await expect(object(page, "ExplicitFirst").locator(":scope > .contents")).toHaveCSS(
+    "align-items",
+    "baseline",
+  );
+  await expect(object(page, "Last").locator(":scope > .contents")).toHaveCSS(
+    "align-items",
+    "last baseline",
+  );
+});

@@ -430,6 +430,12 @@ export const GridDefinition = Schema.Struct({
   autoFlow: Schema.Literals(["row", "column", "dense", "row dense", "column dense"]),
 });
 
+const basicAlign = Schema.Literals(["start", "center", "end"]);
+
+const baselineAlign = Schema.Literals(["baseline", "last baseline"]);
+
+const rowAlign = Schema.Literals(["start", "center", "end", "baseline", "last baseline"]);
+
 const layoutFields = {
   wrap: Schema.optionalKey(lineLayout),
   gap: spacing,
@@ -438,18 +444,44 @@ const layoutFields = {
   paddingSides: Schema.optionalKey(
     Schema.Struct({ right: spacing, bottom: spacing, left: spacing }),
   ),
-  align: Schema.Literals(["start", "center", "end"]),
   justify: Schema.Literals(["start", "center", "end", "space-between"]),
 };
 
-// Inactive track settings survive a switch to flex or free positioning.
+const dormantLayout = {
+  ...layoutFields,
+  align: basicAlign,
+  baseline: Schema.optionalKey(baselineAlign),
+  grid: Schema.optionalKey(GridDefinition),
+};
+
+const validDormantBaseline = Schema.makeFilter(
+  ({ align, baseline }: { readonly align: string; readonly baseline?: string }) =>
+    baseline === undefined || align === "start",
+);
+
+// Baseline alignment applies only where CSS has a block cross axis (flex rows and grids).
+// Inactive track and baseline settings survive switching directions and back.
 const layout = Schema.Union([
-  Schema.Struct({ ...layoutFields, direction: Schema.Literal("grid"), grid: GridDefinition }),
   Schema.Struct({
     ...layoutFields,
-    direction: Schema.Literals(["free", "row", "column"]),
+    direction: Schema.Literal("grid"),
+    align: rowAlign,
+    grid: GridDefinition,
+  }),
+  Schema.Struct({
+    ...layoutFields,
+    direction: Schema.Literal("row"),
+    align: rowAlign,
     grid: Schema.optionalKey(GridDefinition),
   }),
+  Schema.Struct({
+    ...dormantLayout,
+    direction: Schema.Literal("column"),
+  }).check(validDormantBaseline),
+  Schema.Struct({
+    ...dormantLayout,
+    direction: Schema.Literal("free"),
+  }).check(validDormantBaseline),
 ]);
 
 /** Identity shared by a main frame, its variants and all its instances. */

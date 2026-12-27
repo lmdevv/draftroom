@@ -9,6 +9,7 @@ import {
   styleRange,
   typographyOf,
   validTextRuns,
+  type BasicAlign,
   type Border,
   type BorderEdge,
   type Box,
@@ -18,6 +19,7 @@ import {
   type Layer,
   type LayerId,
   type Point,
+  type RowAlign,
   type Shadow,
   type TextRun,
   type TextStylePatch,
@@ -707,7 +709,7 @@ function blendModeOf(
   return mapped;
 }
 
-function alignment(value: string | undefined, omitted: Omissions) {
+function alignment(value: string | undefined, omitted: Omissions): BasicAlign {
   if (value === "CENTER") return "center";
 
   if (value === "MAX" || value === "RIGHT" || value === "BOTTOM") return "end";
@@ -715,6 +717,12 @@ function alignment(value: string | undefined, omitted: Omissions) {
   if (value !== undefined && !["MIN", "LEFT", "TOP"].includes(value)) omitted.add("alignment");
 
   return "start";
+}
+
+function rowAlignment(value: string | undefined, omitted: Omissions): RowAlign {
+  if (value === "BASELINE") return "baseline";
+
+  return alignment(value, omitted);
 }
 
 function pin(value: string | undefined, omitted: Omissions) {
@@ -750,30 +758,51 @@ function layout(input: Node, omitted: Omissions): Layout {
 
   if (gap < 0) omitted.add("negative spacing");
 
-  let stack: Layout = {
-    direction: directions.get(mode ?? "") ?? "free",
+  const direction = directions.get(mode ?? "") ?? "free";
+
+  const justify =
+    input.primaryAxisAlignItems === "SPACE_BETWEEN"
+      ? "space-between"
+      : alignment(input.primaryAxisAlignItems, omitted);
+
+  const wrap =
+    input.layoutWrap === "WRAP"
+      ? (() => {
+          const lineGap = input.counterAxisSpacing ?? gap;
+
+          if (lineGap < 0) omitted.add("negative spacing");
+
+          const wrapAlign =
+            input.counterAxisAlignContent === "SPACE_BETWEEN" ? "space-between" : "start";
+
+          return { enabled: true, gap: Math.max(0, lineGap), align: wrapAlign } as const;
+        })()
+      : undefined;
+
+  const paddingSides =
+    top === right && top === bottom && top === left ? undefined : { right, bottom, left };
+
+  if (direction === "row") {
+    return {
+      direction: "row",
+      gap: Math.max(0, gap),
+      padding: top,
+      align: rowAlignment(input.counterAxisAlignItems, omitted),
+      justify,
+      ...(wrap !== undefined && { wrap }),
+      ...(paddingSides !== undefined && { paddingSides }),
+    };
+  }
+
+  return {
+    direction,
     gap: Math.max(0, gap),
     padding: top,
     align: alignment(input.counterAxisAlignItems, omitted),
-    justify:
-      input.primaryAxisAlignItems === "SPACE_BETWEEN"
-        ? "space-between"
-        : alignment(input.primaryAxisAlignItems, omitted),
+    justify,
+    ...(wrap !== undefined && { wrap }),
+    ...(paddingSides !== undefined && { paddingSides }),
   };
-
-  if (input.layoutWrap === "WRAP") {
-    const lineGap = input.counterAxisSpacing ?? gap;
-
-    if (lineGap < 0) omitted.add("negative spacing");
-
-    const wrapAlign = input.counterAxisAlignContent === "SPACE_BETWEEN" ? "space-between" : "start";
-
-    stack = { ...stack, wrap: { enabled: true, gap: Math.max(0, lineGap), align: wrapAlign } };
-  }
-
-  return top === right && top === bottom && top === left
-    ? stack
-    : { ...stack, paddingSides: { right, bottom, left } };
 }
 
 function sizing(

@@ -6,6 +6,7 @@ import { parseOpaqueCssColor, type ParsedCssColor } from "./color-input.ts";
 import { blurFilter, parseFilterCss, type FilterTarget, type LayerFilter } from "./filters.ts";
 import { parseGradientCss } from "./gradient-css.ts";
 import type { Patch } from "./index.ts";
+import { setLayoutAlign, type RowAlign } from "./layout.ts";
 import type { Layer } from "./model.ts";
 import {
   normalizeOtherStyleProperty,
@@ -60,7 +61,8 @@ type StyleProperty =
   | "textUnderlineOffset"
   | "textDecorationStyle"
   | "lineHeight"
-  | "alignContent";
+  | "alignContent"
+  | "alignItems";
 
 type StyleValue = string | number;
 
@@ -104,6 +106,8 @@ const styleProperties: ReadonlyMap<string, StyleProperty> = new Map([
   ["line-height", "lineHeight"],
   ["alignContent", "alignContent"],
   ["align-content", "alignContent"],
+  ["alignItems", "alignItems"],
+  ["align-items", "alignItems"],
 ]);
 
 type Corner = keyof Exclude<Layer["radius"], number>;
@@ -180,6 +184,17 @@ const alignContentValues: ReadonlyMap<string, NonNullable<TextLayout["verticalAl
   ["end", "bottom"],
   ["safe end", "bottom"],
   ["bottom", "bottom"],
+]);
+
+const alignItemsValues: ReadonlyMap<string, RowAlign> = new Map([
+  ["start", "start"],
+  ["flex-start", "start"],
+  ["center", "center"],
+  ["end", "end"],
+  ["flex-end", "end"],
+  ["baseline", "baseline"],
+  ["first baseline", "baseline"],
+  ["last baseline", "last baseline"],
 ]);
 
 const pixelPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i;
@@ -602,6 +617,22 @@ function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Pat
     const verticalAlign = alignContentValues.get(String(value).trim().toLowerCase());
 
     return layer.kind !== "Text" || verticalAlign === undefined ? undefined : { verticalAlign };
+  }
+
+  if (key === "alignItems") {
+    if (
+      layer.kind !== "Frame" ||
+      layer.group === true ||
+      layer.layout === undefined ||
+      Predicate.isNumber(value)
+    )
+      return undefined;
+    const align = alignItemsValues.get(value.trim().toLowerCase().replace(/\s+/g, " "));
+
+    if (align === undefined) return undefined;
+    const next = setLayoutAlign(layer.layout, align);
+
+    return next === undefined ? undefined : { layout: next };
   }
 
   const px = parsePixel(value);

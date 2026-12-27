@@ -7,6 +7,7 @@ import {
   mulMatrix,
   newLayer,
   outlineOutset,
+  setLayoutDirection,
   visibleStroke,
   type Layer,
   type LayerId,
@@ -414,7 +415,7 @@ export function removeAutoLayout(scene: Scene, frame: Layer): Command | null {
   const measured = scene.byId.get(frame.id) ?? frame;
   const edits = new Map<LayerId, Patch>();
   edits.set(frame.id, {
-    layout: { ...frame.layout, direction: "free" },
+    layout: setLayoutDirection(frame.layout, "free"),
     ...fixedDimensions(
       frame,
       frame.widthSizing?.mode === "hug" ? measured.width : undefined,

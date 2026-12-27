@@ -39,13 +39,20 @@ import {
 import {
   activePage,
   formatFilterCss,
+  isBaselineAlign,
   isBreakpointArtboard,
+  setLayoutAlign,
+  setLayoutDirection,
   typographyOf,
+  type BasicAlign,
   type DesignFile,
+  type FrameLayout,
+  type LayoutDirection,
   movableLayer,
   type Layer,
   type LayerId,
   type LayerOrder,
+  type RowAlign,
 } from "@draftroom/core";
 import { BreakpointControls } from "./breakpoint-controls.tsx";
 import { NumberInput } from "./number-input.tsx";
@@ -379,11 +386,7 @@ export const Layers = memo(function Layers({
   );
 });
 
-type FrameLayout = NonNullable<Layer["layout"]>;
-
-type LayoutDirection = FrameLayout["direction"];
-
-type LayoutAlign = FrameLayout["align"];
+type StackLayout = Extract<FrameLayout, { readonly direction: "row" | "column" }>;
 
 type LayoutJustify = FrameLayout["justify"];
 
@@ -457,7 +460,8 @@ const verticalPinOptions: readonly Choice<Pin>[] = [
   { value: "stretch", label: "Top & bottom" },
 ];
 
-const starterLayout: Omit<FrameLayout, "direction"> = {
+const starterLayout: FrameLayout = {
+  direction: "free",
   gap: 12,
   padding: 16,
   align: "start",
@@ -471,10 +475,16 @@ const directionOptions: readonly Choice<LayoutDirection>[] = [
   { value: "grid", label: "Grid" },
 ];
 
-const alignOptions: readonly Choice<LayoutAlign>[] = [
+const alignOptions: readonly Choice<BasicAlign>[] = [
   { value: "start", label: "Start" },
   { value: "center", label: "Center" },
   { value: "end", label: "End" },
+];
+
+const rowAlignOptions: readonly Choice<RowAlign>[] = [
+  ...alignOptions,
+  { value: "baseline", label: "First baseline" },
+  { value: "last baseline", label: "Last baseline" },
 ];
 
 const justifyOptions: readonly Choice<LayoutJustify>[] = [
@@ -497,35 +507,47 @@ const overflowOptions: readonly Choice<FrameOverflow>[] = [
   { value: "scroll", label: "Scroll" },
 ];
 
-function FrameControls({ layer }: { layer: Layer }) {
-  const current = layer.layout;
-  const direction: LayoutDirection = current?.direction ?? "free";
-  const overflow: FrameOverflow = layer.overflow ?? "hidden";
+function stackOf(layer: Layer): StackLayout | undefined {
+  const layout = layer.layout;
 
-  const stack =
-    current?.direction === "row" || current?.direction === "column" ? current : undefined;
+  return layout?.direction === "row" || layout?.direction === "column" ? layout : undefined;
+}
 
-  const wrap = stack?.wrap;
-  const row = direction === "row";
+function FrameControls({ layers }: { layers: readonly Layer[] }) {
+  const first = layers[0];
+
+  if (first === undefined) return null;
+  const direction = shared(layers, (layer) => layer.layout?.direction ?? "free");
+  const overflow = shared(layers, (layer) => layer.overflow ?? "hidden");
+
+  const singleGrid =
+    layers.length === 1 && first.layout?.direction === "grid" ? first.layout : undefined;
+
+  const stacks = layers.filter((layer) => stackOf(layer) !== undefined);
+  const rows = stacks.filter((layer) => layer.layout?.direction === "row");
+  const wrappedStacks = stacks.filter((layer) => stackOf(layer)?.wrap?.enabled === true);
+  const allWrapped = stacks.length > 0 && wrappedStacks.length === stacks.length;
+  const anyWrapped = wrappedStacks.length > 0;
+  const stackDirection = shared(stacks, (layer) => stackOf(layer)?.direction);
+  const row = stackDirection === "row";
 
   function changeDirection(next: LayoutDirection) {
-    const base = current ?? starterLayout;
+    editLayers(layers, (layer) => ({
+      layout: setLayoutDirection(layer.layout ?? starterLayout, next),
+    }));
+  }
 
-    const layout: FrameLayout =
-      next === "grid"
-        ? {
-            ...base,
-            direction: next,
-            grid: base.grid ?? {
-              columns: "repeat(2, 1fr)",
-              rows: "auto",
-              rowGap: base.wrap?.gap ?? base.gap,
-              autoFlow: "row",
-            },
-          }
-        : { ...base, direction: next };
+  function changeAlign(align: RowAlign) {
+    const targets = isBaselineAlign(align) ? rows : stacks;
 
-    update(layer.id, { layout });
+    editLayers(targets, (layer) => {
+      const current = layer.layout;
+
+      if (current === undefined) return {};
+      const next = setLayoutAlign(current, align);
+
+      return next === undefined ? {} : { layout: next };
+    });
   }
 
   return (
@@ -538,72 +560,127 @@ function FrameControls({ layer }: { layer: Layer }) {
           options={directionOptions}
           onChange={changeDirection}
         />
-        {current?.direction === "grid" ? (
-          <GridControls packing={lineOptions} key={layer.id} layer={layer} layout={current} />
+        {singleGrid !== undefined ? (
+          <GridControls packing={lineOptions} key={first.id} layer={first} layout={singleGrid} />
         ) : null}
-        {stack !== undefined ? (
+        {stacks.length > 0 ? (
           <>
             <label className="canvas-option wrap-lines">
               <input
                 type="checkbox"
-                checked={wrap?.enabled ?? false}
-                onChange={(event) =>
-                  update(layer.id, {
-                    layout: {
-                      ...stack,
-                      wrap: {
-                        enabled: event.currentTarget.checked,
-                        gap: wrap?.gap ?? stack.gap,
-                        align: wrap?.align ?? "start",
+                checked={allWrapped}
+                ref={(input) => {
+                  if (input !== null) input.indeterminate = anyWrapped && !allWrapped;
+                }}
+                onChange={(event) => {
+                  const enabled = event.currentTarget.checked;
+
+                  editLayers(stacks, (layer) => {
+                    const stack = stackOf(layer);
+
+                    if (stack === undefined) return {};
+                    const wrap = stack.wrap;
+
+                    return {
+                      layout: {
+                        ...stack,
+                        wrap: {
+                          enabled,
+                          gap: wrap?.gap ?? stack.gap,
+                          align: wrap?.align ?? "start",
+                        },
                       },
-                    },
-                  })
-                }
+                    };
+                  });
+                }}
               />
               Wrap lines
             </label>
             <NumberField
-              label={wrap?.enabled === true ? (row ? "Column gap" : "Row gap") : "Gap"}
-              value={stack.gap}
-              onCommit={(gap) => update(layer.id, { layout: { ...stack, gap } })}
+              label={
+                anyWrapped
+                  ? stackDirection === undefined
+                    ? "Gap"
+                    : row
+                      ? "Column gap"
+                      : "Row gap"
+                  : "Gap"
+              }
+              value={shared(stacks, (layer) => stackOf(layer)?.gap)}
+              onCommit={(gap) =>
+                editLayers(stacks, (layer) => {
+                  const stack = stackOf(layer);
+
+                  return stack === undefined ? {} : { layout: { ...stack, gap } };
+                })
+              }
             />
-            {wrap?.enabled === true ? (
+            {anyWrapped ? (
               <NumberField
-                label={row ? "Row gap" : "Column gap"}
-                value={wrap.gap}
+                label={stackDirection === undefined ? "Line gap" : row ? "Row gap" : "Column gap"}
+                value={shared(wrappedStacks, (layer) => stackOf(layer)?.wrap?.gap)}
                 onCommit={(gap) =>
-                  update(layer.id, { layout: { ...stack, wrap: { ...wrap, gap } } })
+                  editLayers(wrappedStacks, (layer) => {
+                    const stack = stackOf(layer);
+
+                    return stack?.wrap === undefined
+                      ? {}
+                      : { layout: { ...stack, wrap: { ...stack.wrap, gap } } };
+                  })
                 }
               />
             ) : null}
             <NumberField
               label="Padding"
-              value={stack.padding}
+              value={shared(stacks, (layer) => stackOf(layer)?.padding)}
               onCommit={(padding) =>
-                update(layer.id, { layout: { ...Struct.omit(stack, ["paddingSides"]), padding } })
+                editLayers(stacks, (layer) => {
+                  const stack = stackOf(layer);
+
+                  if (stack === undefined) return {};
+
+                  return {
+                    layout:
+                      stack.direction === "row"
+                        ? { ...Struct.omit(stack, ["paddingSides"]), padding }
+                        : { ...Struct.omit(stack, ["paddingSides"]), padding },
+                  };
+                })
               }
             />
-            {wrap?.enabled === true ? (
+            {anyWrapped ? (
               <SelectField
                 label="Pack lines"
                 options={lineOptions}
-                value={wrap.align}
+                value={shared(wrappedStacks, (layer) => stackOf(layer)?.wrap?.align)}
                 onChange={(align) =>
-                  update(layer.id, { layout: { ...stack, wrap: { ...wrap, align } } })
+                  editLayers(wrappedStacks, (layer) => {
+                    const stack = stackOf(layer);
+
+                    return stack?.wrap === undefined
+                      ? {}
+                      : { layout: { ...stack, wrap: { ...stack.wrap, align } } };
+                  })
                 }
               />
             ) : null}
             <SelectField
               label="Align"
-              value={stack.align}
-              options={alignOptions}
-              onChange={(align) => update(layer.id, { layout: { ...stack, align } })}
+              value={shared(stacks, (layer) => stackOf(layer)?.align)}
+              options={rows.length > 0 ? rowAlignOptions : alignOptions}
+              onChange={changeAlign}
             />
             <SelectField
               label="Justify"
-              value={stack.justify}
+              value={shared(stacks, (layer) => stackOf(layer)?.justify)}
               options={justifyOptions}
-              onChange={(justify) => update(layer.id, { layout: { ...stack, justify } })}
+              onChange={(justify) =>
+                editLayers(stacks, (layer) => {
+                  const stack = stackOf(layer);
+
+                  return stack === undefined ? {} : { layout: { ...stack, justify } };
+                })
+              }
             />
           </>
         ) : null}
@@ -612,7 +689,7 @@ function FrameControls({ layer }: { layer: Layer }) {
           shortcut="Alt+C"
           value={overflow}
           options={overflowOptions}
-          onChange={(next) => update(layer.id, { overflow: next })}
+          onChange={(next) => editLayers(layers, () => ({ overflow: next }))}
         />
       </div>
     </section>
@@ -1199,6 +1276,7 @@ export function Inspector({
     );
 
   const texts = layers.filter((layer) => layer.kind === "Text");
+  const frames = layers.filter((layer) => layer.kind === "Frame" && layer.group !== true);
   const isFrame = kind === "Frame" && first.group !== true;
   const theme = currentMode(design, scene, first);
 
@@ -1380,9 +1458,9 @@ export function Inspector({
             ) : null}
           </div>
         </section>
+        {frames.length > 0 ? <FrameControls layers={frames} /> : null}
         {layers.length === 1 ? (
           <>
-            {isFrame ? <FrameControls layer={first} /> : null}
             {isBreakpointArtboard(first) ? (
               <BreakpointControls
                 key={"breakpoints-" + id}

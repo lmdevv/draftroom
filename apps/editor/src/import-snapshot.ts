@@ -9,12 +9,14 @@ import {
   isTypeMetric,
   newLayer,
   parseFilterCss,
+  type BasicAlign,
   type Border,
   type BorderEdge,
   type Fill,
   type Layer,
   type LayerId,
   type Point,
+  type RowAlign,
   type Typography,
 } from "@draftroom/core";
 import { parseRadius } from "./corners.ts";
@@ -768,10 +770,20 @@ function extractRotation(transform: string): RotationExtraction {
   return { angle: cleanNumber((Math.atan2(b, a) * 180) / Math.PI), unsupported: false };
 }
 
-function alignment(value: string): NonNullable<Layer["layout"]>["align"] {
+function basicAlignment(value: string): BasicAlign {
   if (value === "center") return "center";
 
   return value === "end" || value === "flex-end" ? "end" : "start";
+}
+
+function rowAlignment(value: string): RowAlign {
+  const normalized = value.trim().toLowerCase().replace(/\s+/g, " ");
+
+  if (normalized === "baseline" || normalized === "first baseline") return "baseline";
+
+  if (normalized === "last baseline") return "last baseline";
+
+  return basicAlignment(normalized);
 }
 
 function lineAlignment(value: string): NonNullable<NonNullable<Layer["layout"]>["wrap"]>["align"] {
@@ -785,7 +797,7 @@ function lineAlignment(value: string): NonNullable<NonNullable<Layer["layout"]>[
     case "":
       return "stretch";
     default:
-      return alignment(value);
+      return basicAlignment(value);
   }
 }
 
@@ -1149,11 +1161,11 @@ function snapshotLayout(style: SnapshotStyle, omissions: Set<string>): SnapshotL
         autoLayout: true,
         layout: {
           direction: "grid",
-          align: alignment(style.alignItems),
+          align: rowAlignment(style.alignItems),
           justify:
             style.justifyContent === "space-between"
               ? "space-between"
-              : alignment(style.justifyContent),
+              : basicAlignment(style.justifyContent),
           gap: columnGap,
           ...paddingFields(style),
           grid: parsedGrid.value,
@@ -1177,36 +1189,49 @@ function snapshotLayout(style: SnapshotStyle, omissions: Set<string>): SnapshotL
     const column = style.flexDirection === "column";
 
     const justify =
-      style.justifyContent === "space-between" ? "space-between" : alignment(style.justifyContent);
+      style.justifyContent === "space-between"
+        ? "space-between"
+        : basicAlignment(style.justifyContent);
 
     if (style.justifyContent === "space-around" || style.justifyContent === "space-evenly")
       addOmission(omissions, "flex spacing distribution");
 
-    const base: NonNullable<Layer["layout"]> = {
-      direction: column ? "column" : "row",
-      align: alignment(style.alignItems),
-      justify,
-      gap: column ? rowGap : columnGap,
-      ...paddingFields(style),
-    };
-
     if (style.flexWrap === "wrap-reverse") addOmission(omissions, "reverse flex wrapping");
 
-    if (style.flexWrap === "wrap") {
-      return {
-        autoLayout: true,
-        layout: {
-          ...base,
-          wrap: {
+    const wrap =
+      style.flexWrap === "wrap"
+        ? {
             enabled: true,
             gap: column ? columnGap : rowGap,
             align: lineAlignment(style.alignContent),
-          },
+          }
+        : undefined;
+
+    if (column) {
+      return {
+        autoLayout: true,
+        layout: {
+          direction: "column",
+          align: basicAlignment(style.alignItems),
+          justify,
+          gap: rowGap,
+          ...paddingFields(style),
+          ...(wrap !== undefined && { wrap }),
         },
       };
     }
 
-    return { autoLayout: true, layout: base };
+    return {
+      autoLayout: true,
+      layout: {
+        direction: "row",
+        align: rowAlignment(style.alignItems),
+        justify,
+        gap: columnGap,
+        ...paddingFields(style),
+        ...(wrap !== undefined && { wrap }),
+      },
+    };
   }
 
   return {
