@@ -102,6 +102,47 @@ function makeStyle(overrides: Partial<SnapshotStyle> = {}): SnapshotStyle {
   };
 }
 
+const box = (
+  name: string,
+  rect: SnapshotNode["rect"],
+  style: Partial<SnapshotStyle>,
+  children: readonly SnapshotNode[] = [],
+): SnapshotNode => ({
+  kind: "element",
+  tagName: "DIV",
+  name,
+  rect,
+  style: makeStyle({ backgroundColor: "rgb(50, 100, 200)", ...style }),
+  children,
+});
+
+const convert = (child: SnapshotNode) => {
+  const snapshot: SnapshotDocument = {
+    title: "Percent",
+    viewportWidth: 400,
+    contentHeight: 200,
+    htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+    htmlBackgroundImage: "none",
+    omissions: [],
+    body: {
+      kind: "element",
+      tagName: "BODY",
+      name: undefined,
+      rect: { x: 0, y: 0, width: 400, height: 200 },
+      style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
+      children: [child],
+    },
+  };
+
+  const { layers } = Effect.runSync(
+    convertSnapshotDocument(snapshot, { viewportWidth: 400, origin: { x: 0, y: 0 } }, freshIds()),
+  );
+
+  return new Map(layers.map((layer) => [layer.name, layer]));
+};
+
+const flex = (direction: "row" | "column") => ({ display: "flex", flexDirection: direction });
+
 describe("isWebSnapshotMarkup", () => {
   it("recognizes stylesheet-backed HTML snapshots while leaving Draftroom exports and inline HTML untouched", () => {
     expect(
@@ -761,6 +802,94 @@ describe("convertSnapshotDocument", () => {
     );
 
     const byName = new Map(result.layers.map((layer) => [layer.name, layer]));
-    expect(byName.get("ScaleCard")?.pins).toEqual({ horizontal: "scale", vertical: "scale" });
+    expect(byName.get("ScaleCard")?.pins).toEqual({
+      horizontal: "scale",
+      vertical: "scale",
+      shares: { horizontal: { start: 10, end: 60 }, vertical: { start: 20, end: 50 } },
+    });
+  });
+
+  describe("percentages that the browser did not draw", () => {
+    it("keeps the measured size when siblings shrink the layer", () => {
+      const beside = convert(
+        box("Row", { x: 0, y: 0, width: 300, height: 50 }, flex("row"), [
+          box("Icon", { x: 0, y: 0, width: 100, height: 50 }, {}),
+          box("Rest", { x: 100, y: 0, width: 200, height: 50 }, { authoredWidth: "100%" }),
+        ]),
+      ).get("Rest");
+
+      expect([beside?.width, beside?.widthSizing?.mode]).toEqual([200, "fixed"]);
+
+      const halves = convert(
+        box("Row", { x: 0, y: 0, width: 300, height: 50 }, { ...flex("row"), columnGap: "20px" }, [
+          box("A", { x: 0, y: 0, width: 140, height: 50 }, { authoredWidth: "50%" }),
+          box("B", { x: 160, y: 0, width: 140, height: 50 }, { authoredWidth: "50%" }),
+        ]),
+      );
+
+      for (const name of ["A", "B"])
+        expect([halves.get(name)?.width, halves.get(name)?.widthSizing?.mode]).toEqual([
+          140,
+          "fixed",
+        ]);
+    });
+
+    it("keeps the measured size when padding widens the layer or its parent has no height", () => {
+      const padded = convert(
+        box("Row", { x: 0, y: 0, width: 400, height: 100 }, flex("row"), [
+          box("Pad", { x: 0, y: 0, width: 240, height: 40 }, { authoredWidth: "50%" }),
+        ]),
+      ).get("Pad");
+
+      expect([padded?.width, padded?.widthSizing?.mode]).toEqual([240, "fixed"]);
+
+      const below = convert(
+        box("Column", { x: 0, y: 0, width: 300, height: 118 }, flex("column"), [
+          box("Top", { x: 0, y: 0, width: 300, height: 100 }, {}),
+          box("Text", { x: 0, y: 100, width: 300, height: 18 }, { authoredHeight: "100%" }),
+        ]),
+      ).get("Text");
+
+      expect([below?.height, below?.heightSizing?.mode]).toEqual([18, "fixed"]);
+    });
+
+    it("keeps pixels when a width overrides percentage insets", () => {
+      const card = convert(
+        box(
+          "Card",
+          { x: 40, y: 20, width: 60, height: 40 },
+          {
+            position: "absolute",
+            authoredLeft: "10%",
+            authoredRight: "60%",
+            authoredWidth: "60px",
+          },
+        ),
+      ).get("Card");
+
+      expect([card?.x, card?.width]).toEqual([40, 60]);
+      expect(card?.pins?.horizontal).not.toBe("scale");
+    });
+
+    it("does not give a text the percentage of the element around it", () => {
+      const text: SnapshotNode = {
+        kind: "text",
+        text: "Hello",
+        rect: { x: 0, y: 0, width: 40, height: 18 },
+        style: makeStyle({ ...flex("row"), authoredWidth: "50%" }),
+      };
+
+      const layers = convert(
+        box(
+          "Half",
+          { x: 0, y: 0, width: 200, height: 40 },
+          { ...flex("row"), authoredWidth: "50%" },
+          [text],
+        ),
+      );
+
+      expect(layers.get("Half")?.widthSizing?.mode).toBe("relative");
+      expect(layers.get("Hello")?.widthSizing?.mode).toBe("hug");
+    });
   });
 });

@@ -62,7 +62,6 @@ export { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 
 export {
   constrained,
-  roundHalf,
   sharedPins,
   stretchShares,
   stretchSpan,

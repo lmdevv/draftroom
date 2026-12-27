@@ -9,10 +9,14 @@ import {
   isTypeMetric,
   newLayer,
   parseFilterCss,
+  fixedSizing,
+  parentContentBox,
   relativeSizing,
+  sharedPins,
   type BasicAlign,
   type Border,
   type BorderEdge,
+  type StretchShares,
   type Fill,
   type Layer,
   type LayerId,
@@ -1285,6 +1289,48 @@ function parseSignedAuthoredPercent(value: string | undefined): number | undefin
   return Number.isFinite(parsed) ? parsed + 0 : undefined;
 }
 
+/** The canvas rounds sizes to a pixel and insets to half of one. */
+function near(drawn: number, measured: number) {
+  return Math.abs(drawn - measured) <= 1;
+}
+
+/**
+ * The authored percentage, if it draws the size that the browser measured. Siblings, padding and a
+ * parent without a size of its own can all give the element another one.
+ *
+ * @param basis - Size of the box that a percentage resolves against on the canvas, or undefined for
+ *   a grid cell, which the browser and the canvas lay out alike.
+ */
+function drawnPercent(
+  authored: string | undefined,
+  size: number,
+  basis: number | undefined,
+): number | undefined {
+  const percent = parseAuthoredPercent(authored);
+
+  if (percent === undefined || basis === undefined) return percent;
+
+  return near((percent / 100) * basis, size) ? percent : undefined;
+}
+
+/** Authored percentage insets, if they draw the box that the browser measured. */
+function drawnShares(
+  start: string | undefined,
+  end: string | undefined,
+  { origin, length }: { readonly origin: number; readonly length: number },
+  inner: number,
+): StretchShares | undefined {
+  const shares = { start: parseSignedAuthoredPercent(start), end: parseSignedAuthoredPercent(end) };
+
+  if (shares.start === undefined || shares.end === undefined || inner <= 0) return undefined;
+  const from = (shares.start / 100) * inner;
+  const to = ((100 - shares.end) / 100) * inner;
+
+  return near(from, origin) && near(to, origin + length)
+    ? { start: shares.start, end: shares.end }
+    : undefined;
+}
+
 function childSizing(
   style: SnapshotStyle,
   rect: SnapshotRect,
@@ -1295,31 +1341,22 @@ function childSizing(
   parentInnerSize: { readonly width: number; readonly height: number } | undefined,
   pinned: boolean,
   axis: "width" | "height",
+  percent?: number,
 ): NonNullable<Layer["widthSizing"]> {
   const { min, max } = sizeConstraints(style, axis);
   const horizontal = axis === "width";
-  const authoredPct = parseAuthoredPercent(horizontal ? style.authoredWidth : style.authoredHeight);
+  const inFlow = parentLayout !== undefined && parentLayout.direction !== "free" && !pinned;
+  const along = inFlow && parentLayout.direction === (horizontal ? "row" : "column");
 
-  if (parentLayout === undefined || parentLayout.direction === "free" || pinned) {
-    if (parentLayout !== undefined && authoredPct !== undefined)
-      return relativeSizing(authoredPct, { mode: "fixed", min, max });
+  if (along && Number(style.flexGrow) > 0) return { mode: "fill", min, max };
 
-    return { mode: "fixed", min, max };
-  }
+  if (percent !== undefined) return relativeSizing(percent, { mode: "fixed", min, max });
 
-  if (parentLayout.direction === "grid") {
-    if (authoredPct !== undefined) return relativeSizing(authoredPct, { mode: "fixed", min, max });
+  if (!inFlow) return { mode: "fixed", min, max };
 
-    return { mode: horizontal ? "fill" : "fixed", min, max };
-  }
-
-  const along = parentLayout.direction === (horizontal ? "row" : "column");
+  if (parentLayout.direction === "grid") return { mode: horizontal ? "fill" : "fixed", min, max };
 
   if (along) {
-    if (Number(style.flexGrow) > 0) return { mode: "fill", min, max };
-
-    if (authoredPct !== undefined) return relativeSizing(authoredPct, { mode: "fixed", min, max });
-
     if (kind === "Text") {
       if (!horizontal) return { mode: "hug", min, max };
       const fontSize = pixels(style.fontSize) ?? 16;
@@ -1331,8 +1368,6 @@ function childSizing(
 
     return { mode: "fixed", min, max };
   }
-
-  if (authoredPct !== undefined) return relativeSizing(authoredPct, { mode: "fixed", min, max });
 
   const parentAlign = parentStyle?.alignItems ?? "";
 
@@ -1802,39 +1837,57 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
 
       const freeChild = pinned || !parent.autoLayout;
 
-      const scaleHorizontal =
-        freeChild &&
-        parseSignedAuthoredPercent(style.authoredLeft) !== undefined &&
-        parseSignedAuthoredPercent(style.authoredRight) !== undefined;
+      const paddingBox = parentContentBox(parent.layer, false);
 
-      const scaleVertical =
-        freeChild &&
-        parseSignedAuthoredPercent(style.authoredTop) !== undefined &&
-        parseSignedAuthoredPercent(style.authoredBottom) !== undefined;
+      const horizontalShares = freeChild
+        ? drawnShares(
+            style.authoredLeft,
+            style.authoredRight,
+            { origin: localX, length: width },
+            paddingBox.width,
+          )
+        : undefined;
 
-      const rawWidthSizing = childSizing(
-        style,
-        rect,
-        kind,
-        kind === "Frame" && effectiveAutoLayout,
-        parent.layer.layout,
-        parent.style,
-        parent.innerSize,
-        pinned,
-        "width",
-      );
+      const verticalShares = freeChild
+        ? drawnShares(
+            style.authoredTop,
+            style.authoredBottom,
+            { origin: localY, length: height },
+            paddingBox.height,
+          )
+        : undefined;
 
-      const rawHeightSizing = childSizing(
-        style,
-        rect,
-        kind,
-        kind === "Frame" && effectiveAutoLayout,
-        parent.layer.layout,
-        parent.style,
-        parent.innerSize,
-        pinned,
-        "height",
-      );
+      const inCell = parent.layer.layout?.direction === "grid" && !pinned;
+      const percentBox = parentContentBox(parent.layer, !freeChild);
+
+      const sizingOf = (axis: "width" | "height", stretches: boolean) => {
+        const across = axis === "width";
+        const outer = across ? parent.layer.widthSizing : parent.layer.heightSizing;
+
+        const percent =
+          outer?.mode === "hug"
+            ? undefined
+            : drawnPercent(
+                across ? style.authoredWidth : style.authoredHeight,
+                across ? rawWidth : rawHeight,
+                inCell ? undefined : percentBox[axis],
+              );
+
+        const sizing = childSizing(
+          style,
+          rect,
+          kind,
+          kind === "Frame" && effectiveAutoLayout,
+          parent.layer.layout,
+          parent.style,
+          parent.innerSize,
+          pinned,
+          axis,
+          percent,
+        );
+
+        return stretches ? fixedSizing(sizing) : sizing;
+      };
 
       let layer: Layer = {
         ...base,
@@ -1843,23 +1896,12 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         opacity,
         radius,
         rotation,
-        widthSizing: scaleHorizontal
-          ? { mode: "fixed", min: rawWidthSizing.min, max: rawWidthSizing.max }
-          : rawWidthSizing,
-        heightSizing: scaleVertical
-          ? { mode: "fixed", min: rawHeightSizing.min, max: rawHeightSizing.max }
-          : rawHeightSizing,
+        widthSizing: sizingOf("width", horizontalShares !== undefined),
+        heightSizing: sizingOf("height", verticalShares !== undefined),
       };
 
-      if (pinned || scaleHorizontal || scaleVertical) {
-        layer = {
-          ...layer,
-          pins: {
-            horizontal: scaleHorizontal ? "scale" : "start",
-            vertical: scaleVertical ? "scale" : "start",
-          },
-        };
-      }
+      if (pinned || horizontalShares !== undefined || verticalShares !== undefined)
+        layer = { ...layer, pins: sharedPins(horizontalShares, verticalShares) };
 
       if (parent.layer.layout?.direction === "grid" && !pinned) {
         const column = gridPlacement(style.gridColumnStart, style.gridColumnEnd);
