@@ -1,4 +1,5 @@
 import { inline, isCloneTag, isImportTag, isInstanceTag, referenceSelector } from "./html-tags.ts";
+import { isJsxComponentSource, jsxToHtml } from "./import-jsx.ts";
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
@@ -6,11 +7,12 @@ import { importShaderPaint } from "./shader-render.ts";
 import { importBorder } from "./import-border.ts";
 import { importOtherStyles } from "./other-styles.ts";
 import { importOutline } from "./import-outline.ts";
-import { Array as Arr, Effect, Option, Predicate, Schema, Struct } from "effect";
+import { Array as Arr, Effect, Exit, Option, Predicate, Schema, Struct } from "effect";
 import {
   sliceTextRuns,
   SafeUrl,
   Typography,
+  type ColorTokenId,
   type ImageFill,
   type TextRun,
   GridDefinition,
@@ -25,8 +27,8 @@ import {
   parseFilterCss,
   parseLayerTransformCss,
   transformOriginShift,
-  type BasicAlign,
   variantValue,
+  type BasicAlign,
   type DesignFile,
   type Layer,
   type LayerId,
@@ -134,7 +136,84 @@ function gridPlacement(start: string, end: string) {
   return end === "" || end === "auto" ? from : from + " / " + end;
 }
 
-function layoutOf(element: HTMLElement, children: readonly HTMLElement[]): Layout {
+function parsePaddingSides(style: CSSStyleDeclaration) {
+  const top = pixels(style.paddingTop) ?? 0;
+  const right = pixels(style.paddingRight) ?? 0;
+  const bottom = pixels(style.paddingBottom) ?? 0;
+  const left = pixels(style.paddingLeft) ?? 0;
+
+  if (top === right && right === bottom && bottom === left) return { padding: top };
+
+  return { padding: top, paddingSides: { right, bottom, left } };
+}
+
+function hasInvalidPadding(style: CSSStyleDeclaration): boolean {
+  for (const side of [
+    style.paddingTop,
+    style.paddingRight,
+    style.paddingBottom,
+    style.paddingLeft,
+  ]) {
+    if (side !== "" && side !== "0px" && side !== "0" && pixels(side) === undefined) return true;
+  }
+
+  return false;
+}
+
+function parseTranslateCss(raw: string): { readonly x: number; readonly y: number } | undefined {
+  const trimmed = raw.trim();
+
+  if (trimmed === "" || trimmed.toLowerCase() === "none") return { x: 0, y: 0 };
+  const parts = trimmed.split(/\s+/);
+
+  if (parts.length === 0 || parts.length > 2) return undefined;
+  const x = parts[0] === "0" ? 0 : pixels(parts[0] ?? "");
+  const y = parts[1] === undefined ? 0 : parts[1] === "0" ? 0 : pixels(parts[1]);
+
+  if (x === undefined || y === undefined) return undefined;
+
+  return { x, y };
+}
+
+function combinedTransformCss(element: HTMLElement): string {
+  const parts: string[] = [];
+  const rawRotate = inlineStyleValue(element, "rotate");
+
+  if (rawRotate !== "" && rawRotate.toLowerCase() !== "none") {
+    parts.push("rotate(" + rawRotate + ")");
+  }
+
+  const rawScale = inlineStyleValue(element, "scale");
+
+  if (rawScale !== "" && rawScale.toLowerCase() !== "none") {
+    const tokens = rawScale.trim().split(/\s+/);
+
+    if (tokens.length === 1 && tokens[0] !== undefined) parts.push("scale(" + tokens[0] + ")");
+    else if (tokens.length === 2 && tokens[0] !== undefined && tokens[1] !== undefined)
+      parts.push("scale(" + tokens[0] + ", " + tokens[1] + ")");
+  }
+
+  const transform = element.style.transform.trim();
+
+  if (transform !== "" && transform.toLowerCase() !== "none") parts.push(transform);
+
+  return parts.join(" ");
+}
+
+function extractColorTokenId(raw: string, file: DesignFile): ColorTokenId | undefined {
+  const match = /var\(\s*--color-([a-z0-9-]+)\s*,/i.exec(raw);
+  const candidate = match?.[1];
+
+  if (candidate === undefined) return undefined;
+  const found = file.colorTokens?.find((token) => token.id === candidate);
+
+  return found?.id;
+}
+
+function layoutOf(
+  element: HTMLElement,
+  children: readonly (HTMLElement | SVGSVGElement)[],
+): Layout {
   const { style } = element;
   const flex = style.display === "flex" || style.display === "inline-flex";
 
@@ -144,7 +223,7 @@ function layoutOf(element: HTMLElement, children: readonly HTMLElement[]): Layou
   const column = flex ? style.flexDirection === "column" : !positioned;
   const rowGap = pixels(style.rowGap) ?? 0;
   const columnGap = pixels(style.columnGap) ?? 0;
-  const padding = pixels(style.padding) ?? 0;
+  const paddingProps = parsePaddingSides(style);
   const alignItems = inlineStyleValue(element, "align-items");
 
   const justify =
@@ -170,7 +249,7 @@ function layoutOf(element: HTMLElement, children: readonly HTMLElement[]): Layou
         align: rowAlignment(alignItems),
         justify,
         gap: columnGap,
-        padding,
+        ...paddingProps,
         grid: grid.value,
       };
   }
@@ -190,7 +269,7 @@ function layoutOf(element: HTMLElement, children: readonly HTMLElement[]): Layou
       align: rowAlignment(alignItems),
       justify,
       gap: columnGap,
-      padding,
+      ...paddingProps,
       ...(wrap !== undefined && { wrap }),
     };
   }
@@ -200,7 +279,7 @@ function layoutOf(element: HTMLElement, children: readonly HTMLElement[]): Layou
     align: basicAlignment(alignItems),
     justify,
     gap: column ? rowGap : columnGap,
-    padding,
+    ...paddingProps,
     ...(wrap !== undefined && { wrap }),
   };
 }
@@ -398,13 +477,15 @@ function parse(
   const images = options?.images;
 
   function childrenOf(group: HTMLElement | DocumentFragment) {
-    const result: HTMLElement[] = [];
+    const result: (HTMLElement | SVGSVGElement)[] = [];
 
     for (const child of group.childNodes) {
       if (child instanceof Text && child.data.trim() !== "") {
         const label = document.createElement("span");
         label.textContent = child.data;
         result.push(label);
+      } else if (child instanceof SVGSVGElement) {
+        result.push(child);
       } else if (child instanceof HTMLElement && isImportTag(child.tagName)) {
         if (
           child instanceof HTMLInputElement &&
@@ -433,10 +514,44 @@ function parse(
   if (root !== first) root.append(...roots);
 
   function visit(
-    element: HTMLElement,
+    element: HTMLElement | SVGSVGElement,
     parent?: Layer,
     inherited?: ImportedType,
   ): HtmlImportError | undefined {
+    if (element instanceof SVGSVGElement) {
+      const svgResult = Effect.runSyncExit(importSvg(element.outerHTML, { x: 0, y: 0 }, fresh));
+
+      if (Exit.isFailure(svgResult)) {
+        skipped = true;
+
+        return undefined;
+      }
+
+      const imported = svgResult.value.layers;
+      const [svgRoot] = imported;
+      const svgStyle = element.style;
+      const svgPositioned = parent !== undefined && svgStyle.position === "absolute";
+      const pos = origin(svgStyle, center, parent, svgRoot.width, svgRoot.height);
+      const dx = pos.x - svgRoot.x;
+      const dy = pos.y - svgRoot.y;
+
+      for (const item of imported) {
+        if (item.id === svgRoot.id) {
+          layers.push({
+            ...item,
+            parent: parent?.id ?? null,
+            x: item.x + dx,
+            y: item.y + dy,
+            ...(svgPositioned && { pins: { horizontal: "start", vertical: "start" } }),
+          });
+        } else {
+          layers.push(item);
+        }
+      }
+
+      return undefined;
+    }
+
     const { style, tagName } = element;
     const positioned = parent !== undefined && style.position === "absolute";
 
@@ -637,7 +752,23 @@ function parse(
     }
 
     const overlay = element.lastElementChild;
-    const placement = overlay?.getAttribute("data-draftroom-border");
+    const explicitPlacement = overlay?.getAttribute("data-draftroom-border");
+
+    const inferredOverlay =
+      explicitPlacement === null &&
+      overlay instanceof HTMLSpanElement &&
+      !overlay.hasChildNodes() &&
+      overlay.getAttribute("aria-hidden") === "true" &&
+      overlay.style.position === "absolute" &&
+      overlay.style.pointerEvents === "none";
+
+    const placement =
+      explicitPlacement ??
+      (inferredOverlay
+        ? element.style.borderColor === "transparent"
+          ? "center"
+          : "outside"
+        : null);
 
     const edge =
       overlay instanceof HTMLSpanElement &&
@@ -652,7 +783,8 @@ function parse(
     const content =
       edge &&
       wrapper instanceof HTMLDivElement &&
-      wrapper.hasAttribute("data-draftroom-contents") &&
+      (wrapper.hasAttribute("data-draftroom-contents") ||
+        (wrapper.style.position === "relative" && wrapper.style.borderRadius === "inherit")) &&
       element.childNodes.length === 1
         ? wrapper
         : element;
@@ -743,12 +875,17 @@ function parse(
       imgFill ?? stack?.fill ?? image?.fill ?? shader?.fill ?? remoteBgFill ?? gradient;
 
     const clippedPaint = backgroundPaint !== undefined && style.backgroundClip === "text";
-    const background = importColor(style.backgroundColor);
+    const rawBgColor = inlineStyleValue(element, "background-color");
+    const rawTextColor = inlineStyleValue(element, "color");
+    const background = importColor(style.backgroundColor || rawBgColor);
 
     const solid =
       background?.opacity === 0 && colorSpaceOf(background.color) === "srgb"
         ? undefined
         : background?.color;
+
+    const bgTokenId = extractColorTokenId(rawBgColor, file);
+    const textTokenId = extractColorTokenId(rawTextColor, file);
 
     const layerFilters = parseFilterCss(shadows.filter, "layer", { clamp: true });
 
@@ -837,7 +974,9 @@ function parse(
     }
 
     const { x, y } = origin(style, center, parent, w, h);
-    const parsedTransform = parseLayerTransformCss(style.transform);
+    const combinedTransform = combinedTransformCss(element);
+    const parsedTransform = parseLayerTransformCss(combinedTransform);
+    const parsedTranslate = parseTranslateCss(inlineStyleValue(element, "translate"));
 
     const shift =
       parsedTransform === undefined
@@ -847,15 +986,21 @@ function parse(
     // The canvas positions a free layer by its own coordinates. A layer in a flow cannot be moved.
     const free = parent !== undefined && (parent.layout === undefined || positioned);
 
-    if (shift === undefined || (!free && parent !== undefined && (shift.x !== 0 || shift.y !== 0)))
+    if (
+      shift === undefined ||
+      parsedTranslate === undefined ||
+      (!free &&
+        parent !== undefined &&
+        (shift.x !== 0 || shift.y !== 0 || parsedTranslate.x !== 0 || parsedTranslate.y !== 0))
+    )
       skipped = true;
 
     const base = newLayer(
       fresh(),
       kind,
       {
-        x: x + (free ? (shift?.x ?? 0) : 0),
-        y: y + (free ? (shift?.y ?? 0) : 0),
+        x: x + (free ? (shift?.x ?? 0) + (parsedTranslate?.x ?? 0) : 0),
+        y: y + (free ? (shift?.y ?? 0) + (parsedTranslate?.y ?? 0) : 0),
         width: w,
         height: h,
       },
@@ -950,8 +1095,8 @@ function parse(
         remoteBgFill === undefined &&
         (solid !== undefined || clippedPaint !== plain)) ||
       imported.skipped ||
-      (style.padding !== "" && pixels(style.padding) === undefined) ||
-      (style.transform !== "" && style.transform !== "none" && parsedTransform === undefined) ||
+      hasInvalidPadding(style) ||
+      (combinedTransform !== "" && parsedTransform === undefined) ||
       style.flexWrap === "wrap-reverse" ||
       (gridDisplay(layoutStyle) &&
         (layout.direction !== "grid" ||
@@ -996,6 +1141,7 @@ function parse(
         ...textProperties(lineType),
         ...importTextLayout(style, copy),
         ...rich.content,
+        ...(textTokenId !== undefined && !clippedPaint && { fillToken: textTokenId }),
       };
 
       layers.push(
@@ -1013,7 +1159,12 @@ function parse(
     }
 
     if (!frame) {
-      layers.push({ ...common, fill: paint ?? base.fill, fillEnabled: paint !== undefined });
+      layers.push({
+        ...common,
+        fill: paint ?? base.fill,
+        fillEnabled: paint !== undefined,
+        ...(bgTokenId !== undefined && backgroundPaint === undefined && { fillToken: bgTokenId }),
+      });
 
       return undefined;
     }
@@ -1023,8 +1174,9 @@ function parse(
       layout,
       fillEnabled: paint !== undefined,
       fill: paint ?? base.fill,
+      ...(bgTokenId !== undefined && backgroundPaint === undefined && { fillToken: bgTokenId }),
       overflow:
-        layoutStyle.overflow === "hidden"
+        layoutStyle.overflow === "hidden" || layoutStyle.overflow === "clip"
           ? "hidden"
           : ["scroll", "auto"].includes(layoutStyle.overflow)
             ? "scroll"
@@ -1181,8 +1333,9 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
   }
 
   walk(element, {}, base);
-  const text = preserve ? raw : raw.trim();
-  const offset = preserve ? 0 : raw.length - raw.trimStart().length;
+  const cleanedRaw = raw === "\u200b" ? "" : raw.endsWith("\n\u200b") ? raw.slice(0, -1) : raw;
+  const text = preserve ? cleanedRaw : cleanedRaw.trim();
+  const offset = preserve ? 0 : cleanedRaw.length - cleanedRaw.trimStart().length;
   const trimmed = sliceTextRuns(runs, offset, offset + text.length);
 
   return { content: trimmed.length > 0 ? { text, runs: trimmed } : { text }, skipped };
@@ -1195,18 +1348,20 @@ export const importHtml = Effect.fn("html.import")(function* (
   file: DesignFile,
   options?: HtmlImportOptions,
 ) {
-  if (svgMarkup(source)) {
+  const normalized = isJsxComponentSource(source) ? (jsxToHtml(source) ?? source) : source;
+
+  if (svgMarkup(normalized)) {
     const failedImages: readonly string[] = [];
     const notes: readonly string[] = [];
 
-    return yield* importSvg(source, center, fresh).pipe(
+    return yield* importSvg(normalized, center, fresh).pipe(
       Effect.map((result) => ({ ...result, failedImages, notes })),
       Effect.mapError((error) => new HtmlImportError({ reason: error.reason })),
     );
   }
 
   const parsed = yield* Effect.try({
-    try: () => parse(source, center, fresh, file, options),
+    try: () => parse(normalized, center, fresh, file, options),
     catch: () => new HtmlImportError({ reason: "Could not import HTML" }),
   });
 

@@ -59,10 +59,11 @@ const fontLoaders = {
   },
 } satisfies Record<WebFamily, Record<"normal" | "italic", FaceLoader>>;
 
-class HtmlFailure extends Schema.TaggedError<HtmlFailure, { readonly brand: unique symbol }>()(
-  "HtmlFailure",
-  { reason: Schema.String },
-) {}
+/** Typed failure returned when HTML rendering or font embedding fails. */
+export class HtmlFailure extends Schema.TaggedError<
+  HtmlFailure,
+  { readonly brand: unique symbol }
+>()("HtmlFailure", { reason: Schema.String }) {}
 
 /** Normalize the renderer’s React properties for CSS and Tailwind output. */
 export function declarations(properties: CSSProperties) {
