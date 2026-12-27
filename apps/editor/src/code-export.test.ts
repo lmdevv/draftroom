@@ -842,11 +842,15 @@ describe("copied code matches the canvas", () => {
       typography: clamp,
     });
 
+    const short = { ...tall, text: "One\ntwo" };
+
     const fitted = { ...tall, heightSizing: sizing("hug") };
 
     expect(both(root, tall).tw).toContain(
       '<span className="line-clamp-2">One two three four</span>',
     );
+    // Two short lines cannot pass the limit, so one element is enough.
+    expect(both(root, short).tw).not.toContain("<span");
     expect(both(root, fitted).tw).not.toContain("<span");
     expect(both(root, fitted).tw).toContain("line-clamp-2");
 

@@ -52,7 +52,13 @@ import {
   twRadius,
   twSize,
 } from "./code-tailwind.ts";
-import { clipsBaseline, fillMinimum, needsFittedWidth, needsStacking } from "./code-fit.ts";
+import {
+  clipsBaseline,
+  fillMinimum,
+  needsFittedWidth,
+  needsStacking,
+  showsClampedLines,
+} from "./code-fit.ts";
 import { paddingBox, type Scene } from "./geometry.ts";
 import { cssFontFamily } from "./typography.ts";
 
@@ -1238,7 +1244,9 @@ export function buildLayerPresentation(
 
     // Clamped lines hide only in a box of their own height, and a border around text must not clip.
     const needsInnerSpan =
-      (type.overflow === "clamp" && !hugsHeight) ||
+      (type.overflow === "clamp" &&
+        !hugsHeight &&
+        (vAlign !== undefined || showsClampedLines(scene, node))) ||
       (isFreeChild && startsMidWord(node.text, type)) ||
       (type.overflow !== "visible" && edge !== undefined);
 

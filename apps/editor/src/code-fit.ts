@@ -48,8 +48,54 @@ function insetSum(layer: Layer, side: Side): number {
   return side === "width" ? inset.left + inset.right : inset.top + inset.bottom;
 }
 
-/** A generous average advance, because the fonts are not measured here. */
-const lineWidth = (text: string, fontSize: number) => text.length * fontSize * 0.75;
+const narrow = /[\s.,:;'"`|!ijl/()[\]{}]/;
+
+/** Wide letters, and scripts whose signs fill a square. */
+const wide = /[MWmw@%\u0250-\uffff]/;
+
+/** A generous line width, because the fonts are not measured here. */
+function lineWidth(text: string, layer: Layer): number {
+  const type = typographyOf(layer);
+  const spacing = Number.parseFloat(type.letterSpacing) || 0;
+  const shown = type.transform === "none" ? text : text.toUpperCase();
+
+  const ems = Array.from(shown).reduce((sum, letter) => {
+    if (wide.test(letter)) return sum + 1.1;
+
+    if (narrow.test(letter)) return sum + 0.4;
+
+    return sum + (letter === letter.toLowerCase() ? 0.7 : 0.85);
+  }, 0);
+
+  const track = type.letterSpacing.endsWith("%") ? (spacing / 100) * layer.fontSize : spacing;
+
+  return ems * layer.fontSize + Math.max(0, track) * shown.length;
+}
+
+function lineHeightOf(layer: Layer): number {
+  const { lineHeight } = typographyOf(layer);
+  const leading = Number.parseFloat(lineHeight);
+
+  if (lineHeight === "auto") return automaticLineHeight(layer.fontSize);
+
+  if (lineHeight.endsWith("px")) return leading;
+
+  return layer.fontSize * (lineHeight.endsWith("%") ? leading / 100 : leading);
+}
+
+/** Whether a clamped text could show more lines in its box than it may. */
+export function showsClampedLines(scene: Scene, node: Layer): boolean {
+  const layer = measured(scene, node);
+  const { lines } = typographyOf(layer);
+  const paragraphs = layer.text.split("\n");
+  const width = layer.width - insetSum(layer, "width");
+  const height = layer.height - insetSum(layer, "height");
+
+  return (
+    height > lines * lineHeightOf(layer) + slack &&
+    (paragraphs.length > lines || paragraphs.some((line) => lineWidth(line, layer) > width))
+  );
+}
 
 function textSize(layer: Layer, side: Side, width: number): number {
   const type = typographyOf(layer);
@@ -62,25 +108,15 @@ function textSize(layer: Layer, side: Side, width: number): number {
     const parts =
       layer.textWrap === "none" ? lines : layer.keepWords === true ? layer.text.split(/\s+/) : [];
 
-    return Math.max(0, ...parts.map((part) => lineWidth(part, layer.fontSize)));
+    return Math.max(0, ...parts.map((part) => lineWidth(part, layer)));
   }
 
-  const leading = Number.parseFloat(type.lineHeight);
-
-  const lineHeight =
-    type.lineHeight === "auto"
-      ? automaticLineHeight(layer.fontSize)
-      : type.lineHeight.endsWith("px")
-        ? leading
-        : layer.fontSize * (type.lineHeight.endsWith("%") ? leading / 100 : leading);
-
   const count = lines.reduce(
-    (sum, line) =>
-      sum + Math.max(1, Math.ceil(lineWidth(line, layer.fontSize) / Math.max(1, width))),
+    (sum, line) => sum + Math.max(1, Math.ceil(lineWidth(line, layer) / Math.max(1, width))),
     0,
   );
 
-  return lineHeight * (type.overflow === "clamp" ? Math.min(type.lines, count) : count);
+  return lineHeightOf(layer) * (type.overflow === "clamp" ? Math.min(type.lines, count) : count);
 }
 
 /** The most room that a layer's content can claim before a browser lets it shrink. */
