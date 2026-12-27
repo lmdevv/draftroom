@@ -18,13 +18,17 @@ import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 
 export {
   applyTextEdit,
+  readRangePaint,
   sliceTextRuns,
   replaceTextRange,
   validTextRuns,
   SafeUrl,
   segmentText,
   styleRange,
+  styleRangePaint,
   TextRun,
+  type SelectedRangePaint,
+  type TextRangePaint,
   type TextStylePatch,
 } from "./rich-text.ts";
 
@@ -659,7 +663,13 @@ export {
   type RequiredLayerField,
 } from "./collab-schema.ts";
 
-export { fillIds } from "./collab-fills.ts";
+export {
+  fillIds,
+  reconcileFillNames,
+  samePaint,
+  type NamedFill,
+  type NamedFills,
+} from "./collab-fills.ts";
 
 export { renameFills, type FillRenames } from "./collab-fill-names.ts";
 

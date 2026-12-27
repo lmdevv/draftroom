@@ -3,6 +3,7 @@ import { LayerId, newLayer, sampleGradientAt } from "@draftroom/core";
 import { changeStack } from "./fill-stack.ts";
 import {
   addStop,
+  appendSampledStop,
   changeFill,
   distributeStops,
   isGradient,
@@ -295,4 +296,75 @@ test("an added fill is an opaque copy of the top color", () => {
 
   const gradient = { ...layer, fill: changeFill("#ff0000", "linear") };
   expect(changeStack(gradient, { kind: "add" })?.patch.fillStack?.above[0]?.fill).toBe("#ff0000");
+});
+
+test("appendSampledStop turns a solid into a linear gradient and appends evenly spread stops", () => {
+  const first = appendSampledStop("#112233", "#aa0000");
+
+  expect(first).toEqual({
+    kind: "linear",
+    angle: 180,
+    mix: "oklab",
+    stops: [
+      { position: 0, color: "#112233", opacity: 1 },
+      { position: 100, color: "#aa0000", opacity: 1 },
+    ],
+  });
+
+  if (first === undefined) throw new Error("Expected gradient");
+  const second = appendSampledStop(first, "#00bb00");
+  expect(second).toEqual({
+    kind: "linear",
+    angle: 180,
+    mix: "oklab",
+    stops: [
+      { position: 0, color: "#112233", opacity: 1 },
+      { position: 50, color: "#aa0000", opacity: 1 },
+      { position: 100, color: "#00bb00", opacity: 1 },
+    ],
+  });
+
+  if (second === undefined) throw new Error("Expected gradient");
+  const third = appendSampledStop(second, "#0000cc");
+  expect(third?.stops).toEqual([
+    { position: 0, color: "#112233", opacity: 1 },
+    { position: 33.33, color: "#aa0000", opacity: 1 },
+    { position: 66.67, color: "#00bb00", opacity: 1 },
+    { position: 100, color: "#0000cc", opacity: 1 },
+  ]);
+
+  // Radial and conic gradients keep their kind and geometry while appending at the end.
+  const radial: Gradient = {
+    kind: "radial",
+    x: 40,
+    y: 60,
+    radius: { x: 30, y: 45 },
+    mix: "oklch",
+    stops: [
+      { position: 0, color: "#ff0000", opacity: 1, hint: 25 },
+      { position: 100, color: "#0000ff", opacity: 0.5 },
+    ],
+  };
+
+  const extended = appendSampledStop(radial, "#00ff00");
+  expect(extended).toEqual({
+    kind: "radial",
+    x: 40,
+    y: 60,
+    radius: { x: 30, y: 45 },
+    mix: "oklch",
+    stops: [
+      { position: 0, color: "#ff0000", opacity: 1 },
+      { position: 50, color: "#0000ff", opacity: 0.5 },
+      { position: 100, color: "#00ff00", opacity: 1 },
+    ],
+  });
+
+  // Image fills are not converted.
+  expect(
+    appendSampledStop(
+      { kind: "image", src: "data:image/png;base64,AA==", width: 10, height: 10, fit: "cover" },
+      "#ff0000",
+    ),
+  ).toBeUndefined();
 });

@@ -1,7 +1,7 @@
 import { orderedFills, paintEditsAt, paintLayer, paintRow, primaryIndex } from "./fill-stack.ts";
 import "./eyedropper.css";
 import { Effect, Fiber, Predicate } from "effect";
-import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pipette } from "lucide-react";
 import {
   isShaderFill,
@@ -11,13 +11,18 @@ import {
   type Color,
   type Layer,
   type LayerId,
-  type Patch,
   type PaintChannel,
+  type Patch,
   type Point,
   type Sheet,
 } from "@draftroom/core";
+import {
+  resolveSampleTargets,
+  sampleTargetNotice,
+  type SampleTarget,
+} from "./eyedropper-targets.ts";
 import type { Scene } from "./geometry.ts";
-import { isGradient, addStop } from "./gradients.ts";
+import { appendSampledStop, isGradient } from "./gradients.ts";
 import { layersAt } from "./layer-picker.tsx";
 import { sampleSurface } from "./raster.ts";
 import { session } from "./session.ts";
@@ -30,7 +35,7 @@ import {
 } from "./shader-palette.ts";
 import { shaderDataUrl } from "./shader-render.ts";
 
-export type SampleTarget = PaintChannel | "clipboard";
+export type { SampleTarget };
 
 export interface SampleRequest {
   readonly sheet: Sheet;
@@ -63,7 +68,17 @@ function atPixel(image: ImageData, rect: DOMRect, point: Point) {
   return { x, y, hex };
 }
 
-function Loupe({ image, point, rect }: { image: ImageData; point: Point; rect: DOMRect }) {
+function Loupe({
+  image,
+  point,
+  rect,
+  shiftHint,
+}: {
+  image: ImageData;
+  point: Point;
+  rect: DOMRect;
+  shiftHint?: string | undefined;
+}) {
   const preview = useRef<HTMLCanvasElement>(null);
   const pixel = atPixel(image, rect, point);
   const x = pixel?.x;
@@ -77,8 +92,9 @@ function Loupe({ image, point, rect }: { image: ImageData; point: Point; rect: D
   }, [image, x, y]);
 
   if (pixel === undefined) return null;
+  const height = shiftHint === undefined ? 159 : 182;
   const left = point.x + (point.x + 134 > rect.width ? -134 : 18);
-  const top = point.y + (point.y + 159 > rect.height ? -159 : 18);
+  const top = point.y + (point.y + height > rect.height ? -height : 18);
 
   return (
     <div className="loupe" style={{ left, top }}>
@@ -89,6 +105,7 @@ function Loupe({ image, point, rect }: { image: ImageData; point: Point; rect: D
         <span style={{ background: pixel.hex }} />
         {pixel.hex}
       </div>
+      {shiftHint !== undefined ? <div className="sample-shift-hint">{shiftHint}</div> : null}
     </div>
   );
 }
@@ -158,9 +175,20 @@ function colorEdits(
   return edits;
 }
 
-export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismiss: () => void }) {
+export function Eyedropper({
+  request,
+  sheet,
+  dismiss,
+}: {
+  request: SampleRequest;
+  sheet: Sheet;
+  dismiss: () => void;
+}) {
   const { rect, scene, camera, background, target } = request;
   const dialog = useRef<HTMLDialogElement>(null);
+  const expectedTargets = useRef<readonly Layer[]>(request.layers);
+  const closed = useRef(false);
+  const mergeKey = useRef("eyedropper:" + crypto.randomUUID());
   const [image, setImage] = useState<ImageData>();
 
   const [point, setPoint] = useState<Point>({
@@ -168,7 +196,22 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
     y: Math.floor(rect.height / 2),
   });
 
+  const targetIds = useMemo(
+    () => new Set(request.layers.map((layer) => layer.id)),
+    [request.layers],
+  );
+
   const cancel = useEffectEvent(dismiss);
+
+  function closeWithNotice(message: string) {
+    if (closed.current) return;
+    closed.current = true;
+    dismiss();
+    session.reportNotice(message);
+  }
+
+  const reportTargetProblem = useEffectEvent((message: string) => closeWithNotice(message));
+
   useLayoutEffect(() => {
     const element = dialog.current;
 
@@ -202,22 +245,105 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
     };
   }, [scene, rect, camera, background]);
 
+  useEffect(() => {
+    if (closed.current || request.onPick !== undefined || target === "clipboard") return;
+    const check = resolveSampleTargets(sheet, expectedTargets.current, target, request.fillIndex);
+
+    if (!check.ok) reportTargetProblem(sampleTargetNotice(check.reason));
+  }, [sheet, request.onPick, request.fillIndex, target]);
+
   function local(event: { clientX: number; clientY: number }) {
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
-  const index = target === "fill" ? paintRow(request.layers, request.fillIndex) : undefined;
+  const liveLayers = useMemo(
+    () => sheet.layers.filter((layer) => targetIds.has(layer.id)),
+    [sheet.layers, targetIds],
+  );
+
+  const index = target === "fill" ? paintRow(liveLayers, request.fillIndex) : undefined;
 
   // The color picker takes one color, for whatever paint it edits.
   const ownFill = target === "fill" && request.onPick === undefined;
-  const shaders = ownFill ? sampledShaders(request.layers, index) : [];
+  const shaders = ownFill ? sampledShaders(liveLayers, index) : [];
 
-  const canAdd =
-    ownFill && request.layers.some((layer) => isGradient(paintLayer(layer, index).fill));
+  const hasGradientTarget =
+    ownFill &&
+    liveLayers.some((layer) => layer.group !== true && isGradient(paintLayer(layer, index).fill));
+
+  const hasSolidTarget =
+    ownFill &&
+    liveLayers.some(
+      (layer) => layer.group !== true && Predicate.isString(paintLayer(layer, index).fill),
+    );
+
+  const canAdd = hasGradientTarget || hasSolidTarget;
+
+  const loupeShiftHint = !canAdd
+    ? undefined
+    : hasGradientTarget
+      ? "Shift: add stop"
+      : "Shift: gradient";
 
   function pick(at: Point, shift: boolean) {
-    if (image === undefined) return;
+    if (closed.current || image === undefined) return;
     const pixel = atPixel(image, rect, at);
+    const keepSampling = shift && canAdd;
+
+    if (keepSampling) {
+      if (!pixel) {
+        closed.current = true;
+        dismiss();
+
+        return;
+      }
+
+      const beforeSheet = session.get().sheet;
+
+      const check = resolveSampleTargets(
+        beforeSheet,
+        expectedTargets.current,
+        target,
+        request.fillIndex,
+      );
+
+      if (!check.ok) {
+        closeWithNotice(sampleTargetNotice(check.reason));
+
+        return;
+      }
+
+      const color = pixel.hex.toLowerCase();
+      const currentIndex = paintRow(check.layers, request.fillIndex);
+
+      const changes = paintEditsAt(check.layers, currentIndex, (layers) => {
+        const edits = new Map<LayerId, Patch>();
+
+        for (const { id, fill, group } of layers) {
+          if (group === true) continue;
+          const next = appendSampledStop(fill, color);
+
+          if (next !== undefined) edits.set(id, { fill: next, fillEnabled: true });
+        }
+
+        return edits;
+      });
+
+      if (changes.size > 0) {
+        session.dispatch(
+          { kind: "change", edits: changes },
+          { merge: { key: mergeKey.current, session: true } },
+        );
+        const afterSheet = session.get().sheet;
+
+        if (afterSheet !== beforeSheet) {
+          expectedTargets.current = afterSheet.layers.filter((layer) => targetIds.has(layer.id));
+        }
+      }
+
+      return;
+    }
+
     // The dialog covers the layers for hit testing.
     dialog.current?.close();
 
@@ -226,11 +352,13 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
         ? undefined
         : paletteSource(request.stage, scene, { x: at.x + rect.left, y: at.y + rect.top });
 
+    closed.current = true;
     dismiss();
 
-    if (!pixel || session.get().sheet !== request.sheet) return;
+    if (!pixel) return;
 
     if (request.onPick !== undefined) {
+      if (session.get().sheet !== request.sheet) return;
       request.onPick(pixel.hex.toLowerCase());
 
       return;
@@ -238,6 +366,19 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
 
     if (target === "clipboard") {
       void session.copyColor(pixel.hex);
+
+      return;
+    }
+
+    const check = resolveSampleTargets(
+      session.get().sheet,
+      expectedTargets.current,
+      target,
+      request.fillIndex,
+    );
+
+    if (!check.ok) {
+      session.reportNotice(sampleTargetNotice(check.reason));
 
       return;
     }
@@ -250,26 +391,11 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
       return;
     }
 
-    const changes = paintEditsAt(request.layers, index, (layers) => {
-      if (!shift || !canAdd) return colorEdits(layers, target, color);
-      const edits = new Map<LayerId, Patch>();
+    const currentIndex = target === "fill" ? paintRow(check.layers, request.fillIndex) : undefined;
 
-      for (const { id, fill } of layers) {
-        if (isGradient(fill))
-          edits.set(id, {
-            fill: {
-              ...fill,
-              stops: addStop(
-                fill.stops,
-                fill.mix === undefined ? { sample: color } : { sample: color, mix: fill.mix },
-              ),
-            },
-            fillEnabled: true,
-          });
-      }
-
-      return edits;
-    });
+    const changes = paintEditsAt(check.layers, currentIndex, (layers) =>
+      colorEdits(layers, target, color),
+    );
 
     if (changes.size > 0) session.dispatch({ kind: "change", edits: changes });
   }
@@ -303,13 +429,22 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
         }}
         onPointerMove={(e) => setPoint(local(e))}
         onClick={(e) => pick(e.detail === 0 ? point : local(e), e.shiftKey)}
-        onKeyDown={(e) => nudge(e.key)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            pick(point, e.shiftKey);
+          } else {
+            nudge(e.key);
+          }
+        }}
       />
       <div
         className="sample-region"
         style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}
       >
-        {image !== undefined ? <Loupe image={image} rect={rect} point={point} /> : null}
+        {image !== undefined ? (
+          <Loupe image={image} rect={rect} point={point} shiftHint={loupeShiftHint} />
+        ) : null}
         <div
           className="sample-hint"
           style={point.y > rect.height - 80 ? { top: 20, bottom: "auto" } : undefined}
@@ -320,7 +455,11 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
             : shaders.length > 0
               ? "Click a picture or shader for its colors, or anything else for one color"
               : prompts[target]}
-          {canAdd ? <span>Shift + click adds a stop</span> : null}
+          {canAdd ? (
+            <span>
+              {hasGradientTarget ? "Shift + click adds stops" : "Shift + click builds a gradient"}
+            </span>
+          ) : null}
           <kbd>Esc</kbd>
         </div>
       </div>

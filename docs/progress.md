@@ -822,6 +822,16 @@ Known gaps: the picker for selected text does not change its opacity, and shader
 
 Tests: [paints](../apps/editor/e2e/color-picker-paints.spec.ts), [text](../apps/editor/e2e/color-picker-text.spec.ts), [two people](../apps/editor/e2e/color-picker-room.spec.ts), [shaders](../apps/editor/e2e/color-picker-shaders.spec.ts) and [the token window](../apps/editor/e2e/theme-tab-window.spec.ts).
 
+## Paint order and sampling several colors
+
+Fill, shadow and filter rows share one drag handle with a landing line. Escape cancels a drag, and the arrow keys move a row from its handle. A fill keeps its opacity, blend mode, visibility and token link, and an open color picker stays with it. Outside a room the editor names fills with the same matching that rooms use.
+
+Holding Shift with the eyedropper adds colors to a gradient until a plain click or Escape. Someone else's change to another layer does not end it. A change to the layer that is being painted does, with a notice. The canvas keeps a color picked in the token window until the window saves or is discarded. Characters selected in a text have their own color opacity.
+
+Shadows have no names in the file, so moving a shadow still closes its color picker. A comparison with Paper is pending.
+
+Tests: [paint-order-and-dropper.spec.ts](../apps/editor/e2e/paint-order-and-dropper.spec.ts), [fill-order-room.spec.ts](../apps/editor/e2e/fill-order-room.spec.ts), [fill-ids.test.ts](../apps/editor/src/fill-ids.test.ts) and [eyedropper-targets.test.ts](../apps/editor/src/eyedropper-targets.test.ts).
+
 ## Next
 
 All 166 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

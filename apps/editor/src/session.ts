@@ -142,10 +142,12 @@ const ROOM_FILE_SWITCH_NOTICE =
 /** Quick repeats of the same edit, such as nudges, share one undo step. */
 const mergeWindowMs = 1000;
 
+type MergeOption = string | { readonly key: string; readonly session: true };
+
 type HistoryMark = {
   /** Layers selected when this state was left, restored with it. */
   readonly selection: readonly LayerId[];
-  readonly merge?: { readonly key: string; readonly at: number };
+  readonly merge?: { readonly key: string; readonly at: number; readonly session?: true };
 };
 
 type HistoryEntry = HistoryMark &
@@ -181,20 +183,25 @@ function shownLayers(sheet: Sheet, scene?: Scene): Shown {
   return () => (measured ??= measure(sheet)).byId;
 }
 
-function mark(merge: string | undefined): HistoryMark {
-  return merge === undefined
-    ? { selection: selected }
-    : { selection: selected, merge: { key: merge, at: Date.now() } };
+function mark(merge: MergeOption | undefined): HistoryMark {
+  if (merge === undefined) return { selection: selected };
+
+  if (Predicate.isString(merge))
+    return { selection: selected, merge: { key: merge, at: Date.now() } };
+
+  return { selection: selected, merge: { key: merge.key, at: Date.now(), session: true } };
 }
 
-/** The newest entry when it belongs to the same burst of edits. Undo and redo end a burst. */
-function burst(current: State, merge: string | undefined): HistoryEntry | undefined {
+/** The newest entry when it belongs to the same burst or gesture. Undo and redo end it. */
+function burst(current: State, merge: MergeOption | undefined): HistoryEntry | undefined {
+  if (merge === undefined) return undefined;
   const last = current.past.at(-1);
+  const key = Predicate.isString(merge) ? merge : merge.key;
+  const persistent = !Predicate.isString(merge) && merge.session;
 
-  return merge !== undefined &&
-    last?.merge?.key === merge &&
+  return last?.merge?.key === key &&
     current.future.length === 0 &&
-    Date.now() - last.merge.at < mergeWindowMs
+    (persistent || Date.now() - last.merge.at < mergeWindowMs)
     ? last
     : undefined;
 }
@@ -404,7 +411,7 @@ function record(
   design: DesignFile,
   fileChange = false,
   syncFrom?: Replica | null,
-  merge?: string,
+  merge?: MergeOption,
 ) {
   if (fileChange) {
     if (collab.isCollaborative()) {
@@ -527,7 +534,7 @@ function record(
 
 type Replacement = {
   readonly syncFrom?: Replica | null | undefined;
-  readonly merge?: string | undefined;
+  readonly merge?: MergeOption | undefined;
   readonly shown?: Shown;
 };
 
@@ -2161,7 +2168,7 @@ export const session = {
    */
   dispatch: (
     command: Command,
-    { merge, scene }: { readonly merge?: string; readonly scene?: Scene | undefined } = {},
+    { merge, scene }: { readonly merge?: MergeOption; readonly scene?: Scene | undefined } = {},
   ) =>
     Effect.runSync(
       SubscriptionRef.updateEffect(state, (current) => {
