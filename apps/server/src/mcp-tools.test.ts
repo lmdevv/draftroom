@@ -8,6 +8,7 @@ import {
   designToReplica,
   diffReplica,
   EditCall,
+  LayerExports,
   LayerId,
   newLayer,
   normalizeReplica,
@@ -18,6 +19,7 @@ import {
   typeStyleOf,
   type DesignFile,
   type Layer,
+  type LayerExport,
 } from "@draftroom/core";
 import {
   BrowserRequired,
@@ -198,6 +200,62 @@ describe("remote edits after the room normalizes them", () => {
     assert.strictEqual(label.fontSize, 9);
     assert.strictEqual(label.text, "Mine");
     assert.strictEqual(layerIn(design, "label").text, "Theirs");
+  });
+
+  it("reads and updates saved layer exports, propagating main exports and keeping instance overrides", async () => {
+    const mainRows: readonly LayerExport[] = [
+      { format: "png", size: { kind: "scale", value: 2 }, suffix: "@2x", colorSpace: "srgb" },
+      { format: "pdf", quality: "high" },
+    ];
+
+    const instanceRows: readonly LayerExport[] = [
+      { format: "webp", size: { kind: "width", pixels: 512 }, suffix: "-thumb" },
+    ];
+
+    const { design, info } = await Effect.runPromise(
+      Effect.gen(function* () {
+        let current = yield* fixture;
+        current = yield* edit(current, "set_exports", {
+          updates: [{ nodeIds: ["pill"], exports: mainRows }],
+        });
+        current = yield* edit(current, "set_exports", {
+          updates: [{ nodeIds: ["copy"], exports: instanceRows }],
+        });
+
+        const readCall = yield* decodeRead({
+          name: "get_node_info",
+          arguments: { nodeIds: ["pill", "copy"] },
+        });
+
+        assert(readCall.name !== "list_comment_threads" && readCall.name !== "get_comment_thread");
+        const nodeInfo = yield* executeServerReadTool(readCall, current);
+
+        return { design: current, info: nodeInfo };
+      }),
+    );
+
+    assert.deepEqual(layerIn(design, "pill").exports, mainRows);
+    assert.deepEqual(layerIn(design, "copy").exports, instanceRows);
+
+    const decodedNodes = Schema.decodeUnknownSync(
+      Schema.Array(Schema.Struct({ exports: Schema.optionalKey(LayerExports) })),
+    )(info.data.nodes);
+
+    assert.deepEqual(decodedNodes[0]?.exports, mainRows);
+    assert.deepEqual(decodedNodes[1]?.exports, instanceRows);
+
+    const afterReset = await Effect.runPromise(
+      edit(design, "reset_overrides", { nodeIds: ["copy"], keys: ["exports"] }),
+    );
+
+    assert.deepEqual(layerIn(afterReset, "copy").exports, mainRows);
+
+    const cleared = await Effect.runPromise(
+      edit(afterReset, "set_exports", { updates: [{ nodeIds: ["pill"], exports: [] }] }),
+    );
+
+    assert.deepEqual(layerIn(cleared, "pill").exports, []);
+    assert.deepEqual(layerIn(cleared, "copy").exports, []);
   });
 });
 

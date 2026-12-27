@@ -1,5 +1,6 @@
 import { Schema } from "effect";
 import { CommentStatus, CommentThreadId } from "./comments.ts";
+import { LayerExports } from "./exports.ts";
 import {
   ColorToken,
   ComponentId,
@@ -277,6 +278,8 @@ const rename = Schema.Struct({ nodeId: LayerId, name: Schema.NonEmptyString });
 
 const styleUpdate = Schema.Struct({ ...nodes, styles });
 
+const exportUpdate = Schema.Struct({ ...nodes, exports: LayerExports });
+
 function tokenSchemas<const Kind extends string, Id extends Schema.Top, Value extends Schema.Top>(
   family: Kind,
   { id, name, value }: { id: Id; name: typeof ColorToken.fields.name; value: Value },
@@ -348,7 +351,7 @@ const propUpdate = Schema.Struct({
   ),
 });
 
-const overrideKey = Schema.Literals(["text", "hidden", "opacity", "fill", "typography"]);
+const overrideKey = Schema.Literals(["text", "hidden", "opacity", "fill", "typography", "exports"]);
 
 const resetOverrides = Schema.Struct({
   nodeIds: boundedNodeIds(100),
@@ -517,6 +520,11 @@ export const editTools = [
     "update_styles",
     "Apply pixel size, position, borderRadius (one to four pixel values), individual corner radii, opacity, sRGB hex or Display P3 colors, and typography (fontFamily, fontSize, fontWeight, fontStyle, fontOpticalSizing, fontVariationSettings, fontFeatureSettings, lineHeight, textDecoration, textDecorationColor, textDecorationThickness, textUnderlineOffset, textDecorationStyle) to editable nodes. lineHeight normal is automatic. On text, textWrap (wrap, nowrap, pretty, balance), wordBreak (normal, keep-all) and alignContent (start, center, end) set line wrapping, whole words and vertical position. boxShadow takes a pixel shadow list. A filter that starts with drop-shadow() gives the layer drop shadows in place of its outer box shadows, and a filter without one removes its drop shadows.",
     Schema.Struct({ updates: Schema.NonEmptyArray(styleUpdate) }),
+  ),
+  tool(
+    "set_exports",
+    "Replace the saved export rows on one or more editable layers in one undo step. Pass an empty exports array to clear saved exports.",
+    Schema.Struct({ updates: Schema.NonEmptyArray(exportUpdate) }),
   ),
   tool(
     "move_nodes",

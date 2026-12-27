@@ -2297,6 +2297,22 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
       break;
     }
 
+    case "set_exports": {
+      const edits = new Map<LayerId, Patch>();
+
+      for (const { nodeIds, exports } of call.arguments.updates) {
+        for (const id of nodeIds) {
+          yield* lookup(id);
+          edits.set(id, { exports });
+        }
+      }
+
+      commands = [{ kind: "change", edits }];
+      changed = [...edits.keys()];
+      removed = [];
+      break;
+    }
+
     case "set_shader_fill": {
       const batch = yield* planServerShaderFill(call.arguments, sheet);
       commands = batch.commands;
