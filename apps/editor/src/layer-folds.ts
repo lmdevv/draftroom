@@ -1,5 +1,5 @@
 import type { LayerId, PageId } from "@draftroom/core";
-import type { Scene } from "./geometry.ts";
+import { ancestry, type Scene } from "./geometry.ts";
 
 /** Per-page sets of folded parent layer IDs in the layer tree. */
 export type FoldState = ReadonlyMap<PageId, ReadonlySet<LayerId>>;
@@ -8,6 +8,12 @@ type FoldAction =
   | { readonly kind: "toggle"; readonly page: PageId; readonly id: LayerId }
   | { readonly kind: "collapse"; readonly page: PageId; readonly scene: Scene }
   | { readonly kind: "expand"; readonly page: PageId }
+  | {
+      readonly kind: "reveal";
+      readonly page: PageId;
+      readonly scene: Scene;
+      readonly ids: ReadonlySet<LayerId>;
+    }
   | { readonly kind: "reset" };
 
 /** Updates per-page layer fold state without mutating existing maps or sets. */
@@ -15,7 +21,8 @@ export function foldLayers(state: FoldState, action: FoldAction): FoldState {
   if (action.kind === "reset") return state.size === 0 ? state : new Map();
 
   const current = state.get(action.page);
-  const folded = new Set(action.kind === "toggle" ? current : undefined);
+  const keeps = action.kind === "toggle" || action.kind === "reveal";
+  const folded = new Set(keeps ? current : undefined);
 
   switch (action.kind) {
     case "toggle":
@@ -29,6 +36,16 @@ export function foldLayers(state: FoldState, action: FoldAction): FoldState {
 
       break;
     case "expand":
+      break;
+    case "reveal":
+      for (const id of action.ids) {
+        for (const { id: parent } of ancestry(
+          action.scene,
+          action.scene.byId.get(id)?.parent ?? null,
+        ))
+          folded.delete(parent);
+      }
+
       break;
   }
 

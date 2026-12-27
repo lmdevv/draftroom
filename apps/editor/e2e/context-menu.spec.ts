@@ -355,8 +355,14 @@ test("copy formats and pictures of several layers", async ({ page, context }) =>
   await page.evaluate(() => navigator.clipboard.writeText("just words"));
   await rightClickEmpty(page);
   await pick(page, "Paste");
+  await expect(rows).toHaveCount(6);
+  await expect(button(page, "just words")).toHaveAttribute("aria-pressed", "true");
+
+  await page.evaluate(() => navigator.clipboard.writeText(" "));
+  await rightClickEmpty(page);
+  await pick(page, "Paste");
   await expect(status).toHaveText("Nothing to paste.");
-  await expect(rows).toHaveCount(5);
+  await expect(rows).toHaveCount(6);
 });
 
 test("rows in Layers open the same menu", async ({ page }) => {
@@ -366,9 +372,13 @@ test("rows in Layers open the same menu", async ({ page }) => {
   await expectSelected(page, "Seat");
   await expectItems(page, "Layer menu", [...oneLayer, "Collapse all"]);
   await pick(page, "Collapse all");
+  await expect(button(page, "Seat")).toBeVisible();
+  await page.keyboard.press("Shift+Escape");
+  await page.keyboard.press("Alt+l");
   await expect(button(page, "Seat")).toHaveCount(0);
 
   await button(page, "Expand all layers").click();
+  await button(page, "Seat").click();
   await button(page, "Berth").click({ modifiers: ["ControlOrMeta"] });
   await button(page, "Seat").click({ button: "right" });
   await expectSelected(page, "Seat", "Berth");

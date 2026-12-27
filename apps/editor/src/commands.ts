@@ -471,7 +471,12 @@ const otherKeys = [
   { id: "text-bold", label: "Bold", group: "Text", keys: ["Mod+b"] },
   { id: "text-italic", label: "Italic", group: "Text", keys: ["Mod+i"] },
   { id: "text-underline", label: "Underline", group: "Text", keys: ["Mod+u"] },
-  { id: "text-strike", label: "Strikethrough", group: "Text", keys: ["Mod+Shift+s"] },
+  {
+    id: "text-strike",
+    label: "Strikethrough",
+    group: "Text",
+    keys: ["Mod+Shift+s", "Mod+Shift+x"],
+  },
   { id: "text-left", label: "Align text left", group: "Text", keys: ["Mod+Alt+l"] },
   { id: "text-center", label: "Align text center", group: "Text", keys: ["Mod+Alt+t"] },
   { id: "text-right", label: "Align text right", group: "Text", keys: ["Mod+Alt+r"] },

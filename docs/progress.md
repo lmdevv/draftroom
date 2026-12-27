@@ -722,6 +722,10 @@ Pasted copies now land where Paper puts them: on the original, in the middle of 
 
 Words pasted from another app become one text layer in the middle of the view. Words copied from a web page lose its colors and sizes, unless the copy also has boxes, pictures or tables. Padding and gap handles stay under the pointer, and Shift stops them at multiples of 8. The [comparison](comparisons/2026-12-27-pasting-fitting-and-nesting.md) lists the measurements, including fitting, filling, wrapping, alignment and dragging into frames, which already matched. Tests cover [pasting](../apps/editor/e2e/paste.spec.ts) and [the handles](../apps/editor/e2e/gap-padding-handles.spec.ts).
 
+The open text editor has its own undo: one step per burst of typing or per format. Leaving it makes one step in the file. Pasted words take the style of the text that was selected last. A pasted or dropped picture arrives at the size it has on the screen, so 160 × 90 pixels become 80 × 45 on a 2x display. The [comparison](comparisons/2026-12-27-text-editing-and-pictures.md) has the measurements. Tests cover [text undo](../apps/editor/e2e/rich-text.spec.ts) and [pictures](../apps/editor/e2e/paste.spec.ts).
+
+Selecting a layer opens the layer list as far as that layer, and **Collapse all** keeps the selected branch open. Each page remembers its selection. Dashed lines show the sides a selected layer is pinned to. Page dividers can be dragged and duplicated, and the page list folds. The [comparison](comparisons/2026-12-27-layer-list-and-pages.md) has the measurements. Tests cover [the layer list](../apps/editor/e2e/folding.spec.ts), [pages](../apps/editor/e2e/pages.spec.ts) and [pins](../apps/editor/e2e/flow.spec.ts).
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

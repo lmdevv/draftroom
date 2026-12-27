@@ -18,18 +18,35 @@ import {
   type Typography,
 } from "@draftroom/core";
 import { Equal, Option, Predicate, Schema } from "effect";
-import { Bold, Italic, Strikethrough, Underline, Link2, Check } from "lucide-react";
 import {
+  Bold,
+  Italic,
+  Strikethrough,
+  Underline,
+  Link2,
+  Check,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
   type ClipboardEvent,
   type FocusEvent,
+  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { hasStack } from "./stack-style.ts";
 import { typingShift } from "./sizing.ts";
+import {
+  emptyTextHistory,
+  noteTextEdit,
+  stepText,
+  type TextEdit,
+  type TextState,
+} from "./text-history.ts";
 import { boldWeight, copyStyle, isBold, runStyle, typeStyle } from "./typography.ts";
 import "./rich-text.css";
 
@@ -79,11 +96,16 @@ const readClipboard = Schema.decodeOption(Schema.fromJsonString(clipboard));
 const validUrl = Schema.is(SafeUrl);
 
 const toggles = [
-  { name: "Bold", icon: Bold, code: "KeyB", shift: false },
-  { name: "Italic", icon: Italic, code: "KeyI", shift: false },
-  { name: "Underline", icon: Underline, code: "KeyU", shift: false },
-  { name: "Strikethrough", icon: Strikethrough, code: "KeyS", shift: true },
-] as const;
+  { name: "Bold", icon: Bold, codes: ["KeyB"], shift: false },
+  { name: "Italic", icon: Italic, codes: ["KeyI"], shift: false },
+  { name: "Underline", icon: Underline, codes: ["KeyU"], shift: false },
+  { name: "Strikethrough", icon: Strikethrough, codes: ["KeyS", "KeyX"], shift: true },
+] as const satisfies readonly {
+  readonly name: string;
+  readonly icon: LucideIcon;
+  readonly codes: readonly string[];
+  readonly shift: boolean;
+}[];
 
 type Toggle = (typeof toggles)[number]["name"];
 
@@ -95,6 +117,16 @@ function isScrollable(element: HTMLElement) {
 
 function selection(input: HTMLTextAreaElement) {
   return { start: input.selectionStart, end: input.selectionEnd };
+}
+
+/** Undo and redo keys. Undefined for any other key. */
+function historyStep(event: KeyboardEvent): "undo" | "redo" | undefined {
+  if (event.altKey || !(event.ctrlKey || event.metaKey)) return undefined;
+  const key = event.key.toLowerCase();
+
+  if (key === "z") return event.shiftKey ? "redo" : "undo";
+
+  return key === "y" && event.ctrlKey && !event.shiftKey ? "redo" : undefined;
 }
 
 /** The drawn size before zoom and rotation. */
@@ -128,6 +160,8 @@ export function InlineText({
   const [range, setRange] = useState({ start: 0, end: layer.text.length });
   const [weightDraft, setWeightDraft] = useState<RangeDraft | null>(null);
   const [linkDraft, setLinkDraft] = useState<RangeDraft | null>(null);
+  const history = useRef(emptyTextHistory);
+  const restored = useRef<TextState | null>(null);
   const { text, runs } = draft;
   const { start, end } = range;
   const type = typographyOf(layer);
@@ -172,6 +206,38 @@ export function InlineText({
     );
   }
 
+  function note(kind: TextEdit["kind"], caret: number) {
+    const before = { text, runs, start, end };
+    history.current = noteTextEdit(history.current, before, { kind, at: performance.now(), caret });
+  }
+
+  /** The open editor has steps of its own. The file gets one step for the whole edit. */
+  function step(direction: "undo" | "redo") {
+    const next = stepText(history.current, { text, runs, start, end }, direction === "redo");
+
+    if (next === undefined) return;
+    history.current = next.history;
+    restored.current = next.state;
+    setWeightDraft(null);
+    setDraft({ text: next.state.text, runs: next.state.runs });
+    setRange({ start: next.state.start, end: next.state.end });
+  }
+
+  const stepFromMenu = useEffectEvent((event: InputEvent) => {
+    if (event.inputType !== "historyUndo" && event.inputType !== "historyRedo") return;
+    event.preventDefault();
+    step(event.inputType === "historyUndo" ? "undo" : "redo");
+  });
+
+  // New text moves the caret to the end, so put the selection back after it is drawn.
+  useLayoutEffect(() => {
+    const state = restored.current;
+
+    if (state === null) return;
+    restored.current = null;
+    input.current?.setSelectionRange(state.start, state.end);
+  }, [draft]);
+
   useLayoutEffect(() => {
     const element = input.current?.closest<HTMLElement>("[data-id]");
 
@@ -199,7 +265,9 @@ export function InlineText({
         target.scrollTo(0, 0);
     };
 
+    const native = (event: InputEvent) => stepFromMenu(event);
     field.addEventListener("selectionchange", update);
+    field.addEventListener("beforeinput", native);
     document.addEventListener("scroll", keepPlace, true);
     field.focus();
     field.select();
@@ -207,6 +275,7 @@ export function InlineText({
 
     return () => {
       field.removeEventListener("selectionchange", update);
+      field.removeEventListener("beforeinput", native);
       document.removeEventListener("scroll", keepPlace, true);
     };
   }, []);
@@ -242,7 +311,8 @@ export function InlineText({
     };
   }, [visible, start, end]);
 
-  function format(patch: TextStylePatch) {
+  function format(patch: TextStylePatch, kind: TextEdit["kind"] = "other") {
+    note(kind, end);
     setDraft((current) => ({
       text: current.text,
       runs: styleRange(current.text, current.runs, start, end, patch),
@@ -298,6 +368,7 @@ export function InlineText({
 
   function replace(field: HTMLTextAreaElement, value: typeof clipboard.Type) {
     const { start: from, end: to } = selection(field);
+    note("other", from + value.text.length);
     field.setRangeText(value.text, from, to, "end");
     syncRange(field);
     setDraft({
@@ -370,6 +441,7 @@ export function InlineText({
             onSelect={(event) => syncRange(event.currentTarget)}
             onChange={(event) => {
               const field = event.currentTarget;
+              note("type", field.selectionStart);
               syncRange(field);
               setDraft({
                 text: field.value,
@@ -388,12 +460,18 @@ export function InlineText({
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
               const command = event.ctrlKey || event.metaKey;
+              const direction = historyStep(event);
 
               const shortcut = toggles.find(
-                (item) => item.code === event.code && item.shift === event.shiftKey,
+                (item) =>
+                  item.codes.some((code) => code === event.code) && item.shift === event.shiftKey,
               );
 
-              if (command && !event.altKey && visible && shortcut) {
+              if (direction !== undefined) {
+                event.preventDefault();
+                event.stopPropagation();
+                step(direction);
+              } else if (command && !event.altKey && visible && shortcut) {
                 event.preventDefault();
                 event.stopPropagation();
                 toggle(shortcut.name);
@@ -420,8 +498,16 @@ export function InlineText({
             onDoubleClick={(event) => event.stopPropagation()}
             onKeyDown={(event) => {
               event.stopPropagation();
+              const direction = historyStep(event);
 
-              if (event.key === "Escape") {
+              const typing =
+                (event.target instanceof HTMLInputElement && event.target.type !== "color") ||
+                event.target instanceof HTMLTextAreaElement;
+
+              if (direction !== undefined && !typing) {
+                event.preventDefault();
+                step(direction);
+              } else if (event.key === "Escape") {
                 event.preventDefault();
                 input.current?.focus();
               } else if (
@@ -460,7 +546,7 @@ export function InlineText({
                 setWeightDraft({ key, value: field.value });
 
                 if (field.validity.valid && Number.isInteger(field.valueAsNumber))
-                  format({ weight: field.valueAsNumber, bold: null });
+                  format({ weight: field.valueAsNumber, bold: null }, "weight");
               }}
               onBlur={() => setWeightDraft(null)}
               onKeyDown={(event) => {
@@ -475,7 +561,7 @@ export function InlineText({
               aria-label="Range color"
               title="Text color"
               value={toSrgbHex(color)}
-              onChange={(event) => format({ color: event.currentTarget.value })}
+              onChange={(event) => format({ color: event.currentTarget.value }, "color")}
             />
             <form
               onSubmit={(event) => {

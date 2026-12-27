@@ -678,7 +678,7 @@ const loadTokens = Effect.fn("document.importTokens")(function* (file: File) {
 });
 
 type ImageTarget =
-  | { kind: "add"; at: Point; fresh: () => LayerId }
+  | { kind: "add"; at: Point; density: number; fresh: () => LayerId }
   | { kind: "replace"; ids: readonly LayerId[]; index: number };
 
 /** Decode the batch before writing. A delayed file read must never land on a different revision. */
@@ -701,7 +701,16 @@ const placeImages = Effect.fn("document.images")(function* (
 
       const fill = yield* readImage(file);
 
-      return { kind: "raster", width: fill.width, height: fill.height, fill, name } as const;
+      // A picture has as many pixels as the screen, so a screenshot keeps the size it had there.
+      const density = target.kind === "add" ? Math.max(1, target.density) : 1;
+
+      return {
+        kind: "raster",
+        width: fill.width / density,
+        height: fill.height / density,
+        fill,
+        name,
+      } as const;
     }),
   );
 

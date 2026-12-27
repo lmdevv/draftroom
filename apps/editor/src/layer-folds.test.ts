@@ -129,6 +129,34 @@ describe("foldLayers", () => {
     assert.deepEqual(collapsed.get(pageA), new Set([real.id]));
   });
 
+  it("reveals the branch of a layer and leaves other branches closed", () => {
+    const outer = frame("outer");
+    const inner = frame("inner", outer.id);
+    const leaf = rect("leaf", inner.id);
+    const other = frame("other");
+    const scene = sceneOf([outer, inner, leaf, other, rect("other-leaf", other.id)]);
+    const closed = foldLayers(new Map(), { kind: "collapse", page: pageA, scene });
+
+    const shown = foldLayers(closed, {
+      kind: "reveal",
+      page: pageA,
+      scene,
+      ids: new Set([leaf.id, LayerId.make("missing")]),
+    });
+
+    assert.deepEqual(shown.get(pageA), new Set([other.id]));
+
+    // A selected parent stays closed itself.
+    const parent = foldLayers(closed, {
+      kind: "reveal",
+      page: pageA,
+      scene,
+      ids: new Set([inner.id]),
+    });
+
+    assert.deepEqual(parent.get(pageA), new Set([inner.id, other.id]));
+  });
+
   it("clears the page when collapsing a scene with no parents", () => {
     const emptyScene = sceneOf([frame("empty"), rect("leaf")]);
     const initial: FoldState = new Map();

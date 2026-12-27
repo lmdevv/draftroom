@@ -409,9 +409,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/selection.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-layer-list-and-pages.md"
       },
-      "notes": "https://paper.design/docs/support and https://paper.design/build-log describe a deep selection preference and selection-dependent hover. Swatches covers nested frames, groups, direct selection, additive double-click, Alt measurements, storage failures and reload. Draftroom places the toggle in the canvas inspector. Compare the exact selection scope and setting location in Paper."
+      "notes": "https://paper.design/docs/support and https://paper.design/build-log describe a deep selection preference and selection-dependent hover. Swatches covers nested frames, groups, direct selection, additive double-click, Alt measurements, storage failures and reload. Draftroom places the toggle in the canvas inspector. Compare the exact selection scope and setting location in Paper. Clicks with and without the modifier and the setting were compared with Paper. Hover measurements with the setting on were not."
     },
     {
       "id": "input.keyboard-shortcuts",
@@ -763,9 +763,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/folding.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-layer-list-and-pages.md"
       },
-      "notes": "Chromium covers repeated collapse, locked and nested branches, hidden selection markers, partial expansion, undo, page switches and reopening a file. https://paper.design/docs/support documents the shortcut. Compare selection cues, repeat behavior and per-page retention in Paper."
+      "notes": "Chromium covers repeated collapse, locked and nested branches, hidden selection markers, partial expansion, undo, page switches and reopening a file. https://paper.design/docs/support documents the shortcut. Compare selection cues, repeat behavior and per-page retention in Paper. Which branches close was compared with Paper. The selected branch stays open."
     },
     {
       "id": "documents.rename-layer",
@@ -829,9 +829,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/dashboard.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-layer-list-and-pages.md"
       },
-      "notes": "Harbor uses Pier as the local cover and checks it after switching files and reloading. The JSON design stays unchanged. apps/editor/e2e/pages.spec.ts covers page icons, dividers, moves and undo. Direct comparison remains pending. Reference https://paper.design/build-log."
+      "notes": "Harbor uses Pier as the local cover and checks it after switching files and reloading. The JSON design stays unchanged. apps/editor/e2e/pages.spec.ts covers page icons, dividers, moves and undo. Reference https://paper.design/build-log. Dividers and the page menu were compared with Paper. Covers were not."
     },
     {
       "id": "text.inline-editing",
@@ -846,9 +846,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/editor.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-text-editing-and-pictures.md"
       },
-      "notes": ""
+      "notes": "The open editor has its own undo steps, one per burst of typing or format. Pasting inside the text was not compared with Paper."
     },
     {
       "id": "text.typography-controls",
@@ -897,9 +897,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/rich-text.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-text-editing-and-pictures.md"
       },
-      "notes": "Inline rich-text ranges support bold, italic, numeric weight, underline, strikethrough, color and validated https/http/mailto links via an inline range toolbar with synchronized selection/focus state, single-step undo, run-boundary maintenance across insertions/deletions, HTML/React/Tailwind export, HTML import with unsafe-link filtering and save/reload persistence. Core tests live in packages/core/src/rich-text.test.ts. Direct Paper comparison remains pending."
+      "notes": "Inline rich-text ranges support bold, italic, numeric weight, underline, strikethrough, color and validated https/http/mailto links via an inline range toolbar with synchronized selection/focus state, single-step undo, run-boundary maintenance across insertions/deletions, HTML/React/Tailwind export, HTML import with unsafe-link filtering and save/reload persistence. Core tests live in packages/core/src/rich-text.test.ts. Undo inside the editor and the shortcuts were compared with Paper. Links and exports of ranges were not."
     },
     {
       "id": "text.web-fonts",
@@ -1132,9 +1132,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/transparent-selection.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-layer-list-and-pages.md"
       },
-      "notes": "Chromium compares painted selection pixels at 100% and 0%, resizes the transparent text layer, undoes and checks PNG output. Additional fixtures cover a rotated child clipped inside a translucent scroller and a Fill child in a flex row. Compare selection markers, clipping and interaction with a live Paper fixture."
+      "notes": "Chromium compares painted selection pixels at 100% and 0%, resizes the transparent text layer, undoes and checks PNG output. Additional fixtures cover a rotated child clipped inside a translucent scroller and a Fill child in a flex row. Compare selection markers, clipping and interaction with a live Paper fixture. A nested layer at 0% was compared with Paper. Rotation, scrolling and export were not."
     },
     {
       "id": "rendering.swap-paints",
@@ -1754,9 +1754,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/images.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-text-editing-and-pictures.md"
       },
-      "notes": "https://paper.design/docs/support documents the image upload shortcut. Kite checks drop placement, paste, picker cancellation, three fit modes, cropping, undo, reload, file and HTML round trips and exported pixels in Chromium. Comparison pending."
+      "notes": "https://paper.design/docs/support documents the image upload shortcut. Kite checks drop placement, paste, picker cancellation, three fit modes, cropping, undo, reload, file and HTML round trips and exported pixels in Chromium. The size, place and name of pasted pictures were compared with Paper. Fit modes and cropping were not."
     },
     {
       "id": "import.html-css-paste",
@@ -2360,9 +2360,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/page-fill.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-layer-list-and-pages.md"
       },
-      "notes": "With nothing selected, the inspector edits the page color and opacity. Pages without one keep the earlier canvas color. The color syncs in shared rooms. Direct Paper comparison remains pending."
+      "notes": "With nothing selected, the inspector edits the page color and opacity. Pages without one keep the earlier canvas color. The color syncs in shared rooms. Color, opacity and undo were compared with Paper."
     },
     {
       "id": "canvas.unlock-all",
@@ -2373,9 +2373,9 @@
       "acceptanceCriteria": ["Every locked layer on the page is unlocked in one undo step."],
       "evidence": {
         "productTest": "apps/editor/e2e/unlock-all.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-layer-list-and-pages.md"
       },
-      "notes": "Command or Ctrl, Shift, Alt and L unlocks every layer on the page. Direct Paper comparison remains pending."
+      "notes": "Command or Ctrl, Shift, Alt and L unlocks every layer on the page. Compared with Paper on nested locked layers."
     },
     {
       "id": "text.font-axes-and-features",
