@@ -10,7 +10,12 @@ import {
 } from "@draftroom/core";
 import { indexScene } from "./geometry.ts";
 import { moveRows } from "./hierarchy.ts";
-import { canMoveToCanvas, LAYER_INDENT, resolveRowDrop } from "./row-drop.ts";
+import {
+  canDropIntoContentSlot,
+  canMoveToCanvas,
+  LAYER_INDENT,
+  resolveRowDrop,
+} from "./row-drop.ts";
 
 const box = { x: 0, y: 0, width: 100, height: 60 };
 
@@ -541,4 +546,80 @@ it("random row drops keep every layer and the order that the list shows", () => 
   }
 
   assert.isAbove(drops, 1_000);
+});
+
+describe("component content slot row drops", () => {
+  const cardMain = frame("cardMain", null, { componentId: ComponentId.make("cardMain") });
+  const headerMain = frame("headerMain", cardMain.id);
+  const bodyMain = frame("bodyMain", cardMain.id, { contentSlot: "children" });
+
+  const inst = frame("inst", null, { instanceOf: ComponentId.make("cardMain") });
+  const instHeader = frame("instHeader", inst.id, { sourceNodeId: headerMain.id });
+
+  const instSlot = frame("instSlot", inst.id, {
+    sourceNodeId: bodyMain.id,
+    contentSlot: "children",
+  });
+
+  const defaultChild = rect("defaultChild", instSlot.id, { sourceNodeId: id("default-src") });
+  const loose = rect("loose");
+  const selfInst = frame("selfInst", null, { instanceOf: ComponentId.make("cardMain") });
+
+  const scene = sceneOf([
+    cardMain,
+    headerMain,
+    bodyMain,
+    inst,
+    instHeader,
+    instSlot,
+    defaultChild,
+    loose,
+    selfInst,
+  ]);
+
+  const none = new Set<LayerId>();
+
+  it("allows dropping into a content slot and its default child, while blocking non-slot instance frames and self-cycles", () => {
+    assert.deepEqual(
+      resolveRowDrop({
+        scene,
+        folded: none,
+        dragged: new Set([loose.id]),
+        target: instSlot.id,
+        fraction: 0.5,
+        x: 10,
+      }),
+      { parent: instSlot.id, before: null, depth: 2, indicator: "inside" },
+    );
+
+    // Dropping onto a dimmed default child inside an untouched slot targets the slot container.
+    assert.deepEqual(
+      resolveRowDrop({
+        scene,
+        folded: none,
+        dragged: new Set([loose.id]),
+        target: defaultChild.id,
+        fraction: 0.5,
+        x: 10,
+      }),
+      { parent: instSlot.id, before: null, depth: 2, indicator: "inside" },
+    );
+
+    // Non-slot projected frame still refuses drops inside it.
+    assert.isUndefined(
+      resolveRowDrop({
+        scene,
+        folded: none,
+        dragged: new Set([loose.id]),
+        target: instHeader.id,
+        fraction: 0.5,
+        x: 10,
+      }),
+    );
+
+    // Placeholder drop check accepts loose layers and refuses self-containment cycles.
+    assert.isTrue(canDropIntoContentSlot(scene, new Set([loose.id]), instSlot.id));
+    assert.isFalse(canDropIntoContentSlot(scene, new Set([selfInst.id]), instSlot.id));
+    assert.isFalse(canDropIntoContentSlot(scene, new Set([cardMain.id]), instSlot.id));
+  });
 });

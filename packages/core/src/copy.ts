@@ -22,6 +22,7 @@ export function copyLayers(
   const roots: LayerId[] = [];
 
   const templates = new Set<LayerId>();
+  const templateInstanceDescendants = new Set<LayerId>();
   const linked = new Set<LayerId>();
 
   for (const node of source) {
@@ -30,7 +31,20 @@ export function copyLayers(
 
     if (node.parent !== null && templates.has(node.parent)) {
       templates.add(node.id);
-      layer = { ...ordinaryLayer(node), sourceNodeId: node.slotId ?? node.id };
+
+      const insideNestedInstance =
+        node.instanceOf !== undefined || templateInstanceDescendants.has(node.parent);
+
+      if (insideNestedInstance) templateInstanceDescendants.add(node.id);
+
+      const keepSlot =
+        !insideNestedInstance && node.contentSlot !== undefined && node.sourceNodeId === undefined;
+
+      layer = {
+        ...ordinaryLayer(node),
+        sourceNodeId: node.slotId ?? node.id,
+        ...(keepSlot && { contentSlot: node.contentSlot }),
+      };
     } else if (component) {
       templates.add(node.id);
       layer = {
@@ -40,7 +54,11 @@ export function copyLayers(
       };
     } else if (node.instanceOf || (node.parent !== null && linked.has(node.parent))) {
       linked.add(node.id);
-    } else if (node.sourceNodeId || node.slotId) {
+    } else if (
+      node.sourceNodeId !== undefined ||
+      node.slotId !== undefined ||
+      node.contentSlot !== undefined
+    ) {
       layer = ordinaryLayer(node);
     }
 

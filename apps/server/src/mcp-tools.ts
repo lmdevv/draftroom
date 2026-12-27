@@ -27,6 +27,7 @@ import {
   googleFamilyOf,
   identityMatrix,
   indexBranches,
+  instanceStructure,
   invertOrthogonal,
   isGoogleFamily,
   isShaderFill,
@@ -2329,6 +2330,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
         const branch = indexBranches(current)(update.nodeId);
 
         if (branch === undefined) return yield* reject("Component not found");
+        const structural = instanceStructure(branch);
 
         for (const [rawSlot, value] of Object.entries(update.overrides)) {
           const requested = LayerId.make(rawSlot);
@@ -2336,10 +2338,10 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
 
           if (requested === found.main.id || requested === update.nodeId) {
             resolvedSlot = found.main.id;
-          } else if (branch.some((item) => item.sourceNodeId === requested)) {
+          } else if (structural.some((item) => item.sourceNodeId === requested)) {
             resolvedSlot = requested;
           } else {
-            const byInstanceChild = branch.find(
+            const byInstanceChild = structural.find(
               (item) => item.id === requested && item.sourceNodeId !== undefined,
             );
 
@@ -2403,6 +2405,7 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
         let resolvedSlots: readonly LayerId[] | undefined;
 
         if (call.arguments.slots !== undefined) {
+          const structural = instanceStructure(branch);
           const list: LayerId[] = [];
 
           for (const requested of call.arguments.slots) {
@@ -2411,12 +2414,12 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
               continue;
             }
 
-            if (branch.some((item) => item.sourceNodeId === requested)) {
+            if (structural.some((item) => item.sourceNodeId === requested)) {
               list.push(requested);
               continue;
             }
 
-            const byInstanceChild = branch.find(
+            const byInstanceChild = structural.find(
               (item) => item.id === requested && item.sourceNodeId !== undefined,
             );
 

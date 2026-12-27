@@ -6,7 +6,9 @@ import {
   LayerId,
   changeComponent,
   commit,
+  contentSlotFrames,
   indexBranches,
+  instanceStructure,
   isDesign,
   propagateComponents,
   variantValue,
@@ -88,12 +90,35 @@ function resolveComponentProps(
     const seenNames = new Set<string>();
     const seenSlots = new Set<string>();
     const resolved: ComponentProp[] = [];
+    const contentSlots = new Map<LayerId, string>();
 
     for (const spec of specs) {
       const lower = spec.name.toLowerCase();
 
       if (seenNames.has(lower)) return yield* reject("Duplicate component property name");
       seenNames.add(lower);
+
+      if (spec.kind === "slot") {
+        let target: Layer | undefined;
+
+        if (spec.slot !== undefined) {
+          target = byId.get(spec.slot);
+        } else if (spec.slotName !== undefined) {
+          const expected = spec.slotName;
+          target =
+            branch.find((layer) => layer.name === expected) ??
+            branch.find((layer) => layer.name.toLowerCase() === expected.toLowerCase());
+        }
+
+        if (target === undefined || target.id === branch[0]?.id)
+          return yield* reject("Content slot frame not found");
+
+        if (target.kind !== "Frame" || target.group === true)
+          return yield* reject("Content slot must target a frame layer");
+
+        contentSlots.set(target.id, spec.name);
+        continue;
+      }
 
       const matchedExisting = existing.find(
         (item) => item.kind === spec.kind && item.name.toLowerCase() === lower,
@@ -138,7 +163,7 @@ function resolveComponentProps(
       resolved.push({ kind: spec.kind, id, name: spec.name, slot: target.id });
     }
 
-    return resolved;
+    return { resolved, contentSlots };
   });
 }
 
@@ -168,7 +193,7 @@ const planWriteJsxComponent = Effect.fn("mcp.writeJsxComponent")(function* (
   if (args.html === undefined || args.jsx !== undefined || args.format === "jsx")
     return yield* reject("JSX markup requires the local MCP server");
 
-  const imported = yield* importMcpHtml(args.html, fresh, file);
+  const imported = yield* importMcpHtml(args.html, fresh, file, undefined, true);
 
   const [rawRoot, ...importedChildren] = imported.layers;
   const rootFrame = yield* normalizeRootFrame(rawRoot);
@@ -205,15 +230,26 @@ const planWriteJsxComponent = Effect.fn("mcp.writeJsxComponent")(function* (
       y: 0,
     };
 
-    const resolvedProps =
+    const emptyProps: readonly ComponentProp[] = [];
+
+    const { resolved: resolvedProps, contentSlots } =
       args.props !== undefined
         ? yield* resolveComponentProps([baseRoot, ...importedChildren], args.props, [])
-        : [];
+        : { resolved: emptyProps, contentSlots: new Map<LayerId, string>() };
+
+    const childrenWithSlots =
+      contentSlots.size === 0
+        ? importedChildren
+        : importedChildren.map((child) => {
+            const slotName = contentSlots.get(child.id);
+
+            return slotName === undefined ? child : { ...child, contentSlot: slotName };
+          });
 
     const rootLayer: Layer =
       resolvedProps.length > 0 ? { ...baseRoot, componentProps: resolvedProps } : baseRoot;
 
-    const layers: readonly Layer[] = [rootLayer, ...importedChildren];
+    const layers: readonly Layer[] = [rootLayer, ...childrenWithSlots];
     const nextSheet = yield* commit(sheet, { kind: "add", layers }, shown);
     const edited = replaceLayers(file, page.id, nextSheet.layers);
     const design = propagateComponents(edited, file, shown);
@@ -230,6 +266,11 @@ const planWriteJsxComponent = Effect.fn("mcp.writeJsxComponent")(function* (
       pageId: page.id,
       name: rootLayer.name,
       props: resolvedProps,
+      slots: contentSlotFrames(layers).map((item) => ({
+        name: item.contentSlot ?? "",
+        nodeId: item.id,
+        layerName: item.name,
+      })),
       changed: layers.map((item) => item.id),
       updatedInstances: emptyIds,
       removed: emptyIds,
@@ -257,13 +298,22 @@ const planWriteJsxComponent = Effect.fn("mcp.writeJsxComponent")(function* (
   for (const child of importedChildren) {
     const mappedParent = child.parent === null ? null : (idMap.get(child.parent) ?? child.parent);
 
-    const matched = oldChildren.find(
-      (candidate) =>
-        !consumed.has(candidate.id) &&
-        candidate.parent === mappedParent &&
-        candidate.kind === child.kind &&
-        candidate.name === child.name,
-    );
+    const matched =
+      (child.contentSlot !== undefined
+        ? oldChildren.find(
+            (candidate) =>
+              !consumed.has(candidate.id) &&
+              candidate.kind === child.kind &&
+              candidate.contentSlot?.toLowerCase() === child.contentSlot?.toLowerCase(),
+          )
+        : undefined) ??
+      oldChildren.find(
+        (candidate) =>
+          !consumed.has(candidate.id) &&
+          candidate.parent === mappedParent &&
+          candidate.kind === child.kind &&
+          candidate.name === child.name,
+      );
 
     const nextId = matched?.id ?? child.id;
 
@@ -288,13 +338,24 @@ const planWriteJsxComponent = Effect.fn("mcp.writeJsxComponent")(function* (
     baseRoot = { ...baseRoot, componentLink: main.componentLink };
 
   let resolvedProps: readonly ComponentProp[];
+  let finalChildren: readonly Layer[] = remappedChildren;
 
   if (args.props !== undefined) {
-    resolvedProps = yield* resolveComponentProps(
+    const resolved = yield* resolveComponentProps(
       [baseRoot, ...remappedChildren],
       args.props,
       main.componentProps ?? [],
     );
+
+    resolvedProps = resolved.resolved;
+
+    if (resolved.contentSlots.size > 0) {
+      finalChildren = remappedChildren.map((child) => {
+        const slotName = resolved.contentSlots.get(child.id);
+
+        return slotName === undefined ? child : { ...child, contentSlot: slotName };
+      });
+    }
   } else {
     const newById = new Map<LayerId, Layer>(
       [baseRoot, ...remappedChildren].map((item) => [item.id, item]),
@@ -311,7 +372,7 @@ const planWriteJsxComponent = Effect.fn("mcp.writeJsxComponent")(function* (
   const updatedRoot: Layer =
     resolvedProps.length > 0 ? { ...baseRoot, componentProps: resolvedProps } : baseRoot;
 
-  const updatedBranch: readonly Layer[] = [updatedRoot, ...remappedChildren];
+  const updatedBranch: readonly Layer[] = [updatedRoot, ...finalChildren];
   const isLayer = Schema.is(Layer);
 
   for (const item of updatedBranch) {
@@ -349,6 +410,11 @@ const planWriteJsxComponent = Effect.fn("mcp.writeJsxComponent")(function* (
     pageId: mainPage.id,
     name: updatedRoot.name,
     props: resolvedProps,
+    slots: contentSlotFrames(updatedBranch).map((item) => ({
+      name: item.contentSlot ?? "",
+      nodeId: item.id,
+      layerName: item.name,
+    })),
     changed: [...updatedIds, ...updatedInstances],
     updatedInstances,
     removed,
@@ -458,16 +524,18 @@ const planUpdateProps = Effect.fn("mcp.updateProps")(function* (
 
       if (branch === undefined) return yield* reject("Component not found");
 
+      const structural = instanceStructure(branch);
+
       for (const [rawSlot, value] of Object.entries(update.overrides)) {
         const requested = LayerId.make(rawSlot);
         let resolvedSlot: LayerId | undefined;
 
         if (requested === main.id || requested === update.nodeId) {
           resolvedSlot = main.id;
-        } else if (branch.some((item) => item.sourceNodeId === requested)) {
+        } else if (structural.some((item) => item.sourceNodeId === requested)) {
           resolvedSlot = requested;
         } else {
-          const byInstanceChild = branch.find(
+          const byInstanceChild = structural.find(
             (item) => item.id === requested && item.sourceNodeId !== undefined,
           );
 
@@ -532,6 +600,7 @@ const planResetOverrides = Effect.fn("mcp.resetOverrides")(function* (
       let resolvedSlots: readonly LayerId[] | undefined;
 
       if (args.slots !== undefined) {
+        const structural = instanceStructure(branch);
         const list: LayerId[] = [];
 
         for (const requested of args.slots) {
@@ -540,14 +609,14 @@ const planResetOverrides = Effect.fn("mcp.resetOverrides")(function* (
             continue;
           }
 
-          const bySource = branch.find((item) => item.sourceNodeId === requested);
+          const bySource = structural.find((item) => item.sourceNodeId === requested);
 
           if (bySource !== undefined) {
             list.push(requested);
             continue;
           }
 
-          const byInstanceChild = branch.find(
+          const byInstanceChild = structural.find(
             (item) => item.id === requested && item.sourceNodeId !== undefined,
           );
 

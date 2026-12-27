@@ -50,7 +50,18 @@ export {
 } from "./color-input.ts";
 
 export {
+  canBeContentSlot,
+  canResetContentSlots,
+  contentSlotFrames,
+  defaultContentSlot,
   dropLostOverrideTokens,
+  enclosingInstanceOf,
+  instanceContentSlots,
+  instanceStructure,
+  isInstanceContentSlot,
+  isOwnContentSlot,
+  nextContentSlotName,
+  reachableComponents,
   changeComponent,
   detachInstance,
   isInstanceModified,
@@ -379,6 +390,7 @@ export {
   ComponentId,
   ComponentLink,
   ComponentPropId,
+  ContentSlotName,
   LayoutOverrides,
   SlotOverridesSchema,
   VariantId,
@@ -572,6 +584,7 @@ export {
 export {
   addRoomVersion,
   canReadCommentAction,
+  CONTENT_SLOTS_ROOM_VERSION,
   parseRoomVersion,
   ROOM_VERSION,
   roomVersionParameter,
@@ -675,6 +688,8 @@ export {
   buildUndoPatch,
   canonicalDesignJson,
   canonicalJson,
+  canReadPatch,
+  canReadReplica,
   captureUndoEntry,
   mergeUndoEntries,
   designToReplica,

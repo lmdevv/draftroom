@@ -192,6 +192,8 @@ export const optionalLayerFields = [
   "variantId",
   "variantProps",
   "slotId",
+  "contentSlot",
+  "contentSlotCleared",
   "instanceOf",
   "sourceNodeId",
   "overrides",
@@ -304,6 +306,14 @@ export const LayerFieldSet = Schema.Union([
     value: layerBodyFields.variantProps.schema,
   }),
   Schema.Struct({ field: Schema.Literal("slotId"), value: layerBodyFields.slotId.schema }),
+  Schema.Struct({
+    field: Schema.Literal("contentSlot"),
+    value: layerBodyFields.contentSlot.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("contentSlotCleared"),
+    value: layerBodyFields.contentSlotCleared.schema,
+  }),
   Schema.Struct({ field: Schema.Literal("instanceOf"), value: layerBodyFields.instanceOf.schema }),
   Schema.Struct({
     field: Schema.Literal("sourceNodeId"),

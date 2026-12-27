@@ -6,8 +6,11 @@ import { WebSocket, WebSocketServer } from "ws";
 import {
   canEditRole,
   canReadCommentAction,
+  canReadPatch,
+  canReadReplica,
   ClientMessage,
   CommentSeq,
+  CONTENT_SLOTS_ROOM_VERSION,
   parseRoomVersion,
   ROOM_VERSION,
   RoomId,
@@ -254,6 +257,8 @@ type JoinBacklog = {
   readonly messages: string[];
   /** A comment changed in a way the joiner's version cannot read, so it needs the comments again. */
   staleComments: boolean;
+  /** A design patch used features the joiner's version cannot safely read or normalize. */
+  requiresUpdate: boolean;
 };
 
 type WsAccessRejection = {
@@ -551,9 +556,13 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
   function broadcast(roomId: RoomId, message: ServerMessage, except?: RoomClient): void {
     const encoded = encodeServerMessage(message);
 
-    const canRead = (version: RoomVersion): boolean =>
+    const canReadComment = (version: RoomVersion): boolean =>
       !Predicate.isTagged(message, "CommentAccepted") ||
       canReadCommentAction(version, message.event.action);
+
+    const canReadDesign = (version: RoomVersion): boolean =>
+      !Predicate.isTagged(message, "PatchAccepted") ||
+      canReadPatch(version, message.confirmed.patch);
 
     // `Welcome` lists the current peers, so a joiner only needs the other messages it missed.
     if (
@@ -563,7 +572,8 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
       for (const backlog of joinBacklogs) {
         if (backlog.roomId !== roomId) continue;
 
-        if (canRead(backlog.roomVersion)) backlog.messages.push(encoded);
+        if (!canReadDesign(backlog.roomVersion)) backlog.requiresUpdate = true;
+        else if (canReadComment(backlog.roomVersion)) backlog.messages.push(encoded);
         else backlog.staleComments = true;
       }
     }
@@ -572,12 +582,25 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
     if (members === undefined) return;
 
-    for (const member of members) {
+    for (const member of Array.from(members)) {
       if (member === except || member.pendingJoin || member.socket.readyState !== WebSocket.OPEN) {
         continue;
       }
 
-      if (canRead(member.roomVersion)) member.socket.send(encoded);
+      if (!canReadDesign(member.roomVersion)) {
+        member.revoked = true;
+        members.delete(member);
+        sendServerError(
+          member.socket,
+          "Unauthorized",
+          "This room now uses component slots. Update Draftroom to continue editing.",
+          4403,
+        );
+        broadcast(roomId, ServerMessage.cases.PeerLeft.make({ clientId: member.clientId }), member);
+        continue;
+      }
+
+      if (canReadComment(member.roomVersion)) member.socket.send(encoded);
       else void resendComments(member);
     }
   }
@@ -975,7 +998,13 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
               await options.onBeforeLoadRoom(roomId);
             }
 
-            joinBacklog = { roomId, roomVersion, messages: [], staleComments: false };
+            joinBacklog = {
+              roomId,
+              roomVersion,
+              messages: [],
+              staleComments: false,
+              requiresUpdate: false,
+            };
             joinBacklogs.add(joinBacklog);
 
             const loadedResult = await Effect.runPromise(
@@ -1001,6 +1030,26 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
                   ? "This document room was not found or is no longer available."
                   : "Room unavailable",
                 code === "RoomNotFound" ? 4404 : 1011,
+              );
+
+              return;
+            }
+
+            const loadedHasUnsupportedSlots =
+              (loadedResult.loaded.snapshot !== null &&
+                !canReadReplica(roomVersion, loadedResult.loaded.snapshot)) ||
+              loadedResult.loaded.patches.some(
+                (entry) => !canReadPatch(roomVersion, entry.patch),
+              ) ||
+              joinBacklog.requiresUpdate;
+
+            if (loadedHasUnsupportedSlots) {
+              aborted = true;
+              sendServerError(
+                socket,
+                "Unauthorized",
+                "This room uses component slots. Update Draftroom to open it.",
+                4403,
               );
 
               return;
@@ -1188,6 +1237,18 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
 
             for (const stale of existingSameId) supersedeClient(stale);
 
+            if (joinBacklog.requiresUpdate) {
+              aborted = true;
+              sendServerError(
+                socket,
+                "Unauthorized",
+                "This room now uses component slots. Update Draftroom to open it.",
+                4403,
+              );
+
+              return;
+            }
+
             client.pendingJoin = false;
             const peers = listPeers(roomId, client);
 
@@ -1276,6 +1337,29 @@ export async function startCollabServer(options: CollabServerOptions): Promise<C
             sendReject(socket, patch.opId, "Unauthorized");
 
             return;
+          }
+
+          if (client.roomVersion < CONTENT_SLOTS_ROOM_VERSION) {
+            const currentRep = await Effect.runPromise(
+              Effect.option(store.currentReplica(client.roomId)),
+            );
+
+            if (
+              !canReadPatch(client.roomVersion, patch) ||
+              (Option.isSome(currentRep) && !canReadReplica(client.roomVersion, currentRep.value))
+            ) {
+              sendReject(socket, patch.opId, "InvalidPatch");
+              aborted = true;
+              client.revoked = true;
+              sendServerError(
+                socket,
+                "Unauthorized",
+                "This room uses component slots. Update Draftroom to continue editing.",
+                4403,
+              );
+
+              return;
+            }
           }
 
           const delayMs = reservePatchDelayMs(client.patchBucket, maxPatchesPerSecond, Date.now());

@@ -127,12 +127,39 @@ export function planRelinks(
     if (root.link.kind !== "instance" || current.layers[root.id]?.alive !== true) continue;
     const parts = descendants(root.id, before);
     const present = descendants(root.id, now);
+    const slotFrames = new Set<LayerId>();
+
+    for (const id of parts) {
+      const shown = slots.get(id)?.shown;
+
+      if (shown?.fields.contentSlot !== undefined) slotFrames.add(id);
+    }
+
+    // Custom layers placed inside content slots are not part of the instance's structural links.
+    const slotContent = new Set<LayerId>();
+
+    for (const id of present) {
+      if (parts.has(id)) continue;
+      const record = current.layers[id];
+
+      if (
+        record?.parent != null &&
+        (slotFrames.has(record.parent) || slotContent.has(record.parent))
+      ) {
+        slotContent.add(id);
+      }
+    }
+
+    const structuralPresent = new Set([...present].filter((id) => !slotContent.has(id)));
     const main = mainOf(root.link.component);
-    const complete = present.size === parts.size && [...present].every((id) => parts.has(id));
+
+    const complete =
+      structuralPresent.size === parts.size && [...structuralPresent].every((id) => parts.has(id));
+
     const result = main !== undefined && complete ? takeOver(root, main, parts) : undefined;
 
     if (result === undefined) {
-      for (const id of [root.id, ...parts, ...present]) independent.add(id);
+      for (const id of [root.id, ...parts, ...structuralPresent]) independent.add(id);
     } else if (result !== null) overrides.set(root.id, result);
   }
 

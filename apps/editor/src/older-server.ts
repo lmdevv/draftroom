@@ -15,6 +15,16 @@ export function commentActionKind(action: CommentAction): string {
 }
 
 function designChangeKind(op: PatchOp): string {
+  if (
+    (op.op === "layer.set" &&
+      (op.set.field === "contentSlot" || op.set.field === "contentSlotCleared")) ||
+    (op.op === "layer.unset" &&
+      (op.field === "contentSlot" || op.field === "contentSlotCleared")) ||
+    (op.op === "layer.create" &&
+      (op.fields.contentSlot !== undefined || op.fields.contentSlotCleared !== undefined))
+  )
+    return "component slots";
+
   if (op.op.startsWith("layer.override.")) return "component overrides";
 
   if (op.op.startsWith("layer.")) return "layer changes";

@@ -24,6 +24,8 @@ const importLine = /import\s[^;'"]*(?:"[^"\n]*"|'[^'\n]*')/y;
 
 const exportedFunction = /export\s+default\s+function(?=[\s(/])/y;
 
+const typeDeclStart = /(?:export\s+)?(?:type|interface)(?=\s)/y;
+
 const punctuation = /\.\.\.|[()[\]:.+-]/y;
 
 type Scanner = {
@@ -96,156 +98,287 @@ function scanner(source: string): Scanner {
   };
 }
 
-/** Read up to the brace that closes a JSX value. Anything but plain values fails. */
-function valueProblem(scan: Scanner): string | undefined {
-  const open: { readonly close: string; readonly tokens: number }[] = [{ close: "}", tokens: 0 }];
-  let tokens = 0;
-  let mayOpenObject = true;
+export type JsxNestingOptions = {
+  readonly allowComponents?: boolean | undefined;
+  readonly allowComponentSlots?: boolean | undefined;
+};
 
-  for (;;) {
-    scan.skipTrivia();
-    const inner = open.at(-1);
+type BraceFrame = {
+  readonly kind: "brace";
+  readonly open: { readonly close: string; readonly tokens: number }[];
+  tokens: number;
+  mayOpenObject: boolean;
+  mayOpenJsx: boolean;
+};
 
-    if (inner === undefined || scan.done()) return undefined;
+type JsxFrame = {
+  readonly kind: "jsx";
+  elements: number;
+  state: "open-or-close" | "tag" | "text";
+};
 
-    if (scan.eat(inner.close)) {
-      open.pop();
+/**
+ * Scan one JSX element or fragment starting right after `<` has been consumed.
+ * Iterative (zero recursion) so deeply nested JSX inside slot props is caught safely.
+ */
+function scanJsxTree(scan: Scanner, options: JsxNestingOptions): string | undefined {
+  const allowJsxInBraces = options.allowComponents === true || options.allowComponentSlots === true;
+  const allowSlotOps = options.allowComponentSlots === true;
+  const stack: (JsxFrame | BraceFrame)[] = [{ kind: "jsx", elements: 0, state: "open-or-close" }];
+  let totalElements = 0;
 
-      if (open.length === 0) return undefined;
-      tokens = inner.tokens;
-      mayOpenObject = false;
+  while (stack.length > 0) {
+    const top = stack.at(-1);
+
+    if (top === undefined) break;
+
+    if (top.kind === "jsx") {
+      if (top.state === "open-or-close") {
+        if (top.elements > 0 && scan.eat("/")) {
+          scan.skipTrivia();
+          scan.take(attributeName);
+          scan.skipTrivia();
+
+          if (!scan.eat(">")) return reasons.tag;
+          top.elements -= 1;
+          totalElements -= 1;
+
+          if (top.elements === 0) stack.pop();
+          else top.state = "text";
+          continue;
+        }
+
+        if (totalElements >= maxElements) return reasons.depth;
+        top.state = "tag";
+        continue;
+      }
+
+      if (top.state === "tag") {
+        for (;;) {
+          scan.skipTrivia();
+
+          if (scan.done()) return undefined;
+
+          if (scan.eat(">")) {
+            top.elements += 1;
+            totalElements += 1;
+            top.state = "text";
+            break;
+          }
+
+          if (scan.eat("/")) {
+            scan.skipTrivia();
+
+            if (!scan.eat(">")) return reasons.tag;
+
+            if (top.elements === 0) stack.pop();
+            else top.state = "text";
+            break;
+          }
+
+          if (scan.eat("{")) {
+            if (stack.length >= maxTokens) return reasons.depth;
+
+            stack.push({
+              kind: "brace",
+              open: [{ close: "}", tokens: 0 }],
+              tokens: 0,
+              mayOpenObject: true,
+              mayOpenJsx: allowJsxInBraces,
+            });
+
+            break;
+          }
+
+          const quote = scan.eat('"') ? '"' : scan.eat("'") ? "'" : undefined;
+
+          // Quoted JSX attributes have no escapes.
+          if (quote === undefined ? scan.take(attributeName) === undefined : !scan.skipPast(quote))
+            return reasons.tag;
+        }
+
+        continue;
+      }
+
+      // top.state === "text"
+      for (;;) {
+        scan.skipText();
+
+        if (scan.eat("<")) {
+          scan.skipTrivia();
+          top.state = "open-or-close";
+          break;
+        }
+
+        if (!scan.eat("{")) return undefined;
+
+        if (stack.length >= maxTokens) return reasons.depth;
+
+        stack.push({
+          kind: "brace",
+          open: [{ close: "}", tokens: 0 }],
+          tokens: 0,
+          mayOpenObject: true,
+          mayOpenJsx: allowJsxInBraces,
+        });
+
+        break;
+      }
+
       continue;
     }
 
-    if (scan.eat(",")) {
-      tokens = inner.tokens;
-      mayOpenObject = false;
-      continue;
+    // top.kind === "brace"
+    for (;;) {
+      scan.skipTrivia();
+      const inner = top.open.at(-1);
+
+      if (inner === undefined || scan.done()) return undefined;
+
+      if (scan.eat(inner.close)) {
+        top.open.pop();
+
+        if (top.open.length === 0) {
+          stack.pop();
+          break;
+        }
+
+        top.tokens = inner.tokens;
+        top.mayOpenObject = false;
+        top.mayOpenJsx = false;
+        continue;
+      }
+
+      if (scan.eat(",")) {
+        top.tokens = inner.tokens;
+        top.mayOpenObject = false;
+        top.mayOpenJsx = false;
+        continue;
+      }
+
+      top.tokens += 1;
+
+      if (top.tokens > maxTokens) return reasons.depth;
+
+      if (top.mayOpenJsx && scan.eat("<")) {
+        scan.skipTrivia();
+        top.mayOpenObject = false;
+        top.mayOpenJsx = false;
+
+        if (stack.length >= maxTokens) return reasons.depth;
+        stack.push({ kind: "jsx", elements: 0, state: "open-or-close" });
+        break;
+      }
+
+      // A brace anywhere else starts a function, class or statement.
+      if (top.mayOpenObject && scan.eat("{")) {
+        top.open.push({ close: "}", tokens: top.tokens });
+        top.mayOpenJsx = false;
+        continue;
+      }
+
+      if (
+        scan.literal('"') ||
+        scan.literal("'") ||
+        scan.literal("`") ||
+        scan.take(word) !== undefined
+      ) {
+        top.mayOpenObject = false;
+        top.mayOpenJsx = false;
+        continue;
+      }
+
+      if (allowSlotOps && (scan.eat("??") || scan.eat("&&"))) {
+        top.mayOpenObject = true;
+        top.mayOpenJsx = true;
+        continue;
+      }
+
+      const mark = scan.take(punctuation);
+
+      if (mark === undefined) return reasons.value;
+
+      if (mark === "(" || mark === "[")
+        top.open.push({ close: mark === "(" ? ")" : "]", tokens: top.tokens });
+      top.mayOpenObject = mark === "(" || mark === "..." || mark === ":";
+      top.mayOpenJsx = allowJsxInBraces && (mark === "(" || mark === ":");
     }
-
-    tokens += 1;
-
-    if (tokens > maxTokens) return reasons.depth;
-
-    // A brace anywhere else starts a function, class or statement.
-    if (mayOpenObject && scan.eat("{")) {
-      open.push({ close: "}", tokens });
-      continue;
-    }
-
-    if (
-      scan.literal('"') ||
-      scan.literal("'") ||
-      scan.literal("`") ||
-      scan.take(word) !== undefined
-    ) {
-      mayOpenObject = false;
-      continue;
-    }
-
-    const mark = scan.take(punctuation);
-
-    if (mark === undefined) return reasons.value;
-
-    if (mark === "(" || mark === "[") open.push({ close: mark === "(" ? ")" : "]", tokens });
-    mayOpenObject = mark === "(" || mark === "..." || mark === ":";
   }
+
+  return undefined;
 }
 
-type Tag = "open" | "closed" | "unfinished";
+/** Skip a bounded balanced pair like `(...)` or `{...}` in TypeScript headers/guards. */
+function skipBalanced(scan: Scanner, openChar: string, closeChar: string): boolean {
+  if (!scan.eat(openChar)) return false;
+  const open: string[] = [closeChar];
+  let steps = 0;
 
-function readTag(scan: Scanner): Tag | { readonly problem: string } {
-  for (;;) {
+  while (open.length > 0) {
     scan.skipTrivia();
 
-    if (scan.done()) return "unfinished";
+    if (scan.done()) return false;
+    steps += 1;
 
-    if (scan.eat(">")) return "open";
+    if (steps > maxTokens * 8) return false;
+    const expected = open.at(-1);
 
-    if (scan.eat("/")) {
-      scan.skipTrivia();
+    if (expected !== undefined && scan.eat(expected)) {
+      open.pop();
+      continue;
+    }
 
-      return scan.eat(">") ? "closed" : { problem: reasons.tag };
+    if (scan.literal('"') || scan.literal("'") || scan.literal("`")) continue;
+
+    if (scan.eat("(")) {
+      if (open.length >= maxTokens) return false;
+      open.push(")");
+      continue;
     }
 
     if (scan.eat("{")) {
-      const problem = valueProblem(scan);
-
-      if (problem !== undefined) return { problem };
+      if (open.length >= maxTokens) return false;
+      open.push("}");
       continue;
     }
 
-    const quote = scan.eat('"') ? '"' : scan.eat("'") ? "'" : undefined;
-
-    // Quoted JSX attributes have no escapes.
-    if (quote === undefined ? scan.take(attributeName) === undefined : !scan.skipPast(quote))
-      return { problem: reasons.tag };
-  }
-}
-
-/** Move past the text and values between two tags. Without a problem, the source just ends. */
-function nextTag(scan: Scanner): "tag" | { readonly problem: string | undefined } {
-  for (;;) {
-    scan.skipText();
-
-    if (scan.eat("<")) {
-      scan.skipTrivia();
-
-      return "tag";
+    if (scan.eat("[")) {
+      if (open.length >= maxTokens) return false;
+      open.push("]");
+      continue;
     }
 
-    if (!scan.eat("{")) return { problem: undefined };
-    const problem = valueProblem(scan);
+    if (scan.take(word) !== undefined) continue;
 
-    if (problem !== undefined) return { problem };
+    if (scan.take(/===|!==|\?\?|&&|\|\||[?:=,;|.<>+-]/y) !== undefined) continue;
+
+    return false;
   }
+
+  return true;
 }
 
-/** Step into the component that copied code wraps around its JSX. */
-function enterComponent(scan: Scanner): "bare" | "wrapped" | "other" {
-  let imports = 0;
-
-  while (scan.take(importLine) !== undefined) {
-    imports += 1;
-    scan.skipTrivia();
-    scan.eat(";");
-    scan.skipTrivia();
-  }
-
-  if (scan.take(exportedFunction) === undefined) return imports === 0 ? "bare" : "other";
-  scan.skipTrivia();
-  scan.take(word);
-
-  for (const part of ["(", ")", "{", "return"]) {
-    scan.skipTrivia();
-
-    if (!scan.eat(part)) return "other";
-  }
-
+/** Skip a top-level `export type Name = { ... };` or `interface Name { ... }` declaration. */
+function skipTypeDeclaration(scan: Scanner): boolean {
   scan.skipTrivia();
 
-  return "wrapped";
+  if (scan.take(word) === undefined) return false;
+  scan.skipTrivia();
+  scan.eat("=");
+  scan.skipTrivia();
+
+  if (!skipBalanced(scan, "{", "}")) return false;
+  scan.skipTrivia();
+  scan.eat(";");
+
+  return true;
 }
 
-/**
- * Find nesting that the native JSX parser cannot survive. It recurses once per level, and running
- * out of stack ends the whole process, which no `catch` can prevent. This scan does not recurse.
- *
- * It only follows the syntax that `staticJsx` accepts: one JSX tree with plain values in braces,
- * alone or returned by the component that copied code exports.
- * Other code can nest in ways the scan would miss, so it is refused here and never parsed.
- *
- * @returns Why the source is refused, or undefined when it is safe to parse.
- */
-export function jsxNestingProblem(source: string): string | undefined {
-  const scan = scanner(source);
+/** Scan one `return (<JSX>);` statement's returned JSX expression. */
+function scanReturnedJsx(scan: Scanner, options: JsxNestingOptions): string | undefined {
   let parentheses = 0;
-  let elements = 0;
 
   scan.skipTrivia();
-  const component = enterComponent(scan);
-
-  if (component === "other") return reasons.root;
 
   while (scan.eat("(")) {
     parentheses += 1;
@@ -255,30 +388,170 @@ export function jsxNestingProblem(source: string): string | undefined {
   }
 
   if (!scan.eat("<")) return reasons.root;
+  scan.skipTrivia();
+
+  const problem = scanJsxTree(scan, options);
+
+  if (problem !== undefined) return problem;
+
+  while (parentheses > 0) {
+    scan.skipTrivia();
+
+    if (!scan.eat(")")) return reasons.root;
+    parentheses -= 1;
+  }
+
+  scan.skipTrivia();
+  scan.eat(";");
+
+  return undefined;
+}
+
+/** Step into the component that copied code or a component TSX module wraps around its JSX. */
+function enterComponent(
+  scan: Scanner,
+  allowComponentSlots: boolean,
+): "bare" | "wrapped" | "module" | "other" {
+  let prologue = 0;
 
   for (;;) {
-    if (elements > 0 && scan.eat("/")) {
+    scan.skipTrivia();
+
+    if (scan.take(importLine) !== undefined) {
+      prologue += 1;
       scan.skipTrivia();
-      scan.take(attributeName);
-      scan.skipTrivia();
-
-      if (!scan.eat(">")) return reasons.tag;
-      elements -= 1;
-    } else {
-      if (elements >= maxElements) return reasons.depth;
-      const tag = readTag(scan);
-
-      if (tag === "unfinished") return undefined;
-
-      if (tag === "open") elements += 1;
-      else if (tag !== "closed") return tag.problem;
+      scan.eat(";");
+      continue;
     }
 
-    if (elements === 0) break;
-    const next = nextTag(scan);
+    if (allowComponentSlots && scan.take(typeDeclStart) !== undefined) {
+      prologue += 1;
 
-    if (next !== "tag") return next.problem;
+      if (!skipTypeDeclaration(scan)) return "other";
+      continue;
+    }
+
+    break;
   }
+
+  if (scan.take(exportedFunction) === undefined) return prologue === 0 ? "bare" : "other";
+  scan.skipTrivia();
+  scan.take(word);
+  scan.skipTrivia();
+
+  if (!allowComponentSlots) {
+    for (const part of ["(", ")", "{", "return"]) {
+      scan.skipTrivia();
+
+      if (!scan.eat(part)) return "other";
+    }
+
+    scan.skipTrivia();
+
+    return "wrapped";
+  }
+
+  if (!skipBalanced(scan, "(", ")")) return "other";
+  scan.skipTrivia();
+
+  if (!scan.eat("{")) return "other";
+  scan.skipTrivia();
+
+  return "module";
+}
+
+/**
+ * Find nesting that the native JSX parser cannot survive. It recurses once per level, and running
+ * out of stack ends the whole process, which no `catch` can prevent. This scan does not recurse.
+ *
+ * It only follows the syntax that `staticJsx` accepts: one JSX tree with plain values in braces
+ * (plus JSX slot values when components are enabled), alone or returned by a Draftroom component.
+ * Other code can nest in ways the scan would miss, so it is refused here and never parsed.
+ *
+ * @returns Why the source is refused, or undefined when it is safe to parse.
+ */
+export function jsxNestingProblem(
+  source: string,
+  options: JsxNestingOptions = {},
+): string | undefined {
+  const scan = scanner(source);
+  const allowComponentSlots = options.allowComponentSlots === true;
+
+  scan.skipTrivia();
+  const component = enterComponent(scan, allowComponentSlots);
+
+  if (component === "other") return reasons.root;
+
+  if (component === "module") {
+    for (;;) {
+      scan.skipTrivia();
+
+      if (scan.eat("if")) {
+        scan.skipTrivia();
+
+        if (!skipBalanced(scan, "(", ")")) return reasons.root;
+        scan.skipTrivia();
+
+        if (!scan.eat("return")) return reasons.root;
+        const problem = scanReturnedJsx(scan, options);
+
+        if (problem !== undefined) return problem;
+        continue;
+      }
+
+      if (scan.eat("return")) {
+        const problem = scanReturnedJsx(scan, options);
+
+        if (problem !== undefined) return problem;
+        break;
+      }
+
+      return reasons.root;
+    }
+
+    scan.skipTrivia();
+
+    if (!scan.eat("}")) return reasons.root;
+
+    for (;;) {
+      scan.skipTrivia();
+
+      if (scan.done()) return undefined;
+
+      if (scan.eat("const")) {
+        scan.skipTrivia();
+
+        if (scan.take(word) === undefined) return reasons.root;
+        scan.skipTrivia();
+
+        if (!scan.eat("=")) return reasons.root;
+        scan.skipTrivia();
+
+        if (!scan.literal('"') && !scan.literal("'") && !scan.literal("`")) return reasons.root;
+        scan.skipTrivia();
+        scan.eat(";");
+        continue;
+      }
+
+      return reasons.root;
+    }
+  }
+
+  let parentheses = 0;
+
+  while (scan.eat("(")) {
+    parentheses += 1;
+
+    if (parentheses > maxTokens) return reasons.depth;
+    scan.skipTrivia();
+  }
+
+  if (!scan.eat("<")) return reasons.root;
+  scan.skipTrivia();
+
+  const problem = scanJsxTree(scan, options);
+
+  if (problem !== undefined) return problem;
 
   let mayClose = component === "wrapped";
 

@@ -2,6 +2,7 @@ import { Effect, Predicate, Schema } from "effect";
 import {
   parseSync,
   type Expression,
+  type Function as OxcFunction,
   type JSXAttribute,
   type JSXChild,
   type Statement,
@@ -16,11 +17,19 @@ import { inlineStyle, propertyName, staticValue } from "./jsx-style.ts";
 type StaticJsxOptions = {
   /** Allow PascalCase component instance tags (used by `write_jsx`). */
   readonly allowComponents?: boolean;
+  /** Allow component module syntax and slot expressions (`{props.children}`, `{props.header ?? ...}`). */
+  readonly allowComponentSlots?: boolean;
 };
 
 type RenderOptions = StaticJsxOptions & {
   /** Exported name of each imported component, by the name the source gives it. */
   readonly imported: ReadonlyMap<string, string>;
+  /** Prop parameter name in a component wrapper (e.g. `props`), when present. */
+  readonly propsParam?: string | undefined;
+  /** Destructured prop identifiers in a component wrapper (e.g. `{ children, header }`). */
+  readonly destructuredProps?: ReadonlyMap<string, string> | undefined;
+  /** Constant style identifier to skip `<style>{styles}</style>` in component modules. */
+  readonly styleConst?: string | undefined;
 };
 
 class InvalidJSX extends Schema.TaggedError<InvalidJSX, { readonly brand: unique symbol }>()(
@@ -36,6 +45,10 @@ const attributes = new Set([
   "layer-name",
   "node-id",
   "component-id",
+  "name",
+  "cleared",
+  "data-content-slot",
+  "data-content-slot-cleared",
   "data-paper-locked",
   "data-draftroom-locked",
   "data-final-line",
@@ -141,24 +154,134 @@ function componentPropValue(value: JSXAttribute["value"]): ComponentPropValue | 
   return componentValue(value.expression);
 }
 
-/** Read `{...{"Show dot": true}}`, the only way to write a property name that JSX cannot spell. */
-function spreadProps(
-  node: Expression,
-): readonly (readonly [string, ComponentPropValue])[] | undefined {
+type SpreadEntry =
+  | { readonly kind: "literal"; readonly name: string; readonly value: ComponentPropValue }
+  | { readonly kind: "slot"; readonly name: string; readonly expr: Expression };
+
+/** Read `{...{"Show dot": true}}` or `{...{"Top bar": <div />}}` on a component instance. */
+function spreadProps(node: Expression): readonly SpreadEntry[] | undefined {
   if (node.type !== "ObjectExpression") return undefined;
-  const entries: (readonly [string, ComponentPropValue])[] = [];
+  const entries: SpreadEntry[] = [];
 
   for (const prop of node.properties) {
     if (prop.type !== "Property" || prop.kind !== "init" || prop.computed || prop.method)
       return undefined;
     const name = propertyName(prop.key);
+
+    if (name === undefined) return undefined;
+
+    if (
+      prop.value.type === "JSXElement" ||
+      prop.value.type === "JSXFragment" ||
+      (prop.value.type === "Literal" && prop.value.value === null)
+    ) {
+      entries.push({ kind: "slot", name, expr: prop.value });
+      continue;
+    }
+
     const value = componentValue(prop.value);
 
-    if (name === undefined || value === undefined) return undefined;
-    entries.push([name, value]);
+    if (value === undefined) return undefined;
+    entries.push({ kind: "literal", name, value });
   }
 
   return entries;
+}
+
+/** Read the prop name referenced by `props.foo`, `props["foo"]`, or a destructured prop identifier. */
+function propRefName(expr: Expression, options: RenderOptions): string | undefined {
+  if (expr.type === "Identifier") {
+    if (expr.name === "children") return "children";
+
+    return options.destructuredProps?.get(expr.name);
+  }
+
+  if (
+    expr.type === "MemberExpression" &&
+    expr.object.type === "Identifier" &&
+    expr.object.name === (options.propsParam ?? "props")
+  ) {
+    if (!expr.computed && expr.property.type === "Identifier") return expr.property.name;
+
+    if (
+      expr.computed &&
+      expr.property.type === "Literal" &&
+      Predicate.isString(expr.property.value)
+    )
+      return expr.property.value;
+  }
+
+  return undefined;
+}
+
+/** Recognize slot expressions (`{props.children}`, `{props.header ?? (<div />)}`) inside a component frame. */
+type SlotExpression =
+  | { readonly kind: "slot"; readonly name: string; readonly fallback?: JSXChild }
+  | { readonly kind: "textFallback"; readonly value: string | number }
+  | { readonly kind: "booleanFallback"; readonly child: JSXChild };
+
+function matchComponentExpression(
+  expr: Expression,
+  options: RenderOptions,
+): SlotExpression | undefined {
+  if (options.allowComponentSlots !== true) return undefined;
+
+  // `{props.children}` or `{props.header}` or `{children}` or `{header}`
+  const direct = propRefName(expr, options);
+
+  if (direct !== undefined) return { kind: "slot", name: direct };
+
+  // `{props.header ?? <Default />}` or `{props["Title"] ?? "Hello"}`
+  if (expr.type === "LogicalExpression" && expr.operator === "??") {
+    const leftName = propRefName(expr.left, options);
+
+    if (leftName !== undefined) {
+      if (expr.right.type === "JSXElement" || expr.right.type === "JSXFragment") {
+        return { kind: "slot", name: leftName, fallback: expr.right };
+      }
+
+      const literal = staticValue(expr.right);
+
+      if (literal !== undefined) return { kind: "textFallback", value: literal };
+    }
+  }
+
+  // `{(props["Show"] ?? true) && (<div ... />)}`
+  if (
+    expr.type === "LogicalExpression" &&
+    expr.operator === "&&" &&
+    (expr.right.type === "JSXElement" || expr.right.type === "JSXFragment") &&
+    expr.left.type === "LogicalExpression" &&
+    expr.left.operator === "??" &&
+    propRefName(expr.left.left, options) !== undefined &&
+    expr.left.right.type === "Literal" &&
+    Predicate.isBoolean(expr.left.right.value)
+  ) {
+    return { kind: "booleanFallback", child: expr.right };
+  }
+
+  return undefined;
+}
+
+function isStyleMarkerElement(child: JSXChild, styleConst: string | undefined): boolean {
+  if (
+    styleConst === undefined ||
+    child.type !== "JSXElement" ||
+    child.openingElement.name.type !== "JSXIdentifier" ||
+    child.openingElement.name.name !== "style"
+  )
+    return false;
+
+  const significant = child.children.filter(
+    (item) => !(item.type === "JSXText" && jsxText(item.value) === ""),
+  );
+
+  return (
+    significant.length === 1 &&
+    significant[0]?.type === "JSXExpressionContainer" &&
+    significant[0].expression.type === "Identifier" &&
+    significant[0].expression.name === styleConst
+  );
 }
 
 function attribute(name: string, value: JSXAttribute["value"]) {
@@ -192,6 +315,13 @@ function render(node: JSXChild, options: RenderOptions): Effect.Effect<string, I
 
     if (node.type === "JSXExpressionContainer") {
       if (node.expression.type === "JSXEmptyExpression") return "";
+
+      const matched = matchComponentExpression(node.expression, options);
+
+      if (matched?.kind === "textFallback") return escape(String(matched.value));
+
+      if (matched?.kind === "booleanFallback") return yield* render(matched.child, options);
+
       const value = staticValue(node.expression);
 
       if (value === undefined) return yield* invalid("Use literal text and numbers for children");
@@ -201,7 +331,11 @@ function render(node: JSXChild, options: RenderOptions): Effect.Effect<string, I
 
     if (node.type === "JSXSpreadChild") return yield* invalid("Spread children are unsupported");
 
-    const children = () => Effect.forEach(node.children, (child) => render(child, options));
+    const children = () =>
+      Effect.forEach(
+        node.children.filter((child) => !isStyleMarkerElement(child, options.styleConst)),
+        (child) => render(child, options),
+      );
 
     if (node.type === "JSXFragment") return (yield* children()).join("");
 
@@ -212,28 +346,59 @@ function render(node: JSXChild, options: RenderOptions): Effect.Effect<string, I
       name.type === "JSXIdentifier" &&
       componentTagPattern.test(name.name)
     ) {
-      const hasChildren = node.children.some(
-        (child) => !(child.type === "JSXText" && jsxText(child.value) === ""),
-      );
-
-      if (hasChildren) return yield* invalid("Component instances cannot have children");
-
       const seen = new Set<string>();
       const component = options.imported.get(name.name) ?? name.name;
       const parts = ["<x-draftroom-instance", ' component-name="', escape(component), '"'];
       const componentProps = new Map<string, ComponentPropValue>();
+
+      const slotEntries: {
+        readonly name: string;
+        readonly html: string;
+        readonly cleared?: true;
+      }[] = [];
+
+      const seenSlotNames = new Set<string>();
+
+      const addSlotProp = (slotName: string, expr: Expression) =>
+        Effect.gen(function* () {
+          const lower = slotName.toLowerCase();
+
+          if (seenSlotNames.has(lower))
+            return yield* invalid("Duplicate slot on component instance: " + slotName);
+          seenSlotNames.add(lower);
+
+          if (expr.type === "Literal" && expr.value === null) {
+            slotEntries.push({ name: slotName, html: "", cleared: true });
+
+            return undefined;
+          }
+
+          if (expr.type === "JSXElement" || expr.type === "JSXFragment") {
+            const rendered = yield* render(expr, options);
+            slotEntries.push({ name: slotName, html: rendered });
+
+            return undefined;
+          }
+
+          return yield* invalid("Use JSX markup or null for component slot props");
+        });
 
       for (const prop of props) {
         if (prop.type === "JSXSpreadAttribute") {
           const entries = spreadProps(prop.argument);
 
           if (entries === undefined)
-            return yield* invalid("Spread only an object of literal component props");
+            return yield* invalid("Spread only an object of literal or JSX component props");
 
-          for (const [key, value] of entries) {
-            if (componentProps.has(key))
+          for (const entry of entries) {
+            if (componentProps.has(entry.name) || seenSlotNames.has(entry.name.toLowerCase()))
               return yield* invalid("Duplicate attribute on component instance");
-            componentProps.set(key, value);
+
+            if (entry.kind === "slot") {
+              yield* addSlotProp(entry.name, entry.expr);
+            } else {
+              componentProps.set(entry.name, entry.value);
+            }
           }
 
           continue;
@@ -242,7 +407,7 @@ function render(node: JSXChild, options: RenderOptions): Effect.Effect<string, I
         if (prop.name.type !== "JSXIdentifier") return yield* invalid("Use explicit attributes");
         const key = prop.name.name;
 
-        if (seen.has(key) || componentProps.has(key))
+        if (seen.has(key) || componentProps.has(key) || seenSlotNames.has(key.toLowerCase()))
           return yield* invalid("Duplicate attribute on component instance");
         seen.add(key);
 
@@ -258,13 +423,49 @@ function render(node: JSXChild, options: RenderOptions): Effect.Effect<string, I
           continue;
         }
 
+        if (
+          prop.value?.type === "JSXExpressionContainer" &&
+          prop.value.expression.type !== "JSXEmptyExpression" &&
+          (prop.value.expression.type === "JSXElement" ||
+            prop.value.expression.type === "JSXFragment" ||
+            (prop.value.expression.type === "Literal" && prop.value.expression.value === null))
+        ) {
+          yield* addSlotProp(key, prop.value.expression);
+          continue;
+        }
+
         const propVal = componentPropValue(prop.value);
 
         if (propVal === undefined)
           return yield* invalid(
-            "Use literal string, number, or boolean values for component props",
+            "Use literal string, number, boolean, or JSX values for component props",
           );
         componentProps.set(key, propVal);
+      }
+
+      const significantChildren = node.children.filter(
+        (child) => !(child.type === "JSXText" && jsxText(child.value) === ""),
+      );
+
+      if (significantChildren.length > 0) {
+        if (seenSlotNames.has("children"))
+          return yield* invalid("Duplicate children slot on component instance");
+        seenSlotNames.add("children");
+
+        if (
+          significantChildren.length === 1 &&
+          significantChildren[0]?.type === "JSXExpressionContainer" &&
+          significantChildren[0].expression.type === "Literal" &&
+          significantChildren[0].expression.value === null
+        ) {
+          slotEntries.push({ name: "children", html: "", cleared: true });
+        } else {
+          const renderedChildren = (yield* Effect.forEach(significantChildren, (child) =>
+            render(child, options),
+          )).join("");
+
+          slotEntries.push({ name: "children", html: renderedChildren });
+        }
       }
 
       if (componentProps.size > 0) {
@@ -272,7 +473,21 @@ function render(node: JSXChild, options: RenderOptions): Effect.Effect<string, I
         parts.push(' data-props="', escape(json), '"');
       }
 
-      parts.push("></x-draftroom-instance>");
+      parts.push(">");
+
+      for (const entry of slotEntries) {
+        parts.push(
+          '<x-draftroom-slot name="',
+          escape(entry.name),
+          '"',
+          entry.cleared === true ? ' cleared="true"' : "",
+          ">",
+          entry.html,
+          "</x-draftroom-slot>",
+        );
+      }
+
+      parts.push("</x-draftroom-instance>");
 
       return parts.join("");
     }
@@ -348,40 +563,169 @@ function render(node: JSXChild, options: RenderOptions): Effect.Effect<string, I
       if (mergedParts.length > 0) parts.push(' style="', mergedParts.join(";"), '"');
     }
 
-    parts.push(">");
-
     if (voidTags.has(tag)) {
       if (node.children.length > 0) return yield* invalid("Void elements cannot have children");
 
-      return parts.join("");
+      return parts.join("") + ">";
     }
+
+    // Detect component content slot expression inside this element (`{props.children}`, `{props.header ?? <Default />}`).
+    const significantElementChildren = node.children.filter(
+      (child) =>
+        !(child.type === "JSXText" && jsxText(child.value) === "") &&
+        !isStyleMarkerElement(child, options.styleConst),
+    );
+
+    if (
+      options.allowComponentSlots === true &&
+      significantElementChildren.length === 1 &&
+      significantElementChildren[0]?.type === "JSXExpressionContainer" &&
+      significantElementChildren[0].expression.type !== "JSXEmptyExpression"
+    ) {
+      const slotExpr = matchComponentExpression(significantElementChildren[0].expression, options);
+
+      if (slotExpr?.kind === "slot") {
+        if (!seen.has("data-content-slot"))
+          parts.push(' data-content-slot="', escape(slotExpr.name), '"');
+        parts.push(">");
+
+        const fallbackHtml =
+          slotExpr.fallback === undefined ? "" : yield* render(slotExpr.fallback, options);
+
+        return parts.join("") + fallbackHtml + "</" + tag + ">";
+      }
+    }
+
+    parts.push(">");
 
     return parts.join("") + (yield* children()).join("") + "</" + tag + ">";
   });
 }
 
-function extractRootExpression(body: readonly Statement[]): Expression | undefined {
+type ExtractedRoot = {
+  readonly expression: Expression;
+  readonly isComponentModule: boolean;
+  readonly propsParam?: string | undefined;
+  readonly destructuredProps?: ReadonlyMap<string, string> | undefined;
+  readonly styleConst?: string | undefined;
+};
+
+type ComponentParamInfo = {
+  readonly propsParam?: string;
+  readonly destructuredProps?: ReadonlyMap<string, string>;
+};
+
+function readComponentParams(params: OxcFunction["params"]): ComponentParamInfo {
+  const first = params[0];
+
+  if (first === undefined) return {};
+  const target = first.type === "AssignmentPattern" ? first.left : first;
+
+  if (target.type === "Identifier") {
+    return { propsParam: target.name };
+  }
+
+  if (target.type === "ObjectPattern") {
+    const map = new Map<string, string>();
+
+    for (const prop of target.properties) {
+      if (prop.type !== "Property") continue;
+
+      const keyName =
+        prop.key.type === "Identifier"
+          ? prop.key.name
+          : prop.key.type === "Literal" && Predicate.isString(prop.key.value)
+            ? prop.key.value
+            : undefined;
+
+      const localName =
+        prop.value.type === "Identifier"
+          ? prop.value.name
+          : prop.value.type === "AssignmentPattern" && prop.value.left.type === "Identifier"
+            ? prop.value.left.name
+            : undefined;
+
+      if (keyName !== undefined && localName !== undefined) map.set(localName, keyName);
+    }
+
+    return { destructuredProps: map };
+  }
+
+  return {};
+}
+
+function extractRootExpression(
+  body: readonly Statement[],
+  allowComponentSlots: boolean,
+): ExtractedRoot | undefined {
   const [first] = body;
 
-  if (body.length === 1 && first?.type === "ExpressionStatement") return first.expression;
+  if (body.length === 1 && first?.type === "ExpressionStatement") {
+    return { expression: first.expression, isComponentModule: false };
+  }
 
-  // Accept Draftroom's copied component wrapper (`export default function () { return ...; }`).
+  // Accept Draftroom's copied component wrapper (`export default function () { return ...; }`)
+  // and full component modules (`export type ...; export default function Name(props) { ... } const styles = ...;`).
   const defaultExport = body.find((stmt) => stmt.type === "ExportDefaultDeclaration");
 
   if (defaultExport?.type !== "ExportDefaultDeclaration") return undefined;
 
-  if (!body.every((stmt) => stmt === defaultExport || stmt.type === "ImportDeclaration"))
+  let styleConst: string | undefined;
+
+  for (const stmt of body) {
+    if (stmt === defaultExport || stmt.type === "ImportDeclaration") continue;
+
+    if (!allowComponentSlots) return undefined;
+
+    if (
+      stmt.type === "TSTypeAliasDeclaration" ||
+      stmt.type === "TSInterfaceDeclaration" ||
+      (stmt.type === "ExportNamedDeclaration" &&
+        (stmt.declaration?.type === "TSTypeAliasDeclaration" ||
+          stmt.declaration?.type === "TSInterfaceDeclaration"))
+    )
+      continue;
+
+    if (
+      stmt.type === "VariableDeclaration" &&
+      stmt.declarations.length === 1 &&
+      stmt.declarations[0]?.id.type === "Identifier" &&
+      stmt.declarations[0].init?.type === "Literal" &&
+      Predicate.isString(stmt.declarations[0].init.value)
+    ) {
+      styleConst = stmt.declarations[0].id.name;
+      continue;
+    }
+
     return undefined;
+  }
+
   const decl = defaultExport.declaration;
 
   if (decl.type !== "FunctionDeclaration" || decl.body === null) return undefined;
 
-  if (decl.body.body.length !== 1) return undefined;
-  const [only] = decl.body.body;
+  if (!allowComponentSlots && decl.body.body.length !== 1) return undefined;
 
-  if (only?.type !== "ReturnStatement" || only.argument === null) return undefined;
+  // Component modules may contain `if (...) return (...);` variant guards before the final default return.
+  const finalStmt = decl.body.body.at(-1);
 
-  return only.argument;
+  if (finalStmt?.type !== "ReturnStatement" || finalStmt.argument === null) return undefined;
+
+  if (
+    !decl.body.body
+      .slice(0, -1)
+      .every((stmt) => stmt.type === "IfStatement" && stmt.consequent.type === "ReturnStatement")
+  )
+    return undefined;
+
+  const params = readComponentParams(decl.params);
+
+  return {
+    expression: finalStmt.argument,
+    isComponentModule: true,
+    ...params,
+    styleConst,
+  };
 }
 
 function importedNames(body: readonly Statement[]): ReadonlyMap<string, string> {
@@ -404,28 +748,38 @@ export const staticJsx = Effect.fn("mcp.staticJsx")(function* (
   source: string,
   options: StaticJsxOptions = {},
 ) {
-  const unsafe = jsxNestingProblem(source);
+  const unsafe = jsxNestingProblem(source, options);
 
   if (unsafe !== undefined) return yield* invalid(unsafe);
 
   const body = yield* Effect.try({
     try: () => {
-      const parsed = parseSync("branch.jsx", source, { preserveParens: false });
+      const filename = options.allowComponentSlots === true ? "branch.tsx" : "branch.jsx";
+      const parsed = parseSync(filename, source, { preserveParens: false });
 
       return parsed.errors.length === 0 ? parsed.program.body : [];
     },
     catch: () => invalid("Could not parse JSX"),
   });
 
-  const root = extractRootExpression(body);
+  const extracted = extractRootExpression(body, options.allowComponentSlots === true);
 
-  if (root === undefined || (root.type !== "JSXElement" && root.type !== "JSXFragment"))
+  if (
+    extracted === undefined ||
+    (extracted.expression.type !== "JSXElement" && extracted.expression.type !== "JSXFragment")
+  )
     return yield* invalid("Expected one JSX element or fragment");
 
-  const html = yield* render(root, { ...options, imported: importedNames(body) });
+  const html = yield* render(extracted.expression, {
+    ...options,
+    imported: importedNames(body),
+    propsParam: extracted.propsParam,
+    destructuredProps: extracted.destructuredProps,
+    styleConst: extracted.styleConst,
+  });
 
   if (html.trim() === "") return yield* invalid("Expected non-empty JSX");
 
   // Only copied code wraps its markup in a component.
-  return body[0]?.type === "ExpressionStatement" ? html : codeMarker + html;
+  return !extracted.isComponentModule ? html : codeMarker + html;
 });

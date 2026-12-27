@@ -71,14 +71,64 @@ it("compiles PascalCase component instances with static literal props when allow
 });
 
 it.each([
-  "<Badge>child</Badge>",
   "<Badge onClick='nope' />",
   "<Badge {...spread} />",
   "<Badge label={expr()} />",
   "<Badge label='a' label='b' />",
+  "<Badge header={<div>a</div>} header={<div>b</div>} />",
+  "<Badge children={<div>a</div>}><div>b</div></Badge>",
   "<Icons.Badge />",
 ])("rejects unsupported component instance syntax: %s", (source) => {
   expect(Effect.runSync(Effect.isFailure(staticJsx(source, { allowComponents: true })))).toBe(true);
+});
+
+it("compiles component instance children, named JSX slot props, and explicit null clears", () => {
+  const source = `<Card header={<p>Top</p>} footer={null}><div style={{ width: 40, height: 20 }}>Body</div></Card>`;
+
+  expect(Effect.runSync(staticJsx(source, { allowComponents: true }))).toBe(
+    '<x-draftroom-instance component-name="Card">' +
+      '<x-draftroom-slot name="header"><p>Top</p></x-draftroom-slot>' +
+      '<x-draftroom-slot name="footer" cleared="true"></x-draftroom-slot>' +
+      '<x-draftroom-slot name="children"><div style="width:40px;height:20px">Body</div></x-draftroom-slot>' +
+      "</x-draftroom-instance>",
+  );
+});
+
+it("compiles component TSX modules with ReactNode slots and default fallbacks for round-tripping", () => {
+  const source = `import type { ReactNode } from "react";
+
+export type CardProps = {
+  children?: ReactNode;
+  header?: ReactNode;
+};
+
+export default function Card(props: CardProps = {}) {
+  return (
+    <>
+      <style>{styles}</style>
+      <div layer-name="Card" style={{ width: 240, height: 160 }}>
+        <div layer-name="Header" style={{ width: 240, height: 40 }}>
+          {props.header ?? (
+            <>
+              <p style={{ fontSize: 16 }}>Default Header</p>
+            </>
+          )}
+        </div>
+        <div layer-name="Body" style={{ width: 240, height: 120 }}>{props.children}</div>
+      </div>
+    </>
+  );
+}
+
+const styles = "";`;
+
+  const html = Effect.runSync(
+    staticJsx(source, { allowComponents: true, allowComponentSlots: true }),
+  );
+
+  expect(html).toContain('data-content-slot="header"');
+  expect(html).toContain("Default Header");
+  expect(html).toContain('data-content-slot="children"');
 });
 
 const reasonOf = (source: string) =>
@@ -94,6 +144,7 @@ const nest = (before: string, inner: string, after: string, levels = 20_000) =>
 // Each of these ended the process in the native parser, so only the scan before it can answer.
 it.each([
   ["elements", nest("<div>", "x", "</div>")],
+  ["slot prop elements", nest("<Card header={", "<p>x</p>", "} />")],
   ["unclosed elements", nest("<div>", "", "")],
   ["elements in attributes", nest("<p id=", "<i/>", "/>")],
   ["parentheses", nest("(", "<p>x</p>", ")")],

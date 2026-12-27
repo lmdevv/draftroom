@@ -8,12 +8,16 @@ import {
   CommentMessageId,
   CommentSeq,
   CommentThreadId,
+  ComponentId,
   EmailAddress,
+  LayerId,
   OperationSeq,
+  OrderKey,
   PageId,
   RoomId,
   ServerMessage,
   ServerSeq,
+  newLayer,
 } from "@draftroom/core";
 import { startCollabServer, type CollabServer } from "./server.ts";
 import { createTempDb } from "./temp-db.ts";
@@ -206,7 +210,7 @@ describe("apps of different versions in one room", () => {
 
   it("states its version only to an app that stated one", async () => {
     const older = await join(server, room, "older");
-    const current = await join(server, room, "current", "?roomVersion=2");
+    const current = await join(server, room, "current", "?roomVersion=3");
     const newer = await join(server, room, "newer", "?roomVersion=99");
     const odd = await join(server, room, "odd", "?roomVersion=two");
     const welcome = (app: typeof older) => decodeObject(app.received[0]?.raw ?? "{}");
@@ -224,8 +228,8 @@ describe("apps of different versions in one room", () => {
       "snapshot",
     ]);
     expect(Object.keys(welcome(odd)).toSorted()).toEqual(Object.keys(welcome(older)).toSorted());
-    expect(welcome(current)["roomVersion"]).toBe(2);
-    expect(welcome(newer)["roomVersion"]).toBe(2);
+    expect(welcome(current)["roomVersion"]).toBe(3);
+    expect(welcome(newer)["roomVersion"]).toBe(3);
   });
 
   it("sends an older app the remaining comments instead of a deletion it cannot read", async () => {
@@ -291,7 +295,105 @@ describe("apps of different versions in one room", () => {
   });
 
   it("tells an app when its author name stands for everyone with the same token", async () => {
-    const shared = await join(server, room, "shared", "?roomVersion=2");
+    const shared = await join(server, room, "shared", "?roomVersion=3");
     expect(decodeObject(shared.received[0]?.raw ?? "{}")["commentIdentity"]).toBe("shared");
+  });
+
+  it("blocks an older app from joining or destroying slot content once a room uses component slots", async () => {
+    const older = await join(server, room, "older", "?roomVersion=2");
+    const current = await join(server, room, "current", "?roomVersion=3");
+
+    const card = {
+      ...newLayer(LayerId.make("slot-card"), "Frame", { x: 0, y: 0, width: 240, height: 160 }),
+      name: "Card",
+      componentId: ComponentId.make("slot-card"),
+    };
+
+    const body = {
+      ...newLayer(
+        LayerId.make("slot-body"),
+        "Frame",
+        { x: 12, y: 12, width: 216, height: 136 },
+        card.id,
+      ),
+      name: "Body",
+      contentSlot: "children",
+    };
+
+    const { id: _cId, parent: _cParent, ...cardFields } = card;
+    const { id: _bId, parent: _bParent, ...bodyFields } = body;
+
+    const patch = {
+      opId: { clientId: ClientId.make("current"), seq: OperationSeq.make(1) },
+      ops: [
+        {
+          op: "layer.create" as const,
+          id: card.id,
+          pageId: PageId.make("canvas"),
+          parent: null,
+          order: OrderKey.make("a1"),
+          fields: cardFields,
+        },
+        {
+          op: "layer.create" as const,
+          id: body.id,
+          pageId: PageId.make("canvas"),
+          parent: card.id,
+          order: OrderKey.make("a1"),
+          fields: bodyFields,
+        },
+      ],
+    };
+
+    current.socket.send(encodeClient(ClientMessage.cases.PushPatch.make({ patch })));
+    await current.until(() => current.count("PatchAccepted") === 1);
+
+    // Older connected client gets a clean ServerError instead of an undecodable slot patch.
+    await older.until(() => older.count("ServerError") === 1);
+    expect(older.received.some((item) => item.raw.includes("contentSlot"))).toBe(false);
+    expect(older.received.at(-1)?.raw).toContain("component slots");
+
+    // A newly connecting older client is also refused cleanly before Welcome.
+    const lateOlder = new WebSocket(server.wsUrl + "?roomVersion=2", {
+      headers: { Origin: "http://127.0.0.1:5173" },
+    });
+
+    const lateMessages: string[] = [];
+    lateOlder.on("message", (data) => {
+      if (Buffer.isBuffer(data)) lateMessages.push(data.toString("utf8"));
+    });
+
+    await new Promise<void>((resolve, reject) => {
+      lateOlder.once("open", () => resolve());
+      lateOlder.once("error", reject);
+    });
+
+    lateOlder.send(
+      encodeClient(
+        ClientMessage.cases.Join.make({
+          roomId: room.roomId,
+          clientId: ClientId.make("late-older"),
+          token: Redacted.value(room.token),
+          lastSeq: ServerSeq.make(0),
+          presence: {
+            name: "late-older",
+            color: "#6346ed",
+            kind: "user",
+            pageId: PageId.make("canvas"),
+            cursor: null,
+            selection: [],
+          },
+        }),
+      ),
+    );
+
+    await new Promise<void>((resolve) => {
+      lateOlder.once("close", () => resolve());
+    });
+
+    expect(
+      lateMessages.some((raw) => raw.includes("ServerError") && raw.includes("component slots")),
+    ).toBe(true);
+    expect(lateMessages.some((raw) => raw.includes("Welcome"))).toBe(false);
   });
 });

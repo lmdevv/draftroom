@@ -62,12 +62,17 @@ import {
 import {
   activePage,
   apply,
+  canBeContentSlot,
+  canResetContentSlots,
   type Command,
   canDeleteCommentThread,
   defaultShaderFill,
   editableRoots,
+  enclosingInstanceOf,
   isCommentThreadUnread,
+  isInstanceContentSlot,
   newLayer,
+  nextContentSlotName,
   relativePercent,
   relativeSizing,
   shaderDefinition,
@@ -1592,7 +1597,8 @@ function Editor() {
     first?.kind === "Frame" &&
     first.group !== true &&
     first.componentId === undefined &&
-    first.variantOf === undefined;
+    first.variantOf === undefined &&
+    first.sourceNodeId === undefined;
 
   /** Only a frame can be a component, so another layer becomes one, or gets one, in the same step. */
   function createComponent() {
@@ -2311,9 +2317,10 @@ function Editor() {
   const single = () => selection.size === 1 && first !== undefined;
 
   const instance =
-    first === undefined || selection.size !== 1
-      ? undefined
-      : ancestry(tree, first.id).find((item) => item.instanceOf !== undefined);
+    first === undefined || selection.size !== 1 ? undefined : enclosingInstanceOf(tree.byId, first);
+
+  const slotOwner =
+    first === undefined || selection.size !== 1 ? undefined : canBeContentSlot(tree.byId, first);
 
   /** What each command does now. The menus and the keyboard run the same entry. */
   const actions: CommandActions = {
@@ -2542,6 +2549,27 @@ function Editor() {
         single() &&
         (isPlainFrame || (canWrap && first?.kind !== "Frame" && instance === undefined)),
     },
+    "use-as-slot": {
+      run: idle(() => {
+        if (first === undefined || slotOwner === undefined) return;
+        const name = nextContentSlotName(design, slotOwner, first.name);
+        const error = session.component({ kind: "setContentSlot", id: first.id, name });
+
+        if (error !== undefined) session.reportNotice(error);
+      }),
+      shown: () => slotOwner !== undefined && first?.contentSlot === undefined,
+      enabled: () => slotOwner !== undefined && first?.contentSlot === undefined,
+    },
+    "stop-using-as-slot": {
+      run: idle(() => {
+        if (first === undefined || slotOwner === undefined) return;
+        const error = session.component({ kind: "setContentSlot", id: first.id, name: null });
+
+        if (error !== undefined) session.reportNotice(error);
+      }),
+      shown: () => slotOwner !== undefined && first?.contentSlot !== undefined,
+      enabled: () => slotOwner !== undefined && first?.contentSlot !== undefined,
+    },
     "detach-instance": {
       run: idle(() => {
         if (instance !== undefined) session.component({ kind: "detach", id: instance.id });
@@ -2555,6 +2583,27 @@ function Editor() {
       enabled: () =>
         instance !== undefined &&
         (instance.variantProps !== undefined || Object.keys(instance.overrides ?? {}).length > 0),
+    },
+    "reset-slots": {
+      run: idle(() => {
+        if (instance === undefined || first === undefined) return;
+        const slotLayerId = first === instance ? undefined : first.id;
+        session.component({
+          kind: "resetContentSlots",
+          id: instance.id,
+          ...(slotLayerId !== undefined && { slotLayerId }),
+        });
+      }),
+      shown: () =>
+        instance !== undefined &&
+        first !== undefined &&
+        (first === instance || isInstanceContentSlot(first)) &&
+        canResetContentSlots(design, instance.id, first === instance ? undefined : first.id),
+      enabled: () =>
+        instance !== undefined &&
+        first !== undefined &&
+        (first === instance || isInstanceContentSlot(first)) &&
+        canResetContentSlots(design, instance.id, first === instance ? undefined : first.id),
     },
     "swap-paints": { run: swapSelectionPaints, enabled: chosen },
     "edit-gradient": { run: toggleGradient, enabled: () => hasGradient },
@@ -3375,6 +3424,7 @@ function Editor() {
             ) : (
               <Layers
                 readOnly={viewer}
+                design={design}
                 key={design.activePageId}
                 folded={folded}
                 toggleFold={toggleFold}
