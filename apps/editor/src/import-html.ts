@@ -7,6 +7,8 @@ import {
   isInstanceTag,
   referenceSelector,
 } from "./html-tags.ts";
+import { pixels } from "./css-pixels.ts";
+import { arrangeDrawings } from "./import-inline-drawings.ts";
 import { importCodeFills, importWrappedImage } from "./import-code-fills.ts";
 import { importSvg, isDrawingStyle, svgMarkup } from "./import-svg.ts";
 import { importStack } from "./stack-style.ts";
@@ -65,13 +67,6 @@ class HtmlImportError extends Schema.TaggedError<
 type Layout = NonNullable<Layer["layout"]>;
 
 type Sizing = NonNullable<Layer["widthSizing"]>;
-
-function pixels(value: string) {
-  if (!/^-?(?:\d+\.?\d*|\.\d+)px$/.test(value)) return undefined;
-  const n = Number.parseFloat(value);
-
-  return Number.isFinite(n) ? n : undefined;
-}
 
 function inlineStyleValue(element: HTMLElement, property: string): string {
   const fromCssom = element.style.getPropertyValue(property).trim();
@@ -875,12 +870,20 @@ function parse(
       edge &&
       wrapper instanceof HTMLDivElement &&
       (wrapper.hasAttribute("data-draftroom-contents") ||
-        (wrapper.style.position === "relative" && wrapper.style.borderRadius === "inherit")) &&
+        (wrapper.style.position === "relative" && wrapper.style.borderRadius !== "")) &&
       element.childNodes.length === 1
         ? wrapper
         : element;
 
     const layoutStyle = content.style;
+
+    const automatic =
+      gridDisplay(layoutStyle) ||
+      layoutStyle.display === "flex" ||
+      layoutStyle.display === "inline-flex";
+
+    if (!automatic && arrangeDrawings(content, importedType(style, inherited).fontSize))
+      skipped = true;
     const children = childrenOf(content);
     const input = element instanceof HTMLInputElement;
     const img = element instanceof HTMLImageElement;
@@ -914,26 +917,28 @@ function parse(
           }
         : undefined;
 
-    const fills = code
-      ? importCodeFills(style, {
-          box: gradientBox,
-          token: (css) => extractColorTokenId(css, file),
-          image(css) {
-            const resolved = images?.get(extractCssBackgroundUrl(css) ?? "");
+    const shader = importShaderPaint(element);
 
-            return resolved?.ok === true ? resolved.fill : undefined;
-          },
-        })
-      : undefined;
+    const fills =
+      code && !shader
+        ? importCodeFills(style, {
+            box: gradientBox,
+            token: (css) => extractColorTokenId(css, file),
+            image(css) {
+              const resolved = images?.get(extractCssBackgroundUrl(css) ?? "");
+
+              return resolved?.ok === true ? resolved.fill : undefined;
+            },
+          })
+        : undefined;
 
     const stack = importStack(element) ?? fills;
 
-    const image = stack
-      ? undefined
-      : (importImagePaint(element) ??
-        importWrappedImage(style.backgroundImage, style.backgroundSize));
-
-    const shader = stack || image ? undefined : importShaderPaint(element);
+    const image =
+      stack || shader
+        ? undefined
+        : (importImagePaint(element) ??
+          importWrappedImage(style.backgroundImage, style.backgroundSize));
 
     const gradient =
       stack || image || shader ? undefined : importGradient(style.backgroundImage, gradientBox);
@@ -1014,11 +1019,6 @@ function parse(
     const otherStyles = code ? withoutCanvasStyles(rawStyles) : rawStyles;
 
     const outline: Layer["border"] = borderForBox ?? (placeholder ? placeholderBorder : undefined);
-
-    const automatic =
-      gridDisplay(layoutStyle) ||
-      layoutStyle.display === "flex" ||
-      layoutStyle.display === "inline-flex";
 
     const flatten =
       !input &&
@@ -1230,7 +1230,9 @@ function parse(
       const preserve =
         style.whiteSpace.startsWith("pre") ||
         copy?.whiteSpace.startsWith("pre") === true ||
-        tagName === "PRE";
+        tagName === "PRE" ||
+        // Text on one line only shows its spaces as one, and copied code still has all of them.
+        (code && textType.typography.overflow === "ellipsis");
 
       const decoration = wrapper?.getAttribute("data-draftroom-decoration");
 
@@ -1359,6 +1361,7 @@ const canvasStyles: ReadonlyMap<string, string> = new Map([
   ["-webkit-font-smoothing", "antialiased"],
   ["-moz-osx-font-smoothing", "grayscale"],
   ["word-break", "keep-all"],
+  ["tab-size", "8"],
 ]);
 
 /** Copied code repeats what the canvas does by itself, and line breaking has its own fields. */
@@ -1537,6 +1540,7 @@ function inlineText(element: HTMLElement, preserve: boolean, base: ImportedType)
         append(preserve ? child.data : child.data.replace(/[ \r\t\n]+/g, " "), range);
       else if (child instanceof HTMLElement && inline.has(child.tagName))
         walk(child, range, nested);
+      else if (child instanceof Element) skipped = true;
     }
   }
 
