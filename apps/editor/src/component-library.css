@@ -161,11 +161,17 @@
   pointer-events: none;
 }
 
-.component-thumb-svg {
+/* Icons in buttons have a fixed size, which must not reach the picture or the paths drawn in it. */
+.component-thumb .component-thumb-svg,
+.component-thumb .component-thumb-svg svg {
   display: block;
   width: 100%;
   height: 100%;
   pointer-events: none;
+}
+
+.component-thumb foreignObject {
+  overflow: visible;
 }
 
 .component-thumb-fallback {

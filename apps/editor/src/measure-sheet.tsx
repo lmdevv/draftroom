@@ -76,9 +76,8 @@ function isWhole(stage: HTMLElement) {
   return stage.querySelector("[data-culled]") === null;
 }
 
-/** Measure at once for an edit that cannot wait. Fonts that are still loading count as missing. */
-export function measureNow(sheet: Sheet, stage: HTMLElement | undefined): Scene {
-  if (stage === undefined || isWhole(stage)) return indexScene(sheet, stage);
+/** Measure layers that are not on the canvas. Fonts that are still loading count as missing. */
+export function measureOffscreen(sheet: Sheet): Scene {
   const { host, root } = attach();
 
   try {
@@ -89,6 +88,11 @@ export function measureNow(sheet: Sheet, stage: HTMLElement | undefined): Scene 
     root.unmount();
     host.remove();
   }
+}
+
+/** Measure at once for an edit that cannot wait. Without a canvas the stored sizes count. */
+export function measureNow(sheet: Sheet, stage: HTMLElement | undefined): Scene {
+  return stage === undefined || isWhole(stage) ? indexScene(sheet, stage) : measureOffscreen(sheet);
 }
 
 /** Read the active canvas in place or mount an inert copy when inactive or partially culled. */

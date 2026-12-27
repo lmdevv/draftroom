@@ -18,6 +18,8 @@ export type ComponentEntry = {
   readonly main: Layer;
   readonly pageId: PageId;
   readonly branch: readonly Layer[];
+  /** The whole top-level branch around a main that takes its size from its parent. */
+  readonly surroundings: readonly Layer[] | undefined;
 };
 
 /** Live insertion marker when dragging a component row into a row or column stack. */
@@ -36,6 +38,27 @@ export type ComponentDropTarget = {
   readonly insertion: StackDropInsertion | undefined;
 };
 
+function fillsParent(layer: Layer): boolean {
+  return (
+    layer.parent !== null &&
+    (layer.widthSizing?.mode === "fill" || layer.heightSizing?.mode === "fill")
+  );
+}
+
+function rootOf(layers: readonly Layer[], start: Layer): Layer {
+  const byId = new Map(layers.map((layer) => [layer.id, layer]));
+  let root = start;
+
+  while (root.parent !== null) {
+    const parent = byId.get(root.parent);
+
+    if (parent === undefined) break;
+    root = parent;
+  }
+
+  return root;
+}
+
 /** Collect every main component across all pages in document order. */
 export function listComponents(design: DesignFile): readonly ComponentEntry[] {
   const branchOf = indexBranches(design);
@@ -48,6 +71,7 @@ export function listComponents(design: DesignFile): readonly ComponentEntry[] {
         main: layer,
         pageId: page.id,
         branch: branchOf(layer.id) ?? [layer],
+        surroundings: fillsParent(layer) ? branchOf(rootOf(page.layers, layer).id) : undefined,
       });
     }
   }

@@ -128,6 +128,7 @@ export function ComponentsPanel({
   target,
   editable,
   readOnly,
+  open,
   camera,
   stage,
   snapPixels,
@@ -136,6 +137,8 @@ export function ComponentsPanel({
   onDropPreview,
 }: Selected & {
   readonly readOnly: boolean;
+  /** Whether the tab is on screen. */
+  readonly open: boolean;
   readonly camera: Camera;
   readonly stage: { readonly current: HTMLElement | null };
   readonly snapPixels: boolean;
@@ -158,6 +161,7 @@ export function ComponentsPanel({
       <ComponentLibrary
         design={design}
         scene={scene}
+        shown={open}
         camera={camera}
         stage={stage}
         snapPixels={snapPixels}

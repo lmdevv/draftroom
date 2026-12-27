@@ -22,88 +22,10 @@ import {
   type ComponentDropTarget,
   type ComponentEntry,
 } from "./component-drop.ts";
+import { ComponentPicture } from "./component-picture.tsx";
 import { indexScene, type Scene } from "./geometry.ts";
 import { Menu, type MenuAnchor } from "./menu.tsx";
-import { renderTree } from "./render-tree.tsx";
 import { session } from "./session.ts";
-
-function sameLayers(a: readonly Layer[], b: readonly Layer[]): boolean {
-  if (a === b) return true;
-
-  if (a.length !== b.length) return false;
-
-  for (let index = 0; index < a.length; index += 1) {
-    if (a[index] !== b[index]) return false;
-  }
-
-  return true;
-}
-
-type ThumbnailProps = {
-  readonly branch: readonly Layer[];
-};
-
-const ComponentThumbnail = memo(
-  function ComponentThumbnail({ branch }: ThumbnailProps) {
-    const main = branch[0];
-
-    const scene = useMemo(() => {
-      if (main === undefined) return undefined;
-
-      const prefix = "preview/" + main.id + "/";
-      const remap = (id: LayerId) => LayerId.make(prefix + id);
-
-      const layers: Layer[] = branch.map((node, index) =>
-        index === 0
-          ? {
-              ...node,
-              id: remap(node.id),
-              parent: null,
-              x: 0,
-              y: 0,
-              rotation: 0,
-              hidden: false,
-            }
-          : {
-              ...node,
-              id: remap(node.id),
-              parent: node.parent === null ? null : remap(node.parent),
-            },
-      );
-
-      return indexScene({
-        version: 1,
-        name: main.name,
-        layers,
-      });
-    }, [branch, main]);
-
-    if (main === undefined || scene === undefined) {
-      return <Hexagon aria-hidden="true" className="component-thumb-fallback" />;
-    }
-
-    const width = Math.max(1, main.width);
-    const height = Math.max(1, main.height);
-
-    return (
-      <svg
-        aria-hidden="true"
-        className="component-thumb-svg"
-        width="100%"
-        height="100%"
-        viewBox={[0, 0, width, height].join(" ")}
-        preserveAspectRatio="xMidYMid meet"
-      >
-        <foreignObject width={width} height={height}>
-          <div style={{ position: "relative", width, height }}>
-            {renderTree(scene, null, null, null)}
-          </div>
-        </foreignObject>
-      </svg>
-    );
-  },
-  (prev, next) => sameLayers(prev.branch, next.branch),
-);
 
 function RenameField({
   value,
@@ -174,6 +96,8 @@ type ComponentRowProps = {
   readonly entry: ComponentEntry;
   readonly readOnly: boolean;
   readonly renaming: boolean;
+  /** Pictures are drawn only while the list is on screen. */
+  readonly drawn: boolean;
   readonly onPlace: (main: Layer) => void;
   readonly onPointerDown: (
     entry: ComponentEntry,
@@ -190,6 +114,7 @@ const ComponentRow = memo(function ComponentRow({
   entry,
   readOnly,
   renaming,
+  drawn,
   onPlace,
   onPointerDown,
   onContextMenu,
@@ -199,15 +124,21 @@ const ComponentRow = memo(function ComponentRow({
   suppressClickRef,
 }: ComponentRowProps) {
   const { main } = entry;
-  const deferredBranch = useDeferredValue(entry.branch);
+  const deferred = useDeferredValue(entry);
+
+  const picture = (
+    <span className="component-thumb" aria-hidden="true">
+      {drawn ? (
+        <ComponentPicture branch={deferred.branch} surroundings={deferred.surroundings} />
+      ) : null}
+    </span>
+  );
 
   if (renaming) {
     return (
       <li className="component-row-item" data-component-row={main.id}>
         <div className="component-row component-row-editing">
-          <span className="component-thumb" aria-hidden="true">
-            <ComponentThumbnail branch={deferredBranch} />
-          </span>
+          {picture}
           <RenameField
             value={main.name}
             commit={(name) => onCommitRename(main.id, name)}
@@ -263,9 +194,7 @@ const ComponentRow = memo(function ComponentRow({
           }
         }}
       >
-        <span className="component-thumb" aria-hidden="true">
-          <ComponentThumbnail branch={deferredBranch} />
-        </span>
+        {picture}
         <span className="component-row-name">{main.name}</span>
       </button>
     </li>
@@ -285,6 +214,7 @@ function countLabel(count: number): string {
 export function ComponentLibrary({
   design,
   scene,
+  shown,
   camera,
   stage,
   snapPixels,
@@ -295,6 +225,8 @@ export function ComponentLibrary({
 }: {
   readonly design: DesignFile;
   readonly scene: Scene;
+  /** Whether the list is on screen. */
+  readonly shown: boolean;
   readonly camera: Camera;
   readonly stage: { readonly current: HTMLElement | null };
   readonly snapPixels: boolean;
@@ -536,6 +468,7 @@ export function ComponentLibrary({
               entry={entry}
               readOnly={readOnly}
               renaming={!readOnly && renamingId === entry.main.id}
+              drawn={shown}
               onPlace={placeCentered}
               onPointerDown={startDrag}
               onContextMenu={(target, anchor) => setRowMenu({ entry: target, anchor })}
@@ -579,7 +512,10 @@ export function ComponentLibrary({
               style={{ left: drag.pointer.x + 12, top: drag.pointer.y + 12 }}
             >
               <span className="component-thumb" aria-hidden="true">
-                <ComponentThumbnail branch={drag.entry.branch} />
+                <ComponentPicture
+                  branch={drag.entry.branch}
+                  surroundings={drag.entry.surroundings}
+                />
               </span>
               <span className="component-row-name">{drag.entry.main.name}</span>
             </div>,

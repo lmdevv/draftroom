@@ -3206,6 +3206,7 @@ function Editor() {
             target={inspected}
             editable={first !== undefined}
             readOnly={viewer}
+            open={leftTab === "components" && interfaceMode === "full"}
             camera={camera}
             stage={main}
             snapPixels={snapPixels}

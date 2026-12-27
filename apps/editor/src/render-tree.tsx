@@ -3,7 +3,7 @@ import { PathArt } from "./path-art.tsx";
 import { ShaderFillCanvas } from "./shader-fill.tsx";
 import { hasStack } from "./stack-style.ts";
 import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
-import { memo, type ReactNode } from "react";
+import { memo, useContext, type ReactNode } from "react";
 import {
   dropShadows,
   isShaderFill,
@@ -15,6 +15,7 @@ import {
 } from "@draftroom/core";
 import { axis, flowAxis, paddingBox, type Scene } from "./geometry.ts";
 import { frameStyle, layerStyle } from "./layer-style.ts";
+import { StillPixelRatio } from "./still-pictures.ts";
 import { copyStyle } from "./typography.ts";
 
 /** Inline text editing overlay mounted in place of static copy for one text layer. */
@@ -126,6 +127,7 @@ const LayerBranch = memo(function LayerBranch({
   pending,
   ancestors,
 }: LayerBranchProps) {
+  const still = useContext(StillPixelRatio);
   const text = node.kind === "Text";
   const type = text ? typographyOf(node) : undefined;
   const frame = node.kind === "Frame";
@@ -145,6 +147,7 @@ const LayerBranch = memo(function LayerBranch({
     liveShader: liveShader !== undefined,
     canvas: true,
     hollow: isHollow(node, scene.children.get(node.id)),
+    ...(still !== undefined && { pixelRatio: still }),
   });
 
   const edge = borderOverlay(node);
