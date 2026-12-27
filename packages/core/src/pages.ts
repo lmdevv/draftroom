@@ -18,7 +18,6 @@ import {
   validTree,
   validFillToken,
   validShaderColorTokens,
-  isShaderFill,
   TypographyToken,
   validTypographyToken,
   Layer,
@@ -27,6 +26,7 @@ import {
   type Sheet,
 } from "./model.ts";
 import { CommentThread } from "./comments.ts";
+import { hasShaderLinks, withoutShaderLinks } from "./shader-links.ts";
 import type { Shown } from "./resize.ts";
 
 export { PageId };
@@ -295,43 +295,6 @@ export type PageCommand =
   | { readonly kind: "select" | "delete"; readonly id: PageId }
   | { readonly kind: "move"; readonly id: PageId | DividerId; readonly index: number };
 
-function hasShaderColorBinding(layer: Layer): boolean {
-  if (isShaderFill(layer.fill) && layer.fill.colorTokens !== undefined) return true;
-
-  if (layer.fillStack !== undefined) {
-    return [...layer.fillStack.above, ...layer.fillStack.below].some(
-      (row) => isShaderFill(row.fill) && row.fill.colorTokens !== undefined,
-    );
-  }
-
-  return false;
-}
-
-function stripShaderColorBindings(layer: Layer): Layer {
-  let next = layer;
-
-  if (isShaderFill(next.fill) && next.fill.colorTokens !== undefined) {
-    next = { ...next, fill: Struct.omit(next.fill, ["colorTokens"]) };
-  }
-
-  if (next.fillStack !== undefined) {
-    const stripRow = (row: (typeof next.fillStack.above)[number]) =>
-      isShaderFill(row.fill) && row.fill.colorTokens !== undefined
-        ? { ...row, fill: Struct.omit(row.fill, ["colorTokens"]) }
-        : row;
-
-    next = {
-      ...next,
-      fillStack: {
-        above: next.fillStack.above.map(stripRow),
-        below: next.fillStack.below.map(stripRow),
-      },
-    };
-  }
-
-  return next;
-}
-
 function hasBinding(layer: Layer) {
   return (
     layer.themeMode !== undefined ||
@@ -339,7 +302,7 @@ function hasBinding(layer: Layer) {
     layer.tokenBindings !== undefined ||
     layer.fillToken !== undefined ||
     layer.typographyToken !== undefined ||
-    hasShaderColorBinding(layer)
+    hasShaderLinks(layer)
   );
 }
 
@@ -350,7 +313,7 @@ export function fromSheet(sheet: Sheet): DesignFile {
   const layers = sheet.layers.some(hasBinding)
     ? sheet.layers.map((layer) =>
         hasBinding(layer)
-          ? stripShaderColorBindings(
+          ? withoutShaderLinks(
               Struct.omit(layer, [
                 "fillToken",
                 "typographyToken",

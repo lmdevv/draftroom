@@ -29,6 +29,7 @@ import {
 import { visibleOutline } from "./outline.ts";
 import type { DesignFile } from "./pages.ts";
 import { visibleStroke } from "./paints.ts";
+import { alignShaderTokens, hasShaderLinks, lostShaderLinks } from "./shader-links.ts";
 import { nameFromText } from "./text-names.ts";
 import { typographyOf } from "./typography.ts";
 import { freezeFill, settleFitted, unmeasured, type Shown } from "./resize.ts";
@@ -629,6 +630,8 @@ function alignTokens(node: Layer, other: Layer): Layer {
 
   if (node.fillToken !== undefined && node.fillToken === other.fillToken)
     result = { ...result, fill: other.fill };
+
+  result = alignShaderTokens(result, other);
 
   if (node.typographyToken !== undefined && node.typographyToken === other.typographyToken)
     result = {
@@ -1587,7 +1590,12 @@ function withoutLostToken(value: SlotOverrides, layer: Layer): SlotOverrides {
   const { fill, typography, numberBindings, tokenBindings } = value;
   let next = value;
 
-  if (fill?.fillToken !== undefined && layer.fillToken === undefined && layer.group !== true)
+  if (
+    fill !== undefined &&
+    layer.group !== true &&
+    ((fill.fillToken !== undefined && layer.fillToken === undefined) ||
+      lostShaderLinks(fill, layer))
+  )
     next = { ...next, fill: Struct.pick(layer, paints) };
 
   if (
@@ -1630,16 +1638,42 @@ function withoutLostToken(value: SlotOverrides, layer: Layer): SlotOverrides {
  * overrides and trusts tokens over saved values, so such an override would bring back an old value.
  */
 export function dropLostOverrideTokens(file: DesignFile): DesignFile {
+  return repairOverrides(
+    file,
+    ({ fill, typography, numberBindings, tokenBindings }) =>
+      fill?.fillToken !== undefined ||
+      (fill !== undefined && hasShaderLinks(fill)) ||
+      typography?.typographyToken !== undefined ||
+      numberBindings !== undefined ||
+      tokenBindings !== undefined,
+    withoutLostToken,
+  );
+}
+
+/**
+ * Drop only the shader color links that a layer no longer has from its override.
+ *
+ * A room keeps the link to a deleted token in what it stores, so that restoring the token brings
+ * the link back. The document must not show it.
+ */
+export function dropLostOverrideShaderLinks(file: DesignFile): DesignFile {
+  return repairOverrides(
+    file,
+    ({ fill }) => fill !== undefined && hasShaderLinks(fill),
+    (value, layer) =>
+      value.fill !== undefined && layer.group !== true && lostShaderLinks(value.fill, layer)
+        ? { ...value, fill: Struct.pick(layer, paints) }
+        : value,
+  );
+}
+
+function repairOverrides(
+  file: DesignFile,
+  concerns: (value: SlotOverrides) => boolean,
+  repair: (value: SlotOverrides, layer: Layer) => SlotOverrides,
+): DesignFile {
   const roots = file.pages.flatMap((page) =>
-    page.layers.filter((layer) =>
-      Object.values(layer.overrides ?? {}).some(
-        ({ fill, typography, numberBindings, tokenBindings }) =>
-          fill?.fillToken !== undefined ||
-          typography?.typographyToken !== undefined ||
-          numberBindings !== undefined ||
-          tokenBindings !== undefined,
-      ),
-    ),
+    page.layers.filter((layer) => Object.values(layer.overrides ?? {}).some(concerns)),
   );
 
   if (roots.length === 0) return file;
@@ -1661,7 +1695,7 @@ export function dropLostOverrideTokens(file: DesignFile): DesignFile {
     for (const [key, value] of Object.entries(root.overrides ?? {})) {
       const slot = LayerId.make(key);
       const layer = slots.get(slot);
-      const kept = layer === undefined ? value : withoutLostToken(value, layer);
+      const kept = layer === undefined ? value : repair(value, layer);
       next[slot] = kept;
       changed ||= kept !== value;
     }

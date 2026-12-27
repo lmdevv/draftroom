@@ -1,15 +1,12 @@
 import { aliasRoots, type Token } from "./aliases.ts";
 import { Effect, Option, Predicate, Schema, Struct } from "effect";
-import { toSrgbHex } from "./color.ts";
 import {
   editableRoots,
   ColorToken,
   canBindTokenProperty,
   canSize,
-  isShaderFill,
   layerModes,
   tokenValue,
-  type Fill,
   type ModeValue,
   type ThemeModeId,
   numberProperties,
@@ -49,7 +46,7 @@ import {
 import { fixedSizing, unmeasured, type Shown } from "./resize.ts";
 import { dropLostOverrideTokens } from "./components.ts";
 import { activePage, type DesignFile } from "./pages.ts";
-import { setShaderColorSlot, withShaderColorToken } from "./shaders.ts";
+import { followShaderTokens } from "./shader-links.ts";
 
 class InvalidNumberVariable extends Schema.TaggedError<
   InvalidNumberVariable,
@@ -367,24 +364,6 @@ function updateToken<Id extends string, Value>(
   });
 }
 
-function updateShaderFillColors(
-  fill: Fill,
-  tokens: ReadonlyMap<ColorTokenId, ColorToken>,
-  mode: ThemeModeId | null,
-): Fill {
-  if (!isShaderFill(fill) || fill.colorTokens === undefined) return fill;
-  let next = fill;
-
-  for (const [slot, id] of Object.entries(fill.colorTokens)) {
-    const token = tokens.get(id);
-
-    if (token === undefined) next = withShaderColorToken(next, slot, null);
-    else next = setShaderColorSlot(next, slot, toSrgbHex(tokenValue(token, mode)));
-  }
-
-  return next;
-}
-
 export const changeColorToken = Effect.fn("colorTokens.change")(function* (
   file: DesignFile,
   command: ColorTokenCommand,
@@ -416,45 +395,7 @@ export const changeColorToken = Effect.fn("colorTokens.change")(function* (
 
   const tokens = new Map((updated.colorTokens ?? []).map((token) => [token.id, token]));
 
-  const pages = mapPages(updated, (layer, mode) => {
-    if (layer.group === true) return layer;
-    let next = layer;
-    const nextFill = updateShaderFillColors(next.fill, tokens, mode);
-
-    if (nextFill !== next.fill) next = { ...next, fill: nextFill };
-
-    if (next.fillStack !== undefined) {
-      let stackChanged = false;
-      const above: (typeof next.fillStack.above)[number][] = [];
-      const below: (typeof next.fillStack.below)[number][] = [];
-
-      for (const row of next.fillStack.above) {
-        const revised = updateShaderFillColors(row.fill, tokens, mode);
-
-        if (revised === row.fill) {
-          above.push(row);
-        } else {
-          stackChanged = true;
-          above.push({ ...row, fill: revised });
-        }
-      }
-
-      for (const row of next.fillStack.below) {
-        const revised = updateShaderFillColors(row.fill, tokens, mode);
-
-        if (revised === row.fill) {
-          below.push(row);
-        } else {
-          stackChanged = true;
-          below.push({ ...row, fill: revised });
-        }
-      }
-
-      if (stackChanged) next = { ...next, fillStack: { above, below } };
-    }
-
-    return next;
-  });
+  const pages = mapPages(updated, (layer, mode) => followShaderTokens(layer, tokens, mode));
 
   return pages === updated.pages ? updated : { ...updated, pages };
 });

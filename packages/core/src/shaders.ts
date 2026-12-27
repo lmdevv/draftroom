@@ -1682,6 +1682,79 @@ export type ShaderFillPatch = {
   readonly fit?: ShaderFit | null;
 };
 
+/** Whether two shader colors only differ in opacity. A token sets the color, not its opacity. */
+export function sameShaderColor(first: string, second: string): boolean {
+  return first.slice(0, 7).toLowerCase() === second.slice(0, 7).toLowerCase();
+}
+
+function identicalColor(first: string, second: string): boolean {
+  return first.toLowerCase() === second.toLowerCase();
+}
+
+/**
+ * Follow each color of a shader into a new color list, so that its token link goes with it.
+ *
+ * Two equal colors with different links cannot be told apart once one of them is gone. The one
+ * that stays then has no link, because a wrong link would change its color later.
+ */
+function carriedColorLinks(
+  fill: ShaderFill,
+  colors: readonly string[],
+): readonly (readonly [string, ColorTokenId])[] {
+  const previous = fill.colors ?? [];
+  const before = new Set(previous.keys());
+  const after = new Set(colors.keys());
+  const links: (readonly [string, ColorTokenId])[] = [];
+  const linkAt = (index: number) => fill.colorTokens?.[`colors.${index}`];
+
+  const pair = (from: number, to: number) => {
+    const id = linkAt(from);
+    before.delete(from);
+    after.delete(to);
+
+    if (id !== undefined) links.push([`colors.${to}`, id]);
+  };
+
+  const inPlace = (same: (first: string, second: string) => boolean) => {
+    if (previous.length !== colors.length) return;
+
+    for (const [index, value] of colors.entries())
+      if (before.has(index) && after.has(index) && same(previous[index] ?? "", value))
+        pair(index, index);
+  };
+
+  const byValue = (
+    same: (first: string, second: string) => boolean,
+    settles: (sources: readonly number[], targets: readonly number[]) => boolean,
+  ) => {
+    for (const to of after) {
+      const value = colors[to] ?? "";
+      const targets = [...after].filter((index) => same(colors[index] ?? "", value));
+      const sources = [...before].filter((index) => same(previous[index] ?? "", value));
+
+      if (!settles(sources, targets)) continue;
+
+      for (const [order, from] of sources.entries()) {
+        const target = targets[order];
+
+        if (target !== undefined) pair(from, target);
+      }
+    }
+  };
+
+  byValue(identicalColor, (sources, targets) => sources.length === targets.length);
+  inPlace(identicalColor);
+  inPlace(sameShaderColor);
+
+  byValue(
+    sameShaderColor,
+    (sources, targets) =>
+      sources.length <= targets.length || new Set(sources.map(linkAt)).size === 1,
+  );
+
+  return links;
+}
+
 /** Apply a validated partial patch to a shader fill, returning undefined if any value violates constraints. */
 export function patchShaderFill(fill: ShaderFill, patch: ShaderFillPatch): ShaderFill | undefined {
   const def = shaderDefinition(fill.kind);
@@ -1696,7 +1769,8 @@ export function patchShaderFill(fill: ShaderFill, patch: ShaderFillPatch): Shade
 
       if (param === undefined || !validParamValue(param, value)) return undefined;
 
-      if (param.type === "color" && params[key] !== value) changedParamSlots.add(key);
+      if (param.type === "color" && !sameShaderColor(String(params[key]), String(value)))
+        changedParamSlots.add(key);
       params[key] = value;
     }
   }
@@ -1743,20 +1817,9 @@ export function patchShaderFill(fill: ShaderFill, patch: ShaderFillPatch): Shade
     for (const slot of changedParamSlots) delete nextTokens[slot];
 
     if (patch.colors !== undefined) {
-      for (const slot of Object.keys(nextTokens)) {
-        const match = colorSlotPattern.exec(slot);
+      const kept = Object.entries(nextTokens).filter(([slot]) => !colorSlotPattern.test(slot));
 
-        if (match !== null) {
-          const index = Number(match[1]);
-
-          if (
-            colors === undefined ||
-            index >= colors.length ||
-            colors[index] !== fill.colors?.[index]
-          )
-            delete nextTokens[slot];
-        }
-      }
+      nextTokens = Object.fromEntries([...kept, ...carriedColorLinks(fill, patch.colors)]);
     }
   }
 
