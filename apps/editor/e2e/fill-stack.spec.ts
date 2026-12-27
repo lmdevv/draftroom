@@ -187,8 +187,9 @@ test("image fills survive web export and a hidden image never leaks into HTML", 
   });
 
   await button(page, "Add fill").click();
-  const pending = page.waitForEvent("filechooser");
   await field(page, "Fill type").selectOption("image");
+  const pending = page.waitForEvent("filechooser");
+  await button(page, "Replace image").click();
   await (
     await pending
   ).setFiles({

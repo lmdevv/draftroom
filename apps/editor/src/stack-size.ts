@@ -1,5 +1,4 @@
 import {
-  apply,
   axis,
   fixedDimensions,
   flowAxis,
@@ -28,6 +27,18 @@ function flowing(scene: Scene, stack: Layer) {
   );
 }
 
+/** A saved size can be older than the one on screen. Absolute children are already placed for it. */
+function stayPut(child: Layer, edited: Patch | undefined): Patch | undefined {
+  if (child.pins == null) return undefined;
+
+  const box: Patch = {
+    ...(!fills(child, edited, "width") && { x: child.x, width: child.width }),
+    ...(!fills(child, edited, "height") && { y: child.y, height: child.height }),
+  };
+
+  return { ...box, ...edited };
+}
+
 /**
  * A stack that fits its children has no room to share with a child that fills it. Fix the side that
  * would close up at its current size, as Paper does. The scene must hold measured sizes.
@@ -54,8 +65,15 @@ export function holdFilledStacks(scene: Scene, edits: ReadonlyMap<LayerId, Patch
     const width = held("width") ? stack.width : undefined;
     const height = held("height") ? stack.height : undefined;
 
-    if (width !== undefined || height !== undefined)
-      result.set(stack.id, { ...result.get(stack.id), ...fixedDimensions(stack, width, height) });
+    if (width === undefined && height === undefined) continue;
+    result.set(stack.id, { ...result.get(stack.id), ...fixedDimensions(stack, width, height) });
+
+    for (const { id: childId } of scene.children.get(stack.id) ?? []) {
+      const child = scene.byId.get(childId);
+      const patch = child && stayPut(child, edits.get(childId));
+
+      if (patch !== undefined) result.set(childId, patch);
+    }
   }
 
   return result;
@@ -95,16 +113,21 @@ export function keepEmptiedStacks(before: Sheet, after: Sheet, measure: () => Sc
 
   if (emptied.length === 0) return after;
   const scene = measure();
+  const ids = new Set(emptied.map((stack) => stack.id));
 
-  const edits = new Map(
-    emptied.flatMap(({ id }) => {
-      const measured = scene.byId.get(id);
+  // Not a resize: the absolute children are already placed for the size on screen.
+  return {
+    ...after,
+    layers: after.layers.map((layer) => {
+      const measured = ids.has(layer.id) ? scene.byId.get(layer.id) : undefined;
 
-      return measured === undefined
-        ? []
-        : [[id, { width: measured.width, height: measured.height }] as const];
+      if (measured === undefined) return layer;
+
+      return {
+        ...layer,
+        width: fits(layer, "width") ? measured.width : layer.width,
+        height: fits(layer, "height") ? measured.height : layer.height,
+      };
     }),
-  );
-
-  return apply(after, { kind: "change", edits });
+  };
 }

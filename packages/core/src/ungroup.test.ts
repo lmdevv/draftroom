@@ -46,6 +46,30 @@ it("ungroups filled, nested and empty frames, and puts children where their fram
   );
 });
 
+it("keeps an absolute child of a stack absolute in the stack around it", () => {
+  const pins = { horizontal: "end", vertical: "start" } as const;
+  const badge = { ...newLayer(id("badge"), "Ellipse", box, inner.id), pins };
+  const placements = new Map([dot, badge].map((layer) => [layer.id, place]));
+
+  const freed = (layout: Layer["layout"]) => {
+    const frame = layout === undefined ? inner : { ...inner, layout };
+    const doc = { version: 1, name: "Badge", layers: [outer, frame, dot, badge] } as const;
+    const next = apply(doc, { kind: "ungroup", ids: new Set([inner.id]), placements });
+
+    return next.layers.slice(1).map((layer) => [layer.id, layer.pins ?? null]);
+  };
+
+  assert.deepEqual(freed(flow), [
+    [dot.id, null],
+    [badge.id, pins],
+  ]);
+  // In a plain frame, pins only say how a child follows a resize.
+  assert.deepEqual(freed(undefined), [
+    [dot.id, null],
+    [badge.id, null],
+  ]);
+});
+
 it("keeps a component whole and refuses an ungroup without every position", () => {
   const doc = { version: 1, name: "Frames", layers: [outer, inner, dot] } as const;
 

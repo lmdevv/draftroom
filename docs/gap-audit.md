@@ -49,6 +49,20 @@ See [components and overrides](comparisons/2026-12-27-components-and-overrides.m
 
 Measured on 2026-12-27 and fixed the same day. See [canvas](comparisons/2026-12-27-canvas.md) and [layout and drawing](comparisons/2026-12-27-layout-and-drawing.md) for the results and the remaining differences.
 
+## Inspector panels
+
+Every settings button and menu in the inspector was opened on 2026-12-27 for a rectangle, a frame, a stack and a text layer. Paper's video export needs a paid plan and was not opened.
+
+Missing in Draftroom:
+
+- **Gradient options:** mixing in OKLAB or OKLCH, midpoints, radial width and height, and even spacing of stops.
+- **Exports saved with a layer:** Paper keeps a list of rows on the layer, each with a size, a type and a file suffix. One button exports them all. Draftroom remembers one setting until the file closes.
+- **Baseline alignment:** a stack can align its children to their first or last baseline.
+
+New layout guides now start like Paper's. An image fill shows a sample picture until one is chosen, and a button adds a border one side at a time.
+
+Present in both: blend modes, line styles, shadow types, shape switch, corners, padding for each side, sizing modes, space between, wrapping, frame size groups, guide types, and the image formats and copy commands.
+
 ## Not yet audited
 
 - **Font menu dropdown** (opening `Font family` / `Font style` in Chrome waits on the native `local-fonts` permission prompt; `Features` and `Formatting` popovers were audited).

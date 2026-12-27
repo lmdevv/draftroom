@@ -65,6 +65,45 @@ it("a fitted stack records its measured size only when its last flowing child le
   );
 });
 
+it("absolute children stay where they are when a stack records the size on screen", () => {
+  const grown = { ...stack, width: 300 };
+
+  for (const horizontal of ["start", "center", "end", "stretch"] as const) {
+    const badge: Layer = {
+      ...newLayer(LayerId.make("badge"), "Ellipse", { ...box, x: 270, width: 20 }, stack.id),
+      pins: { horizontal, vertical: "end" },
+    };
+
+    const sheet = { ...doc, layers: [stack, first, badge] };
+    const measured = indexScene({ ...sheet, layers: [grown, first, badge] });
+    const gone = apply(sheet, { kind: "remove", ids: new Set([first.id]) });
+    assert.deepEqual(keepEmptiedStacks(sheet, gone, () => measured).layers, [grown, badge]);
+
+    const edits = holdFilledStacks(measured, resizeEdits(measured, [first], "fill"));
+    const filling = apply(sheet, { kind: "change", edits }).layers;
+    assert.equal(filling.find((layer) => layer.id === stack.id)?.width, 300);
+    assert.deepEqual(
+      filling.find((layer) => layer.id === badge.id),
+      badge,
+    );
+  }
+});
+
+it("a size set by the edit that empties a stack is kept", () => {
+  const sheet = { ...doc, layers: [stack, first] };
+  const widthSizing = { mode: "fixed", min: null, max: null } as const;
+
+  const next = apply(sheet, {
+    kind: "change",
+    edits: new Map<LayerId, Partial<Layer>>([
+      [stack.id, { width: 500, widthSizing }],
+      [first.id, { hidden: true }],
+    ]),
+  });
+
+  assert.equal(keepEmptiedStacks(sheet, next, () => scene).layers[0]?.width, 500);
+});
+
 it("fits or fills only the side whose edge was double-clicked", () => {
   const frame = newLayer(LayerId.make("board"), "Frame", { x: 0, y: 0, width: 500, height: 500 });
 

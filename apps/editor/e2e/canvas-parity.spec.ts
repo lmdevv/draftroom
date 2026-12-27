@@ -50,6 +50,15 @@ async function saved(page: Page) {
   return activePage(await Effect.runPromise(readDesign(source))).layers;
 }
 
+async function load(page: Page, layers: readonly Layer[]) {
+  await page.getByLabel("Open file").setInputFiles({
+    name: "layers.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ version: 1, name: "Layers", layers })),
+  });
+  await expect(node(page, layers.at(-1)?.id ?? "")).toHaveCount(1);
+}
+
 /** Drag from a point inside a layer, measured from its top left corner. */
 async function drag(page: Page, name: string, at: readonly [number, number], by = 60) {
   const box = await node(page, name).boundingBox();
@@ -195,6 +204,63 @@ test.describe("stacks", () => {
     await expect(node(page, "strip")).toHaveCSS("height", "120px");
     await page.keyboard.press("Control+z");
     expect(await order(page)).toEqual(["tile0", "tile1", "tile2"]);
+  });
+
+  test("an absolute child stays in place when the stack around it empties or fills", async ({
+    page,
+  }) => {
+    const badge: Layer = {
+      ...newLayer(id("badge"), "Ellipse", { x: 270, y: 5, width: 20, height: 20 }, strip.id),
+      name: "Badge",
+      pins: { horizontal: "end", vertical: "start" },
+    };
+
+    // The saved width is older than the size on screen.
+    await load(page, [{ ...strip, width: 100 }, tile("wide", 280, 40, "#339482"), badge]);
+    await expect(node(page, "strip")).toHaveCSS("width", "320px");
+    const before = await node(page, "badge").boundingBox();
+    await node(page, "wide").click();
+    await page.keyboard.press("Control+Alt+Shift+f");
+    await expect(node(page, "strip")).toHaveCSS("width", "320px");
+    expect(await node(page, "badge").boundingBox()).toEqual(before);
+    await page.keyboard.press("Control+z");
+    await node(page, "wide").click();
+    await page.keyboard.press("Delete");
+    await expect(node(page, "wide")).toHaveCount(0);
+    await expect(node(page, "strip")).toHaveCSS("width", "320px");
+    expect(await node(page, "badge").boundingBox()).toEqual(before);
+  });
+
+  test("a stack keeps its size when it empties on an artboard that is out of view", async ({
+    page,
+  }) => {
+    const many = Array.from({ length: 85 }, (_, index): Layer => ({
+      ...newLayer(id("m" + String(index)), "Rectangle", { x: 0, y: 0, width: 9, height: 9 }),
+      parent: card.id,
+    }));
+
+    const far = newLayer(id("far"), "Frame", { x: 9000, y: 0, width: 600, height: 300 });
+    const held = { ...strip, width: 100, parent: far.id };
+    const layers = [card, ...many, far, held, { ...tile("wide", 280, 40, "#339482") }];
+    await page.getByLabel("Open file").setInputFiles({
+      name: "large.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify({ version: 1, name: "Large", layers })),
+    });
+    // Select the near frame, so that Actual size centers it and leaves the other out of view.
+    await page.getByRole("button", { name: "Card", exact: true }).first().click();
+    await page.keyboard.press("Shift+2");
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-culled]")).toHaveCount(1);
+    await expect(node(page, "wide")).toHaveCount(0);
+    const row = page.locator(".item", { hasText: "wide" }).locator("..");
+    await row.scrollIntoViewIfNeeded();
+    await row.hover();
+    await row.getByRole("button", { name: "Hide" }).click();
+    await expect
+      .poll(async () => (await saved(page)).find((layer) => layer.id === strip.id)?.width)
+      .toBe(320);
+    await expect(page.locator("[data-sheet-measure]")).toHaveCount(0);
   });
 
   test("arrows reorder a stack along its direction, and Ungroup frees its children in place", async ({
@@ -463,6 +529,30 @@ test.describe("handles", () => {
     await page.waitForTimeout(500);
     await page.mouse.click(box.x - 12, box.y - 12);
     await expect(chosen(page)).toHaveCount(0);
+  });
+
+  test("a click on the ring selects a sibling in the frame that is already open", async ({
+    page,
+  }) => {
+    const inner: Layer = {
+      ...newLayer(id("inner"), "Frame", { x: 20, y: 20, width: 300, height: 250 }, card.id),
+      name: "Inner",
+    };
+
+    const child = (name: string, x: number, y: number): Layer => ({
+      ...newLayer(id(name), "Rectangle", { x, y, width: 60, height: 60 }, inner.id),
+      name,
+    });
+
+    await load(page, [card, inner, child("one", 60, 80), child("two", 130, 60)]);
+    await node(page, "one").dblclick();
+    await expect(chosen(page)).toHaveText(["one"]);
+    await page.waitForTimeout(500);
+    const box = await node(page, "one").boundingBox();
+
+    if (box === null) throw new Error("Missing one");
+    await page.mouse.click(box.x + box.width + 12, box.y - 12);
+    await expect(chosen(page)).toHaveText(["two"]);
   });
 
   test("a double-click on an edge fits that side, and with Alt fills it", async ({ page }) => {

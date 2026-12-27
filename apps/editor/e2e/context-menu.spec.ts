@@ -365,6 +365,24 @@ test("the menu works from the keyboard alone and returns the focus", async ({ pa
   await expect(page.locator("[data-row]")).toHaveCount(5);
 });
 
+test("Escape closes a submenu first when its parent item has the focus", async ({ page }) => {
+  await open(page);
+  await node(page, "lamp").click({ button: "right" });
+  const copyAs = menuItem(page, "Copy as");
+  await copyAs.hover();
+  await expect(menuItem(page, "Copy as PNG")).toBeFocused();
+  // The press moves the focus back to the item of the submenu that hovering opened.
+  await copyAs.click();
+  await expect(copyAs).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menuItem(page, "Copy as PNG")).toHaveCount(0);
+  await expect(menu(page)).toBeVisible();
+  await expect(copyAs).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu(page)).toHaveCount(0);
+  await expectSelected(page, "Lamp");
+});
+
 test("Enter in the menu never starts editing the selected text", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page);

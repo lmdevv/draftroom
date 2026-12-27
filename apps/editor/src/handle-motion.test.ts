@@ -124,6 +124,39 @@ it("resizes flipped layers keeping the opposite visual edge anchored", () => {
   assert.equal(resizedChild.width, 80);
 });
 
+it("Shift rotates to steps of 15 degrees inside a mirrored parent", () => {
+  const parent: Layer = {
+    ...newLayer(LayerId.make("parent"), "Frame", { x: 0, y: 0, width: 200, height: 200 }),
+    flipX: true,
+  };
+
+  const child: Layer = {
+    ...newLayer(LayerId.make("child"), "Rectangle", { x: 60, y: 60, width: 80, height: 80 }),
+    parent: parent.id,
+    rotation: 350,
+  };
+
+  const scene = indexScene({ version: 1, name: "Mirror", layers: [parent, child] });
+
+  for (const [degrees, rotation] of [
+    [12, 345],
+    [-12, 0],
+  ] as const) {
+    const angle = (degrees * Math.PI) / 180;
+
+    const edits = transformSelection(
+      scene,
+      new Set([child.id]),
+      "rotate",
+      { x: 200, y: 100 },
+      { x: 100 + 100 * Math.cos(angle), y: 100 + 100 * Math.sin(angle) },
+      { pixels: pixelSnapping(true), shift: true, centered: false },
+    );
+
+    assert.deepEqual(edits.get(child.id), { rotation });
+  }
+});
+
 const tile = newLayer(LayerId.make("tile"), "Rectangle", { x: 0, y: 0, width: 100, height: 80 });
 
 const boxes = (sheet: { readonly layers: readonly Layer[] }) =>

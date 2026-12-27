@@ -147,7 +147,13 @@ export {
   type TextLayout,
 } from "./text-layout.ts";
 
-export { borderInsets, borderOutsets, borderSpace, paintedBorder } from "./borders.ts";
+export {
+  addBorderSide,
+  borderInsets,
+  borderOutsets,
+  borderSpace,
+  paintedBorder,
+} from "./borders.ts";
 
 export {
   hasStack,
@@ -977,7 +983,14 @@ function ungroup(doc: Sheet, { ids, placements }: Extract<Command, { kind: "ungr
 
     if (placement === undefined) return doc;
     const outer = frame.parent === null ? undefined : byId.get(frame.parent);
-    const free = outer !== undefined && flowAxis(outer, frame) === undefined;
+
+    const stacked = axis(frame) !== undefined || frame.layout?.direction === "grid";
+
+    // In a stack or grid, pins mean that the child is absolute, and it stays so.
+    const free =
+      outer !== undefined &&
+      (flowAxis(outer, frame) === undefined || (stacked && layer.pins != null));
+
     // Without pins, the children of an absolute frame would join the stack around it.
     const pins = layer.pins ?? (axis(outer) === undefined ? null : frame.pins) ?? null;
 

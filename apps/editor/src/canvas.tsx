@@ -63,7 +63,7 @@ import { doubleClickTarget, isArtboardBody, marqueeSelection, pointerTarget } fr
 import type { Side } from "./fit-frame.ts";
 import type { ResizeAction } from "./resize-selection.ts";
 import { keepEmptiedStacks } from "./stack-size.ts";
-import { LayerPicker, layersAt, menuSelection, type Picker } from "./layer-picker.tsx";
+import { LayerPicker, layerAt, layersAt, menuSelection, type Picker } from "./layer-picker.tsx";
 import { renderTree, type InlineTextEditor } from "./render-tree.tsx";
 import type { TemporaryNavigationMode } from "./temporary-navigation.ts";
 import { wheelCamera, type WheelInput, type WheelOptions } from "./wheel.ts";
@@ -566,15 +566,7 @@ export function Canvas({
       : undefined;
 
   function clickThrough(element: HTMLElement, scene: Scene, point: Point) {
-    const [id] = menuSelection(
-      element,
-      scene,
-      point,
-      new Set(),
-      deepSelection ? "deep" : "shallow",
-    );
-
-    const layer = id === undefined ? undefined : scene.byId.get(id);
+    const layer = layerAt(element, scene, point, selection, deepSelection ? "deep" : "shallow");
 
     return new Set(layer === undefined || isArtboardBody(scene, layer, none) ? [] : [layer.id]);
   }

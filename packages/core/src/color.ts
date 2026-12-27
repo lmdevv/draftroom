@@ -320,7 +320,8 @@ export function fitSrgb(color: Color): Color {
   let start = 0;
   let end = 1;
 
-  // The gamut narrows on both sides of its most colorful point, so there is a single minimum.
+  // The gamut narrows on both sides of its most colorful point. Very dark hues bulge a little, which
+  // can cost up to 0.02 in distance.
   for (let step = 0; step < 24; step++) {
     const third = (end - start) / 3;
 

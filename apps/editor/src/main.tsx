@@ -101,6 +101,7 @@ import { usePageGoogleFonts } from "./google-fonts-loader.ts";
 import { useNudgeSettings } from "./nudge.ts";
 import type { Side } from "./fit-frame.ts";
 import { resizeEdits, type ResizeAction } from "./resize-selection.ts";
+import { measureNow } from "./measure-sheet.tsx";
 import { holdFilledStacks } from "./stack-size.ts";
 import { freezeFill } from "./sizing.ts";
 import {
@@ -367,7 +368,7 @@ function Editor() {
   const [exportRequest, setExportRequest] = useState<ExportSectionRequest | null>(null);
   const main = useRef<HTMLElement>(null);
   useEffect(
-    () => session.measureWith((measured) => indexScene(measured, main.current ?? undefined)),
+    () => session.measureWith((source) => measureNow(source, main.current ?? undefined)),
     [],
   );
   const input = useRef<HTMLInputElement>(null);

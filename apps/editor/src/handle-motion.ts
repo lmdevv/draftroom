@@ -259,13 +259,15 @@ export function transformSelection(
   const pivot = center(box);
 
   if (handle === "rotate") {
-    const delta = rotationDelta(start, end, pivot, single ? first.rotation : 0, options.shift);
+    const mirrored = (item: Layer) => matrixDeterminant(worldMatrix(scene, item.parent)) < 0;
+    // Inside a mirrored parent the saved angle runs the other way.
+    const initial = !single ? 0 : mirrored(first) ? -first.rotation : first.rotation;
+    const delta = rotationDelta(start, end, pivot, initial, options.shift);
 
     if (Math.abs(delta) < 1e-9) return edits;
 
     for (const item of layers) {
-      const parentDet = matrixDeterminant(worldMatrix(scene, item.parent));
-      const turned = wrapDegrees(item.rotation + (parentDet < 0 ? -delta : delta));
+      const turned = wrapDegrees(item.rotation + (mirrored(item) ? -delta : delta));
       // Two decimals, as Paper keeps. Rounding can reach a full turn again.
       const patch = { rotation: Number(turned.toFixed(2)) % 360 };
 

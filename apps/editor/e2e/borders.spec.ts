@@ -194,3 +194,31 @@ test("a one-sided border survives splitting, hiding and rejoining", async ({ pag
   await expect(node).toHaveCSS("border-bottom", "6px double rgb(33, 72, 57)");
   await expect(node).toHaveCSS("border-left", "6px solid rgb(33, 72, 57)");
 });
+
+test("the add button gives a border one side at a time, each as one undo step", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await page.keyboard.press("r");
+  const canvas = await page.getByTestId("canvas").boundingBox();
+
+  if (canvas === null) throw new Error("Expected a canvas");
+  await page.mouse.move(canvas.x + 300, canvas.y + 200);
+  await page.mouse.down();
+  await page.mouse.move(canvas.x + 420, canvas.y + 300, { steps: 4 });
+  await page.mouse.up();
+  const rectangle = page.getByTestId("canvas").locator("[data-id]").last();
+  const add = button(page, "Add border side");
+  await add.click();
+  await expect(rectangle).toHaveCSS("border-width", "1px 0px 0px");
+  await add.click();
+  await expect(rectangle).toHaveCSS("border-width", "1px 0px");
+  await expect(button(page, "Edit bottom border")).toHaveAttribute("aria-pressed", "true");
+  await change(page, "Border width", "6");
+  await expect(rectangle).toHaveCSS("border-width", "1px 0px 6px");
+  await add.click();
+  await expect(rectangle).toHaveCSS("border-width", "1px 0px 6px 1px");
+  await page.screenshot({ path: info.outputPath("sides.png") });
+  await button(page, "Undo").click();
+  await expect(rectangle).toHaveCSS("border-width", "1px 0px 6px");
+});

@@ -5,10 +5,12 @@ import { FillRows } from "./fill-rows.tsx";
 import { changeStack, commonFills, paintLayer, paintPatch, primaryIndex } from "./fill-stack.ts";
 import { hasStack } from "./stack-style.ts";
 import { imageTypes } from "./import-image.ts";
+import { sampleImage } from "./sample-image.ts";
 import { useRef, useState, type ReactNode } from "react";
 import { Predicate, Struct } from "effect";
 import { Plus, ArrowLeftRight, Eye, EyeOff, Pipette, PanelsTopLeft } from "lucide-react";
 import {
+  addBorderSide,
   blendModes,
   borderStyles,
   isShaderFill,
@@ -242,8 +244,10 @@ export function PaintControls({
                 value={Predicate.isString(first.fill) ? "solid" : first.fill.kind}
                 options={fills}
                 onChange={(kind) => {
-                  if (kind === "image") picker.current?.click();
-                  else edit({ fill: changeFill(first.fill, kind), fillEnabled: true });
+                  edit({
+                    fill: kind === "image" ? sampleImage : changeFill(first.fill, kind),
+                    fillEnabled: true,
+                  });
                 }}
               />
             ) : null}
@@ -566,6 +570,20 @@ function StrokeEditor({
             }}
           >
             <PanelsTopLeft aria-hidden="true" />
+          </button>
+        ) : null}
+        {!text && !path ? (
+          <button
+            type="button"
+            className="fill-toggle"
+            aria-label="Add border side"
+            title="Add a border side"
+            onClick={() => {
+              setSide(addBorderSide(strokeOf(first)).side);
+              editLayers(layers, (layer) => ({ border: addBorderSide(strokeOf(layer)).border }));
+            }}
+          >
+            <Plus aria-hidden="true" />
           </button>
         ) : null}
         <PaintToggle

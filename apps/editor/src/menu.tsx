@@ -135,7 +135,9 @@ function MenuColumn({
     else if (key === "Home") items[0]?.focus();
     else if (key === "End") items.at(-1)?.focus();
     else if (key === "Escape") {
-      if (back === undefined) close();
+      // A click on the item of an open submenu leaves the focus on that item.
+      if (open !== null) setOpen(null);
+      else if (back === undefined) close();
       else back();
     } else if (key === "Tab") close();
     else if (key === "ArrowLeft") back?.();

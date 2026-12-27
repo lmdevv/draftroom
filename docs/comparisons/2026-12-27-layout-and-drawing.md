@@ -79,23 +79,30 @@ The color rule is an inference. Paper used black on a white frame after white te
 
 ### Values of a new style
 
-| Action                      | Paper                                                                                              | Draftroom before            |
-| --------------------------- | -------------------------------------------------------------------------------------------------- | --------------------------- |
-| Add an outline or a border  | 1 px, solid, black                                                                                 | A dark gray                 |
-| Add a filter                | The first kind not in use, in menu order: blur 4 px, brightness 150%, contrast 150%, then the rest | Always a blur of 8 px       |
-| Brightness and contrast     | Start at 150%                                                                                      | 120%                        |
-| Add a fill                  | An opaque copy of the top color                                                                    | Black at 20%                |
-| Turn a color into gradient  | Runs from the color to a shade of it, from top to bottom                                           | To black or white, sideways |
-| Turn a gradient into a cone | Starts at 180°                                                                                     | 90°                         |
+| Action                      | Paper                                                                                               | Draftroom before            |
+| --------------------------- | --------------------------------------------------------------------------------------------------- | --------------------------- |
+| Add an outline or a border  | 1 px, solid, black                                                                                  | A dark gray                 |
+| Add a filter                | The first kind not in use, in menu order: blur 4 px, brightness 150%, contrast 150%, then the rest  | Always a blur of 8 px       |
+| Brightness and contrast     | Start at 150%                                                                                       | 120%                        |
+| Add a fill                  | An opaque copy of the top color                                                                     | Black at 20%                |
+| Turn a color into gradient  | Runs from the color to a shade of it, from top to bottom                                            | To black or white, sideways |
+| Turn a fill into an image   | A sample picture, then Replace                                                                      | Opened a file picker        |
+| Press + on a border         | Adds top, bottom, left, then right, each a copy of the first. With four sides, joins or splits them | Added all four at once      |
+| Turn a gradient into a cone | Starts at 180°                                                                                      | 90°                         |
+
+The first layout guide is a grid of 8 px in `#003880` at 10%, instead of 4 purple columns. Columns and rows start as 12 tracks without a margin and with gutters of 8.
 
 The shade keeps the hue. Its OKLCH lightness is 0.8 times that of a color of 0.5 or more. A darker color gets 1.25 times its lightness, and at least 0.4. A shade outside sRGB becomes the nearest sRGB color of the same hue. 21 colors were measured, and Draftroom is at most 1 of 255 away on each channel.
 
 New shadows already had the same values. The other five filters did too.
 
+Escape now closes one menu level at a time when the mouse opened the submenu. It used to close both, and a second Escape then cleared the selection.
+
 ## Already the same
 
 - Resizing several layers past each edge, with and without Shift.
 - Alignment and distribution snapping: the same positions at 3, 4, 5 and 7 px from an edge or a center. Ctrl turns snapping off.
+- A frame made with a click takes in the layers that it covers, like a drawn one.
 - Default sizes when a tool is clicked, tiny drags, reverse drags and Shift drags.
 - Pressing or releasing Option in the middle of a drag adds or removes the copy.
 - Hold Z with a click doubles the zoom, creates nothing and keeps the selection.
@@ -112,9 +119,7 @@ New shadows already had the same values. The other five filters did too.
 - Paper wraps a pen path in an SVG container of 256 by 256. Draftroom keeps the path as one layer.
 - Escape cancels a drag in Draftroom. In Paper, Escape during a scripted Option-drag did not. Draftroom keeps its rule because nothing is lost by it.
 - Undo restores a selection as its own step in Paper. The owner decided to keep Draftroom's rule.
-- A stack that an agent empties through a hosted server, without a browser, keeps its last saved size. The server cannot measure the size on screen.
-
-- Paper adds a border one side at a time: top, bottom, left, then right. Draftroom adds all four sides and can then split them.
+- A stack that an agent empties through a hosted server, without a browser, keeps its last saved size. The server cannot measure the size on screen. The same happens when an undo in a shared room empties a stack that another member changed in the meantime.
 - A gradient in Paper mixes its colors in OKLAB or OKLCH, has a midpoint between two stops and can space its stops evenly. A radial one has a width and a height, and starts as a circle that fits the layer. Draftroom has none of these yet.
 
 ## Not compared
