@@ -102,6 +102,8 @@ for (const count of [60, 400]) {
           await page.mouse.down();
           await page.mouse.move(source.x + 34, source.y + 60, { steps: 4 });
           await expect(rowOf(page, "t1")).toHaveAttribute("data-dragging", "true");
+          // Safari does not focus a button that is pressed, so the focus must not keep the row.
+          await rowOf(page, "t1").evaluate((element) => element.blur());
 
           await inTurn([0, 1, 0, 1, 0], async (shift) => {
             await scrollList(page, 220);
@@ -109,6 +111,7 @@ for (const count of [60, 400]) {
           });
 
           await expect(page.locator(".drop-line")).toHaveCount(1);
+          await expect(rowOf(page, "t1")).toHaveCount(1);
 
           if (end === "with Escape") await page.keyboard.press("Escape");
           else await page.mouse.move(panel.x + 900, panel.y + 800, { steps: 3 });
@@ -189,6 +192,42 @@ for (const count of [60, 400]) {
       await expect(renameField(page)).toHaveValue("Tile t46");
       await page.keyboard.press("Escape");
       expect((await saved(page)).find((layer) => layer.id === "t47")?.name).toBe("Last");
+    });
+
+    test("Tab renames the next row after many locked ones", async ({ page }) => {
+      const last = "t" + String(count - 2);
+
+      const layers = Array.from({ length: count }, (_, index): Layer => ({
+        ...tile("t" + String(index), index),
+        locked: index > 2 && index < count - 2,
+      }));
+
+      await open(page, layers);
+      await rowOf(page, "t2").dblclick();
+      await renameField(page).fill("Before");
+      await page.keyboard.press("Tab");
+      await expect(renameField(page)).toHaveValue("Tile " + last);
+      await expect(renameField(page)).toBeFocused();
+      await expect(renameField(page)).toBeInViewport();
+      await page.keyboard.press("Shift+Tab");
+      await expect(renameField(page)).toHaveValue("Before");
+      await expect(renameField(page)).toBeInViewport();
+    });
+
+    test("Space pans the canvas and changes nothing in the list, also with Shift", async ({
+      page,
+    }) => {
+      await open(page, tiles(count));
+      await rowOf(page, "t2").click();
+      await scrollList(page, 100);
+      await rowOf(page, "t9").focus();
+      const before = await offsets(page);
+      await inTurn(["Space", "Shift+Space"], (key) => page.keyboard.press(key));
+      await page.waitForTimeout(100);
+      await expect(page.locator('[data-row][aria-pressed="true"]')).toHaveCount(1);
+      await expect(rowOf(page, "t2")).toHaveAttribute("aria-pressed", "true");
+      expect(await focused(page)).toBe("t9 Tile t9");
+      expect(await offsets(page)).toEqual(before);
     });
 
     test("the focus stays on its row when that scrolls away, and Tab goes on from there", async ({
@@ -438,6 +477,27 @@ test("a hidden panel keeps a small number of rows", async ({ page }) => {
   await scrollToRow(page, rowOf(page, "t80"));
   expect(await page.locator("[data-row]").count()).toBeLessThan(100);
 });
+
+for (const scale of [0.67, 1.1, 1.75])
+  test.describe("browser zoom " + String(scale), () => {
+    test.use({
+      deviceScaleFactor: scale,
+      viewport: { width: Math.round(1484 / scale), height: Math.round(1066 / scale) },
+    });
+
+    test("rows stay at their places in a long list", async ({ page }) => {
+      await open(page, tiles(400));
+      const start = await boxOf(page, '[data-row="t0"]');
+      await scrollList(page, 200 * 32 + 7);
+      const { top } = await offsets(page);
+      const far = await boxOf(page, '[data-row="t203"]');
+      expect(Math.abs(far.y + top - start.y - 203 * 32)).toBeLessThan(1);
+      expect((await offsets(page)).height).toBeGreaterThan(400 * 32);
+      await rowOf(page, "t203").click();
+      await expect(rowOf(page, "t203")).toHaveAttribute("aria-pressed", "true");
+      expect((await offsets(page)).top).toBe(top);
+    });
+  });
 
 test.describe("touch", () => {
   test.use({ hasTouch: true, isMobile: true });

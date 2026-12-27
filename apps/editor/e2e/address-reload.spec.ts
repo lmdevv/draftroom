@@ -163,6 +163,41 @@ test("a refused address leaves the editor alone and catches up later", async ({ 
   await expect.poll(async () => (await address(page)).node, { timeout: 15_000 }).toBe("two");
 });
 
+test("a comment link opens its comment again after a reload, until a layer is selected", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await openFile(page, "Notes", [box("n1"), box("n2", 3)]);
+  await page.locator('[data-id="n1"]').click();
+  await page.keyboard.press("c");
+  await page.locator('[data-id="n1"]').click();
+  const composer = page.getByTestId("comment-composer");
+  await composer.getByLabel("New comment").fill("Look here");
+  await composer.getByRole("button", { name: "Post", exact: true }).click();
+  const card = page.getByTestId("comment-thread-popover");
+  await expect(card).toBeVisible();
+  const comment = await page.locator("[data-comment-pin]").getAttribute("data-comment-pin");
+
+  if (comment === null) throw new Error("Expected a comment");
+  await card.getByRole("button", { name: "Close thread" }).click();
+  await page.keyboard.press("Escape");
+  await expect.poll(async () => (await address(page)).node).toBe(undefined);
+
+  const { file = "", page: pageId = "" } = await address(page);
+  await paste(page, "#" + new URLSearchParams({ file, page: pageId, comment }).toString());
+  await expect(card).toBeVisible();
+  await settle(page);
+  await page.reload();
+  await expect(card).toBeVisible();
+  expect((await address(page)).comment).toBe(comment);
+
+  await card.getByRole("button", { name: "Close thread" }).click();
+  await row(page, "n2").click();
+  await page.reload();
+  await expect(row(page, "n2")).toHaveAttribute("aria-pressed", "true");
+  await expect(card).toHaveCount(0);
+});
+
 test("going back to the address of another file opens that file", async ({ page }) => {
   await page.goto("/");
   await openFile(page, "First", [box("a1"), box("a2", 1)]);

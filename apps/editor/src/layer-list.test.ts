@@ -236,6 +236,36 @@ describe("flattenLayerTree and visibleLayerWindow", () => {
     );
     assert.include(closed.rows[1], { kind: "layer", expandable: true, closed: true });
   });
+
+  it("gives a copy inside another copy its own rows and empty slots", () => {
+    const area = { x: 0, y: 0, width: 50, height: 50 };
+    const card = ComponentId.make("card");
+
+    const slotOf = (name: string, parent: LayerId): Layer => ({
+      ...newLayer(id(name), "Frame", area, parent),
+      sourceNodeId: id("body"),
+      contentSlot: "children",
+    });
+
+    const outer: Layer = { ...newLayer(id("outer"), "Frame", area), instanceOf: card };
+
+    const inner: Layer = {
+      ...newLayer(id("inner"), "Frame", area, outer.id),
+      instanceOf: card,
+      sourceNodeId: id("inner-main"),
+    };
+
+    const nested = slotOf("inner-slot", inner.id);
+    const own = slotOf("outer-slot", outer.id);
+    const scene = indexScene({ version: 1, name: "Nested", layers: [outer, inner, nested, own] });
+    const { rows, indexByKey } = flattenLayerTree(scene, new Set());
+    assert.deepEqual(
+      rows.map(({ kind, depth }) => kind + " " + String(depth)),
+      ["layer 0", "layer 1", "layer 2", "empty-slot 3", "layer 1", "empty-slot 2"],
+    );
+    assert.equal(indexByKey.get(own.id), 4);
+    assert.equal(indexByKey.size, rows.length);
+  });
 });
 
 const heightOf = ({ rows, gapBelow }: ReturnType<typeof mountedRows>) =>
