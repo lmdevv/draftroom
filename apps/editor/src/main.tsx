@@ -931,6 +931,27 @@ function Editor() {
 
   const members = editableRoots(sheet.layers, selection);
 
+  const exportTargets = viewer
+    ? (() => {
+        const blocked = new Set<LayerId>();
+        const visible: Layer[] = [];
+
+        for (const layer of sheet.layers) {
+          if (layer.hidden || (layer.parent !== null && blocked.has(layer.parent))) {
+            blocked.add(layer.id);
+            continue;
+          }
+
+          if (selection.has(layer.id)) {
+            blocked.add(layer.id);
+            visible.push(layer);
+          }
+        }
+
+        return visible;
+      })()
+    : members;
+
   // New text copies the style of the text that was selected last.
   const lastText = useRef<Layer | null>(null);
 
@@ -953,7 +974,7 @@ function Editor() {
     );
   }, []);
 
-  const exportSettings = useExportSettings(activeFile, members);
+  const exportSettings = useExportSettings(activeFile, exportTargets);
   const { scale } = exportSettings.settings;
 
   function beginSample(target: SampleTarget, layers: readonly Layer[] = members) {
@@ -1146,13 +1167,21 @@ function Editor() {
 
     const scene = request.format === "css" ? tree : indexScene(sheet, main.current ?? undefined);
 
-    return session.exportSelection(scene, members, request);
+    return session.exportSelection(scene, exportTargets, request);
+  }
+
+  function exportSavedRowsSelection(targets: readonly Layer[]) {
+    const jobs = targets.flatMap((layer) => (layer.exports ?? []).map((row) => ({ layer, row })));
+
+    if (jobs.length === 0) return Promise.resolve(false);
+
+    return session.exportSavedRows(indexScene(sheet, main.current ?? undefined), jobs);
   }
 
   function exportVideoSelection(options: VideoExportOptions) {
     return session.exportVideoSelection(
       indexScene(sheet, main.current ?? undefined),
-      members,
+      exportTargets,
       options,
     );
   }
@@ -1183,22 +1212,28 @@ function Editor() {
     setExportRequest(request);
   }
 
-  /** Repeat the saved exports of the selected layers, or show the settings when there are none. */
+  /** Export saved layer rows when present, or repeat last one-off exports otherwise. */
   async function exportSaved() {
-    if (members.length === 0) {
+    if (exportTargets.length === 0) {
       session.reportNotice("Select a layer to export it.");
 
       return;
     }
 
-    const exports = members.flatMap((layer) => {
+    if (exportTargets.some((layer) => (layer.exports?.length ?? 0) > 0)) {
+      await exportSavedRowsSelection(exportTargets);
+
+      return;
+    }
+
+    const exports = exportTargets.flatMap((layer) => {
       const settings = exportMemory.find(layer.id);
 
       return settings === undefined ? [] : [{ layer, settings }];
     });
 
-    if (exports.length < members.length) {
-      if (members.length === 1) showExport({ kind: "open" });
+    if (exports.length < exportTargets.length) {
+      if (exportTargets.length === 1) showExport({ kind: "open" });
       else session.reportNotice("Export each of these layers once to choose its settings.");
 
       return;
@@ -1212,7 +1247,7 @@ function Editor() {
           destination: "download",
           ...settings,
         });
-      else if (members.length === 1) showExport({ kind: "video", settings });
+      else if (exportTargets.length === 1) showExport({ kind: "video", settings });
       else session.reportNotice("Select " + layer.name + " alone to export its video.");
     }
 
@@ -3214,11 +3249,15 @@ function Editor() {
             exportControls={{
               ...exportSettings,
               onExport: exportSelection,
+              onExportSaved: () => exportSavedRowsSelection(exportTargets),
               onExportVideo: exportVideoSelection,
-              saved: first && members.length === 1 ? exportMemory.find(first.id) : undefined,
+              saved:
+                exportTargets.length === 1 && exportTargets[0] !== undefined
+                  ? exportMemory.find(exportTargets[0].id)
+                  : undefined,
               save: (settings) =>
                 exportMemory.save(
-                  members.map((layer) => layer.id),
+                  exportTargets.map((layer) => layer.id),
                   settings,
                 ),
               request: exportRequest,

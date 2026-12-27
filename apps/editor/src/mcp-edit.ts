@@ -420,6 +420,15 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       }
 
       return changes(edits);
+    case "set_exports":
+      for (const { nodeIds, exports } of call.arguments.updates) {
+        for (const id of nodeIds) {
+          yield* lookup(id);
+          edits.set(id, { exports });
+        }
+      }
+
+      return changes(edits);
     case "set_shader_fill":
       return yield* planShaderFill(call.arguments, sheet, fresh);
     case "delete_nodes": {

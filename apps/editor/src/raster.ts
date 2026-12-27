@@ -1,9 +1,9 @@
 import { Effect, Schema } from "effect";
-import type { Box, Layer } from "@draftroom/core";
+import type { Box, ExportColorSpace, Layer } from "@draftroom/core";
 import { standalone, type SampleViewport } from "./export-html.ts";
 import type { Scene } from "./geometry.ts";
 import { encodeAvif } from "./avif.ts";
-import { imageDimensions, type RasterSize, type ExportSize } from "./export-size.ts";
+import { imageDimensions, type RasterSize } from "./export-size.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { shaderMinLivePixelRatio } from "./shader-render.ts";
 
@@ -54,7 +54,7 @@ function usesWideGamut(root: HTMLElement) {
   return root.matches(selector) || root.querySelector(selector) !== null;
 }
 
-function drawSurface(options: DrawSurface, format?: ImageFormat) {
+function drawSurface(options: DrawSurface, format?: ImageFormat, colorSpace?: ExportColorSpace) {
   return Effect.tryPromise({
     try: async () => {
       const svg = surfaceSvg(options);
@@ -64,7 +64,12 @@ function drawSurface(options: DrawSurface, format?: ImageFormat) {
       const output = document.createElement("canvas");
       output.width = options.width;
       output.height = options.height;
-      const wide = format === "png" && usesWideGamut(options.selected);
+
+      const wide =
+        format === "png" &&
+        (colorSpace === "display-p3" ||
+          (colorSpace === undefined && usesWideGamut(options.selected)));
+
       const context = output.getContext("2d", { colorSpace: wide ? "display-p3" : "srgb" });
 
       if (context === null) throw new Error("No 2D context");
@@ -139,6 +144,7 @@ const raster = Effect.fn("raster.render")(function* (
   scale: RasterSize,
   format: ImageFormat,
   region?: Box,
+  colorSpace?: ExportColorSpace,
 ) {
   const bounds = exportBounds(node);
   const area = region ?? { ...bounds, x: 0, y: 0 };
@@ -173,6 +179,7 @@ const raster = Effect.fn("raster.render")(function* (
       backdrop: format === "jpeg" ? "white" : undefined,
     },
     format,
+    colorSpace,
   );
 
   return { canvas, missingFonts };
@@ -248,9 +255,10 @@ export const encodeImage = Effect.fn("raster.encode")(function* (
   scene: Scene,
   node: Layer,
   format: ImageFormat,
-  scale: ExportSize,
+  scale: RasterSize,
+  colorSpace?: ExportColorSpace,
 ) {
-  const { canvas, missingFonts } = yield* raster(scene, node, scale, format);
+  const { canvas, missingFonts } = yield* raster(scene, node, scale, format, undefined, colorSpace);
 
   if (format === "avif") {
     const blob = yield* encodeAvif(canvas).pipe(

@@ -1115,14 +1115,34 @@ export function Inspector({
               )}
             </section>
             {css}
-            {selection.size === 1 && inspected !== undefined ? (
-              <ExportControls
-                {...exportControls}
-                stage={stage}
-                layer={inspected}
-                layers={[inspected]}
-              />
-            ) : null}
+            {(() => {
+              const blocked = new Set<LayerId>();
+              const visible: Layer[] = [];
+
+              for (const item of activePage(design).layers) {
+                if (item.hidden || (item.parent !== null && blocked.has(item.parent))) {
+                  blocked.add(item.id);
+                  continue;
+                }
+
+                if (selection.has(item.id)) {
+                  blocked.add(item.id);
+                  visible.push(item);
+                }
+              }
+
+              const head = visible[0];
+
+              return head !== undefined ? (
+                <ExportControls
+                  {...exportControls}
+                  readOnly
+                  stage={stage}
+                  layer={head}
+                  layers={visible}
+                />
+              ) : null;
+            })()}
           </>
         )}
       </aside>

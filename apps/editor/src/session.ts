@@ -6,12 +6,23 @@ import { remapMissingFigmaImages, type PendingFigmaImages } from "./figma-images
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { readImage } from "./import-image.ts";
-import { Effect, Fiber, Option, Predicate, Schema, Stream, SubscriptionRef } from "effect";
 import {
+  Duration,
+  Effect,
+  Fiber,
+  Option,
+  Predicate,
+  Schema,
+  Stream,
+  SubscriptionRef,
+} from "effect";
+import {
+  assignExportFileNames,
   ClientId,
   OperationSeq,
   PageId,
   type ComponentCommand,
+  type LayerExport,
   changeComponent,
   propagateComponents,
   commit,
@@ -78,7 +89,7 @@ import {
   type LayerSource,
   readPaste,
 } from "./copy-layer.ts";
-import { exportLayer, type ExportRequest } from "./export-layer.ts";
+import { exportLayer, exportOptionsFromRow, type ExportRequest } from "./export-layer.ts";
 import { canVectorize } from "./vectorize.ts";
 import { exportVideo, type VideoExportOptions } from "./export-video.ts";
 import { indexScene, type Scene } from "./geometry.ts";
@@ -161,12 +172,15 @@ type State = {
   readonly future: readonly HistoryEntry[];
 };
 
+/** Space consecutive browser downloads slightly so Chromium/Safari do not drop bursts. */
+const multiDownloadDelay = Duration.millis(120);
+
 const download = Effect.fn("document.download")(function* (blob: Blob, name: string) {
   yield* Effect.try({
     try: () => {
       const a = document.createElement("a");
       const url = URL.createObjectURL(blob);
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
       a.href = url;
       a.download = name;
       a.click();
@@ -175,23 +189,32 @@ const download = Effect.fn("document.download")(function* (blob: Blob, name: str
   });
 });
 
+function formatDownloadSummary(
+  name: string,
+  missingFonts: readonly string[],
+  warnings?: readonly string[],
+): string {
+  const base =
+    missingFonts.length > 0
+      ? "Downloaded " + name + " (missing fonts: " + missingFonts.join(", ") + ")"
+      : "Downloaded " + name;
+
+  return warnings !== undefined && warnings.length > 0 ? base + " · " + warnings.join(" ") : base;
+}
+
 const sendLayer = Effect.fn("layer.send")(function* (
   scene: Scene,
   layer: Layer,
   request: ExportRequest,
+  fileName?: string,
 ) {
   if (request.destination === "clipboard") return yield* copyLayer(scene, layer, request);
 
-  const exported = yield* exportLayer(scene, layer, request);
+  const exported = yield* exportLayer(scene, layer, request, fileName);
   yield* download(exported.blob, exported.name);
   const warnings = "warnings" in exported ? exported.warnings : undefined;
 
-  const base =
-    exported.missingFonts.length > 0
-      ? "Downloaded " + exported.name + " (missing fonts: " + exported.missingFonts.join(", ") + ")"
-      : "Downloaded " + exported.name;
-
-  return warnings !== undefined && warnings.length > 0 ? base + " · " + warnings.join(" ") : base;
+  return formatDownloadSummary(exported.name, exported.missingFonts, warnings);
 });
 
 const initial = desktopKey
@@ -1759,12 +1782,34 @@ export const session = {
           ),
         ),
   /** Export every layer. The result tells whether all of them succeeded. */
-  exportSelection: (scene: Scene, layers: readonly Layer[], request: ExportRequest) =>
-    Effect.runPromise(
+  exportSelection: (scene: Scene, layers: readonly Layer[], request: ExportRequest) => {
+    const names =
+      request.destination === "download"
+        ? assignExportFileNames(
+            layers.map((layer) => ({
+              layerName: layer.name,
+              format: request.format,
+            })),
+          )
+        : undefined;
+
+    return Effect.runPromise(
       Effect.forEach(
         layers,
-        (layer) =>
-          sendLayer(scene, scene.byId.get(layer.id) ?? layer, request).pipe(Effect.flatMap(report)),
+        (layer, index) =>
+          Effect.gen(function* () {
+            if (request.destination === "download" && index > 0)
+              yield* Effect.sleep(multiDownloadDelay);
+
+            const message = yield* sendLayer(
+              scene,
+              scene.byId.get(layer.id) ?? layer,
+              request,
+              names?.[index],
+            );
+
+            yield* report(message);
+          }),
         { discard: true },
       ).pipe(
         Effect.as(true),
@@ -1796,7 +1841,129 @@ export const session = {
         }),
         Effect.map((done) => done === true),
       ),
-    ),
+    );
+  },
+  /**
+   * Export saved rows across one or more layers. A failing row does not stop subsequent rows,
+   * and the status message names every failure.
+   */
+  exportSavedRows: (
+    scene: Scene,
+    entries: readonly { readonly layer: Layer; readonly row: LayerExport }[],
+  ) => {
+    if (entries.length === 0) return Promise.resolve(false);
+
+    const names = assignExportFileNames(
+      entries.map(({ layer, row }) => ({
+        layerName: layer.name,
+        suffix: row.suffix,
+        format: row.format,
+      })),
+    );
+
+    return Effect.runPromise(
+      Effect.gen(function* () {
+        const succeeded: {
+          readonly name: string;
+          readonly missingFonts: readonly string[];
+          readonly warnings: readonly string[];
+        }[] = [];
+
+        const failed: { readonly name: string; readonly reason: string }[] = [];
+
+        for (const [index, entry] of entries.entries()) {
+          const targetName = names[index] ?? entry.layer.name;
+          const options = exportOptionsFromRow(entry.row);
+          const measured = scene.byId.get(entry.layer.id) ?? entry.layer;
+
+          const outcome = yield* exportLayer(scene, measured, options, targetName).pipe(
+            Effect.flatMap((exported) =>
+              (succeeded.length > 0 ? Effect.sleep(multiDownloadDelay) : Effect.void).pipe(
+                Effect.flatMap(() => download(exported.blob, exported.name)),
+                Effect.as({
+                  ok: true as const,
+                  name: exported.name,
+                  missingFonts: exported.missingFonts,
+                  warnings: "warnings" in exported ? exported.warnings : [],
+                }),
+              ),
+            ),
+            Effect.catchTags({
+              VectorFailure: () =>
+                Effect.succeed({ ok: false as const, reason: "Could not export SVG." }),
+              HtmlFailure: (error) => Effect.succeed({ ok: false as const, reason: error.reason }),
+              PdfFailure: () =>
+                Effect.succeed({ ok: false as const, reason: "Could not export PDF." }),
+              ShaderAssetFailure: ({ reason }) =>
+                Effect.succeed({
+                  ok: false as const,
+                  reason:
+                    reason === "AssetTimeout"
+                      ? "Timed out waiting for shader image to load."
+                      : "Could not export because a shader image failed to load.",
+                }),
+              RasterFailure: ({ reason }) =>
+                Effect.succeed({
+                  ok: false as const,
+                  reason: {
+                    InvalidRegion: "Image too small. Increase the scale.",
+                    ImageTooLarge: "Image too large. Reduce the scale or layer size.",
+                    RenderFailed: "Image export failed. Try another format.",
+                  }[reason],
+                }),
+              StorageFailure: (error) =>
+                Effect.succeed({ ok: false as const, reason: error.reason }),
+            }),
+          );
+
+          if (outcome.ok) {
+            succeeded.push({
+              name: outcome.name,
+              missingFonts: outcome.missingFonts,
+              warnings: outcome.warnings,
+            });
+          } else {
+            failed.push({ name: targetName, reason: outcome.reason });
+          }
+        }
+
+        const missingFonts = Array.from(new Set(succeeded.flatMap((item) => item.missingFonts)));
+        const warnings = Array.from(new Set(succeeded.flatMap((item) => item.warnings)));
+        const failedText = failed.map((item) => item.name + " (" + item.reason + ")").join(", ");
+
+        let message: string;
+
+        if (failed.length === 0 && succeeded.length === 1 && succeeded[0] !== undefined) {
+          message = formatDownloadSummary(succeeded[0].name, missingFonts, warnings);
+        } else if (failed.length === 0) {
+          const base =
+            missingFonts.length > 0
+              ? "Exported " +
+                String(succeeded.length) +
+                " files (missing fonts: " +
+                missingFonts.join(", ") +
+                ")"
+              : "Exported " + String(succeeded.length) + " files";
+
+          message = warnings.length > 0 ? base + " · " + warnings.join(" ") : base;
+        } else if (succeeded.length === 0) {
+          message = "Export failed: " + failedText;
+        } else {
+          message =
+            "Exported " +
+            String(succeeded.length) +
+            " of " +
+            String(entries.length) +
+            " files. Failed: " +
+            failedText;
+        }
+
+        yield* report(message);
+
+        return failed.length === 0 && succeeded.length > 0;
+      }),
+    );
+  },
   /** Export videos. The result is false after a failure or when the person cancels. */
   exportVideoSelection: (scene: Scene, layers: readonly Layer[], options: VideoExportOptions) =>
     Effect.runPromise(

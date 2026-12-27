@@ -174,6 +174,7 @@ export const optionalLayerFields = [
   "shadows",
   "shadowType",
   "filters",
+  "exports",
   "otherStyles",
   "outline",
   "flipX",
@@ -309,6 +310,7 @@ export const LayerFieldSet = Schema.Union([
     value: layerBodyFields.verticalAlign.schema,
   }),
   Schema.Struct({ field: Schema.Literal("filters"), value: layerBodyFields.filters.schema }),
+  Schema.Struct({ field: Schema.Literal("exports"), value: layerBodyFields.exports.schema }),
   Schema.Struct({
     field: Schema.Literal("otherStyles"),
     value: layerBodyFields.otherStyles.schema,

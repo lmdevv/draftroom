@@ -362,6 +362,39 @@ const edits: readonly Call[] = [
     "set_component_link",
     { nodeId: "comp", link: { importPath: "@acme/pill", exportName: "Pill" } },
   ],
+  [
+    "set_exports",
+    {
+      updates: [
+        {
+          nodeIds: ["rect"],
+          exports: [
+            { format: "png", size: { kind: "scale", value: 2 }, suffix: "@2x", colorSpace: "srgb" },
+            { format: "pdf", quality: "high" },
+          ],
+        },
+        {
+          nodeIds: ["comp"],
+          exports: [{ format: "webp", size: { kind: "width", pixels: 512 }, suffix: "-thumb" }],
+        },
+      ],
+    },
+  ],
+  ["get_node_info", { nodeIds: ["rect", "comp", "one"] }],
+  [
+    "set_exports",
+    {
+      updates: [
+        {
+          nodeIds: ["one"],
+          exports: [{ format: "png", size: { kind: "scale", value: 3 }, suffix: "@3x" }],
+        },
+      ],
+    },
+  ],
+  ["get_node_info", { nodeIds: ["one"] }],
+  ["reset_overrides", { nodeIds: ["one"], keys: ["exports"] }],
+  ["set_exports", { updates: [{ nodeIds: ["lock"], exports: [] }] }],
   // Values and resets
   style("rect", { outline: "3px" }),
   style("rect", { outline: "2px dashed rgb(1, 2, 3)", outlineOffset: "4px" }),

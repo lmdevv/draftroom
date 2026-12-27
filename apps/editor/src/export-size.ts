@@ -19,7 +19,7 @@ export function imageDimensions(bounds: Pick<Box, "width" | "height">, size: Ras
   return axis === "width" ? { width: pixels, height: linked } : { width: linked, height: pixels };
 }
 
-export function sizeLabel(size: ExportSize) {
+export function sizeLabel(size: RasterSize) {
   return Predicate.isNumber(size)
     ? String(size) + "×"
     : String(size.pixels) + (size.axis === "width" ? " px wide" : " px high");

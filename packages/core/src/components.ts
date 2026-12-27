@@ -212,12 +212,15 @@ function capture(before: Layer, node: Layer, existing: SlotOverrides): SlotOverr
   if (!Equal.equals(Struct.pick(before, typeFields), typography))
     result = { ...result, typography };
 
+  if (!Equal.equals(before.exports ?? [], node.exports ?? []))
+    result = { ...result, exports: node.exports ?? [] };
+
   return result;
 }
 
 function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
   if (!override) return node;
-  const { fill, typography, ...rest } = override;
+  const { fill, typography, exports, ...rest } = override;
   let result = { ...node, ...rest };
 
   if (override.text !== undefined && override.runs === undefined && node.runs !== undefined)
@@ -227,6 +230,8 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
 
   if (typography && node.kind === "Text")
     result = { ...Struct.omit(result, typeFields), ...typography };
+
+  if (exports !== undefined) result = { ...result, exports };
 
   return result;
 }
