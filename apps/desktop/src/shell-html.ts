@@ -174,6 +174,11 @@ export const shellScript = `(() => {
   let pressed = false;
   let stale = false;
 
+  function refresh() {
+    if (pressed) stale = true;
+    else render();
+  }
+
   function release() {
     pressed = false;
     if (!stale) return;
@@ -207,7 +212,7 @@ export const shellScript = `(() => {
     if (trimmed.length > 0) {
       api.sendAction({ _tag: "RenameTab", tabId, name: trimmed });
     }
-    render();
+    refresh();
   }
 
   function render() {

@@ -56,11 +56,14 @@ const limit = 200;
 export function useExportMemory(file: string) {
   const { value, change, warning } = useLocalPreference(memoryPreference);
   const latest = useRef(file);
-  /** Every name the open document has had since it was opened. */
-  const names = useRef<ReadonlySet<string>>(new Set());
+  /** Every name the open document has had since it was opened, latest last. */
+  const names = useRef<readonly string[]>([]);
 
   useLayoutEffect(() => {
     latest.current = file;
+
+    // Another document was opened.
+    if (names.current.at(-1) !== file) names.current = [];
   }, [file]);
 
   return {
@@ -70,8 +73,7 @@ export function useExportMemory(file: string) {
     /** Save one set of settings for every exported layer. */
     save: (layers: readonly LayerId[], next: SavedExport) => {
       // A long export may finish after its document was saved under another name.
-      const target =
-        names.current.has(file) && names.current.has(latest.current) ? latest.current : file;
+      const target = names.current.includes(file) ? latest.current : file;
 
       change((current) =>
         [
@@ -84,7 +86,7 @@ export function useExportMemory(file: string) {
     },
     /** Give another file the same settings, for example the file a document is saved to. */
     copy: (from: string, to: string) => {
-      names.current = new Set([...(names.current.has(from) ? names.current : [from]), to]);
+      names.current = [...(names.current.length === 0 ? [from] : names.current), to];
       change((current) =>
         [
           ...current.flatMap((entry) => (entry.file === from ? [{ ...entry, file: to }] : [])),

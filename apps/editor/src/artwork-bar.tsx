@@ -30,7 +30,7 @@ import {
 import { nextArtboardX } from "./artboard.ts";
 import { session } from "./session.ts";
 import { collab } from "./collab-client.ts";
-import { paintPatch } from "./fill-stack.ts";
+import { orderedFills, paintPatch } from "./fill-stack.ts";
 
 type Props = {
   readonly ref: Ref<GenerateHandle>;
@@ -82,7 +82,15 @@ function replaceImage(target: ImageTarget, fill: ImageFill): boolean {
 
   session.dispatch({ kind: "change", edits: new Map([[layer.id, patch]]) });
 
-  return unchangedImage(session.get().sheet.layers, { ...current, image: fill }) !== undefined;
+  const edited = session.get().sheet.layers.find(({ id }) => id === layer.id);
+  const placed = edited && orderedFills(edited)[index]?.fill;
+
+  return (
+    placed !== undefined &&
+    !Predicate.isString(placed) &&
+    placed.kind === "image" &&
+    placed.src === fill.src
+  );
 }
 
 /** Only the explicit submit gesture may issue paid requests. Pending results never enter history. */

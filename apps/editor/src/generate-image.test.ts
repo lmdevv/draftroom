@@ -15,9 +15,13 @@ const image = picture("AAAA");
 
 const row = (fill: Layer["fill"]) => ({ fill, fillEnabled: true, fillOpacity: 1 });
 
-const layer: Layer = {
+const single: Layer = {
   ...newLayer(LayerId.make("art"), "Rectangle", { x: 0, y: 0, width: 10, height: 10 }),
   fill: image,
+};
+
+const layer: Layer = {
+  ...single,
   fillStack: { above: [row("#ff0000"), row("#00ff00")], below: [] },
 };
 
@@ -47,6 +51,15 @@ describe("unchangedImage", () => {
     const target = { layer: twice, index: primaryIndex(twice), image };
     expect(unchangedImage([{ ...twice, name: "Renamed" }], target)?.index).toBe(1);
     expect(unchangedImage([{ ...twice, fill: picture("CCCC") }], target)).toBeUndefined();
+
+    // Pasted styles can bring a hidden copy along with another image.
+    const pasted = { ...twice, fill: picture("CCCC") };
+    expect(unchangedImage([pasted], { layer: single, index: 0, image })).toBeUndefined();
+
+    // Equal fills that trade places look the same, but the original paint is now the other one.
+    const above: Layer = { ...twice, fillStack: { above: [row(image)], below: [] } };
+    const below: Layer = { ...twice, fillStack: { above: [], below: [row(image)] } };
+    expect(unchangedImage([below], { layer: above, index: 1, image })).toBeUndefined();
   });
 
   it("finds nothing when the image was replaced", () => {

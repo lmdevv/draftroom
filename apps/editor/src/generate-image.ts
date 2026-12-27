@@ -166,9 +166,9 @@ export type ImageTarget = {
 };
 
 function imagePlaces(layer: Layer, { src }: ImageFill) {
-  return orderedFills(layer).flatMap(({ fill }, index) =>
+  return orderedFills(layer).flatMap(({ fill, fillEnabled }, index) =>
     !Predicate.isString(fill) && fill.kind === "image" && fill.src === src
-      ? [{ index, image: fill }]
+      ? [{ index, image: fill, fillEnabled }]
       : [],
   );
 }
@@ -184,17 +184,25 @@ export function unchangedImage(
   const [layer] = editableRoots(layers, new Set([before.id]));
 
   if (layer === undefined) return undefined;
-  const places = imagePlaces(layer, image);
-  const only = places.length === 1 && imagePlaces(before, image).length <= 1;
+  const [was, ...copiesBefore] = imagePlaces(before, image);
+  const [now, ...copies] = imagePlaces(layer, image);
 
-  // Fills around the image may change. With copies of it, only an untouched stack tells which is meant.
-  const place = only
-    ? places[0]
-    : places.find(
-        (found) => found.index === index && Equal.equals(orderedFills(before), orderedFills(layer)),
-      );
+  if (now === undefined) return undefined;
 
-  return place && { layer, ...place };
+  // Fills around the image may change, unless a copy makes it unclear which one was meant.
+  if (copiesBefore.length === 0 && copies.length === 0)
+    return was?.fillEnabled === now.fillEnabled
+      ? { layer, index: now.index, image: now.image }
+      : undefined;
+
+  const { fill, fillEnabled, fillStack } = layer;
+
+  return Equal.equals(
+    { fill, fillEnabled, fillStack },
+    { fill: before.fill, fillEnabled: before.fillEnabled, fillStack: before.fillStack },
+  )
+    ? { layer, index, image }
+    : undefined;
 }
 
 /** Tell a user or an agent why paid artwork is not where they asked for it. */

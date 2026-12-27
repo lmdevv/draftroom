@@ -2484,6 +2484,13 @@ test("A tab drag survives a change to another tab", async () => {
     await expect(tabs.nth(1)).toContainText("Dropped");
     await tabs.nth(1).dispatchEvent("pointermove", { buttons: 0 });
     await expect(tabs.nth(1)).toContainText("Missed");
+
+    // Clicking another tab ends a rename and still selects that tab.
+    await tabs.nth(1).dblclick();
+    await shell.getByLabel("Rename tab").fill("Renamed");
+    await tabs.nth(0).click();
+    await expect(tabs.nth(0)).toHaveAttribute("aria-selected", "true");
+    await expect(tabs.nth(1)).toContainText("Renamed");
   } finally {
     await queueUnsavedClose(electronApp, "discard");
     await electronApp.close();
@@ -2495,6 +2502,7 @@ test("Desktop export settings stay with their own file", async () => {
   const profile = info.outputPath("export-settings-profile");
   const mill = info.outputPath("Mill.draftroom");
   const copy = info.outputPath("Mill copy.draftroom");
+  const third = info.outputPath("Mill third.draftroom");
   await mkdir(profile, { recursive: true });
   // Both files hold a layer with the same ID, as a copied file does.
   await Promise.all([mill, copy].map((path) => writeFile(path, makeDoc("Mill"))));
@@ -2528,6 +2536,39 @@ test("Desktop export settings stay with their own file", async () => {
     await button(page, "Sign").click();
     await expect(exports).toBeVisible();
     await expect(exports).not.toContainText("again");
+
+    // An export that ends after another file was opened still belongs to its own file.
+    const shell = await firstShellPage(electronApp);
+    await queueSave(electronApp, third);
+    await page.keyboard.press("Control+Shift+s");
+    await expect(shell.locator('[role="tab"]')).toHaveAttribute("title", third);
+    await page.evaluate(() => {
+      const released = new Promise((done) => {
+        window.addEventListener("release-export", done, { once: true });
+      });
+
+      globalThis.Image = class extends Image {
+        override async decode() {
+          await released;
+          await super.decode();
+        }
+      };
+    });
+    await page.getByLabel("Export format").selectOption("png");
+    await button(page, "Download PNG").click();
+    await queueOpen(electronApp, copy);
+    await button(page, "Open document").click();
+    await expect(exports).toHaveCount(0);
+    await page.evaluate(() => window.dispatchEvent(new Event("release-export")));
+    await expect(page.getByRole("status").filter({ hasText: "Downloaded" })).toBeVisible();
+    await button(page, "Sign").click();
+    await expect(exports).toBeVisible();
+    await expect(exports).not.toContainText("again");
+    await queueOpen(electronApp, third);
+    await button(page, "Open document").click();
+    await expect(exports).toHaveCount(0);
+    await button(page, "Sign").click();
+    await expect(exports).toContainText("exports PNG");
   } finally {
     await electronApp.close();
   }
