@@ -188,6 +188,7 @@ import { ComponentsPanel, LeftPanel, ThemePanel, type LeftTab } from "./left-pan
 import { hasDesignTheme } from "./theme-controls.tsx";
 import type { ComponentDropTarget } from "./component-drop.ts";
 import { useExportMemory } from "./export-memory.ts";
+import { selectedRootLayers } from "./combined-pdf.ts";
 import { textShortcuts } from "./typography.ts";
 import { McpConnection, type McpActivity } from "./mcp-connection.tsx";
 import type { ExportRequest } from "./export-layer.ts";
@@ -1183,6 +1184,7 @@ function Editor() {
   }
 
   const members = editableRoots(sheet.layers, selection);
+  const selectedRoots = selectedRootLayers(sheet.layers, selection);
 
   const exportTargets = viewer
     ? (() => {
@@ -1543,6 +1545,14 @@ function Editor() {
 
     const scene = request.format === "css" ? tree : indexScene(sheet, main.current ?? undefined);
 
+    if (
+      request.destination === "download" &&
+      request.format === "pdf" &&
+      request.combine === true
+    ) {
+      return session.exportSelection(scene, selectedRoots, request);
+    }
+
     return session.exportSelection(scene, exportTargets, request);
   }
 
@@ -1618,6 +1628,27 @@ function Editor() {
     }
 
     const scene = indexScene(sheet, main.current ?? undefined);
+    const firstSaved = exports[0]?.settings;
+
+    if (
+      exports.length > 1 &&
+      firstSaved !== undefined &&
+      firstSaved.format === "pdf" &&
+      firstSaved.combine === true &&
+      exports.every(
+        ({ settings }) =>
+          settings.format === "pdf" &&
+          settings.combine === true &&
+          settings.quality === firstSaved.quality,
+      )
+    ) {
+      await session.exportSelection(scene, selectedRoots, {
+        destination: "download",
+        ...firstSaved,
+      });
+
+      return;
+    }
 
     async function exportAgain({ layer, settings }: (typeof exports)[number]) {
       if (settings.format !== "mp4")
@@ -4086,6 +4117,7 @@ function Editor() {
               onExport: exportSelection,
               onExportSaved: exportSavedRowsSelection,
               savedFiles: savedRows.length,
+              selectedCount: selectedRoots.length,
               onExportVideo: exportVideoSelection,
               saved:
                 exportTargets.length === 1 && exportTargets[0] !== undefined

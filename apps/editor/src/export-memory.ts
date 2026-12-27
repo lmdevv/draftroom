@@ -26,6 +26,7 @@ const settings = Schema.Union([
   Schema.Struct({
     format: Schema.Literal("pdf"),
     quality: Schema.Literals(["high", "medium", "low"] satisfies PdfQualityValue[]),
+    combine: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({
     format: Schema.Literals(["tsx", "tailwind"]),
@@ -107,7 +108,11 @@ export function savedExportLabel(saved: SavedExport): string {
     case "webp":
       return "WebP · " + sizeLabel(saved.scale);
     case "pdf":
-      return "PDF · " + pdfQualityPresets[saved.quality].label;
+      return (
+        "PDF · " +
+        pdfQualityPresets[saved.quality].label +
+        (saved.combine === true ? " · Combined" : "")
+      );
     case "tsx":
       return "React TSX";
     case "tailwind":

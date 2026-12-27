@@ -131,6 +131,11 @@ export function nextArtboardX(layers: Iterable<Layer>) {
 /** Tops this close to the first artboard of a row still belong to that row. */
 const rowTolerance = 16;
 
+/** Whether a layer is a visible top-level artboard frame. */
+export function isVisibleArtboard(layer: Layer): boolean {
+  return layer.parent === null && layer.kind === "Frame" && layer.group !== true && !layer.hidden;
+}
+
 /** Rows from the top down, each from left to right. */
 export function readingOrder(artboards: readonly Layer[]): readonly Layer[] {
   const rows: { readonly top: number; readonly items: Layer[] }[] = [];

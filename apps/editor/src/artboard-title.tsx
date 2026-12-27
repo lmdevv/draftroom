@@ -1,12 +1,11 @@
 import { borderOutsets } from "./borders.ts";
 import { useLayoutEffect, useRef } from "react";
 import { activeBreakpointOf, type Layer } from "@draftroom/core";
+import { isVisibleArtboard } from "./artboard.ts";
 import { formatBreakpointWidth } from "./breakpoint-controls.tsx";
 import { LayerName } from "./layer-name.tsx";
 
-export function isVisibleArtboard(layer: Layer) {
-  return layer.parent === null && layer.kind === "Frame" && layer.group !== true && !layer.hidden;
-}
+export { isVisibleArtboard };
 
 /** Keep the label outside the frame's opacity and clipping, in its rotated coordinate space. */
 export function ArtboardTitle({
