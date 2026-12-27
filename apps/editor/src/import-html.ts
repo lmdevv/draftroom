@@ -1139,10 +1139,12 @@ function parse(
               size: style.backgroundSize,
               position: style.backgroundPosition,
               repeat: style.backgroundRepeat,
+              clip: style.backgroundClip,
             },
             {
               overColor: colorBelow !== undefined,
               box: gradientBox,
+              padded: hasPadding(style),
               loadImage: (url) => {
                 const resolved = images?.get(url);
 

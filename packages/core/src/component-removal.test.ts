@@ -9,6 +9,7 @@ import {
   changeColorToken,
   changeComponent,
   changePage,
+  changeThemeToken,
   ClientId,
   ColorTokenId,
   designToReplica,
@@ -20,9 +21,11 @@ import {
   newLayer,
   normalizeReplica,
   OperationSeq,
+  orderedFills,
   PageId,
   readDesign,
   ServerSeq,
+  ThemeTokenId,
   withSheet,
   writeDesign,
   type Command,
@@ -366,6 +369,68 @@ it.effect("undo leaves an instance independent when it cannot hold what someone 
     assert.equal(slotOf(undone, other, title).x, 44);
   }),
 );
+
+for (const [name, command] of unlinks)
+  it.effect("undo of " + name + " keeps the fills and links that someone else set", () =>
+    Effect.gen(function* () {
+      const half = ThemeTokenId.make("half");
+
+      const base = yield* changeThemeToken(yield* start, {
+        kind: "define",
+        tokenKind: "opacity",
+        id: half,
+        name: "Half",
+        value: 50,
+      });
+
+      const room = openRoom(changePage(base, { kind: "select", id: away }));
+      const undo = room.edit(ann, yield* changeComponent(room.design(), command));
+      const onAway = () => changePage(room.design(), { kind: "select", id: away });
+      const { id } = slotOf(room.design(), plain, title);
+      const blue = { fill: "#0000aa", fillEnabled: true, fillOpacity: 0.7 };
+
+      const list = {
+        fill: "#aa0000",
+        fillEnabled: true,
+        fillOpacity: 1,
+        fillStack: { above: [], below: [blue] },
+      };
+
+      for (const layerId of [plain, id]) {
+        room.edit(bob, change(onAway(), layerId, list));
+
+        const linked = yield* changeThemeToken(onAway(), {
+          kind: "bind",
+          id: half,
+          layerId,
+          property: "fillOpacity",
+        });
+
+        room.edit(bob, linked);
+      }
+
+      const looks = () =>
+        [find(room.design(), plain), slotOf(room.design(), plain, title)].map((item) => ({
+          fills: orderedFills(item),
+          link: item.tokenBindings?.fillOpacity,
+        }));
+
+      const before = looks();
+      assert.deepEqual(
+        before.map(({ link }) => link),
+        [half, half],
+      );
+
+      const redo = room.undo(ann, undo);
+      assert.isTrue(isDesign(room.design()));
+      assert.isDefined(find(room.design(), plain).instanceOf);
+      assert.deepEqual(looks(), before);
+
+      room.undo(ann, redo);
+      assert.isUndefined(find(room.design(), plain).instanceOf);
+      assert.deepEqual(looks(), before);
+    }),
+  );
 
 it.effect("undo does not take a changed token for an edit of the instance", () =>
   Effect.gen(function* () {

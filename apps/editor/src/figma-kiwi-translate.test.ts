@@ -674,9 +674,11 @@ describe("figma kiwi translation through shared converter", () => {
       ),
     );
 
-    const started = performance.now();
+    // Processor time, because other checks can keep this one waiting.
+    const started = process.threadCpuUsage();
     await Effect.runPromise(Effect.result(importFigmaArchive(archive, ids())));
-    expect(performance.now() - started).toBeLessThan(3_000);
+    const used = process.threadCpuUsage(started);
+    expect((used.user + used.system) / 1000).toBeLessThan(3_000);
   });
 
   it("preserves per-fill blend modes from Figma binary clipboard paints", async () => {

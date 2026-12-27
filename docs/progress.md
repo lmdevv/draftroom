@@ -736,6 +736,8 @@ The Theme tab has the 11 token types of Tailwind CSS 4, and a layer or an instan
 
 Each fill has its own blend mode and keeps its identity in a shared room, so two people can reorder, add, remove and recolor fills at once. A single fill offers 16 modes. Plus Lighter stays for whole layers, because CSS cannot apply it between fills. A border can hide one side and keep its values. An instance's changed fill is still one value in a room.
 
+An app takes a full copy of a room when its server was updated, and waiting edits follow the server's fill names. If it is unclear which fill an edit was for, that edit is dropped. An opacity token stays with its fill, and links of different properties merge. Older servers hold these edits back until they are updated. Undoing the deletion of a fill brings back its token and its place. One element can bring in at most 64 fills. The tests are in [updated servers](../apps/editor/src/updated-server.test.ts) and [links in rooms](../apps/editor/src/link-room.test.ts).
+
 A comment thread can be deleted, marked as unread and linked to. People who share a room link can delete a thread only while it has no replies. Apps and servers now state a room version, so each knows what the other can read. Update a server before its apps. Raise `ROOM_VERSION` with every new message, field or operation.
 
 A pasted drawing stays outside the page's document, so nothing in it can run or load. A middle click on Linux no longer pastes the selected text onto the canvas.

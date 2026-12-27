@@ -962,6 +962,23 @@ describe("convertSnapshotDocument", () => {
     expect(three.omissions).not.toContain(notice);
   });
 
+  it("says when the padding cuts a background off", () => {
+    const list = "linear-gradient(#ff0000, #ff0000), linear-gradient(#0000ff, #0000ff)";
+    const clip = { backgroundImage: list, backgroundClip: "content-box, border-box" };
+    const cut = convertCard({ ...clip, paddingLeft: "12px" });
+    expect(cut.layer.fill).toBe("#0000ff");
+    expect(cut.omissions).toContain("unsupported backgrounds");
+
+    const color = { backgroundColor: "rgb(0, 255, 0)", backgroundClip: "content-box" };
+    expect(convertCard({ ...color, paddingTop: "4px" }).omissions).toContain(
+      "unsupported backgrounds",
+    );
+
+    const whole = convertCard(clip);
+    expect(orderedFills(whole.layer)).toHaveLength(2);
+    expect(whole.omissions).not.toContain("unsupported backgrounds");
+  });
+
   it("keeps the shade over a photo and the backgrounds of the page itself", () => {
     const shade = "linear-gradient(rgba(0, 0, 0, 0.5), rgba(0, 0, 0, 0.5))";
 

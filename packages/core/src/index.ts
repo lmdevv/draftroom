@@ -2,6 +2,7 @@ import { Effect, Equal, Predicate, Schema, Struct } from "effect";
 import { settleFitted, settlePlaced, unmeasured, updateLayers, type Shown } from "./resize.ts";
 import { nameFromText } from "./text-names.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
+import { detachRemovedFill } from "./token-links.ts";
 import {
   documentSchema,
   editableRoots,
@@ -570,12 +571,16 @@ export {
   type RequiredLayerField,
 } from "./collab-schema.ts";
 
+export { renameFills, type FillRenames } from "./collab-fill-names.ts";
+
 export {
   addRoomVersion,
   canReadCommentAction,
   parseRoomVersion,
   ROOM_VERSION,
   roomVersionParameter,
+  sharedRoomVersion,
+  storesFillNames,
   RoomVersion,
   UNSTATED_ROOM_VERSION,
 } from "./room-version.ts";
@@ -1419,7 +1424,7 @@ function run(doc: Sheet, command: Command, shown: Shown): Sheet {
             if (own === undefined) return layer;
             const edit = followText(layer, own);
 
-            let base = layer;
+            let base = detachRemovedFill(layer, edit);
             let restEdit = edit;
 
             if (

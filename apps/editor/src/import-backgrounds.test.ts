@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ColorTokenId, imageStyle, type ImageFill } from "@draftroom/core";
-import { importBackgrounds, type BackgroundCss } from "./import-backgrounds.ts";
+import { importBackgrounds, maxImportedFills, type BackgroundCss } from "./import-backgrounds.ts";
 import { imageUrlLabel } from "./import-remote-images.ts";
 
 const photo: ImageFill = {
@@ -25,14 +25,16 @@ const plain: BackgroundCss = {
   size: "auto",
   position: "0% 0%",
   repeat: "repeat",
+  clip: "border-box",
 };
 
-function read(css: Partial<BackgroundCss>, overColor = true) {
+function read(css: Partial<BackgroundCss>, overColor = true, padded = false) {
   return importBackgrounds(
     { ...plain, ...css },
     {
       overColor,
       box: { width: 200, height: 100 },
+      padded,
       loadImage: (url) => (url === photo.src ? photo : undefined),
     },
   );
@@ -69,6 +71,43 @@ describe("CSS backgrounds as fills", () => {
   ])("keeps a gradient that covers the box with %o", (css) => {
     expect(read({ image: fade, ...css })).toMatchObject({ skipped: false });
     expect(fills({ image: fade, ...css })).toHaveLength(1);
+  });
+
+  it("leaves out backgrounds past the limit without splitting the lists again for each one", () => {
+    const count = 20_000;
+    const repeated = (value: string) => Array.from({ length: count }, () => value).join(", ");
+    const started = performance.now();
+
+    const long = read({
+      image: "none, " + repeated(fade),
+      size: repeated("auto"),
+      position: repeated("0% 0%"),
+      repeat: repeated("repeat"),
+    });
+
+    // Splitting per entry takes over a minute here.
+    expect(performance.now() - started).toBeLessThan(5_000);
+    expect(long.paints).toHaveLength(maxImportedFills);
+    expect(long.skipped).toBe(true);
+
+    const full = Array.from({ length: maxImportedFills }, () => fade).join(", ");
+    expect(read({ image: full + ", none" })).toMatchObject({ skipped: false });
+  });
+
+  it("says when padding cuts a background off", () => {
+    const list = { image: red + ", " + blue, clip: "content-box, border-box" };
+    expect(read(list, true, true)).toMatchObject({ paints: [{ fill: "#0000ff" }], skipped: true });
+    expect(read(list, true, false)).toMatchObject({ skipped: false });
+    expect(read({ ...list, clip: "border-box, padding-box" }, true, true).skipped).toBe(false);
+    expect(read({ image: picture, clip: "content-box" }, false, true).skipped).toBe(true);
+    expect(read({ image: fade, clip: "content-box" }, false, true).skipped).toBe(true);
+
+    // The color behind the images follows the last entry.
+    expect(read({ clip: "content-box" }, true, true).skipped).toBe(true);
+    expect(read({ clip: "content-box" }, false, true).skipped).toBe(false);
+    expect(read({ image: "none, none", clip: "border-box, content-box" }, true, true).skipped).toBe(
+      true,
+    );
   });
 
   it("keeps one flat color whose tiles join, but not a striped one", () => {
@@ -163,6 +202,7 @@ describe("CSS backgrounds as fills", () => {
       {
         overColor: false,
         box: { width: 200, height: 200 },
+        padded: false,
         loadImage: (url) => (url === src ? photo : undefined),
       },
     );
@@ -185,10 +225,12 @@ describe("CSS backgrounds as fills", () => {
         size: "cover, auto",
         position: "center",
         repeat: "no-repeat",
+        clip: "border-box",
       },
       {
         overColor: false,
         box: undefined,
+        padded: false,
         loadImage: () => undefined,
         token: (css) => (css.includes("--color-sea,") ? sea : undefined),
       },

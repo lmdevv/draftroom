@@ -83,6 +83,7 @@ import {
   type CommentStatus,
   type CommentThreadId,
   type Layer,
+  type FillRenames,
   type LayerId,
   type LayerOrder,
   type PageCommand,
@@ -579,6 +580,9 @@ function Editor() {
         notice?: string,
       ) => {
         session.applyRemoteReplica(replica, notice);
+      },
+      onFillsRenamed: (renames: FillRenames) => {
+        session.renameFills(renames);
       },
       onPeersSnapshot: (peers: readonly PeerPresence[]) => {
         presence.setRemotePeers(peers);

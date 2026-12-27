@@ -920,10 +920,14 @@ function snapshotBackgrounds(
       size: style.backgroundSize,
       position: style.backgroundPosition,
       repeat: style.backgroundRepeat,
+      clip: style.backgroundClip,
     },
     {
       overColor,
       box,
+      padded: [style.paddingTop, style.paddingRight, style.paddingBottom, style.paddingLeft].some(
+        (side) => Number.parseFloat(side) > 0,
+      ),
       loadImage: (url) =>
         asset !== undefined && asset.src === url ? decodeImageFill(asset, "cover") : undefined,
     },

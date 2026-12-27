@@ -1569,7 +1569,7 @@ it("undoes joined nudges in one step and leaves another person's edit alone", ()
   assert.isDefined(start);
   const first = move(base, start + 1, 1);
   const second = move(first.next, start + 2, 2);
-  const joined = mergeUndoEntries(first.entry, second.entry);
+  const joined = mergeUndoEntries(first.entry, second.entry, second.next);
   assert.isDefined(joined);
 
   const { patch, inverse } = buildUndoPatch(second.next, joined, makeOpId("a", 3));
@@ -1586,14 +1586,14 @@ it("undoes joined nudges in one step and leaves another person's edit alone", ()
   // Someone else moved it between two nudges, so each nudge keeps its own undo step.
   const between = move(first.next, start + 40, 7).next;
   const third = move(between, start + 41, 8);
-  assert.isUndefined(mergeUndoEntries(first.entry, third.entry));
+  assert.isUndefined(mergeUndoEntries(first.entry, third.entry, third.next));
 });
 
 it("does not join undo entries that do more than set layer fields", () => {
   const base = starterDesign();
   const before = designToReplica(base);
   const patch = diffReplica(before, { ...base, name: "Renamed" }, makeOpId("a", 1));
-  assert.isUndefined(mergeUndoEntries([], captureUndoEntry(before, patch)));
+  assert.isUndefined(mergeUndoEntries([], captureUndoEntry(before, patch), before));
 });
 
 it("keeps both collaborators' changes when editing different typed theme tokens concurrently", () => {

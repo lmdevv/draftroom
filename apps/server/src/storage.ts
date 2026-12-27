@@ -148,6 +148,7 @@ function validatePatchTargets(replica: Replica, patch: SyncPatch): string | unde
     if (
       (op.op === "layer.set" ||
         op.op === "layer.unset" ||
+        op.op === "layer.link" ||
         op.op === "layer.override.set" ||
         op.op === "layer.override.unset" ||
         op.op === "layer.fill.add" ||
@@ -155,6 +156,7 @@ function validatePatchTargets(replica: Replica, patch: SyncPatch): string | unde
         op.op === "layer.fill.restore" ||
         op.op === "layer.fill.order" ||
         op.op === "layer.fill.set" ||
+        op.op === "layer.fill.replace" ||
         op.op === "layer.parent" ||
         op.op === "layer.order" ||
         op.op === "layer.pageId") &&

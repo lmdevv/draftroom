@@ -75,6 +75,7 @@ import {
   type OpId,
   type PageCommand,
   type RegisterDelta,
+  type FillRenames,
   type Replica,
   type Sheet,
   type Shown,
@@ -475,7 +476,8 @@ function record(
 
   const joined = burst(current, merge);
 
-  const combined = joined?.kind === "patch" ? mergeUndoEntries(joined.deltas, deltas) : undefined;
+  const combined =
+    joined?.kind === "patch" ? mergeUndoEntries(joined.deltas, deltas, nextReplica) : undefined;
 
   const entry: HistoryEntry = {
     ...mark(merge),
@@ -1634,6 +1636,19 @@ export const session = {
         };
       }),
     ),
+  /** Let undo steps name the fills of a room like the server's copy does. */
+  renameFills: (renames: FillRenames) => {
+    const rename = (entry: HistoryEntry): HistoryEntry =>
+      entry.kind === "patch" ? { ...entry, deltas: renames.deltas(entry.deltas) } : entry;
+
+    Effect.runSync(
+      SubscriptionRef.update(state, (current) => ({
+        ...current,
+        past: current.past.map(rename),
+        future: current.future.map(rename),
+      })),
+    );
+  },
   manageLibrary,
   readPaste: () =>
     Effect.runPromise(

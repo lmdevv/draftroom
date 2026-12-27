@@ -7,6 +7,7 @@ import {
   LayoutOverrides,
   NumberVariable,
   NumberVariableId,
+  numberProperties,
   SlotOverridesSchema,
   type SlotNumberProperty,
   type SlotTokenProperty,
@@ -16,6 +17,7 @@ import {
   ThemeTokenId,
   themeTokenKinds,
   themeTokenValueSchemas,
+  tokenBindingProperties,
   TypographyToken,
   TypographyTokenId,
 } from "./model.ts";
@@ -598,6 +600,13 @@ export const FillId = Schema.NonEmptyString.check(Schema.isMaxLength(192)).pipe(
 
 export type FillId = typeof FillId.Type;
 
+/** Names one replacement of a layer's whole list of paints. */
+export const FillListId = Schema.NonEmptyString.check(Schema.isMaxLength(192)).pipe(
+  Schema.brand("FillListId"),
+);
+
+export type FillListId = typeof FillListId.Type;
+
 const {
   fill: fillField,
   fillEnabled: fillEnabledField,
@@ -606,13 +615,15 @@ const {
   fillToken: fillTokenField,
 } = layerBodyFields;
 
-/** One paint as a layer's own fill fields hold it. Only that paint can follow a color token. */
+/** One paint as the layer's own fill fields hold it. Only that paint can follow tokens. */
 export const StoredFill = Schema.Struct({
   fill: fillField,
   fillEnabled: fillEnabledField,
   fillOpacity: fillOpacityField,
   fillBlendMode: fillBlendModeField,
   fillToken: fillTokenField,
+  /** The token that its opacity follows, which the layer keeps with its other token links. */
+  fillOpacityToken: Schema.optionalKey(ThemeTokenId),
 });
 
 export type StoredFill = typeof StoredFill.Type;
@@ -636,11 +647,29 @@ export const FillWrite = Schema.Union([
     field: Schema.Literal("fillToken"),
     value: Schema.NullOr(fillTokenField.schema),
   }),
+  Schema.Struct({
+    field: Schema.Literal("fillOpacityToken"),
+    value: Schema.NullOr(ThemeTokenId),
+  }),
 ]);
 
 export type FillWrite = typeof FillWrite.Type;
 
 const fillTarget = { id: LayerId, fill: FillId };
+
+/** One paint of a layer in a shared room. */
+export const FillRow = Schema.Struct({ id: FillId, order: OrderKey, paint: StoredFill });
+
+export type FillRow = typeof FillRow.Type;
+
+/** A removed paint. It keeps taking edits, so an undo brings back the newest version. */
+export const RemovedFill = Schema.Struct({
+  ...FillRow.fields,
+  /** The paint was the layer's own fill, which an undo makes it again. */
+  primary: Schema.optionalKey(Schema.Literal(true)),
+});
+
+export type RemovedFill = typeof RemovedFill.Type;
 
 /** Changes to one paint of a layer, addressed by its identity instead of its position. */
 export const FillOp = Schema.Union([
@@ -651,12 +680,44 @@ export const FillOp = Schema.Union([
     paint: StoredFill,
   }),
   Schema.Struct({ op: Schema.Literal("layer.fill.remove"), ...fillTarget }),
-  Schema.Struct({ op: Schema.Literal("layer.fill.restore"), ...fillTarget }),
+  Schema.Struct({
+    op: Schema.Literal("layer.fill.restore"),
+    ...fillTarget,
+    /** The paint to bring back when the room no longer keeps it. */
+    copy: Schema.optionalKey(RemovedFill),
+  }),
   Schema.Struct({ op: Schema.Literal("layer.fill.order"), ...fillTarget, value: OrderKey }),
   Schema.Struct({ op: Schema.Literal("layer.fill.set"), ...fillTarget, write: FillWrite }),
+  /** Replace every paint at once, so the last of two replacements wins as a whole. */
+  Schema.Struct({
+    op: Schema.Literal("layer.fill.replace"),
+    id: LayerId,
+    /** Null after an undo back to the list that the layer started with. */
+    list: Schema.NullOr(FillListId),
+    primary: FillId,
+    rows: Schema.Array(FillRow),
+  }),
 ]);
 
 export type FillOp = typeof FillOp.Type;
+
+/** The token that one property of a layer follows. The one for its fill is part of that paint. */
+export const LayerLink = Schema.Union([
+  Schema.Struct({
+    field: Schema.Literal("tokenBindings"),
+    property: Schema.Literals(
+      tokenBindingProperties.filter((property) => property !== "fillOpacity"),
+    ),
+    value: Schema.NullOr(ThemeTokenId),
+  }),
+  Schema.Struct({
+    field: Schema.Literal("numberBindings"),
+    property: Schema.Literals(numberProperties),
+    value: Schema.NullOr(NumberVariableId),
+  }),
+]);
+
+export type LayerLink = typeof LayerLink.Type;
 
 /** One atomic LWW register write or entity lifecycle mutation in a `SyncPatch`. */
 export const PatchOp = Schema.Union([
@@ -874,6 +935,7 @@ export const PatchOp = Schema.Union([
     id: LayerId,
     field: OptionalLayerFieldSchema,
   }),
+  Schema.Struct({ op: Schema.Literal("layer.link"), id: LayerId, link: LayerLink }),
   Schema.Struct({
     op: Schema.Literal("layer.override.set"),
     id: LayerId,
@@ -996,16 +1058,6 @@ export type ThemeTokenRecord = typeof ThemeTokenRecord.Type;
 
 const fillPlace = { id: FillId, order: OrderKey };
 
-/** A removed paint. It keeps taking edits, so an undo brings back the newest version. */
-export const RemovedFill = Schema.Struct({
-  ...fillPlace,
-  paint: StoredFill,
-  /** The paint was the layer's own fill, which an undo makes it again. */
-  primary: Schema.optionalKey(Schema.Literal(true)),
-});
-
-export type RemovedFill = typeof RemovedFill.Type;
-
 export const LayerRecord = Schema.Struct({
   id: LayerId,
   alive: Schema.Boolean,
@@ -1021,6 +1073,8 @@ export const LayerRecord = Schema.Struct({
       primary: Schema.Struct(fillPlace),
       below: Schema.Array(Schema.Struct(fillPlace)),
       removed: Schema.Array(RemovedFill),
+      /** The last replacement of the whole list. */
+      list: Schema.optionalKey(FillListId),
     }),
   ),
 });
