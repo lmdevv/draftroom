@@ -10,7 +10,7 @@ import {
   type LayerId,
 } from "./model.ts";
 import { visibleOutline } from "./outline.ts";
-import { visibleStroke } from "./paints.ts";
+import { edgeVisible, visibleStroke } from "./paints.ts";
 import { shaderDefinition, type ShaderFill, type ShaderParamValue } from "./shaders.ts";
 import { typographyOf } from "./typography.ts";
 
@@ -158,11 +158,11 @@ export function collectSelectionColors(
     const border = visibleStroke(layer.border);
 
     if (border !== undefined) {
-      if (border.sides === undefined || border.width > 0) add(border.color, layer.id);
+      if (border.sides === undefined || edgeVisible(border)) add(border.color, layer.id);
 
       if (border.sides !== undefined) {
         for (const edge of [border.sides.right, border.sides.bottom, border.sides.left]) {
-          if (edge.width > 0) add(edge.color, layer.id);
+          if (edgeVisible(edge)) add(edge.color, layer.id);
         }
       }
     }
@@ -306,7 +306,7 @@ export function replaceSelectionColor(
       let nextBorder = border;
 
       if (
-        (border.sides === undefined || border.width > 0) &&
+        (border.sides === undefined || edgeVisible(border)) &&
         colorKey(border.color) === targetKey
       ) {
         borderChanged = true;
@@ -315,17 +315,17 @@ export function replaceSelectionColor(
 
       if (border.sides !== undefined) {
         const right =
-          border.sides.right.width > 0 && colorKey(border.sides.right.color) === targetKey
+          edgeVisible(border.sides.right) && colorKey(border.sides.right.color) === targetKey
             ? { ...border.sides.right, color: to }
             : border.sides.right;
 
         const bottom =
-          border.sides.bottom.width > 0 && colorKey(border.sides.bottom.color) === targetKey
+          edgeVisible(border.sides.bottom) && colorKey(border.sides.bottom.color) === targetKey
             ? { ...border.sides.bottom, color: to }
             : border.sides.bottom;
 
         const left =
-          border.sides.left.width > 0 && colorKey(border.sides.left.color) === targetKey
+          edgeVisible(border.sides.left) && colorKey(border.sides.left.color) === targetKey
             ? { ...border.sides.left, color: to }
             : border.sides.left;
 

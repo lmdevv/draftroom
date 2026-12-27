@@ -416,6 +416,15 @@ it.effect(
       assert.deepEqual(side?.sides?.left, { ...edge, color: "#ea321c" });
       assert.deepEqual(side?.sides?.bottom, edge);
       assert.strictEqual(side?.width, 0);
+
+      // Painting a hidden side shows it again, even with the color it already has.
+      for (const channel of ["right", "bottom", "left"] as const) {
+        const sides = { ...border.sides, [channel]: { ...edge, visible: false } };
+        const hidden = { ...tile, border: { ...border, sides } };
+        const painted = paintEdits([hidden], channel, edge.color).get(tile.id)?.border;
+        assert.deepEqual(painted?.sides?.[channel], edge, channel);
+      }
+
       const swapped = swapPaints([tile]).get(tile.id)?.border;
       assert.strictEqual(swapped?.placement, "outside");
       assert.deepEqual(swapped?.sides, border.sides);

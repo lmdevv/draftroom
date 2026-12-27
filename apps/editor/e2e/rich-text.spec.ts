@@ -91,7 +91,11 @@ test("formats a selection, edits its edges and commits the entire session once",
   await field.press("Control+b");
   await expect(copy.locator("span").nth(1)).toHaveCSS("font-weight", "700");
   await field.press("Meta+i");
+  await field.press("Control+Shift+s");
+  await expect(copy.locator("span").nth(1)).toHaveCSS("text-decoration-line", "line-through");
+  // The two lines replace each other, as in Paper.
   await field.press("Control+u");
+  await expect(copy.locator("span").nth(1)).toHaveCSS("text-decoration-line", "underline");
   await toolbar.getByLabel("Range weight").fill("635");
   await toolbar.getByLabel("Range color").click();
   await page.getByLabel("Color value", { exact: true }).fill("#cb2832");
@@ -142,16 +146,16 @@ test("formats a selection, edits its edges and commits the entire session once",
   const tailwind = await downloadSource(page, "tailwind");
 
   for (const source of [inline, tailwind]) {
-    expect(source).toContain('<a href={"' + url + '"} rel={"noopener noreferrer"}');
-    expect(source).toContain('{"tide"}');
-    expect(source).toContain('{" at "}');
+    expect(source).toContain('<a href="' + url + '" rel="noopener noreferrer"');
+    expect(source).toContain(">tide<");
+    expect(source).toContain("{' '}at{' '}");
   }
 
-  expect(inline).toContain('"fontWeight":635');
-  expect(inline).toContain('"fontStyle":"italic"');
-  expect(inline).toContain('"color":"#cb2832"');
+  expect(inline).toContain("fontWeight: 635");
+  expect(inline).toContain("fontStyle: 'italic'");
+  expect(inline).toContain("color: '#CB2832'");
   expect(tailwind).toContain("font-[635]");
-  expect(tailwind).toContain("text-[#cb2832]");
+  expect(tailwind).toContain("text-[#CB2832]");
   expect(tailwind).toContain("underline");
 
   const offline = await page
@@ -340,4 +344,50 @@ test("round trips explicit weights alongside bold overrides through HTML and sav
   const json = await text(await file.createReadStream());
   const restored = activePage(await Effect.runPromise(readDesign(json)));
   expect(restored.layers[0]?.runs).toEqual(runs);
+});
+
+test("undo in the open editor goes back one burst, and leaving makes one step in the file", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "steps.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ ...sheet, layers: [title] })),
+  });
+  await canvas(page).dblclick();
+  const field = page.getByLabel("Edit on canvas");
+  await expect(field).toBeFocused();
+  await field.press("End");
+  await field.pressSequentially(" one");
+  await page.waitForTimeout(1100);
+  await field.pressSequentially(" two");
+  await expect(field).toHaveValue(title.text + " one two");
+
+  await field.press("ControlOrMeta+a");
+  await field.press("ControlOrMeta+Shift+x");
+  const strike = button(page, "Strikethrough");
+  await expect(strike).toHaveAttribute("aria-pressed", "true");
+
+  // Formatting is a step too, and the selection it was made on comes back.
+  await field.press("ControlOrMeta+z");
+  await expect(strike).toHaveAttribute("aria-pressed", "false");
+  await expect(field).toHaveValue(title.text + " one two");
+  await field.press("ControlOrMeta+z");
+  await expect(field).toHaveValue(title.text + " one");
+  await expect(field).toHaveJSProperty("selectionStart", title.text.length + 4);
+  await field.press("ControlOrMeta+z");
+  await expect(field).toHaveValue(title.text);
+  await field.press("ControlOrMeta+z");
+  await expect(field).toHaveValue(title.text);
+
+  await field.press("ControlOrMeta+Shift+z");
+  await field.press("Control+y");
+  await expect(field).toHaveValue(title.text + " one two");
+  await field.press("Escape");
+  await expect(canvas(page)).toHaveText(title.text + " one two");
+  await button(page, "Undo").click();
+  await expect(canvas(page)).toHaveText(title.text);
+  await button(page, "Redo").click();
+  await expect(canvas(page)).toHaveText(title.text + " one two");
 });

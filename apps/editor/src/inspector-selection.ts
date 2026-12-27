@@ -35,15 +35,18 @@ export function layerEdits(
   return edits;
 }
 
+/** Commit collected patches as one undo step. Nothing to change adds no step. */
+export function dispatchEdits(edits: ReadonlyMap<LayerId, Patch>, merge?: string): void {
+  if (edits.size > 0) session.dispatch({ kind: "change", edits }, merge);
+}
+
 /** Derive each patch from its own layer and commit the changed fields together. */
 export function editLayers(
   layers: readonly Layer[],
   patch: (layer: Layer) => Patch,
   merge?: string,
 ): void {
-  const edits = layerEdits(layers, patch);
-
-  if (edits.size > 0) session.dispatch({ kind: "change", edits }, merge);
+  dispatchEdits(layerEdits(layers, patch), merge);
 }
 
 /** Edit the type style of each layer and keep its bold flag in step with the weight. */

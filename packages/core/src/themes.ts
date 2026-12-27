@@ -1,5 +1,11 @@
 import { Array as Arr, Effect, Schema, Struct } from "effect";
-import { editableRoots, ThemeMode, type ThemeModeId, type LayerId } from "./model.ts";
+import {
+  editableRoots,
+  removeThemeTokenOverride,
+  ThemeMode,
+  type ThemeModeId,
+  type LayerId,
+} from "./model.ts";
 import { activePage, type DesignFile } from "./pages.ts";
 import { reconcileTokens } from "./token-links.ts";
 import { removeOverride } from "./tokens.ts";
@@ -80,6 +86,9 @@ function deleteMode(file: DesignFile, id: ThemeModeId): DesignFile {
     }),
     ...(next.typographyTokens && {
       typographyTokens: next.typographyTokens.map((token) => removeOverride(token, id)),
+    }),
+    ...(next.themeTokens && {
+      themeTokens: next.themeTokens.map((token) => removeThemeTokenOverride(token, id)),
     }),
   };
 

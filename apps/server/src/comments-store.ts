@@ -14,6 +14,7 @@ import {
   CommentInvalidError,
   CommentLimitExceededError,
   CommentMessageId,
+  CommentNotFoundError,
   CommentReactionEmoji,
   CommentSeq,
   CommentStatus,
@@ -29,7 +30,6 @@ import {
   type CommentAttachment,
   type CommentMessage,
   type CommentMutation,
-  type CommentNotFoundError,
   type CommentReaction,
   type CommentUnauthorizedError,
   type PageId,
@@ -441,6 +441,14 @@ export function openCommentStore(
       PRIMARY KEY (room_id, client_id, op_seq),
       FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
     );
+
+    CREATE TABLE IF NOT EXISTS comment_deleted_threads (
+      room_id TEXT NOT NULL,
+      thread_id TEXT NOT NULL,
+      deleted_at INTEGER NOT NULL,
+      PRIMARY KEY (room_id, thread_id),
+      FOREIGN KEY (room_id) REFERENCES rooms(room_id) ON DELETE CASCADE
+    );
   `);
 
   const stmtRoomExists = db.prepare("SELECT room_id FROM rooms WHERE room_id = ?");
@@ -505,6 +513,16 @@ export function openCommentStore(
 
   const stmtDeleteThread = db.prepare(
     "DELETE FROM comment_threads WHERE room_id = ? AND thread_id = ?",
+  );
+
+  const stmtIsThreadDeleted = db.prepare(
+    "SELECT 1 AS deleted FROM comment_deleted_threads WHERE room_id = ? AND thread_id = ?",
+  );
+
+  const stmtInsertDeletedThread = db.prepare(
+    `INSERT INTO comment_deleted_threads (room_id, thread_id, deleted_at)
+     VALUES (?, ?, ?)
+     ON CONFLICT(room_id, thread_id) DO UPDATE SET deleted_at = excluded.deleted_at`,
   );
 
   const stmtSelectAllMessages = db.prepare(
@@ -1217,13 +1235,38 @@ export function openCommentStore(
       const scopedThreads: readonly CommentThread[] =
         existingThread === undefined ? [] : [existingThread];
 
+      const isDeletedThread = (): Effect.Effect<boolean, StorageError> =>
+        sqlEffect(
+          "selectDeletedThread",
+          () => stmtIsThreadDeleted.get(roomId, targetThreadId) !== undefined,
+        );
+
       yield* authorizeCommentAction(
         author.id,
         author.role,
         scopedThreads,
         mutation.action,
         author.canComment,
+        author.identity,
+      ).pipe(
+        Effect.catchTag("CommentNotFoundError", (error) =>
+          Effect.gen(function* () {
+            if (yield* isDeletedThread()) {
+              return yield* new CommentNotFoundError({
+                reason: "This comment thread was deleted.",
+              });
+            }
+
+            return yield* error;
+          }),
+        ),
       );
+
+      if (Predicate.isTagged(mutation.action, "CreateThread") && (yield* isDeletedThread())) {
+        return yield* new CommentInvalidError({
+          reason: "This comment thread was deleted.",
+        });
+      }
 
       // Decode any uploaded attachments to binary BLOBs and strip dataUrl for wire/event storage.
       const decodedAttachments: DecodedAttachmentBinary[] = [];
@@ -1310,7 +1353,24 @@ export function openCommentStore(
       const now = Date.now();
       const snapshot = toAuthorSnapshot(author);
 
-      const nextScoped = yield* applyCommentAction(scopedThreads, snapshot, now, sanitizedAction);
+      const nextScoped = yield* applyCommentAction(
+        scopedThreads,
+        snapshot,
+        now,
+        sanitizedAction,
+      ).pipe(
+        Effect.catchTag("CommentNotFoundError", (error) =>
+          Effect.gen(function* () {
+            if (yield* isDeletedThread()) {
+              return yield* new CommentNotFoundError({
+                reason: "This comment thread was deleted.",
+              });
+            }
+
+            return yield* error;
+          }),
+        ),
+      );
 
       const nextThread = nextScoped[0];
       const currentSeq = yield* currentCommentSeq(roomId);
@@ -1427,6 +1487,7 @@ export function openCommentStore(
         } else if (Predicate.isTagged(sanitizedAction, "DeleteMessage")) {
           if (nextThread === undefined) {
             stmtDeleteThread.run(roomId, sanitizedAction.threadId);
+            stmtInsertDeletedThread.run(roomId, sanitizedAction.threadId, now);
           } else {
             const root = nextThread.messages[0];
 
@@ -1441,6 +1502,10 @@ export function openCommentStore(
             stmtUpdateThreadUpdatedAt.run(nextThread.updatedAt, roomId, nextThread.id);
           }
 
+          stmtPurgeRoomEventsBefore.run(roomId, nextSeq);
+        } else if (Predicate.isTagged(sanitizedAction, "DeleteThread")) {
+          stmtDeleteThread.run(roomId, sanitizedAction.threadId);
+          stmtInsertDeletedThread.run(roomId, sanitizedAction.threadId, now);
           stmtPurgeRoomEventsBefore.run(roomId, nextSeq);
         } else if (
           Predicate.isTagged(sanitizedAction, "ToggleReaction") &&
@@ -1490,14 +1555,19 @@ export function openCommentStore(
 
         stmtUpsertRoomMeta.run(roomId, nextSeq, now);
 
-        stmtInsertEvent.run(
-          roomId,
-          nextSeq,
-          mutation.opId.clientId,
-          mutation.opId.seq,
-          encodedEvent,
-          now,
-        );
+        // Do not store DeleteThread in the replay buffer: reconnecting clients (including older
+        // clients without DeleteThread) receive a full sanitized snapshot instead, and no deleted
+        // thread events remain in comment_events.
+        if (!Predicate.isTagged(sanitizedAction, "DeleteThread")) {
+          stmtInsertEvent.run(
+            roomId,
+            nextSeq,
+            mutation.opId.clientId,
+            mutation.opId.seq,
+            encodedEvent,
+            now,
+          );
+        }
 
         stmtInsertDedup.run(roomId, mutation.opId.clientId, mutation.opId.seq, nextSeq, digest);
 

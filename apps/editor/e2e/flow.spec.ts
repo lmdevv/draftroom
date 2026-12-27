@@ -222,6 +222,8 @@ test("pin a stack child in place, drag it, resize the parent and return it to fl
   expect(moved).toMatchObject({ x: original.x + 231, y: original.y + 160 });
   await page.getByLabel("Horizontal pin").selectOption("end");
   await page.getByLabel("Vertical pin").selectOption("center");
+  // One line to the right side, and a cross that marks the centered axis.
+  await expect(page.locator(".pin-lines line")).toHaveCount(2);
   await page.screenshot({ path: info.outputPath("absolute.png") });
   await gallery.click();
   await metric(page, "width", "500");

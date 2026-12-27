@@ -140,27 +140,41 @@ function layerProperties(layer: Layer, parent: Layer | undefined, hollow: boolea
   };
 
   if (
-    layer.fillToken !== undefined &&
     layer.fillEnabled !== false &&
-    Predicate.isString(layer.fill)
+    Predicate.isString(layer.fill) &&
+    (layer.fillToken !== undefined || layer.tokenBindings?.fillOpacity !== undefined)
   ) {
-    const variable = "var(--color-" + layer.fillToken + ", " + layer.fill + ")";
+    const colorExpr =
+      layer.fillToken !== undefined
+        ? "var(--color-" + layer.fillToken + ", " + layer.fill + ")"
+        : layer.fill;
+
     const alpha = layer.fillOpacity ?? 1;
+    const alphaPct = String(Number((alpha * 100).toFixed(4))) + "%";
+
+    const fillOpacityExpr =
+      layer.tokenBindings?.fillOpacity !== undefined
+        ? "var(--opacity-" + layer.tokenBindings.fillOpacity + ", " + alphaPct + ")"
+        : alphaPct;
 
     const paint =
-      alpha === 1
-        ? variable
+      alpha === 1 && layer.tokenBindings?.fillOpacity === undefined
+        ? colorExpr
         : "color-mix(in " +
           colorSpaceOf(layer.fill) +
           ", " +
-          variable +
+          colorExpr +
           " " +
-          String(alpha * 100) +
-          "%, transparent)";
+          fillOpacityExpr +
+          ", transparent)";
 
     if (hasStack(layer)) Object.assign(base, stackStyle(layer, shaderSurface(), paint));
     else if (layer.kind === "Text") base.color = paint;
     else base.backgroundColor = paint;
+  }
+
+  if (layer.tokenBindings?.opacity !== undefined && base.opacity === undefined) {
+    base.opacity = layer.opacity;
   }
 
   if (parent === undefined) {
@@ -204,27 +218,54 @@ function layerProperties(layer: Layer, parent: Layer | undefined, hollow: boolea
   return layer.kind satisfies never;
 }
 
-function pixel(id: string | undefined, fallback: string) {
-  return id === undefined ? fallback : "var(--number-" + id + ", " + fallback + ")";
+function cssVar(prefix: string, id: string | undefined, fallback: string) {
+  return id === undefined ? fallback : "var(--" + prefix + "-" + id + ", " + fallback + ")";
 }
 
-function numberCss(layer: Layer, property: string, value: string) {
-  const bindings = layer.numberBindings;
+function boundValue(
+  prefix: string,
+  typedId: string | undefined,
+  numberId: string | undefined,
+  fallback: string,
+) {
+  if (typedId !== undefined) return cssVar(prefix, typedId, fallback);
 
-  if (!bindings) return value;
+  return cssVar("number", numberId, fallback);
+}
+
+function tokenCss(layer: Layer, property: string, value: string) {
+  const numbers = layer.numberBindings;
+  const tokens = layer.tokenBindings;
+
+  if (!numbers && !tokens) return value;
 
   switch (property) {
+    case "opacity": {
+      const pct = String(Number((layer.opacity * 100).toFixed(4))) + "%";
+
+      return cssVar("opacity", tokens?.opacity, pct);
+    }
+
     case "width":
+      return boundValue("container", tokens?.width, numbers?.width, value);
+    case "min-width":
+      return cssVar("container", tokens?.minWidth, value);
+    case "max-width":
+      return cssVar("container", tokens?.maxWidth, value);
     case "height":
+      return cssVar("number", numbers?.height, value);
     case "padding":
-      return pixel(bindings[property], value);
+      return boundValue("spacing", tokens?.padding, numbers?.padding, value);
     case "border-radius": {
       const radius = layer.radius;
 
-      if (Predicate.isNumber(radius)) return pixel(bindings.radius, value);
+      if (Predicate.isNumber(radius))
+        return boundValue("radius", tokens?.radius, numbers?.radius, value);
 
       return (["topLeft", "topRight", "bottomRight", "bottomLeft"] as const)
-        .map((key) => pixel(bindings[key], String(radius[key]) + "px"))
+        .map((key) =>
+          boundValue("radius", tokens?.[key], numbers?.[key], String(radius[key]) + "px"),
+        )
         .join(" ");
     }
 
@@ -233,18 +274,40 @@ function numberCss(layer: Layer, property: string, value: string) {
 
       if (layout?.direction === "grid")
         return (
-          pixel(bindings.lineGap, String(layout.grid.rowGap) + "px") +
+          boundValue(
+            "spacing",
+            tokens?.lineGap,
+            numbers?.lineGap,
+            String(layout.grid.rowGap) + "px",
+          ) +
           " " +
-          pixel(bindings.gap, String(layout.gap) + "px")
+          boundValue("spacing", tokens?.gap, numbers?.gap, String(layout.gap) + "px")
         );
 
-      if (layout?.wrap?.enabled !== true) return pixel(bindings.gap, value);
-      const gap = pixel(bindings.gap, String(layout.gap) + "px");
-      const line = pixel(bindings.lineGap, String(layout.wrap.gap) + "px");
+      if (layout?.wrap?.enabled !== true)
+        return boundValue("spacing", tokens?.gap, numbers?.gap, value);
+      const gap = boundValue("spacing", tokens?.gap, numbers?.gap, String(layout.gap) + "px");
+
+      const line = boundValue(
+        "spacing",
+        tokens?.lineGap,
+        numbers?.lineGap,
+        String(layout.wrap.gap) + "px",
+      );
 
       return layout.direction === "row" ? line + " " + gap : gap + " " + line;
     }
 
+    case "font-family":
+      return cssVar("font", tokens?.fontFamily, value);
+    case "font-weight":
+      return cssVar("font-weight", tokens?.fontWeight, value);
+    case "font-size":
+      return cssVar("text", tokens?.fontSize, value);
+    case "line-height":
+      return cssVar("leading", tokens?.lineHeight, value);
+    case "letter-spacing":
+      return cssVar("tracking", tokens?.letterSpacing, value);
     default:
       return value;
   }
@@ -302,7 +365,7 @@ export function layerCss(scene: Scene, layer: Layer): string {
           ", " +
           value +
           ")"
-        : numberCss(layer, property, value);
+        : tokenCss(layer, property, value);
 
     return "  " + property + ": " + css + ";";
   });

@@ -1,21 +1,13 @@
 import "./left-panel.css";
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { Component, Palette } from "lucide-react";
-import { Effect } from "effect";
-import {
-  encodeTheme,
-  tokenValue,
-  type DesignFile,
-  type Layer,
-  type LayerId,
-} from "@draftroom/core";
+import { Component } from "lucide-react";
+import { type DesignFile, type Layer, type LayerId } from "@draftroom/core";
 import { ComponentControls } from "./component-controls.tsx";
 import { describeCommand, shortcutLabel } from "./commands.ts";
 import { isMac } from "./editor-menus.tsx";
 import type { Scene } from "./geometry.ts";
-import { session } from "./session.ts";
-import { starterTheme } from "./starter-theme.ts";
 import { ThemeControls, currentMode } from "./theme-controls.tsx";
+import { ThemeTokensSection } from "./theme-panel.tsx";
 import { ActiveMode } from "./token-controls.tsx";
 
 const tabs = [
@@ -166,104 +158,30 @@ export function ComponentsPanel({
   );
 }
 
-const starterText = Effect.fn("theme.starter")(function* (design: DesignFile) {
-  return yield* encodeTheme({ ...design, ...starterTheme });
-});
-
-/** Add the starter tokens as one undo step. */
-function addStarterTheme(design: DesignFile) {
-  Effect.runSync(
-    starterText(design).pipe(
-      Effect.match({
-        onFailure: (error) => session.reportNotice(error.reason),
-        onSuccess: (text) => {
-          session.pasteThemeText(text);
-          session.reportNotice("Added the starter theme.");
-        },
-      }),
-    ),
-  );
-}
-
-/** Theme modes, token files and a read-only overview of the tokens in this file. */
-export function ThemePanel({ design, scene, target, editable }: Selected) {
+/** Theme modes, token files, and interactive 11-kind token browser/editor. */
+export function ThemePanel({
+  design,
+  scene,
+  target,
+  editable,
+  googleFontsEnabled,
+}: Selected & { readonly googleFontsEnabled: boolean }) {
   const frame = editable && target?.kind === "Frame" && target.group !== true ? target : undefined;
 
-  const active = frame === undefined ? undefined : currentMode(design, scene, frame);
-  const colors = design.colorTokens ?? [];
-  const numbers = design.numberVariables ?? [];
-  const types = design.typographyTokens ?? [];
-  const mode = frame === undefined ? design.themeMode : active?.id;
-
-  const empty =
-    colors.length + numbers.length + types.length + (design.themeModes?.length ?? 0) === 0;
+  // Without a frame, the panel shows and edits the document's mode.
+  const active =
+    frame === undefined
+      ? design.themeModes?.find((mode) => mode.id === design.themeMode)
+      : currentMode(design, scene, frame);
 
   return (
     <ActiveMode value={active}>
       <ThemeControls key={frame?.id} design={design} {...(frame && { frame })} />
-      {empty ? (
-        <div className="left-empty">
-          <Palette aria-hidden="true" />
-          <h2>No tokens yet</h2>
-          <p>Create one from a layer’s fill, type or size, or begin with a small set.</p>
-          <button type="button" className="left-action" onClick={() => addStarterTheme(design)}>
-            Use starter theme
-          </button>
-        </div>
-      ) : (
-        <>
-          {colors.length === 0 ? null : (
-            <TokenList title="Colors">
-              {colors.map((token) => {
-                const value = tokenValue(token, mode);
-
-                return (
-                  <li key={token.id}>
-                    <i style={{ background: value }} />
-                    <span>{token.name}</span>
-                    <small>{value}</small>
-                  </li>
-                );
-              })}
-            </TokenList>
-          )}
-          {numbers.length === 0 ? null : (
-            <TokenList title="Numbers">
-              {numbers.map((token) => (
-                <li key={token.id}>
-                  <span>{token.name}</span>
-                  <small>{tokenValue(token, mode)} px</small>
-                </li>
-              ))}
-            </TokenList>
-          )}
-          {types.length === 0 ? null : (
-            <TokenList title="Type">
-              {types.map((token) => {
-                const { fontSize, typography } = tokenValue(token, mode);
-
-                return (
-                  <li key={token.id}>
-                    <span>{token.name}</span>
-                    <small>
-                      {fontSize} px · {typography.weight}
-                    </small>
-                  </li>
-                );
-              })}
-            </TokenList>
-          )}
-        </>
-      )}
+      <ThemeTokensSection
+        design={design}
+        activeMode={active}
+        googleFontsEnabled={googleFontsEnabled}
+      />
     </ActiveMode>
-  );
-}
-
-function TokenList({ title, children }: { readonly title: string; readonly children: ReactNode }) {
-  return (
-    <section className="token-list">
-      <h2>{title}</h2>
-      <ul>{children}</ul>
-    </section>
   );
 }

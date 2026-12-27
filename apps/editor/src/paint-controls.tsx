@@ -1,4 +1,5 @@
-import { editLayers, layerEdits, shared } from "./inspector-selection.ts";
+import { dispatchEdits, editLayers, layerEdits, shared } from "./inspector-selection.ts";
+import type { ColorPanelChange } from "./color-panel.tsx";
 import { colorPreview } from "./color-preview.ts";
 import { ReplaceMixed, SharedColor } from "./mixed-controls.tsx";
 import { ColorPicker } from "./color-picker.tsx";
@@ -9,10 +10,9 @@ import { imageTypes } from "./import-image.ts";
 import { sampleImage } from "./sample-image.ts";
 import { useRef, useState, type ReactNode } from "react";
 import { Predicate, Struct } from "effect";
-import { Plus, ArrowLeftRight, Eye, EyeOff, Pipette, PanelsTopLeft } from "lucide-react";
+import { Plus, ArrowLeftRight, Eye, EyeOff, Minus, Pipette, PanelsTopLeft } from "lucide-react";
 import {
   addBorderSide,
-  blendModes,
   borderStyles,
   isShaderFill,
   shaderRegistry,
@@ -30,15 +30,19 @@ import {
   type FillPaint,
   LayerId,
 } from "@draftroom/core";
+import { blendModeChoices } from "./blend-modes.ts";
 import { FilterControls } from "./filter-controls.tsx";
 import { paddingBox } from "./geometry.ts";
 import { OutlineControls } from "./outline-controls.tsx";
+import { TokenBindingSelect } from "./token-binding-select.tsx";
 import { TokenControls } from "./token-controls.tsx";
+import { stopActivationKeys } from "./activation-keys.ts";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
 import { ShaderControls } from "./shader-controls.tsx";
 import { shaderStyle } from "./shader-render.ts";
 import { changeFill, gradientCss, isGradient, type Gradient } from "./gradients.ts";
+import { NumberInput } from "./number-input.tsx";
 import { OpacityInput, NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
 
 import { styleCommands, styleKeys, type StyleAction } from "./layer-transfer.ts";
@@ -54,11 +58,6 @@ const fills: readonly Choice<Gradient["kind"] | ShaderKind | "solid" | "image">[
   { value: "conic", label: "Conic gradient" },
   ...shaderRegistry.map((entry) => ({ value: entry.kind, label: entry.label })),
 ];
-
-const blends = blendModes.map((value) => ({
-  value,
-  label: value.charAt(0).toUpperCase() + value.slice(1).replaceAll("-", " "),
-}));
 
 export function SampleButton({ name, sample }: { name: string; sample: () => void }) {
   return (
@@ -100,15 +99,14 @@ export type PaintMode = {
 };
 
 function applyColor(targets: readonly Layer[], channel: PaintChannel, color: string) {
-  const edits = paintEdits(targets, channel, color);
-
-  if (edits.size > 0) session.dispatch({ kind: "change", edits });
+  dispatchEdits(paintEdits(targets, channel, color));
 }
 
 /** A shared swap command applies to each selected layer's own paints. */
 export function PaintControls({
   visibility,
   colorTokens,
+  themeTokens,
   paintMode,
   styles,
   layers,
@@ -122,6 +120,7 @@ export function PaintControls({
 }: {
   visibility: ReactNode;
   colorTokens: DesignFile["colorTokens"];
+  themeTokens?: DesignFile["themeTokens"];
   paintMode: PaintMode;
   styles: (action: StyleAction) => void;
   layers: readonly Layer[];
@@ -177,6 +176,7 @@ export function PaintControls({
       fill: layer.fill,
       fillOpacity: layer.fillOpacity ?? 1,
       fillEnabled: layer.fillEnabled ?? true,
+      fillBlendMode: layer.fillBlendMode ?? "normal",
       fillStack: layer.fillStack ?? { above: [], below: [] },
     }));
     paintMode.select(primaryIndex(layer));
@@ -401,6 +401,15 @@ export function PaintControls({
               )}
             />
           ) : null}
+          {single && primary ? (
+            <TokenBindingSelect
+              layerId={first.id}
+              property="fillOpacity"
+              label="Fill opacity token"
+              binding={first.tokenBindings?.fillOpacity}
+              tokens={themeTokens}
+            />
+          ) : null}
           <div className="wrap-actions">
             {styleCommands.map(({ action, label, key }) => (
               <button
@@ -450,13 +459,22 @@ export function PaintControls({
         <div className="fields">
           <SelectField
             label="Blend mode"
-            options={blends}
+            options={blendModeChoices}
             value={shared(layers, (item) => item.blendMode ?? "normal")}
             onChange={(blendMode) => editLayers(layers, () => ({ blendMode }))}
           />
           {visibility}
           <OpacityInput layers={layers} selection={selection} />
         </div>
+        {layers.length === 1 ? (
+          <TokenBindingSelect
+            layerId={layer.id}
+            property="opacity"
+            label="Layer opacity token"
+            binding={layer.tokenBindings?.opacity}
+            tokens={themeTokens}
+          />
+        ) : null}
       </section>
       {editable ? (
         filters === undefined ? (
@@ -497,6 +515,46 @@ export function PaintControls({
 }
 
 const sides = ["top", "right", "bottom", "left"] as const;
+
+type BorderSide = (typeof sides)[number];
+
+const sideLabels: Readonly<Record<BorderSide, string>> = {
+  top: "Top",
+  right: "Right",
+  bottom: "Bottom",
+  left: "Left",
+};
+
+function sideEdgeOf(layer: Layer, key: BorderSide): BorderEdge {
+  const stroke = strokeOf(layer);
+
+  return stroke.sides && key !== "top" ? stroke.sides[key] : stroke;
+}
+
+function unhideEdge(edge: BorderEdge): BorderEdge {
+  return Struct.omit(edge, ["visible"]);
+}
+
+function updateSideEdge(
+  stroke: NonNullable<Layer["border"]>,
+  key: BorderSide,
+  nextEdge: BorderEdge,
+  enableBorder?: boolean,
+): NonNullable<Layer["border"]> {
+  if (stroke.sides && key !== "top") {
+    return {
+      ...stroke,
+      ...(enableBorder === true && { enabled: true }),
+      sides: { ...stroke.sides, [key]: nextEdge },
+    };
+  }
+
+  return {
+    ...Struct.omit(stroke, ["visible"]),
+    ...(enableBorder === true && { enabled: true }),
+    ...nextEdge,
+  };
+}
 
 const lineStyles = borderStyles.map((value) => ({
   value,
@@ -542,50 +600,96 @@ function StrokeEditor({
   sample: (channel: PaintChannel) => void;
   setColor: (channel: PaintChannel, color: string) => void;
 }) {
-  const [side, setSide] = useState<(typeof sides)[number]>("top");
+  const [side, setSide] = useState<BorderSide>("top");
   const path = first.kind === "Path";
   const text = first.kind === "Text";
   const independent = shared(layers, (layer) => strokeOf(layer).sides !== undefined);
   const enabled = shared(layers, (layer) => visibleStroke(strokeOf(layer)) !== undefined);
-  const channel = independent === true && side !== "top" ? side : "stroke";
+
+  const presentSides =
+    independent === true
+      ? sides.filter((value) => layers.some((layer) => sideEdgeOf(layer, value).width > 0))
+      : [];
+
+  const activeSide: BorderSide =
+    independent === true && presentSides.length > 0 && !presentSides.includes(side)
+      ? (presentSides[0] ?? side)
+      : side;
+
+  const channel = independent === true && activeSide !== "top" ? activeSide : "stroke";
 
   function edgeOf(layer: Layer) {
-    const stroke = strokeOf(layer);
-
-    return stroke.sides && side !== "top" && independent === true ? stroke.sides[side] : stroke;
+    return independent === true ? sideEdgeOf(layer, activeSide) : strokeOf(layer);
   }
 
-  function strokeEdits(patch: Partial<BorderEdge>, enableWidth = false) {
+  /** Edits for one side, or for the whole border when its sides are not separate. */
+  function edgeEdits(targetSide: BorderSide, patchOf: (edge: BorderEdge) => Partial<BorderEdge>) {
     return layerEdits(layers, (layer) => {
       const stroke = strokeOf(layer);
-      const baseEdge = edgeOf(layer);
+      const current = independent === true ? sideEdgeOf(layer, targetSide) : stroke;
+      const patch = patchOf(current);
+      const merged = { ...current, ...patch };
+      const cleaned = merged.visible === true ? unhideEdge(merged) : merged;
 
-      const width =
-        enableWidth &&
-        baseEdge.width === 0 &&
-        (stroke.width === 0 || (independent === true && side !== "top"))
-          ? 1
-          : (patch.width ?? baseEdge.width);
+      const enableBorder = (patch.width !== undefined && patch.width > 0) || patch.visible === true;
 
-      const shown = patch.width !== undefined || enableWidth ? { enabled: true } : {};
+      if (independent === true && stroke.sides) {
+        return strokePatch(layer, updateSideEdge(stroke, targetSide, cleaned, enableBorder));
+      }
 
-      const next =
-        stroke.sides && side !== "top" && independent === true
-          ? {
-              ...stroke,
-              ...shown,
-              sides: { ...stroke.sides, [side]: { ...baseEdge, ...patch, width } },
-            }
-          : { ...stroke, ...shown, ...patch, width };
-
-      return strokePatch(layer, next);
+      return strokePatch(layer, {
+        ...stroke,
+        ...(enableBorder && { enabled: true }),
+        ...cleaned,
+      });
     });
   }
 
-  function change(patch: Partial<BorderEdge>, merge?: string) {
-    const edits = strokeEdits(patch);
+  function changeAt(targetSide: BorderSide, patch: Partial<BorderEdge>) {
+    dispatchEdits(edgeEdits(targetSide, () => patch));
+  }
 
-    if (edits.size > 0) session.dispatch({ kind: "change", edits }, merge);
+  function change(patch: Partial<BorderEdge>) {
+    changeAt(activeSide, patch);
+  }
+
+  /** A new color also shows the side it is for. An opacity leaves a hidden side hidden. */
+  function paintSide({ color, opacity }: Partial<ColorPanelChange>) {
+    return edgeEdits(activeSide, (edge) => ({
+      ...(color !== undefined && { color, visible: true, width: edge.width || 1 }),
+      ...(opacity !== undefined && { opacity }),
+    }));
+  }
+
+  function removeSide(targetSide: BorderSide) {
+    const fallback = presentSides.find((value) => value !== targetSide);
+
+    if (activeSide === targetSide && fallback !== undefined) setSide(fallback);
+
+    editLayers(layers, (layer) => {
+      const stroke = strokeOf(layer);
+
+      if (!stroke.sides) return {};
+      const current = sideEdgeOf(layer, targetSide);
+      const zeroed: BorderEdge = { ...Struct.omit(current, ["visible"]), width: 0 };
+
+      return { border: updateSideEdge(stroke, targetSide, zeroed) };
+    });
+  }
+
+  function moveSide(from: BorderSide, to: BorderSide) {
+    if (from === to) return;
+    setSide(to);
+    editLayers(layers, (layer) => {
+      const stroke = strokeOf(layer);
+
+      if (!stroke.sides) return {};
+      const source = sideEdgeOf(layer, from);
+      const cleared: BorderEdge = { ...Struct.omit(source, ["visible"]), width: 0 };
+      const withCleared = updateSideEdge(stroke, from, cleared);
+
+      return { border: updateSideEdge(withCleared, to, source) };
+    });
   }
 
   return (
@@ -621,7 +725,10 @@ function StrokeEditor({
                 if (stroke.sides) return {};
 
                 return {
-                  border: { ...stroke, sides: { right: primary, bottom: primary, left: primary } },
+                  border: {
+                    ...Struct.omit(stroke, ["visible"]),
+                    sides: { right: primary, bottom: primary, left: primary },
+                  },
                 };
               });
             }}
@@ -649,25 +756,134 @@ function StrokeEditor({
           toggle={() =>
             editLayers(layers, (layer) => {
               const stroke = strokeOf(layer);
+              const nextEnabled = enabled !== true;
+
+              if (
+                nextEnabled &&
+                stroke.sides !== undefined &&
+                visibleStroke({ ...stroke, enabled: true }) === undefined
+              ) {
+                const topUnhidden = Struct.omit(stroke, ["visible"]);
+
+                const restored: NonNullable<Layer["border"]> = {
+                  ...topUnhidden,
+                  enabled: true,
+                  sides: {
+                    right: unhideEdge(stroke.sides.right),
+                    bottom: unhideEdge(stroke.sides.bottom),
+                    left: unhideEdge(stroke.sides.left),
+                  },
+                };
+
+                if (visibleStroke(restored) !== undefined) return strokePatch(layer, restored);
+              }
 
               const width =
                 stroke.width > 0 || (stroke.sides && visibleStroke({ ...stroke, enabled: true }))
                   ? stroke.width
                   : 1;
 
-              return strokePatch(layer, { ...stroke, width, enabled: enabled !== true });
+              return strokePatch(layer, { ...stroke, width, enabled: nextEnabled });
             })
           }
         />
       </div>
+      {independent === true && presentSides.length > 0 ? (
+        <fieldset className="border-side-rows" aria-label="Border sides">
+          {presentSides.map((value) => {
+            const sideVisible = shared(
+              layers,
+              (layer) => sideEdgeOf(layer, value).visible !== false,
+            );
+
+            const sideColor = shared(layers, (layer) => sideEdgeOf(layer, value).color);
+            const sideWidth = shared(layers, (layer) => sideEdgeOf(layer, value).width);
+            const choices = sides.filter((s) => s === value || !presentSides.includes(s));
+
+            return (
+              <div
+                key={value}
+                className="border-side-row"
+                data-active={activeSide === value}
+                data-visible={sideVisible !== false}
+              >
+                <button
+                  type="button"
+                  className="border-side-pick"
+                  aria-label={"Edit " + value + " border"}
+                  aria-pressed={activeSide === value}
+                  title={"Edit " + value + " border"}
+                  onKeyDown={stopActivationKeys}
+                  onClick={() => setSide(value)}
+                >
+                  <span
+                    className="border-side-swatch"
+                    style={{ backgroundColor: sideColor ?? "transparent" }}
+                  />
+                </button>
+                <NumberInput
+                  label={sideLabels[value] + " border width"}
+                  value={sideWidth}
+                  min={0}
+                  unit="px"
+                  onCommit={(width) => {
+                    setSide(value);
+                    changeAt(value, { width });
+                  }}
+                />
+                <select
+                  className="border-side-select"
+                  aria-label={sideLabels[value] + " border side"}
+                  value={value}
+                  disabled={choices.length <= 1}
+                  onChange={(event) => {
+                    const next = sides.find((candidate) => candidate === event.currentTarget.value);
+
+                    if (next !== undefined) moveSide(value, next);
+                  }}
+                >
+                  {choices.map((option) => (
+                    <option key={option} value={option}>
+                      {sideLabels[option]}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  aria-label={"Show " + value + " border"}
+                  aria-pressed={sideVisible ?? "mixed"}
+                  title={(sideVisible === true ? "Hide " : "Show ") + value + " border"}
+                  onKeyDown={stopActivationKeys}
+                  onClick={() => changeAt(value, { visible: sideVisible !== true })}
+                >
+                  {sideVisible === true ? (
+                    <Eye aria-hidden="true" />
+                  ) : (
+                    <EyeOff aria-hidden="true" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  aria-label={"Remove " + value + " border"}
+                  title={"Remove " + value + " border"}
+                  onKeyDown={stopActivationKeys}
+                  onClick={() => removeSide(value)}
+                >
+                  <Minus aria-hidden="true" />
+                </button>
+              </div>
+            );
+          })}
+        </fieldset>
+      ) : null}
       <div className="fields paint-fields stroke-fields">
-        {independent === true ? (
+        {independent === true && presentSides.length === 0 ? (
           <fieldset className="border-sides" aria-label="Border side">
             {sides.map((value) => (
               <button
                 key={value}
                 type="button"
-                aria-pressed={side === value}
+                aria-pressed={activeSide === value}
                 aria-label={"Edit " + value + " border"}
                 onClick={() => setSide(value)}
               >
@@ -682,22 +898,8 @@ function StrokeEditor({
           label={text ? "Text stroke" : path ? "Stroke" : "Border"}
           value={shared(layers, (layer) => edgeOf(layer).color)}
           opacity={shared(layers, (layer) => edgeOf(layer).opacity ?? 1) ?? 1}
-          onPreview={({ color, opacity }) =>
-            colorPreview.setLayers(
-              strokeEdits({ color, ...(opacity !== undefined && { opacity }) }, true),
-            )
-          }
-          onCommitPaint={({ color, opacity }, mergeKey) => {
-            if (opacity === undefined) {
-              const edits = paintEdits(layers, channel, color);
-
-              if (edits.size > 0) session.dispatch({ kind: "change", edits }, mergeKey);
-            } else {
-              const edits = strokeEdits({ color, opacity }, true);
-
-              if (edits.size > 0) session.dispatch({ kind: "change", edits }, mergeKey);
-            }
-          }}
+          onPreview={(next) => colorPreview.setLayers(paintSide(next))}
+          onCommitPaint={(next, mergeKey) => dispatchEdits(paintSide(next), mergeKey)}
           onCommit={(color) => setColor(channel, color)}
         />
         <NumberField

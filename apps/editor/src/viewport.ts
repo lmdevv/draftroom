@@ -63,13 +63,42 @@ export function fit(
   if (box === undefined)
     return target === "page" ? { x: width / 2, y: height / 2, zoom: 1 } : undefined;
 
+  return fitBox(box, width, height, target === "page" ? 1 : Infinity);
+}
+
+/** Center a box at the largest zoom that shows all of it, up to a limit. */
+function fitBox(box: Box, width: number, height: number, limit: number): Camera {
   // Paper leaves 48 px at the sides and 50 px above and below.
   const scale = Math.min((width - 96) / box.width, (height - 100) / box.height);
-  const zoom = clampZoom(target === "page" ? Math.min(1, scale) : scale);
+  const zoom = clampZoom(Math.min(limit, scale));
 
   return {
     x: width / 2 - (box.x + box.width / 2) * zoom,
     y: height / 2 - (box.y + box.height / 2) * zoom,
+    zoom,
+  };
+}
+
+/** Pixels between a revealed box and the edge of the window. */
+const revealMargin = 30;
+
+/** How far an interval has to move to lie within the margins. */
+function shift(start: number, length: number, room: number): number {
+  return Math.max(revealMargin - start, 0) + Math.min(room - revealMargin - (start + length), 0);
+}
+
+/** Move the view just enough to show a box. A box that is too large for that is fitted instead. */
+export function reveal(camera: Camera, box: Box, width: number, height: number): Camera {
+  const { zoom } = camera;
+  const wide = box.width * zoom;
+  const tall = box.height * zoom;
+
+  if (wide > width - 2 * revealMargin || tall > height - 2 * revealMargin)
+    return fitBox(box, width, height, zoom);
+
+  return {
+    x: camera.x + shift(camera.x + box.x * zoom, wide, width),
+    y: camera.y + shift(camera.y + box.y * zoom, tall, height),
     zoom,
   };
 }

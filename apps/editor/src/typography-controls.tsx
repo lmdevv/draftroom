@@ -14,6 +14,7 @@ import {
 } from "@draftroom/core";
 import { Predicate } from "effect";
 import { editedWeight, webFontFor, webFonts } from "./web-fonts.ts";
+import { TokenBindingSelect } from "./token-binding-select.tsx";
 import { TokenControls } from "./token-controls.tsx";
 import { session } from "./session.ts";
 import { MetricInput, NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
@@ -310,6 +311,7 @@ export function TypographyControls({
   layers,
   rendered,
   tokens,
+  themeTokens,
   design,
   googleFontsEnabled,
 }: {
@@ -318,6 +320,7 @@ export function TypographyControls({
   /** The same layers at their rendered size. */
   rendered: readonly Layer[];
   tokens: readonly TypographyToken[];
+  themeTokens?: DesignFile["themeTokens"];
   design: DesignFile;
   googleFontsEnabled: boolean;
 }) {
@@ -397,6 +400,41 @@ export function TypographyControls({
           )}
         >
           {fields}
+          <TokenBindingSelect
+            layerId={layer.id}
+            property="fontFamily"
+            label="Font family token"
+            binding={layer.tokenBindings?.fontFamily}
+            tokens={themeTokens}
+          />
+          <TokenBindingSelect
+            layerId={layer.id}
+            property="fontWeight"
+            label="Font weight token"
+            binding={layer.tokenBindings?.fontWeight}
+            tokens={themeTokens}
+          />
+          <TokenBindingSelect
+            layerId={layer.id}
+            property="fontSize"
+            label="Font size token"
+            binding={layer.tokenBindings?.fontSize}
+            tokens={themeTokens}
+          />
+          <TokenBindingSelect
+            layerId={layer.id}
+            property="lineHeight"
+            label="Line height token"
+            binding={layer.tokenBindings?.lineHeight}
+            tokens={themeTokens}
+          />
+          <TokenBindingSelect
+            layerId={layer.id}
+            property="letterSpacing"
+            label="Letter spacing token"
+            binding={layer.tokenBindings?.letterSpacing}
+            tokens={themeTokens}
+          />
         </TokenControls>
       )}
     </section>

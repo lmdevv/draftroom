@@ -121,6 +121,7 @@ h2 svg {
   background: var(--soft);
   color: #3f3f4a;
   margin-right: 4px;
+  white-space: nowrap;
 }
 .collab-dot {
   width: 7px;
@@ -131,11 +132,13 @@ h2 svg {
 .collab-status[data-collab-status="syncing"] .collab-dot {
   background: #f59e0b;
 }
+.collab-status[data-collab-status="held"],
 .collab-status[data-collab-status="offline"],
 .collab-status[data-collab-status="access-denied"] {
   background: #fef2f2;
   color: #991b1b;
 }
+.collab-status[data-collab-status="held"] .collab-dot,
 .collab-status[data-collab-status="offline"] .collab-dot,
 .collab-status[data-collab-status="access-denied"] .collab-dot {
   background: #ef4444;
@@ -370,16 +373,37 @@ main {
   isolation: isolate;
   overflow: hidden;
 }
-#root:has(> main:not([data-interface="full"])) > aside,
-#root:has(> main[data-interface="hidden"]) > header,
+#root:has(> main:not([data-interface="full"])) > .left,
+#root:has(> main[data-interface="minimal"]:not([data-panel])) > .right,
+#root:has(> main[data-interface="hidden"]) > :is(.right, header),
 main[data-interface="hidden"] > :is(.zoom, .toolbar) {
   display: none;
 }
 main[data-interface="minimal"] {
   grid-area: 2 / 1 / -1 / -1;
 }
+/* A minimized interface still shows the panel for the selection. */
+main[data-interface="minimal"][data-panel] {
+  grid-area: 2 / 1 / -1 / -2;
+}
 main[data-interface="hidden"] {
   grid-area: 1 / 1 / -1 / -1;
+}
+.page-switcher {
+  gap: 4px;
+  max-width: 160px;
+  height: 32px;
+  padding: 0 8px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.page-switcher:hover {
+  background: var(--soft);
+}
+.page-switcher span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .stage {
   position: absolute;
@@ -504,6 +528,15 @@ main[data-interface="hidden"] {
   box-shadow: 0 0 0 calc(1.6 * var(--canvas-pixel)) var(--accent);
   z-index: 1;
 }
+.pin-lines {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  stroke: var(--accent);
+}
 .rotation-grip,
 .grip {
   cursor: var(--grip-cursor);
@@ -612,6 +645,9 @@ button[aria-pressed="true"]:not(.item):hover {
   }
 }
 @media (max-width: 490px) {
+  main[data-interface="minimal"][data-panel] {
+    grid-area: 2 / 1 / 3 / -1;
+  }
   #root {
     grid-template-columns: minmax(0, 1fr);
     grid-template-rows: 52px minmax(0, 1fr) 30dvh;
@@ -683,8 +719,20 @@ textarea.inline:focus-visible {
   height: 100%;
   width: 3px;
 }
+.object[data-insertion="row-end"]::after {
+  right: -4px;
+  top: 0;
+  height: 100%;
+  width: 3px;
+}
 .object[data-insertion="column"]::after {
   top: -4px;
+  left: 0;
+  width: 100%;
+  height: 3px;
+}
+.object[data-insertion="column-end"]::after {
+  bottom: -4px;
   left: 0;
   width: 100%;
   height: 3px;

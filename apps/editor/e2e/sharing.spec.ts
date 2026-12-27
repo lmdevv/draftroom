@@ -411,7 +411,7 @@ test.describe("sharing, roles, permissions, and bulk invitations", () => {
     let bobOffline = false;
     const bobSockets = new Set<{ close: () => void }>();
 
-    await pageBob.routeWebSocket(/\/ws$/, (ws) => {
+    await pageBob.routeWebSocket(/\/ws\?/, (ws) => {
       if (bobOffline) {
         void ws.close();
 

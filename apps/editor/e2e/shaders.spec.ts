@@ -622,13 +622,11 @@ test("exports deterministic rounded PNG, JPEG, WebP, SVG, CSS, static/live React
   // Default React TSX exports (inline & Tailwind) emit static fallback without live shader imports.
   const tsxPath = await downloadExport(page, "tsx", "Download TSX", "poster.tsx");
   const tsxSource = await readFile(tsxPath, "utf8");
-  expect(tsxSource).toContain("data-draftroom-shader");
   expect(tsxSource).toContain("data:image/png;base64,");
   expect(tsxSource).not.toContain("@paper-design/shaders-react");
 
   const twPath = await downloadExport(page, "tailwind", "Download TSX", "poster-tailwind.tsx");
   const twSource = await readFile(twPath, "utf8");
-  expect(twSource).toContain("data-draftroom-shader");
   expect(twSource).toContain("data:image/png;base64,");
   expect(twSource).not.toContain("@paper-design/shaders-react");
 

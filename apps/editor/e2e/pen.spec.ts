@@ -292,7 +292,7 @@ test("painted curves keep their clip and path commands in SVG and copied React",
   await button(page, "Copy React").click();
   await expect(page.locator("output.status")).toHaveText("Copied React");
   const source = await page.evaluate(() => navigator.clipboard.readText());
-  expect(source).toContain('strokeLinecap={"butt"}');
+  expect(source).not.toContain("strokeLinecap");
   expect(source).toContain("clipPath");
   expect(source).toContain(curve);
   await field(page, "Export format").selectOption("svg");

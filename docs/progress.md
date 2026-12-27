@@ -210,7 +210,7 @@ The [Solstice browser tests](../apps/editor/e2e/folding.spec.ts) exercise nested
 
 ## Interface visibility
 
-Ctrl or Command with period hides the controls and restores the previous view. Shift with period or backslash toggles the sidebars. The minimized view keeps file actions, drawing tools and zoom controls available. The panel button beside zoom also toggles the sidebars. Each change compensates for the measured movement of the canvas origin, including saved page views. Renaming a layer restores the inspector.
+Ctrl or Command with period hides the controls and restores the previous view. Shift with period or backslash toggles the sidebars. The minimized view keeps file actions, drawing tools and zoom controls available. It also shows the inspector while a layer is selected and has a page menu, as Paper does. The panel button beside zoom also toggles the sidebars. Each change compensates for the measured movement of the canvas origin, including saved page views. Renaming a layer restores the inspector.
 
 The [interface tests](../apps/editor/e2e/interface.spec.ts) exercise the poster at 125% zoom, drawing, Tab navigation, typography shortcuts, inline text, page changes and undo. At a 491-pixel viewport, selecting text at 800% zoom shows the grid and selection commands together. Compact spacing keeps the Zoom out button visible. [Paper’s guide](https://paper.design/docs/support) confirms the keys. Compare retained controls, camera placement and the return path from a hidden interface in a live editor.
 
@@ -307,6 +307,8 @@ The Artboards menu lists visible top-level frames on the active page, including 
 On 4c8bc75, F enabled drawing and left the right panel on canvas settings. [Paper’s shortcuts](https://paper.design/docs/support) document F and the [build log](https://paper.design/build-log) mentions a YouTube thumbnail preset. Draftroom now offers eight sizes in the Frame inspector. The catalog, 1 to 10,000 whole pixel range, placement and automatic zoom are Draftroom choices pending comparison.
 
 I inspected the [preset panel, four artboards at 21% and the 540 × 360 Orchard frame](../apps/editor/e2e/artboard-presets.spec.ts). Changing its fill left the canvas background intact. Reload kept the name and color. The tests also cover undo, nested drawing, keyboard submission and selection inside a rotated frame.
+
+On 2026-12-27 the panel got the 53 sizes that Paper offers, in seven groups. A new artboard starts in the middle of the view and moves right past artwork in its way. **Layout** in the inspector gives an existing frame one of these sizes. The turn button now goes counterclockwise, and each selected layer turns around its own center. See the [comparison](comparisons/2026-12-27-inspector-and-export.md).
 
 The [Greenhouse MCP test](../apps/editor/e2e/mcp.spec.ts) reproduced a collision on an inactive page. Fern had a saved width of 60 but measured 200 × 400 before rotation. At 90° its right edge was 300. The old command placed Maple at x = 100. [Shared placement](../apps/editor/src/artboard.ts) now reserves a 40 px gap and puts it at x = 340. Explicit MCP coordinates still take priority.
 
@@ -692,7 +694,7 @@ The artwork bar creates images, GIFs and SVGs through OpenRouter, with the selec
 
 ## Editing several layers and number fields
 
-A stack has a grid of nine cells for its alignment, and a double-click on a cell spreads the children out. A text that is left empty is removed. N and Shift+N follow the artboards row by row, and Alt distances follow the rules measured in Paper. The inspector edits every selected layer at once and shows a dash where values differ. A label under the selection shows its size. Rectangles and ellipses can be switched without losing their corners. Frame settings still need a single selected frame, and mixed fills or shadows can only be replaced as a set. A component instance can override its text, fill, visibility, type style and opacity. Its border, corners, outline and shadows follow the main component. Number fields accept sums, percentages, units and changes such as `+10`, and X and Y of a rotated layer are its turned corner, as measured in Paper. Tests cover [several layers](../apps/editor/e2e/multi-inspector.spec.ts), [the size label](../apps/editor/e2e/selection-size.spec.ts), [the switch](../apps/editor/e2e/shape-switch.spec.ts) and [number fields](../apps/editor/e2e/number-fields.spec.ts).
+A stack has a grid of nine cells for its alignment, and a double-click on a cell spreads the children out. A text that is left empty is removed. N and Shift+N follow the artboards row by row, and Alt distances follow the rules measured in Paper. The inspector edits every selected layer at once and shows a dash where values differ. A label under the selection shows its size. Rectangles and ellipses can be switched without losing their corners. Frame settings still need a single selected frame, and mixed fills or shadows can only be replaced as a set. A component instance can override its text, fill, visibility, type style, opacity, border, corners, outline, shadows, filters and layout, and can follow a number variable or theme token of its own. Its size follows the main component. An override that stops fitting, such as separate corners on an ellipse, waits until it fits again. Number fields accept sums, percentages, units and changes such as `+10`, and X and Y of a rotated layer are its turned corner, as measured in Paper. Tests cover [several layers](../apps/editor/e2e/multi-inspector.spec.ts), [the size label](../apps/editor/e2e/selection-size.spec.ts), [the switch](../apps/editor/e2e/shape-switch.spec.ts) and [number fields](../apps/editor/e2e/number-fields.spec.ts).
 
 ## Text layout and shadow types
 
@@ -718,11 +720,33 @@ A layer keeps a list of exports, each with a format, a size and a file suffix, a
 
 Pasted copies now land where Paper puts them: on the original, in the middle of a frame or the view, or beside a copied artboard. Shift+click in Layers adds a range and Ctrl or Command with a click toggles a row. A text layer is named after its words, and it grows from its aligned edge while someone types. Shift+F turns a plain rectangle into a frame. The reports on [the clipboard and layer list](comparisons/2026-12-27-clipboard-and-layer-list.md) and [text, sizing and the inspector](comparisons/2026-12-27-text-sizing-and-inspector.md) list the measurements and what stays different. Tests cover [the clipboard](../apps/editor/e2e/clipboard.spec.ts), [selection](../apps/editor/e2e/selection.spec.ts), [text and frames](../apps/editor/e2e/paper-behavior.spec.ts) and [names](../packages/core/src/text-names.test.ts).
 
+Words pasted from another app become one text layer in the middle of the view. Words copied from a web page lose its colors and sizes, unless the copy also has boxes, pictures or tables. Padding and gap handles stay under the pointer, and Shift stops them at multiples of 8. The [comparison](comparisons/2026-12-27-pasting-fitting-and-nesting.md) lists the measurements, including fitting, filling, wrapping, alignment and dragging into frames, which already matched. Tests cover [pasting](../apps/editor/e2e/paste.spec.ts) and [the handles](../apps/editor/e2e/gap-padding-handles.spec.ts).
+
+The open text editor has its own undo: one step per burst of typing or per format. Leaving it makes one step in the file. Pasted words take the style of the text that was selected last. A pasted or dropped picture arrives at the size it has on the screen, so 160 × 90 pixels become 80 × 45 on a 2x display. The [comparison](comparisons/2026-12-27-text-editing-and-pictures.md) has the measurements. Tests cover [text undo](../apps/editor/e2e/rich-text.spec.ts) and [pictures](../apps/editor/e2e/paste.spec.ts).
+
+Selecting a layer opens the layer list as far as that layer, and **Collapse all** keeps the selected branch open. Each page remembers its selection. Dashed lines show the sides a selected layer is pinned to. Page dividers can be dragged and duplicated, and the page list folds. The [comparison](comparisons/2026-12-27-layer-list-and-pages.md) has the measurements. Tests cover [the layer list](../apps/editor/e2e/folding.spec.ts), [pages](../apps/editor/e2e/pages.spec.ts) and [pins](../apps/editor/e2e/flow.spec.ts).
+
+The desktop app can also set up Antigravity and fx. The MCP panel has three example prompts to copy. A [comparison](comparisons/2026-12-27-shaders-components-and-generation.md) covers shaders, components, pasted HTML, generated artwork and connecting an agent.
+
+Copied code matches the canvas and pastes back with its vectors, pictures and text. Live shaders are skipped on paste, and a frame smaller than its padding still looks different.
+
+## Tokens, fills and comments in shared rooms
+
+The Theme tab has the 11 token types of Tailwind CSS 4, and a layer or an instance can link its values to them. An instance refuses a token for its width, because its size follows the main component.
+
+Each fill has its own blend mode and keeps its identity in a shared room, so two people can reorder, add, remove and recolor fills at once. A single fill offers 16 modes. Plus Lighter stays for whole layers, because CSS cannot apply it between fills. A border can hide one side and keep its values. An instance's changed fill is still one value in a room.
+
+A comment thread can be deleted, marked as unread and linked to. People who share a room link can delete a thread only while it has no replies. Apps and servers now state a room version, so each knows what the other can read. Update a server before its apps. Raise `ROOM_VERSION` with every new message, field or operation.
+
+A pasted drawing stays outside the page's document, so nothing in it can run or load. A middle click on Linux no longer pastes the selected text onto the canvas.
+
+Layers can be dropped at a place inside a stack and dragged and renamed in the layer list. Several layers keep their list order, a loose layer joins a stack only when the dragged one does, and a drop between grid cells goes before the next cell. `stack-drops.spec.ts` and `layer-list-drag-rename.spec.ts` cover it.
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.
 
-1. Close the gaps that the audit found on 2026-12-27: component overrides, theme token types, the missing MCP tools, short copied code, a blend mode for each fill, hidden border sides, relative sizes and stretch pins. See [the gap audit](gap-audit.md).
+1. Close the gaps that the audit found on 2026-12-27: relative sizes and stretch pins. See [the gap audit](gap-audit.md).
 2. Finish the comparisons and the audit in Chromium-based browsers. The owner dropped the Safari run on 2026-12-26.
 
 On 2026-12-26 the owner decided that selection changes stay out of undo, that different quick edits stay separate steps, and that the current defaults stay: agent sign-ins do not expire, Google Fonts are on, new files use version 2 and the desktop app recognizes approved agents by name.

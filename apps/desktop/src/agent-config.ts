@@ -19,7 +19,7 @@ import {
   readJsoncEntry,
   removeJsoncEntry,
   upsertJsoncEntry,
-  type ConfigParseError,
+  ConfigParseError,
 } from "./config-jsonc.ts";
 import { readTomlMcpServer, removeTomlMcpServer, upsertTomlMcpServer } from "./config-toml.ts";
 
@@ -56,6 +56,13 @@ type AgentSpec = {
   readonly format: "json" | "jsonc" | "toml";
   readonly resolvePath: (env: AgentConfigEnvironment) => Promise<string>;
   readonly jsonPath?: readonly string[];
+  /** Where the entry goes when the file already uses an older layout under the same first key. */
+  readonly olderLayout?: {
+    readonly path: readonly string[];
+    readonly isUsed: (value: Schema.Json) => boolean;
+  };
+  /** An older top-level key that the agent refuses to see next to `jsonPath`. */
+  readonly olderKey?: string;
   readonly buildJsonEntry?: (cliPath: string) => Schema.JsonObject;
   readonly matchesJsonEntry?: (entry: Schema.Json, cliPath: string) => boolean;
 };
@@ -186,11 +193,48 @@ const verifiedAgentSpecs: readonly AgentSpec[] = [
     format: "jsonc",
     resolvePath: resolveOpenCodePath,
     jsonPath: ["mcp", "servers", "draftroom"],
+    // Version 1 names servers directly under `mcp`. Version 2 keeps them under `mcp.servers`.
+    olderLayout: {
+      path: ["mcp", "draftroom"],
+      isUsed: (servers) =>
+        isJsonObject(servers) &&
+        !isJsonObject(servers.servers) &&
+        Object.values(servers).some((entry) => isJsonObject(entry) && "type" in entry),
+    },
     buildJsonEntry: (cliPath) => ({ type: "local", command: [cliPath, "mcp"] }),
     matchesJsonEntry: (entry, cliPath) => {
       if (!isJsonObject(entry)) return false;
 
       return entry.type === "local" && isStringArrayMatching(entry.command, [cliPath, "mcp"]);
+    },
+  },
+  {
+    id: "antigravity",
+    label: "Antigravity",
+    docsUrl: "https://antigravity.google/docs/mcp",
+    format: "json",
+    resolvePath: ({ homeDir }) =>
+      Promise.resolve(join(homeDir, ".gemini", "config", "mcp_config.json")),
+    jsonPath: ["mcpServers", "draftroom"],
+    buildJsonEntry: (cliPath) => ({ command: cliPath, args: ["mcp"] }),
+    matchesJsonEntry: (entry, cliPath) => matchesStdioJsonEntry(entry, cliPath),
+  },
+  {
+    id: "fx",
+    label: "fx",
+    docsUrl: "https://fx.sh/docs/capabilities/mcp",
+    format: "json",
+    resolvePath: ({ homeDir }) => Promise.resolve(join(homeDir, ".fx", "mcp.json")),
+    jsonPath: ["mcpServers", "draftroom"],
+    olderKey: "mcp",
+    buildJsonEntry: (cliPath) => ({ type: "stdio", command: [cliPath, "mcp"] }),
+    matchesJsonEntry: (entry, cliPath) => {
+      if (!isJsonObject(entry) || entry.type !== "stdio") return false;
+
+      return (
+        isStringArrayMatching(entry.command, [cliPath, "mcp"]) ||
+        matchesStdioJsonEntry(entry, cliPath, "stdio")
+      );
     },
   },
 ];
@@ -213,6 +257,21 @@ function hashContent(content: string | null): string {
 
 function mapParseError(error: ConfigParseError): AgentConfigError {
   return new AgentConfigError({ code: "ParseError", message: error.message });
+}
+
+/** Find where this file keeps its servers, so that both layouts are never mixed. */
+function entryPath(
+  { format, jsonPath = ["mcpServers", "draftroom"], olderLayout }: AgentSpec,
+  source: string | null,
+): Effect.Effect<readonly string[], ConfigParseError> {
+  if (olderLayout === undefined || source === null || source.trim() === "")
+    return Effect.succeed(jsonPath);
+
+  return readJsoncEntry(source, jsonPath.slice(0, 1), { allowComments: format === "jsonc" }).pipe(
+    Effect.map((found) =>
+      Option.isSome(found) && olderLayout.isUsed(found.value) ? olderLayout.path : jsonPath,
+    ),
+  );
 }
 
 function inspectOneAgent(
@@ -299,11 +358,10 @@ function inspectOneAgent(
       );
     }
 
-    const jsonPath = spec.jsonPath ?? ["mcpServers", "draftroom"];
-
-    return yield* readJsoncEntry(source, jsonPath, {
-      allowComments: spec.format === "jsonc",
-    }).pipe(
+    return yield* entryPath(spec, source).pipe(
+      Effect.flatMap((path) =>
+        readJsoncEntry(source, path, { allowComments: spec.format === "jsonc" }),
+      ),
       Effect.match({
         onFailure: (error): McpAgentSummary => ({
           id: spec.id,
@@ -355,6 +413,30 @@ export const inspectAllAgents = Effect.fn("agentConfig.inspectAll")(function* (
   return results;
 });
 
+/** A file with both keys would stop loading, so a file that uses the older one is left alone. */
+function refuseOlderKey(
+  { format, label, olderKey }: AgentSpec,
+  source: string | null,
+): Effect.Effect<void, ConfigParseError> {
+  if (olderKey === undefined || source === null || source.trim() === "") return Effect.void;
+
+  return readJsoncEntry(source, [olderKey], { allowComments: format === "jsonc" }).pipe(
+    Effect.flatMap((found) =>
+      Option.isNone(found)
+        ? Effect.void
+        : Effect.fail(
+            new ConfigParseError({
+              message:
+                label +
+                ' reads this file through its older "' +
+                olderKey +
+                '" key. Rename that key to "mcpServers", then try again.',
+            }),
+          ),
+    ),
+  );
+}
+
 function computePlan(
   configEnv: AgentConfigEnvironment,
   spec: AgentSpec,
@@ -399,36 +481,29 @@ function computePlan(
     );
   }
 
-  const jsonPath = spec.jsonPath ?? ["mcpServers", "draftroom"];
   const jsonOptions = { allowComments: spec.format === "jsonc" };
 
-  if (operation === "add") {
-    const entry = spec.buildJsonEntry?.(configEnv.cliPath) ?? {
-      command: configEnv.cliPath,
-      args: ["mcp"],
-    };
+  return Effect.gen(function* () {
+    const path = yield* entryPath(spec, source);
 
-    return upsertJsoncEntry(source, jsonPath, entry, jsonOptions).pipe(
-      Effect.mapError(mapParseError),
-    );
-  }
+    if (operation === "add") {
+      yield* refuseOlderKey(spec, source);
 
-  if (source === null) {
-    return Effect.succeed({
-      content: "",
-      snippet: 'Remove "' + jsonPath.join(".") + '"',
-      changed: false,
-    });
-  }
+      const entry = spec.buildJsonEntry?.(configEnv.cliPath) ?? {
+        command: configEnv.cliPath,
+        args: ["mcp"],
+      };
 
-  return removeJsoncEntry(source, jsonPath, jsonOptions).pipe(
-    Effect.map(({ content, removed }) => ({
-      content,
-      snippet: 'Remove "' + jsonPath.join(".") + '"',
-      changed: removed,
-    })),
-    Effect.mapError(mapParseError),
-  );
+      return yield* upsertJsoncEntry(source, path, entry, jsonOptions);
+    }
+
+    const snippet = 'Remove "' + path.join(".") + '"';
+
+    if (source === null) return { content: "", snippet, changed: false };
+    const { content, removed } = yield* removeJsoncEntry(source, path, jsonOptions);
+
+    return { content, snippet, changed: removed };
+  }).pipe(Effect.mapError(mapParseError));
 }
 
 /** Preview an add or remove change without modifying any file on disk. */

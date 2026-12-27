@@ -124,3 +124,40 @@ it("adds a new layer in front when the sibling it belongs before is gone", () =>
   const next = apply(doc, { kind: "add", layers: [added], before: id("deleted") });
   assert.deepEqual(tree(next, left.id), [leftDot.id, leftTag.id, added.id]);
 });
+
+it("drops several layers in the order the layer list shows, not the order they were saved in", () => {
+  const first = newLayer(id("first"), "Frame", box);
+  const second = newLayer(id("second"), "Frame", box);
+  const third = newLayer(id("third"), "Frame", box);
+  const inSecond = newLayer(id("in-second"), "Rectangle", box, second.id);
+  // Dragged into the first frame last, so it is saved after everything else.
+  const late = newLayer(id("late"), "Rectangle", box, first.id);
+
+  const saved = {
+    version: 1,
+    name: "Order",
+    layers: [first, second, inSecond, third, late],
+  } as const;
+
+  const placements = new Map([
+    [inSecond.id, at],
+    [late.id, at],
+  ]);
+
+  const dropped = apply(saved, { kind: "reparent", parent: third.id, placements, before: null });
+  assert.deepEqual(tree(dropped, third.id), [late.id, inSecond.id]);
+  const entered = apply(saved, { kind: "reparent", parent: third.id, placements });
+  assert.deepEqual(tree(entered, third.id), [late.id, inSecond.id]);
+});
+
+it("adds only the layers that share a sibling's parent before that sibling", () => {
+  const front = newLayer(id("front"), "Text", box);
+  const board = newLayer(id("board"), "Frame", box, right.id);
+  const label = newLayer(id("label"), "Text", box, board.id);
+
+  const next = apply(doc, { kind: "add", layers: [front, board, label], before: rightDot.id });
+
+  assert.deepEqual(tree(next, null), [left.id, right.id, loose.id, front.id]);
+  assert.deepEqual(tree(next, right.id), [board.id, rightDot.id]);
+  assert.deepEqual(tree(next, board.id), [label.id]);
+});

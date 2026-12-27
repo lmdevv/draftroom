@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import { FlipHorizontal2, FlipVertical2, RotateCw } from "lucide-react";
+import { FlipHorizontal2, FlipVertical2, RotateCcw } from "lucide-react";
 import type { Layer } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { shared } from "./inspector-selection.ts";
@@ -27,10 +27,10 @@ export function TransformControls({
       <button
         type="button"
         aria-label="Rotate 90°"
-        title="Rotate 90° clockwise"
+        title="Rotate 90° counterclockwise"
         onClick={() => applyEdits(rotateSelectionQuarter(scene, members))}
       >
-        <RotateCw aria-hidden="true" />
+        <RotateCcw aria-hidden="true" />
       </button>
       <button
         type="button"

@@ -251,7 +251,7 @@ it.effect("defines unbound tokens across all families without touching layers or
     assert.deepEqual(yield* readDesign(yield* writeDesign(defined)), defined);
 
     const exported = yield* exportTokens(defined);
-    const reimported = yield* importTokens(empty, exported);
+    const reimported = (yield* importTokens(empty, exported)).design;
     assert.deepEqual(reimported.colorTokens, defined.colorTokens);
     assert.deepEqual(reimported.numberVariables, defined.numberVariables);
     assert.deepEqual(reimported.typographyTokens, defined.typographyTokens);

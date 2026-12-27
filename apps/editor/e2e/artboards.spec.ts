@@ -290,7 +290,7 @@ test("the title is a selection and context target but stays out of copied markup
   await pick(page, "Copy as", "Copy as React CSS");
   await expect(page.locator("output.status")).toHaveText("Copied React");
   const jsx = await page.evaluate(() => navigator.clipboard.readText());
-  expect(jsx).toContain("Mint");
+  expect(jsx).toContain("#329B83");
   expect(jsx).not.toContain("caption");
   expect(jsx).not.toContain(">North<");
   await expect(page.locator(".camera [data-id]")).toHaveCount(5);

@@ -31,10 +31,13 @@ This comparison continues [clipboard and layer list](2026-12-27-clipboard-and-la
 
 ## Different, still being built
 
-- Every fill except the lowest has its own blend mode in Paper.
-- One side of a border can be hidden without losing its settings.
 - Width and height can be relative, as a percentage of the parent.
 - A pin can stretch a layer in proportion to its frame.
+
+## Built since
+
+- Every fill except the lowest has its own blend mode.
+- One side of a border can be hidden without losing its settings.
 
 ## Kept different
 
