@@ -67,31 +67,6 @@ export function importStroke(
   return opacity === 1 ? { width, color } : { width, color, opacity };
 }
 
-/** Split a CSS list without splitting its rgb() and rgba() components. */
-export function paintList(body: string) {
-  const parts: string[] = [];
-  let depth = 0;
-  let start = 0;
-
-  for (let i = 0; i < body.length; i++) {
-    if (body[i] === "(") depth++;
-
-    if (body[i] === ")") depth--;
-
-    if (depth < 0 || depth > 1) return undefined;
-
-    if (body[i] === "," && depth === 0) {
-      parts.push(body.slice(start, i).trim());
-      start = i + 1;
-    }
-  }
-
-  if (depth !== 0) return undefined;
-  parts.push(body.slice(start).trim());
-
-  return parts;
-}
-
 type ImportedShadows = Pick<Layer, "shadows" | "shadowType"> & {
   /** What remains of `filter` after its leading drop shadows. */
   readonly filter: string;

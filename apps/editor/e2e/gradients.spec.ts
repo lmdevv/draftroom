@@ -77,17 +77,24 @@ test("convert solid fills and keep stop colors while changing radial and conic c
   await open(page, "#163045");
   const type = field(page, "Fill type");
   await type.selectOption("linear");
+  await expect(field(page, "Mixing")).toHaveValue("oklab");
   await expect(field(page, "Stop 1 color")).toHaveValue("#163045");
   await expect(button(page, "Remove gradient stop 1")).toBeDisabled();
   await field(page, "Stop 2 color").fill("#fcc449");
   await type.selectOption("radial");
-  await field(page, "Shape").selectOption("circle");
+  await expect(field(page, "Mixing")).toHaveValue("oklab");
+  await expect(field(page, "Gradient radius H")).toHaveValue("50");
+  await edit(page, "Gradient radius W", "40");
   await edit(page, "Gradient center X", "25");
   await edit(page, "Gradient center Y", "65");
-  expect(await background(page)).toContain("radial-gradient(circle at 25% 65%");
+  expect(await background(page)).toMatch(/radial-gradient\(.*40% 50%.*at 25% 65%/);
+  expect(await background(page)).toContain("in oklab");
   await type.selectOption("conic");
+  await expect(field(page, "Gradient angle")).toHaveValue("180");
+  await expect(field(page, "Mixing")).toHaveValue("oklab");
   await edit(page, "Gradient angle", "35");
-  expect(await background(page)).toContain("conic-gradient(from 35deg at 25% 65%");
+  expect(await background(page)).toMatch(/conic-gradient\(.*from 35deg at 25% 65%/);
+  expect(await background(page)).toContain("in oklab");
   await page.setViewportSize({ width: 900, height: 780 });
   await page.locator(".gradient-editor").scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath("dawn-conic.png") });
@@ -188,11 +195,153 @@ test("radial and conic CSS keep off-center positions and coincident stops", asyn
   await expect(field(page, "Stop 2 position")).toHaveValue("50");
 });
 
-test("unsupported gradient units report an omission and keep the underlying solid color", async ({
+test("unsupported gradient units and mixing methods report an omission and keep the underlying solid color", async ({
   page,
 }) => {
   await open(page, "linear-gradient(red 2px,blue 120px) #abcdab");
   await expect(page.locator("output.status")).toContainText("Some HTML omitted");
   await expect(art(page)).toHaveCSS("background-color", "rgb(171, 205, 171)");
   await expect(field(page, "Fill type")).toHaveValue("solid");
+
+  await open(page, "linear-gradient(in lab, #ff0000, #0000ff) #224466");
+  await expect(page.locator("output.status")).toContainText("Some HTML omitted");
+  await expect(art(page)).toHaveCSS("background-color", "rgb(34, 68, 102)");
+  await expect(field(page, "Fill type")).toHaveValue("solid");
+});
+
+test("edits mixing, midpoint diamonds, rotate, distribute, and radial px import in one undo step per gesture", async ({
+  page,
+}, info) => {
+  // 120x80 layer to verify exact Paper rotate geometry.
+  const html =
+    '<div layer-name="Dawn" style="width:120px;height:80px;background:linear-gradient(180deg in oklab, #ff2244 0%, 28.91%, #2266ff 100%)"></div>';
+
+  await page.goto("/");
+  await button(page, "New document").click();
+  await field(page, "Open file").setInputFiles({
+    name: "paper-grad.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(html),
+  });
+  await expect(art(page)).toBeVisible();
+  await expect(field(page, "Mixing")).toHaveValue("oklab");
+
+  const midpoint = page.getByRole("slider", { name: "Midpoint 1" });
+  await expect(midpoint).toHaveValue("28.91");
+
+  // Capture panel screenshot showing Mixing, Rotate, Reverse, Distribute, and Midpoint diamond.
+  await page.locator(".gradient-editor").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("gradient-panel-options.png") });
+
+  // Keyboard-operate midpoint diamond and reset with Backspace.
+  await midpoint.focus();
+  await midpoint.press("ArrowRight");
+  await expect(midpoint).toHaveValue("29.91");
+  await midpoint.press("Shift+ArrowRight");
+  await expect(midpoint).toHaveValue("34.91");
+  await midpoint.press("Backspace");
+  await expect(midpoint).toHaveValue("50");
+  expect(await background(page)).not.toContain("50%");
+
+  // Drag midpoint diamond across the bar -> commits in one history entry.
+  const rampBox = await page.locator(".gradient-ramp").boundingBox();
+
+  if (!rampBox) throw new Error("Missing ramp box");
+  const midBox = await midpoint.boundingBox();
+
+  if (!midBox) throw new Error("Missing midpoint box");
+  await page.mouse.move(midBox.x + midBox.width / 2, midBox.y + midBox.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(rampBox.x + rampBox.width * 0.25, midBox.y + midBox.height / 2, {
+    steps: 6,
+  });
+  await page.mouse.up();
+  const draggedVal = Number(await midpoint.inputValue());
+  expect(draggedVal).toBeGreaterThan(22);
+  expect(draggedVal).toBeLessThan(28);
+  await button(page, "Undo").click();
+  await button(page, "Dawn").click();
+  await expect(midpoint).toHaveValue("50");
+  await button(page, "Redo").click();
+  await button(page, "Dawn").click();
+  await expect(midpoint).toHaveValue(String(draggedVal));
+
+  // Switch Mixing to Nearest hue (in oklch) and verify reload persistence.
+  await field(page, "Mixing").selectOption("oklch");
+  expect(await background(page)).toContain("in oklch");
+  await page.reload();
+  await button(page, "Dawn").click();
+  await expect(field(page, "Mixing")).toHaveValue("oklch");
+
+  // Rotate quarter turn on 120x80: 180deg -> 90deg with stops scaled to 16.67%..83.33%.
+  await button(page, "Rotate gradient").click();
+  await expect(field(page, "Gradient angle")).toHaveValue("90");
+  const pos1 = Number(await field(page, "Stop 1 position").inputValue());
+  const pos2 = Number(await field(page, "Stop 2 position").inputValue());
+  expect(pos1).toBeCloseTo(16.67, 1);
+  expect(pos2).toBeCloseTo(83.33, 1);
+
+  // Add stop twice (4 stops) and Distribute colors -> 0, 33.33, 66.67, 100 and no hints.
+  await button(page, "Add gradient stop").click();
+  await button(page, "Add gradient stop").click();
+  await button(page, "Distribute colors").click();
+  await expect(field(page, "Stop 1 position")).toHaveValue("0");
+  await expect(field(page, "Stop 2 position")).toHaveValue("33.33");
+  await expect(field(page, "Stop 3 position")).toHaveValue("66.67");
+  await expect(field(page, "Stop 4 position")).toHaveValue("100");
+  await expect(page.getByRole("slider", { name: "Midpoint 1" })).toHaveValue("16.66");
+
+  // Import radial gradient with pixel radii and verify conversion against the box size.
+  const pxRadialHtml =
+    '<div layer-name="Dawn" style="width:120px;height:80px;background:radial-gradient(40px 40px at 50% 50% in oklab, #ff0000 0%, 25%, #0000ff 100%)"></div>';
+
+  await button(page, "New document").click();
+  await field(page, "Open file").setInputFiles({
+    name: "px-radial.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(pxRadialHtml),
+  });
+  await expect(field(page, "Mixing")).toHaveValue("oklab");
+  expect(Number(await field(page, "Gradient radius W").inputValue())).toBeCloseTo(33.33, 1);
+  await expect(field(page, "Gradient radius H")).toHaveValue("50");
+  await expect(page.getByRole("slider", { name: "Midpoint 1" })).toHaveValue("25");
+});
+
+test("multi-selection edits mixing, midpoint, and distribute on all selected layers in one undo step", async ({
+  page,
+}) => {
+  const grad = "linear-gradient(180deg in oklab, #ff3355 0%, 25%, #2255ff 100%)";
+
+  const html =
+    '<article layer-name="Pair" style="position:relative;width:300px;height:140px;background:#ffffff">' +
+    '<div layer-name="CardA" style="position:absolute;left:10px;top:10px;width:120px;height:80px;background:' +
+    grad +
+    '"></div>' +
+    '<div layer-name="CardB" style="position:absolute;left:150px;top:10px;width:120px;height:80px;background:' +
+    grad +
+    '"></div>' +
+    "</article>";
+
+  await page.goto("/");
+  await button(page, "New document").click();
+  await field(page, "Open file").setInputFiles({
+    name: "pair.html",
+    mimeType: "text/html",
+    buffer: Buffer.from(html),
+  });
+  await button(page, "CardA").click();
+  await button(page, "CardB").click({ modifiers: ["Shift"] });
+
+  await expect(field(page, "Mixing")).toHaveValue("oklab");
+  await field(page, "Mixing").selectOption("oklch");
+  await expect(page.locator('[data-name="CardA"]')).toHaveCSS("background-image", /in oklch/);
+  await expect(page.locator('[data-name="CardB"]')).toHaveCSS("background-image", /in oklch/);
+
+  await button(page, "Distribute colors").click();
+  await expect(page.locator('[data-name="CardA"]')).not.toHaveCSS("background-image", /25%/);
+  await expect(page.locator('[data-name="CardB"]')).not.toHaveCSS("background-image", /25%/);
+
+  await button(page, "Undo").click();
+  await expect(page.locator('[data-name="CardA"]')).toHaveCSS("background-image", /25%/);
+  await expect(page.locator('[data-name="CardB"]')).toHaveCSS("background-image", /25%/);
 });

@@ -17,6 +17,7 @@ import {
   GridPlacement,
   automaticLineHeightCss,
   blendModes,
+  borderInsets,
   colorSpaceOf,
   copyLayers,
   indexBranches,
@@ -392,10 +393,31 @@ function parse(
       type.paint.color.kind === "solid" ? type.paint.color : { color: type.fill, opacity: 0 };
 
     const shadows = importShadows(style, current);
+    const width = pixels(style.width) ?? (img ? htmlDimension(element, "width") : undefined);
+    const height = pixels(style.height) ?? (img ? htmlDimension(element, "height") : undefined);
+    const imported = importBorder(edge?.style ?? style, current);
+
+    const borderForBox: Layer["border"] =
+      imported.border && edge && (placement === "center" || placement === "outside")
+        ? { ...imported.border, placement }
+        : imported.border;
+
+    const padInsets = borderInsets(borderForBox);
+
+    const gradientBox =
+      width !== undefined && height !== undefined
+        ? {
+            width: Math.max(0, width - padInsets.left - padInsets.right),
+            height: Math.max(0, height - padInsets.top - padInsets.bottom),
+          }
+        : undefined;
+
     const stack = importStack(element);
     const image = stack ? undefined : importImagePaint(element);
     const shader = stack || image ? undefined : importShaderPaint(element);
-    const gradient = stack || image || shader ? undefined : importGradient(style.backgroundImage);
+
+    const gradient =
+      stack || image || shader ? undefined : importGradient(style.backgroundImage, gradientBox);
 
     let imgFill: ImageFill | undefined;
     let imgFailed = false;
@@ -463,16 +485,10 @@ function parse(
       ? solid
       : (backgroundPaint ?? solid ?? (placeholder ? placeholderFill : undefined));
 
-    const width = pixels(style.width) ?? (img ? htmlDimension(element, "width") : undefined);
-    const height = pixels(style.height) ?? (img ? htmlDimension(element, "height") : undefined);
-    const imported = importBorder(edge?.style ?? style, current);
     const importedOutline = importOutline(style, current);
     const otherStyles = importOtherStyles(style, element.getAttribute("style"));
 
-    const outline: Layer["border"] =
-      imported.border && edge && (placement === "center" || placement === "outside")
-        ? { ...imported.border, placement }
-        : (imported.border ?? (placeholder ? placeholderBorder : undefined));
+    const outline: Layer["border"] = borderForBox ?? (placeholder ? placeholderBorder : undefined);
 
     const automatic =
       gridDisplay(layoutStyle) ||
