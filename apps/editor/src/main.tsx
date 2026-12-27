@@ -253,6 +253,7 @@ import {
   createAddressSync,
   type AddressSyncController,
 } from "./address-sync.ts";
+import { forgetLeftAddress, keepLeftAddress } from "./address-storage.ts";
 
 /** What a page looked like when it was left. */
 type PageView = { readonly camera: Camera; readonly selection: ReadonlySet<LayerId> };
@@ -322,6 +323,7 @@ function Editor() {
     sheet,
     design,
     autosave,
+    localFileOpen,
     message,
     past,
     future,
@@ -2139,9 +2141,11 @@ function Editor() {
     copyLayerLink,
     copyCommentLink,
     pending: deepLinkPending,
+    ownAddress,
   } = useDeepLink({
     design,
     directory,
+    localFileOpen,
     room:
       collabState.roomId === null || collabState.wsUrl === null
         ? null
@@ -2194,13 +2198,23 @@ function Editor() {
       history: {
         currentHash: () => window.location.hash,
         replaceHash: (hash) => {
-          window.history.replaceState(
-            ADDRESS_SYNC_HISTORY_STATE,
-            "",
-            window.location.pathname + window.location.search + hash,
-          );
+          const before = window.location.hash;
+
+          // Above their limits, Safari throws and Chromium does nothing.
+          try {
+            window.history.replaceState(
+              ADDRESS_SYNC_HISTORY_STATE,
+              "",
+              window.location.pathname + window.location.search + hash,
+            );
+          } catch {
+            return false;
+          }
+
+          return window.location.hash !== before;
         },
       },
+      ownAddress,
       clock: {
         now: () => performance.now(),
         schedule: (callback, delayMs) => {
@@ -2213,20 +2227,33 @@ function Editor() {
 
     addressSync.current = controller;
 
-    function handleFlush() {
-      controller.flush();
+    forgetLeftAddress();
+
+    // A person can cancel leaving, and a later reload must not use what was kept then.
+    function handleBeforeUnload() {
+      const left = controller.leave("asked");
+
+      if (left === null) forgetLeftAddress();
+      else keepLeftAddress(left);
     }
 
-    window.addEventListener("beforeunload", handleFlush);
-    window.addEventListener("pagehide", handleFlush);
+    // The page can open another file until the browser has the next page.
+    function handlePageHide() {
+      const left = controller.leave("gone");
+
+      if (left !== null) keepLeftAddress(left);
+    }
+
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    window.addEventListener("pagehide", handlePageHide);
 
     return () => {
-      window.removeEventListener("beforeunload", handleFlush);
-      window.removeEventListener("pagehide", handleFlush);
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+      window.removeEventListener("pagehide", handlePageHide);
       controller.dispose();
       addressSync.current = null;
     };
-  }, []);
+  }, [ownAddress]);
 
   useEffect(() => {
     const controller = addressSync.current;
@@ -2236,7 +2263,7 @@ function Editor() {
     if (
       deepLinkPending ||
       pendingInvite !== null ||
-      (collabState.roomId !== null && !collabState.documentLoaded)
+      (collabState.roomId === null ? !localFileOpen : !collabState.documentLoaded)
     ) {
       controller.pause();
 
@@ -2261,6 +2288,7 @@ function Editor() {
     deepLinkPending,
     design.activePageId,
     directory.current.id,
+    localFileOpen,
     pendingInvite,
     selection,
     tree,

@@ -18,13 +18,18 @@ import {
   type LinkTarget,
 } from "./deep-link.ts";
 import { desktopKey } from "./desktop-access.ts";
-import { isAddressSyncHistoryState } from "./address-sync.ts";
+import { namesOtherDocument, startedFromOwnAddress, startupTarget } from "./address-sync.ts";
+import { readPageStart } from "./address-storage.ts";
 import type { Directory, FileId } from "./file-directory.ts";
 import { session } from "./session.ts";
+
+const OTHER_ROOM_NOTICE = "This link points to another shared file. Reload the page to open it.";
 
 type UseDeepLinkOptions = {
   readonly design: DesignFile;
   readonly directory: Directory;
+  /** False while the tab shows no stored file, such as after leaving a room it started in. */
+  readonly localFileOpen: boolean;
   readonly room: {
     readonly id: RoomId;
     readonly wsUrl: string;
@@ -56,6 +61,8 @@ export type DeepLinkActions = {
   readonly copyCommentLink: (threadId: CommentThreadId, pageId: PageId) => void;
   /** True while a startup or followed link is still resolving. */
   readonly pending: boolean;
+  /** The page opened with an address that the editor wrote, not with a link. */
+  readonly ownAddress: boolean;
 };
 
 /**
@@ -65,6 +72,7 @@ export type DeepLinkActions = {
 export function useDeepLink({
   design,
   directory,
+  localFileOpen,
   room,
   roomLoaded,
   desktopReady,
@@ -90,11 +98,35 @@ export function useDeepLink({
   const roomConnected = room?.connected ?? true;
   const roomOffline = room?.offline ?? false;
   const source = useRef<LinkSource>("startup");
-  const keepReloadCamera = useRef(isAddressSyncHistoryState(window.history.state));
+  const [start] = useState(readPageStart);
+  const ownAddress = startedFromOwnAddress(start);
+  const keepReloadCamera = useRef(ownAddress);
   const reportedOffline = useRef<LinkTarget | null>(null);
 
-  const [pending, setPending] = useState<LinkTarget | null>(
-    () => parseUrlFragment(window.location.hash, window.location.search).target,
+  const [pending, setPending] = useState<LinkTarget | null>(() => {
+    return startupTarget({
+      start,
+      target: parseUrlFragment(start.hash, window.location.search).target,
+      context:
+        roomId !== null && roomServer !== null
+          ? { kind: "room", roomId, wsUrl: roomServer }
+          : localFileOpen
+            ? { kind: "local", fileId: directory.current.id }
+            : null,
+    });
+  });
+
+  /** A room ID can exist on two servers, so the address decides whether a link means the open room. */
+  const linksToOpenRoom = useEffectEvent(
+    (target: RoomId) =>
+      roomId === target &&
+      roomServer !== null &&
+      (desktopKey !== undefined ||
+        !namesOtherDocument(window.location.hash, {
+          kind: "room",
+          roomId,
+          wsUrl: roomServer,
+        })),
   );
 
   useEffect(() => {
@@ -108,7 +140,14 @@ export function useDeepLink({
     function handleHashChange() {
       const parsed = parseUrlFragment(window.location.hash, window.location.search);
 
-      if (parsed.target === null) return;
+      if (parsed.target === null) {
+        // A share link names no page. An open tab ignores it like any other room.
+        if (parsed.room !== null && !linksToOpenRoom(parsed.room.roomId))
+          session.reportNotice(OTHER_ROOM_NOTICE);
+
+        return;
+      }
+
       source.current = "followed";
       keepReloadCamera.current = false;
       setPending(parsed.target);
@@ -124,7 +163,7 @@ export function useDeepLink({
 
     // 1. Room-scoped links wait for the room's document, including while someone signs in.
     if (pending.roomId !== undefined) {
-      if (roomId !== pending.roomId) {
+      if (!linksToOpenRoom(pending.roomId)) {
         if (desktopKey !== undefined) {
           setPending(null);
 
@@ -136,7 +175,7 @@ export function useDeepLink({
         // An open tab ignores a pasted address. Reloading is left to the person editing.
         session.reportNotice(
           linked?.roomId === pending.roomId
-            ? "This link points to another shared file. Reload the page to open it."
+            ? OTHER_ROOM_NOTICE
             : "This link does not say which server its shared file is on. Ask for an invite link.",
         );
         setPending(null);
@@ -153,6 +192,13 @@ export function useDeepLink({
         session.reportNotice(
           "This link points to a local file. Leave the collaborative room to open local files.",
         );
+        setPending(null);
+
+        return;
+      }
+
+      if (!localFileOpen) {
+        session.reportNotice("This link points to a local file. Reload the page to open it.");
         setPending(null);
 
         return;
@@ -265,6 +311,7 @@ export function useDeepLink({
     pending,
     design,
     directory,
+    localFileOpen,
     roomId,
     roomLoaded,
     roomConnected,
@@ -320,5 +367,5 @@ export function useDeepLink({
     [copyLink],
   );
 
-  return { copyPageLink, copyLayerLink, copyCommentLink, pending: pending !== null };
+  return { copyPageLink, copyLayerLink, copyCommentLink, pending: pending !== null, ownAddress };
 }
