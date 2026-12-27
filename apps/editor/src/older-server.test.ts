@@ -9,6 +9,7 @@ import {
   CommentSeq,
   CommentThreadId,
   designToReplica,
+  FillId,
   fromSheet,
   LayerId,
   OperationSeq,
@@ -252,7 +253,7 @@ describe("a room on an older server", () => {
     const old = openSession();
     await old.start();
     expect(new URL(server.addresses[0] ?? "").pathname).toBe("/ws");
-    expect(new URL(server.addresses[0] ?? "").searchParams.get("roomVersion")).toBe("2");
+    expect(new URL(server.addresses[0] ?? "").searchParams.get("roomVersion")).toBe("3");
     expect(old.client.getSnapshot().serverVersion).toBe(1);
     old.client.stop();
 
@@ -375,6 +376,55 @@ describe("a room on an older server", () => {
     expect(client.getSnapshot().pendingCount).toBe(0);
     expect(client.getSnapshot().heldWarning).toBeNull();
     expect(client.getSnapshot().status).toBe("synced");
+    client.stop();
+  });
+
+  const box = LayerId.make("box");
+  const ownFill = FillId.make("own");
+
+  it.each<{ name: string; op: PatchOp }>([
+    {
+      name: "a replaced list of fills",
+      op: {
+        op: "layer.fill.replace",
+        id: box,
+        list: null,
+        primary: ownFill,
+        rows: [],
+      },
+    },
+    { name: "a restored fill", op: { op: "layer.fill.restore", id: box, fill: ownFill } },
+    {
+      name: "an unlinked opacity token of a fill",
+      op: {
+        op: "layer.fill.set",
+        id: box,
+        fill: ownFill,
+        write: { field: "fillOpacityToken", value: null },
+      },
+    },
+    {
+      name: "a link of one property",
+      op: {
+        op: "layer.link",
+        id: box,
+        link: { field: "tokenBindings", property: "radius", value: null },
+      },
+    },
+  ])("holds back $name for a server that cannot read it", async ({ op }) => {
+    server.canRead = (message) =>
+      !Predicate.isTagged(message, "PushPatch") ||
+      message.patch.ops.every((sent) => sent.op !== op.op);
+
+    const { client, start, edit } = openSession();
+    await start();
+    edit(op);
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(server.addresses).toHaveLength(2);
+    expect(client.getSnapshot().status).toBe("held");
+    expect(client.getSnapshot().pendingCount).toBe(1);
+    expect(client.getSnapshot().heldWarning).toMatch(/older version.*layer changes/i);
     client.stop();
   });
 

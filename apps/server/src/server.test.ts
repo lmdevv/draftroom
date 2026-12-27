@@ -404,11 +404,21 @@ describe("Draftroom collaboration server", () => {
 
     const badOps: readonly PatchOp[] = [
       { op: "layer.set", id, set: { field: "x", value: 10 } },
+      { op: "layer.link", id, link: { field: "tokenBindings", property: "radius", value: null } },
       { op: "layer.fill.add", id, fill, order, paint: { fill: "#ff0000" } },
       { op: "layer.fill.remove", id, fill },
       { op: "layer.fill.restore", id, fill },
       { op: "layer.fill.order", id, fill, value: order },
       { op: "layer.fill.set", id, fill, write: { field: "fill", value: "#ff0000" } },
+      {
+        op: "layer.fill.replace",
+        id,
+        list: null,
+        primary: fill,
+        rows: [{ id: fill, order, paint: { fill: "#ff0000" } }],
+      },
+      { op: "layer.style.set", id, property: "cursor", value: "pointer" },
+      { op: "layer.style.off", id, property: "cursor", value: true },
     ];
 
     const badPatches = badOps.map((op, index): SyncPatch => {

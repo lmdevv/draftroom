@@ -2,6 +2,7 @@ import { Effect, Equal, Predicate, Schema, Struct } from "effect";
 import { settleFitted, settlePlaced, unmeasured, updateLayers, type Shown } from "./resize.ts";
 import { nameFromText } from "./text-names.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
+import { detachRemovedFill } from "./token-links.ts";
 import {
   documentSchema,
   editableRoots,
@@ -13,6 +14,7 @@ import {
 
 import { applyTextEdit } from "./rich-text.ts";
 import { axis, flowAxis } from "./layer-style.ts";
+import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 
 export {
   applyTextEdit,
@@ -167,6 +169,7 @@ export {
   collectSelectionColors,
   ownFillUse,
   replaceSelectionColor,
+  replaceSelectionColorOpacity,
   type SelectionColorEntry,
 } from "./selection-colors.ts";
 
@@ -240,6 +243,7 @@ export {
   orderedFills,
   paintSurface,
   addBackdropFill,
+  fillBlendCss,
   fillBlendModes,
   lowestVisibleFill,
   parseBackgroundBlendMode,
@@ -285,6 +289,8 @@ export { readBreakText, type BreakText } from "./html-text.ts";
 
 export {
   OtherStyles,
+  OtherStylesDisabled,
+  activeOtherStyles,
   allowedOtherStyleProperties,
   canvasExcludedOtherStyles,
   isValidOtherStyle,
@@ -305,6 +311,7 @@ export {
   strokeOf,
   strokePatch,
   swapPaints,
+  textStrokeOrderOf,
 } from "./paints.ts";
 
 export type { LayerOrder } from "./order.ts";
@@ -421,6 +428,7 @@ export {
   borderStyles,
   type BorderEdge,
   type Border,
+  type TextStrokeOrder,
   blendModes,
   type BlendMode,
   gradientMixes,
@@ -495,7 +503,7 @@ export {
   type ThemeTokenCommand,
 } from "./tokens.ts";
 
-export { reconcileTokens } from "./token-links.ts";
+export { assignNumber, assignTokenValues, reconcileTokens } from "./token-links.ts";
 
 export {
   identityMatrix,
@@ -603,12 +611,16 @@ export {
 
 export { fillIds } from "./collab-fills.ts";
 
+export { renameFills, type FillRenames } from "./collab-fill-names.ts";
+
 export {
   addRoomVersion,
   canReadCommentAction,
   parseRoomVersion,
   ROOM_VERSION,
   roomVersionParameter,
+  sharedRoomVersion,
+  storesFillNames,
   RoomVersion,
   UNSTATED_ROOM_VERSION,
 } from "./room-version.ts";
@@ -769,6 +781,9 @@ export {
   underlineStyles,
   underlineBounds,
   TextUnderline,
+  isUnderlineVisible,
+  visibleDecoration,
+  visibleUnderlinePaint,
   webFontFamilies,
   webFontFor,
   webFonts,
@@ -1289,23 +1304,23 @@ function followText(layer: Layer, edit: Patch): Patch {
 
 /** One layer with a change applied, as a `change` command does for each of its layers. */
 export function patchLayer(layer: Layer, patch: Patch): Layer {
-  let base = layer;
-  let edit = followText(layer, patch);
+  const edit = followText(layer, patch);
+  let next: Layer = { ...detachRemovedFill(layer, edit), ...edit };
 
-  if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0) {
-    base = Struct.omit(base, ["otherStyles"]);
-    edit = Struct.omit(edit, ["otherStyles"]);
-  }
+  if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
+    next = { ...next, runs: applyTextEdit(layer.text, edit.text, layer.runs) };
 
-  if (edit.fillBlendMode === "normal") {
-    base = Struct.omit(base, ["fillBlendMode"]);
-    edit = Struct.omit(edit, ["fillBlendMode"]);
-  }
+  if (edit.fillBlendMode === "normal") next = Struct.omit(next, ["fillBlendMode"]);
 
-  if (edit.text !== undefined && edit.runs === undefined && base.runs !== undefined)
-    return { ...base, ...edit, runs: applyTextEdit(base.text, edit.text, base.runs) };
+  if (edit.otherStyles !== undefined && Object.keys(edit.otherStyles).length === 0)
+    return Struct.omit(next, ["otherStyles", "otherStylesDisabled"]);
 
-  return { ...base, ...edit };
+  if (edit.otherStyles === undefined && edit.otherStylesDisabled === undefined) return next;
+  const disabled = normalizeOtherStylesDisabled(next.otherStyles, next.otherStylesDisabled);
+
+  return disabled === undefined
+    ? Struct.omit(next, ["otherStylesDisabled"])
+    : { ...next, otherStylesDisabled: disabled };
 }
 
 function ownId({ id }: Layer) {

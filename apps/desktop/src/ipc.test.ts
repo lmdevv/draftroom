@@ -121,6 +121,7 @@ describe("desktop IPC decoding", () => {
           title: "Poster",
           path: "/tmp/poster.draftroom",
           dirty: true,
+          openFileDirty: false,
           hasSelection: false,
         }),
       ),
@@ -128,6 +129,7 @@ describe("desktop IPC decoding", () => {
       title: "Poster",
       path: "/tmp/poster.draftroom",
       dirty: true,
+      openFileDirty: false,
       hasSelection: false,
     });
 
@@ -140,8 +142,8 @@ describe("desktop IPC decoding", () => {
     const invalidTabStates = await Promise.all(
       [
         null,
-        { title: "A", path: "", dirty: "yes", hasSelection: false },
-        { title: "A", path: "", dirty: false, hasSelection: false, extra: 1 },
+        { title: "A", path: "", dirty: "yes", openFileDirty: false, hasSelection: false },
+        { title: "A", path: "", dirty: false, openFileDirty: false, hasSelection: false, extra: 1 },
       ].map((item) => Effect.runPromiseExit(decodeTabStatePayload(item))),
     );
 

@@ -160,3 +160,193 @@ test("lists distinct colors with layer counts and updates every use in one undo 
     "2",
   );
 });
+
+test("orders contents before frame, hides for single leaf, selects layers on count click, and edits opacity in one undo", async ({
+  page,
+}, info) => {
+  const frame: Layer = {
+    ...newLayer(LayerId.make("outer"), "Frame", { x: 40, y: 40, width: 320, height: 220 }),
+    name: "Outer",
+    fill: "#eeeeee",
+  };
+
+  const redA: Layer = {
+    ...newLayer(
+      LayerId.make("red-a"),
+      "Rectangle",
+      { x: 16, y: 16, width: 80, height: 60 },
+      frame.id,
+    ),
+    name: "Red A",
+    fill: "#ff0000",
+    border: { width: 2, color: "#0000ff" },
+  };
+
+  const redB: Layer = {
+    ...newLayer(
+      LayerId.make("red-b"),
+      "Rectangle",
+      { x: 112, y: 16, width: 80, height: 60 },
+      frame.id,
+    ),
+    name: "Red B",
+    fill: "#ff0000",
+  };
+
+  const greenLabel: Layer = {
+    ...newLayer(
+      LayerId.make("green-t"),
+      "Text",
+      { x: 16, y: 100, width: 160, height: 32 },
+      frame.id,
+    ),
+    name: "Green Text",
+    text: "Meadow",
+    fill: "#008800",
+  };
+
+  const measuredFixture: DesignFile = {
+    version: 2,
+    name: "Measured Selection Colors",
+    activePageId: PageId.make("page-1"),
+    pages: [{ id: PageId.make("page-1"), name: "Canvas", layers: [frame, redA, redB, greenLabel] }],
+  };
+
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "measured.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(measuredFixture)),
+  });
+
+  // Single leaf layer with two colors does NOT show Selection colors.
+  await page.getByRole("button", { name: "Red A", exact: true }).click();
+  await expect(page.locator(".selection-colors")).toHaveCount(0);
+
+  // Frame with children shows exact measured order: FF0000 2, 0000FF 1, 008800 1, EEEEEE 1.
+  await page.getByRole("button", { name: "Outer", exact: true }).click();
+  const rows = page.locator(".selection-color-row");
+  await expect(rows).toHaveCount(4);
+  expect(
+    await rows.evaluateAll((els) =>
+      els.map((el) => [
+        el.getAttribute("data-selection-color"),
+        el.querySelector(".selection-color-count")?.textContent.trim(),
+      ]),
+    ),
+  ).toEqual([
+    ["#ff0000", "2"],
+    ["#0000ff", "1"],
+    ["#008800", "1"],
+    ["#eeeeee", "1"],
+  ]);
+
+  await page.locator(".selection-colors").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: info.outputPath("selection-colors-measured.png") });
+
+  // Edit opacity on #FF0000 -> updates both red children in one undo step.
+  const opacityInput = page.getByLabel("Selection color opacity #FF0000", { exact: true });
+  await expect(opacityInput).toHaveValue("100");
+  await opacityInput.fill("50");
+  await opacityInput.press("Enter");
+  await expect(page.locator('[data-id="red-a"]')).toHaveCSS(
+    "background-color",
+    "rgba(255, 0, 0, 0.5)",
+  );
+  await expect(page.locator('[data-id="red-b"]')).toHaveCSS(
+    "background-color",
+    "rgba(255, 0, 0, 0.5)",
+  );
+
+  await page.keyboard.press("Control+z");
+  await expect(page.locator('[data-id="red-a"]')).toHaveCSS("background-color", "rgb(255, 0, 0)");
+  await expect(page.locator('[data-id="red-b"]')).toHaveCSS("background-color", "rgb(255, 0, 0)");
+
+  // Clicking the count button on #FF0000 selects the two red layers.
+  await page.getByRole("button", { name: "Select 2 layers using #FF0000", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Red A", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByRole("button", { name: "Red B", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByRole("button", { name: "Outer", exact: true })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+});
+
+test("selection color opacity fades a colored word with the text around it, in one undo step", async ({
+  page,
+}, info) => {
+  const red = "#ff0000";
+  const words = { x: 40, y: 40, width: 300, height: 40 };
+
+  const same: Layer = {
+    ...newLayer(LayerId.make("same"), "Text", words),
+    name: "Same",
+    text: "Red word",
+    fontSize: 24,
+    fill: red,
+    runs: [{ start: 4, end: 8, color: red, italic: true }],
+  };
+
+  const mixed: Layer = {
+    ...newLayer(LayerId.make("mixed"), "Text", { ...words, y: 120 }),
+    name: "Mixed",
+    text: "Dark word",
+    fontSize: 24,
+    fill: "#111827",
+    runs: [{ start: 5, end: 9, color: red }],
+  };
+
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: "words.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ version: 1, name: "Words", layers: [same, mixed] })),
+  });
+  await page.getByRole("button", { name: "Same", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Mixed", exact: true })
+    .click({ modifiers: ["ControlOrMeta"] });
+
+  const opacity = page.getByLabel("Selection color opacity #FF0000", { exact: true });
+
+  const word = (id: string, text: string) =>
+    page.locator('[data-id="' + id + '"] .copy span', { hasText: new RegExp("^" + text + "$") });
+
+  await expect(opacity).toHaveValue("100");
+  await opacity.fill("40");
+  await opacity.press("Enter");
+
+  await expect(opacity).toHaveValue("40");
+  await expect(word("same", "word")).toHaveCSS("color", "rgba(255, 0, 0, 0.4)");
+  await expect(word("mixed", "word")).toHaveCSS("color", "rgba(255, 0, 0, 0.4)");
+  await expect(word("mixed", "Dark ")).toHaveCSS("color", "rgb(17, 24, 39)");
+  await page.screenshot({ path: info.outputPath("faded-words.png") });
+
+  const faded = (await savedDesign(page)).pages[0].layers;
+  expect(faded.find((layer) => layer.id === same.id)?.fillOpacity).toBe(0.4);
+
+  // Exported HTML brings the faded word back.
+  const pending = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Mixed", exact: true }).click();
+  await page.getByRole("button", { name: "Export HTML", exact: true }).click();
+  const html = info.outputPath("mixed.html");
+  await (await pending).saveAs(html);
+
+  await page.keyboard.press("Control+z");
+  await expect(word("same", "word")).toHaveCSS("color", "rgb(255, 0, 0)");
+  await expect(word("mixed", "word")).toHaveCSS("color", "rgb(255, 0, 0)");
+  expect((await savedDesign(page)).pages[0].layers).toEqual([same, mixed]);
+
+  await page.getByRole("button", { name: "New document", exact: true }).click();
+  await page.getByLabel("Open file").setInputFiles(html);
+  await expect(page.locator('[data-name="Mixed"] .copy span').last()).toHaveCSS(
+    "color",
+    "rgba(255, 0, 0, 0.4)",
+  );
+});

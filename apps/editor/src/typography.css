@@ -136,6 +136,14 @@
   background: var(--soft);
   color: var(--muted);
 }
+.underline-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.underline-fields .field span {
+  white-space: nowrap;
+}
 .underline-color-field {
   grid-column: 1 / -1;
 }

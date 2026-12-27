@@ -247,11 +247,23 @@ test("applies the three hue rules, restores original L and C when hue fits, and 
   await page.mouse.up();
   await expect(field(page, "Fill opacity")).toHaveValue("50");
 
-  // Underline color does NOT own opacity: opening its swatch hides the opacity slider and percentage.
+  // An underline has an opacity of its own, which the picker edits without the color.
   await button(page, "Label").click();
   await page.getByRole("button", { name: "Underline color", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
-  await expect(dialog(page).getByRole("slider", { name: "Opacity" })).toHaveCount(0);
+  await expect(opacitySlider).toBeVisible();
+  await opacitySlider.press("Home");
+  await expect(field(page, "Underline opacity")).toHaveValue("0");
+  await expect(field(page, "Underline color hex")).toHaveValue("#22222a");
+  await button(page, "Undo").click();
+  await expect(field(page, "Underline opacity")).toHaveValue("100");
+  await expect(field(page, "Underline color hex")).toHaveValue("");
+
+  // A selection color has none in the picker: the opacity slider and percentage are hidden.
+  await button(page, "Studio").click();
+  await page.getByRole("button", { name: "Selection color swatch #1E1E24", exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  await expect(opacitySlider).toHaveCount(0);
   await expect(dialog(page).getByLabel("Color value", { exact: true })).not.toHaveValue(/\//);
 });
 

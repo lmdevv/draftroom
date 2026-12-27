@@ -1,29 +1,11 @@
-import { Option, Predicate, Schema } from "effect";
-import {
-  ImageFill,
-  imageStyle,
-  type ColorTokenId,
-  type FillPaint,
-  type Layer,
-} from "@draftroom/core";
-import { importGradient } from "./import-gradient.ts";
+import { Option, Schema } from "effect";
+import { ImageFill, imageStyle } from "@draftroom/core";
 import { importColor } from "./import-paint.ts";
 
-type Box = { readonly width: number; readonly height: number };
+/** One color, and the CSS that names it. */
+type FlatColor = { readonly color: string; readonly opacity: number; readonly css: string };
 
 type ImportedImage = { readonly fill: ImageFill; readonly opacity: number };
-
-type ImportedFills = Pick<
-  Layer,
-  "fill" | "fillEnabled" | "fillOpacity" | "fillStack" | "fillToken"
-> &
-  FillPaint;
-
-type FillHost = {
-  readonly box: Box | undefined;
-  readonly token: (css: string) => ColorTokenId | undefined;
-  readonly image: (css: string) => ImageFill | undefined;
-};
 
 /** Split a CSS list at its top-level commas. Quotes and parentheses hold their own commas. */
 export function splitCssList(value: string): readonly string[] {
@@ -112,8 +94,8 @@ export function importWrappedImage(css: string, size: string): ImportedImage | u
     : undefined;
 }
 
-/** Copied code paints a solid color between other fills as a gradient of one color. */
-function flatColor(css: string) {
+/** A solid color between other fills, which CSS writes as a gradient of one color. */
+export function flatColor(css: string): FlatColor | undefined {
   const inner = /^linear-gradient\((.*)\)$/s.exec(css)?.[1];
   const [first, second, ...rest] = inner === undefined ? [] : splitCssList(inner);
 
@@ -121,59 +103,4 @@ function flatColor(css: string) {
   const paint = importColor(first);
 
   return paint === undefined ? undefined : { ...paint, css: first };
-}
-
-/**
- * Restore stacked fills from the background layers in copied code. The code does not say which fill
- * came first, so a color token or a solid color becomes the main one.
- */
-export function importCodeFills(
-  style: CSSStyleDeclaration,
-  { box, token, image }: FillHost,
-): ImportedFills | undefined {
-  const layers = splitCssList(style.backgroundImage);
-
-  if (layers.length < 2) return undefined;
-  const sizes = splitCssList(style.backgroundSize);
-  const rows: FillPaint[] = [];
-  let primary: number | undefined;
-  let fillToken: ColorTokenId | undefined;
-
-  for (const [index, css] of layers.entries()) {
-    const flat = flatColor(css);
-
-    if (flat !== undefined) {
-      const id = token(flat.css);
-
-      if (primary === undefined || (id !== undefined && fillToken === undefined)) primary = index;
-      fillToken ??= id;
-      rows.push({ fill: flat.color, fillEnabled: true, fillOpacity: flat.opacity });
-      continue;
-    }
-
-    const size = sizes[index % Math.max(1, sizes.length)] ?? "";
-    const gradient = importGradient(css, box);
-    const wrapped = gradient === undefined ? importWrappedImage(css, size) : undefined;
-    const fill = gradient ?? wrapped?.fill ?? image(css);
-
-    if (fill === undefined) return undefined;
-
-    const sized =
-      !Predicate.isString(fill) && fill.kind === "image" && wrapped === undefined
-        ? { ...fill, fit: fitOf(size) }
-        : fill;
-
-    rows.push({ fill: sized, fillEnabled: true, fillOpacity: wrapped?.opacity ?? 1 });
-  }
-
-  const index = primary ?? 0;
-  const main = rows[index];
-
-  if (main === undefined) return undefined;
-
-  return {
-    ...main,
-    fillStack: { above: rows.slice(0, index), below: rows.slice(index + 1) },
-    ...(fillToken !== undefined && { fillToken }),
-  };
 }

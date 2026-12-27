@@ -27,8 +27,9 @@ import {
   type SlotOverrides,
 } from "./model.ts";
 import { visibleOutline } from "./outline.ts";
+import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 import type { DesignFile } from "./pages.ts";
-import { visibleStroke } from "./paints.ts";
+import { textStrokeOrderOf, visibleStroke } from "./paints.ts";
 import { nameFromText } from "./text-names.ts";
 import { typographyOf } from "./typography.ts";
 import { freezeFill, settleFitted, unmeasured, type Shown } from "./resize.ts";
@@ -220,6 +221,8 @@ function possibleOverride(kind: Layer["kind"], value: SlotOverrides): SlotOverri
 
   if (value.layout !== undefined && kind !== "Frame") lost.push("layout");
 
+  if (value.textStroke !== undefined && kind !== "Text") lost.push("textStroke");
+
   if (
     value.radius !== undefined &&
     !Predicate.isNumber(value.radius) &&
@@ -329,7 +332,10 @@ const defaultFreeLayout: FrameLayout = {
 
 /** Check that a new override applies to its slot now. Stored overrides may wait for a fitting slot. */
 function validSlotOverride(target: Layer, value: SlotOverrides): boolean {
-  if (target.kind !== "Text" && (value.text !== undefined || value.typography !== undefined))
+  if (
+    target.kind !== "Text" &&
+    (value.text !== undefined || value.typography !== undefined || value.textStroke !== undefined)
+  )
     return false;
 
   if (value.layout !== undefined && (target.kind !== "Frame" || target.group === true))
@@ -348,6 +354,7 @@ function validSlotOverride(target: Layer, value: SlotOverrides): boolean {
       value.border !== undefined ||
       value.outline !== undefined ||
       value.filters !== undefined ||
+      value.otherStyles !== undefined ||
       (value.shadows !== undefined &&
         (value.shadows.shadows.length > 0 || value.shadows.shadowType !== undefined)))
   )
@@ -361,10 +368,13 @@ type FieldEquivalence = (a: Layer, b: Layer) => boolean;
 /** Fields where an absent value and an explicit default paint the same. */
 const sameStyles: ReadonlyMap<string, FieldEquivalence> = new Map<string, FieldEquivalence>([
   ["border", (a, b) => sameBorder(a.border, b.border)],
+  ["textStroke", (a, b) => sameTextStroke(a.textStroke, b.textStroke)],
   ["outline", (a, b) => sameOutline(a.outline, b.outline)],
   ["shadows", sameShadows],
   ["shadowType", sameShadows],
   ["filters", (a, b) => Equal.equals(a.filters ?? [], b.filters ?? [])],
+  ["otherStyles", sameOtherStyles],
+  ["otherStylesDisabled", sameOtherStyles],
   ["exports", (a, b) => Equal.equals(a.exports ?? [], b.exports ?? [])],
   ["runs", (a, b) => Equal.equals(a.runs ?? [], b.runs ?? [])],
   ["layout", sameLayout],
@@ -465,6 +475,35 @@ function sameOutline(nodeOutline: Layer["outline"], sourceOutline: Layer["outlin
     (nodeOutline.opacity ?? 1) === (sourceOutline.opacity ?? 1) &&
     (nodeOutline.offset ?? 0) === (sourceOutline.offset ?? 0) &&
     (nodeOutline.enabled ?? true) === (sourceOutline.enabled ?? true)
+  );
+}
+
+function sameTextStroke(
+  nodeStroke: Layer["textStroke"],
+  sourceStroke: Layer["textStroke"],
+): boolean {
+  if (nodeStroke === undefined && sourceStroke === undefined) return true;
+
+  if (sourceStroke === undefined && visibleStroke(nodeStroke) === undefined) return true;
+
+  if (nodeStroke === undefined || sourceStroke === undefined) return false;
+
+  return (
+    nodeStroke.width === sourceStroke.width &&
+    nodeStroke.color.toLowerCase() === sourceStroke.color.toLowerCase() &&
+    (nodeStroke.opacity ?? 1) === (sourceStroke.opacity ?? 1) &&
+    (nodeStroke.enabled ?? true) === (sourceStroke.enabled ?? true) &&
+    textStrokeOrderOf(nodeStroke) === textStrokeOrderOf(sourceStroke)
+  );
+}
+
+function sameOtherStyles(a: Layer, b: Layer): boolean {
+  return (
+    Equal.equals(a.otherStyles ?? {}, b.otherStyles ?? {}) &&
+    Equal.equals(
+      normalizeOtherStylesDisabled(a.otherStyles, a.otherStylesDisabled) ?? [],
+      normalizeOtherStylesDisabled(b.otherStyles, b.otherStylesDisabled) ?? [],
+    )
   );
 }
 
@@ -1007,6 +1046,13 @@ function capture(
         : { ...result, border: node.border ?? null };
   }
 
+  if (node.kind === "Text" && !Equal.equals(before.textStroke, node.textStroke)) {
+    result =
+      source !== undefined && sameTextStroke(node.textStroke, source.textStroke)
+        ? Struct.omit(result, ["textStroke"])
+        : { ...result, textStroke: node.textStroke ?? null };
+  }
+
   if (
     !Equal.equals(before.radius, current.radius) ||
     radiusLinks.some((key) => relinked(before, node, key))
@@ -1052,6 +1098,22 @@ function capture(
       source !== undefined && Equal.equals(node.filters ?? [], source.filters ?? [])
         ? Struct.omit(result, ["filters"])
         : { ...result, filters: node.filters ?? [] };
+  }
+
+  if (node.group !== true && !sameOtherStyles(before, node)) {
+    if (source !== undefined && sameOtherStyles(node, source)) {
+      result = Struct.omit(result, ["otherStyles"]);
+    } else {
+      const disabled = normalizeOtherStylesDisabled(node.otherStyles, node.otherStylesDisabled);
+
+      result = {
+        ...result,
+        otherStyles:
+          disabled === undefined
+            ? { otherStyles: node.otherStyles ?? {} }
+            : { otherStyles: node.otherStyles ?? {}, otherStylesDisabled: disabled },
+      };
+    }
   }
 
   if (
@@ -1144,7 +1206,20 @@ export function overridesForEdits(
 function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
   if (!override) return node;
 
-  const { fill, typography, exports, border, radius, outline, shadows, filters, layout } = override;
+  const {
+    fill,
+    typography,
+    exports,
+    border,
+    textStroke,
+    radius,
+    outline,
+    shadows,
+    filters,
+    otherStyles,
+    layout,
+  } = override;
+
   let result: Layer = { ...node, ...Struct.pick(override, ["hidden", "opacity"]) };
 
   if (override.opacity !== undefined || hasLink(override, "opacity"))
@@ -1158,10 +1233,9 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
     result = { ...result, text: override.text, ...(runs !== undefined && { runs }) };
   }
 
-  if (fill && node.group !== true) result = { ...Struct.omit(result, paints), ...fill };
-
-  if (node.group !== true && (fill !== undefined || hasLink(override, "fillOpacity")))
-    result = overrideLinks(result, override, ["fillOpacity"]);
+  // The opacity link belongs to the overridden fill. Without one it would drive the main fill.
+  if (fill && node.group !== true)
+    result = overrideLinks({ ...Struct.omit(result, paints), ...fill }, override, ["fillOpacity"]);
 
   if (typography && node.kind === "Text")
     result = { ...Struct.omit(result, typeFields), ...typography };
@@ -1183,6 +1257,10 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
 
   if (border !== undefined && result.group !== true) {
     result = border === null ? Struct.omit(result, ["border"]) : { ...result, border };
+  }
+
+  if (textStroke !== undefined && result.kind === "Text") {
+    result = textStroke === null ? Struct.omit(result, ["textStroke"]) : { ...result, textStroke };
   }
 
   const fits = result.group !== true && (result.kind === "Frame" || result.kind === "Rectangle");
@@ -1207,6 +1285,28 @@ function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
 
   if (filters !== undefined && result.group !== true) {
     result = { ...result, filters };
+  }
+
+  if (otherStyles !== undefined && result.group !== true) {
+    const withoutExtra = Struct.omit(result, ["otherStyles", "otherStylesDisabled"]);
+
+    if (Object.keys(otherStyles.otherStyles).length === 0) {
+      result = withoutExtra;
+    } else {
+      const disabled = normalizeOtherStylesDisabled(
+        otherStyles.otherStyles,
+        otherStyles.otherStylesDisabled,
+      );
+
+      result =
+        disabled === undefined
+          ? { ...withoutExtra, otherStyles: otherStyles.otherStyles }
+          : {
+              ...withoutExtra,
+              otherStyles: otherStyles.otherStyles,
+              otherStylesDisabled: disabled,
+            };
+    }
   }
 
   if (result.kind === "Frame" && result.group !== true) {

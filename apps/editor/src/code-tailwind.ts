@@ -45,9 +45,12 @@ function twPercent(prefix: string, percent: string): string {
     : prefix + "-" + String((value * parts) / 100) + "/" + String(parts);
 }
 
-/** Emit a length utility such as `w-20`, `-top-10.75`, `w-[13.5px]`, or `w-1/2`. */
+/** Emit a length utility such as `w-20`, `-top-10.75`, `w-[13.5px]`, `w-1/2`, or `w-[var(--…,80px)]`. */
 export function twLength(prefix: string, length: number | string): string {
-  if (Predicate.isString(length)) return twPercent(prefix, length);
+  if (Predicate.isString(length))
+    return /^-?[\d.]+%$/.test(length)
+      ? twPercent(prefix, length)
+      : prefix + "-[" + encodeArbitrary(length) + "]";
   const px = length;
   const scale = twSpacing(px);
 
@@ -254,7 +257,10 @@ const namedTextSizes: ReadonlyMap<number, { readonly name: string; readonly lead
   ]);
 
 /** Combine font size and line height into a single Tailwind v4 `text-<size>/<leading>` class. */
-export function twFontSizeAndLineHeight(fontSize: number, lineHeight: string): string {
+export function twFontSizeAndLineHeight(fontSize: number | string, lineHeight: string): string {
+  // Tailwind takes a variable of an unknown kind for a color.
+  if (Predicate.isString(fontSize))
+    return twTextSize("text-[length:" + encodeArbitrary(fontSize) + "]", lineHeight);
   const roundedSize = Math.round(fontSize);
 
   const named =
@@ -263,12 +269,16 @@ export function twFontSizeAndLineHeight(fontSize: number, lineHeight: string): s
   const sizePart =
     named !== undefined ? "text-" + named.name : "text-[" + formatPxNumber(fontSize) + "px]";
 
+  return twTextSize(sizePart, lineHeight, named?.leadingPx);
+}
+
+function twTextSize(sizePart: string, lineHeight: string, ownLeading?: number): string {
   const pxMatch = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/.exec(lineHeight.trim());
 
   if (pxMatch?.[1] !== undefined) {
     const px = Number.parseFloat(pxMatch[1]);
 
-    if (named !== undefined && Math.abs(px - named.leadingPx) < EPSILON) return sizePart;
+    if (ownLeading !== undefined && Math.abs(px - ownLeading) < EPSILON) return sizePart;
     const scale = twSpacing(px);
 
     return scale !== undefined
@@ -281,6 +291,9 @@ export function twFontSizeAndLineHeight(fontSize: number, lineHeight: string): s
 
 /** Format a CSS font-family stack as a compact Tailwind v4 `font-[...]` class. */
 export function twFontFamily(stack: string): string {
+  if (stack.startsWith("var("))
+    return "font-[family-name:" + encodeArbitrary(stack).replaceAll('"', "'") + "]";
+
   const parts = stack
     .split(",")
     .map((part) => {
@@ -665,13 +678,15 @@ const tracks = (value: string) =>
   wholeNumber.test(value) ? "repeat(" + value + ", minmax(0, 1fr))" : arbitrary(value);
 
 function readFontSize(value: string): ReturnType<ClassReader> {
-  const slash = value.indexOf("/");
+  // A slash inside the brackets belongs to the size.
+  const slash = value.indexOf("/", value.startsWith("[") ? value.indexOf("]") : 0);
   const size = slash >= 0 ? value.slice(0, slash) : value;
   const leading = slash >= 0 ? parseSpacingToken(value.slice(slash + 1), false) : undefined;
   const named = reverseTextSizes.get(size);
-  const pixels = named?.size ?? arbitrary(size);
+  const pixels = named?.size ?? arbitrary(size)?.replace(/^length:/, "");
 
-  if (pixels === undefined || !pixelLength.test(pixels)) return undefined;
+  if (pixels === undefined || !(pixelLength.test(pixels) || value.startsWith("[length:")))
+    return undefined;
   const lineHeight = leading ?? named?.leading;
 
   return lineHeight === undefined
@@ -736,10 +751,9 @@ const valueReaders: readonly (readonly [string, ClassReader])[] = [
     (value) => {
       const css = arbitrary(value);
 
-      return single(
-        css !== undefined && wholeNumber.test(css) ? "font-weight" : "font-family",
-        css,
-      );
+      return css?.startsWith("number:") === true || (css !== undefined && wholeNumber.test(css))
+        ? single("font-weight", css.replace(/^number:/, ""))
+        : single("font-family", css?.replace(/^family-name:/, ""));
     },
   ],
   ["tracking-", (value) => single("letter-spacing", arbitrary(value))],

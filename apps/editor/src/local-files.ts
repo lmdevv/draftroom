@@ -26,6 +26,12 @@ const encode = Schema.encodeEffect(archive);
 
 const decode = Schema.decodeUnknownEffect(archive, { onExcessProperty: "error" });
 
+/** Another tab wrote the files after this one last read them. */
+export class FilesChanged extends Schema.TaggedError<
+  FilesChanged,
+  { readonly brand: unique symbol }
+>()("FilesChanged", {}) {}
+
 function storage<A>(action: () => A, reason: string) {
   return Effect.try({ try: action, catch: () => new StorageFailure({ reason }) });
 }
@@ -35,6 +41,12 @@ function read() {
 }
 
 let saved: ReturnType<typeof read>;
+
+/** Edits within this time share one write of the file list, which holds every other design. */
+const editTimeStepMs = 60_000;
+
+/** When the open file was last edited, as the stored file list has it. */
+let savedEditTime: number | undefined;
 
 const loadDirectory = Effect.fn("files.directory")(function* (design: DesignFile) {
   if (saved.archive === null) return firstFile();
@@ -75,7 +87,11 @@ export const loadFiles = Effect.fn("files.load")(function* () {
         readable: false,
         message: "Could not load files. Autosave paused.",
       }),
-      onSuccess: (files) => ({ design, directory: files, readable: true, message: "Local file" }),
+      onSuccess: (files) => {
+        savedEditTime = files.current.updatedAt;
+
+        return { design, directory: files, readable: true, message: "Local file" };
+      },
     }),
   );
 });
@@ -86,24 +102,36 @@ function unchanged() {
   return current.document === saved.document && current.archive === saved.archive;
 }
 
-/** Update the working document alone for edits. Stage both designs before switching files. */
+function editTimeIsOld(edited: number | undefined) {
+  return (
+    edited !== undefined &&
+    (savedEditTime === undefined || Math.abs(edited - savedEditTime) > editTimeStepMs)
+  );
+}
+
+/**
+ * Update the working document alone for edits, and now and then the time of the last one. A change
+ * to the files names the one that was open before. Stage both designs before switching files.
+ */
 export const saveFiles = Effect.fn("files.save")(function* (
   design: DesignFile,
-  update?: { directory: Directory; previous: FileId },
+  files: Directory,
+  previous?: FileId,
 ) {
+  const update = previous !== undefined;
   const document = yield* writeDesign(design);
-  const next = update ? yield* encode({ directory: update.directory }) : saved.archive;
+
+  const next =
+    update || editTimeIsOld(files.current.updatedAt)
+      ? yield* encode({ directory: files })
+      : saved.archive;
 
   const switching =
-    update && update.previous !== update.directory.current.id
-      ? yield* encode({
-          directory: update.directory,
-          switching: { previous: update.previous, target: design },
-        })
+    previous !== undefined && previous !== files.current.id
+      ? yield* encode({ directory: files, switching: { previous, target: design } })
       : null;
 
-  if (!(yield* storage(unchanged, "Storage unavailable")))
-    return yield* new StorageFailure({ reason: "Files changed in another tab" });
+  if (!(yield* storage(unchanged, "Storage unavailable"))) return yield* new FilesChanged();
 
   return yield* storage(() => {
     if (switching !== null) {
@@ -116,9 +144,25 @@ export const saveFiles = Effect.fn("files.save")(function* (
         else localStorage.setItem(libraryKey, saved.archive);
         throw error;
       }
-    } else if (!update) localStorage.setItem(documentKey, document);
+    } else if (!update) {
+      localStorage.setItem(documentKey, document);
+      saved = { ...saved, document };
+    }
 
-    if (update && next !== null) localStorage.setItem(libraryKey, next);
+    if (next !== null && next !== saved.archive) {
+      try {
+        localStorage.setItem(libraryKey, next);
+      } catch (error) {
+        // The edit itself is stored. Its time can wait for the next one.
+        if (update) throw error;
+        savedEditTime = files.current.updatedAt;
+
+        return;
+      }
+
+      savedEditTime = files.current.updatedAt;
+    }
+
     saved = { document: update && switching === null ? saved.document : document, archive: next };
   }, "Save failed");
 });

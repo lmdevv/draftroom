@@ -19,8 +19,9 @@ const RoomSnapshotRecord = Schema.Struct({
   lastSeq: ServerSeq,
   confirmed: Schema.NullOr(Replica),
   /**
-   * Version of the app that received this copy in full from the server. Later changes build on that
-   * copy, so saving it again keeps the version. Null for a copy from before the version was saved.
+   * Version that the app and the server had in common when this copy arrived in full. Later changes
+   * build on that copy, so saving it again keeps the version. A server with another version sends
+   * the room in full again. Null for a copy from before the version was saved.
    */
   copyVersion: Schema.NullOr(RoomVersion),
 });

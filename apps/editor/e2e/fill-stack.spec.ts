@@ -540,6 +540,22 @@ test("CSS backgrounds that cover only a part are left out with a notice", async 
   await expect(omitted).toBeVisible();
   await expect(placed).toHaveCSS("background-image", "none");
 
+  // Padding shows no background that stops at the content.
+  const list = "linear-gradient(red,red) content-box, linear-gradient(blue,blue)";
+  await open("padding:20px;background:" + list);
+  await expect(omitted).toBeVisible();
+  await expect(placed).toHaveCSS("background-color", "rgb(0, 0, 255)");
+  await open("background:" + list);
+  await expect(rows(page)).toHaveCount(2);
+  await expect(omitted).toHaveCount(0);
+  await open("padding-left:12px;background:linear-gradient(90deg,red,blue) content-box");
+  await expect(omitted).toBeVisible();
+  await open("padding-left:12px;background:#00ff00");
+  await expect(placed).toHaveCSS("background-color", "rgb(0, 255, 0)");
+  await expect(omitted).toHaveCount(0);
+  await open("padding-left:12px;background:#00ff00 content-box");
+  await expect(omitted).toBeVisible();
+
   // Two modes repeat over three fills.
   await open(
     "background-image:linear-gradient(red,red),linear-gradient(lime,lime),linear-gradient(blue,blue);background-blend-mode:multiply,screen",

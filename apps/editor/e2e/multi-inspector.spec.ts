@@ -477,7 +477,7 @@ test("text layout settings edit every selected text layer and show mixed values"
 test("the shadow type switches for every selected layer in one undo step", async ({ page }) => {
   await button(page, "Replace mixed shadows").click();
   await button(page, "Shadow settings").click();
-  await page.getByRole("radio", { name: "Drop shadow" }).click();
+  await page.getByRole("menuitemradio", { name: "Drop shadow" }).click();
 
   const types = async () =>
     (await saved(page))

@@ -87,8 +87,8 @@ async function openMarkup(page: Page, markup: string) {
 async function chooseType(page: Page, type: "Box shadow" | "Drop shadow") {
   await button(page, "Shadow settings").click();
   await page
-    .getByRole("group", { name: "Shadow type" })
-    .getByRole("radio", { name: new RegExp("^" + type) })
+    .getByRole("menu", { name: "Shadow type" })
+    .getByRole("menuitemradio", { name: new RegExp("^" + type) })
     .click();
 }
 

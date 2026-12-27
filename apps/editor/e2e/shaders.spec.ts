@@ -15,6 +15,7 @@ import {
   type Layer,
 } from "@draftroom/core";
 import { enable, invoke } from "./mcp-client.ts";
+import { renderPdfPagePng } from "./pdf-verify.ts";
 
 const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
 
@@ -622,11 +623,13 @@ test("exports deterministic rounded PNG, JPEG, WebP, SVG, CSS, static/live React
   // Default React TSX exports (inline & Tailwind) emit static fallback without live shader imports.
   const tsxPath = await downloadExport(page, "tsx", "Download TSX", "poster.tsx");
   const tsxSource = await readFile(tsxPath, "utf8");
+  expect(tsxSource).toContain("data-draftroom-shader");
   expect(tsxSource).toContain("data:image/png;base64,");
   expect(tsxSource).not.toContain("@paper-design/shaders-react");
 
   const twPath = await downloadExport(page, "tailwind", "Download TSX", "poster-tailwind.tsx");
   const twSource = await readFile(twPath, "utf8");
+  expect(twSource).toContain("data-draftroom-shader");
   expect(twSource).toContain("data:image/png;base64,");
   expect(twSource).not.toContain("@paper-design/shaders-react");
 
@@ -1413,4 +1416,137 @@ test("keeps smaller layers aligned after a larger layer grows the shared WebGL c
     description: "meanFrameMs=" + avgFrameMs.toFixed(1),
   });
   expect(avgFrameMs).toBeGreaterThan(0);
+});
+
+const boardId = LayerId.make("board");
+
+const boardSize = { width: 300, height: 220 };
+
+const dots = { ...defaultShaderFill("dot-grid"), speed: 0 };
+
+const noLine = { width: 0, color: "#000000" };
+
+const board: Layer = {
+  ...newLayer(boardId, "Frame", { x: 0, y: 0, ...boardSize }),
+  name: "Board",
+  fill: "#ffffff",
+};
+
+const tile = (id: string, x: number, y: number, paint: Partial<Layer>): Layer => ({
+  ...newLayer(LayerId.make(id), "Rectangle", { x, y, width: 120, height: 80 }, boardId),
+  name: id,
+  fill: dots,
+  ...paint,
+});
+
+/** Shaders under see-through borders, where each kind of picture shows what lies below the line. */
+const bordered: readonly Layer[] = [
+  board,
+  tile("inside", 20, 20, { border: { width: 12, color: "#ff0000", opacity: 0.5 }, radius: 24 }),
+  tile("center", 160, 20, {
+    border: { width: 12, color: "#ff0000", opacity: 0.5, placement: "center" },
+    radius: 24,
+  }),
+  tile("uneven", 20, 120, {
+    border: { width: 20, color: "#0000ff", sides: { right: noLine, bottom: noLine, left: noLine } },
+    radius: 999,
+  }),
+  tile("round", 160, 120, {
+    kind: "Ellipse",
+    border: { width: 10, color: "#0000ff", opacity: 0.5 },
+  }),
+];
+
+const borderDesign: DesignFile = {
+  version: 2,
+  name: "Borders",
+  activePageId: PageId.make("page-1"),
+  pages: [{ id: PageId.make("page-1"), name: "Page 1", layers: bordered }],
+};
+
+async function openBoard(page: Page) {
+  await page.getByLabel("Open file").setInputFiles({
+    name: "borders.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(borderDesign)),
+  });
+  await expect(page.locator('[data-id="board"] canvas.shader-fill')).toHaveCount(4);
+}
+
+const dataUrl = (bytes: Buffer, type: string) =>
+  "data:" + type + ";base64," + bytes.toString("base64");
+
+/** Share of pixels that differ clearly between two pictures of the board. */
+function difference(page: Page, first: string, second: string): Promise<number> {
+  return page.evaluate(
+    async ({ sources, width, height }) => {
+      const [a, b] = await Promise.all(
+        sources.map(async (src) => {
+          const image = new Image();
+          image.src = src;
+          await image.decode();
+          const canvas = document.createElement("canvas");
+          canvas.width = width;
+          canvas.height = height;
+          const context = canvas.getContext("2d");
+
+          if (context === null) throw new Error("2D context unavailable");
+          context.imageSmoothingQuality = "high";
+          context.drawImage(image, 0, 0, width, height);
+
+          return context.getImageData(0, 0, width, height).data;
+        }),
+      );
+
+      if (a === undefined || b === undefined) throw new Error("Missing picture");
+      let changed = 0;
+
+      for (let index = 0; index < a.length; index += 4) {
+        const step = Math.max(
+          ...[0, 1, 2].map((part) => Math.abs((a[index + part] ?? 0) - (b[index + part] ?? 0))),
+        );
+
+        if (step > 64) changed += 1;
+      }
+
+      return changed / (width * height);
+    },
+    { sources: [first, second], ...boardSize },
+  );
+}
+
+test("a shader under a border looks the same on the canvas and in every picture", async ({
+  page,
+}, info) => {
+  await page.goto("/");
+  await openBoard(page);
+  const canvas = page.locator('[data-id="board"]');
+  await button(page, "Board").click();
+  await page.keyboard.press("Shift+Digit2");
+  await page.keyboard.press("Shift+Digit0");
+
+  const png = await downloadExport(page, "png", "Download PNG", "board.png");
+  const svg = await downloadExport(page, "svg", "Download SVG", "board.svg");
+  const pdf = await downloadExport(page, "pdf", "Download PDF", "board.pdf");
+  const printed = renderPdfPagePng(pdf, 1, info.outputPath("board-pdf"), 192);
+
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".bounds")).toHaveCount(0);
+
+  const shown = dataUrl(
+    await canvas.screenshot({ path: info.outputPath("canvas.png") }),
+    "image/png",
+  );
+
+  const shares = {
+    png: await difference(page, shown, dataUrl(await readFile(png), "image/png")),
+    svg: await difference(page, shown, dataUrl(await readFile(svg), "image/svg+xml")),
+    pdf: await difference(page, shown, dataUrl(await readFile(printed), "image/png")),
+  };
+
+  info.annotations.push({ type: "difference", description: JSON.stringify(shares) });
+  expect(shares.png).toBeLessThan(0.01);
+  expect(shares.svg).toBeLessThan(0.01);
+  // Poppler smooths edges in its own way, which accounts for about 2%.
+  expect(shares.pdf).toBeLessThan(0.04);
 });

@@ -2,9 +2,11 @@ import {
   ComponentId,
   ComponentPropId,
   defaultShaderFill,
+  isShaderFill,
   LayerId,
   newLayer,
   PageId,
+  ThemeTokenId,
   VariantId,
   type DesignFile,
   type Layer,
@@ -326,15 +328,23 @@ test("exported JSX goes back into write_jsx exactly where the guide says so", as
     await inOrder(copies, async (copy) => {
       expect(await isRefused("export_jsx", copy), JSON.stringify(copy)).toBe(false);
     });
-    const kinds = (await savedDesign(page)).pages[0].layers.map((layer) => layer.kind);
+    const saved = (await savedDesign(page)).pages[0].layers;
+    const kinds = saved.map((layer) => layer.kind);
     // The original, and one from each style.
     expect(kinds.filter((kind) => kind === "Path")).toHaveLength(3);
 
     expect(await isRefused("get_jsx", { nodeId: "badge" })).toBe(false);
+    expect(await isRefused("get_jsx", { nodeId: "glow" })).toBe(false);
+
+    // A written shader keeps its settings instead of becoming a picture.
+    const { layers } = (await savedDesign(page)).pages[0];
+
+    const shaders = layers.flatMap(({ fill }) => (isShaderFill(fill) ? [fill] : []));
+    expect(shaders).toHaveLength(4);
+    expect(new Set(shaders.map((fill) => JSON.stringify(fill))).size).toBe(1);
 
     const refused = [
       { nodeId: "badge", styles: "tailwind" },
-      { nodeId: "glow" },
       { nodeId: "glow", liveShaders: true },
       { nodeId: "curve" },
       { nodeId: "footer-1" },
@@ -345,6 +355,63 @@ test("exported JSX goes back into write_jsx exactly where the guide says so", as
     });
     expect(await isRefused("export_jsx", { nodeId: "glow", liveShaders: true })).toBe(true);
     expect(await isRefused("get_jsx_component", { nodeId: "badge" })).toBe(true);
+  } finally {
+    await client.close();
+  }
+});
+
+test("written markup keeps the values and the tokens of the layer it came from", async ({
+  page,
+}) => {
+  const soft = ThemeTokenId.make("soft");
+  const near = ThemeTokenId.make("near");
+
+  const card: Layer = {
+    ...newLayer(id("card"), "Frame", { x: 400, y: 0, width: 120, height: 80 }),
+    name: "Card",
+    fill: "#ddeeff",
+    radius: 14,
+    layout: { direction: "row", align: "start", justify: "start", gap: 6, padding: 6 },
+    tokenBindings: { radius: soft, gap: near, padding: near },
+  };
+
+  const child: Layer = {
+    ...newLayer(id("child"), "Rectangle", { x: 6, y: 6, width: 20, height: 20 }),
+    parent: card.id,
+  };
+
+  await openDesign(page, {
+    version: 2,
+    name: "Tokens",
+    activePageId: PageId.make("main"),
+    themeTokens: [
+      { id: soft, name: "Soft", kind: "radius", value: 14 },
+      { id: near, name: "Near", kind: "spacing", value: 6 },
+    ],
+    pages: [{ id: PageId.make("main"), name: "Main", layers: [board, card, child] }],
+  });
+  const { client } = await enable(page, true);
+
+  try {
+    const sources = [
+      { tool: "export_jsx", styles: "inline" },
+      { tool: "export_jsx", styles: "tailwind" },
+      { tool: "get_jsx", styles: "inline" },
+    ];
+
+    await inOrder(sources, async ({ tool, styles }) => {
+      const { jsx } = jsxOutput(await invoke(client, tool, { nodeId: "card", styles }));
+      await invoke(client, "write_jsx", { targetNodeId: "board", mode: "insert-children", jsx });
+      const { layers } = (await savedDesign(page)).pages[0];
+      const copy = layers.findLast((layer) => layer.parent === "board");
+
+      expect(copy, tool + " " + styles).toMatchObject({
+        radius: 14,
+        layout: { gap: 6, padding: 6 },
+      });
+      // `get_jsx` names no tokens.
+      expect(copy?.tokenBindings).toEqual(tool === "get_jsx" ? undefined : card.tokenBindings);
+    });
   } finally {
     await client.close();
   }

@@ -933,7 +933,7 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
       );
     }
 
-    it("keeps the version of a saved copy until the server sends the room in full", async () => {
+    it("asks for the room in full when it does not know the version of its saved copy", async () => {
       const backend = createMemoryCollabStorage();
       const room = testRoom(RoomId.make("room_old_copy"));
       const confirmed = designToReplica(twoFrameDesign());
@@ -951,13 +951,16 @@ describe("standalone snapshot undo vs collaborative register undo and room file-
         seq: ServerSeq.make(2),
         patches: [],
         peers: [],
+        roomVersion: ROOM_VERSION,
       } as const;
 
       socket.receive(ServerMessage.cases.Welcome.make({ ...welcome, snapshot: null }));
       await client.flushStorage();
-      expect(await backend.loadRoom(room)).toMatchObject({ lastSeq: 2, copyVersion: null });
+      expect(await backend.loadRoom(room)).toMatchObject({ lastSeq: 1, copyVersion: null });
 
-      socket.receive(ServerMessage.cases.Welcome.make({ ...welcome, snapshot: confirmed }));
+      expect(FakeSocket.opened).toHaveLength(2);
+      const second = FakeSocket.opened[1];
+      second?.receive(ServerMessage.cases.Welcome.make({ ...welcome, snapshot: confirmed }));
       await client.flushStorage();
       expect(await backend.loadRoom(room)).toMatchObject({ lastSeq: 2, copyVersion: ROOM_VERSION });
       client.stop();

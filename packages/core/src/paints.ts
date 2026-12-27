@@ -1,9 +1,14 @@
 import { Predicate, Struct } from "effect";
 import type { Patch } from "./index.ts";
-import type { BorderEdge, Layer, LayerId } from "./model.ts";
+import type { Border, BorderEdge, Layer, LayerId, TextStroke, TextStrokeOrder } from "./model.ts";
 import { outlineOf, visibleOutline } from "./outline.ts";
 
-const defaultStroke: NonNullable<Layer["border"]> = { color: "#000000", width: 0 };
+const defaultStroke: Border = { color: "#000000", width: 0 };
+
+/** Resolve a text stroke's paint order relative to the glyph fill. Omitted means below. */
+export function textStrokeOrderOf(stroke: Layer["textStroke"]): TextStrokeOrder {
+  return stroke?.order === "above" ? "above" : "below";
+}
 
 /** Whether a single border edge is visible and has a positive width. */
 export function edgeVisible(edge: Pick<BorderEdge, "width" | "visible">): boolean {
@@ -11,10 +16,10 @@ export function edgeVisible(edge: Pick<BorderEdge, "width" | "visible">): boolea
 }
 
 /** Returns the stroke only when it is enabled and at least one side is visible with positive width. */
-export function visibleStroke(stroke: Layer["border"]): Layer["border"] {
+export function visibleStroke<T extends Border | TextStroke>(stroke: T | undefined): T | undefined {
   if (stroke === undefined || stroke.enabled === false) return undefined;
 
-  if (!stroke.sides) return edgeVisible(stroke) ? stroke : undefined;
+  if (!("sides" in stroke)) return edgeVisible(stroke) ? stroke : undefined;
 
   if (
     !edgeVisible(stroke) &&
@@ -28,24 +33,28 @@ export function visibleStroke(stroke: Layer["border"]): Layer["border"] {
 }
 
 /** Reads a layer's outline paint (`textStroke` for text, `border` otherwise), defaulting to a zero-width stroke. */
-export function strokeOf(layer: Layer): NonNullable<Layer["border"]> {
+export function strokeOf(layer: Layer): Border & { readonly order?: TextStrokeOrder } {
   return (layer.kind === "Text" ? layer.textStroke : layer.border) ?? defaultStroke;
 }
 
 /** Builds a sparse patch targeting the layer's stroke field without touching text box borders. */
-export function strokePatch(layer: Layer, stroke: NonNullable<Layer["border"]>): Patch {
-  return layer.kind === "Text"
-    ? { textStroke: Struct.omit(stroke, ["placement", "style", "sides", "visible"]) }
-    : { border: stroke };
+export function strokePatch(
+  layer: Layer,
+  stroke: Border & { readonly order?: TextStrokeOrder },
+): Patch {
+  if (layer.kind === "Text") {
+    const picked = Struct.omit(stroke, ["placement", "style", "sides", "visible", "order"]);
+
+    return {
+      textStroke: stroke.order === "above" ? { ...picked, order: "above" } : picked,
+    };
+  }
+
+  return { border: Struct.omit(stroke, ["order"]) };
 }
 
 /** The fields that borders and outlines share. */
-function linePaint({
-  width,
-  color,
-  opacity,
-  enabled,
-}: NonNullable<Layer["border"]>): NonNullable<Layer["border"]> {
+function linePaint({ width, color, opacity, enabled }: Border): Border {
   return {
     width,
     color,
@@ -72,12 +81,12 @@ function swapTarget(layer: Layer) {
   if (!outlined)
     return {
       stroke: strokeOf(layer),
-      patch: (stroke: NonNullable<Layer["border"]>) => strokePatch(layer, stroke),
+      patch: (stroke: Border & { readonly order?: TextStrokeOrder }) => strokePatch(layer, stroke),
     };
 
   return {
     stroke: linePaint(layer.outline ?? defaultStroke),
-    patch: (stroke: NonNullable<Layer["border"]>): Patch => ({
+    patch: (stroke: Border): Patch => ({
       outline: { ...Struct.omit(outlineOf(layer.outline), ["opacity"]), ...linePaint(stroke) },
     }),
   };

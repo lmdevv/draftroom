@@ -1,7 +1,7 @@
 import { Predicate } from "effect";
 import { paintLayer } from "./fill-stack.ts";
 import type { ReactNode } from "react";
-import { borderInsets, borderSpace } from "./borders.ts";
+import { borderInsets, borderSpace, innerRadius } from "./borders.ts";
 import { layerFlipCss, layerTransformCss, type Layer, type LayerId } from "@draftroom/core";
 import { radiusStyle } from "./corners.ts";
 import { axis, type Scene } from "./geometry.ts";
@@ -152,7 +152,7 @@ function renderBranch(
             style={{
               position: "absolute",
               inset: 0,
-              borderRadius: "inherit",
+              borderRadius: innerRadius(node),
               overflow: clipped && node.overflow !== "visible" ? "hidden" : "visible",
             }}
           >

@@ -17,6 +17,7 @@ import {
   Presentation,
   SwatchBook,
   Table2,
+  Trash2,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -48,6 +49,7 @@ const PAGE_ICON_REGISTRY: Readonly<Record<PageIcon, PageIconDescriptor>> = {
   "bar-chart": { label: "Bar chart", Icon: ChartColumn },
   "line-chart": { label: "Line chart", Icon: ChartLine },
   "pie-chart": { label: "Pie chart", Icon: ChartPie },
+  junk: { label: "Junk", Icon: Trash2 },
   paper: { label: "Paper", Icon: File },
 };
 

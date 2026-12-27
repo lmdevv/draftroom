@@ -4,7 +4,7 @@ import { imageMetadata } from "./image-fill.ts";
 import { shaderMetadata } from "./shader-render.ts";
 import { prepareShaderAssets } from "./shader-gl.ts";
 import type { LiveShaderBinding } from "./shader-react.ts";
-import { borderOverlay, innerMinHeight } from "./borders.ts";
+import { borderOverlay, innerMinHeight, innerRadius } from "./borders.ts";
 import { Effect, Predicate, Schema } from "effect";
 import {
   colorSpaceOf,
@@ -18,6 +18,7 @@ import {
   segmentText,
   textWrapCss,
   typographyOf,
+  visibleDecoration,
   variantValue,
   type ComponentId,
   type ComponentLink,
@@ -654,7 +655,11 @@ function render(
       isShaderFill(node.fill);
 
     if (emitLiveShader && isShaderFill(node.fill))
-      liveShaderBindings.set(element, { fill: node.fill, opacity: node.fillOpacity ?? 1 });
+      liveShaderBindings.set(element, {
+        fill: node.fill,
+        opacity: node.fillOpacity ?? 1,
+        radius: innerRadius(node),
+      });
 
     const baseLayerStyle = layerStyle(node, parent, {
       pixelRatio,
@@ -692,7 +697,7 @@ function render(
         style(content, {
           boxSizing: "border-box",
           position: "relative",
-          borderRadius: "inherit",
+          borderRadius: innerRadius(node),
           height: node.heightSizing?.mode === "hug" ? undefined : "100%",
           minHeight: innerMinHeight(node),
         });
@@ -757,7 +762,7 @@ function render(
       });
 
       if (node.runs && node.runs.length > 0) {
-        if (target === "html") copy.dataset.draftroomDecoration = type.decoration;
+        if (target === "html") copy.dataset.draftroomDecoration = visibleDecoration(type);
 
         for (const run of segmentText(node.text, node.runs)) {
           const part = doc.createElement(run.href === undefined ? "span" : "a");

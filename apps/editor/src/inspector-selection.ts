@@ -75,12 +75,17 @@ export function restorePaints(
 /** Edit the type style of each layer and keep its bold flag in step with the weight. */
 export function editTypography(
   layers: readonly Layer[],
-  edit: (type: Typography) => Typography,
+  edit: (type: Typography, layer: Layer) => Typography,
+  merge?: string,
 ): void {
-  editLayers(layers, (layer) => {
-    const before = typographyOf(layer);
-    const typography = edit(before);
+  editLayers(
+    layers,
+    (layer) => {
+      const before = typographyOf(layer);
+      const typography = edit(before, layer);
 
-    return typography === before ? {} : { typography, bold: typography.weight >= 700 };
-  });
+      return typography === before ? {} : { typography, bold: typography.weight >= 700 };
+    },
+    merge,
+  );
 }

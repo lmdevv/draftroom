@@ -4,10 +4,12 @@ import {
   ownFillUse,
   parseOpaqueCssColor,
   replaceSelectionColor,
+  replaceSelectionColorOpacity,
   selectionColorScope,
   type Color,
   type ColorToken,
   type Layer,
+  type LayerId,
   type SelectionColorEntry,
 } from "@draftroom/core";
 import { ColorSwatchButton, useOpenColor } from "./color-panel.tsx";
@@ -21,14 +23,26 @@ function parseColorInput(raw: string): Color | undefined {
   return parseOpaqueCssColor(raw, { allowBareHex: true });
 }
 
+function parseOpacityPercent(raw: string): number | undefined {
+  const cleaned = raw.trim().replace(/%$/, "").trim();
+
+  if (cleaned === "") return undefined;
+  const value = Number(cleaned);
+
+  if (!Number.isFinite(value)) return undefined;
+
+  return Math.max(0, Math.min(100, value));
+}
+
 /** The uses that the open picker edits, and the name of their row. */
 type HeldColor = { readonly id: string; readonly uses: ReadonlySet<string> };
 
 /**
  * Inspector panel listing every distinct color across a multi-selection or a container
- * with children, along with the number of layers using each color.
+ * with children, along with opacity editing and a count button that selects the layers
+ * using each color.
  *
- * Editing a color updates every matching use inside the selection in one undo step.
+ * Editing a color or opacity updates every matching use inside the selection in one undo step.
  * Token-bound fills in the selection detach from their token via `reconcileTokens` so
  * unselected layers and other pages bound to the same token remain unchanged.
  */
@@ -36,10 +50,12 @@ export function SelectionColorsControls({
   scene,
   roots,
   colorTokens,
+  onSelectLayers,
 }: {
   readonly scene: Scene;
   readonly roots: readonly Layer[];
   readonly colorTokens: readonly ColorToken[] | undefined;
+  readonly onSelectLayers?: (ids: readonly LayerId[]) => void;
 }): ReactElement | null {
   const openId = useOpenColor();
   const [held, setHeld] = useState<HeldColor | null>(null);
@@ -119,6 +135,11 @@ export function SelectionColorsControls({
 
           const tokenLabel = entry.tokenNames.join(", ");
 
+          const opacityPercent =
+            entry.opacity === undefined ? undefined : Math.round(entry.opacity * 100);
+
+          const shownOpacity = opacityPercent === undefined ? "" : String(opacityPercent);
+
           return (
             <div
               className="selection-color-row"
@@ -170,9 +191,48 @@ export function SelectionColorsControls({
                   </span>
                 ) : null}
               </div>
-              <span className="selection-color-count" title={countTitle}>
+              <label
+                className="selection-color-opacity"
+                title={opacityPercent === undefined ? "Mixed" : "Opacity"}
+              >
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  aria-label={"Selection color opacity " + display}
+                  key={"opacity-" + entry.color.toLowerCase() + "-" + shownOpacity}
+                  placeholder={opacityPercent === undefined ? "–" : undefined}
+                  defaultValue={shownOpacity}
+                  onKeyDown={(event) => {
+                    if (event.key === "Escape") event.currentTarget.value = shownOpacity;
+
+                    if (event.key === "Enter" || event.key === "Escape") {
+                      event.preventDefault();
+                      event.currentTarget.blur();
+                    }
+                  }}
+                  onBlur={(event) => {
+                    const parsed = parseOpacityPercent(event.currentTarget.value);
+
+                    if (parsed !== undefined && parsed !== opacityPercent) {
+                      dispatchEdits(
+                        replaceSelectionColorOpacity(scope, entry.color, parsed / 100, entry.uses),
+                      );
+                    } else {
+                      event.currentTarget.value = shownOpacity;
+                    }
+                  }}
+                />
+                <span aria-hidden="true">%</span>
+              </label>
+              <button
+                type="button"
+                className="selection-color-count"
+                title={"Select " + countTitle}
+                aria-label={"Select " + countTitle + " using " + display}
+                onClick={() => onSelectLayers?.(entry.layerIds)}
+              >
                 {entry.layerCount}
-              </span>
+              </button>
             </div>
           );
         })}
