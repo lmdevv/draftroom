@@ -1,5 +1,91 @@
+.layer-tree {
+  position: relative;
+  width: max-content;
+  min-width: 100%;
+}
+
 .row {
   position: relative;
+  width: 100%;
+  min-width: max-content;
+}
+
+.row .item {
+  flex: 1 0 auto;
+  min-width: max-content;
+}
+
+.row .item .layer-label {
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+  flex-shrink: 0;
+}
+
+.row .item .layer-icon-absolute {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  overflow: visible;
+  color: #52525e;
+}
+
+.row .item .layer-icon-absolute.component-icon {
+  color: var(--accent);
+}
+
+.row .item .layer-icon-absolute.instance-icon {
+  color: var(--instance-accent);
+}
+
+.row.chosen .item .layer-icon-absolute {
+  color: inherit;
+}
+
+.row .absolute-brackets {
+  position: absolute;
+  inset: -3px;
+  width: 20px !important;
+  height: 20px !important;
+  pointer-events: none;
+  color: currentColor;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.row-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: auto;
+  position: sticky;
+  right: 0;
+  border-radius: 6px;
+  pointer-events: none;
+}
+
+.row-actions[data-visible="true"] {
+  background: white;
+  pointer-events: auto;
+}
+
+.row:hover .row-actions,
+.row:focus-within .row-actions {
+  background: var(--soft);
+  pointer-events: auto;
+}
+
+.row.chosen .row-actions[data-visible="true"],
+.row.chosen:hover .row-actions,
+.row.chosen:focus-within .row-actions {
+  background: #eeeaff;
+  pointer-events: auto;
 }
 
 .item[draggable="true"] {
@@ -64,6 +150,7 @@
   font-weight: 500;
   position: sticky;
   bottom: 8px;
+  left: 0;
 }
 
 .drop-root.drop-target {
@@ -87,7 +174,7 @@
   align-items: center;
   gap: 7px;
   height: 26px;
-  min-width: 0;
+  min-width: 120px;
 }
 
 .row-name-input {

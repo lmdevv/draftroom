@@ -210,9 +210,12 @@ h2 {
   margin-bottom: 15px;
 }
 .layers-bar {
+  position: sticky;
+  left: 0;
   display: flex;
   align-items: center;
-  margin: 0 9px;
+  margin: 0 -8px;
+  padding: 0 17px;
   height: 53px;
   gap: 2px;
 }

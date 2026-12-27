@@ -6,10 +6,13 @@ import "./frame-controls.css";
 import "./layer-tree.css";
 import {
   memo,
+  useEffect,
   useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
   useState,
   type DragEvent,
-  type ReactNode,
   type RefObject,
   type Ref,
 } from "react";
@@ -34,7 +37,6 @@ import {
   MessageCircle,
   MousePointer2,
   PenTool,
-  Pin as PinIcon,
   Rows2,
   Sparkles,
   Square,
@@ -105,6 +107,17 @@ import type { SizeFieldValue } from "./number-entry.ts";
 import { canMoveToCanvas, LAYER_INDENT, resolveRowDrop, type RowDrop } from "./row-drop.ts";
 import { nextRenameTarget, RowName } from "./row-name.tsx";
 import { isNudgeDistance, type NudgeSettings } from "./nudge.ts";
+import {
+  firstVisibleSelectedRow,
+  flattenLayerTree,
+  horizontalRevealScrollLeft,
+  LAYER_ROW_HEIGHT,
+  LAYER_VIRTUAL_THRESHOLD,
+  verticalRevealScrollTop,
+  visibleLayerWindow,
+  type FlatLayerRow,
+  type LayerRowWindow,
+} from "./layer-list.ts";
 
 const icons = {
   Frame,
@@ -184,6 +197,7 @@ type LayerProps = {
   openFolds: (ids: readonly LayerId[]) => void;
   scene: Scene;
   selected: ReadonlySet<LayerId>;
+  marqueeActive?: boolean;
   select: (layer: Layer, click: RowClick) => void;
   reparent: (ids: ReadonlySet<LayerId>, parent: LayerId | null, before?: LayerId | null) => void;
   renamingId: LayerId | null;
@@ -215,11 +229,52 @@ function rowIcon(layer: Layer) {
   return stackIcons.get(layer.layout?.direction) ?? icons[layer.kind];
 }
 
+function LayerIcon({
+  icon: Icon,
+  className,
+  absolute,
+}: {
+  readonly icon: typeof Frame;
+  readonly className: string | undefined;
+  readonly absolute: boolean;
+}) {
+  if (!absolute) return <Icon className={className} aria-hidden="true" />;
+
+  return (
+    <span
+      className={"layer-icon-absolute" + (className !== undefined ? " " + className : "")}
+      title="Absolute position"
+    >
+      <Icon className={className} aria-hidden="true" />
+      <svg
+        className="absolute-brackets"
+        viewBox="0 0 20 20"
+        fill="none"
+        role="img"
+        aria-label="Absolute position"
+      >
+        <path d="M1.25 5.25V1.25h4M14.75 1.25h4v4M18.75 14.75v4h-4M5.25 18.75h-4v-4" />
+      </svg>
+    </span>
+  );
+}
+
+function sameSelectionIds(a: ReadonlySet<LayerId>, b: ReadonlySet<LayerId>): boolean {
+  if (a.size !== b.size) return false;
+
+  for (const id of a) {
+    if (!b.has(id)) return false;
+  }
+
+  return true;
+}
+
 /** Drag state is local to the tree. External transfers cannot move document layers. */
 export const Layers = memo(function Layers({
   readOnly = false,
   scene,
   selected,
+  marqueeActive = false,
   select,
   reparent,
   folded,
@@ -231,8 +286,208 @@ export const Layers = memo(function Layers({
   openMenu,
 }: LayerProps) {
   const containsSelection = foldedSelection(scene, selected, folded);
+  const flat = useMemo(() => flattenLayerTree(scene, folded), [scene, folded]);
+  const { rows, indexById, minContentWidth } = flat;
+  const treeRef = useRef<HTMLDivElement>(null);
+  const pointerInteractingRef = useRef(false);
+  const prevSelectionRef = useRef<ReadonlySet<LayerId>>(selected);
+  const pendingRevealRef = useRef<LayerId | null>(null);
   const [dragging, setDragging] = useState<ReadonlySet<LayerId> | null>(null);
   const [target, setTarget] = useState<ActiveDrop | undefined>(undefined);
+
+  const [windowSlice, setWindowSlice] = useState<LayerRowWindow>(() => ({
+    start: 0,
+    end: Math.min(rows.length, LAYER_VIRTUAL_THRESHOLD),
+    virtualized: rows.length >= LAYER_VIRTUAL_THRESHOLD,
+  }));
+
+  useEffect(() => {
+    function onPointerDown(event: PointerEvent) {
+      pointerInteractingRef.current =
+        event.target instanceof Node && treeRef.current?.contains(event.target) === true;
+    }
+
+    function onKeyDown() {
+      pointerInteractingRef.current = false;
+    }
+
+    window.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("keydown", onKeyDown, true);
+
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, []);
+
+  useLayoutEffect(() => {
+    const treeEl = treeRef.current;
+    const scroller = treeEl?.closest<HTMLElement>(".left-panel") ?? null;
+
+    function syncWindow() {
+      const el = treeRef.current;
+      const container = el?.closest<HTMLElement>(".left-panel") ?? null;
+
+      const next =
+        el === null || container === null
+          ? { start: 0, end: rows.length, virtualized: false }
+          : visibleLayerWindow(
+              rows.length,
+              container.scrollTop,
+              container.clientHeight,
+              el.offsetTop,
+            );
+
+      setWindowSlice((current) =>
+        current.start === next.start &&
+        current.end === next.end &&
+        current.virtualized === next.virtualized
+          ? current
+          : next,
+      );
+    }
+
+    syncWindow();
+
+    if (scroller === null) return undefined;
+
+    scroller.addEventListener("scroll", syncWindow, { passive: true });
+    const observer = new ResizeObserver(syncWindow);
+    observer.observe(scroller);
+
+    return () => {
+      scroller.removeEventListener("scroll", syncWindow);
+      observer.disconnect();
+    };
+  }, [rows.length]);
+
+  const virtualized = windowSlice.virtualized && rows.length >= LAYER_VIRTUAL_THRESHOLD;
+  const start = virtualized ? Math.min(windowSlice.start, rows.length) : 0;
+  const end = virtualized ? Math.min(windowSlice.end, rows.length) : rows.length;
+
+  useLayoutEffect(() => {
+    if (!marqueeActive) {
+      const selectionChanged = !sameSelectionIds(prevSelectionRef.current, selected);
+
+      if (selectionChanged) {
+        prevSelectionRef.current = new Set(selected);
+
+        if (dragging === null && !pointerInteractingRef.current) {
+          pendingRevealRef.current =
+            firstVisibleSelectedRow(rows, selected) ?? selected.values().next().value ?? null;
+        } else {
+          pendingRevealRef.current = null;
+        }
+      }
+    }
+
+    const treeEl = treeRef.current;
+    const scroller = treeEl?.closest<HTMLElement>(".left-panel") ?? null;
+
+    if (
+      treeEl === null ||
+      scroller === null ||
+      scroller.clientWidth <= 0 ||
+      scroller.clientHeight <= 0
+    )
+      return;
+
+    // Ensure an inline-renamed row is mounted even when virtualized far offscreen.
+    if (renamingId !== null) {
+      const renameIndex = indexById.get(renamingId);
+
+      if (renameIndex !== undefined && (renameIndex < start || renameIndex >= end)) {
+        const nextTop = verticalRevealScrollTop({
+          rowTop: treeEl.offsetTop + renameIndex * LAYER_ROW_HEIGHT,
+          rowHeight: LAYER_ROW_HEIGHT,
+          scrollTop: scroller.scrollTop,
+          viewportHeight: scroller.clientHeight,
+        });
+
+        if (nextTop !== null) scroller.scrollTop = nextTop;
+
+        const nextWindow = visibleLayerWindow(
+          rows.length,
+          scroller.scrollTop,
+          scroller.clientHeight,
+          treeEl.offsetTop,
+        );
+
+        setWindowSlice((current) =>
+          current.start === nextWindow.start &&
+          current.end === nextWindow.end &&
+          current.virtualized === nextWindow.virtualized
+            ? current
+            : nextWindow,
+        );
+      }
+    }
+
+    if (dragging !== null || marqueeActive) return;
+
+    const targetId = pendingRevealRef.current;
+
+    if (targetId === null) return;
+
+    if (!scene.byId.has(targetId)) {
+      pendingRevealRef.current = null;
+
+      return;
+    }
+
+    const rowIndex = indexById.get(targetId);
+
+    // Wait for `fold({ kind: "reveal" })` to open any folded ancestor before scrolling.
+    if (rowIndex === undefined) return;
+
+    const nextTop = verticalRevealScrollTop({
+      rowTop: treeEl.offsetTop + rowIndex * LAYER_ROW_HEIGHT,
+      rowHeight: LAYER_ROW_HEIGHT,
+      scrollTop: scroller.scrollTop,
+      viewportHeight: scroller.clientHeight,
+    });
+
+    if (nextTop !== null) scroller.scrollTop = nextTop;
+
+    if (rowIndex < start || rowIndex >= end) {
+      const nextWindow = visibleLayerWindow(
+        rows.length,
+        scroller.scrollTop,
+        scroller.clientHeight,
+        treeEl.offsetTop,
+      );
+
+      setWindowSlice((current) =>
+        current.start === nextWindow.start &&
+        current.end === nextWindow.end &&
+        current.virtualized === nextWindow.virtualized
+          ? current
+          : nextWindow,
+      );
+
+      return;
+    }
+
+    const labelEl = treeEl.querySelector<HTMLElement>(
+      '[data-row="' + CSS.escape(targetId) + '"] .layer-label',
+    );
+
+    if (labelEl === null) return;
+
+    const scrollerRect = scroller.getBoundingClientRect();
+    const labelRect = labelEl.getBoundingClientRect();
+
+    const nextLeft = horizontalRevealScrollLeft({
+      nameLeft: labelRect.left - scrollerRect.left + scroller.scrollLeft,
+      nameRight: labelRect.right - scrollerRect.left + scroller.scrollLeft,
+      scrollLeft: scroller.scrollLeft,
+      viewportWidth: scroller.clientWidth,
+      maxScrollLeft: Math.max(0, scroller.scrollWidth - scroller.clientWidth),
+    });
+
+    if (nextLeft !== null) scroller.scrollLeft = nextLeft;
+    pendingRevealRef.current = null;
+  }, [dragging, end, indexById, marqueeActive, renamingId, rows, scene, selected, start]);
 
   function endDrag() {
     setDragging(null);
@@ -344,165 +599,190 @@ export const Layers = memo(function Layers({
     };
   }
 
-  function branch(parent: LayerId | null, depth: number, ancestorBlocked: boolean): ReactNode {
-    return scene.children.get(parent)?.map((layer) => {
-      const { id, hidden, locked } = layer;
+  function renderRow(row: FlatLayerRow) {
+    const { layer, depth, blockedBranch, hasChildren, closed, absolute } = row;
+    const { id, hidden, locked } = layer;
+    const Icon = rowIcon(layer);
+    const isRenaming = !readOnly && !blockedBranch && renamingId === id;
+    const isDragging = dragging?.has(id) === true;
+    const activeDrop = target?.kind === "row" && target.row === id ? target.drop : undefined;
+    const edge = activeDrop?.indicator;
+    const isDropTarget = edge === "inside";
 
-      const Icon = rowIcon(layer);
+    const iconClass = layer.instanceOf
+      ? "instance-icon"
+      : layer.componentId || layer.variantOf
+        ? "component-icon"
+        : undefined;
 
-      const closed = folded.has(id);
-      const blockedBranch = ancestorBlocked || locked || hidden;
-      const isRenaming = !readOnly && !blockedBranch && renamingId === id;
-      const isDragging = dragging?.has(id) === true;
-      const activeDrop = target?.kind === "row" && target.row === id ? target.drop : undefined;
-      const edge = activeDrop?.indicator;
-      const isDropTarget = edge === "inside";
-
-      const iconClass = layer.instanceOf
-        ? "instance-icon"
-        : layer.componentId || layer.variantOf
-          ? "component-icon"
-          : undefined;
-
-      return (
-        <div key={id}>
+    return (
+      <div
+        key={id}
+        className={"row" + (selected.has(id) ? " chosen" : "")}
+        style={{ paddingLeft: depth * LAYER_INDENT + 5 }}
+        {...(readOnly || renamingId !== null ? {} : rowDropEvents(id, depth))}
+      >
+        {activeDrop !== undefined && activeDrop.indicator !== "inside" ? (
           <div
-            className={"row" + (selected.has(id) ? " chosen" : "")}
-            style={{ paddingLeft: depth * LAYER_INDENT + 5 }}
-            {...(readOnly || renamingId !== null ? {} : rowDropEvents(id, depth))}
+            className="drop-line"
+            aria-hidden="true"
+            data-edge={activeDrop.indicator}
+            data-depth={activeDrop.depth}
+            style={{ left: activeDrop.depth * LAYER_INDENT + 27 }}
+          />
+        ) : null}
+        {hasChildren ? (
+          <button
+            aria-expanded={!closed}
+            aria-label={closed ? "Expand" : "Collapse"}
+            onClick={() => toggleFold(id)}
           >
-            {activeDrop !== undefined && activeDrop.indicator !== "inside" ? (
-              <div
-                className="drop-line"
-                aria-hidden="true"
-                data-edge={activeDrop.indicator}
-                data-depth={activeDrop.depth}
-                style={{ left: activeDrop.depth * LAYER_INDENT + 27 }}
-              />
-            ) : null}
-            {scene.children.has(id) ? (
-              <button
-                aria-expanded={!closed}
-                aria-label={closed ? "Expand" : "Collapse"}
-                onClick={() => toggleFold(id)}
-              >
-                {closed ? <ChevronRight /> : <ChevronDown />}
-              </button>
-            ) : (
-              <span className="spacer" />
-            )}
-            {isRenaming ? (
-              <div className="item renaming" data-row={id}>
-                <Icon className={iconClass} />
-                <RowName
-                  key={id}
-                  layer={layer}
-                  onFinish={stopRename}
-                  onStep={(step) => {
-                    const next = nextRenameTarget(scene, folded, id, step);
+            {closed ? <ChevronRight /> : <ChevronDown />}
+          </button>
+        ) : (
+          <span className="spacer" />
+        )}
+        {isRenaming ? (
+          <div className="item renaming" data-row={id}>
+            <LayerIcon icon={Icon} className={iconClass} absolute={absolute} />
+            <RowName
+              key={id}
+              layer={layer}
+              onFinish={stopRename}
+              onStep={(step) => {
+                const next = nextRenameTarget(scene, folded, id, step);
 
-                    if (next === null) stopRename();
-                    else startRename(next);
-                  }}
-                />
-              </div>
-            ) : (
-              <button
-                className={
-                  "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
-                }
-                aria-pressed={selected.has(id)}
-                data-row={id}
-                title={containsSelection.has(id) ? "Contains selection" : undefined}
-                draggable={!readOnly && !blockedBranch && renamingId === null}
-                data-edge={edge}
-                data-dragging={isDragging ? "true" : undefined}
-                data-drop-target={isDropTarget ? "true" : undefined}
-                onClick={(e) =>
-                  select(layer, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "only")
-                }
-                onDoubleClick={(e) => {
-                  if (
-                    !readOnly &&
-                    !blockedBranch &&
-                    !e.shiftKey &&
-                    !e.metaKey &&
-                    !e.ctrlKey &&
-                    !e.altKey
-                  )
-                    startRename(id);
-                }}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-
-                  if (!selected.has(id)) select(layer, "only");
-                  openMenu({ x: event.clientX, y: event.clientY });
-                }}
-                onDragStart={(e) => {
-                  if (readOnly || blockedBranch || renamingId !== null) {
-                    e.preventDefault();
-
-                    return;
-                  }
-
-                  e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData("text/plain", id);
-
-                  if (selected.has(id)) {
-                    // A row inside another selected layer moves with that layer, as on the canvas.
-                    setDragging(
-                      new Set(
-                        editableRoots([...scene.byId.values()], selected).map((item) => item.id),
-                      ),
-                    );
-                  } else {
-                    select(layer, "only");
-                    setDragging(new Set([id]));
-                  }
-                }}
-                onDragEnd={endDrag}
-                style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
-              >
-                <Icon className={iconClass} />
-                <span>{layer.name}</span>
-                {containsSelection.has(id) ? (
-                  <span className="selection-dot" aria-hidden="true" />
-                ) : null}
-                {layer.pins != null ? (
-                  <span className="pin" title="Absolute position">
-                    <PinIcon aria-hidden="true" />
-                  </span>
-                ) : null}
-              </button>
-            )}
-            {readOnly ? null : (
-              <>
-                <button
-                  className={locked ? "" : "hover"}
-                  aria-label={locked ? "Unlock" : "Lock"}
-                  onClick={() => update(id, { locked: !locked })}
-                >
-                  {locked ? <Lock /> : <LockOpen />}
-                </button>
-                <button
-                  className={hidden ? "" : "hover"}
-                  aria-label={hidden ? "Show" : "Hide"}
-                  onClick={() => update(id, { hidden: !hidden })}
-                >
-                  {hidden ? <EyeOff /> : <Eye />}
-                </button>
-              </>
-            )}
+                if (next === null) stopRename();
+                else startRename(next);
+              }}
+            />
           </div>
-          {closed ? null : branch(id, depth + 1, blockedBranch)}
-        </div>
-      );
-    });
+        ) : (
+          <button
+            className={
+              "item" + (isDragging ? " dragging" : "") + (isDropTarget ? " drop-target" : "")
+            }
+            aria-label={layer.name}
+            aria-pressed={selected.has(id)}
+            data-row={id}
+            title={containsSelection.has(id) ? "Contains selection" : undefined}
+            draggable={!readOnly && !blockedBranch && renamingId === null}
+            data-edge={edge}
+            data-dragging={isDragging ? "true" : undefined}
+            data-drop-target={isDropTarget ? "true" : undefined}
+            onClick={(e) =>
+              select(layer, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "only")
+            }
+            onDoubleClick={(e) => {
+              if (
+                !readOnly &&
+                !blockedBranch &&
+                !e.shiftKey &&
+                !e.metaKey &&
+                !e.ctrlKey &&
+                !e.altKey
+              )
+                startRename(id);
+            }}
+            onContextMenu={(event) => {
+              event.preventDefault();
+
+              if (!selected.has(id)) select(layer, "only");
+              openMenu({ x: event.clientX, y: event.clientY });
+            }}
+            onDragStart={(e) => {
+              if (readOnly || blockedBranch || renamingId !== null) {
+                e.preventDefault();
+
+                return;
+              }
+
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", id);
+
+              if (selected.has(id)) {
+                // A row inside another selected layer moves with that layer, as on the canvas.
+                setDragging(
+                  new Set(editableRoots([...scene.byId.values()], selected).map((item) => item.id)),
+                );
+              } else {
+                select(layer, "only");
+                setDragging(new Set([id]));
+              }
+            }}
+            onDragEnd={endDrag}
+            style={{ opacity: hidden || isDragging ? 0.45 : 1 }}
+          >
+            <LayerIcon icon={Icon} className={iconClass} absolute={absolute} />
+            <span className="layer-label">{layer.name}</span>
+            {containsSelection.has(id) ? (
+              <span className="selection-dot" aria-hidden="true" />
+            ) : null}
+          </button>
+        )}
+        {readOnly ? null : (
+          <span className="row-actions" data-visible={locked || hidden ? "true" : undefined}>
+            <button
+              className={locked ? "" : "hover"}
+              aria-label={locked ? "Unlock" : "Lock"}
+              onClick={() => update(id, { locked: !locked })}
+            >
+              {locked ? <Lock /> : <LockOpen />}
+            </button>
+            <button
+              className={hidden ? "" : "hover"}
+              aria-label={hidden ? "Show" : "Hide"}
+              onClick={() => update(id, { hidden: !hidden })}
+            >
+              {hidden ? <EyeOff /> : <Eye />}
+            </button>
+          </span>
+        )}
+      </div>
+    );
   }
 
+  const visibleRows = rows.slice(start, end);
+  const topSpacer = virtualized ? start * LAYER_ROW_HEIGHT : 0;
+  const bottomSpacer = virtualized ? Math.max(0, rows.length - end) * LAYER_ROW_HEIGHT : 0;
+
+  const pinnedDraggedRows =
+    virtualized && dragging !== null
+      ? [...dragging].flatMap((dragId) => {
+          const index = indexById.get(dragId);
+
+          if (index === undefined || (index >= start && index < end)) return [];
+          const row = rows[index];
+
+          return row === undefined ? [] : [{ index, row }];
+        })
+      : [];
+
   return (
-    <>
-      {branch(null, 0, false)}
+    <div
+      ref={treeRef}
+      className="layer-tree"
+      data-virtualized={virtualized ? "true" : undefined}
+      style={virtualized ? { minWidth: minContentWidth } : undefined}
+    >
+      {topSpacer > 0 ? <div aria-hidden="true" style={{ height: topSpacer }} /> : null}
+      {visibleRows.map(renderRow)}
+      {bottomSpacer > 0 ? <div aria-hidden="true" style={{ height: bottomSpacer }} /> : null}
+      {pinnedDraggedRows.map(({ index, row }) => (
+        <div
+          key={"pinned-" + row.layer.id}
+          aria-hidden="true"
+          style={{
+            position: "absolute",
+            top: index * LAYER_ROW_HEIGHT,
+            left: 0,
+            opacity: 0,
+            pointerEvents: "none",
+          }}
+        >
+          {renderRow(row)}
+        </div>
+      ))}
       {dragging !== null && canMoveToCanvas(scene, dragging) ? (
         <div
           className={"drop-root" + (target?.kind === "root" ? " drop-target" : "")}
@@ -513,7 +793,7 @@ export const Layers = memo(function Layers({
           Move to canvas
         </div>
       ) : null}
-    </>
+    </div>
   );
 });
 
