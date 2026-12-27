@@ -2,6 +2,7 @@ import { Effect, Equal, Predicate, Schema, Struct } from "effect";
 import { settleFitted, settlePlaced, unmeasured, updateLayers, type Shown } from "./resize.ts";
 import { nameFromText } from "./text-names.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
+import { checkSheet } from "./checked-sheet.ts";
 import { detachRemovedFill } from "./token-links.ts";
 import {
   documentSchema,
@@ -1575,8 +1576,7 @@ function run(doc: Sheet, command: Command, shown: Shown): Sheet {
 
 export const commit = Effect.fnUntraced(function* (doc: Sheet, command: Command, shown?: Shown) {
   const next = apply(doc, command, shown);
-
-  const checked = yield* Schema.decodeEffect(documentSchema)(next);
+  const checked = yield* checkSheet(next);
 
   return next === doc ? doc : checked;
 });
