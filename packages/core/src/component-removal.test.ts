@@ -3,19 +3,33 @@ import { Effect } from "effect";
 import {
   activePage,
   apply,
+  applyPatch,
+  buildUndoPatch,
+  captureUndoEntry,
+  changeColorToken,
   changeComponent,
   changePage,
+  ClientId,
+  ColorTokenId,
+  designToReplica,
+  diffReplica,
   fromSheet,
   isDesign,
+  isInstanceModified,
   LayerId,
   newLayer,
+  normalizeReplica,
+  OperationSeq,
   PageId,
   readDesign,
+  ServerSeq,
   withSheet,
   writeDesign,
   type Command,
   type DesignFile,
   type Layer,
+  type RegisterDelta,
+  type SyncPatch,
 } from "./index.ts";
 
 const card = LayerId.make("card");
@@ -219,5 +233,196 @@ it.effect("keeps overrides of a frame in a variant that was a component for a wh
     file = yield* changeComponent(file, { kind: "promote", id: copy });
     file = yield* changeComponent(file, { kind: "demote", id: copy });
     assert.equal(slotOf(file, hovered, box).opacity, 0.3);
+  }),
+);
+
+const ann = ClientId.make("ann");
+
+const bob = ClientId.make("bob");
+
+/** A shared room, where every edit is one numbered patch. */
+function openRoom(design: DesignFile) {
+  let replica = designToReplica(design);
+  let seq = 0;
+
+  function send(patch: SyncPatch) {
+    replica = applyPatch(replica, patch, ServerSeq.make(seq));
+  }
+
+  function next(clientId: ClientId) {
+    seq += 1;
+
+    return { clientId, seq: OperationSeq.make(seq) };
+  }
+
+  return {
+    design: () => normalizeReplica(replica),
+    /** Returns what this person can undo. */
+    edit: (person: ClientId, to: DesignFile) => {
+      const patch = diffReplica(replica, to, next(person));
+      const undo = captureUndoEntry(replica, patch);
+      send(patch);
+
+      return undo;
+    },
+    /** Returns what this person can redo. */
+    undo: (person: ClientId, deltas: readonly RegisterDelta[]) => {
+      const { patch, inverse } = buildUndoPatch(replica, deltas, next(person));
+      send(patch);
+
+      return inverse;
+    },
+  };
+}
+
+const unlinks = [
+  ["deleting a component", { kind: "demote", id: card }],
+  ["detaching an instance", { kind: "detach", id: plain }],
+] as const;
+
+for (const [name, command] of unlinks)
+  it.effect("undo of " + name + " links the instance again with what someone else typed", () =>
+    Effect.gen(function* () {
+      const base = yield* changeComponent(yield* start, {
+        kind: "override",
+        id: plain,
+        slot: title,
+        value: { text: "Before", opacity: 0.4 },
+      });
+
+      const room = openRoom(changePage(base, { kind: "select", id: away }));
+      const undo = room.edit(ann, yield* changeComponent(room.design(), command));
+      assert.isUndefined(find(room.design(), plain).instanceOf);
+
+      const typed = slotOf(room.design(), plain, title).id;
+
+      const onAway = () => changePage(room.design(), { kind: "select", id: away });
+      room.edit(bob, change(onAway(), typed, { text: "Typed by Bob" }));
+      room.edit(bob, change(onAway(), plain, { x: 70, fill: "#ff0000" }));
+
+      const redo = room.undo(ann, undo);
+      const undone = room.design();
+      assert.isTrue(isDesign(undone));
+      assert.isDefined(find(undone, plain).instanceOf);
+      assert.equal(slotOf(undone, plain, title).text, "Typed by Bob");
+      assert.equal(slotOf(undone, plain, title).opacity, 0.4);
+      assert.equal(find(undone, plain).fill, "#ff0000");
+      assert.equal(find(undone, plain).x, 70);
+      assert.isFalse(isInstanceModified(find(undone, other)));
+
+      // The main component drives everything that nobody changed.
+      const main = change(changePage(undone, { kind: "select", id: home }), title, {
+        text: "New title",
+        fontSize: 33,
+      });
+
+      room.edit(bob, main);
+      assert.equal(slotOf(room.design(), plain, title).text, "Typed by Bob");
+      assert.equal(slotOf(room.design(), plain, title).fontSize, 33);
+      assert.equal(slotOf(room.design(), other, title).text, "New title");
+
+      const again = room.undo(ann, redo);
+      assert.isUndefined(find(room.design(), plain).instanceOf);
+      assert.equal(slotOf(room.design(), plain, title).text, "Typed by Bob");
+
+      room.undo(ann, again);
+      assert.isDefined(find(room.design(), plain).instanceOf);
+      assert.equal(slotOf(room.design(), plain, title).text, "Typed by Bob");
+      assert.equal(slotOf(room.design(), other, title).text, "New title");
+    }),
+  );
+
+it.effect("undo leaves an instance independent when it cannot hold what someone else did", () =>
+  Effect.gen(function* () {
+    const room = openRoom(changePage(yield* start, { kind: "select", id: away }));
+
+    const undo = room.edit(
+      ann,
+      yield* changeComponent(room.design(), { kind: "demote", id: card }),
+    );
+
+    const onAway = () => changePage(room.design(), { kind: "select", id: away });
+    const added = { ...layer(LayerId.make("added"), "Text", plain), text: "Bob's note" };
+    room.edit(bob, edit(onAway(), { kind: "add", layers: [added] }));
+    room.edit(bob, change(onAway(), slotOf(room.design(), other, title).id, { x: 44 }));
+
+    const before = room.design();
+    room.undo(ann, undo);
+    const undone = room.design();
+    assert.isTrue(isDesign(undone));
+    assert.isDefined(find(undone, card).componentId);
+    assert.isDefined(find(undone, hovered).instanceOf);
+
+    for (const id of [plain, other]) {
+      assert.isUndefined(find(undone, id).instanceOf);
+
+      const branch = (file: DesignFile) =>
+        file.pages[1]?.layers.filter((item) => item.id.startsWith(id));
+
+      assert.deepEqual(branch(undone), branch(before));
+    }
+
+    assert.equal(find(undone, added.id).parent, plain);
+    assert.equal(slotOf(undone, other, title).x, 44);
+  }),
+);
+
+it.effect("undo does not take a changed token for an edit of the instance", () =>
+  Effect.gen(function* () {
+    const ink = ColorTokenId.make("ink");
+
+    const colored = change(yield* start, title, { fill: "#112233" });
+
+    const linked = yield* changeColorToken(colored, {
+      kind: "create",
+      id: ink,
+      name: "Ink",
+      layerId: title,
+    });
+
+    const room = openRoom(linked);
+
+    const undo = room.edit(
+      ann,
+      yield* changeComponent(room.design(), { kind: "demote", id: card }),
+    );
+
+    room.edit(
+      bob,
+      yield* changeColorToken(room.design(), {
+        kind: "edit",
+        id: ink,
+        name: "Ink",
+        value: "#aabbcc",
+      }),
+    );
+    room.undo(ann, undo);
+    assert.isDefined(find(room.design(), plain).instanceOf);
+    assert.isFalse(isInstanceModified(find(room.design(), plain)));
+    assert.equal(slotOf(room.design(), plain, title).fill, "#aabbcc");
+  }),
+);
+
+it.effect("undo links a text again that took its name from the words someone typed", () =>
+  Effect.gen(function* () {
+    const named = change(yield* start, title, { name: "Title" });
+    const room = openRoom(changePage(named, { kind: "select", id: away }));
+
+    const undo = room.edit(
+      ann,
+      yield* changeComponent(room.design(), { kind: "demote", id: card }),
+    );
+
+    const { id } = slotOf(room.design(), plain, title);
+
+    room.edit(
+      bob,
+      change(changePage(room.design(), { kind: "select", id: away }), id, { text: "Hello" }),
+    );
+
+    assert.equal(find(room.design(), id).name, "Hello");
+    room.undo(ann, undo);
+    assert.isDefined(find(room.design(), plain).instanceOf);
+    assert.equal(find(room.design(), id).text, "Hello");
   }),
 );

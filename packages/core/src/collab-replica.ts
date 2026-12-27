@@ -13,6 +13,7 @@ import {
   undoFillDelta,
   type FillDelta,
 } from "./collab-fills.ts";
+import { planRelinks, type Relink, type RelinkPlan } from "./collab-relink.ts";
 import { dropImpossibleOverrides, propagateComponents, validComponents } from "./components.ts";
 import {
   canSize,
@@ -3392,6 +3393,8 @@ export type RegisterDelta =
       readonly field: LayerFieldSet["field"];
       readonly expected: LayerFieldSet | null;
       readonly restore: LayerFieldSet | null;
+      /** The layer right after it lost its component link, for an undo that links it again. */
+      readonly shown?: LayerRecord;
     }
   | {
       readonly kind: "layer.override";
@@ -3506,10 +3509,42 @@ export function mergeUndoEntries(
   return [...merged.values()];
 }
 
+type FieldDelta = Extract<RegisterDelta, { kind: "layer.field" }>;
+
+/** This undo delta makes an ordinary layer part of an instance. */
+function linksAgain(delta: RegisterDelta): delta is FieldDelta {
+  return (
+    delta.kind === "layer.field" &&
+    (delta.field === "instanceOf" || delta.field === "sourceNodeId") &&
+    delta.expected === null &&
+    delta.restore !== null
+  );
+}
+
+/** Remember how layers looked when they lost their link, to recognize later changes to them. */
+function withShownLayers(
+  before: Replica,
+  patch: SyncPatch,
+  deltas: readonly RegisterDelta[],
+): readonly RegisterDelta[] {
+  if (!deltas.some(linksAgain)) return deltas;
+  const { layers } = applyPatch(before, patch);
+
+  return deltas.map((delta) => {
+    const shown = linksAgain(delta) ? layers[delta.id] : undefined;
+
+    return shown === undefined ? delta : { ...delta, shown };
+  });
+}
+
 /**
  * Capture the per-register undo deltas for a local `SyncPatch` applied to `before`.
  */
 export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly RegisterDelta[] {
+  return withShownLayers(before, patch, captureDeltas(before, patch));
+}
+
+function captureDeltas(before: Replica, patch: SyncPatch): readonly RegisterDelta[] {
   const deltas: RegisterDelta[] = [];
 
   for (const op of patch.ops) {
@@ -4034,10 +4069,91 @@ function buildTokenUndoDelta<Id extends string, Value>(
   return delta satisfies never;
 }
 
+type OverrideDelta = Extract<RegisterDelta, { kind: "layer.override" }>;
+
+function overrideUnchanged(fields: LayerFieldsRecord, delta: OverrideDelta): boolean {
+  const current = readLayerOverrideField(fields, delta.slot, delta.field) ?? null;
+
+  return current === null || delta.expected === null
+    ? current === delta.expected
+    : equalLayerOverrideFieldSet(current, delta.expected);
+}
+
+function planInstanceLinks(current: Replica, deltas: readonly RegisterDelta[]): RelinkPlan {
+  const relinks: Relink[] = [];
+
+  for (const delta of deltas) {
+    if (!linksAgain(delta) || delta.shown === undefined) continue;
+    const { id, restore, shown } = delta;
+
+    if (restore?.field === "instanceOf")
+      relinks.push({ id, link: { kind: "instance", component: restore.value }, shown });
+
+    if (restore?.field === "sourceNodeId")
+      relinks.push({ id, link: { kind: "slot", slot: restore.value }, shown });
+  }
+
+  if (relinks.length === 0) return { independent: new Set(), overrides: new Map() };
+  const alive = new Map<LayerId, boolean>();
+  const mains = new Map<ComponentId, LayerId>();
+  const overrides = new Map<LayerId, OverrideDelta[]>();
+
+  for (const delta of deltas) {
+    if (delta.kind === "layer.alive") alive.set(delta.id, delta.restore);
+
+    if (delta.kind === "layer.override")
+      overrides.set(delta.id, [...(overrides.get(delta.id) ?? []), delta]);
+  }
+
+  const remains = (id: LayerId) => alive.get(id) ?? current.layers[id]?.alive === true;
+
+  for (const { id, fields } of Object.values(current.layers)) {
+    if (fields.componentId !== undefined && remains(id)) mains.set(fields.componentId, id);
+  }
+
+  for (const delta of deltas) {
+    if (delta.kind === "layer.field" && delta.restore?.field === "componentId" && remains(delta.id))
+      mains.set(delta.restore.value, delta.id);
+  }
+
+  return planRelinks(
+    current,
+    relinks,
+    (component) => mains.get(component),
+    (instance) => {
+      let fields = current.layers[instance]?.fields;
+
+      if (fields === undefined) return {};
+
+      for (const delta of overrides.get(instance) ?? []) {
+        if (!overrideUnchanged(fields, delta)) continue;
+
+        fields =
+          delta.restore === null
+            ? unsetLayerOverrideField(fields, delta.slot, delta.field)
+            : writeLayerOverrideField(fields, delta.slot, delta.restore);
+      }
+
+      return fields.overrides ?? {};
+    },
+  );
+}
+
+function changesContent(delta: RegisterDelta): delta is FieldDelta | OverrideDelta | FillDelta {
+  return (
+    delta.kind === "layer.field" ||
+    delta.kind === "layer.override" ||
+    delta.kind === "layer.fill.alive" ||
+    delta.kind === "layer.fill.order" ||
+    delta.kind === "layer.fill.write"
+  );
+}
+
 /**
  * Build an undo/redo `SyncPatch` that writes back ONLY registers whose current value in
  * `current` still equals the value the local edit wrote (`expected`). Never reverts another
- * collaborator's edit.
+ * collaborator's edit. An instance that is linked to its component again stores such edits as
+ * overrides, or stays independent when it cannot.
  */
 export function buildUndoPatch(
   current: Replica,
@@ -4046,8 +4162,15 @@ export function buildUndoPatch(
 ): UndoPatchResult {
   const ops: PatchOp[] = [];
   const inverse: RegisterDelta[] = [];
+  const links = planInstanceLinks(current, deltas);
 
   for (const delta of deltas) {
+    if (changesContent(delta)) {
+      if (links.independent.has(delta.id)) continue;
+
+      if (delta.kind === "layer.override" && links.overrides.has(delta.id)) continue;
+    }
+
     switch (delta.kind) {
       case "doc.name":
         if (current.name === delta.expected) {
@@ -4541,17 +4664,7 @@ export function buildUndoPatch(
       case "layer.override": {
         const cur = current.layers[delta.id];
 
-        if (cur === undefined) break;
-        const currentField = readLayerOverrideField(cur.fields, delta.slot, delta.field) ?? null;
-
-        const matches =
-          currentField === null && delta.expected === null
-            ? true
-            : currentField !== null &&
-              delta.expected !== null &&
-              equalLayerOverrideFieldSet(currentField, delta.expected);
-
-        if (!matches) break;
+        if (cur === undefined || !overrideUnchanged(cur.fields, delta)) break;
 
         if (delta.restore !== null) {
           ops.push({
@@ -4595,5 +4708,14 @@ export function buildUndoPatch(
     }
   }
 
-  return { patch: { opId, ops }, inverse };
+  for (const [id, overrides] of links.overrides) {
+    const writes: PatchOp[] = [];
+    diffLayerOverrides(id, current.layers[id]?.fields.overrides, overrides, writes);
+    ops.push(...writes);
+    inverse.push(...captureDeltas(current, { opId, ops: writes }));
+  }
+
+  const patch: SyncPatch = { opId, ops };
+
+  return { patch, inverse: withShownLayers(current, patch, inverse) };
 }

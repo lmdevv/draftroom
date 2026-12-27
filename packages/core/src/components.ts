@@ -29,6 +29,7 @@ import {
 import { visibleOutline } from "./outline.ts";
 import type { DesignFile } from "./pages.ts";
 import { visibleStroke } from "./paints.ts";
+import { nameFromText } from "./text-names.ts";
 import { typographyOf } from "./typography.ts";
 
 type Selection = NonNullable<Layer["variantProps"]>;
@@ -1063,6 +1064,82 @@ function capture(
   return result;
 }
 
+/** An instance has these of its own. Everything else on it comes from its main and its overrides. */
+const placedFields = ["name", "x", "y", "rotation", "pins", "gridCell", "locked"] as const;
+
+/** Layer fields that overrides can set. */
+const heldFields = [
+  "text",
+  "runs",
+  "hidden",
+  "opacity",
+  ...paints,
+  ...typeFields,
+  "exports",
+  "border",
+  "radius",
+  "outline",
+  "shadows",
+  "shadowType",
+  "filters",
+  "layout",
+  "numberBindings",
+  "tokenBindings",
+] as const satisfies readonly (keyof Layer)[];
+
+const heldGroupFields = [
+  "hidden",
+  "opacity",
+  "exports",
+  "radius",
+  "numberBindings",
+  "tokenBindings",
+] as const satisfies readonly (keyof Layer)[];
+
+/** Links that no override can hold, such as the one of a width. */
+function otherLinks(layer: Layer) {
+  return [
+    Struct.omit({ ...layer.numberBindings }, slotNumbers),
+    Struct.omit({ ...layer.tokenBindings }, slotLinks),
+  ];
+}
+
+/**
+ * Add the changes made to an independent layer to the overrides it gets when it is linked again.
+ *
+ * @param shown - The layer when it lost its link.
+ * @param now - The same layer after the changes.
+ * @param root - Whether this layer is the instance itself, which has a place of its own.
+ * @returns The overrides, or undefined when an instance cannot hold every change.
+ */
+export function overridesForEdits(
+  shown: Layer,
+  now: Layer,
+  stored: SlotOverrides,
+  root: boolean,
+): SlotOverrides | undefined {
+  // Whoever changed a token did not change the layers that follow it.
+  const current = alignTokens(now, shown);
+
+  const own = [
+    ...(now.group === true ? heldGroupFields : heldFields),
+    ...(root ? placedFields : []),
+    // A text layer that nobody renamed takes its name from its words.
+    ...(now.kind === "Text" && now.name === nameFromText(now.text) ? (["name"] as const) : []),
+  ];
+
+  if (
+    !Equal.equals(
+      Struct.omit(ordinaryLayer(shown), own),
+      Struct.omit(ordinaryLayer(current), own),
+    ) ||
+    !Equal.equals(otherLinks(shown), otherLinks(now))
+  )
+    return undefined;
+
+  return capture(shown, now, undefined, stored);
+}
+
 function resolve(node: Layer, override: SlotOverrides | undefined): Layer {
   if (!override) return node;
 
@@ -1197,14 +1274,8 @@ function cloneInstance(
         ...Struct.omit(ordinaryLayer(layer), ["pins", "gridCell"]),
         ...Struct.pick(instance, [
           "id",
-          "name",
           "parent",
-          "x",
-          "y",
-          "rotation",
-          "pins",
-          "gridCell",
-          "locked",
+          ...placedFields,
           "instanceOf",
           "variantProps",
           "slotId",
