@@ -766,6 +766,12 @@ Files have a menu, a name field in place and a list view with created and edited
 
 In the desktop app, a file keeps its own place on disk, so saving a copy no longer writes over the original. The recovery file of a tab holds all files of its dashboard. They stay protected while the tab joins, reloads in or leaves a room, and the content of a room is never written to it. `desktop.spec.ts` covers a reload, a page crash, an app crash and a room. Changes from about the last 120 ms before a crash can be lost, and unread marks on comments in desktop files are lost on reload.
 
+## Masks, strokes and underlines
+
+PDFs show combined masks and small mask images as the canvas does. Such a mask becomes an image, while the text and paths it covers stay vector and selectable. An image mask can show a faint edge line in a PDF. The opacity of a selection color also fades colored words, and underline opacity keeps each text's color. The stroke order, shadow and text settings work from the keyboard.
+
+In a shared room, every extra style and its switch is a separate value, so two people can change different styles at once. An instance's extra styles are still one value. The room version is 3, which also covers percent sizes and Stretch pins: an older app asks for a reload and keeps its unsent edits. Tests cover [masks](../apps/editor/e2e/other-styles.spec.ts), [strokes and underlines](../apps/editor/e2e/stroke-underline.spec.ts), [selection colors](../apps/editor/e2e/selection-colors.spec.ts) and [rooms](../packages/core/src/collab-styles.test.ts).
+
 ## Next
 
 All 165 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

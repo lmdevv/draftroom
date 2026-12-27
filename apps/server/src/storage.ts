@@ -157,6 +157,8 @@ function validatePatchTargets(replica: Replica, patch: SyncPatch): string | unde
         op.op === "layer.fill.order" ||
         op.op === "layer.fill.set" ||
         op.op === "layer.fill.replace" ||
+        op.op === "layer.style.set" ||
+        op.op === "layer.style.off" ||
         op.op === "layer.parent" ||
         op.op === "layer.order" ||
         op.op === "layer.pageId") &&

@@ -1,5 +1,6 @@
 import { Predicate } from "effect";
 import {
+  activeOtherStyles,
   axis,
   borderInsets,
   edgeVisible,
@@ -24,7 +25,9 @@ import {
   typographyOf,
   underlineCss,
   verticalAlignCss,
+  visibleDecoration,
   visibleStroke,
+  visibleUnderlinePaint,
   type Border,
   type BorderEdge,
   type FillPaint,
@@ -716,20 +719,83 @@ function addOtherStyles(
   node: Layer,
   styleMode: "inline" | "tailwind",
   react: Map<string, string | number>,
+  twStyle: Map<string, string | number>,
   classes: string[],
 ) {
-  if (node.otherStyles === undefined) return;
+  const styles = activeOtherStyles(node.otherStyles, node.otherStylesDisabled) ?? {};
 
-  for (const [property, value] of Object.entries(node.otherStyles)) {
+  for (const [property, value] of Object.entries(styles)) {
     // The canvas wraps text by its own field, which wins over this one.
     if (property === "text-wrap" && value === "nowrap") continue;
 
-    if (styleMode === "tailwind") {
+    if (styleMode === "tailwind" && property === "mask-image" && value.includes("url(")) {
+      // A class cannot hold an embedded picture.
+      twStyle.set(otherStyleReactKey(property), value);
+    } else if (styleMode === "tailwind") {
       classes.push(twArbitrary(property, value));
     } else {
       react.set(otherStyleReactKey(property), value);
     }
   }
+}
+
+/** Add a drawn decoration and, for an underline, the details of the text it belongs to. */
+function addDecoration(
+  decoration: Typography["decoration"],
+  type: Typography,
+  styleMode: "inline" | "tailwind",
+  react: Map<string, string | number>,
+  classes: string[],
+) {
+  if (decoration === "none") return;
+
+  if (styleMode === "tailwind") classes.push(decoration);
+  else react.set("textDecoration", decoration);
+
+  // A run can be underlined while the underline of its layer is switched off.
+  if (decoration !== "underline" || type.underline?.enabled === false) return;
+  const paint = visibleUnderlinePaint(type.underline);
+  const color = paint === undefined ? undefined : formatExportColor(paint.color, paint.opacity);
+
+  const { textDecorationThickness, textUnderlineOffset, textDecorationStyle } = underlineCss(
+    type,
+    true,
+  );
+
+  if (styleMode === "inline") {
+    if (color !== undefined) react.set("textDecorationColor", color);
+
+    if (textDecorationThickness !== undefined)
+      react.set("textDecorationThickness", textDecorationThickness);
+
+    if (textUnderlineOffset !== undefined) react.set("textUnderlineOffset", textUnderlineOffset);
+
+    if (textDecorationStyle !== undefined) react.set("textDecorationStyle", textDecorationStyle);
+
+    return;
+  }
+
+  if (color !== undefined) classes.push(twColor("decoration", color, false));
+
+  if (textDecorationThickness !== undefined) {
+    const px = Number.parseFloat(textDecorationThickness);
+    classes.push(
+      Number.isInteger(px)
+        ? "decoration-" + String(px)
+        : "decoration-[" + textDecorationThickness + "]",
+    );
+  }
+
+  if (textUnderlineOffset !== undefined) {
+    const px = Number.parseFloat(textUnderlineOffset);
+    classes.push(
+      Number.isInteger(px) && px >= 0
+        ? "underline-offset-" + String(px)
+        : "underline-offset-[" + textUnderlineOffset + "]",
+    );
+  }
+
+  if (textDecorationStyle !== undefined) classes.push("decoration-" + textDecorationStyle);
 }
 
 function sortEntries(map: Map<string, string | number>): readonly StyleEntry[] | undefined {
@@ -1090,7 +1156,7 @@ export function buildLayerPresentation(
   }
 
   // Other styles (user-authored extra CSS properties)
-  addOtherStyles(node, styleMode, react, classes);
+  addOtherStyles(node, styleMode, react, twStyle, classes);
 
   // Path stops here (no box fills, borders, shadows, radius, or text styles)
   if (isPath) {
@@ -1332,13 +1398,13 @@ export function buildLayerPresentation(
     const strokeWidth = pxString(glyphs.width);
 
     if (styleMode === "tailwind") {
+      if (glyphs.order !== "above") classes.push("[paint-order:stroke]");
       classes.push(
-        "[paint-order:stroke]",
         twArbitrary("-webkit-text-stroke-width", strokeWidth),
         twArbitrary("-webkit-text-stroke-color", strokeColor),
       );
     } else {
-      react.set("paintOrder", "stroke");
+      if (glyphs.order !== "above") react.set("paintOrder", "stroke");
       react.set("WebkitTextStrokeColor", strokeColor);
       react.set("WebkitTextStrokeWidth", strokeWidth);
     }
@@ -1376,7 +1442,7 @@ export function buildLayerPresentation(
     // Collapsed spaces would move the ellipsis of clamped text and the end of a decoration.
     const keepsSpaces =
       textNeedsPreWrap(node.text) ||
-      ((type.decoration !== "none" || type.overflow === "clamp") &&
+      ((visibleDecoration(type) !== "none" || type.overflow === "clamp") &&
         node.widthSizing?.mode !== "hug");
 
     const inheritsBreaks = !isRoot && node.keepWords === true;
@@ -1404,41 +1470,7 @@ export function buildLayerPresentation(
 
       if (letterSpacing !== undefined) classes.push(twLength("tracking", letterSpacing));
 
-      if (!hasRuns && type.decoration !== "none") {
-        classes.push(type.decoration);
-
-        if (type.decoration === "underline") {
-          const ul = underlineCss(type, true);
-
-          if (ul.textDecorationColor !== undefined) {
-            classes.push(
-              twColor("decoration", formatExportColor(ul.textDecorationColor, 1), false),
-            );
-          }
-
-          if (ul.textDecorationThickness !== undefined) {
-            const px = Number.parseFloat(ul.textDecorationThickness);
-            classes.push(
-              Number.isInteger(px)
-                ? "decoration-" + String(px)
-                : "decoration-[" + ul.textDecorationThickness + "]",
-            );
-          }
-
-          if (ul.textUnderlineOffset !== undefined) {
-            const px = Number.parseFloat(ul.textUnderlineOffset);
-            classes.push(
-              Number.isInteger(px) && px >= 0
-                ? "underline-offset-" + String(px)
-                : "underline-offset-[" + ul.textUnderlineOffset + "]",
-            );
-          }
-
-          if (ul.textDecorationStyle !== undefined) {
-            classes.push("decoration-" + ul.textDecorationStyle);
-          }
-        }
-      }
+      if (!hasRuns) addDecoration(visibleDecoration(type), type, styleMode, react, classes);
 
       if (type.opticalSizing !== undefined)
         classes.push(twArbitrary("font-optical-sizing", type.opticalSizing));
@@ -1487,25 +1519,7 @@ export function buildLayerPresentation(
 
       if (type.transform !== "none") react.set("textTransform", type.transform);
 
-      if (!hasRuns && type.decoration !== "none") {
-        react.set("textDecoration", type.decoration);
-
-        if (type.decoration === "underline") {
-          const ul = underlineCss(type, true);
-
-          if (ul.textDecorationColor !== undefined)
-            react.set("textDecorationColor", formatExportColor(ul.textDecorationColor, 1));
-
-          if (ul.textDecorationThickness !== undefined)
-            react.set("textDecorationThickness", ul.textDecorationThickness);
-
-          if (ul.textUnderlineOffset !== undefined)
-            react.set("textUnderlineOffset", ul.textUnderlineOffset);
-
-          if (ul.textDecorationStyle !== undefined)
-            react.set("textDecorationStyle", ul.textDecorationStyle);
-        }
-      }
+      if (!hasRuns) addDecoration(visibleDecoration(type), type, styleMode, react, classes);
 
       if (type.opticalSizing !== undefined) react.set("fontOpticalSizing", type.opticalSizing);
 
@@ -1670,7 +1684,7 @@ export function buildRunPresentation(
   }
 
   if (run.color !== undefined) {
-    const color = formatExportColor(run.color, 1);
+    const color = formatExportColor(run.color, run.colorOpacity ?? 1);
 
     if (styleMode === "tailwind") classes.push(twColor("text", color));
     else react.set("color", color);
@@ -1679,62 +1693,13 @@ export function buildRunPresentation(
     else react.set("color", "inherit");
   }
 
+  const inherited = visibleDecoration(parentType);
+
   const decoration =
-    run.decoration ??
-    (run.href !== undefined && parentType.decoration === "none"
-      ? "underline"
-      : parentType.decoration);
+    run.decoration ?? (run.href !== undefined && inherited === "none" ? "underline" : inherited);
 
   if (decoration !== "none") {
-    if (styleMode === "tailwind") {
-      classes.push(decoration);
-
-      if (decoration === "underline") {
-        const ul = underlineCss(parentType, true);
-
-        if (ul.textDecorationColor !== undefined)
-          classes.push(twColor("decoration", formatExportColor(ul.textDecorationColor, 1), false));
-
-        if (ul.textDecorationThickness !== undefined) {
-          const px = Number.parseFloat(ul.textDecorationThickness);
-          classes.push(
-            Number.isInteger(px)
-              ? "decoration-" + String(px)
-              : "decoration-[" + ul.textDecorationThickness + "]",
-          );
-        }
-
-        if (ul.textUnderlineOffset !== undefined) {
-          const px = Number.parseFloat(ul.textUnderlineOffset);
-          classes.push(
-            Number.isInteger(px) && px >= 0
-              ? "underline-offset-" + String(px)
-              : "underline-offset-[" + ul.textUnderlineOffset + "]",
-          );
-        }
-
-        if (ul.textDecorationStyle !== undefined)
-          classes.push("decoration-" + ul.textDecorationStyle);
-      }
-    } else {
-      react.set("textDecoration", decoration);
-
-      if (decoration === "underline") {
-        const ul = underlineCss(parentType, true);
-
-        if (ul.textDecorationColor !== undefined)
-          react.set("textDecorationColor", formatExportColor(ul.textDecorationColor, 1));
-
-        if (ul.textDecorationThickness !== undefined)
-          react.set("textDecorationThickness", ul.textDecorationThickness);
-
-        if (ul.textUnderlineOffset !== undefined)
-          react.set("textUnderlineOffset", ul.textUnderlineOffset);
-
-        if (ul.textDecorationStyle !== undefined)
-          react.set("textDecorationStyle", ul.textDecorationStyle);
-      }
-    }
+    addDecoration(decoration, parentType, styleMode, react, classes);
   } else if (run.href !== undefined) {
     // Explicit no-underline on an anchor overrides browser default link underline
     if (styleMode === "tailwind") classes.push("no-underline");

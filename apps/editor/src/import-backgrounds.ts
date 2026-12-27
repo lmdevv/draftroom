@@ -36,6 +36,8 @@ export type ImportedBackgrounds = {
   readonly invalidBlend: boolean;
   /** Address of an image that is not available. */
   readonly failedImage: string | undefined;
+  /** How a picture without other paints fills its box, for the caller that reads it. */
+  readonly imageFit?: ImageFill["fit"] | undefined;
 };
 
 type Axis = "x" | "y";
@@ -204,6 +206,7 @@ export function importBackgrounds(
   const solid = options.token !== undefined && flatColor(image) !== undefined;
   const alone = parts.length === 1 && !options.overColor && modes === undefined && !solid;
   const paints: FillPaint[] = [];
+  let imageFit: ImageFill["fit"] | undefined;
   let linked: LinkedPaint | undefined;
 
   // CSS clips the color like the last image.
@@ -286,6 +289,7 @@ export function importBackgrounds(
     }
 
     const { fit, exact } = placeImage(placed, loaded, options.box);
+    imageFit = fit;
 
     // One picture without any size or position keeps filling its layer, as it always did.
     if (!exact && (parts.length > 1 || fit === undefined || placed.inset)) skipped = true;
@@ -298,6 +302,7 @@ export function importBackgrounds(
     ...noBackgrounds,
     paints: alone ? undefined : paints,
     linked,
+    imageFit: alone ? imageFit : undefined,
     skipped,
     invalidBlend,
   };

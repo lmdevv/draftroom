@@ -1,5 +1,6 @@
 import { Effect, Equal, Option, Predicate, Schema, Struct } from "effect";
 import {
+  activeOtherStyles,
   applyMatrix,
   hasStack,
   layerMatrix,
@@ -311,7 +312,7 @@ function needsBox(source: Layer): boolean {
   return (
     source.pins != null ||
     source.gridCell !== undefined ||
-    source.otherStyles !== undefined ||
+    activeOtherStyles(source.otherStyles, source.otherStylesDisabled) !== undefined ||
     visibleStroke(source.border) !== undefined ||
     visibleOutline(source.outline) !== undefined ||
     (source.shadows?.length ?? 0) > 0 ||

@@ -1533,9 +1533,14 @@ it("syncs, merges, unsets, and undoes otherStyles independently of sibling layer
   assert.strictEqual(mergedRect?.name, "Renamed Card");
   assert.deepEqual(mergedRect?.otherStyles, extraStyles);
 
-  // Undoing Peer A's patch removes otherStyles via layer.unset while preserving Peer B's rename.
+  // Undoing Peer A's patch removes each style it added while preserving Peer B's rename.
   const { patch: undoPatch } = buildUndoPatch(mergedReplica, undoDeltasA, makeOpId("a", 2));
-  assert.isTrue(undoPatch.ops.some((op) => op.op === "layer.unset" && op.field === "otherStyles"));
+  assert.deepEqual(
+    undoPatch.ops,
+    Object.keys(extraStyles).map((property) => {
+      return { op: "layer.style.set" as const, id: rectId, property, value: null };
+    }),
+  );
 
   const afterUndo = normalizeReplica(applyPatch(mergedReplica, undoPatch)).pages[0].layers.find(
     (layer) => layer.id === rectId,

@@ -18,6 +18,14 @@ import {
 } from "./collab-fills.ts";
 import { diffLinks, linkedValue, readLink, writeLink } from "./collab-links.ts";
 import { planRelinks, type Relink, type RelinkPlan } from "./collab-relink.ts";
+import {
+  applyStyleOp,
+  captureStyleDelta,
+  planStyleOps,
+  replaceStyles,
+  undoStyleDelta,
+  type StyleDelta,
+} from "./collab-styles.ts";
 import { dropImpossibleOverrides, propagateComponents, validComponents } from "./components.ts";
 import {
   canSize,
@@ -68,6 +76,7 @@ import {
 import { samePageFill } from "./page-fill.ts";
 import { freezeFill, settleFitted, unmeasured } from "./resize.ts";
 import { PageId, pageList, type DesignFile, type DividerId } from "./pages.ts";
+import { normalizeOtherStylesDisabled } from "./other-styles.ts";
 import { validTextRuns } from "./rich-text.ts";
 import {
   allLayerFields,
@@ -802,6 +811,10 @@ const layerFieldReaders: LayerFieldReaders = {
   exports: (f) => (f.exports === undefined ? undefined : { field: "exports", value: f.exports }),
   otherStyles: (f) =>
     f.otherStyles === undefined ? undefined : { field: "otherStyles", value: f.otherStyles },
+  otherStylesDisabled: (f) =>
+    f.otherStylesDisabled === undefined
+      ? undefined
+      : { field: "otherStylesDisabled", value: f.otherStylesDisabled },
   outline: (f) => (f.outline === undefined ? undefined : { field: "outline", value: f.outline }),
   flipX: (f) => (f.flipX === undefined ? undefined : { field: "flipX", value: f.flipX }),
   flipY: (f) => (f.flipY === undefined ? undefined : { field: "flipY", value: f.flipY }),
@@ -933,6 +946,8 @@ function writeLayerField(fields: LayerFieldsRecord, set: LayerFieldSet): LayerFi
       return { ...fields, exports: set.value };
     case "otherStyles":
       return { ...fields, otherStyles: set.value };
+    case "otherStylesDisabled":
+      return { ...fields, otherStylesDisabled: set.value };
     case "outline":
       return { ...fields, outline: set.value };
     case "flipX":
@@ -982,6 +997,8 @@ function setLayerField(record: LayerRecord, set: LayerFieldSet, opId: OpId): Lay
   if (set.field === "fillStack") return replaceFillStack(record, set.value, opId);
 
   if (set.field === "tokenBindings") return replaceTokenLinks(record, set.value);
+
+  if (set.field === "otherStyles") return replaceStyles(record, set);
   const write = primaryFill(record) === firstFill ? undefined : ownFillWrite(set);
 
   return write === undefined
@@ -997,6 +1014,8 @@ function unsetLayerRecordField(
   if (field === "fillStack") return replaceFillStack(record, undefined, opId);
 
   if (field === "tokenBindings") return replaceTokenLinks(record, undefined);
+
+  if (field === "otherStyles") return replaceStyles(record, undefined);
   const write = primaryFill(record) === firstFill ? undefined : ownFillUnset(field);
 
   return write === undefined
@@ -1072,6 +1091,10 @@ function readSlotOverrideField(
       return override.border === undefined
         ? undefined
         : { field: "border", value: override.border };
+    case "textStroke":
+      return override.textStroke === undefined
+        ? undefined
+        : { field: "textStroke", value: override.textStroke };
     case "radius":
       return override.radius === undefined
         ? undefined
@@ -1088,6 +1111,10 @@ function readSlotOverrideField(
       return override.filters === undefined
         ? undefined
         : { field: "filters", value: override.filters };
+    case "otherStyles":
+      return override.otherStyles === undefined
+        ? undefined
+        : { field: "otherStyles", value: override.otherStyles };
     case "layout.direction":
       return override.layout?.direction === undefined
         ? undefined
@@ -1176,6 +1203,8 @@ function writeSlotOverrideField(
       return { ...base, exports: set.value };
     case "border":
       return { ...base, border: set.value };
+    case "textStroke":
+      return { ...base, textStroke: set.value };
     case "radius":
       return { ...base, radius: set.value };
     case "outline":
@@ -1184,6 +1213,8 @@ function writeSlotOverrideField(
       return { ...base, shadows: set.value };
     case "filters":
       return { ...base, filters: set.value };
+    case "otherStyles":
+      return { ...base, otherStyles: set.value };
     case "layout.direction":
       return { ...base, layout: { ...base.layout, direction: set.value } };
     case "layout.padding":
@@ -1261,10 +1292,12 @@ function unsetSlotOverrideField(
     case "typography":
     case "exports":
     case "border":
+    case "textStroke":
     case "radius":
     case "outline":
     case "shadows":
     case "filters":
+    case "otherStyles":
       next = Struct.omit(override, [field]);
       break;
     case "layout.direction":
@@ -1629,14 +1662,20 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
         if (prev.order !== order) ops.push({ op: "layer.order", id: layer.id, value: order });
 
         const fillOps = diffFills(layer.id, prev, nextFields, opId);
-        ops.push(...fillOps);
+        ops.push(...fillOps, ...planStyleOps(layer.id, prev.fields, nextFields));
         // The own fill fields may hold another paint now, so compare them after the stack changes.
         const filled = fillOps.reduce(applyFillOp, prev);
         const ownFill = primaryFill(filled);
 
         for (const field of allLayerFields) {
-          // Paints and token links have their own registers.
-          if (field === "fillStack" || field === "tokenBindings" || field === "numberBindings")
+          // Paints, token links and extra styles have their own registers.
+          if (
+            field === "fillStack" ||
+            field === "tokenBindings" ||
+            field === "numberBindings" ||
+            field === "otherStyles" ||
+            field === "otherStylesDisabled"
+          )
             continue;
 
           if (field === "overrides") {
@@ -2082,6 +2121,14 @@ export function applyPatch(
         const cur = layers[op.id];
 
         if (cur !== undefined) layers[op.id] = applyFillOp(cur, op);
+        break;
+      }
+
+      case "layer.style.set":
+      case "layer.style.off": {
+        const cur = layers[op.id];
+
+        if (cur !== undefined) layers[op.id] = applyStyleOp(cur, op);
         break;
       }
     }
@@ -2551,6 +2598,15 @@ function sanitizeLayerFields(
     if (layer.widthSizing?.mode === "relative" || layer.heightSizing?.mode === "relative") {
       layer = { ...layer, ...freezeFill(layer) };
     }
+  }
+
+  if (layer.otherStylesDisabled !== undefined) {
+    const cleaned = normalizeOtherStylesDisabled(layer.otherStyles, layer.otherStylesDisabled);
+
+    layer =
+      cleaned === undefined
+        ? Struct.omit(layer, ["otherStylesDisabled"])
+        : { ...layer, otherStylesDisabled: cleaned };
   }
 
   layer = sanitizeBreakpoints(layer);
@@ -3482,7 +3538,8 @@ export type RegisterDelta =
       readonly restore: LayerOverrideFieldSet | null;
       readonly drives?: string;
     }
-  | FillDelta;
+  | FillDelta
+  | StyleDelta;
 
 function captureTokenUndoDelta<Id extends string, Value>(
   records: Readonly<Partial<Record<Id, GenericTokenRecord<Id, Value>>>>,
@@ -4160,6 +4217,14 @@ function captureDeltas(before: Replica, patch: SyncPatch): readonly RegisterDelt
         const delta = cur === undefined ? undefined : captureFillDelta(cur, op);
 
         if (delta !== undefined) deltas.push(delta);
+        break;
+      }
+
+      case "layer.style.set":
+      case "layer.style.off": {
+        const cur = before.layers[op.id];
+
+        if (cur !== undefined) deltas.push(captureStyleDelta(cur, op));
         break;
       }
     }
@@ -4916,6 +4981,17 @@ export function buildUndoPatch(
 
         if (undone === undefined) break;
         ops.push(undone.op);
+        inverse.push(undone.inverse);
+        break;
+      }
+
+      case "layer.style.set":
+      case "layer.style.off": {
+        const cur = current.layers[delta.id];
+        const undone = cur === undefined ? undefined : undoStyleDelta(cur, delta);
+
+        if (undone === undefined) break;
+        ops.push(...undone.ops);
         inverse.push(undone.inverse);
         break;
       }

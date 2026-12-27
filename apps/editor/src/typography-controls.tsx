@@ -7,6 +7,7 @@ import {
   typeStyleOf,
   typographyOf,
   TypographyTokenId,
+  type Color,
   type DesignFile,
   type TypographyToken,
   type Layer,
@@ -23,7 +24,7 @@ import { FontMenu } from "./font-menu.tsx";
 import { collectFileFamilies } from "./font-menu-model.ts";
 import { useFontCapabilities } from "./font-inspector.ts";
 import { FormattingButton } from "./formatting-panel.tsx";
-import { TextDetailsPanel, UnderlineSection } from "./text-details.tsx";
+import { TextDetailsPanel, UnderlineSection, type TypeEdit } from "./text-details.tsx";
 import { FillerTextButton, VerticalAlignControl } from "./text-layout-controls.tsx";
 import { OverflowFields } from "./text-overflow-fields.tsx";
 
@@ -134,11 +135,11 @@ function TypeFields({
 }: {
   layers?: readonly Layer[];
   value: TypeValue;
-  change: (edit: (type: Typography) => Typography) => void;
+  change: (edit: TypeEdit) => void;
   size: React.ReactNode;
   fileFamilies: readonly Typography["family"][];
   googleFontsEnabled: boolean;
-  fallbackColor: string;
+  fallbackColor: Color;
   tokens?: readonly TypographyToken[];
   activeTokenId?: TypographyTokenId;
   onSelectToken?: (id: TypographyTokenId) => void;
@@ -294,6 +295,11 @@ function TypeFields({
   );
 }
 
+/** The color of a layer's text, or a neutral one when its fill is not a single color. */
+function inkOf({ fill }: Layer): Color {
+  return Predicate.isString(fill) ? fill : "#22222a";
+}
+
 /** Local edits detach just this layer. Token edits stage the same fields until Save. */
 export function TypographyControls({
   layers,
@@ -317,13 +323,13 @@ export function TypographyControls({
   if (!layer) return null;
   const content = shared(layers, (item) => item.text);
   const fileFamilies = collectFileFamilies(design);
-  const fallbackColor = Predicate.isString(layer.fill) ? layer.fill : "#22222a";
+  const fallbackColor = inkOf(layer);
 
   const fields = (
     <TypeFields
       layers={layers}
       value={typeStyleOf(layer)}
-      change={(edit) => editTypography(layers, edit)}
+      change={(edit) => editTypography(layers, (type, item) => edit(type, inkOf(item)))}
       fileFamilies={fileFamilies}
       googleFontsEnabled={googleFontsEnabled}
       fallbackColor={fallbackColor}
@@ -371,7 +377,9 @@ export function TypographyControls({
           renderFields={(value, change) => (
             <TypeFields
               value={value}
-              change={(edit) => change({ ...value, typography: edit(value.typography) })}
+              change={(edit) =>
+                change({ ...value, typography: edit(value.typography, fallbackColor) })
+              }
               fileFamilies={fileFamilies}
               googleFontsEnabled={googleFontsEnabled}
               fallbackColor={fallbackColor}

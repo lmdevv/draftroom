@@ -121,7 +121,7 @@ Styles carry fill, stroke, opacity, shadows, blur and blending across layer type
 
 Paste a sentence, a link or several lines to add a text layer in the middle of the view. Words copied from a web page arrive without its colors and sizes. The new layer has the style of the text you selected last.
 
-To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides and flex or grid layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
+To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides, masks, basic clip shapes and flex or grid layout. HTML import reads inline `-webkit-text-stroke`, `paint-order` (strokes without `paint-order` import above the fill) and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 
 Paste SVG markup, drop an SVG file or choose it with **Open**. The drawing appears as a group at the pointer or in the center of the canvas. Select a path in **Layers** and press Enter to edit its points, including the edges of cutouts. You can insert SVG and bitmap files together and undo the entire batch in one step.
 
@@ -133,7 +133,13 @@ Drop a PNG, JPEG or WebP onto the canvas, paste an image or press Ctrl/Command+S
 
 Select a frame or rectangle and use **Radius** for all corners. Turn on **Independent corners** to edit them in their canvas positions. Turn it off to apply the top left value everywhere. **Pill corners** sets 9999 px and the browser limits the curves to fit the box. Undo restores the previous radii.
 
-Select a frame or shape to change its border width, color, opacity and style. Choose **Independent borders** and select Top, Right, Bottom or Left to edit one edge. A width of zero hides that side. Click **Independent borders** again to apply the selected side to all four edges. The eye hides or shows the entire border. The eyedropper targets the selected edge. Paint swaps and pasting a shape’s stroke onto text use the top edge. **Text stroke** outlines the letters and leaves an imported box border alone.
+Select a frame or shape to change its border width, color, opacity and style. Choose **Independent borders** and select Top, Right, Bottom or Left to edit one edge. A width of zero hides that side. Click **Independent borders** again to apply the selected side to all four edges. The eye hides or shows the entire border. The eyedropper targets the selected edge. Paint swaps and pasting a shape’s stroke onto text use the top edge. **Text stroke** outlines the letters, lets you paint the stroke above or below the fill, and leaves an imported box border alone.
+
+In **Underline**, set thickness, offset, color, opacity and line style. Hide or remove the underline or its custom color separately.
+
+Select several layers or a container with children to see **Selection colors**. Edit any color or opacity across every matching use in one undo step, or click a count to select the layers using that color.
+
+**Other styles** lists extra safe CSS declarations such as `mask-image`, `clip-path`, and `text-shadow`, sorted by name. Uncheck a row to switch a declaration off without removing it, or remove it cleanly. Masks accept CSS gradients and embedded raster images; remote URLs are refused.
 
 **Border placement** applies to the whole layer. Inside uses the full stroke width for layout. Center reserves half, rounded down to a whole pixel. Outside keeps the full area available for content. Image exports include the selected layer’s outer stroke. CSS uses an `::after` rule for Center and Outside and requires visible overflow on the layer. Use HTML or React export to keep a frame’s content clipping and scrolling separate from the outer stroke.
 

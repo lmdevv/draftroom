@@ -21,6 +21,7 @@ import {
   TypographyToken,
   TypographyTokenId,
 } from "./model.ts";
+import { allowedOtherStyleProperties, isValidOtherStyle } from "./other-styles.ts";
 import { PageFill } from "./page-fill.ts";
 import { DividerId, PageIcon, PageId, PageName, type DesignFile } from "./pages.ts";
 import { OrderKey } from "./order-key.ts";
@@ -215,6 +216,7 @@ export const optionalLayerFields = [
   "filters",
   "exports",
   "otherStyles",
+  "otherStylesDisabled",
   "outline",
   "flipX",
   "flipY",
@@ -362,6 +364,10 @@ export const LayerFieldSet = Schema.Union([
     field: Schema.Literal("otherStyles"),
     value: layerBodyFields.otherStyles.schema,
   }),
+  Schema.Struct({
+    field: Schema.Literal("otherStylesDisabled"),
+    value: layerBodyFields.otherStylesDisabled.schema,
+  }),
   Schema.Struct({ field: Schema.Literal("outline"), value: layerBodyFields.outline.schema }),
   Schema.Struct({ field: Schema.Literal("flipX"), value: layerBodyFields.flipX.schema }),
   Schema.Struct({ field: Schema.Literal("flipY"), value: layerBodyFields.flipY.schema }),
@@ -506,10 +512,18 @@ export const LayerOverrideFieldSet = Schema.Union([
   }),
   Schema.Struct({ field: Schema.Literal("exports"), value: slotOverrideFields.exports.schema }),
   Schema.Struct({ field: Schema.Literal("border"), value: slotOverrideFields.border.schema }),
+  Schema.Struct({
+    field: Schema.Literal("textStroke"),
+    value: slotOverrideFields.textStroke.schema,
+  }),
   Schema.Struct({ field: Schema.Literal("radius"), value: slotOverrideFields.radius.schema }),
   Schema.Struct({ field: Schema.Literal("outline"), value: slotOverrideFields.outline.schema }),
   Schema.Struct({ field: Schema.Literal("shadows"), value: slotOverrideFields.shadows.schema }),
   Schema.Struct({ field: Schema.Literal("filters"), value: slotOverrideFields.filters.schema }),
+  Schema.Struct({
+    field: Schema.Literal("otherStyles"),
+    value: slotOverrideFields.otherStyles.schema,
+  }),
   Schema.Struct({
     field: Schema.Literal("layout.direction"),
     value: layoutOverrideFields.direction.schema,
@@ -544,10 +558,12 @@ const layerOverrideFieldKeys = [
   "typography",
   "exports",
   "border",
+  "textStroke",
   "radius",
   "outline",
   "shadows",
   "filters",
+  "otherStyles",
   "layout.direction",
   "layout.padding",
   "layout.gap",
@@ -718,6 +734,33 @@ export const LayerLink = Schema.Union([
 ]);
 
 export type LayerLink = typeof LayerLink.Type;
+
+const styleProperty = Schema.String.check(
+  Schema.makeFilter((property) => allowedOtherStyleProperties.has(property)),
+);
+
+/** Changes to one extra CSS declaration of a layer, or to its on-off switch. */
+export const StyleOp = Schema.Union([
+  Schema.Struct({
+    op: Schema.Literal("layer.style.set"),
+    id: LayerId,
+    property: styleProperty,
+    /** Null removes the declaration. */
+    value: Schema.NullOr(Schema.String),
+  }).check(
+    Schema.makeFilter(
+      ({ property, value }) => value === null || isValidOtherStyle(property, value),
+    ),
+  ),
+  Schema.Struct({
+    op: Schema.Literal("layer.style.off"),
+    id: LayerId,
+    property: styleProperty,
+    value: Schema.Boolean,
+  }),
+]);
+
+export type StyleOp = typeof StyleOp.Type;
 
 /** One atomic LWW register write or entity lifecycle mutation in a `SyncPatch`. */
 export const PatchOp = Schema.Union([
@@ -949,6 +992,7 @@ export const PatchOp = Schema.Union([
     field: LayerOverrideFieldKeySchema,
   }),
   ...FillOp.members,
+  ...StyleOp.members,
 ]);
 
 export type PatchOp = typeof PatchOp.Type;

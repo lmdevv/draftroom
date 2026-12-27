@@ -1076,6 +1076,73 @@ describe("copied code matches the canvas", () => {
     expect(both(root, path("round")).tw).not.toContain('overflow="visible"');
   });
 
+  it("writes masks, stroke order and underline settings, and leaves out what is switched off", async () => {
+    const root = frame("root", box(300, 200), undefined, {});
+    const src = "data:image/png;base64,iVBORw0KGgo=";
+
+    const masked = rect("masked", box(80, 60), root, {
+      otherStyles: {
+        "mask-image": 'url("' + src + '"), linear-gradient(black, transparent)',
+        "mask-composite": "intersect",
+        "mask-size": "cover",
+        "clip-path": 'path("M 0 0 L 80 10 L 40 50 Z")',
+      },
+      otherStylesDisabled: ["mask-size"],
+    });
+
+    const line = (id: string, paint: Partial<Layer>, underline = {}) =>
+      label(id, box(100, 40), root, {
+        text: "Docs",
+        typography: { ...inter17Semi, decoration: "underline", underline },
+        ...paint,
+      });
+
+    const above = line(
+      "above",
+      { textStroke: { width: 2, color: "#aa0000", order: "above" } },
+      { color: "#dc2626", opacity: 0.4 },
+    );
+
+    const { tw, react } = both(root, masked, above);
+    expect(tw).toContain("maskImage: 'url(\"" + src + "\"), linear-gradient(black, transparent)'");
+    expect(tw).toContain("[mask-composite:intersect]");
+    expect(react).toContain("maskComposite: 'intersect'");
+
+    for (const code of [tw, react]) {
+      expect(code).not.toMatch(/mask-?size/i);
+      expect(code).not.toMatch(/paint-?order/i);
+      expect(code).toContain("#DC262666");
+    }
+
+    expect(await compileTailwindFromTsx(tw)).toContain(
+      "clip-path: path('M 0 0 L 80 10 L 40 50 Z')",
+    );
+    const written = /\[clip-path:[^\]]+\]/.exec(tw)?.[0] ?? "";
+    expect(readTailwindClasses(written).css.get("clip-path")).toBe(
+      "path('M 0 0 L 80 10 L 40 50 Z')",
+    );
+
+    const below = both(root, line("below", { textStroke: { width: 2, color: "#aa0000" } }));
+    expect(below.tw).toContain("[paint-order:stroke]");
+    expect(below.react).toContain("paintOrder: 'stroke'");
+
+    const plain = both(root, line("plain", {}, { color: "#dc2626", colorEnabled: false }));
+    expect(plain.react).toContain("textDecoration: 'underline'");
+    expect(plain.react).not.toContain("DC2626");
+
+    const faded = both(
+      root,
+      line("faded", { runs: [{ start: 0, end: 4, color: "#dc2626", colorOpacity: 0.4 }] }),
+    );
+
+    expect(faded.react).toContain("#DC262666");
+    expect(faded.tw).toContain("#DC262666");
+
+    const off = both(root, line("off", {}, { color: "#dc2626", enabled: false }));
+    expect(off.react).not.toContain("textDecoration");
+    expect(off.tw).not.toMatch(/underline|decoration/);
+  });
+
   it("keeps only what opens the layer in the header link", () => {
     const link =
       "https://ana:pass@example.com/app?invite=s1#4f0c&room=r1&token=s2&page=p1&node=n1" +

@@ -22,6 +22,7 @@ import type { Scene } from "./geometry.ts";
 import { omitMix } from "./gradients.ts";
 import { exportBounds } from "./hierarchy.ts";
 import { decodePdfEnvelope } from "./pdf.ts";
+import { flattenMask, maskWarningText, unprintableMask } from "./pdf-masks.ts";
 import { surfaceSvg } from "./raster.ts";
 import { shaderMinLivePixelRatio } from "./shader-render.ts";
 
@@ -794,6 +795,28 @@ const flattenBackdropFilters = Effect.fn("pdf.flattenBackdropFilters")(function*
   return { scene: currentScene, root: currentRoot, warnings };
 });
 
+const flattenMasks = Effect.fn("pdf.flattenMasks")(function* (
+  scene: Scene,
+  root: Layer,
+  quality: PdfQualityValue,
+) {
+  const { scale } = pdfQualityPresets[quality];
+  const updates = new Map<LayerId, Layer>();
+  const warnings: string[] = [];
+
+  for (const layer of collectVisibleSubtree(scene, root)) {
+    const mask = unprintableMask(layer);
+
+    if (mask === undefined) continue;
+    const flat = yield* Effect.promise(() => flattenMask(layer, mask, scale));
+
+    if (flat !== undefined) updates.set(layer.id, flat);
+    warnings.push(maskWarningText(layer.name, flat !== undefined));
+  }
+
+  return { ...replaceLayersInScene(scene, root, updates), warnings };
+});
+
 /**
  * Explain that a drop shadow turns its layer into an image.
  *
@@ -824,7 +847,8 @@ export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* 
 
   const flattened = yield* flattenBackdropFilters(downsampled.scene, downsampled.root, quality);
 
-  const printed = printableGradients(flattened.scene, flattened.root);
+  const masked = yield* flattenMasks(flattened.scene, flattened.root, quality);
+  const printed = printableGradients(masked.scene, masked.root);
 
   const { doc, missingFonts } = yield* standalone(printed.scene, printed.root, "html", {
     pixelRatio: shaderMinLivePixelRatio,
@@ -844,7 +868,11 @@ export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* 
     .filter((item) => dropShadows(item).length > 0)
     .map((item) => dropShadowWarningText(item.name));
 
-  return { page, warnings: [...flattened.warnings, ...rasterized], missingFonts };
+  return {
+    page,
+    warnings: [...flattened.warnings, ...masked.warnings, ...rasterized],
+    missingFonts,
+  };
 });
 
 /** Print validated HTML pages to vector PDF through Electron IPC or the local dev server host. */
