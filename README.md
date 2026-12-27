@@ -299,7 +299,7 @@ Each batch that changes the file takes one undo step. Invalid updates reject the
 | `create_artboard`         | `name` and `styles` with positive width and height. Supply `pageId` to target another page                                                |
 | `write_html`              | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Optional `format` of `html` (default) or `jsx`, and optional `slot`  |
 | `write_jsx`               | `targetNodeId`, `jsx` and `mode` of `insert-children` or `replace`. Supports component instances and optional named `slot` targets        |
-| `duplicate_nodes`         | `nodeIds` to deep-clone and optional `parentId`. Duplicated top-level artboards are auto-placed in blank space                            |
+| `duplicate_nodes`         | `nodeIds` to deep-clone and optional `parentId`. Use a frame on any page or a page's `rootNodeId`. `null` means the canvas of their page  |
 | `rename_nodes`            | `updates` with `nodeId` and `name`                                                                                                        |
 | `set_text_content`        | `updates` with `nodeId` and `html`. Use escaped text and optional `<br>` breaks                                                           |
 | `update_styles`           | `updates` with `nodeIds` and `styles`                                                                                                     |

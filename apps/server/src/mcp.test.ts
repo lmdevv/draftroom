@@ -114,6 +114,24 @@ const decodeOAuthRegister = Schema.decodeUnknownSync(OAuthRegisterResponse);
 
 const decodeOAuthToken = Schema.decodeUnknownSync(OAuthTokenResponse);
 
+const decodeDuplicates = Schema.decodeUnknownSync(
+  Schema.Struct({
+    duplicates: Schema.Array(Schema.Struct({ sourceId: Schema.String, nodeId: Schema.String })),
+  }),
+);
+
+const decodeChildren = Schema.decodeUnknownSync(
+  Schema.Struct({
+    nodes: Schema.Array(
+      Schema.Struct({
+        children: Schema.Array(
+          Schema.Struct({ id: Schema.String, name: Schema.String, kind: Schema.String }),
+        ),
+      }),
+    ),
+  }),
+);
+
 const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Json));
 
 function starterDesign(): DesignFile {
@@ -2280,6 +2298,21 @@ describe("remote MCP server over Streamable HTTP", () => {
       });
 
       assert.strictEqual(dupChild.isError, false);
+      const [childCopy] = decodeDuplicates(getStructured(dupChild)).duplicates;
+      assert.ok(childCopy !== undefined && childCopy.sourceId === "solid-1");
+
+      // Read the room again. The reply alone cannot prove that the copy was stored.
+      const board = decodeChildren(
+        getStructured(
+          await client.callTool({ name: "get_children", arguments: { nodeIds: ["board-1"] } }),
+        ),
+      );
+
+      assert.deepStrictEqual(board.nodes[0]?.children, [
+        { id: "photo-1", name: "Photo", kind: "Rectangle" },
+        { id: "solid-1", name: "Solid", kind: "Rectangle" },
+        { id: childCopy.nodeId, name: "Solid", kind: "Rectangle" },
+      ]);
 
       const dupMissing = await client.callTool({
         name: "duplicate_nodes",

@@ -1,6 +1,7 @@
 import { Struct } from "effect";
 import { ordinaryLayer, type Layer, type LayerId } from "./model.ts";
 import type { DesignFile } from "./pages.ts";
+import type { DimensionPatch } from "./index.ts";
 
 /**
  * Clones a parent-before-child layer subset with fresh IDs and remapped internal parent edges.
@@ -12,7 +13,9 @@ export function copyLayers(
   fresh: () => LayerId,
   place: (
     root: Layer,
-  ) => Pick<Layer, "parent" | "x" | "y" | "pins"> & Partial<Pick<Layer, "rotation">>,
+  ) => Pick<Layer, "parent" | "x" | "y" | "pins"> &
+    Partial<Pick<Layer, "rotation">> &
+    DimensionPatch,
 ) {
   const remapped = new Map<LayerId, LayerId>();
   const layers: Layer[] = [];

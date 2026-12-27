@@ -613,7 +613,7 @@ export const editTools = [
   ),
   tool(
     "duplicate_nodes",
-    "Deep-clone one or more editable layers in one undo step. Optional parentId places copies inside a target frame, a page rootNodeId, or null for the canvas. Duplicated top-level artboards are automatically placed in blank space.",
+    "Deep-clone one or more editable layers in one undo step. Optional parentId places copies inside a target frame, a page rootNodeId, or null for the canvas of their page (the active page when nodeIds span several pages). Copies outside a frame are placed in blank space. A layer that fills its container keeps its shown size when it is copied somewhere else.",
     Schema.Struct({
       nodeIds: boundedNodeIds(100),
       parentId: Schema.optionalKey(Schema.NullOr(LayerId)),

@@ -13,6 +13,7 @@ import {
   newLayer,
   normalizeReplica,
   OperationSeq,
+  PageId,
   ReadCall,
   readDesign,
   ServerSeq,
@@ -208,6 +209,119 @@ describe("remote edits after the room normalizes them", () => {
     assert.strictEqual(label.fontSize, 9);
     assert.strictEqual(label.text, "Mine");
     assert.strictEqual(layerIn(design, "label").text, "Theirs");
+  });
+
+  describe("duplicate_nodes", () => {
+    const pages = Effect.gen(function* () {
+      const design = yield* fixture;
+      const [first] = design.pages;
+
+      const second = {
+        ...first,
+        id: PageId.make("second"),
+        name: "Second",
+        layers: [newLayer(id("shelf"), "Frame", { ...box, width: 300 })],
+      };
+
+      return { ...design, pages: [first, second] } satisfies DesignFile;
+    });
+
+    const duplicated = Schema.decodeUnknownSync(
+      Schema.Struct({
+        duplicates: Schema.Array(Schema.Struct({ sourceId: Schema.String, nodeId: Schema.String })),
+      }),
+    );
+
+    /** Duplicate, store and reload the room, then find each copy where the room keeps it. */
+    const copies = (args: Schema.Json) =>
+      Effect.runPromise(
+        Effect.gen(function* () {
+          const design = yield* pages;
+          const call = yield* decodeEdit({ name: "duplicate_nodes", arguments: args });
+          assert(call.name !== "set_comment_thread_status");
+          const plan = yield* planServerEditTool(call, design);
+          assert(plan.kind === "commit");
+          const stored = normalizeReplica(designToReplica(plan.design));
+
+          return duplicated(plan.data).duplicates.map(({ sourceId, nodeId }) => {
+            const page = stored.pages.find(({ layers }) =>
+              layers.some((item) => item.id === nodeId),
+            );
+
+            const layer = page?.layers.find((item) => item.id === nodeId);
+
+            return {
+              sourceId,
+              page: page?.name,
+              parent: layer?.parent,
+              children: page?.layers.filter((item) => item.parent === nodeId).length,
+            };
+          });
+        }),
+      );
+
+    it("copies into a frame and onto the canvas of another page", async () => {
+      const rootNodeId = await Effect.runPromise(
+        pages.pipe(
+          Effect.flatMap((design) => readFrom(design, "get_basic_info", { pageId: "second" })),
+          Effect.map(
+            ({ data }) =>
+              Schema.decodeUnknownSync(
+                Schema.Struct({ page: Schema.Struct({ rootNodeId: Schema.String }) }),
+              )(data).page.rootNodeId,
+          ),
+        ),
+      );
+
+      assert.deepEqual(await copies({ nodeIds: ["flow"], parentId: "shelf" }), [
+        { sourceId: "flow", page: "Second", parent: id("shelf"), children: 1 },
+      ]);
+      assert.deepEqual(await copies({ nodeIds: ["flow", "shelf"], parentId: rootNodeId }), [
+        { sourceId: "flow", page: "Second", parent: null, children: 1 },
+        { sourceId: "shelf", page: "Second", parent: null, children: 0 },
+      ]);
+      assert.deepEqual(await copies({ nodeIds: ["flow", "shelf"], parentId: null }), [
+        { sourceId: "flow", page: "Main", parent: null, children: 1 },
+        { sourceId: "shelf", page: "Main", parent: null, children: 0 },
+      ]);
+    });
+
+    it("needs a browser to copy a filling layer out of its container, like move_nodes", async () => {
+      const result = await Effect.runPromise(
+        Effect.gen(function* () {
+          const design = yield* pages;
+          const [first, ...rest] = design.pages;
+
+          const layers = first.layers.map((layer) =>
+            layer.id === "chip"
+              ? { ...layer, widthSizing: { mode: "fill" as const, min: null, max: null } }
+              : layer,
+          );
+
+          const filling: DesignFile = { ...design, pages: [{ ...first, layers }, ...rest] };
+
+          return {
+            out: yield* Effect.flip(
+              edit(filling, "duplicate_nodes", { nodeIds: ["chip"], parentId: "board" }),
+            ),
+            moved: yield* Effect.flip(
+              edit(filling, "move_nodes", { moves: [{ nodeId: "chip", parentId: "board" }] }),
+            ),
+            beside: yield* edit(filling, "duplicate_nodes", { nodeIds: ["chip"] }),
+          };
+        }),
+      );
+
+      assert.instanceOf(result.out, BrowserRequired);
+      assert.instanceOf(result.moved, BrowserRequired);
+
+      const row = result.beside.pages[0].layers.filter((layer) => layer.parent === "flow");
+
+      assert.deepEqual(
+        row.map((layer) => layer.widthSizing?.mode),
+        ["fill", "fill"],
+      );
+    });
   });
 
   it("reads and updates saved layer exports, propagating main exports and keeping instance overrides", async () => {

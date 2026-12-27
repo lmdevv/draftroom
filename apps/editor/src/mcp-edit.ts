@@ -13,6 +13,7 @@ import {
   descendants,
   editableRoots,
   findLostEdit,
+  freezeFill,
   type ImageFill,
   LayerId,
   lostEditReason,
@@ -524,9 +525,12 @@ const planDuplicateNodes = Effect.fn("mcp.duplicateNodes")(function* (
     if (cached !== undefined) return cached;
     const sheet = pageSheet(file, page);
 
+    // The saved size of these layers can differ from the size on the canvas.
     const responsive = sheet.layers.some(
-      (root) =>
-        root.parent === null && (root.widthSizing !== undefined || root.heightSizing !== undefined),
+      ({ parent, widthSizing, heightSizing }) =>
+        (parent === null && (widthSizing !== undefined || heightSizing !== undefined)) ||
+        widthSizing?.mode === "fill" ||
+        heightSizing?.mode === "fill",
     );
 
     if (!responsive) {
@@ -627,21 +631,27 @@ const planDuplicateNodes = Effect.fn("mcp.duplicateNodes")(function* (
       const included = descendants(sourceSheet, new Set([source.id]));
       const branch = sourceSheet.layers.filter((item) => included.has(item.id));
 
-      const measuredSource =
-        destParent === null ? (yield* measuredLayersFor(sourcePage)).get(source.id) : undefined;
+      const sameParent = destPage.id === sourcePage.id && source.parent === destParent;
+
+      const shown =
+        sameParent && destParent !== null
+          ? source
+          : ((yield* measuredLayersFor(sourcePage)).get(source.id) ?? source);
+
+      // Filling another container would resolve to a different size.
+      const size = sameParent ? {} : freezeFill(shown);
 
       const copy = copyLayers(branch, fresh, (item) => {
         if (destParent === null) {
-          const box = enclosingBox([measuredSource ?? item]);
+          const box = enclosingBox([shown]);
           const x = cursorX;
           cursorX += Math.ceil(box.width + 40);
 
-          return { parent: null, x, y: item.y, pins: null };
+          return { ...size, parent: null, x, y: item.y, pins: null };
         }
 
-        const sameParent = destPage.id === sourcePage.id && item.parent === destParent;
-
         return {
+          ...size,
           parent: destParent,
           x: sameParent ? item.x : 0,
           y: sameParent ? item.y : 0,

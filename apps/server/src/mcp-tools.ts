@@ -1898,6 +1898,18 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
         const sourceSheet = pageSheet(file, sourcePage);
         const included = descendants(sourceSheet, new Set([source.id]));
         const branch = sourceSheet.layers.filter((item) => included.has(item.id));
+        const sameParent = destPage.id === sourcePage.id && source.parent === destParent;
+
+        if (
+          !sameParent &&
+          (source.widthSizing?.mode === "fill" || source.heightSizing?.mode === "fill")
+        )
+          return yield* new BrowserRequired({
+            tool: "duplicate_nodes",
+            requires: "browser layout measurement",
+            message:
+              "Duplicating a layer that fills its container into another container requires a browser layout engine to keep its shown size.",
+          });
 
         const copy = copyLayers(branch, freshLayerId, (item) => {
           if (destParent === null) {
@@ -1907,8 +1919,6 @@ export const planServerEditTool = Effect.fn("mcp.server.edit")(function* (
 
             return { parent: null, x, y: item.y, pins: null };
           }
-
-          const sameParent = destPage.id === sourcePage.id && item.parent === destParent;
 
           return {
             parent: destParent,

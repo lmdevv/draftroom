@@ -107,6 +107,18 @@ it("keeps a copy whose source someone deleted, and drops one whose frame is gone
   assert.strictEqual(add({ ...copy, parent: id("deleted-frame") }), doc);
 });
 
+it("puts whole branches that have no source on this page in front", () => {
+  const card = newLayer(id("card"), "Frame", box);
+  const label = newLayer(id("label"), "Text", box, card.id);
+  const dot = newLayer(id("dot"), "Ellipse", box, right.id);
+
+  const next = apply(doc, { kind: "duplicate", layers: [card, label, dot], sources: new Map() });
+
+  assert.deepEqual(tree(next, null), [left.id, right.id, loose.id, card.id]);
+  assert.deepEqual(tree(next, card.id), [label.id]);
+  assert.deepEqual(tree(next, right.id), [rightDot.id, dot.id]);
+});
+
 it("adds a new layer in front when the sibling it belongs before is gone", () => {
   const added = newLayer(id("new"), "Text", box, left.id);
   const next = apply(doc, { kind: "add", layers: [added], before: id("deleted") });

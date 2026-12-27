@@ -1,7 +1,8 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { readDesign, type DesignFile } from "@draftroom/core";
 import { expect, type Page } from "@playwright/test";
-import { Redacted, type Schema } from "effect";
+import { Effect, Redacted, type Schema } from "effect";
 
 export function button(page: Page, name: string) {
   return page.getByRole("button", { name, exact: true });
@@ -46,4 +47,35 @@ export async function invoke(client: Client, name: string, args: Schema.JsonObje
   expect(reply.isError, JSON.stringify(reply.structuredContent)).toBe(false);
 
   return reply.structuredContent;
+}
+
+/** Open a file the way a user would and wait until its first layer is listed. */
+export async function openDesign(page: Page, design: DesignFile) {
+  const first = design.pages[0].layers[0];
+
+  if (first === undefined) throw new Error("The fixture needs a layer to wait for");
+
+  await page.goto("/");
+  await page.getByLabel("Open file").setInputFiles({
+    name: design.name + ".json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify(design)),
+  });
+  await expect(button(page, first.name)).toBeVisible();
+}
+
+/** Run steps that share one page one after another. */
+export function inOrder<T>(items: readonly T[], step: (item: T) => Promise<void>) {
+  return Effect.runPromise(
+    Effect.forEach(items, (item) => Effect.promise(() => step(item)), { discard: true }),
+  );
+}
+
+export function savedText(page: Page) {
+  return page.evaluate(() => localStorage.getItem("draftroom.document.v1"));
+}
+
+/** Read the saved document through the same decoder as the editor. */
+export async function savedDesign(page: Page) {
+  return Effect.runPromise(readDesign((await savedText(page)) ?? ""));
 }
