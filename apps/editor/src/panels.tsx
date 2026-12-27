@@ -126,6 +126,7 @@ import {
   LAYER_VIRTUAL_THRESHOLD,
   layerListWidth,
   mountedRows,
+  rowShift,
   verticalRevealScrollTop,
   visibleLayerWindow,
   type EmptySlotRow,
@@ -317,6 +318,13 @@ function sameSelectionIds(a: ReadonlySet<LayerId>, b: ReadonlySet<LayerId>): boo
 /** The rows that a drag moves, and the row under the pointer when it began. */
 type RowDrag = { readonly source: LayerId; readonly ids: ReadonlySet<LayerId> };
 
+/** A scroll position, and the rows that were visible there. */
+type ListPlace = {
+  readonly rows: readonly LayerListRow[];
+  readonly scrollTop: number;
+  readonly view: LayerRowWindow;
+};
+
 const layerScroller = (tree: HTMLElement | null) =>
   tree?.closest<HTMLElement>(".left-panel") ?? null;
 
@@ -388,8 +396,12 @@ export const Layers = memo(function Layers({
   const focusedRow = useFocusedRow(treeRef);
   const [drag, setDrag] = useState<RowDrag | null>(null);
   const [target, setTarget] = useState<ActiveDrop | undefined>(undefined);
-  // Someone else can delete the dragged layer. Its row is gone then, and no `dragend` comes.
-  const dragging = drag !== null && scene.byId.has(drag.source) ? drag.ids : null;
+
+  // Someone else can delete the dragged layer or move it into a closed frame. No `dragend` comes
+  // from a row that is gone, and the drag must not go on when the row returns.
+  if (drag !== null && !indexByKey.has(drag.source)) endDrag();
+
+  const dragging = drag?.ids ?? null;
 
   const [visible, setVisible] = useState<LayerRowWindow>({
     start: 0,
@@ -431,39 +443,59 @@ export const Layers = memo(function Layers({
     setTarget(undefined);
   }
 
-  // The row's own `dragend` does not arrive when the row is gone, so the window ends a drag too.
-  useEffect(() => {
-    if (drag === null) return undefined;
-    const ends = ["dragend", "drop", "pointerdown"] as const;
-
-    for (const type of ends) window.addEventListener(type, endDrag);
-
-    return () => {
-      for (const type of ends) window.removeEventListener(type, endDrag);
-    };
-  }, [drag]);
+  /** The rows in the panel now, and where they were when they last came to rest. */
+  const shownRows = useRef(rows);
+  const lastPlace = useRef<ListPlace | null>(null);
+  const toggledRow = useRef<LayerId | null>(null);
 
   const syncWindow = useCallback(() => {
     const tree = treeRef.current;
     const scroller = layerScroller(tree);
 
     if (tree === null || scroller === null) return;
+    const { scrollTop, clientHeight } = scroller;
+    const { offsetTop } = tree;
+    const count = shownRows.current.length;
 
-    const next = visibleLayerWindow(
-      rows.length,
-      scroller.scrollTop,
-      scroller.clientHeight,
-      tree.offsetTop,
-    );
+    lastPlace.current = {
+      rows: shownRows.current,
+      scrollTop,
+      view: {
+        start: Math.max(0, Math.floor((scrollTop - offsetTop) / LAYER_ROW_HEIGHT)),
+        end: Math.max(0, Math.ceil((scrollTop - offsetTop + clientHeight) / LAYER_ROW_HEIGHT)),
+      },
+    };
+
+    const next = visibleLayerWindow(count, scrollTop, clientHeight, offsetTop);
 
     setVisible((current) =>
       next === null || (current.start === next.start && current.end === next.end) ? current : next,
     );
-  }, [rows.length]);
+  }, []);
+
+  const heldRow = renamingId ?? (target?.kind === "row" ? target.row : null);
+
+  // Rows can come and go above the visible ones, by someone else or in a fold. The visible rows stay
+  // where they are then. Browsers only do that for rows that are all mounted, and not in every one.
+  useLayoutEffect(() => {
+    const scroller = layerScroller(treeRef.current);
+    const before = lastPlace.current;
+    const toggled = toggledRow.current;
+    shownRows.current = rows;
+    toggledRow.current = null;
+
+    if (scroller !== null && before !== null && before.rows !== rows && before.scrollTop > 0) {
+      const shift = rowShift(before.rows, indexByKey, before.view, heldRow ?? toggled);
+      const top = before.scrollTop + shift * LAYER_ROW_HEIGHT;
+
+      if (scroller.scrollTop !== top) scroller.scrollTop = top;
+    }
+
+    syncWindow();
+  }, [heldRow, indexByKey, rows, syncWindow]);
 
   useLayoutEffect(() => {
     const scroller = layerScroller(treeRef.current);
-    syncWindow();
 
     if (scroller === null) return undefined;
 
@@ -479,13 +511,10 @@ export const Layers = memo(function Layers({
     };
   }, [syncWindow]);
 
-  const focusedIndex = focusedRow === null ? undefined : indexByKey.get(focusedRow);
-
   const mounted = mountedRows(rows.length, visible, [
     renamingId === null ? undefined : indexByKey.get(renamingId),
     dragging === null || drag === null ? undefined : indexByKey.get(drag.source),
-    // Tab goes on to the next row, so the rows beside the focused one are there too.
-    ...(focusedIndex === undefined ? [] : [focusedIndex - 1, focusedIndex, focusedIndex + 1]),
+    focusedRow === null ? undefined : indexByKey.get(focusedRow),
   ]);
 
   useLayoutEffect(() => {
@@ -515,7 +544,7 @@ export const Layers = memo(function Layers({
     )
       return;
 
-    if (dragging !== null || marqueeActive) return;
+    if (dragging !== null) return;
 
     const targetId = pendingRevealRef.current;
 
@@ -539,18 +568,17 @@ export const Layers = memo(function Layers({
       viewportHeight: scroller.clientHeight,
     });
 
-    if (nextTop !== null) scroller.scrollTop = nextTop;
+    if (nextTop !== null) {
+      scroller.scrollTop = nextTop;
+      syncWindow();
+    }
 
     const labelEl = treeEl.querySelector<HTMLElement>(
       '[data-row="' + CSS.escape(targetId) + '"] .layer-label',
     );
 
-    if (labelEl === null) {
-      // The row is not mounted yet. This runs again once the window has it.
-      syncWindow();
-
-      return;
-    }
+    // The row is not mounted yet. This runs again once the window has it.
+    if (labelEl === null) return;
 
     const scrollerRect = scroller.getBoundingClientRect();
     const labelRect = labelEl.getBoundingClientRect();
@@ -810,7 +838,10 @@ export const Layers = memo(function Layers({
           <button
             aria-expanded={!closed}
             aria-label={closed ? "Expand" : "Collapse"}
-            onClick={() => toggleFold(id)}
+            onClick={() => {
+              toggledRow.current = id;
+              toggleFold(id);
+            }}
           >
             {closed ? <ChevronRight /> : <ChevronDown />}
           </button>
@@ -943,12 +974,16 @@ export const Layers = memo(function Layers({
       <ul
         ref={treeRef}
         className="layer-tree"
+        // Safari takes a list without markers for no list.
+
         aria-label="Layers"
         data-virtualized={virtualized ? "true" : undefined}
         data-row-drag={dragging === null ? undefined : "true"}
         style={{
           paddingBottom: mounted.gapBelow,
-          ...(virtualized && { minWidth: Math.max(listWidth, dottedWidth) }),
+          ...(virtualized && {
+            minWidth: "max(100%, " + String(Math.max(listWidth, dottedWidth)) + "px)",
+          }),
         }}
       >
         {mounted.rows.map(renderRow)}

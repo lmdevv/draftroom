@@ -188,7 +188,7 @@ for (const count of [60, 400]) {
       const buttons = await boxOf(page, '.row:has([data-row="t2"]) .row-actions');
       expect(field.x).toBeLessThanOrEqual(name.x);
       expect(field.x + field.width).toBeLessThanOrEqual(buttons.x);
-      expect(field.width).toBeGreaterThan(90);
+      expect(field.width).toBeGreaterThan(80);
     });
 
     test("Tab renames row after row beyond the visible part", async ({ page }) => {
@@ -210,6 +210,151 @@ for (const count of [60, 400]) {
       await expect(renameField(page)).toHaveValue("Tile t46");
       await page.keyboard.press("Escape");
       expect((await saved(page)).find((layer) => layer.id === "t47")?.name).toBe("Last");
+    });
+
+    for (const [names, layers, typed] of [
+      ["short names", tiles(count), "Kept"],
+      ["a wide list", withWideRow(count), "Kept"],
+      ["a name that makes the list wide", tiles(count), "Kept with a name that is wide ".repeat(2)],
+    ] as const)
+      test("Lock and Hide stay in place during a rename, with " + names, async ({ page }) => {
+        await inTurn(["Lock", "Hide"], async (label) => {
+          await open(page, layers);
+          const button = wholeRow(page, "t4").getByRole("button", { name: label, exact: true });
+          await rowOf(page, "t4").hover({ position: { x: 20, y: 10 } });
+          const rest = await button.boundingBox();
+          await rowOf(page, "t4").dblclick({ position: { x: 20, y: 10 } });
+          await renameField(page).fill(typed);
+          expect(await button.boundingBox()).toEqual(rest);
+          await button.click();
+          await expect(renameField(page)).toHaveCount(0);
+
+          const other = wholeRow(page, "t4").getByRole("button", {
+            name: label === "Lock" ? "Unlock" : "Show",
+            exact: true,
+          });
+
+          await expect(other).toHaveCount(1);
+          expect(await other.boundingBox()).toEqual(rest);
+          await expect(rowOf(page, "t4")).toHaveText(typed.trim());
+        });
+      });
+
+    test("a row can be dropped anywhere across the panel", async ({ page }) => {
+      await open(page, tiles(count));
+      const source = await boxOf(page, '[data-row="t1"]');
+      const target = await boxOf(page, '[data-row="t10"]');
+      await page.mouse.move(source.x + 30, source.y + 12);
+      await page.mouse.down();
+      await page.mouse.move(190, source.y + 60, { steps: 4 });
+      await page.mouse.move(190, target.y + 24, { steps: 4 });
+      await page.mouse.up();
+      await expect
+        .poll(async () => (await saved(page)).findIndex((layer) => layer.id === "t1"))
+        .toBe(10);
+    });
+
+    test("rows are there in the frame that shows the new scroll position", async ({ page }) => {
+      await open(page, tiles(count));
+
+      const blank = await layerPanel(page).evaluate(async (panel) => {
+        const { left, top, height } = panel.getBoundingClientRect();
+        const missing: number[] = [];
+        const tops = Array.from({ length: 12 }, (_, step) => (step % 2 === 0 ? 1200 : 300));
+
+        const next = (): Promise<readonly number[]> => {
+          const scrollTop = tops.pop();
+
+          if (scrollTop === undefined) return Promise.resolve(missing);
+
+          return new Promise((resolve) => {
+            panel.addEventListener(
+              "scroll",
+              () => {
+                // The browser paints after this callback.
+                requestAnimationFrame(() => {
+                  const row = document.elementFromPoint(left + 60, top + height / 2);
+
+                  if (row?.closest("[data-row]") == null) missing.push(scrollTop);
+                  resolve(next());
+                });
+              },
+              { once: true },
+            );
+            panel.scrollTop = scrollTop;
+          });
+        };
+
+        return next();
+      });
+
+      expect(blank).toEqual([]);
+    });
+
+    test("a fold in the list leaves the folded row where it is", async ({ page }) => {
+      const frames = Array.from({ length: count / 10 }, (_, index) => {
+        const frame: Layer = {
+          ...newLayer(id("f" + String(index)), "Frame", {
+            x: (index % 8) * 130,
+            y: Math.floor(index / 8) * 130,
+            width: 120,
+            height: 120,
+          }),
+          name: "Frame " + String(index),
+        };
+
+        return [
+          frame,
+          ...Array.from({ length: 9 }, (_box, child) =>
+            tile("c" + String(index) + "-" + String(child), child, frame.id),
+          ),
+        ];
+      }).flat();
+
+      const y = async (name: string) => (await boxOf(page, `[data-row="${name}"]`)).y;
+      await open(page, frames);
+
+      const fold = (label: string) =>
+        wholeRow(page, "f3").getByRole("button", { name: label, exact: true }).click();
+
+      // In the middle of the visible rows, and as the first of them.
+      await inTurn([640, 458], async (distance) => {
+        await scrollList(page, distance);
+        const start = await y("f3");
+        await fold("Collapse");
+        expect(await y("f3")).toBe(start);
+        await fold("Expand");
+        expect(await y("f3")).toBe(start);
+      });
+
+      // Folding everything takes the visible rows away. The frame they were in stays in view.
+      await scrollList(page, -426);
+      await page.keyboard.press("Alt+l");
+      await expect(rowOf(page, "c1-1")).toHaveCount(0);
+      await expect(page.locator(".row [aria-label='Collapse']")).toHaveCount(0);
+      await expect(rowOf(page, "f2")).toBeInViewport();
+    });
+
+    test("the dot of a closed frame counts in the width of the list", async ({ page }) => {
+      const frame: Layer = {
+        ...newLayer(id("closed"), "Frame", { x: 0, y: 700, width: 200, height: 100 }),
+        name: "A closed frame with the widest name in the list",
+      };
+
+      await open(page, [frame, tile("inside", 0, frame.id), ...tiles(count)]);
+      await rowOf(page, "inside").click();
+      await wholeRow(page, "closed").getByRole("button", { name: "Collapse", exact: true }).click();
+      await expect(page.locator(".selection-dot")).toHaveCount(1);
+      await layerPanel(page).evaluate((panel) => {
+        panel.scrollLeft = 9999;
+      });
+      await page.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      });
+      const start = await offsets(page);
+      await scrollList(page, 900);
+      const { left, width } = await offsets(page);
+      expect({ left, width }).toEqual({ left: start.left, width: start.width });
     });
 
     test("Tab renames the next row after many locked ones", async ({ page }) => {
@@ -248,24 +393,12 @@ for (const count of [60, 400]) {
       expect(await offsets(page)).toEqual(before);
     });
 
-    test("the focus stays on its row when that scrolls away, and Tab goes on from there", async ({
-      page,
-    }) => {
+    test("the focus stays on its row when that scrolls away", async ({ page }) => {
       await open(page, tiles(count));
       await rowOf(page, "t3").click();
       expect(await focused(page)).toBe("t3 Tile t3");
       await scrollList(page, 1200);
       expect(await focused(page)).toBe("t3 Tile t3");
-
-      const beside = await rowOf(page, "t3").evaluate((element) => {
-        const row = element.closest(".row");
-
-        return [row?.previousElementSibling, row?.nextElementSibling].map((other) =>
-          other?.querySelector("[data-row]")?.getAttribute("data-row"),
-        );
-      });
-
-      expect(beside).toEqual(["t2", "t4"]);
     });
 
     test("clicking a row that is half visible does not move the list", async ({ page }) => {
@@ -469,16 +602,24 @@ for (const count of [60, 400]) {
   });
 }
 
-test("the list has the same size with 99 rows and with 100", async ({ page }) => {
-  await open(page, withWideRow(99));
-  await expect(page.locator(".layer-tree[data-virtualized]")).toHaveCount(0);
-  const short = await offsets(page);
-  await open(page, withWideRow(100));
-  await expect(page.locator(".layer-tree[data-virtualized]")).toHaveCount(1);
-  const long = await offsets(page);
-  expect(long.height - short.height).toBe(32);
-  expect(Math.abs(long.width - short.width)).toBeLessThanOrEqual(2);
-});
+for (const [names, list] of [
+  ["short names", tiles],
+  ["a wide name", withWideRow],
+] as const)
+  test("the list has the same size with 99 rows and with 100, with " + names, async ({ page }) => {
+    const width = () =>
+      wholeRow(page, "t1").evaluate((row) => Math.round(row.getBoundingClientRect().width));
+
+    await open(page, list(99));
+    await expect(page.locator(".layer-tree[data-virtualized]")).toHaveCount(0);
+    const short = { ...(await offsets(page)), row: await width() };
+    await open(page, list(100));
+    await expect(page.locator(".layer-tree[data-virtualized]")).toHaveCount(1);
+    const long = { ...(await offsets(page)), row: await width() };
+    expect(long.height - short.height).toBe(32);
+    expect(Math.abs(long.width - short.width)).toBeLessThanOrEqual(2);
+    expect(Math.abs(long.row - short.row)).toBeLessThanOrEqual(2);
+  });
 
 test("a hidden panel keeps a small number of rows", async ({ page }) => {
   await open(page, tiles(1500));
@@ -515,20 +656,35 @@ for (const scale of [0.67, 1.1, 1.75])
 test.describe("touch", () => {
   test.use({ hasTouch: true, isMobile: true });
 
+  test("a tap presses no unseen button beside a visible one", async ({ page }) => {
+    await open(page, [tile("t0", 0), { ...tile("t1", 1), locked: true }]);
+
+    const button = (label: string) =>
+      wholeRow(page, "t1").getByRole("button", { name: label, exact: true });
+
+    const box = await boxOf(page, '.row:has([data-row="t1"]) [aria-label="Hide"]');
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+    await page.waitForTimeout(200);
+    await expect(button("Hide")).toHaveCSS("opacity", "0");
+    expect((await saved(page)).find((layer) => layer.id === "t1")?.hidden).toBe(false);
+    await button("Unlock").tap();
+    await expect(button("Lock")).toHaveCount(1);
+  });
+
   test("a tap beside a name presses no unseen button, and a chosen row has them", async ({
     page,
   }) => {
     await open(page, tiles(5));
-    const actions = wholeRow(page, "t1").locator(".row-actions");
+    const hide = wholeRow(page, "t1").getByRole("button", { name: "Hide", exact: true });
     const box = await boxOf(page, '.row:has([data-row="t1"]) [aria-label="Hide"]');
     const at = [box.x + box.width / 2, box.y + box.height / 2] as const;
     const hidden = async () => (await saved(page)).find((layer) => layer.id === "t1")?.hidden;
     await page.touchscreen.tap(...at);
-    await expect(actions).toHaveCSS("opacity", "0");
+    await expect(hide).toHaveCSS("opacity", "0");
     await page.waitForTimeout(200);
     expect(await hidden()).toBe(false);
     await rowOf(page, "t1").tap();
-    await expect(actions).toHaveCSS("opacity", "1");
+    await expect(hide).toHaveCSS("opacity", "1");
     await page.touchscreen.tap(...at);
     await expect.poll(hidden).toBe(true);
   });

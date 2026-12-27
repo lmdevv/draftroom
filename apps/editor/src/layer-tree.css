@@ -13,6 +13,12 @@
   position: relative;
   width: 100%;
   min-width: max-content;
+  overflow: clip;
+}
+
+/* The line stands on the edge of the row. */
+.row:has(> .drop-line) {
+  overflow: visible;
 }
 
 .row .item {
@@ -68,10 +74,15 @@
   display: inline-flex;
   align-items: center;
   flex-shrink: 0;
-  margin-left: auto;
   position: sticky;
-  /* The panel has a padding of 8px, where a long name would show behind the buttons. */
+  /*
+   * The background reaches the panel's edge, or a long name would show beside the buttons. The
+   * buttons are at the same place whether the list is wider than the panel or not: 4px of the row
+   * and 8px of the panel from the edge.
+   */
   right: -8px;
+  margin: 0 -12px 0 auto;
+  padding-right: 12px;
   border-radius: 6px;
 }
 
@@ -95,7 +106,7 @@
  * counts a tap as a hover before it presses, so only a chosen or focused row has its buttons.
  */
 @media (hover: none) {
-  .row:not(:focus-within, .chosen) .row-actions:not([data-visible="true"]) {
+  .row:not(:focus-within, .chosen) .row-actions .hover {
     opacity: 0;
     pointer-events: none;
   }
@@ -192,6 +203,7 @@
 
 .row-name-input {
   flex: 1;
+  width: 0;
   min-width: 0;
   height: 24px;
   padding: 0 5px;

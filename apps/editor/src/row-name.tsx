@@ -51,11 +51,10 @@ const MIN_FIELD_WIDTH = 96;
 /** A row is as wide as the whole list, so a field that fills it would scroll the list sideways. */
 function fitBesideButtons(input: HTMLInputElement) {
   const panel = input.closest(".left-panel")?.getBoundingClientRect();
+  const buttons = input.closest(".row")?.querySelector(".row-actions")?.getBoundingClientRect();
 
-  if (panel === undefined) return;
-  const buttons = input.closest(".row")?.querySelector<HTMLElement>(".row-actions");
-  const start = Math.max(input.getBoundingClientRect().left, panel.left);
-  const space = panel.right - (buttons?.offsetWidth ?? 0) - start;
+  if (panel === undefined || buttons === undefined) return;
+  const space = buttons.left - Math.max(input.getBoundingClientRect().left, panel.left);
   input.style.maxWidth = String(Math.max(MIN_FIELD_WIDTH, space)) + "px";
 }
 

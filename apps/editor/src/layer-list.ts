@@ -195,6 +195,40 @@ export function mountedRows(
   return { rows, gapBelow: (totalRows - next) * LAYER_ROW_HEIGHT };
 }
 
+/**
+ * How many rows down the visible rows went when the list changed, so that the scroll position can
+ * follow them. `held` is the row someone works with, which must not move. Without it, two rows that
+ * went the same way decide, because someone can also move one of the visible rows.
+ */
+export function rowShift(
+  before: readonly LayerListRow[],
+  after: ReadonlyMap<string, number>,
+  view: LayerRowWindow,
+  held: string | null,
+): number {
+  const shifts: number[] = [];
+
+  for (const [offset, { key }] of before.slice(view.start, view.end).entries()) {
+    const next = after.get(key);
+
+    if (next === undefined) continue;
+    const shift = next - view.start - offset;
+
+    if (key === held) return shift;
+    shifts.push(shift);
+  }
+
+  const agreed = shifts.find((shift, index) => shift === shifts[index + 1]) ?? shifts[0];
+
+  if (agreed !== undefined) return agreed;
+
+  // Every visible row is gone, such as when their frame was folded. The closest row above is left.
+  const above = before.slice(0, view.start).findLast(({ key }) => after.has(key));
+  const place = above === undefined ? undefined : after.get(above.key);
+
+  return place === undefined ? 0 : place - view.start;
+}
+
 /** Measured width of a text in the font of layer names, or in the smaller one of slot names. */
 export type MeasureRowText = (text: string, font: "name" | "slot") => number;
 

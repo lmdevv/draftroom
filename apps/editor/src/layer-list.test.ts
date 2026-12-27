@@ -11,6 +11,7 @@ import {
   LAYER_VIRTUAL_THRESHOLD,
   layerListWidth,
   mountedRows,
+  rowShift,
   verticalRevealScrollTop,
   visibleLayerWindow,
 } from "./layer-list.ts";
@@ -485,5 +486,45 @@ describe("verticalRevealScrollTop and horizontalRevealScrollLeft", () => {
 
       assert.isNull(second);
     }
+  });
+});
+
+/** A list with one row for each letter. */
+const listed = (names: string) =>
+  flattenLayerTree(
+    indexScene({
+      version: 1,
+      name: "Rows",
+      layers: names
+        .split("")
+        .map((name) => newLayer(id(name), "Rectangle", { x: 0, y: 0, width: 10, height: 10 })),
+    }),
+    new Set(),
+  );
+
+const shift = (before: string, after: string, start: number, end: number, held?: string) =>
+  rowShift(listed(before).rows, listed(after).indexByKey, { start, end }, held ?? null);
+
+describe("rowShift", () => {
+  it("follows the visible rows when rows above them come or go", () => {
+    assert.equal(shift("abcdefgh", "cdefgh", 3, 6), -2);
+    assert.equal(shift("abcdefgh", "xyzabcdefgh", 3, 6), 3);
+    assert.equal(shift("abcdefgh", "abcdefg", 3, 6), 0);
+  });
+
+  it("does not follow a single visible row that someone moved or deleted", () => {
+    assert.equal(shift("abcdefgh", "dabcefgh", 3, 7), 0);
+    assert.equal(shift("abcdefgh", "abcefghd", 3, 7), -1);
+    assert.equal(shift("abcdefgh", "bcefgh", 3, 7), -2);
+  });
+
+  it("keeps the held row still, whatever the others do", () => {
+    assert.equal(shift("abcdefgh", "abcdegh", 3, 8, "g"), -1);
+    assert.equal(shift("abcdefgh", "abcdegh", 3, 8, "a"), 0);
+  });
+
+  it("goes to the closest row above when every visible row is gone", () => {
+    assert.equal(shift("abcdefgh", "abh", 3, 6), -2);
+    assert.equal(shift("abcdefgh", "", 3, 6), 0);
   });
 });
