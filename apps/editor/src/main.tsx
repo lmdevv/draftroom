@@ -202,7 +202,6 @@ import { IpcCollabContinuationAction } from "./desktop-protocol.ts";
 import { presence } from "./presence.ts";
 import {
   AcceptInviteDialog,
-  CollabAccessBanner,
   ShareDialog,
   type DesktopShareContext,
   type PendingDesktopUpload,
@@ -221,6 +220,7 @@ import {
 } from "./figma-images.ts";
 import { FigmaImagesDialog, type FigmaImagesSubmission } from "./figma-images-dialog.tsx";
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
+import { CollabNotices } from "./collab-notices.tsx";
 import { useDeepLink } from "./use-deep-link.ts";
 
 /** What a page looked like when it was left. */
@@ -2753,18 +2753,11 @@ function Editor() {
           desktop={desktopShareContext}
         />
       )}
-      {collabState.accessError !== null && (
-        <CollabAccessBanner
-          error={collabState.accessError}
-          hasUnsyncedBackup={collabState.unsyncedBackup !== null}
-          onDownloadBackup={() => {
-            const backup = collabState.unsyncedBackup;
-
-            if (backup !== null) session.downloadDesign(backup.design, ".unsynced");
-          }}
-          onLeaveRoom={leaveActiveRoom}
-        />
-      )}
+      <CollabNotices
+        inDesktop={desktop !== null}
+        onOpenInvite={setPendingInvite}
+        onLeaveRoom={leaveActiveRoom}
+      />
       <header>
         {desktop ? <DesktopMenu desktop={desktop} design={design} /> : null}
         <MainMenuButton

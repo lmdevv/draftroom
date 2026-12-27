@@ -34,17 +34,17 @@ import {
   isAllowedServerTransport,
   peerColorFor,
   resolveInitialRoomConfig,
+  wsUrlToHttpUrl,
   type RoomConfig,
 } from "./collab-config.ts";
 import {
   openTabStorage,
   type CollabStorageBackend,
-  type StorageResult,
-  type TabLockProvider,
   type TabStorageSession,
 } from "./collab-storage.ts";
 import { desktopKey } from "./desktop-access.ts";
-import { getStoredMemberSession } from "./share-client.ts";
+import type { StorageResult, TabLockProvider } from "./room-database.ts";
+import { fetchRoomSharing, getStoredMemberSession } from "./share-client.ts";
 
 /** Maximum encoded UTF-8 byte length of one `PushPatch` frame (matches the server's 64 MiB limit). */
 const MAX_SYNC_PATCH_BYTES = 64 * 1024 * 1024;
@@ -73,6 +73,12 @@ type ResolvedAuthTokens = {
   readonly shareToken?: Redacted.Redacted;
 };
 
+/** Access and origin of another link to the room that is already open. */
+export type RoomLinkAccess = {
+  readonly token?: Redacted.Redacted;
+  readonly fromMember?: boolean;
+};
+
 /** Captured copy of local unsynced edits when read-only access or revocation prevents pushing them. */
 interface UnsyncedBackup {
   readonly design: DesignFile;
@@ -96,7 +102,13 @@ interface CollabSnapshot {
   readonly lastSeq: ServerSeq;
   readonly storageWarning: string | null;
   readonly unsyncedBackup: UnsyncedBackup | null;
+  /** True while the server has let this tab in, so `role` is the real one. */
+  readonly joined: boolean;
+  /** Unsent edits of an earlier version, which did not save their server. The person decides. */
+  readonly unclaimedCount: number;
   readonly accessError: CollabAccessError | null;
+  /** The link's sender has a session on this server that this app does not have. */
+  readonly needsSignIn: boolean;
   /** False until the room's document has arrived from the server or this browser's saved copy. */
   readonly documentLoaded: boolean;
 }
@@ -152,6 +164,16 @@ const decodeServerMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Ser
 const utf8Encoder = new TextEncoder();
 
 const CONFIRMED_FLUSH_MS = 50;
+
+const roleRank: Record<AccessRole, number> = { viewer: 0, editor: 1, admin: 2 };
+
+/** Access errors that another credential can solve. */
+const credentialErrors: ReadonlySet<CollabAccessError["code"]> = new Set([
+  "invalid",
+  "revoked",
+  "expired",
+  "team_only",
+]);
 
 function sameOpId(a: OpId, b: OpId): boolean {
   return a.clientId === b.clientId && a.seq === b.seq;
@@ -295,6 +317,36 @@ function fallbackCloseAccessError(closeCode: number): CollabAccessError | null {
   return null;
 }
 
+/** Credentials for a room, preferring a saved member session unless the config names its own. */
+function authTokensFor(config: RoomConfig): ResolvedAuthTokens {
+  const { token, shareToken } = config;
+
+  if (token !== undefined && config.tokenKind === "link") return { token };
+
+  // Preserve a tab's explicit member session token so two tabs on the same origin can hold separate identities.
+  if (token !== undefined && config.tokenKind === "member") {
+    return shareToken !== undefined ? { token, shareToken } : { token };
+  }
+
+  const storedSession = getStoredMemberSession(config.httpUrl);
+
+  if (storedSession !== null) {
+    const secondaryShare =
+      shareToken ??
+      (token !== undefined && Redacted.value(token) !== Redacted.value(storedSession.sessionToken)
+        ? token
+        : undefined);
+
+    return secondaryShare !== undefined
+      ? { token: storedSession.sessionToken, shareToken: secondaryShare }
+      : { token: storedSession.sessionToken };
+  }
+
+  if (token !== undefined) return shareToken !== undefined ? { token, shareToken } : { token };
+
+  return shareToken !== undefined ? { shareToken } : {};
+}
+
 function createInitialClientId(): ClientId {
   return ClientId.make(crypto.randomUUID());
 }
@@ -324,6 +376,8 @@ export class CollabClient {
   private isAnonymous = false;
   private storageWarning: string | null = null;
   private unsyncedBackup: UnsyncedBackup | null = null;
+  /** The edits in `unsyncedBackup`. They stay saved, because other access can still send them. */
+  private refused: SyncPatch[] = [];
   private accessError: CollabAccessError | null = null;
   private socket: WebSocket | null = null;
   private joined = false;
@@ -335,6 +389,7 @@ export class CollabClient {
   private closed = false;
   private startGeneration = 0;
   private tabStorage: TabStorageSession | null = null;
+  private unclaimedSent = false;
   private lastStorageWrite: Promise<unknown> = Promise.resolve();
   private handlers: CollabHandlers | null = null;
   private commentHooks: CollabCommentHooks | null = null;
@@ -375,40 +430,7 @@ export class CollabClient {
    * API calls and WebSocket `Join` handshakes. Prefers a saved member session for the server.
    */
   resolveAuthTokens(): ResolvedAuthTokens {
-    if (this.config === null) return {};
-
-    const configToken = this.config.token;
-    const configShareToken = this.config.shareToken;
-
-    // Preserve a tab's explicit member session token so two tabs on the same origin can hold separate identities.
-    if (configToken !== undefined && this.config.tokenKind === "member") {
-      return configShareToken !== undefined
-        ? { token: configToken, shareToken: configShareToken }
-        : { token: configToken };
-    }
-
-    const storedSession = getStoredMemberSession(this.config.httpUrl);
-
-    if (storedSession !== null) {
-      const secondaryShare =
-        configShareToken ??
-        (configToken !== undefined &&
-        Redacted.value(configToken) !== Redacted.value(storedSession.sessionToken)
-          ? configToken
-          : undefined);
-
-      return secondaryShare !== undefined
-        ? { token: storedSession.sessionToken, shareToken: secondaryShare }
-        : { token: storedSession.sessionToken };
-    }
-
-    if (configToken !== undefined) {
-      return configShareToken !== undefined
-        ? { token: configToken, shareToken: configShareToken }
-        : { token: configToken };
-    }
-
-    return configShareToken !== undefined ? { shareToken: configShareToken } : {};
+    return this.config === null ? {} : authTokensFor(this.config);
   }
 
   /** Register editor session/presence handlers without immediately starting a room socket. */
@@ -435,6 +457,7 @@ export class CollabClient {
     this.isAnonymous = false;
     this.storageWarning = null;
     this.unsyncedBackup = null;
+    this.refused = [];
     this.accessError = null;
     this.status = config === null ? "local" : "syncing";
     this.emit();
@@ -519,6 +542,124 @@ export class CollabClient {
   clearUnsyncedBackup(): void {
     if (this.unsyncedBackup === null) return;
     this.unsyncedBackup = null;
+    this.refused = [];
+    void this.persistTabQueue();
+    this.emit();
+  }
+
+  /**
+   * Use another link to the open room if its token gives more rights than this tab has now. Unsent
+   * edits stay and are sent with the new rights. Returns the config to remember, if it changed.
+   */
+  async offerLink(link: RoomLinkAccess): Promise<RoomConfig | null> {
+    const generation = this.startGeneration;
+    let offered: RoomConfig | null = null;
+
+    if (this.config === null) return null;
+
+    if (link.fromMember === true && this.config.fromMember !== true) {
+      offered = { ...this.config, fromMember: true };
+      this.config = offered;
+      this.emit();
+    }
+
+    if (link.token === undefined) return offered;
+    const newToken = link.token;
+    const { config } = this;
+
+    const known = [config.token, config.shareToken].some(
+      (token) => token !== undefined && Redacted.value(token) === Redacted.value(newToken),
+    );
+
+    if (this.accessError === null ? known : !credentialErrors.has(this.accessError.code))
+      return offered;
+
+    const current = this.accessError === null ? roleRank[this.role] : -1;
+    const { tokenKind: _kind, shareToken: _share, ...room } = config;
+    const withSession: RoomConfig = { ...room, token: newToken };
+    const linkOnly: RoomConfig = { ...withSession, tokenKind: "link" };
+
+    // A session of another team would hide what the link itself allows.
+    const candidates =
+      getStoredMemberSession(config.httpUrl) === null ? [withSession] : [withSession, linkOnly];
+
+    const ranked = await Promise.all(
+      candidates.map(async (candidate) => {
+        const { httpUrl, roomId } = candidate;
+        const sharing = await fetchRoomSharing({ httpUrl, roomId, ...authTokensFor(candidate) });
+
+        return { candidate, rank: sharing.ok ? roleRank[sharing.data.currentUser.role] : -1 };
+      }),
+    );
+
+    // The tab can have left the room or changed its access meanwhile.
+    if (generation !== this.startGeneration || this.config !== config) return offered;
+
+    const best = ranked.reduce((left, right) => (right.rank > left.rank ? right : left));
+
+    if (best.rank <= current) return offered;
+    this.changeAccess(best.candidate);
+
+    return best.candidate;
+  }
+
+  /** Send the edits that an earlier version saved without their server to this room. */
+  async sendUnclaimedPatches(): Promise<void> {
+    const unclaimed = this.tabStorage?.unclaimed ?? null;
+
+    if (unclaimed === null || this.unclaimedSent || !canEditRole(this.role)) return;
+    this.unclaimedSent = true;
+    this.pending.push(...unclaimed.edits);
+
+    if (this.confirmed !== null) {
+      this.handlers?.onRemoteReplica(rebasePending(this.confirmed, this.pending));
+    }
+
+    if (this.joined) {
+      this.status = "syncing";
+
+      for (const patch of unclaimed.edits) {
+        this.sendMessage(ClientMessage.cases.PushPatch.make({ patch }));
+      }
+    }
+
+    this.emit();
+
+    if ((await this.persistTabQueue()).ok) await unclaimed.forget();
+  }
+
+  /** The document with the unclaimed edits, or null while no copy of the room is here. */
+  unclaimedDesign(): DesignFile | null {
+    const unclaimed = this.tabStorage?.unclaimed ?? null;
+    const base = unclaimed?.room?.confirmed ?? this.confirmed;
+
+    if (unclaimed === null || base === null) return null;
+
+    return normalizeReplica(rebasePending(base, unclaimed.edits));
+  }
+
+  /** Rejoin the open room with the member session that was just saved for its server. */
+  switchToMemberSession(): void {
+    if (this.config === null) return;
+    const { tokenKind: _kind, ...config } = this.config;
+    this.changeAccess(config);
+  }
+
+  private changeAccess(config: RoomConfig): void {
+    this.config = config;
+    this.accessError = null;
+    this.pending = this.unsentEdits();
+    this.refused = [];
+    this.unsyncedBackup = null;
+    this.joined = false;
+    this.reconnectAttempt = 0;
+    this.clearTimers();
+    const { socket } = this;
+    this.socket = null;
+    socket?.close();
+    this.handlers?.onPeersSnapshot([]);
+    void this.persistTabQueue();
+    this.connect();
     this.emit();
   }
 
@@ -540,7 +681,9 @@ export class CollabClient {
       window.addEventListener("offline", this.onBrowserOffline);
     }
 
-    const tabSession = await openTabStorage(config.roomId, {
+    const room = { server: wsUrlToHttpUrl(config.wsUrl), roomId: config.roomId };
+
+    const tabSession = await openTabStorage(room, {
       ...(this.options.storageBackend !== undefined && { backend: this.options.storageBackend }),
       ...(this.options.lockProvider !== undefined && { locks: this.options.lockProvider }),
     });
@@ -552,6 +695,7 @@ export class CollabClient {
     }
 
     this.tabStorage = tabSession;
+    this.unclaimedSent = false;
     const earlyEdits = this.pending;
 
     // Early edits keep their temporary client ID. The saved counter always belongs to the adopted ID.
@@ -559,7 +703,7 @@ export class CollabClient {
     this.nextOpSeq = tabSession.nextOpSeq;
     this.pending = [...tabSession.pending, ...earlyEdits];
 
-    if (earlyEdits.length > 0) this.persistTabQueue();
+    if (earlyEdits.length > 0) void this.persistTabQueue();
 
     if (tabSession.confirmed !== null && this.confirmed === null) {
       this.confirmed = tabSession.confirmed;
@@ -592,7 +736,7 @@ export class CollabClient {
     }
 
     this.pending.push(patch);
-    this.persistTabQueue();
+    void this.persistTabQueue();
 
     if (this.joined && this.socket !== null && this.socket.readyState === WebSocket.OPEN) {
       this.setStatus("syncing");
@@ -685,9 +829,32 @@ export class CollabClient {
       lastSeq: this.lastSeq,
       storageWarning: this.storageWarning,
       unsyncedBackup: this.unsyncedBackup,
+      joined: this.joined,
+      unclaimedCount: this.unclaimedSent ? 0 : (this.tabStorage?.unclaimed?.edits.length ?? 0),
       accessError: this.accessError,
+      needsSignIn: this.needsSignIn(),
       documentLoaded: this.confirmed !== null,
     };
+  }
+
+  private needsSignIn(): boolean {
+    if (this.config?.fromMember !== true) return false;
+
+    if (getStoredMemberSession(this.config.httpUrl) !== null) return false;
+
+    return this.accessError === null
+      ? !canEditRole(this.role)
+      : credentialErrors.has(this.accessError.code);
+  }
+
+  /** Edits to keep on this computer. Refused edits can still be waiting for their own answer. */
+  private unsentEdits(): SyncPatch[] {
+    const { refused } = this;
+
+    return [
+      ...refused,
+      ...this.pending.filter((item) => !refused.some((old) => sameOpId(old.opId, item.opId))),
+    ];
   }
 
   private emit(): void {
@@ -702,8 +869,10 @@ export class CollabClient {
     this.emit();
   }
 
+  /** Offer the unsent edits as a copy. They also stay saved, for when access is back. */
   private captureUnsyncedBackupIfNeeded(reason: string): boolean {
     if (this.pending.length === 0) return false;
+    this.refused = this.unsentEdits();
 
     if (this.confirmed !== null) {
       const unsynced = normalizeReplica(rebasePending(this.confirmed, this.pending));
@@ -711,7 +880,7 @@ export class CollabClient {
     }
 
     this.pending = [];
-    this.persistTabQueue();
+    void this.persistTabQueue();
 
     return true;
   }
@@ -738,21 +907,28 @@ export class CollabClient {
     this.handlers?.onNotice?.(warning);
   }
 
-  private persistTabQueue(): void {
-    if (this.config === null || this.tabStorage === null) return;
+  private persistTabQueue(): Promise<StorageResult> {
+    if (this.config === null || this.tabStorage === null) {
+      return Promise.resolve({ ok: false, reason: "No room is open" });
+    }
+
     const storage = this.tabStorage;
     const seq = this.nextOpSeq;
-    const pendingCopy = [...this.pending];
+    const pendingCopy = this.unsentEdits();
 
     const write = (async () => {
       const result = await storage.saveTabQueue(seq, pendingCopy);
       this.handleStorageResult(result);
+
+      return result;
     })();
 
     this.lastStorageWrite = this.lastStorageWrite.then(
       () => write,
       () => write,
     );
+
+    return write;
   }
 
   private persistRoomSnapshot(): void {
@@ -967,6 +1143,7 @@ export class CollabClient {
 
     const beforeLen = this.pending.length;
     this.pending = this.pending.filter((item) => !sameOpId(item.opId, confirmed.patch.opId));
+    this.refused = this.refused.filter((item) => !sameOpId(item.opId, confirmed.patch.opId));
 
     return changed || this.pending.length !== beforeLen;
   }
@@ -990,7 +1167,7 @@ export class CollabClient {
     this.cancelConfirmedFlush();
     this.lastConfirmedFlush = Date.now();
     this.persistRoomSnapshot();
-    this.persistTabQueue();
+    void this.persistTabQueue();
 
     if (this.confirmed !== null)
       this.handlers?.onRemoteReplica(rebasePending(this.confirmed, this.pending));
@@ -1057,7 +1234,7 @@ export class CollabClient {
         }
 
         if (roomChanged) this.persistRoomSnapshot();
-        this.persistTabQueue();
+        void this.persistTabQueue();
 
         if (this.confirmed !== null) {
           const effective = rebasePending(this.confirmed, this.pending);
@@ -1118,15 +1295,19 @@ export class CollabClient {
 
         if (reason === "Unauthorized" && this.confirmed !== null && this.pending.length > 0) {
           // The first rejection still holds every pending edit, so later ones must not replace it.
-          this.unsyncedBackup ??= {
-            design: normalizeReplica(rebasePending(this.confirmed, this.pending)),
-            reason: notice,
-          };
+          if (this.unsyncedBackup === null) {
+            this.unsyncedBackup = {
+              design: normalizeReplica(rebasePending(this.confirmed, this.pending)),
+              reason: notice,
+            };
+            this.refused = [...this.pending];
+          }
+
           this.role = "viewer";
         }
 
         this.pending = this.pending.filter((item) => !sameOpId(item.opId, opId));
-        this.persistTabQueue();
+        void this.persistTabQueue();
 
         if (this.confirmed !== null) {
           const effective = rebasePending(this.confirmed, this.pending);

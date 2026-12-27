@@ -18,10 +18,11 @@ import {
   type ConfirmedCommentEvent,
 } from "@draftroom/core";
 import { CollabClient } from "./collab-client.ts";
-import { createMemoryCollabStorage, createMemoryLockProvider } from "./collab-storage.ts";
+import { createMemoryCollabStorage } from "./collab-storage.ts";
 import { createMemoryCommentStorage } from "./comment-storage.ts";
 import { CommentStore } from "./comment-store.ts";
 import { FileId } from "./file-directory.ts";
+import { createMemoryLockProvider } from "./room-database.ts";
 
 const encodeServer = Schema.encodeSync(Schema.fromJsonString(ServerMessage));
 
@@ -121,7 +122,7 @@ describe("CommentStore", () => {
     expect(store2.getSnapshot().pendingCount).toBe(1);
 
     // Server confirms Alice's queued offline mutation (seq 2).
-    const savedTabs = await backend.listTabs(roomId);
+    const savedTabs = await backend.listTabs({ server: "http://127.0.0.1:1", roomId });
     const queuedOp = savedTabs[0]?.pending[0];
     expect(queuedOp).toBeDefined();
 
@@ -174,7 +175,7 @@ describe("CommentStore", () => {
 
     await Promise.resolve();
 
-    const savedTabs = await backend.listTabs(roomId);
+    const savedTabs = await backend.listTabs({ server: "http://127.0.0.1:1", roomId });
     const pendingOp = savedTabs[0]?.pending[0];
     expect(pendingOp).toBeDefined();
 
