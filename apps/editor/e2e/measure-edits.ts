@@ -33,7 +33,8 @@ const trees = ["flat", "nested"] as const;
 
 type Tree = (typeof trees)[number];
 
-const editNames = ["move", "nudge", "resize", "color", "text"] as const;
+// Moving comes last, because a dropped layer may cover one that a later edit has to click.
+const editNames = ["nudge", "resize", "color", "text", "move"] as const;
 
 type EditName = (typeof editNames)[number];
 
