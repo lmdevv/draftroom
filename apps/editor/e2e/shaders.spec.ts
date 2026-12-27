@@ -1416,22 +1416,49 @@ test("keeps smaller layers aligned after a larger layer grows the shared WebGL c
   expect(avgFrameMs).toBeGreaterThan(0);
 });
 
-test("gallery window, 800x600 placement, Paper panels, mixed multi-selection, tokens, and old-file fidelity at 1484x1066", async ({
-  page,
-}, info) => {
-  test.setTimeout(90_000);
+/** The size that the comparison screenshots of the shader window and panels have. */
+async function openWide(page: Page) {
   await page.setViewportSize({ width: 1484, height: 1066 });
   await page.goto("/");
   await button(page, "New document").click();
+}
 
-  // Create a frame first and keep it selected to prove S-placement still adds an 800x600 top-level layer.
-  await page.keyboard.press("f");
-  await button(page, "Create artboard").click();
-  await expect(page.locator("button.item")).toHaveCount(1);
+const shaderWindow = (page: Page) => page.getByRole("dialog", { name: "Shader library" });
+
+async function placeFromWindow(page: Page, kind: string) {
+  await page.keyboard.press("s");
+  await shaderWindow(page)
+    .locator('[data-shader-option="' + kind + '"]')
+    .click();
+  await expect(shaderWindow(page)).toHaveCount(0);
+}
+
+const headingsOf = (page: Page) =>
+  page.locator("aside.right section h2").evaluateAll((nodes) => nodes.map((n) => n.textContent));
+
+async function scrollInspectorTo(page: Page, heading: string) {
+  await page.locator("aside.right").evaluate((panel, title) => {
+    const target = Array.from(panel.querySelectorAll("h2")).find(
+      (node) => node.textContent === title,
+    );
+
+    if (target instanceof HTMLElement) {
+      const offset =
+        target.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop;
+
+      panel.scrollTop = Math.max(0, offset - 12);
+    }
+  }, heading);
+}
+
+test("the shader window shows a preview of every shader and filters them", async ({
+  page,
+}, info) => {
+  await openWide(page);
 
   // Open centered Shaders window with S, verify 4-column grid, 30 preview images, search, and Escape.
   await page.keyboard.press("s");
-  const dialog = page.getByRole("dialog", { name: "Shader library" });
+  const dialog = shaderWindow(page);
   await expect(dialog).toBeVisible();
   const dialogBox = await dialog.boundingBox();
   expect(dialogBox).not.toBeNull();
@@ -1458,11 +1485,20 @@ test("gallery window, 800x600 placement, Paper panels, mixed multi-selection, to
   await expect(dialog.locator("[data-shader-option]")).toHaveCount(2);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
+});
+
+test("a shader from the window becomes a layer of 800 by 600 beside the selected frame", async ({
+  page,
+}) => {
+  await openWide(page);
+
+  // Create a frame first and keep it selected to prove S-placement still adds an 800x600 top-level layer.
+  await page.keyboard.press("f");
+  await button(page, "Create artboard").click();
+  await expect(page.locator("button.item")).toHaveCount(1);
 
   // Place Paper Texture from the gallery window -> 800x600 top-level layer with shader icon & embedded sample image.
-  await page.keyboard.press("s");
-  await dialog.locator('[data-shader-option="paper-texture"]').click();
-  await expect(dialog).toHaveCount(0);
+  await placeFromWindow(page, "paper-texture");
 
   await expect(field(page, "width")).toHaveValue("800");
   await expect(field(page, "height")).toHaveValue("600");
@@ -1472,12 +1508,16 @@ test("gallery window, 800x600 placement, Paper panels, mixed multi-selection, to
   await expect(
     page.locator(".row", { has: page.locator("button.item", { hasText: "Paper Texture" }) }),
   ).toHaveCSS("padding-left", "5px");
+});
+
+test("the Paper Texture panel has its sections in order, and Crumples opens in one undo step", async ({
+  page,
+}, info) => {
+  await openWide(page);
+  await placeFromWindow(page, "paper-texture");
 
   // Paper Texture panel order, values, collapsible Crumples section, and screenshot at 1484x1066.
-  const headingsOf = () =>
-    page.locator("aside.right section h2").evaluateAll((nodes) => nodes.map((n) => n.textContent));
-
-  const paperHeadings = await headingsOf();
+  const paperHeadings = await headingsOf(page);
   expect(paperHeadings).toEqual(
     expect.arrayContaining([
       "Blending",
@@ -1500,24 +1540,9 @@ test("gallery window, 800x600 placement, Paper panels, mixed multi-selection, to
   await expect(field(page, "Shader distortion")).toHaveValue("75");
   await expect(button(page, "Default")).toHaveAttribute("aria-pressed", "true");
 
-  const scrollInspectorTo = async (heading: string) => {
-    await page.locator("aside.right").evaluate((panel, title) => {
-      const target = Array.from(panel.querySelectorAll("h2")).find(
-        (node) => node.textContent === title,
-      );
-
-      if (target instanceof HTMLElement) {
-        const offset =
-          target.getBoundingClientRect().top - panel.getBoundingClientRect().top + panel.scrollTop;
-
-        panel.scrollTop = Math.max(0, offset - 12);
-      }
-    }, heading);
-  };
-
-  await scrollInspectorTo("Presets");
+  await scrollInspectorTo(page, "Presets");
   await page.screenshot({ path: info.outputPath("panel-paper-texture.png") });
-  await scrollInspectorTo("Folds");
+  await scrollInspectorTo(page, "Folds");
   await page.screenshot({ path: info.outputPath("panel-paper-texture-lower.png") });
 
   // Open Crumples via + (40% / 6), verify undo closes it in one step.
@@ -1525,35 +1550,46 @@ test("gallery window, 800x600 placement, Paper panels, mixed multi-selection, to
   await expect(field(page, "Shader count")).toHaveValue("6");
   await button(page, "Undo").click();
   await expect(field(page, "Shader count")).toHaveCount(0);
+});
+
+test("the Liquid Metal panel shows its defaults", async ({ page }, info) => {
+  await openWide(page);
 
   // Place Liquid Metal and capture screenshot at 1484x1066.
-  await page.keyboard.press("s");
-  await dialog.locator('[data-shader-option="liquid-metal"]').click();
+  await placeFromWindow(page, "liquid-metal");
   await expect(field(page, "Shader scale")).toHaveValue("60");
   await expect(field(page, "Shader repetition")).toHaveValue("200");
   await expect(field(page, "Shader flow angle")).toHaveValue("70");
-  await scrollInspectorTo("Presets");
+  await scrollInspectorTo(page, "Presets");
   await page.screenshot({ path: info.outputPath("panel-liquid-metal.png") });
+});
+
+test("the Halftone CMYK panel has its sections in order", async ({ page }, info) => {
+  await openWide(page);
 
   // Place Halftone CMYK and capture screenshot at 1484x1066.
-  await page.keyboard.press("s");
-  await dialog.locator('[data-shader-option="halftone-cmyk"]').click();
-  const cmykHeadings = await headingsOf();
+  await placeFromWindow(page, "halftone-cmyk");
+  const cmykHeadings = await headingsOf(page);
   expect(cmykHeadings.indexOf("Colors")).toBeLessThan(cmykHeadings.indexOf("Gain"));
   expect(cmykHeadings.indexOf("Gain")).toBeLessThan(cmykHeadings.indexOf("Flood"));
   expect(cmykHeadings.indexOf("Flood")).toBeLessThan(cmykHeadings.indexOf("Grain"));
-  await scrollInspectorTo("Presets");
+  await scrollInspectorTo(page, "Presets");
   await page.screenshot({ path: info.outputPath("panel-halftone-cmyk.png") });
-  await scrollInspectorTo("Colors");
+  await scrollInspectorTo(page, "Colors");
   await page.screenshot({ path: info.outputPath("panel-halftone-cmyk-lower.png") });
+});
+
+test("the Mesh Gradient panel shows its defaults and edits two layers in one undo step", async ({
+  page,
+}, info) => {
+  await openWide(page);
 
   // Place Mesh Gradient and capture screenshot at 1484x1066.
-  await page.keyboard.press("s");
-  await dialog.locator('[data-shader-option="mesh-gradient"]').click();
+  await placeFromWindow(page, "mesh-gradient");
   await expect(field(page, "Shader distortion")).toHaveValue("80");
   await expect(field(page, "Shader swirl")).toHaveValue("10");
   await expect(field(page, "Shader color 1 hex")).toHaveValue("9F50D3");
-  await scrollInspectorTo("Presets");
+  await scrollInspectorTo(page, "Presets");
   await page.screenshot({ path: info.outputPath("panel-mesh-gradient.png") });
 
   // Multi-select two Mesh Gradient layers with different distortion -> shows mixed and edits both in one undo step.
@@ -1570,61 +1606,69 @@ test("gallery window, 800x600 placement, Paper panels, mixed multi-selection, to
   await expect(field(page, "Shader distortion")).toHaveValue("55");
   await button(page, "Undo").click();
   await expect(field(page, "Shader distortion")).toHaveValue("");
+});
 
-  // Old saved file omitting sizing keys preserves old defaults in the inspector (Paper Texture scale 100%, Fit Cover),
-  // color tokens can link to shader colors, and shaders can be added as an extra fill.
-  const oldPageId = PageId.make("old-shader-page");
-  const accentTokenId = ColorTokenId.make("brand-accent");
+const oldPageId = PageId.make("old-shader-page");
 
-  const {
-    scale: _s,
-    rotation: _r,
-    offsetX: _ox,
-    offsetY: _oy,
-    fit: _f,
-    ...oldPaper
-  } = defaultShaderFill("paper-texture");
+const accentTokenId = ColorTokenId.make("brand-accent");
 
-  const oldDesign = {
-    version: 2,
-    name: "Old Paper",
-    activePageId: oldPageId,
-    colorTokens: [{ id: accentTokenId, name: "Brand Accent", value: "#ff3366" }],
-    pages: [
-      {
-        id: oldPageId,
-        name: "Canvas",
-        layers: [
-          {
-            ...newLayer(LayerId.make("old-paper"), "Rectangle", {
-              x: 40,
-              y: 40,
-              width: 320,
-              height: 240,
-            }),
-            name: "Legacy Paper",
-            fill: oldPaper,
-          },
-          {
-            ...newLayer(LayerId.make("solid-base"), "Rectangle", {
-              x: 400,
-              y: 40,
-              width: 240,
-              height: 180,
-            }),
-            name: "Layered Card",
-            fill: "#111827",
-          },
-        ],
-      },
-    ],
-  };
+const {
+  scale: _s,
+  rotation: _r,
+  offsetX: _ox,
+  offsetY: _oy,
+  fit: _f,
+  ...oldPaper
+} = defaultShaderFill("paper-texture");
 
+const oldDesign = {
+  version: 2,
+  name: "Old Paper",
+  activePageId: oldPageId,
+  colorTokens: [{ id: accentTokenId, name: "Brand Accent", value: "#ff3366" }],
+  pages: [
+    {
+      id: oldPageId,
+      name: "Canvas",
+      layers: [
+        {
+          ...newLayer(LayerId.make("old-paper"), "Rectangle", {
+            x: 40,
+            y: 40,
+            width: 320,
+            height: 240,
+          }),
+          name: "Legacy Paper",
+          fill: oldPaper,
+        },
+        {
+          ...newLayer(LayerId.make("solid-base"), "Rectangle", {
+            x: 400,
+            y: 40,
+            width: 240,
+            height: 180,
+          }),
+          name: "Layered Card",
+          fill: "#111827",
+        },
+      ],
+    },
+  ],
+};
+
+async function openOldDesign(page: Page) {
+  await openWide(page);
   await field(page, "Open file").setInputFiles({
     name: "old-paper.json",
     mimeType: "application/json",
     buffer: Buffer.from(JSON.stringify(oldDesign)),
   });
+}
+
+test("a shader saved without sizes keeps its old ones, and its color can follow a token", async ({
+  page,
+}) => {
+  await openOldDesign(page);
   await button(page, "Legacy Paper").click();
   await expect(field(page, "Shader scale")).toHaveValue("100");
   await expect(button(page, "Cover")).toHaveAttribute("aria-pressed", "true");
@@ -1634,6 +1678,10 @@ test("gallery window, 800x600 placement, Paper panels, mixed multi-selection, to
   await page.getByRole("menuitem", { name: "Brand Accent" }).click();
   await expect(field(page, "Shader paper hex")).toHaveValue("FF3366");
   await expect(page.locator(".shader-token-badge")).toContainText("Brand Accent");
+});
+
+test("a shader can be an extra fill between solid ones", async ({ page }) => {
+  await openOldDesign(page);
 
   // Add a shader as an extra fill on top of a solid rectangle, then add a solid fill above it to verify embedded controls.
   await button(page, "Layered Card").click();
