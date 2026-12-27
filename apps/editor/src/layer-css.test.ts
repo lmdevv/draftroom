@@ -8,6 +8,7 @@ import {
   googleFamilyOf,
   LayerId,
   newLayer,
+  relativeSizing,
   typographyOf,
   TypographyTokenId,
   type Layer,
@@ -181,6 +182,29 @@ it("emits descending @media breakpoint rules and pinned child overrides for brea
   expect(rule).toContain(".layer-landing .layer-badge");
   expect(rule).toContain("left: 688px;");
   expect(rule).toContain("left: 295px;");
+});
+
+it("keeps the percentage of a Relative layer at every breakpoint", () => {
+  const artboard: Layer = {
+    ...newLayer(LayerId.make("landing"), "Frame", { x: 0, y: 0, width: 1280, height: 600 }),
+    name: "Landing",
+    breakpoints: [{ id: BreakpointId.make("mobile"), label: "Mobile", width: 400 }],
+  };
+
+  const half: Layer = {
+    ...newLayer(LayerId.make("half"), "Rectangle", { ...box, x: 640, width: 640 }, artboard.id),
+    name: "Half",
+    widthSizing: relativeSizing(50),
+    pins: { horizontal: "end", vertical: "start" },
+  };
+
+  const rule = layerCss(
+    indexScene({ version: 1, name: "Site", layers: [artboard, half] }),
+    artboard,
+  );
+
+  expect(rule).toContain("left: 200px;");
+  expect(rule).not.toContain("width: 200px;");
 });
 
 it("emits deterministic shader data URI fallback and configuration comment", () => {

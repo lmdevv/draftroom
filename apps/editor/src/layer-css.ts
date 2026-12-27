@@ -110,7 +110,9 @@ function breakpointMediaRules(scene: Scene, layer: Layer, rootSelector: string):
 
       if (item.x !== base.x) changes.push("    left: " + formatPx(item.x) + ";");
 
-      if (item.width !== base.width) changes.push("    width: " + formatPx(item.width) + ";");
+      // The percentage of a Relative side covers every width.
+      if (item.width !== base.width && item.widthSizing?.mode !== "relative")
+        changes.push("    width: " + formatPx(item.width) + ";");
 
       if (changes.length > 0) {
         inner.push("  " + rootSelector + " .layer-" + slug + " {", ...changes, "  }");

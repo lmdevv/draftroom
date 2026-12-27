@@ -179,7 +179,8 @@ function buildResponsiveExport(scene: Scene, source: Layer): ResponsiveExport | 
 
       if (next.x !== item.x) varyX = true;
 
-      if (next.width !== item.width) varyWidth = true;
+      // The percentage of a Relative side covers every width.
+      if (next.width !== item.width && item.widthSizing?.mode !== "relative") varyWidth = true;
     }
 
     if (varyX || varyWidth) {
