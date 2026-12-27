@@ -63,6 +63,7 @@ import {
   activePage,
   apply,
   type Command,
+  canDeleteCommentThread,
   defaultShaderFill,
   editableRoots,
   isCommentThreadUnread,
@@ -76,6 +77,7 @@ import {
   type ClientId,
   type CommentAnchor,
   type CommentAttachment,
+  type CommentStatus,
   type CommentThreadId,
   type Layer,
   type LayerId,
@@ -155,6 +157,7 @@ import {
   type EditorMenu,
 } from "./editor-menus.tsx";
 import { MainMenuButton, ZoomMenuButton } from "./menu-buttons.tsx";
+import { Menu, type MenuAnchor, type MenuItem } from "./menu.tsx";
 import { ShortcutPanel } from "./shortcut-panel.tsx";
 import { ComponentsPanel, LeftPanel, ThemePanel, type LeftTab } from "./left-panel.tsx";
 import { useExportMemory } from "./export-memory.ts";
@@ -184,6 +187,7 @@ import { DesktopMenu } from "./desktop-menu.tsx";
 import { session, type OpacityEntry } from "./session.ts";
 import { collab } from "./collab-client.ts";
 import { commentStore } from "./comment-store.ts";
+import { CommentDeleteDialog } from "./comment-delete-dialog.tsx";
 import { createCanvasCommentAnchor, resolveCanvasCommentAnchor } from "./comment-geometry.ts";
 import {
   CommentOverlay,
@@ -216,7 +220,8 @@ import {
 } from "./figma-images.ts";
 import { FigmaImagesDialog, type FigmaImagesSubmission } from "./figma-images-dialog.tsx";
 import { isSafariBrowser, resolveInitialViewerMode, type ViewerMode } from "./viewer-mode.ts";
-import { useDeepLink } from "./use-deep-link.ts";
+import { useCommentFocus } from "./use-comment-focus.ts";
+import { useDeepLink, type LinkSource } from "./use-deep-link.ts";
 
 /** What a page looked like when it was left. */
 type PageView = { readonly camera: Camera; readonly selection: ReadonlySet<LayerId> };
@@ -226,6 +231,7 @@ const initialFolds: FoldState = new Map();
 const collabStatusLabels = {
   synced: "Synced",
   syncing: "Syncing",
+  held: "Edits not shared",
   offline: "Offline",
   "access-denied": "Access denied",
 } as const;
@@ -365,6 +371,13 @@ function Editor() {
   });
 
   const [activeThreadId, setActiveThreadId] = useState<CommentThreadId | null>(null);
+
+  const [commentMenu, setCommentMenu] = useState<{
+    readonly threadId: CommentThreadId;
+    readonly anchor: MenuAnchor;
+  } | null>(null);
+
+  const [pendingDeleteThreadId, setPendingDeleteThreadId] = useState<CommentThreadId | null>(null);
   const [pendingComposer, setPendingComposer] = useState<PendingCommentComposer | null>(null);
   const [resolvedToast, setResolvedToast] = useState<ResolvedCommentToast | null>(null);
   const resolvedToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -377,7 +390,7 @@ function Editor() {
         thread.status === "open" &&
         isCommentThreadUnread(
           thread,
-          commentsState.readTimestamps.get(thread.id),
+          commentsState.readState.get(thread.id),
           commentsState.selfAuthorId,
         )
       ) {
@@ -386,7 +399,7 @@ function Editor() {
     }
 
     return count;
-  }, [commentsState.threads, commentsState.readTimestamps, commentsState.selfAuthorId]);
+  }, [commentsState.threads, commentsState.readState, commentsState.selfAuthorId]);
 
   const selectTool = useCallback(
     (next: Tool) => {
@@ -586,8 +599,22 @@ function Editor() {
     [],
   );
 
+  useEffect(() => {
+    const ids = new Set(commentsState.threads.map((item) => item.id));
+
+    if (activeThreadId !== null && !ids.has(activeThreadId)) setActiveThreadId(null);
+
+    if (commentMenu !== null && !ids.has(commentMenu.threadId)) setCommentMenu(null);
+
+    if (pendingDeleteThreadId !== null && !ids.has(pendingDeleteThreadId)) {
+      setPendingDeleteThreadId(null);
+    }
+  }, [commentsState.threads, activeThreadId, commentMenu, pendingDeleteThreadId]);
+
+  useCommentFocus(commentsState.threads);
+
   const openCommentThread = useCallback(
-    (threadId: CommentThreadId) => {
+    (threadId: CommentThreadId, link?: LinkSource) => {
       const currentDesign = session.get().design;
       const thread = commentStore.getSnapshot().threads.find((item) => item.id === threadId);
 
@@ -606,26 +633,65 @@ function Editor() {
       }
 
       if (stage !== null) {
-        const sx = resolved.x * camera.zoom + camera.x;
-        const sy = resolved.y * camera.zoom + camera.y;
-        const pad = 48;
+        setCamera((current) => {
+          const sx = resolved.x * current.zoom + current.x;
+          const sy = resolved.y * current.zoom + current.y;
+          const pad = 48;
 
-        if (sx < pad || sx > stage.clientWidth - pad || sy < pad || sy > stage.clientHeight - pad) {
-          setCamera({
-            zoom: camera.zoom,
-            x: stage.clientWidth / 2 - resolved.x * camera.zoom,
-            y: stage.clientHeight / 2 - resolved.y * camera.zoom,
-          });
-        }
+          if (
+            link !== undefined ||
+            sx < pad ||
+            sx > stage.clientWidth - pad ||
+            sy < pad ||
+            sy > stage.clientHeight - pad
+          ) {
+            return {
+              zoom: current.zoom,
+              x: stage.clientWidth / 2 - resolved.x * current.zoom,
+              y: stage.clientHeight / 2 - resolved.y * current.zoom,
+            };
+          }
+
+          return current;
+        });
+      }
+
+      if (thread.status === "resolved") {
+        setCommentFilters((current) =>
+          current.showResolved ? current : { ...current, showResolved: true },
+        );
       }
 
       setCommentsHidden(false);
       setPendingComposer(null);
       setActiveThreadId(threadId);
-      commentStore.markThreadRead(threadId);
+
+      // A reload repeats the address, so only a link the person follows counts as opening it.
+      if (link !== "startup") commentStore.markThreadRead(threadId);
     },
-    [camera.x, camera.y, camera.zoom, setCamera, viewer],
+    [setCamera, viewer],
   );
+
+  const handleOpenCommentMenu = useCallback((threadId: CommentThreadId, anchor: MenuAnchor) => {
+    setMenu(null);
+    setCommentMenu({ threadId, anchor });
+  }, []);
+
+  const handleMarkThreadUnread = useCallback((threadId: CommentThreadId) => {
+    commentStore.markThreadUnread(threadId);
+  }, []);
+
+  const handleConfirmDeleteThread = useCallback((threadId: CommentThreadId) => {
+    const result = commentStore.deleteThread(threadId);
+    setPendingDeleteThreadId(null);
+
+    if (result.ok) {
+      setActiveThreadId((current) => (current === threadId ? null : current));
+      setResolvedToast((current) =>
+        current !== null && current.threadId === threadId ? null : current,
+      );
+    }
+  }, []);
 
   const handleCommentCanvasClick = useCallback(
     (click: {
@@ -663,7 +729,7 @@ function Editor() {
   );
 
   const handleThreadResolved = useCallback((threadId: CommentThreadId) => {
-    setActiveThreadId(null);
+    setActiveThreadId((current) => (current === threadId ? null : current));
     setResolvedToast({ threadId });
 
     if (resolvedToastTimer.current !== null) clearTimeout(resolvedToastTimer.current);
@@ -672,6 +738,15 @@ function Editor() {
       setResolvedToast(null);
     }, 8_000);
   }, []);
+
+  const handleSetThreadStatus = useCallback(
+    (threadId: CommentThreadId, status: CommentStatus) => {
+      const result = commentStore.setThreadStatus(threadId, status);
+
+      if (result.ok && status === "resolved") handleThreadResolved(threadId);
+    },
+    [handleThreadResolved],
+  );
 
   const handleUndoResolved = useCallback((threadId: CommentThreadId) => {
     if (resolvedToastTimer.current !== null) {
@@ -1952,19 +2027,47 @@ function Editor() {
     if (preferenceWarning !== null) session.reportNotice(preferenceWarning);
   }, [preferenceWarning]);
 
-  const { copyPageLink, copyLayerLink } = useDeepLink({
+  const { copyPageLink, copyLayerLink, copyCommentLink } = useDeepLink({
     design,
     directory,
     room:
       collabState.roomId === null || collabState.wsUrl === null
         ? null
-        : { id: collabState.roomId, wsUrl: collabState.wsUrl },
+        : {
+            id: collabState.roomId,
+            wsUrl: collabState.wsUrl,
+            connected: collabState.connected,
+            offline: collabState.status === "offline",
+          },
     roomLoaded: collabState.documentLoaded,
     desktopReady: desktop === null ? null : desktop.ready,
+    threads: commentsState.threads,
+    commentsLoaded: commentsState.loaded,
+    commentsComplete: commentsState.complete,
+    commentsFileId: commentsState.activeFileId,
     onExpandPage: (pageId) => fold({ kind: "expand", page: pageId }),
     onSelect: setSelection,
     onCenter: center,
+    onOpenComment: openCommentThread,
   });
+
+  const handleCopyCommentLink = useCallback(
+    (threadId: CommentThreadId) => {
+      const thread = commentStore.getSnapshot().threads.find((item) => item.id === threadId);
+
+      if (thread === undefined) return;
+      const stage = main.current;
+
+      const resolved = resolveCanvasCommentAnchor(
+        session.get().design,
+        thread.anchor,
+        stage === null ? undefined : indexScene(session.get().sheet, stage),
+      );
+
+      copyCommentLink(thread.id, resolved.pageId);
+    },
+    [copyCommentLink],
+  );
 
   desktopActionsRef.current = desktop;
 
@@ -2415,6 +2518,7 @@ function Editor() {
       dashboard ||
       snapshotDialog ||
       figmaImagesDialog ||
+      pendingDeleteThreadId !== null ||
       sample !== null ||
       e.defaultPrevented ||
       e.isComposing ||
@@ -2746,7 +2850,9 @@ function Editor() {
         <output
           className="status"
           data-autosave={
-            collabState.storageWarning !== null || collabState.unsyncedBackup !== null
+            collabState.storageWarning !== null ||
+            collabState.heldWarning !== null ||
+            collabState.unsyncedBackup !== null
               ? "failed"
               : autosave
           }
@@ -2755,7 +2861,10 @@ function Editor() {
             ? message ||
               (commentsState.notice ??
                 (collabState.status !== "local"
-                  ? (collabState.storageWarning ?? collabState.unsyncedBackup?.reason ?? "")
+                  ? (collabState.storageWarning ??
+                    collabState.heldWarning ??
+                    collabState.unsyncedBackup?.reason ??
+                    "")
                   : desktop.dirty
                     ? "Unsaved changes"
                     : desktop.path
@@ -2765,6 +2874,7 @@ function Editor() {
               ? message
               : (commentsState.notice ??
                 collabState.storageWarning ??
+                collabState.heldWarning ??
                 collabState.unsyncedBackup?.reason ??
                 "")}
         </output>
@@ -3194,9 +3304,12 @@ function Editor() {
           commentsHidden={commentsHidden}
           showResolved={commentFilters.showResolved}
           activeThreadId={activeThreadId}
+          openMenuThreadId={commentMenu?.threadId ?? null}
+          suppressPopoverEscape={commentMenu !== null || pendingDeleteThreadId !== null}
           pendingComposer={pendingComposer}
           resolvedToast={resolvedToast}
-          onSelectThread={openCommentThread}
+          onSelectThread={(threadId) => openCommentThread(threadId)}
+          onOpenThreadMenu={handleOpenCommentMenu}
           onCloseThread={() => setActiveThreadId(null)}
           onSubmitComposer={handleSubmitComposer}
           onCancelComposer={() => setPendingComposer(null)}
@@ -3441,12 +3554,16 @@ function Editor() {
           filters={commentFilters}
           commentsHidden={commentsHidden}
           activeThreadId={activeThreadId}
+          openMenuThreadId={commentMenu?.threadId ?? null}
           selfAuthorId={commentsState.selfAuthorId}
+          role={commentsState.role}
           canComment={commentsState.canComment}
-          readTimestamps={commentsState.readTimestamps}
+          readState={commentsState.readState}
           onChangeFilters={setCommentFilters}
           onToggleHidden={() => setCommentsHidden((hidden) => !hidden)}
-          onSelectThread={openCommentThread}
+          onSelectThread={(threadId) => openCommentThread(threadId)}
+          onSetThreadStatus={handleSetThreadStatus}
+          onOpenThreadMenu={handleOpenCommentMenu}
           onClose={() => setCommentsPanelOpen(false)}
         />
       ) : !viewer && tool === "Frame" ? (
@@ -3531,6 +3648,72 @@ function Editor() {
           close={() => setMenu(null)}
         />
       )}
+      {(() => {
+        if (commentMenu === null) return null;
+        const thread = commentsState.threads.find((item) => item.id === commentMenu.threadId);
+
+        if (thread === undefined) return null;
+
+        const canDelete = canDeleteCommentThread(
+          thread,
+          commentsState.selfAuthorId,
+          commentsState.role,
+          commentsState.canComment,
+          commentsState.commentIdentity,
+        );
+
+        const groups: readonly (readonly MenuItem[])[] = [
+          [
+            {
+              id: "mark-unread",
+              label: "Mark as unread",
+              run: () => handleMarkThreadUnread(thread.id),
+            },
+            {
+              id: "copy-link",
+              label: "Copy link",
+              run: () => handleCopyCommentLink(thread.id),
+            },
+          ],
+          ...(canDelete
+            ? [
+                [
+                  {
+                    id: "delete-comment",
+                    label: "Delete comment",
+                    danger: true,
+                    run: () => setPendingDeleteThreadId(thread.id),
+                  },
+                ],
+              ]
+            : []),
+        ];
+
+        return (
+          <Menu
+            label="Comment thread actions"
+            groups={groups}
+            anchor={commentMenu.anchor}
+            close={() => setCommentMenu(null)}
+            passKey={() => false}
+          />
+        );
+      })()}
+      {(() => {
+        if (pendingDeleteThreadId === null) return null;
+        const thread = commentsState.threads.find((item) => item.id === pendingDeleteThreadId);
+
+        if (thread === undefined) return null;
+
+        return (
+          <CommentDeleteDialog
+            thread={thread}
+            isCollaborative={commentsState.isCollaborative}
+            onCancel={() => setPendingDeleteThreadId(null)}
+            onConfirm={() => handleConfirmDeleteThread(thread.id)}
+          />
+        );
+      })()}
     </>
   );
 }
