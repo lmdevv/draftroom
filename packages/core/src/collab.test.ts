@@ -2014,3 +2014,111 @@ it("drops the fill blend mode of a layer that someone else turned into a group",
     assert.isTrue(isDesign(merged));
   }
 });
+
+it("converges in both orders when two peers drop into a stack at a slot concurrently", () => {
+  const stack: Layer = {
+    ...newLayer(LayerId.make("stack"), "Frame", { x: 0, y: 0, width: 300, height: 120 }),
+    layout: { direction: "row", padding: 12, gap: 8, align: "start", justify: "start" },
+  };
+
+  const first = newLayer(
+    LayerId.make("first"),
+    "Rectangle",
+    { x: 0, y: 0, width: 60, height: 40 },
+    stack.id,
+  );
+
+  const second = newLayer(
+    LayerId.make("second"),
+    "Rectangle",
+    { x: 80, y: 0, width: 60, height: 40 },
+    stack.id,
+  );
+
+  const fromA = newLayer(LayerId.make("from-a"), "Rectangle", {
+    x: 200,
+    y: 0,
+    width: 60,
+    height: 40,
+  });
+
+  const fromB = newLayer(LayerId.make("from-b"), "Ellipse", {
+    x: 280,
+    y: 0,
+    width: 60,
+    height: 40,
+  });
+
+  const baseSheet = {
+    version: 1 as const,
+    name: "Stack collab",
+    layers: [stack, first, second, fromA, fromB],
+  };
+
+  const base = fromSheet(baseSheet);
+  const r0 = designToReplica(base);
+
+  const peerA = withSheet(
+    base,
+    apply(baseSheet, {
+      kind: "reparent",
+      parent: stack.id,
+      before: first.id,
+      placements: new Map([[fromA.id, { x: 10, y: 10, rotation: 0 }]]),
+    }),
+  );
+
+  const peerB = withSheet(
+    base,
+    apply(baseSheet, {
+      kind: "reparent",
+      parent: stack.id,
+      before: second.id,
+      placements: new Map([[fromB.id, { x: 20, y: 10, rotation: 0 }]]),
+    }),
+  );
+
+  const patchA = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerA, makeOpId("a", 1))));
+  const patchB = decodeSyncPatch(encodeSyncPatch(diffReplica(r0, peerB, makeOpId("b", 1))));
+
+  const mergedAB = normalizeReplica(
+    applyPatch(applyPatch(r0, patchA, ServerSeq.make(1)), patchB, ServerSeq.make(2)),
+  );
+
+  const mergedBA = normalizeReplica(
+    applyPatch(applyPatch(r0, patchB, ServerSeq.make(1)), patchA, ServerSeq.make(2)),
+  );
+
+  assert.strictEqual(canonicalDesignJson(mergedAB), canonicalDesignJson(mergedBA));
+  const children = mergedAB.pages[0].layers.filter((layer) => layer.parent === stack.id);
+  assert.deepEqual(
+    children.map((layer) => layer.id),
+    [fromA.id, first.id, fromB.id, second.id],
+  );
+  assert.isTrue(children.every((layer) => layer.pins == null));
+
+  // Concurrent drop before `first` vs deleting `first` converges in both orders.
+  const peerDelete = withSheet(
+    base,
+    apply(baseSheet, { kind: "remove", ids: new Set([first.id]) }),
+  );
+
+  const patchDelete = decodeSyncPatch(
+    encodeSyncPatch(diffReplica(r0, peerDelete, makeOpId("b", 2))),
+  );
+
+  const delAB = normalizeReplica(
+    applyPatch(applyPatch(r0, patchA, ServerSeq.make(1)), patchDelete, ServerSeq.make(2)),
+  );
+
+  const delBA = normalizeReplica(
+    applyPatch(applyPatch(r0, patchDelete, ServerSeq.make(1)), patchA, ServerSeq.make(2)),
+  );
+
+  assert.strictEqual(canonicalDesignJson(delAB), canonicalDesignJson(delBA));
+  assert.deepEqual(
+    delAB.pages[0].layers.filter((layer) => layer.parent === stack.id).map((layer) => layer.id),
+    [fromA.id, second.id],
+  );
+  assert.isNull(delAB.pages[0].layers.find((layer) => layer.id === fromA.id)?.pins);
+});

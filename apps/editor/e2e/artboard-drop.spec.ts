@@ -205,7 +205,7 @@ test("holding Space during a drag keeps the parent and releasing restores the dr
   await expect(board.locator("[data-id]")).toHaveCount(1);
 });
 
-test("dropping a frame and shape into a stack keeps the subtree intact and existing flow still", async ({
+test("dropping a frame and shape into a stack joins the flow in layer order and keeps the subtree intact", async ({
   page,
 }, info) => {
   const stack = {
@@ -246,13 +246,23 @@ test("dropping a frame and shape into a stack keeps the subtree intact and exist
     .click({ modifiers: ["Shift"] });
   const drop = await center(board);
   await drag(page, second, drop);
-  await page.mouse.up();
-  await expect(board.locator('[data-id="stamp"] [data-id="inset"]')).toHaveCount(1);
-  await expect(first).toHaveCSS("position", "absolute");
-  await expect(second).toHaveCSS("position", "absolute");
+  await expect(board).toHaveAttribute("data-drop-target", "true");
+  await expect(flow).toHaveAttribute("data-insertion", "row-end");
   expect(await center(flow)).toEqual(initial);
   expect(await center(second)).toEqual(drop);
-  expect((await center(first)).x).toBeCloseTo(drop.x - 105, 2);
+  await page.mouse.up();
+  await expect(board.locator('[data-id="stamp"] [data-id="inset"]')).toHaveCount(1);
+  await expect(first).toHaveCSS("position", "relative");
+  await expect(second).toHaveCSS("position", "relative");
+  await expect(board.locator("> .contents > [data-id]")).toHaveCount(3);
+  expect(
+    await board
+      .locator("> .contents > [data-id]")
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-id"))),
+  ).toEqual(["flow", "tag", "stamp"]);
+  expect(await center(flow)).toEqual(initial);
+  expect((await center(first)).x).toBeCloseTo(initial.x + 90, 1);
+  expect((await center(second)).x).toBeCloseTo(initial.x + 180, 1);
   await page.screenshot({ path: info.outputPath("drop-stack.png") });
   await page.keyboard.press("Control+z");
   await expect(board.locator("[data-id]")).toHaveCount(1);
