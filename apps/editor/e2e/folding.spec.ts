@@ -91,25 +91,30 @@ test("folds belong to a page and expire when another file reuses its IDs", async
   await open(page, "Equinox");
 });
 
-test("rename a folded child, cancel or commit once, undo, redo and reload", async ({
+test("rename a folded child inline, save on Escape or Enter, undo, redo and reload", async ({
   page,
 }, info) => {
   await button(page, "Sun").click();
   await page.keyboard.press("Alt+l");
+  await expect(rows(page)).toHaveText(["Dawn", "Dusk"]);
   await page.keyboard.press("Control+r");
-  const input = page.getByLabel("Layer name");
+  const input = page.getByLabel("Rename layer");
   await expect(input).toBeFocused();
-  await page.keyboard.type("Discard");
-  await expect(input).toHaveValue("Discard");
+  // Mod+R unfolds Dawn and Sky for Sun, leaving unrelated Dusk folded.
+  await expect(rows(page)).toHaveCount(4);
+  await page.keyboard.type("Sunrise");
+  await expect(input).toHaveValue("Sunrise");
   await input.press("Escape");
-  await expect(input).toHaveValue("Sun");
-  await expect(input).not.toBeFocused();
+  await expect(input).toHaveCount(0);
+  await expect(button(page, "Sunrise")).toHaveAttribute("aria-pressed", "true");
+  await button(page, "Undo").click();
+  await expect(button(page, "Sun")).toBeVisible();
   await page.keyboard.press("Meta+r");
   await expect(input).toBeFocused();
   await input.fill("  Noon  ");
   await input.press("Enter");
-  await expect(input).toHaveValue("Noon");
-  await button(page, "Expand all layers").click();
+  await expect(input).toHaveCount(0);
+  await expect(page.getByLabel("Layer name")).toHaveValue("Noon");
   await expect(button(page, "Noon")).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: info.outputPath("fold-renamed.png") });
   await button(page, "Undo").click();
@@ -146,4 +151,5 @@ test("rename leaves protected and mixed selections alone", async ({ page }) => {
   await expect(button(page, "Night")).toHaveAttribute("aria-pressed", "true");
   await expect(button(page, "Sun")).toHaveAttribute("aria-pressed", "true");
   await expect(page.getByLabel("Layer name")).not.toBeFocused();
+  await expect(page.getByLabel("Rename layer")).toHaveCount(0);
 });

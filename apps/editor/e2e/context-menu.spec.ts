@@ -212,7 +212,7 @@ test("every edit from the menu is one undo step", async ({ page, context }) => {
   // Rename only moves to the name field. The new name is the edit.
   await node(page, "lamp").click({ button: "right" });
   await pick(page, "Rename");
-  await expect(page.getByLabel("Layer name")).toBeFocused();
+  await expect(page.getByLabel("Rename layer")).toBeFocused();
   expect(await savedText(page)).toBe(before);
   await page.keyboard.type("Lantern");
   await page.keyboard.press("Enter");
