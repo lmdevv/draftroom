@@ -27,12 +27,18 @@ import {
 } from "./model.ts";
 import {
   expandOtherStyleShorthand,
-  isZeroCssLength,
   marginProperties,
   otherStyleShorthands,
-  splitTransformCss,
 } from "./item-styles.ts";
 import {
+  isZeroCssLength,
+  layerLengthContext,
+  settleCssLengths,
+  type CssLengthContext,
+} from "./css-length.ts";
+import { addTranslateCss, splitTransformCss } from "./css-translate.ts";
+import {
+  itemStyleProperties,
   normalizeOtherStyleProperty,
   normalizeOtherStylesDisabled,
   OtherStyles,
@@ -175,6 +181,20 @@ const numericPxOtherProperties: ReadonlySet<string> = new Set([
   "translate",
   "perspective",
 ]);
+
+/** A placement style with its relative lengths in pixels, so that every screen shows the same. */
+function settledPlacement(
+  property: string,
+  value: StyleValue,
+  lengths: CssLengthContext,
+): StyleValue {
+  if (!Predicate.isString(value)) return value;
+  const name = normalizeOtherStyleProperty(property);
+
+  return name !== undefined && (itemStyleProperties.has(name) || otherStyleShorthands.has(name))
+    ? settleCssLengths(value, lengths)
+    : value;
+}
 
 function setOtherStyleEntry(layer: Layer, patch: Patch, property: string, value: string): boolean {
   const next = {
@@ -1837,7 +1857,12 @@ export function stylePatch(
   let backgroundBlendMode: { readonly property: string; readonly value: string } | undefined;
   const patch: Patch = {};
 
-  for (const [property, raw] of Object.entries(styles)) {
+  const lengths = layerLengthContext(layer);
+  let leadingTranslate: string | undefined;
+
+  for (const [property, given] of Object.entries(styles)) {
+    const raw = settledPlacement(property, given, lengths);
+
     if (backgroundImageNames.has(property)) {
       if (layer.group === true || backgroundImage !== undefined || Predicate.isNumber(raw))
         return Effect.fail(new InvalidStyle({ property }));
@@ -2167,11 +2192,26 @@ export function stylePatch(
       }
     }
 
+    if (key === "transform" && Predicate.isString(raw))
+      leadingTranslate = splitTransformCss(raw)?.before;
+
     const change = propertyPatch({ ...layer, ...patch }, key, raw, parseColor);
 
     if (change === undefined) return Effect.fail(new InvalidStyle({ property }));
     Object.assign(patch, change);
     seen.add(key);
+  }
+
+  if (leadingTranslate !== undefined) {
+    const own = otherPropsSeen.has("translate") ? patch.otherStyles?.["translate"] : undefined;
+    const sum = own === undefined ? leadingTranslate : addTranslateCss(own, leadingTranslate);
+
+    if (
+      layer.group === true ||
+      sum === undefined ||
+      !setOtherStyleEntry(layer, patch, "translate", sum)
+    )
+      return Effect.fail(new InvalidStyle({ property: "transform" }));
   }
 
   const badHorizontal = applyScaleInsetAxis(

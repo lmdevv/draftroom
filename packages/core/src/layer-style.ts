@@ -84,6 +84,12 @@ function sizeStyle(
 
   const hasAspect = item.aspectRatio !== undefined && item.aspectRatio.toLowerCase() !== "auto";
 
+  // A shrinking item stops at its content, as in CSS. Everything else may go down to one pixel.
+  const content =
+    flexManaged &&
+    item.flexShrink !== 0 &&
+    (layer.kind === "Text" || (axis(layer) !== undefined && layer.overflow === "visible"));
+
   const autoWidth = hasAspect && width?.mode === "hug" && height?.mode !== "hug";
   const autoHeight = hasAspect && height?.mode === "hug" && width?.mode !== "hug";
 
@@ -117,8 +123,8 @@ function sizeStyle(
           : autoHeight
             ? "auto"
             : layer.height,
-    minWidth: width?.min ?? item.minWidth ?? 1,
-    minHeight: height?.min ?? item.minHeight ?? 1,
+    minWidth: width?.min ?? item.minWidth ?? (content && flow === "row" ? "auto" : 1),
+    minHeight: height?.min ?? item.minHeight ?? (content && flow === "column" ? "auto" : 1),
     maxWidth: width?.max ?? item.maxWidth,
     maxHeight: height?.max ?? item.maxHeight,
   };

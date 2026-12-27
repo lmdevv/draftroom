@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { LayerId, newLayer, type Layer } from "@draftroom/core";
+import { LayerId, newLayer, resolveCssPixels, translateShift, type Layer } from "@draftroom/core";
 import { formatCopiedCode } from "./code-export.ts";
 import { readTailwindClasses } from "./code-tailwind.ts";
-import { resolveCssPixels, resolvedTranslateOffset } from "./css-pixels.ts";
 import { flowInsertion } from "./flow-insertion.ts";
 import { indexScene } from "./geometry.ts";
 import { removeAutoLayout } from "./hierarchy.ts";
@@ -42,7 +41,7 @@ describe("CSS length resolution at import", () => {
       },
     };
 
-    expect(resolvedTranslateOffset(box)).toEqual({ x: 26, y: -6 });
+    expect(translateShift(box)).toEqual({ x: 26, y: -6 });
   });
 });
 

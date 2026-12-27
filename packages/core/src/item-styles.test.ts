@@ -24,8 +24,10 @@ import {
   parseItemPlacementStyles,
   parseOtherStyleDeclaration,
   pasteStyles,
+  placementShift,
   propagateComponents,
   readDesign,
+  savedPlace,
   splitTransformCss,
   stripFlowItemStyles,
   stylePatch,
@@ -163,10 +165,12 @@ describe("item and placement otherStyles validation", () => {
 
   it("splits orthogonal transforms from translation functions and rejects scale/skew", () => {
     assert.deepEqual(splitTransformCss("translate(12px, -6px)"), {
+      before: undefined,
       orthogonal: { rotation: 0, flipX: false, flipY: false },
       translate: "translate(12px, -6px)",
     });
     assert.deepEqual(splitTransformCss("rotate(15deg) translateX(10px)"), {
+      before: undefined,
       orthogonal: { rotation: 15, flipX: false, flipY: false },
       translate: "translateX(10px)",
     });
@@ -182,6 +186,104 @@ describe("item and placement otherStyles validation", () => {
     );
     assert.strictEqual(parseAspectRatioValue("16 / 9"), 16 / 9);
     assert.strictEqual(parseAspectRatioValue("auto 2 / 1"), 2);
+  });
+});
+
+describe("CSS transforms keep the order of their functions", () => {
+  it("moves a translation in front of a turn out of the transform", () => {
+    const cases: readonly (readonly [string, string | undefined, string | undefined])[] = [
+      ["translate(30px,0) rotate(90deg)", "30px 0", undefined],
+      ["translate(-50%,-50%) rotate(45deg)", "-50% -50%", undefined],
+      ["translateX(30px) scaleX(-1) translateY(4px)", "30px 0px", "translateY(4px)"],
+      // Seen from the parent, the turned layer moves down instead of right.
+      ["rotate(90deg) translate(20px, 0) rotate(-90deg)", "0px 20px", undefined],
+      ["scaleX(-1) translate(25%, 10px) rotate(20deg)", "-25% 10px", undefined],
+    ];
+
+    for (const [raw, before, translate] of cases) {
+      const split = splitTransformCss(raw);
+      assert.strictEqual(split?.before, before, raw);
+      assert.strictEqual(split?.translate, translate, raw);
+    }
+  });
+
+  it("refuses a percentage between two turns, which nothing on a layer can hold", () => {
+    assert.isUndefined(splitTransformCss("rotate(30deg) translate(50%, 0) rotate(15deg)"));
+  });
+
+  it("stores both orders apart when an agent updates a layer", () => {
+    const layer = newLayer(LayerId.make("a"), "Rectangle", { x: 0, y: 0, width: 100, height: 50 });
+
+    const update = (styles: Readonly<Record<string, string>>) =>
+      Effect.runSync(stylePatch(layer, styles, parseCssColor));
+
+    assert.deepInclude(update({ transform: "translate(30px,0) rotate(90deg)" }), {
+      rotation: 90,
+      otherStyles: { translate: "30px 0" },
+    });
+    assert.deepInclude(update({ transform: "rotate(90deg) translate(30px,0)" }), {
+      rotation: 90,
+      otherStyles: { transform: "translate(30px,0)" },
+    });
+    assert.deepInclude(
+      update({ transform: "translate(30px, 5%) rotate(90deg)", translate: "4px 1em" }),
+      { otherStyles: { translate: "34px calc(16px + 5%)" } },
+    );
+  });
+
+  it("knows where a free layer is drawn, and saves the place that draws it there", () => {
+    const parent = newLayer(LayerId.make("p"), "Frame", { x: 0, y: 0, width: 200, height: 100 });
+
+    const layer: Layer = {
+      ...newLayer(
+        LayerId.make("a"),
+        "Rectangle",
+        { x: 10, y: 20, width: 40, height: 20 },
+        parent.id,
+      ),
+      rotation: 90,
+      otherStyles: {
+        "margin-left": "10%",
+        "margin-top": "auto",
+        translate: "50% 3px",
+        transform: "translateX(5px)",
+      },
+    };
+
+    assert.deepEqual(placementShift(layer, parent), { x: 40, y: 8 });
+    assert.deepEqual(savedPlace(layer, parent), { x: -30, y: 12 });
+  });
+});
+
+describe("CSS math in extra styles", () => {
+  it("accepts only calculations that give a length", () => {
+    const valid = [
+      "calc(100% - 10px)",
+      "calc(2 * (10px + 1em))",
+      "calc((3 - 1) * 4px)",
+      "calc(10px / 2)",
+      "min(10%, 4px, 1rem)",
+      "clamp(1px, 50%, calc(3px * 2))",
+    ];
+
+    const invalid = [
+      "calc(100)",
+      "calc(10 + 5px)",
+      "calc(10px * 2px)",
+      "calc(10 / 2px)",
+      "calc(10px / 0)",
+      "calc(10px+5px)",
+      "calc(10px -5px)",
+      "min(1, 2px)",
+      "clamp(1px, 2px)",
+      "calc(1px, 2px)",
+      "calc(10px",
+      "calc(1s + 2px)",
+    ];
+
+    for (const value of valid) assert.isTrue(isOtherStyles({ "min-width": value }), value);
+
+    for (const value of invalid) assert.isFalse(isOtherStyles({ "min-width": value }), value);
   });
 });
 

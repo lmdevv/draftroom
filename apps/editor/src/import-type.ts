@@ -10,9 +10,9 @@ import {
   type Layer,
   type TextStrokeOrder,
   type Typography,
+  resolveCssPixels,
 } from "@draftroom/core";
 import { webFontFor } from "./web-fonts.ts";
-import { resolveCssPixels } from "./css-pixels.ts";
 import { importColor, importStroke } from "./import-paint.ts";
 
 type ConcretePaint =

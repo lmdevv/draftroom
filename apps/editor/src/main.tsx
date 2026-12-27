@@ -104,6 +104,7 @@ import {
   type ShaderKind,
   canDissolve,
   type Box,
+  translateShift,
 } from "@draftroom/core";
 import { ShaderMenu } from "./shader-menu.tsx";
 import { shaderSampleImage } from "./shader-sample.ts";
@@ -119,7 +120,6 @@ import { Pages } from "./pages.tsx";
 import { PageSwitcher } from "./page-switcher.tsx";
 import { foldLayers, type FoldState } from "./layer-folds.ts";
 import { Canvas, fresh, type PanelPreview } from "./canvas.tsx";
-import { resolvedTranslateOffset } from "./css-pixels.ts";
 import { detachBranches, freePlace, type TransferAction } from "./layer-transfer.ts";
 import {
   isOpenLinksInDesktopEnabled,
@@ -1019,7 +1019,7 @@ function Editor() {
       if ((layer.pins == null) === (mode === "flow")) continue;
       const measured = scene.byId.get(layer.id) ?? layer;
 
-      const shift = mode === "absolute" ? resolvedTranslateOffset(measured) : { x: 0, y: 0 };
+      const shift = mode === "absolute" ? translateShift(measured) : { x: 0, y: 0 };
       const stripped = mode === "absolute" ? stripFlowItemStyles(layer) : undefined;
 
       const patch: Patch =

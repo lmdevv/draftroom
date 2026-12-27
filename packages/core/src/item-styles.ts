@@ -3,7 +3,6 @@ import type { Layer } from "./model.ts";
 import {
   activeOtherStyles,
   isValidOtherStyle,
-  isValidTranslationTransform,
   normalizeOtherStyleProperty,
   normalizeOtherStylesDisabled,
   parseOtherStyleDeclaration,
@@ -11,12 +10,8 @@ import {
   type OtherStyles,
   type OtherStylesDisabled,
 } from "./other-styles.ts";
-import {
-  layerTransformCss,
-  parseLayerTransformCss,
-  type LayerTransform,
-  type ParsedLayerTransform,
-} from "./transforms.ts";
+import { isZeroCssLength } from "./css-length.ts";
+import { layerTransformCss, type LayerTransform } from "./transforms.ts";
 
 /** Valid `align-self` keyword values supported on flow items. */
 export const alignSelfValues = [
@@ -199,11 +194,28 @@ export function parseItemPlacementStyles(
   };
 }
 
+const noItemStyles: ItemPlacementStyles = {};
+
+/** Layers never change in place, so the same styles need reading only once. */
+const parsedStyles = new WeakMap<
+  OtherStyles,
+  { readonly disabled: OtherStylesDisabled | undefined; readonly item: ItemPlacementStyles }
+>();
+
 /** Parse the active placement styles directly from a layer, honoring `otherStylesDisabled`. */
 export function layerItemStyles(
   layer: Pick<Layer, "otherStyles" | "otherStylesDisabled">,
 ): ItemPlacementStyles {
-  return parseItemPlacementStyles(activeOtherStyles(layer.otherStyles, layer.otherStylesDisabled));
+  const { otherStyles, otherStylesDisabled } = layer;
+
+  if (otherStyles === undefined) return noItemStyles;
+  const known = parsedStyles.get(otherStyles);
+
+  if (known !== undefined && known.disabled === otherStylesDisabled) return known.item;
+  const item = parseItemPlacementStyles(activeOtherStyles(otherStyles, otherStylesDisabled));
+  parsedStyles.set(otherStyles, { disabled: otherStylesDisabled, item });
+
+  return item;
 }
 
 /** Whether explicit flex item sizing (`flex-grow`, `flex-shrink`, or `flex-basis`) is active. */
@@ -290,59 +302,6 @@ export function mergeLayerTransformCss(
   if (extraTransform === undefined) return base;
 
   return base === "rotate(0deg)" ? extraTransform : base + " " + extraTransform;
-}
-
-/**
- * Split a CSS `transform` value into orthogonal rotation/flip fields and an optional safe
- * translation-only transform string. Returns `undefined` when any unsupported function
- * (such as non-unit `scale` or `skewX`) is present.
- */
-export function splitTransformCss(
-  raw: string,
-):
-  | { readonly orthogonal: ParsedLayerTransform; readonly translate: string | undefined }
-  | undefined {
-  const trimmed = raw.trim();
-
-  if (trimmed === "" || trimmed.toLowerCase() === "none") {
-    return {
-      orthogonal: { rotation: 0, flipX: false, flipY: false },
-      translate: undefined,
-    };
-  }
-
-  const tokens = splitTopLevel(trimmed, " ");
-
-  if (tokens === undefined || tokens.length === 0) return undefined;
-
-  const orthogonalTokens: string[] = [];
-  const translateTokens: string[] = [];
-
-  for (const token of tokens) {
-    if (/^translate(?:3d|x|y|z)?\(/i.test(token)) {
-      if (!isValidTranslationTransform(token)) return undefined;
-      translateTokens.push(token);
-    } else {
-      orthogonalTokens.push(token);
-    }
-  }
-
-  const orthogonal =
-    orthogonalTokens.length === 0
-      ? { rotation: 0, flipX: false, flipY: false }
-      : parseLayerTransformCss(orthogonalTokens.join(" "));
-
-  if (orthogonal === undefined) return undefined;
-
-  return {
-    orthogonal,
-    translate: translateTokens.length > 0 ? translateTokens.join(" ") : undefined,
-  };
-}
-
-/** True when a margin value is a literal CSS zero (`0` or `0px`). */
-export function isZeroCssLength(value: string): boolean {
-  return /^[+-]?0(?:\.0+)?(?:px)?$/i.test(value.trim());
 }
 
 /** Shorthand property names expanded into canonical `otherStyles` longhands at boundaries. */
@@ -556,7 +515,8 @@ export function expandOtherStyleShorthand(
   return undefined;
 }
 
-function omitProperties(
+/** The fields of a layer without these extra CSS properties, or undefined when it has none. */
+export function omitOtherStyles(
   layer: Pick<Layer, "otherStyles" | "otherStylesDisabled">,
   drop: ReadonlySet<string>,
 ):
@@ -591,7 +551,7 @@ function omitProperties(
 
 /** Remove flow-only item placement styles (`margin-*`, `flex-*`, `align-self`, `justify-self`, `order`). */
 export function stripFlowItemStyles(layer: Pick<Layer, "otherStyles" | "otherStylesDisabled">) {
-  return omitProperties(layer, flowOnlyProperties);
+  return omitOtherStyles(layer, flowOnlyProperties);
 }
 
 /**
@@ -622,7 +582,7 @@ export function clearAxisItemStyles(
 
   if (drop.size === 0) return undefined;
 
-  return omitProperties(layer, drop);
+  return omitOtherStyles(layer, drop);
 }
 
 /** Parse one validated declaration or expand a supported shorthand into canonical pairs. */

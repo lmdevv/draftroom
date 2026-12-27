@@ -282,7 +282,25 @@ export {
   otherStyleReactKey,
   parseOtherStyleDeclaration,
   splitTopLevel,
+  itemStyleProperties,
 } from "./other-styles.ts";
+
+export {
+  isZeroCssLength,
+  pixels,
+  resolveCssPixels,
+  settleCssLengths,
+  type CssLengthContext,
+} from "./css-length.ts";
+
+export {
+  addTranslateCss,
+  foldTranslate,
+  placementShift,
+  savedPlace,
+  splitTransformCss,
+  translateShift,
+} from "./css-translate.ts";
 
 export {
   alignSelfValues,
@@ -292,18 +310,17 @@ export {
   hasMarginOtherStyle,
   hasSizingOtherStyle,
   isOtherStyleShorthand,
-  isZeroCssLength,
   itemOrder,
   justifySelfValues,
   layerItemStyles,
   managedItemStyleProperties,
   marginProperties,
   mergeLayerTransformCss,
+  omitOtherStyles,
   otherStyleShorthands,
   parseAspectRatioValue,
   parseItemPlacementStyles,
   parseOrExpandOtherStyle,
-  splitTransformCss,
   stripFlowItemStyles,
   type AlignSelfValue,
   type ItemPlacementStyles,

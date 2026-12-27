@@ -1,5 +1,6 @@
 import { Predicate, Schema } from "effect";
 import { parseCssColor } from "./color-input.ts";
+import { isCssMath, parseCssMath } from "./css-math.ts";
 import { isRasterDataUrl } from "./raster-data.ts";
 
 /** Maximum number of extra CSS declarations allowed on a single layer. */
@@ -312,13 +313,6 @@ const nonNegativeLengthNoPercentPattern = new RegExp(
   "i",
 );
 
-const mathFunctionPattern = /^(calc|min|max|clamp)\((.+)\)$/i;
-
-const mathTokenPattern = new RegExp(
-  `\\s*(?:((?:calc|min|max|clamp)\\()|(\\()|(\\))|([+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)(?:${lengthUnitSource})?)|([+*/-]))`,
-  "iy",
-);
-
 const maxIntegerBound = 10_000;
 
 const maxFlexFactor = 10_000;
@@ -327,100 +321,15 @@ const intrinsicSizeKeywords = new Set(["min-content", "max-content", "fit-conten
 
 const flexBasisKeywords = new Set(["auto", "content", ...intrinsicSizeKeywords]);
 
-function isValidCssMathExpr(expr: string, allowPercent: boolean, depth: number): boolean {
-  const trimmed = expr.trim();
+const lengthUnits: ReadonlySet<string> = new Set(lengthUnitSource.split("|"));
 
-  if (trimmed.length === 0 || depth > 4) return false;
-  let pos = 0;
-  let expectOperand = true;
-  let parenDepth = 0;
+/** Whether a calculation gives a length. Its size does not matter here. */
+function isValidCssMathFunction(value: string, allowPercent: boolean): boolean {
+  const result = parseCssMath(value, (amount, unit) =>
+    lengthUnits.has(unit) && (allowPercent || unit !== "%") ? amount : undefined,
+  );
 
-  while (pos < trimmed.length) {
-    while (pos < trimmed.length && (trimmed[pos] === " " || trimmed[pos] === "\t")) pos += 1;
-
-    if (pos >= trimmed.length) break;
-
-    const rest = trimmed.slice(pos);
-    const fnMatch = /^(calc|min|max|clamp)\(/i.exec(rest);
-
-    if (fnMatch !== null) {
-      if (!expectOperand) return false;
-      const openPos = pos + fnMatch[0].length - 1;
-      let nested = 1;
-      let cursor = openPos + 1;
-
-      while (cursor < trimmed.length && nested > 0) {
-        if (trimmed[cursor] === "(") nested += 1;
-        else if (trimmed[cursor] === ")") nested -= 1;
-        cursor += 1;
-      }
-
-      if (nested !== 0) return false;
-      const call = trimmed.slice(pos, cursor);
-
-      if (!isValidCssMathFunction(call, allowPercent, depth + 1)) return false;
-      pos = cursor;
-      expectOperand = false;
-      continue;
-    }
-
-    const ch = trimmed[pos];
-
-    if (ch === "(") {
-      if (!expectOperand) return false;
-      parenDepth += 1;
-
-      if (depth + parenDepth > 4) return false;
-      pos += 1;
-      continue;
-    }
-
-    if (ch === ")") {
-      if (expectOperand || parenDepth === 0) return false;
-      parenDepth -= 1;
-      pos += 1;
-      continue;
-    }
-
-    if (!expectOperand && (ch === "+" || ch === "-" || ch === "*" || ch === "/")) {
-      pos += 1;
-      expectOperand = true;
-      continue;
-    }
-
-    if (!expectOperand) return false;
-
-    mathTokenPattern.lastIndex = pos;
-    const match = mathTokenPattern.exec(trimmed);
-
-    if (match?.[4] === undefined) return false;
-    const valueToken = match[4];
-
-    if (!allowPercent && valueToken.endsWith("%")) return false;
-    pos = mathTokenPattern.lastIndex;
-    expectOperand = false;
-  }
-
-  return !expectOperand && parenDepth === 0;
-}
-
-function isValidCssMathFunction(value: string, allowPercent: boolean, depth = 0): boolean {
-  if (depth > 4) return false;
-  const match = mathFunctionPattern.exec(value.trim());
-
-  if (match?.[1] === undefined || match[2] === undefined) return false;
-  const fn = match[1].toLowerCase();
-  const args = splitTopLevel(match[2].trim(), ",");
-
-  if (args === undefined || args.length === 0) return false;
-
-  if (fn === "calc" && args.length !== 1) return false;
-
-  if (fn === "clamp" && args.length !== 3) return false;
-
-  if ((fn === "min" || fn === "max") && args.length > 8) return false;
-
-  return args.every((arg) => isValidCssMathExpr(arg, allowPercent, depth + 1));
+  return result?.kind === "length";
 }
 
 function isCssLength(
@@ -429,7 +338,7 @@ function isCssLength(
 ): boolean {
   const { allowNegative, allowPercent } = options;
 
-  if (/^(?:calc|min|max|clamp)\(/i.test(token)) return isValidCssMathFunction(token, allowPercent);
+  if (isCssMath(token)) return isValidCssMathFunction(token, allowPercent);
 
   if (allowNegative) {
     return allowPercent

@@ -22,9 +22,9 @@ import {
   type Patch,
   type ReparentPlacement,
   type Sheet,
+  translateShift,
 } from "@draftroom/core";
 import { borderOutsets } from "./borders.ts";
-import { resolvedTranslateOffset } from "./css-pixels.ts";
 import { fixedDimensions, freezeFill } from "./sizing.ts";
 import {
   ancestry,
@@ -459,7 +459,7 @@ export function wrapLayers(
   const members = new Map(
     measured.map((item) => {
       const fromFlow = mode !== "flex" && direction !== undefined && item.pins == null;
-      const shift = fromFlow ? resolvedTranslateOffset(item) : { x: 0, y: 0 };
+      const shift = fromFlow ? translateShift(item) : { x: 0, y: 0 };
       const stripped = fromFlow ? stripFlowItemStyles(item) : undefined;
 
       return [
@@ -530,7 +530,7 @@ export function removeAutoLayout(scene: Scene, frame: Layer): Command | null {
         ...(child.pins.vertical !== "scale" && { y: item.y, height: item.height }),
       });
     } else if (!child.hidden) {
-      const shift = resolvedTranslateOffset(child);
+      const shift = translateShift(child);
       const stripped = stripFlowItemStyles(child);
 
       edits.set(child.id, {
