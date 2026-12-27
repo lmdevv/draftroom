@@ -66,7 +66,7 @@ async function select(page: Page, first: string, ...others: string[]) {
   await Effect.runPromise(
     Effect.forEach(
       others,
-      (name) => Effect.promise(() => button(page, name).click({ modifiers: ["Shift"] })),
+      (name) => Effect.promise(() => button(page, name).click({ modifiers: ["ControlOrMeta"] })),
       { discard: true },
     ),
   );

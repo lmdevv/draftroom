@@ -1,4 +1,4 @@
-import { inline, isCloneTag, isImportTag } from "./html-tags.ts";
+import { inline, isCloneTag, isImportTag, isInstanceTag, referenceSelector } from "./html-tags.ts";
 import { importSvg, svgMarkup } from "./import-svg.ts";
 import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
@@ -26,11 +26,13 @@ import {
   parseLayerTransformCss,
   transformOriginShift,
   type BasicAlign,
+  variantValue,
   type DesignFile,
   type Layer,
   type LayerId,
   type Point,
   type RowAlign,
+  type SlotOverrides,
   type TextLayout,
 } from "@draftroom/core";
 import { importColor, importShadows } from "./import-paint.ts";
@@ -286,6 +288,95 @@ const placeholderBorder: NonNullable<Layer["border"]> = {
 
 const placeholderFill = "#e2e8f0";
 
+const InstancePropsSchema = Schema.fromJsonString(
+  Schema.Record(
+    Schema.NonEmptyString,
+    Schema.Union([Schema.String, Schema.Finite, Schema.Boolean]),
+  ),
+);
+
+const decodeInstanceProps = Schema.decodeUnknownOption(InstancePropsSchema);
+
+/** Placement comes from the parent, so these say where an instance goes, not how it looks. */
+const instanceStyles = new Set(["position", "left", "top", "opacity", "display"]);
+
+function normalizeComponentName(value: string): string {
+  return value.replaceAll(/[^A-Za-z0-9]+/g, "").toLowerCase();
+}
+
+function findComponentMain(
+  file: DesignFile,
+  componentId: string | null,
+  componentName: string | null,
+): { readonly main: Layer; readonly variants: readonly Layer[] } | HtmlImportError {
+  const mains: Layer[] = [];
+  const allLayers: Layer[] = [];
+
+  for (const page of file.pages) {
+    for (const layer of page.layers) {
+      allLayers.push(layer);
+
+      if (layer.componentId !== undefined) mains.push(layer);
+    }
+  }
+
+  let matched: Layer | undefined;
+
+  if (componentId !== null && componentId.trim() !== "") {
+    matched = mains.find((layer) => layer.componentId === componentId.trim());
+
+    if (matched === undefined) {
+      return new HtmlImportError({ reason: "Component not found in this file" });
+    }
+  } else if (componentName !== null && componentName.trim() !== "") {
+    const requested = componentName.trim();
+
+    const exact = mains.filter(
+      (layer) => layer.name === requested || layer.componentLink?.exportName === requested,
+    );
+
+    if (exact.length === 1) {
+      matched = exact[0];
+    } else if (exact.length > 1) {
+      return new HtmlImportError({
+        reason: "Ambiguous component name; pass component-id",
+      });
+    } else {
+      const normalized = normalizeComponentName(requested);
+
+      const loose = mains.filter(
+        (layer) =>
+          normalizeComponentName(layer.name) === normalized ||
+          (layer.componentLink !== undefined &&
+            normalizeComponentName(layer.componentLink.exportName) === normalized),
+      );
+
+      if (loose.length === 1) matched = loose[0];
+      else if (loose.length > 1) {
+        return new HtmlImportError({
+          reason: "Ambiguous component name; pass component-id",
+        });
+      } else {
+        return new HtmlImportError({
+          reason: "Component not found in this file: " + requested,
+        });
+      }
+    }
+  } else {
+    return new HtmlImportError({ reason: "A component instance needs a name or component-id" });
+  }
+
+  const targetId = matched?.componentId;
+
+  if (matched === undefined || targetId === undefined) {
+    return new HtmlImportError({ reason: "Component not found in this file" });
+  }
+
+  const variants = allLayers.filter((layer) => layer.variantOf === targetId);
+
+  return { main: matched, variants };
+}
+
 type HtmlImportOptions = {
   readonly images?: ReadonlyMap<string, ResolvedRemoteImage>;
 };
@@ -302,6 +393,7 @@ function parse(
   template.innerHTML = source;
   let skipped = false;
   const failedImages: string[] = [];
+  const notes: string[] = [];
   let branch: ReturnType<typeof indexBranches> | undefined;
   const images = options?.images;
 
@@ -335,7 +427,7 @@ function parse(
 
   const first = roots[0];
 
-  if (first === undefined) return { layers, skipped, failedImages };
+  if (first === undefined) return { layers, skipped, failedImages, notes };
   const root = roots.length === 1 ? first : template.content.ownerDocument.createElement("div");
 
   if (root !== first) root.append(...roots);
@@ -388,6 +480,157 @@ function parse(
             locked: locked || item.locked,
           });
         else layers.push(item);
+      }
+
+      return undefined;
+    }
+
+    if (isInstanceTag(tagName)) {
+      if (element.childElementCount > 0 || element.textContent.trim() !== "")
+        return new HtmlImportError({ reason: "Component instances cannot have children" });
+
+      const found = findComponentMain(
+        file,
+        element.getAttribute("component-id"),
+        element.getAttribute("component-name"),
+      );
+
+      if (found instanceof HtmlImportError) return found;
+
+      const { main, variants } = found;
+      const definitions = main.componentProps ?? [];
+      const rawProps = element.getAttribute("data-props");
+      const variantValues = new Map<string, string>();
+      const slotOverrides = new Map<LayerId, SlotOverrides>();
+
+      if (rawProps !== null && rawProps.trim() !== "") {
+        const parsedProps = decodeInstanceProps(rawProps);
+
+        if (Option.isNone(parsedProps))
+          return new HtmlImportError({ reason: "Invalid component instance props" });
+
+        const seenPropIds = new Set<string>();
+
+        for (const [key, value] of Object.entries(parsedProps.value)) {
+          const spelled = normalizeComponentName(key);
+
+          // JSX cannot spell every name, so "Show dot" also answers to showDot.
+          const alike = definitions.filter(
+            (item) => spelled !== "" && normalizeComponentName(item.name) === spelled,
+          );
+
+          const prop =
+            definitions.find((item) => item.id === key) ??
+            definitions.find((item) => item.name === key) ??
+            definitions.find((item) => item.name.toLowerCase() === key.toLowerCase()) ??
+            (alike.length === 1 ? alike[0] : undefined);
+
+          if (prop === undefined)
+            return new HtmlImportError({
+              reason:
+                (alike.length > 1
+                  ? "Ambiguous component property: "
+                  : "Unknown component property: ") +
+                key +
+                ". Available: " +
+                definitions.map((item) => item.name).join(", "),
+            });
+
+          if (seenPropIds.has(prop.id))
+            return new HtmlImportError({ reason: "Duplicate component property: " + prop.name });
+          seenPropIds.add(prop.id);
+
+          if (prop.kind === "variant") {
+            if (!Predicate.isString(value))
+              return new HtmlImportError({ reason: "Variant property requires a string value" });
+            variantValues.set(prop.id, value);
+          } else if (prop.kind === "text") {
+            if (!Predicate.isString(value) && !Predicate.isNumber(value))
+              return new HtmlImportError({ reason: "Text property requires a string value" });
+            const prev = slotOverrides.get(prop.slot);
+            slotOverrides.set(prop.slot, { ...prev, text: String(value) });
+          } else {
+            if (!Predicate.isBoolean(value))
+              return new HtmlImportError({ reason: "Boolean property requires a boolean value" });
+            const prev = slotOverrides.get(prop.slot);
+            slotOverrides.set(prop.slot, { ...prev, hidden: !value });
+          }
+        }
+      }
+
+      const ownOpacity = style.opacity === "" ? undefined : Number(style.opacity);
+
+      if (ownOpacity !== undefined)
+        slotOverrides.set(main.id, { ...slotOverrides.get(main.id), opacity: ownOpacity });
+
+      const unused = Array.from(style).filter((name) => !instanceStyles.has(name));
+
+      if (unused.length > 0)
+        notes.push(
+          "Not applied to the instance of " +
+            main.name +
+            ": " +
+            unused.join(", ") +
+            ". An instance takes its size and other styles from its main component.",
+        );
+
+      const frames = [main, ...variants];
+
+      const matchingFrames = frames.filter((frame) =>
+        definitions.every(
+          (prop) =>
+            prop.kind !== "variant" ||
+            variantValue(frame, prop) === (variantValues.get(prop.id) ?? prop.defaultValue),
+        ),
+      );
+
+      const [matchedFrame] = matchingFrames;
+
+      if (matchedFrame === undefined || matchingFrames.length !== 1)
+        return new HtmlImportError({ reason: "No matching variant for requested properties" });
+
+      branch ??= indexBranches(file);
+      const sourceLayers = branch(matchedFrame.id);
+
+      if (sourceLayers === undefined)
+        return new HtmlImportError({ reason: "Component source not found in this file" });
+
+      const copied = copyLayers(sourceLayers, fresh, (item) => ({
+        parent: parent?.id ?? null,
+        ...origin(style, center, parent, item.width, item.height),
+        pins: positioned ? { horizontal: "start", vertical: "start" } : null,
+      }));
+
+      const overridesRecord: Record<LayerId, SlotOverrides> = {};
+
+      for (const [slot, entry] of slotOverrides) overridesRecord[slot] = entry;
+      const hasOverrides = slotOverrides.size > 0;
+
+      for (const item of copied.layers) {
+        if (item.id === copied.roots[0]) {
+          const rootOverride = slotOverrides.get(main.id);
+
+          layers.push({
+            ...item,
+            name: labelName ?? main.name + " instance",
+            hidden: hidden || rootOverride?.hidden === true || item.hidden,
+            locked: locked || item.locked,
+            ...(ownOpacity !== undefined && { opacity: ownOpacity }),
+            ...(hasOverrides && { overrides: overridesRecord }),
+          });
+        } else {
+          const childOverride =
+            item.sourceNodeId === undefined ? undefined : slotOverrides.get(item.sourceNodeId);
+
+          if (childOverride === undefined) layers.push(item);
+          else {
+            layers.push({
+              ...item,
+              ...(childOverride.text !== undefined && { text: childOverride.text }),
+              ...(childOverride.hidden !== undefined && { hidden: childOverride.hidden }),
+            });
+          }
+        }
       }
 
       return undefined;
@@ -539,7 +782,7 @@ function parse(
       children.every(
         (child) =>
           inline.has(child.tagName) &&
-          child.querySelector("x-paper-clone, x-draftroom-clone") === null &&
+          child.querySelector(referenceSelector) === null &&
           !child.hasAttribute("hidden") &&
           child.style.display !== "none" &&
           !child.hasAttribute("data-paper-locked") &&
@@ -842,7 +1085,7 @@ function parse(
 
   if (error !== undefined) return error;
 
-  return { layers, skipped, failedImages };
+  return { layers, skipped, failedImages, notes };
 }
 
 /** Exported text keeps its line breaking on the inner span and its position on the paragraph. */
@@ -954,9 +1197,10 @@ export const importHtml = Effect.fn("html.import")(function* (
 ) {
   if (svgMarkup(source)) {
     const failedImages: readonly string[] = [];
+    const notes: readonly string[] = [];
 
     return yield* importSvg(source, center, fresh).pipe(
-      Effect.map((result) => ({ ...result, failedImages })),
+      Effect.map((result) => ({ ...result, failedImages, notes })),
       Effect.mapError((error) => new HtmlImportError({ reason: error.reason })),
     );
   }
@@ -967,10 +1211,10 @@ export const importHtml = Effect.fn("html.import")(function* (
   });
 
   if (parsed instanceof HtmlImportError) return yield* parsed;
-  const { layers, skipped, failedImages } = parsed;
+  const { layers, skipped, failedImages, notes } = parsed;
 
   if (!Arr.isArrayNonEmpty(layers))
     return yield* new HtmlImportError({ reason: "No supported HTML layers" });
 
-  return { layers, skipped, failedImages, root: layers[0].id };
+  return { layers, skipped, failedImages, notes, root: layers[0].id };
 });

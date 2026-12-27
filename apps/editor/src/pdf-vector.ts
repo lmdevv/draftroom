@@ -824,12 +824,16 @@ export const buildPrintablePage = Effect.fn("pdf.buildPrintablePage")(function* 
   scene: Scene,
   layer: Layer,
   quality: PdfQualityValue,
+  resample: boolean = true,
 ) {
   const bounds = exportBounds(layer);
   const width = Math.max(1, bounds.width);
   const height = Math.max(1, bounds.height);
 
-  const downsampled = yield* downsampleSceneRasters(scene, layer, width, quality);
+  const downsampled = resample
+    ? yield* downsampleSceneRasters(scene, layer, width, quality)
+    : { scene, root: layer };
+
   const flattened = yield* flattenBackdropFilters(downsampled.scene, downsampled.root, quality);
 
   const printed = printableGradients(flattened.scene, flattened.root);

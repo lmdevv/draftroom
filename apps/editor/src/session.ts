@@ -37,6 +37,7 @@ import {
   type PasteMode,
   editableRoots,
   activePage,
+  type Box,
   applyPatch,
   buildUndoPatch,
   captureUndoEntry,
@@ -52,6 +53,8 @@ import {
   diffReplica,
   normalizeReplica,
   reconcileTokens,
+  findLostEdit,
+  lostEditReason,
   settleEdit,
   changeTypographyToken,
   fromSheet,
@@ -502,7 +505,11 @@ const setOpacity = Effect.fn("document.setOpacity")(function* (
 });
 
 function designAction<
-  Action extends { readonly kind: string },
+  Action extends {
+    readonly kind: string;
+    readonly layerId?: LayerId;
+    readonly frameId?: LayerId;
+  },
   Failure extends { readonly reason: string },
 >(change: (design: DesignFile, command: Action) => Effect.Effect<DesignFile, Failure>) {
   return (command: Action) => {
@@ -511,14 +518,21 @@ function designAction<
         change(current.design, command).pipe(
           Effect.matchEffect({
             onFailure: ({ reason }) => Effect.succeed([reason, current] as const),
-            onSuccess: (design) => {
+            onSuccess: (design): Effect.Effect<readonly [string | undefined, State]> => {
               if (design === current.design) return Effect.succeed([undefined, current] as const);
 
               // Binding a token edits a single slot. Global token edits already update every use.
+              const target = command.layerId ?? command.frameId;
+
               const linked =
-                "layerId" in command || "frameId" in command
-                  ? propagateComponents(design, current.design)
-                  : design;
+                target === undefined ? design : propagateComponents(design, current.design);
+
+              if (
+                target !== undefined &&
+                findLostEdit(current.design, design, linked, { changed: [target], removed: [] }) !==
+                  undefined
+              )
+                return Effect.succeed([lostEditReason, current] as const);
 
               return record(
                 current,
@@ -744,10 +758,13 @@ const placeImages = Effect.fn("document.images")(function* (
               ? existing.fit
               : first.fill.fit;
 
-          edits.set(
-            layer.id,
-            paintPatch(layer, target.index, { fill: { ...first.fill, fit }, fillEnabled: true }),
-          );
+          const patch = paintPatch(layer, target.index, {
+            fill: { ...first.fill, fit },
+            fillEnabled: true,
+          });
+
+          // A layer that nobody has named takes the name of its picture.
+          edits.set(layer.id, layer.name === layer.kind ? { ...patch, name: first.name } : patch);
         }
 
         command = { kind: "change", edits };
@@ -998,7 +1015,7 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
   input: LayerSource,
   scene: Scene,
   selection: readonly Layer[],
-  center: Point,
+  view: Box,
   fresh: () => LayerId,
 ) {
   const target = yield* SubscriptionRef.get(state);
@@ -1013,7 +1030,8 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
           fileKey: null,
         };
 
-  const { layers, roots } = placeBranches(imported.layers, scene, selection, center, fresh);
+  const placed = placeBranches(imported.layers, scene, selection, view, fresh);
+  const { layers, roots, before } = placed;
   const remapped = remapMissingFigmaImages(imported.layers, layers, imported.missingImages);
 
   const pendingImages: PendingFigmaImages | null =
@@ -1027,7 +1045,7 @@ const pasteLayers = Effect.fn("document.pasteLayers")(function* (
         current.sheet !== target.sheet
       )
         return yield* new StaleDocument();
-      const sheet = yield* commit(current.sheet, { kind: "add", layers });
+      const sheet = yield* commit(current.sheet, { kind: "add", layers, before });
       const next = yield* replace(current, sheet);
       const outcome: PasteOutcome = { roots, pendingImages };
 
@@ -1270,14 +1288,30 @@ function libraryHistory(current: State, directory: Directory) {
 const manageLibrary = Effect.fn("session.manageLibrary")(function* (call: FileCall) {
   return yield* SubscriptionRef.modifyEffect(state, (current) =>
     Effect.gen(function* () {
-      if (collab.isCollaborative() && call.name !== "list_files")
+      const readOnlyLibraryCall = call.name === "list_files" || call.name === "list_resources";
+
+      if (collab.isCollaborative() && !readOnlyLibraryCall)
         return yield* new LibraryFailure({ code: "LibraryUnavailable" });
 
       if (current.autosave !== "ready")
         return yield* new LibraryFailure({ code: "LibraryUnavailable" });
       const plan = yield* planLibrary(call, current.directory, current.design);
 
-      if (call.name === "list_files") return [plan.data, current] as const;
+      if (readOnlyLibraryCall) return [plan.data, current] as const;
+
+      if (plan.openTarget !== undefined) {
+        const next = yield* persist(
+          { ...current, ...switchTo(current, plan.openTarget), past: [], future: [] },
+          current,
+        );
+
+        if (next.autosave !== "ready") return yield* new LibraryFailure({ code: "SaveFailed" });
+
+        return [plan.data, next] as const;
+      }
+
+      if (plan.directory === current.directory && plan.design === current.design)
+        return [plan.data, current] as const;
 
       const next =
         plan.directory === current.directory
@@ -1570,11 +1604,11 @@ export const session = {
     input: LayerSource,
     scene: Scene,
     selection: readonly Layer[],
-    center: Point,
+    view: Box,
     fresh: () => LayerId,
   ) =>
     Effect.runPromise(
-      pasteLayers(input, scene, selection, center, fresh).pipe(
+      pasteLayers(input, scene, selection, view, fresh).pipe(
         Effect.catchTags({
           StaleDocument: () => report("Page changed. Paste again."),
           FigmaClipboardError: (error) => report(error.reason),
@@ -1624,6 +1658,24 @@ export const session = {
     ),
   component: designAction((design, command: ComponentCommand) =>
     changeComponent(design, command).pipe(Effect.map((next) => reconcileTokens(next, design))),
+  ),
+  /** Turn a layer into a frame, or put one around it, and make that a component in one undo step. */
+  promoteAs: designAction(
+    (
+      design,
+      {
+        framing,
+        id,
+      }: { readonly kind: "promote"; readonly framing: Command; readonly id: LayerId },
+    ) => {
+      return commit(project(design), framing).pipe(
+        Effect.mapError(() => ({ reason: "Could not create the component. No layers changed." })),
+        Effect.flatMap((sheet) =>
+          changeComponent(withSheet(design, sheet), { kind: "promote", id }),
+        ),
+        Effect.map((next) => reconcileTokens(next, design)),
+      );
+    },
   ),
   numberVariable: designAction(changeNumberVariable),
   theme: designAction(changeTheme),

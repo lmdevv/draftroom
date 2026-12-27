@@ -50,52 +50,18 @@ function flipOrientation(
   };
 }
 
-/** Rotate one or more selected layers clockwise by a quarter turn about their shared center. */
+/** Turn each selected layer a quarter counterclockwise about its own center, as Paper does. */
 export function rotateSelectionQuarter(
   scene: Scene,
   members: readonly Layer[],
 ): ReadonlyMap<LayerId, Patch> {
-  const edits = new Map<LayerId, Patch>();
+  return new Map(
+    members.map((layer) => {
+      const mirrored = matrixDeterminant(worldMatrix(scene, layer.parent)) < 0;
 
-  if (members.length === 0) return edits;
-  const single = members.length === 1;
-  const ids = new Set(members.map((layer) => layer.id));
-  const box = single ? undefined : selectionBounds(scene, ids);
-
-  const pivot =
-    box === undefined ? undefined : { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-
-  for (const item of members) {
-    const measured = scene.byId.get(item.id) ?? item;
-    const parent = measured.parent === null ? undefined : scene.byId.get(measured.parent);
-    const parentDet = matrixDeterminant(worldMatrix(scene, measured.parent));
-    const delta = parentDet < 0 ? -90 : 90;
-    const rotation = normalizeAngle(measured.rotation + delta);
-
-    if (single || pivot === undefined || flowAxis(parent, measured) !== undefined) {
-      edits.set(measured.id, { rotation });
-      continue;
-    }
-
-    const pos = worldPose(scene, measured.parent, {
-      x: measured.x + measured.width / 2,
-      y: measured.y + measured.height / 2,
-    });
-
-    const nextWorld = {
-      x: pivot.x - (pos.y - pivot.y),
-      y: pivot.y + (pos.x - pivot.x),
-    };
-
-    const local = insideParent(scene, measured.parent, nextWorld);
-    edits.set(measured.id, {
-      rotation,
-      x: local.x - measured.width / 2,
-      y: local.y - measured.height / 2,
-    });
-  }
-
-  return edits;
+      return [layer.id, { rotation: normalizeAngle(layer.rotation + (mirrored ? 90 : -90)) }];
+    }),
+  );
 }
 
 /** Mirror one or more selected layers horizontally or vertically about their shared center. */

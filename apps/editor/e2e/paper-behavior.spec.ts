@@ -149,15 +149,10 @@ test("page and artboard keys travel in order, wrap around and fit the artboard",
   const zoom = page.getByRole("button", { name: "Actual size", exact: true });
   await expect(zoom).toHaveText("100%");
 
+  // With nothing selected, the keys only move the view.
   await page.keyboard.press("n");
-  const left = await field(page, "x").inputValue();
   await expect(zoom).not.toHaveText("100%");
-  await page.keyboard.press("n");
-  await expect(field(page, "x")).not.toHaveValue(left);
-  await page.keyboard.press("n");
-  await expect(field(page, "x")).toHaveValue(left);
-  await page.keyboard.press("Shift+n");
-  await expect(field(page, "x")).not.toHaveValue(left);
+  await expect(page.locator(".bounds")).toHaveCount(0);
   await page.keyboard.press("Shift+0");
   await expect(zoom).toHaveText("100%");
 
@@ -296,10 +291,59 @@ const tile = (id: string, y: number) => ({
 test("artboard keys move past a locked artboard", async ({ page }) => {
   await open(page, [board("North", 0, true), board("South", 400, false)]);
   const chosen = page.locator('.item[aria-pressed="true"]');
+  await page.getByRole("button", { name: "South", exact: true }).click();
+  await page.keyboard.press("n");
+  await expect(chosen).toHaveText("South");
   await page.keyboard.press("n");
   await expect(chosen).toHaveText("North");
   await page.keyboard.press("n");
   await expect(chosen).toHaveText("South");
+});
+
+test("artboard keys follow rows, start at the selected layer and start over after a pan", async ({
+  page,
+}) => {
+  await open(page, [
+    { ...board("Below", 0, false), y: 300 },
+    board("Right", 400, false),
+    { ...board("Left", 0, false), y: 12 },
+  ]);
+  const chosen = page.locator('.item[aria-pressed="true"]');
+  await page.getByRole("button", { name: "Right", exact: true }).click();
+
+  // The first press goes to the selected artboard, in either direction.
+  await page.keyboard.press("Shift+n");
+  await expect(chosen).toHaveText("Right");
+  await page.keyboard.press("Shift+n");
+  await expect(chosen).toHaveText("Left");
+  await page.keyboard.press("Shift+n");
+  await expect(chosen).toHaveText("Below");
+  await page.keyboard.press("n");
+  await expect(chosen).toHaveText("Left");
+
+  await page.mouse.move(600, 400);
+  await page.mouse.wheel(0, 40);
+  await page.keyboard.press("n");
+  await expect(chosen).toHaveText("Left");
+  await page.keyboard.press("n");
+  await expect(chosen).toHaveText("Right");
+});
+
+test("leaving a text empty removes it in one undo step", async ({ page }) => {
+  const words = {
+    ...newLayer(LayerId.make("words"), "Text", { x: 0, y: 0, width: 200, height: 40 }),
+    name: "Words",
+    text: "Words",
+  };
+
+  await open(page, [words]);
+  await page.getByRole("button", { name: "Words", exact: true }).click();
+  await page.keyboard.press("Enter");
+  await page.getByRole("textbox", { name: "Edit on canvas" }).fill("");
+  await page.keyboard.press("Escape");
+  await expect(layers(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator('[data-id="words"]')).toHaveText("Words");
 });
 
 test("nudges of different layers never share an undo step", async ({ page }) => {
@@ -308,7 +352,7 @@ test("nudges of different layers never share an undo step", async ({ page }) => 
   await row("a b").click();
   await page.keyboard.press("ArrowRight");
   await row("a").click();
-  await row("b").click({ modifiers: ["Shift"] });
+  await row("b").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Control+z");
   await row("a b").click();
@@ -332,4 +376,68 @@ test("selections are not undo steps, and different quick edits undo one at a tim
   await expect(field(page, "x")).toHaveValue("1");
   await page.keyboard.press("Control+z");
   await expect(field(page, "x")).toHaveValue("0");
+});
+
+test("text grows away from the side it is aligned to and names its own layer", async ({
+  page,
+}, info) => {
+  const inline = page.getByRole("textbox", { name: "Edit on canvas" });
+  const text = layers(page);
+
+  async function edges() {
+    const box = await text.boundingBox();
+
+    if (box === null) throw new Error("Missing text");
+
+    return { left: box.x, middle: box.x + box.width / 2, right: box.x + box.width };
+  }
+
+  async function type(words: string) {
+    await page.keyboard.press("Enter");
+    await inline.fill(words);
+    const typing = await edges();
+    await inline.press("Escape");
+    await expect(inline).toHaveCount(0);
+    // Nothing jumps when the edit is committed.
+    const { left, right } = await edges();
+    expect(left).toBeCloseTo(typing.left, 1);
+    expect(right).toBeCloseTo(typing.right, 1);
+  }
+
+  async function staysPut(align: string, side: "left" | "middle" | "right") {
+    await page.getByLabel("Text align", { exact: true }).selectOption(align);
+    await page.getByTestId("canvas").focus();
+    const start = await edges();
+    await type("The night ferry leaves at ten");
+    expect((await edges())[side]).toBeCloseTo(start[side], 1);
+    await type("Pier");
+    expect((await edges())[side]).toBeCloseTo(start[side], 1);
+  }
+
+  await page.keyboard.press("t");
+  await page.mouse.click(600, 300);
+  await inline.fill("Pier");
+  await inline.press("Escape");
+  await expect(page.getByRole("button", { name: "Pier", exact: true })).toBeVisible();
+
+  await staysPut("left", "left");
+  await staysPut("center", "middle");
+  await staysPut("right", "right");
+  await type("The night ferry leaves at ten");
+  await expect(page.getByRole("button", { name: "The night ferry leav…" })).toBeVisible();
+  await page.screenshot({ path: info.outputPath("text-names.png") });
+});
+
+test("Shift+F turns one rectangle into a frame and wraps anything else", async ({ page }) => {
+  await draw(page, "r", [500, 300], [580, 360]);
+  const id = await layers(page).getAttribute("data-id");
+  await page.keyboard.press("Shift+f");
+  await expect(layers(page)).toHaveCount(1);
+  await expect(layers(page)).toHaveAttribute("data-kind", "Frame");
+  expect(await layers(page).getAttribute("data-id")).toBe(id);
+  await page.keyboard.press("Shift+f");
+  await expect(layers(page)).toHaveCount(2);
+  await page.keyboard.press("Control+z");
+  await page.keyboard.press("Control+z");
+  await expect(layers(page)).toHaveAttribute("data-kind", "Rectangle");
 });

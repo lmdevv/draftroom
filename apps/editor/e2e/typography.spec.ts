@@ -147,7 +147,9 @@ test("typography shortcuts edit selected text together and leave inline input al
   const first = await open(page, title, [second]);
   const label = first.locator(".copy");
   const date = page.locator('[data-id="date"] .copy');
-  await page.getByRole("button", { name: "Date", exact: true }).click({ modifiers: ["Shift"] });
+  await page
+    .getByRole("button", { name: "Date", exact: true })
+    .click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Control+b");
   await expect(label).toHaveCSS("font-weight", "700");
   await expect(date).toHaveCSS("font-weight", "700");
@@ -202,8 +204,12 @@ test("underline shortcut edits only selected text and restores each decoration o
   const label = first.locator(".copy");
   const amount = page.locator('[data-id="price"] .copy');
   const bar = page.locator('[data-id="rule"]');
-  await page.getByRole("button", { name: "Price", exact: true }).click({ modifiers: ["Shift"] });
-  await page.getByRole("button", { name: "Rule", exact: true }).click({ modifiers: ["Shift"] });
+  await page
+    .getByRole("button", { name: "Price", exact: true })
+    .click({ modifiers: ["ControlOrMeta"] });
+  await page
+    .getByRole("button", { name: "Rule", exact: true })
+    .click({ modifiers: ["ControlOrMeta"] });
   await page.evaluate(() =>
     window.addEventListener("keydown", (event) => {
       if (event.code === "KeyU") document.body.dataset.handled = String(event.defaultPrevented);

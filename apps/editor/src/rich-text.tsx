@@ -13,6 +13,7 @@ import {
   verticalAlignCss,
   type Layer,
   type Patch,
+  type Point,
   type TextStylePatch,
   type Typography,
 } from "@draftroom/core";
@@ -28,6 +29,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { hasStack } from "./stack-style.ts";
+import { typingShift } from "./sizing.ts";
 import { boldWeight, copyStyle, isBold, runStyle, typeStyle } from "./typography.ts";
 import "./rich-text.css";
 
@@ -77,10 +79,10 @@ const readClipboard = Schema.decodeOption(Schema.fromJsonString(clipboard));
 const validUrl = Schema.is(SafeUrl);
 
 const toggles = [
-  { name: "Bold", icon: Bold, code: "KeyB" },
-  { name: "Italic", icon: Italic, code: "KeyI" },
-  { name: "Underline", icon: Underline, code: "KeyU" },
-  { name: "Strikethrough", icon: Strikethrough, code: "" },
+  { name: "Bold", icon: Bold, code: "KeyB", shift: false },
+  { name: "Italic", icon: Italic, code: "KeyI", shift: false },
+  { name: "Underline", icon: Underline, code: "KeyU", shift: false },
+  { name: "Strikethrough", icon: Strikethrough, code: "KeyS", shift: true },
 ] as const;
 
 type Toggle = (typeof toggles)[number]["name"];
@@ -95,6 +97,21 @@ function selection(input: HTMLTextAreaElement) {
   return { start: input.selectionStart, end: input.selectionEnd };
 }
 
+/** The drawn size before zoom and rotation. */
+function drawnSize(element: HTMLElement) {
+  const { width, height } = getComputedStyle(element);
+
+  return { width: Number.parseFloat(width), height: Number.parseFloat(height) };
+}
+
+/** Pins and stacks place a layer themselves. Any other layer keeps the point it is aligned to. */
+function placesItself(layer: Layer, element: HTMLElement) {
+  return (
+    getComputedStyle(element).position === "absolute" &&
+    (layer.pins == null || (layer.pins.horizontal === "start" && layer.pins.vertical === "start"))
+  );
+}
+
 /** Keep all text and formatting changes local until focus leaves both editor and toolbar. */
 export function InlineText({
   layer,
@@ -105,6 +122,8 @@ export function InlineText({
 }): ReactNode {
   const input = useRef<HTMLTextAreaElement>(null);
   const bar = useRef<HTMLDivElement>(null);
+  const opened = useRef<ReturnType<typeof drawnSize> | null>(null);
+  const shift = useRef<Point>({ x: 0, y: 0 });
   const [draft, setDraft] = useState({ text: layer.text, runs: layer.runs ?? [] });
   const [range, setRange] = useState({ start: 0, end: layer.text.length });
   const [weightDraft, setWeightDraft] = useState<RangeDraft | null>(null);
@@ -152,6 +171,21 @@ export function InlineText({
       current.start === next.start && current.end === next.end ? current : next,
     );
   }
+
+  useLayoutEffect(() => {
+    const element = input.current?.closest<HTMLElement>("[data-id]");
+
+    if (element == null || !placesItself(layer, element)) return undefined;
+    const size = drawnSize(element);
+    opened.current ??= size;
+    const { x, y } = typingShift(layer, opened.current, size);
+    shift.current = { x, y };
+    element.style.translate = String(x) + "px " + String(y) + "px";
+
+    return () => {
+      element.style.removeProperty("translate");
+    };
+  }, [layer, draft]);
 
   useLayoutEffect(() => {
     const field = input.current;
@@ -244,9 +278,12 @@ export function InlineText({
     )
       return;
 
+    const { x, y } = shift.current;
+    const moved = x === 0 && y === 0 ? undefined : { x: layer.x + x, y: layer.y + y };
+
     if (Equal.equals(runs, layer.runs ?? []) && text === layer.text) finish();
-    else if (layer.runs === undefined && runs.length === 0) finish({ text });
-    else finish({ text, runs });
+    else if (layer.runs === undefined && runs.length === 0) finish({ ...moved, text });
+    else finish({ ...moved, text, runs });
   }
 
   function leaveLink(event: FocusEvent<HTMLInputElement | HTMLButtonElement>) {
@@ -351,9 +388,12 @@ export function InlineText({
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
               const command = event.ctrlKey || event.metaKey;
-              const shortcut = toggles.find((item) => item.code === event.code && item.code !== "");
 
-              if (command && !event.altKey && !event.shiftKey && visible && shortcut) {
+              const shortcut = toggles.find(
+                (item) => item.code === event.code && item.shift === event.shiftKey,
+              );
+
+              if (command && !event.altKey && visible && shortcut) {
                 event.preventDefault();
                 event.stopPropagation();
                 toggle(shortcut.name);

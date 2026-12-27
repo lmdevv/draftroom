@@ -35,7 +35,7 @@ export const editableManifest: readonly Tool[] = [
 
 /** Personal file-organization tool definitions derived directly from `mcp-protocol.ts`. */
 const fileManifest: readonly Tool[] = fileTools.map((entry) =>
-  describeTool(entry, entry.name === "list_files"),
+  describeTool(entry, entry.name === "list_files" || entry.name === "list_resources"),
 );
 
 /** Permission manifest and call decoder lookup shared across MCP server transports. */

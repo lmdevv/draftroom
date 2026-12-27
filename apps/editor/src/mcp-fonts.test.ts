@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { expect, it } from "vitest";
 import { loadGoogleFontCatalog } from "./google-fonts-catalog.ts";
-import { fontFamilyInfo } from "./mcp-fonts.ts";
+import { fontFamilyBatchInfo, fontFamilyInfo } from "./mcp-fonts.ts";
 
 const inter = { family: '"Inter Variable"', weight: "100 900", style: "normal" };
 
@@ -192,4 +192,32 @@ it("resolves offline Google catalog families and prefers installed local copies 
     category: "serif",
     license: "OFL",
   });
+});
+
+it("resolves batch familyNames into per-family results and errors", async () => {
+  const catalog = await Effect.runPromise(loadGoogleFontCatalog);
+
+  const batch = fontFamilyBatchInfo(
+    ["Inter", "Playfair Display", "NotARealFontXYZ"],
+    web,
+    null,
+    catalog,
+  );
+
+  expect(batch.localFontsChecked).toBe(false);
+  expect(batch.fontsPerFamily["Inter"]).toMatchObject({
+    family: "Inter Variable",
+    source: "web",
+  });
+  expect(batch.fontsPerFamily["Playfair Display"]).toMatchObject({
+    family: "Playfair Display",
+    source: "google",
+    category: "serif",
+    license: "OFL",
+  });
+  expect(batch.fontsPerFamily["NotARealFontXYZ"]).toBeUndefined();
+  expect(batch.errors["NotARealFontXYZ"]).toMatchObject({
+    code: "FontNotFound",
+  });
+  expect(Object.keys(batch.errors)).toEqual(["NotARealFontXYZ"]);
 });

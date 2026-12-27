@@ -389,7 +389,7 @@ const planUpdateProps = Effect.fn("mcp.updateProps")(function* (
     const variantChanges = new Map<ComponentPropId, string>();
     const slotOverrides: { readonly slot: LayerId; readonly value: SlotOverrides }[] = [];
 
-    for (const [key, value] of Object.entries(update.props)) {
+    for (const [key, value] of Object.entries(update.props ?? {})) {
       const prop =
         definitions.find((item) => item.id === key) ??
         definitions.find((item) => item.name === key) ??
@@ -444,6 +444,32 @@ const planUpdateProps = Effect.fn("mcp.updateProps")(function* (
         id: update.nodeId,
         frame: match.id,
       });
+    }
+
+    if (update.overrides !== undefined) {
+      const branch = indexBranches(current)(update.nodeId);
+
+      if (branch === undefined) return yield* reject("Component not found");
+
+      for (const [rawSlot, value] of Object.entries(update.overrides)) {
+        const requested = LayerId.make(rawSlot);
+        let resolvedSlot: LayerId | undefined;
+
+        if (requested === main.id || requested === update.nodeId) {
+          resolvedSlot = main.id;
+        } else if (branch.some((item) => item.sourceNodeId === requested)) {
+          resolvedSlot = requested;
+        } else {
+          const byInstanceChild = branch.find(
+            (item) => item.id === requested && item.sourceNodeId !== undefined,
+          );
+
+          resolvedSlot = byInstanceChild?.sourceNodeId;
+        }
+
+        if (resolvedSlot === undefined) return yield* reject("Slot not found on instance");
+        slotOverrides.push({ slot: resolvedSlot, value });
+      }
     }
 
     for (const entry of slotOverrides) {

@@ -147,7 +147,19 @@ test("edits P3 gradient stops, shadows, text strokes and bound tokens", async ({
   await field(page, "Stop 1 B").press("Enter");
   await expect(layer(page, "Glow")).toHaveCSS("background-image", /color\(display-p3 1 0 0.25\)/);
   await button(page, "Add gradient stop").click();
-  await expect(field(page, "Stop 2 G")).toHaveValue("0.5");
+
+  // Browsers mix wide colors in Oklab, so the new stop has to carry the color that was drawn there.
+  const drawn = await page.evaluate(() => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color =
+      "color(from color-mix(in oklab, color(display-p3 1 0 0.25), #ffffff) display-p3 r g b)";
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+
+    return Number(color.split(" ")[2]);
+  });
+
+  expect(Number(await field(page, "Stop 2 G").inputValue())).toBeCloseTo(drawn, 3);
   await button(page, "Title").click();
   await expect(tab(page, "Text stroke", "Display P3")).toHaveAttribute("aria-selected", "true");
   await field(page, "Text stroke B").fill("0.25");

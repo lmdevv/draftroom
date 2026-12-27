@@ -1,3 +1,5 @@
+import { FrameSizeMenu } from "./frame-size.tsx";
+import { AlignmentGrid } from "./alignment-grid.tsx";
 import { Struct } from "effect";
 import { GridControls, GridCellControls } from "./grid-controls.tsx";
 import "./frame-controls.css";
@@ -18,18 +20,22 @@ import {
   Component,
   Diamond,
   CodeXml,
+  Columns2,
   Copy,
   Eye,
   EyeOff,
   Frame,
+  Grid2x2,
   Group,
   Hand,
+  Image as ImageIcon,
   Lock,
   LockOpen,
   MessageCircle,
   MousePointer2,
   PenTool,
   Pin as PinIcon,
+  Rows2,
   Sparkles,
   Square,
   Trash2,
@@ -68,6 +74,8 @@ import type { DeepSelection, GoogleFontsPreference, WheelSettings } from "./pref
 import { GuideControls, type GuideVisibility } from "./guide-controls.tsx";
 import { LayerName } from "./layer-name.tsx";
 import type { StyleAction } from "./layer-transfer.ts";
+import type { RowClick } from "./selection.ts";
+import { hasImage } from "./fill-stack.ts";
 import { PaintControls, SampleButton, type PaintMode } from "./paint-controls.tsx";
 import { PageFillControls } from "./page-fill-controls.tsx";
 import { SelectionColorsControls } from "./selection-colors.tsx";
@@ -162,13 +170,31 @@ type LayerProps = {
   toggleFold: (id: LayerId) => void;
   scene: Scene;
   selected: ReadonlySet<LayerId>;
-  select: (layer: Layer, extend: boolean) => void;
+  select: (layer: Layer, click: RowClick) => void;
   reparent: (id: LayerId, parent: LayerId | null) => void;
   /** Open the layer menu at a point after making the row part of the selection. */
   openMenu: (at: { readonly x: number; readonly y: number }) => void;
 };
 
 type Drop = { id: LayerId | null; edge: "inside" | "above" | "below" };
+
+const stackIcons = new Map<string | undefined, typeof Rows2>([
+  ["row", Columns2],
+  ["column", Rows2],
+  ["grid", Grid2x2],
+]);
+
+function rowIcon(layer: Layer) {
+  if (layer.componentId || layer.variantOf) return Component;
+
+  if (layer.instanceOf) return Diamond;
+
+  if (layer.group === true) return Group;
+
+  if (hasImage(layer)) return ImageIcon;
+
+  return stackIcons.get(layer.layout?.direction) ?? icons[layer.kind];
+}
 
 /** Drag state is local to the tree. External transfers cannot move document layers. */
 export const Layers = memo(function Layers({
@@ -253,7 +279,7 @@ export const Layers = memo(function Layers({
 
           if (before === source.id || siblings[at - 1]?.id === source.id) return;
           session.dispatch({ kind: "insert", id: source.id, before });
-          select(source, false);
+          select(source, "only");
         }
       },
     };
@@ -261,16 +287,9 @@ export const Layers = memo(function Layers({
 
   function branch(parent: LayerId | null, depth: number, ancestorBlocked: boolean): ReactNode {
     return scene.children.get(parent)?.map((layer) => {
-      const { id, kind, hidden, locked } = layer;
+      const { id, hidden, locked } = layer;
 
-      const Icon =
-        layer.componentId || layer.variantOf
-          ? Component
-          : layer.instanceOf
-            ? Diamond
-            : layer.group === true
-              ? Group
-              : icons[kind];
+      const Icon = rowIcon(layer);
 
       const closed = folded.has(id);
       const blockedBranch = ancestorBlocked || locked || hidden;
@@ -306,11 +325,13 @@ export const Layers = memo(function Layers({
               data-edge={edge}
               data-dragging={isDragging ? "true" : undefined}
               data-drop-target={isDropTarget ? "true" : undefined}
-              onClick={(e) => select(layer, e.shiftKey)}
+              onClick={(e) =>
+                select(layer, e.shiftKey ? "range" : e.metaKey || e.ctrlKey ? "toggle" : "only")
+              }
               onContextMenu={(event) => {
                 event.preventDefault();
 
-                if (!selected.has(id)) select(layer, false);
+                if (!selected.has(id)) select(layer, "only");
                 openMenu({ x: event.clientX, y: event.clientY });
               }}
               onDragStart={(e) => {
@@ -589,6 +610,7 @@ function FrameControls({
         ) : null}
         {stacks.length > 0 ? (
           <>
+            <AlignmentGrid layers={stacks} stackOf={stackOf} />
             <label className="canvas-option wrap-lines">
               <input
                 type="checkbox"
@@ -1454,7 +1476,11 @@ export function Inspector({
       <ActiveMode value={theme}>
         <section>
           <div className="fill-head">
-            <h2>Layout</h2>
+            {frames.length === layers.length ? (
+              <FrameSizeMenu frames={rendered} scene={scene} />
+            ) : (
+              <h2>Layout</h2>
+            )}
             {layers.length === 1 && (widthMode !== "fixed" || heightMode !== "fixed") ? (
               <RenderedSize key={id} layer={first} stage={stage} />
             ) : null}

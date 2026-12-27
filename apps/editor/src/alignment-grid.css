@@ -1,0 +1,59 @@
+.alignment-grid {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(3, 1fr);
+  margin: 0;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--soft);
+}
+.alignment-grid legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.alignment-grid label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 24px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.alignment-grid input {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.alignment-grid span {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--muted);
+  opacity: 0.55;
+  pointer-events: none;
+}
+.alignment-grid label:hover span {
+  opacity: 1;
+}
+.alignment-grid label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* The bars run like the children of the stack. */
+.alignment-grid label[data-held="true"] span {
+  width: 3px;
+  height: 14px;
+  border-radius: 1px;
+  background: var(--accent);
+  opacity: 1;
+}
+.alignment-grid[data-direction="column"] label[data-held="true"] span {
+  width: 14px;
+  height: 3px;
+}

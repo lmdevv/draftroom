@@ -206,7 +206,8 @@ test("inline text entry stays aligned and commits once on exit", async ({
   context,
 }, info) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  const title = page.locator('[data-name="FORMA"]');
+  // Its name follows the text while it is edited.
+  const title = page.locator('[data-id="FORMA"]');
   const before = await box(title);
   await title.dblclick();
   const input = page.getByRole("textbox", { name: "Edit on canvas" });
@@ -322,7 +323,7 @@ test("fit selection frames nested rotated siblings without changing the file or 
   const left = page.locator('[data-name="09—12 OCT"]');
   const right = page.locator('[data-name="PORTO, PT"]');
   await button(page, "09—12 OCT").click();
-  await button(page, "PORTO, PT").click({ modifiers: ["Shift"] });
+  await button(page, "PORTO, PT").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Shift+2");
   await expect(button(page, "Actual size")).not.toHaveText("100%");
   const first = await box(left);

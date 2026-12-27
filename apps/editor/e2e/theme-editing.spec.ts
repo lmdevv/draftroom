@@ -300,3 +300,47 @@ test("a token linked on a component instance stays linked", async ({ page }) => 
   await expect(inner.locator(".copy")).toHaveCSS("font-size", "40px");
   await expect(page.locator('[data-id="title"] .copy')).not.toHaveCSS("font-size", "40px");
 });
+
+test("an instance refuses a size token, says why and keeps its other links", async ({ page }) => {
+  const narrow = ThemeTokenId.make("narrow");
+  const soft = ThemeTokenId.make("soft");
+
+  const base = file({
+    themeTokens: [
+      { id: narrow, kind: "container", name: "narrow", value: 150 },
+      { id: soft, kind: "opacity", name: "soft", value: 40 },
+    ],
+  });
+
+  const design = await Effect.runPromise(
+    changeComponent(base, { kind: "promote", id: card }).pipe(
+      Effect.flatMap((promoted) =>
+        changeComponent(promoted, {
+          kind: "instantiate",
+          id: LayerId.make("copy"),
+          source: card,
+          parent: null,
+          x: 420,
+          y: 0,
+        }),
+      ),
+    ),
+  );
+
+  await open(page, design);
+  await showTab(page, "Design");
+  await button(page, "Card instance").click();
+  await field(page, "Layer opacity token").selectOption({ label: "soft · 40%" });
+  const copy = page.locator('[data-id="copy"]');
+  await expect(copy).toHaveCSS("opacity", "0.4");
+  const before = await saved(page);
+
+  await field(page, "Width token").selectOption({ label: "narrow · 150 px" });
+  await expect(page.getByText("A component instance cannot store this change.")).toBeVisible();
+  await expect(field(page, "Width token")).toHaveValue("");
+  expect(await saved(page)).toEqual(before);
+
+  await showTab(page, "Components");
+  await page.getByRole("button", { name: /Reset opacity/ }).click();
+  await expect(copy).toHaveCSS("opacity", "1");
+});

@@ -141,7 +141,7 @@ test("rename leaves protected and mixed selections alone", async ({ page }) => {
   await button(page, "Night").click();
   await page.keyboard.press("Control+r");
   await expect(page.getByRole("heading", { name: "Protected layer" })).toBeVisible();
-  await button(page, "Sun").click({ modifiers: ["Shift"] });
+  await button(page, "Sun").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Control+r");
   await expect(button(page, "Night")).toHaveAttribute("aria-pressed", "true");
   await expect(button(page, "Sun")).toHaveAttribute("aria-pressed", "true");

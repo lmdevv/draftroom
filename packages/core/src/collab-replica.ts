@@ -1,6 +1,6 @@
 import { Array as Arr, Equal, Option, Predicate, Schema, Struct } from "effect";
 import { aliasRoots, type Token } from "./aliases.ts";
-import { propagateComponents, validComponents } from "./components.ts";
+import { dropImpossibleOverrides, propagateComponents, validComponents } from "./components.ts";
 import {
   canSize,
   clearThemeTokenOverrides,
@@ -24,9 +24,13 @@ import {
   type ComponentPropId,
   type Layer,
   type LayerId,
+  type LayoutOverrides,
   type NumberProperty,
   type NumberVariable,
   type NumberVariableId,
+  type SlotNumberProperty,
+  type SlotTokenProperty,
+  type SlotOverrides,
   type ThemeMode,
   type ThemeModeId,
   type ThemeTokenId,
@@ -46,7 +50,9 @@ import { PageId, pageList, type DesignFile, type DividerId } from "./pages.ts";
 import { validTextRuns } from "./rich-text.ts";
 import {
   allLayerFields,
+  allLayerOverrideFields,
   LayerFieldSet,
+  LayerOverrideFieldSet,
   NumberVariableRecord,
   optionalLayerFields,
   ServerSeq,
@@ -54,9 +60,12 @@ import {
   type ColorTokenRecord,
   type DividerRecord,
   type LayerFieldsRecord,
+  type LayerOverrideFieldKey,
   type LayerRecord,
   type OpId,
   type OptionalLayerField,
+  type OverrideLinkKey,
+  type OverrideTokenKey,
   type PageRecord,
   type PatchOp,
   type Replica,
@@ -104,6 +113,8 @@ export function canonicalDesignJson(design: DesignFile): string {
 }
 
 const equalLayerFieldSet = Schema.toEquivalence(LayerFieldSet);
+
+const equalLayerOverrideFieldSet = Schema.toEquivalence(LayerOverrideFieldSet);
 
 const equalColorValue = (a: ColorToken["value"], b: ColorToken["value"]): boolean => a === b;
 
@@ -1061,6 +1072,410 @@ function unsetLayerField(fields: LayerFieldsRecord, field: OptionalLayerField): 
   return Struct.omit(fields, [field]);
 }
 
+const overrideLinks: Readonly<Record<OverrideLinkKey, SlotNumberProperty>> = {
+  "numberBindings.gap": "gap",
+  "numberBindings.lineGap": "lineGap",
+  "numberBindings.padding": "padding",
+  "numberBindings.radius": "radius",
+  "numberBindings.topLeft": "topLeft",
+  "numberBindings.topRight": "topRight",
+  "numberBindings.bottomRight": "bottomRight",
+  "numberBindings.bottomLeft": "bottomLeft",
+};
+
+const overrideTokens: Readonly<Record<OverrideTokenKey, SlotTokenProperty>> = {
+  "tokenBindings.opacity": "opacity",
+  "tokenBindings.fillOpacity": "fillOpacity",
+  "tokenBindings.radius": "radius",
+  "tokenBindings.topLeft": "topLeft",
+  "tokenBindings.topRight": "topRight",
+  "tokenBindings.bottomRight": "bottomRight",
+  "tokenBindings.bottomLeft": "bottomLeft",
+  "tokenBindings.padding": "padding",
+  "tokenBindings.gap": "gap",
+  "tokenBindings.lineGap": "lineGap",
+  "tokenBindings.fontFamily": "fontFamily",
+  "tokenBindings.fontWeight": "fontWeight",
+  "tokenBindings.fontSize": "fontSize",
+  "tokenBindings.lineHeight": "lineHeight",
+  "tokenBindings.letterSpacing": "letterSpacing",
+};
+
+function readSlotOverrideField(
+  override: SlotOverrides | undefined,
+  field: LayerOverrideFieldKey,
+): LayerOverrideFieldSet | undefined {
+  if (override === undefined) return undefined;
+
+  switch (field) {
+    case "text":
+      return override.text === undefined
+        ? undefined
+        : {
+            field: "text",
+            value:
+              override.runs === undefined
+                ? { text: override.text }
+                : { text: override.text, runs: override.runs },
+          };
+    case "hidden":
+      return override.hidden === undefined
+        ? undefined
+        : { field: "hidden", value: override.hidden };
+    case "opacity":
+      return override.opacity === undefined
+        ? undefined
+        : { field: "opacity", value: override.opacity };
+    case "fill":
+      return override.fill === undefined ? undefined : { field: "fill", value: override.fill };
+    case "typography":
+      return override.typography === undefined
+        ? undefined
+        : { field: "typography", value: override.typography };
+    case "exports":
+      return override.exports === undefined
+        ? undefined
+        : { field: "exports", value: override.exports };
+    case "border":
+      return override.border === undefined
+        ? undefined
+        : { field: "border", value: override.border };
+    case "radius":
+      return override.radius === undefined
+        ? undefined
+        : { field: "radius", value: override.radius };
+    case "outline":
+      return override.outline === undefined
+        ? undefined
+        : { field: "outline", value: override.outline };
+    case "shadows":
+      return override.shadows === undefined
+        ? undefined
+        : { field: "shadows", value: override.shadows };
+    case "filters":
+      return override.filters === undefined
+        ? undefined
+        : { field: "filters", value: override.filters };
+    case "layout.direction":
+      return override.layout?.direction === undefined
+        ? undefined
+        : { field: "layout.direction", value: override.layout.direction };
+    case "layout.padding":
+      return override.layout?.padding === undefined
+        ? undefined
+        : { field: "layout.padding", value: override.layout.padding };
+    case "layout.gap":
+      return override.layout?.gap === undefined
+        ? undefined
+        : { field: "layout.gap", value: override.layout.gap };
+    case "layout.align":
+      return override.layout?.align === undefined
+        ? undefined
+        : { field: "layout.align", value: override.layout.align };
+    case "layout.justify":
+      return override.layout?.justify === undefined
+        ? undefined
+        : { field: "layout.justify", value: override.layout.justify };
+    case "layout.wrap":
+      return override.layout?.wrap === undefined
+        ? undefined
+        : { field: "layout.wrap", value: override.layout.wrap };
+    case "layout.grid":
+      return override.layout?.grid === undefined
+        ? undefined
+        : { field: "layout.grid", value: override.layout.grid };
+    case "numberBindings.gap":
+    case "numberBindings.lineGap":
+    case "numberBindings.padding":
+    case "numberBindings.radius":
+    case "numberBindings.topLeft":
+    case "numberBindings.topRight":
+    case "numberBindings.bottomRight":
+    case "numberBindings.bottomLeft": {
+      const id = override.numberBindings?.[overrideLinks[field]];
+
+      return id === undefined ? undefined : { field, value: id };
+    }
+
+    case "tokenBindings.opacity":
+    case "tokenBindings.fillOpacity":
+    case "tokenBindings.radius":
+    case "tokenBindings.topLeft":
+    case "tokenBindings.topRight":
+    case "tokenBindings.bottomRight":
+    case "tokenBindings.bottomLeft":
+    case "tokenBindings.padding":
+    case "tokenBindings.gap":
+    case "tokenBindings.lineGap":
+    case "tokenBindings.fontFamily":
+    case "tokenBindings.fontWeight":
+    case "tokenBindings.fontSize":
+    case "tokenBindings.lineHeight":
+    case "tokenBindings.letterSpacing": {
+      const id = override.tokenBindings?.[overrideTokens[field]];
+
+      return id === undefined ? undefined : { field, value: id };
+    }
+  }
+
+  return field satisfies never;
+}
+
+function writeSlotOverrideField(
+  override: SlotOverrides | undefined,
+  set: LayerOverrideFieldSet,
+): SlotOverrides {
+  const base = override ?? {};
+
+  switch (set.field) {
+    case "text":
+      return set.value.runs === undefined
+        ? { ...Struct.omit(base, ["runs"]), text: set.value.text }
+        : { ...base, text: set.value.text, runs: set.value.runs };
+    case "hidden":
+      return { ...base, hidden: set.value };
+    case "opacity":
+      return { ...base, opacity: set.value };
+    case "fill":
+      return { ...base, fill: set.value };
+    case "typography":
+      return { ...base, typography: set.value };
+    case "exports":
+      return { ...base, exports: set.value };
+    case "border":
+      return { ...base, border: set.value };
+    case "radius":
+      return { ...base, radius: set.value };
+    case "outline":
+      return { ...base, outline: set.value };
+    case "shadows":
+      return { ...base, shadows: set.value };
+    case "filters":
+      return { ...base, filters: set.value };
+    case "layout.direction":
+      return { ...base, layout: { ...base.layout, direction: set.value } };
+    case "layout.padding":
+      return { ...base, layout: { ...base.layout, padding: set.value } };
+    case "layout.gap":
+      return { ...base, layout: { ...base.layout, gap: set.value } };
+    case "layout.align":
+      return { ...base, layout: { ...base.layout, align: set.value } };
+    case "layout.justify":
+      return { ...base, layout: { ...base.layout, justify: set.value } };
+    case "layout.wrap":
+      return { ...base, layout: { ...base.layout, wrap: set.value } };
+    case "layout.grid":
+      return { ...base, layout: { ...base.layout, grid: set.value } };
+    case "numberBindings.gap":
+    case "numberBindings.lineGap":
+    case "numberBindings.padding":
+    case "numberBindings.radius":
+    case "numberBindings.topLeft":
+    case "numberBindings.topRight":
+    case "numberBindings.bottomRight":
+    case "numberBindings.bottomLeft":
+      return {
+        ...base,
+        numberBindings: { ...base.numberBindings, [overrideLinks[set.field]]: set.value },
+      };
+    case "tokenBindings.opacity":
+    case "tokenBindings.fillOpacity":
+    case "tokenBindings.radius":
+    case "tokenBindings.topLeft":
+    case "tokenBindings.topRight":
+    case "tokenBindings.bottomRight":
+    case "tokenBindings.bottomLeft":
+    case "tokenBindings.padding":
+    case "tokenBindings.gap":
+    case "tokenBindings.lineGap":
+    case "tokenBindings.fontFamily":
+    case "tokenBindings.fontWeight":
+    case "tokenBindings.fontSize":
+    case "tokenBindings.lineHeight":
+    case "tokenBindings.letterSpacing":
+      return {
+        ...base,
+        tokenBindings: { ...base.tokenBindings, [overrideTokens[set.field]]: set.value },
+      };
+  }
+
+  return set satisfies never;
+}
+
+function omitLayoutOverrideKey(override: SlotOverrides, key: keyof LayoutOverrides): SlotOverrides {
+  if (override.layout === undefined) return override;
+  const remaining = Struct.omit(override.layout, [key]);
+
+  return Object.keys(remaining).length === 0
+    ? Struct.omit(override, ["layout"])
+    : { ...override, layout: remaining };
+}
+
+function unsetSlotOverrideField(
+  override: SlotOverrides | undefined,
+  field: LayerOverrideFieldKey,
+): SlotOverrides | undefined {
+  if (override === undefined) return undefined;
+
+  let next: SlotOverrides;
+
+  switch (field) {
+    case "text":
+      next = Struct.omit(override, ["text", "runs"]);
+      break;
+    case "hidden":
+    case "opacity":
+    case "fill":
+    case "typography":
+    case "exports":
+    case "border":
+    case "radius":
+    case "outline":
+    case "shadows":
+    case "filters":
+      next = Struct.omit(override, [field]);
+      break;
+    case "layout.direction":
+      next = omitLayoutOverrideKey(override, "direction");
+      break;
+    case "layout.padding":
+      next = omitLayoutOverrideKey(override, "padding");
+      break;
+    case "layout.gap":
+      next = omitLayoutOverrideKey(override, "gap");
+      break;
+    case "layout.align":
+      next = omitLayoutOverrideKey(override, "align");
+      break;
+    case "layout.justify":
+      next = omitLayoutOverrideKey(override, "justify");
+      break;
+    case "layout.wrap":
+      next = omitLayoutOverrideKey(override, "wrap");
+      break;
+    case "layout.grid":
+      next = omitLayoutOverrideKey(override, "grid");
+      break;
+    case "numberBindings.gap":
+    case "numberBindings.lineGap":
+    case "numberBindings.padding":
+    case "numberBindings.radius":
+    case "numberBindings.topLeft":
+    case "numberBindings.topRight":
+    case "numberBindings.bottomRight":
+    case "numberBindings.bottomLeft": {
+      const { numberBindings, ...rest } = override;
+
+      const remaining =
+        numberBindings === undefined ? {} : Struct.omit(numberBindings, [overrideLinks[field]]);
+
+      next = Object.keys(remaining).length === 0 ? rest : { ...rest, numberBindings: remaining };
+      break;
+    }
+
+    case "tokenBindings.opacity":
+    case "tokenBindings.fillOpacity":
+    case "tokenBindings.radius":
+    case "tokenBindings.topLeft":
+    case "tokenBindings.topRight":
+    case "tokenBindings.bottomRight":
+    case "tokenBindings.bottomLeft":
+    case "tokenBindings.padding":
+    case "tokenBindings.gap":
+    case "tokenBindings.lineGap":
+    case "tokenBindings.fontFamily":
+    case "tokenBindings.fontWeight":
+    case "tokenBindings.fontSize":
+    case "tokenBindings.lineHeight":
+    case "tokenBindings.letterSpacing": {
+      const { tokenBindings, ...rest } = override;
+
+      const remaining =
+        tokenBindings === undefined ? {} : Struct.omit(tokenBindings, [overrideTokens[field]]);
+
+      next = Object.keys(remaining).length === 0 ? rest : { ...rest, tokenBindings: remaining };
+      break;
+    }
+
+    default:
+      return field satisfies never;
+  }
+
+  return Object.keys(next).length === 0 ? undefined : next;
+}
+
+function readLayerOverrideField(
+  fields: LayerFieldsRecord,
+  slot: LayerId,
+  field: LayerOverrideFieldKey,
+): LayerOverrideFieldSet | undefined {
+  return readSlotOverrideField(fields.overrides?.[slot], field);
+}
+
+function writeLayerOverrideField(
+  fields: LayerFieldsRecord,
+  slot: LayerId,
+  set: LayerOverrideFieldSet,
+): LayerFieldsRecord {
+  const nextSlot = writeSlotOverrideField(fields.overrides?.[slot], set);
+
+  return { ...fields, overrides: { ...fields.overrides, [slot]: nextSlot } };
+}
+
+function unsetLayerOverrideField(
+  fields: LayerFieldsRecord,
+  slot: LayerId,
+  field: LayerOverrideFieldKey,
+): LayerFieldsRecord {
+  if (fields.overrides?.[slot] === undefined) return fields;
+  const nextSlot = unsetSlotOverrideField(fields.overrides[slot], field);
+
+  if (nextSlot === undefined) {
+    const remaining = Struct.omit(fields.overrides, [slot]);
+
+    return Object.keys(remaining).length === 0
+      ? Struct.omit(fields, ["overrides"])
+      : { ...fields, overrides: remaining };
+  }
+
+  return { ...fields, overrides: { ...fields.overrides, [slot]: nextSlot } };
+}
+
+function diffLayerOverrides(
+  id: LayerId,
+  prev: LayerFieldsRecord["overrides"],
+  next: LayerFieldsRecord["overrides"],
+  ops: PatchOp[],
+): void {
+  if (prev === undefined && next === undefined) return;
+
+  const slots = new Set<LayerId>([
+    ...(prev === undefined ? [] : Struct.keys(prev)),
+    ...(next === undefined ? [] : Struct.keys(next)),
+  ]);
+
+  for (const slot of slots) {
+    const prevSlot = prev?.[slot];
+    const nextSlot = next?.[slot];
+
+    for (const field of allLayerOverrideFields) {
+      const prevVal = readSlotOverrideField(prevSlot, field);
+      const nextVal = readSlotOverrideField(nextSlot, field);
+
+      if (prevVal === undefined && nextVal === undefined) continue;
+
+      if (nextVal === undefined) {
+        ops.push({ op: "layer.override.unset", id, slot, field });
+        continue;
+      }
+
+      if (prevVal === undefined || !equalLayerOverrideFieldSet(prevVal, nextVal)) {
+        ops.push({ op: "layer.override.set", id, slot, set: nextVal });
+      }
+    }
+  }
+}
+
 const optionalLayerFieldSet: ReadonlySet<string> = new Set(optionalLayerFields);
 
 function isOptionalLayerField(field: LayerFieldSet["field"]): field is OptionalLayerField {
@@ -1259,6 +1674,11 @@ export function diffReplica(before: Replica, after: DesignFile, opId: OpId): Syn
         if (prev.order !== order) ops.push({ op: "layer.order", id: layer.id, value: order });
 
         for (const field of allLayerFields) {
+          if (field === "overrides") {
+            diffLayerOverrides(layer.id, prev.fields.overrides, nextFields.overrides, ops);
+            continue;
+          }
+
           const prevVal = readLayerField(prev.fields, field);
           const nextVal = readLayerField(nextFields, field);
 
@@ -1632,6 +2052,32 @@ export function applyPatch(
 
         if (cur !== undefined) {
           layers[op.id] = { ...cur, fields: unsetLayerField(cur.fields, op.field) };
+        }
+
+        break;
+      }
+
+      case "layer.override.set": {
+        const cur = layers[op.id];
+
+        if (cur !== undefined) {
+          layers[op.id] = {
+            ...cur,
+            fields: writeLayerOverrideField(cur.fields, op.slot, op.set),
+          };
+        }
+
+        break;
+      }
+
+      case "layer.override.unset": {
+        const cur = layers[op.id];
+
+        if (cur !== undefined) {
+          layers[op.id] = {
+            ...cur,
+            fields: unsetLayerOverrideField(cur.fields, op.slot, op.field),
+          };
         }
 
         break;
@@ -2361,7 +2807,7 @@ function sanitizeComponents(file: DesignFile): DesignFile {
     return { ...page, layers };
   });
 
-  const candidate: DesignFile = { ...file, pages };
+  const candidate = dropImpossibleOverrides({ ...file, pages });
   const propagated = propagateComponents(candidate, candidate);
 
   if (validComponents(propagated.pages)) return propagated;
@@ -2994,6 +3440,14 @@ export type RegisterDelta =
       readonly field: LayerFieldSet["field"];
       readonly expected: LayerFieldSet | null;
       readonly restore: LayerFieldSet | null;
+    }
+  | {
+      readonly kind: "layer.override";
+      readonly id: LayerId;
+      readonly slot: LayerId;
+      readonly field: LayerOverrideFieldKey;
+      readonly expected: LayerOverrideFieldSet | null;
+      readonly restore: LayerOverrideFieldSet | null;
     };
 
 function captureTokenUndoDelta<Id extends string, Value>(
@@ -3065,13 +3519,18 @@ export function mergeUndoEntries(
   first: readonly RegisterDelta[],
   second: readonly RegisterDelta[],
 ): readonly RegisterDelta[] | undefined {
-  type FieldDelta = Extract<RegisterDelta, { kind: "layer.field" }>;
+  type MergeableDelta = Extract<RegisterDelta, { kind: "layer.field" | "layer.override" }>;
 
-  const merged = new Map<string, FieldDelta>();
+  const merged = new Map<string, MergeableDelta>();
 
   for (const delta of [...first, ...second]) {
-    if (delta.kind !== "layer.field") return undefined;
-    const key = delta.id + "/" + delta.field;
+    if (delta.kind !== "layer.field" && delta.kind !== "layer.override") return undefined;
+
+    const key =
+      delta.kind === "layer.field"
+        ? "f:" + delta.id + "/" + delta.field
+        : "o:" + delta.id + "/" + delta.slot + "/" + delta.field;
+
     const earlier = merged.get(key);
 
     if (
@@ -3079,7 +3538,16 @@ export function mergeUndoEntries(
       canonicalJson(earlier.expected ?? null) !== canonicalJson(delta.restore ?? null)
     )
       return undefined;
-    merged.set(key, earlier === undefined ? delta : { ...delta, restore: earlier.restore });
+
+    if (earlier === undefined) {
+      merged.set(key, delta);
+    } else if (delta.kind === "layer.field" && earlier.kind === "layer.field") {
+      merged.set(key, { ...delta, restore: earlier.restore });
+    } else if (delta.kind === "layer.override" && earlier.kind === "layer.override") {
+      merged.set(key, { ...delta, restore: earlier.restore });
+    } else {
+      return undefined;
+    }
   }
 
   return [...merged.values()];
@@ -3477,6 +3945,40 @@ export function captureUndoEntry(before: Replica, patch: SyncPatch): readonly Re
             field: op.field,
             expected: null,
             restore: readLayerField(cur.fields, op.field) ?? null,
+          });
+        }
+
+        break;
+      }
+
+      case "layer.override.set": {
+        const cur = before.layers[op.id];
+
+        if (cur !== undefined) {
+          deltas.push({
+            kind: "layer.override",
+            id: op.id,
+            slot: op.slot,
+            field: op.set.field,
+            expected: op.set,
+            restore: readLayerOverrideField(cur.fields, op.slot, op.set.field) ?? null,
+          });
+        }
+
+        break;
+      }
+
+      case "layer.override.unset": {
+        const cur = before.layers[op.id];
+
+        if (cur !== undefined) {
+          deltas.push({
+            kind: "layer.override",
+            id: op.id,
+            slot: op.slot,
+            field: op.field,
+            expected: null,
+            restore: readLayerOverrideField(cur.fields, op.slot, op.field) ?? null,
           });
         }
 
@@ -4064,6 +4566,48 @@ export function buildUndoPatch(
         inverse.push({
           kind: "layer.field",
           id: delta.id,
+          field: delta.field,
+          expected: delta.restore,
+          restore: delta.expected,
+        });
+        break;
+      }
+
+      case "layer.override": {
+        const cur = current.layers[delta.id];
+
+        if (cur === undefined) break;
+        const currentField = readLayerOverrideField(cur.fields, delta.slot, delta.field) ?? null;
+
+        const matches =
+          currentField === null && delta.expected === null
+            ? true
+            : currentField !== null &&
+              delta.expected !== null &&
+              equalLayerOverrideFieldSet(currentField, delta.expected);
+
+        if (!matches) break;
+
+        if (delta.restore !== null) {
+          ops.push({
+            op: "layer.override.set",
+            id: delta.id,
+            slot: delta.slot,
+            set: delta.restore,
+          });
+        } else {
+          ops.push({
+            op: "layer.override.unset",
+            id: delta.id,
+            slot: delta.slot,
+            field: delta.field,
+          });
+        }
+
+        inverse.push({
+          kind: "layer.override",
+          id: delta.id,
+          slot: delta.slot,
           field: delta.field,
           expected: delta.restore,
           restore: delta.expected,

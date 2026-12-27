@@ -68,13 +68,13 @@ test("Radius changes just the shape, including in HTML, and undoes once", async 
   expect(await saved(page)).toEqual([card, tile]);
   await button(page, "Redo").click();
   await button(page, "Shore").click();
-  await button(page, "Tile").click({ modifiers: ["Shift"] });
+  await button(page, "Tile").click({ modifiers: ["ControlOrMeta"] });
   await expect(menu).toHaveAccessibleDescription("Mixed");
   await menu.selectOption("Ellipse");
   await expect(page.locator('[data-id="tile"]')).toHaveCSS("border-radius", "50%");
   await page.reload();
   await button(page, "Shore").click();
-  await button(page, "Tile").click({ modifiers: ["Shift"] });
+  await button(page, "Tile").click({ modifiers: ["ControlOrMeta"] });
   await expect(menu).toHaveValue("Ellipse");
   await menu.selectOption("Rectangle");
   expect(await saved(page)).toEqual([card, tile]);

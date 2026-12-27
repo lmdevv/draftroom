@@ -5,15 +5,23 @@ import { expandedCorners, parseRadius } from "./corners.ts";
 import { parseOpaqueCssColor, type ParsedCssColor } from "./color-input.ts";
 import { blurFilter, parseFilterCss, type FilterTarget, type LayerFilter } from "./filters.ts";
 import { parseGradientCss } from "./gradient-css.ts";
+import { GridAutoTracks, GridTracks } from "./grid.ts";
 import type { Patch } from "./index.ts";
-import { setLayoutAlign, type RowAlign } from "./layout.ts";
-import type { Layer } from "./model.ts";
+import { setLayoutAlign, setLayoutDirection, type FrameLayout, type RowAlign } from "./layout.ts";
+import {
+  borderStyles,
+  type Border,
+  type BorderEdge,
+  type GridDefinition,
+  type Layer,
+} from "./model.ts";
 import {
   normalizeOtherStyleProperty,
   OtherStyles,
   parseOtherStyleDeclaration,
 } from "./other-styles.ts";
 import { outlineOf, outlineStyles, parseOutlineShorthand, type Outline } from "./outline.ts";
+import { strokeOf } from "./paints.ts";
 import { fixedDimensions } from "./resize.ts";
 import { parseShadowCss, splitDropShadows, type Shadow } from "./shadows.ts";
 import { lineBreakPatch, type TextLayout } from "./text-layout.ts";
@@ -58,8 +66,7 @@ type StyleProperty =
   | "textUnderlineOffset"
   | "textDecorationStyle"
   | "lineHeight"
-  | "alignContent"
-  | "alignItems";
+  | "alignContent";
 
 type StyleValue = string | number;
 
@@ -103,8 +110,100 @@ const styleProperties: ReadonlyMap<string, StyleProperty> = new Map([
   ["line-height", "lineHeight"],
   ["alignContent", "alignContent"],
   ["align-content", "alignContent"],
+]);
+
+type BorderProperty =
+  | "border"
+  | "borderWidth"
+  | "borderStyle"
+  | "borderColor"
+  | "borderPlacement"
+  | "borderTop"
+  | "borderRight"
+  | "borderBottom"
+  | "borderLeft";
+
+const borderProperties: ReadonlyMap<string, BorderProperty> = new Map([
+  ["border", "border"],
+  ["borderWidth", "borderWidth"],
+  ["border-width", "borderWidth"],
+  ["borderStyle", "borderStyle"],
+  ["border-style", "borderStyle"],
+  ["borderColor", "borderColor"],
+  ["border-color", "borderColor"],
+  ["borderPlacement", "borderPlacement"],
+  ["border-placement", "borderPlacement"],
+  ["borderTop", "borderTop"],
+  ["border-top", "borderTop"],
+  ["borderRight", "borderRight"],
+  ["border-right", "borderRight"],
+  ["borderBottom", "borderBottom"],
+  ["border-bottom", "borderBottom"],
+  ["borderLeft", "borderLeft"],
+  ["border-left", "borderLeft"],
+]);
+
+type LayoutProperty =
+  | "display"
+  | "flexDirection"
+  | "flexWrap"
+  | "padding"
+  | "paddingBlock"
+  | "paddingInline"
+  | "paddingTop"
+  | "paddingRight"
+  | "paddingBottom"
+  | "paddingLeft"
+  | "gap"
+  | "rowGap"
+  | "columnGap"
+  | "alignItems"
+  | "justifyContent"
+  | "alignContent"
+  | "gridTemplateColumns"
+  | "gridTemplateRows"
+  | "gridAutoFlow"
+  | "gridAutoColumns"
+  | "gridAutoRows";
+
+const layoutProperties: ReadonlyMap<string, LayoutProperty> = new Map([
+  ["display", "display"],
+  ["flexDirection", "flexDirection"],
+  ["flex-direction", "flexDirection"],
+  ["flexWrap", "flexWrap"],
+  ["flex-wrap", "flexWrap"],
+  ["padding", "padding"],
+  ["paddingBlock", "paddingBlock"],
+  ["padding-block", "paddingBlock"],
+  ["paddingInline", "paddingInline"],
+  ["padding-inline", "paddingInline"],
+  ["paddingTop", "paddingTop"],
+  ["padding-top", "paddingTop"],
+  ["paddingRight", "paddingRight"],
+  ["padding-right", "paddingRight"],
+  ["paddingBottom", "paddingBottom"],
+  ["padding-bottom", "paddingBottom"],
+  ["paddingLeft", "paddingLeft"],
+  ["padding-left", "paddingLeft"],
+  ["gap", "gap"],
+  ["rowGap", "rowGap"],
+  ["row-gap", "rowGap"],
+  ["columnGap", "columnGap"],
+  ["column-gap", "columnGap"],
   ["alignItems", "alignItems"],
   ["align-items", "alignItems"],
+  ["justifyContent", "justifyContent"],
+  ["justify-content", "justifyContent"],
+  ["gridTemplateColumns", "gridTemplateColumns"],
+  ["grid-template-columns", "gridTemplateColumns"],
+  ["gridTemplateRows", "gridTemplateRows"],
+  ["grid-template-rows", "gridTemplateRows"],
+  ["gridAutoFlow", "gridAutoFlow"],
+  ["grid-auto-flow", "gridAutoFlow"],
+  ["gridAutoColumns", "gridAutoColumns"],
+  ["grid-auto-columns", "gridAutoColumns"],
+  ["gridAutoRows", "gridAutoRows"],
+  ["grid-auto-rows", "gridAutoRows"],
 ]);
 
 type Corner = keyof Exclude<Layer["radius"], number>;
@@ -193,6 +292,57 @@ const alignItemsValues: ReadonlyMap<string, RowAlign> = new Map([
   ["first baseline", "baseline"],
   ["last baseline", "last baseline"],
 ]);
+
+type JustifyValue = FrameLayout["justify"];
+
+const justifyValues: ReadonlyMap<string, JustifyValue> = new Map([
+  ["start", "start"],
+  ["flex-start", "start"],
+  ["center", "center"],
+  ["end", "end"],
+  ["flex-end", "end"],
+  ["space-between", "space-between"],
+]);
+
+type PackingValue = NonNullable<FrameLayout["wrap"]>["align"];
+
+const packingValues: ReadonlyMap<string, PackingValue> = new Map([
+  ["start", "start"],
+  ["flex-start", "start"],
+  ["center", "center"],
+  ["end", "end"],
+  ["flex-end", "end"],
+  ["stretch", "stretch"],
+  ["space-between", "space-between"],
+  ["space-around", "space-around"],
+  ["space-evenly", "space-evenly"],
+]);
+
+const gridAutoFlowValues: ReadonlyMap<string, (typeof GridDefinition.Type)["autoFlow"]> = new Map([
+  ["row", "row"],
+  ["column", "column"],
+  ["dense", "dense"],
+  ["row dense", "row dense"],
+  ["column dense", "column dense"],
+]);
+
+const borderPlacements: ReadonlySet<NonNullable<Border["placement"]>> = new Set([
+  "inside",
+  "center",
+  "outside",
+]);
+
+const isGridTracks = Schema.is(GridTracks);
+
+const isGridAutoTracks = Schema.is(GridAutoTracks);
+
+const defaultFreeLayout: FrameLayout = {
+  direction: "free",
+  gap: 0,
+  padding: 0,
+  align: "start",
+  justify: "start",
+};
 
 const pixelPattern = /^([+-]?(?:\d+(?:\.\d+)?|\.\d+))px$/i;
 
@@ -591,22 +741,6 @@ function propertyPatch(layer: Layer, key: StyleProperty, value: StyleValue): Pat
     return layer.kind !== "Text" || verticalAlign === undefined ? undefined : { verticalAlign };
   }
 
-  if (key === "alignItems") {
-    if (
-      layer.kind !== "Frame" ||
-      layer.group === true ||
-      layer.layout === undefined ||
-      Predicate.isNumber(value)
-    )
-      return undefined;
-    const align = alignItemsValues.get(value.trim().toLowerCase().replace(/\s+/g, " "));
-
-    if (align === undefined) return undefined;
-    const next = setLayoutAlign(layer.layout, align);
-
-    return next === undefined ? undefined : { layout: next };
-  }
-
   const px = parsePixel(value);
 
   if (px === undefined) return undefined;
@@ -677,6 +811,558 @@ function shadowPatch(
   return { shadows: [...drops, ...inner] };
 }
 
+function parseNonNegativePx(value: StyleValue): number | undefined {
+  if (Predicate.isNumber(value))
+    return Number.isFinite(value) && value >= 0 ? normalizeZero(value) : undefined;
+  const trimmed = value.trim();
+
+  if (/^[+-]?0(?:\.0+)?$/.test(trimmed)) return 0;
+  const px = parsePixel(trimmed);
+
+  return px !== undefined && px >= 0 ? px : undefined;
+}
+
+function parsePxList(value: StyleValue, max: number): readonly number[] | undefined {
+  if (Predicate.isNumber(value)) {
+    const px = parseNonNegativePx(value);
+
+    return px === undefined ? undefined : [px];
+  }
+
+  const parts = value.trim().split(/\s+/);
+
+  if (parts.length === 0 || parts.length > max) return undefined;
+  const parsed: number[] = [];
+
+  for (const part of parts) {
+    const px = parseNonNegativePx(part);
+
+    if (px === undefined) return undefined;
+    parsed.push(px);
+  }
+
+  return parsed;
+}
+
+function parseBorderEdgeShorthand(
+  raw: StyleValue,
+  parseColor: (value: string) => ParsedCssColor | undefined,
+): BorderEdge | null | undefined {
+  if (Predicate.isNumber(raw)) return undefined;
+  const parsed = parseOutlineShorthand(raw, parseColor);
+
+  if (parsed === undefined || parsed === null) return parsed;
+
+  return {
+    width: parsed.width,
+    color: parsed.color,
+    ...(parsed.opacity !== undefined && { opacity: parsed.opacity }),
+    ...(parsed.style !== undefined && { style: parsed.style }),
+  };
+}
+
+function applyBorderProperty(
+  current: Border,
+  prop: BorderProperty,
+  raw: StyleValue,
+  parseColor: (value: string) => ParsedCssColor | undefined,
+): Border | undefined {
+  const baseEdge: BorderEdge = Struct.pick(current, ["width", "color", "opacity", "style"]);
+
+  if (prop === "border") {
+    const parsed = parseBorderEdgeShorthand(raw, parseColor);
+
+    if (parsed === undefined) return undefined;
+
+    if (parsed === null) {
+      return {
+        ...Struct.omit(current, ["sides"]),
+        width: 0,
+        enabled: false,
+      };
+    }
+
+    return {
+      ...Struct.pick(current, ["placement"]),
+      ...parsed,
+      enabled: true,
+    };
+  }
+
+  if (prop === "borderWidth") {
+    const px = parseNonNegativePx(raw);
+
+    if (px === undefined) return undefined;
+
+    return { ...Struct.omit(current, ["sides"]), width: px, enabled: px > 0 };
+  }
+
+  if (prop === "borderStyle") {
+    if (Predicate.isNumber(raw)) return undefined;
+    const lower = raw.trim().toLowerCase();
+
+    if (lower === "none") return { ...current, enabled: false };
+    const style = borderStyles.find((candidate) => candidate === lower);
+
+    if (style === undefined) return undefined;
+
+    return style === "solid"
+      ? Struct.omit({ ...current, enabled: true }, ["style"])
+      : { ...current, style, enabled: true };
+  }
+
+  if (prop === "borderColor") {
+    if (Predicate.isNumber(raw)) return undefined;
+    const parsed = parseColor(raw);
+
+    if (parsed === undefined) return undefined;
+
+    return {
+      ...Struct.omit(current, ["opacity"]),
+      color: parsed.color,
+      ...(parsed.opacity < 1 && { opacity: parsed.opacity }),
+    };
+  }
+
+  if (prop === "borderPlacement") {
+    if (Predicate.isNumber(raw)) return undefined;
+    const lower = raw.trim().toLowerCase();
+    const placement = [...borderPlacements].find((candidate) => candidate === lower);
+
+    return placement === undefined ? undefined : { ...current, placement };
+  }
+
+  const parsed = parseBorderEdgeShorthand(raw, parseColor);
+
+  if (parsed === undefined) return undefined;
+  const edge: BorderEdge = parsed ?? { width: 0, color: baseEdge.color };
+  const sides = current.sides ?? { right: baseEdge, bottom: baseEdge, left: baseEdge };
+
+  if (prop === "borderTop") {
+    return {
+      ...Struct.pick(current, ["placement"]),
+      ...edge,
+      enabled: true,
+      sides,
+    };
+  }
+
+  const sideKeyByProp = {
+    borderRight: "right",
+    borderBottom: "bottom",
+    borderLeft: "left",
+  } as const;
+
+  const sideKey = sideKeyByProp[prop];
+
+  return {
+    ...current,
+    enabled: true,
+    sides: { ...sides, [sideKey]: edge },
+  };
+}
+
+function setFramePadding(
+  layout: FrameLayout,
+  top: number,
+  right: number,
+  bottom: number,
+  left: number,
+): FrameLayout {
+  const uniform = top === right && top === bottom && top === left;
+
+  if (layout.direction === "grid") {
+    const base = Struct.omit(layout, ["paddingSides"]);
+
+    return uniform
+      ? { ...base, padding: top }
+      : { ...base, padding: top, paddingSides: { right, bottom, left } };
+  }
+
+  if (layout.direction === "row") {
+    const base = Struct.omit(layout, ["paddingSides"]);
+
+    return uniform
+      ? { ...base, padding: top }
+      : { ...base, padding: top, paddingSides: { right, bottom, left } };
+  }
+
+  const base = Struct.omit(layout, ["paddingSides"]);
+
+  return uniform
+    ? { ...base, padding: top }
+    : { ...base, padding: top, paddingSides: { right, bottom, left } };
+}
+
+function applyLayoutUpdates(
+  layer: Layer,
+  updates: ReadonlyMap<LayoutProperty, { readonly property: string; readonly value: StyleValue }>,
+): Effect.Effect<FrameLayout, InvalidStyle> {
+  if (layer.kind !== "Frame" || layer.group === true) {
+    const first = updates.values().next().value;
+
+    return Effect.fail(new InvalidStyle({ property: first?.property ?? "layout" }));
+  }
+
+  let layout: FrameLayout = layer.layout ?? defaultFreeLayout;
+  const hasExplicitLayout = layer.layout !== undefined;
+
+  const displayEntry = updates.get("display");
+  const directionEntry = updates.get("flexDirection");
+
+  if (displayEntry !== undefined) {
+    if (Predicate.isNumber(displayEntry.value))
+      return Effect.fail(new InvalidStyle({ property: displayEntry.property }));
+    const mode = displayEntry.value.trim().toLowerCase();
+
+    if (mode === "grid") {
+      layout = setLayoutDirection(layout, "grid");
+    } else if (mode === "flex") {
+      if (layout.direction === "free" || layout.direction === "grid") {
+        layout = setLayoutDirection(layout, "row");
+      }
+    } else if (mode === "block") {
+      layout = setLayoutDirection(layout, "free");
+    } else {
+      return Effect.fail(new InvalidStyle({ property: displayEntry.property }));
+    }
+  }
+
+  if (directionEntry !== undefined) {
+    if (Predicate.isNumber(directionEntry.value))
+      return Effect.fail(new InvalidStyle({ property: directionEntry.property }));
+    const dir = directionEntry.value.trim().toLowerCase();
+
+    if (dir !== "row" && dir !== "column")
+      return Effect.fail(new InvalidStyle({ property: directionEntry.property }));
+    layout = setLayoutDirection(layout, dir);
+  }
+
+  const wrapEntry = updates.get("flexWrap");
+
+  if (wrapEntry !== undefined) {
+    if (
+      Predicate.isNumber(wrapEntry.value) ||
+      (layout.direction !== "row" && layout.direction !== "column")
+    )
+      return Effect.fail(new InvalidStyle({ property: wrapEntry.property }));
+    const mode = wrapEntry.value.trim().toLowerCase();
+
+    if (mode !== "wrap" && mode !== "nowrap")
+      return Effect.fail(new InvalidStyle({ property: wrapEntry.property }));
+
+    layout = {
+      ...layout,
+      wrap: {
+        enabled: mode === "wrap",
+        gap: layout.wrap?.gap ?? layout.gap,
+        align: layout.wrap?.align ?? "start",
+      },
+    };
+  }
+
+  const gridCols = updates.get("gridTemplateColumns");
+  const gridRows = updates.get("gridTemplateRows");
+  const gridFlow = updates.get("gridAutoFlow");
+  const gridAutoCols = updates.get("gridAutoColumns");
+  const gridAutoRows = updates.get("gridAutoRows");
+
+  if (
+    gridCols !== undefined ||
+    gridRows !== undefined ||
+    gridFlow !== undefined ||
+    gridAutoCols !== undefined ||
+    gridAutoRows !== undefined
+  ) {
+    if (layout.direction !== "grid") {
+      const bad = gridCols ?? gridRows ?? gridFlow ?? gridAutoCols ?? gridAutoRows;
+
+      return Effect.fail(new InvalidStyle({ property: bad?.property ?? "grid" }));
+    }
+
+    let grid = layout.grid;
+
+    if (gridCols !== undefined) {
+      const normalized = Predicate.isString(gridCols.value)
+        ? gridCols.value.trim().replace(/\s+/g, " ")
+        : "";
+
+      if (!isGridTracks(normalized))
+        return Effect.fail(new InvalidStyle({ property: gridCols.property }));
+      grid = { ...grid, columns: normalized };
+    }
+
+    if (gridRows !== undefined) {
+      const normalized = Predicate.isString(gridRows.value)
+        ? gridRows.value.trim().replace(/\s+/g, " ")
+        : "";
+
+      if (!isGridTracks(normalized))
+        return Effect.fail(new InvalidStyle({ property: gridRows.property }));
+      grid = { ...grid, rows: normalized };
+    }
+
+    if (gridFlow !== undefined) {
+      const flow = Predicate.isString(gridFlow.value)
+        ? gridAutoFlowValues.get(gridFlow.value.trim().toLowerCase().replace(/\s+/g, " "))
+        : undefined;
+
+      if (flow === undefined) return Effect.fail(new InvalidStyle({ property: gridFlow.property }));
+      grid = { ...grid, autoFlow: flow };
+    }
+
+    if (gridAutoCols !== undefined) {
+      const normalized = Predicate.isString(gridAutoCols.value)
+        ? gridAutoCols.value.trim().replace(/\s+/g, " ")
+        : "";
+
+      if (!isGridAutoTracks(normalized))
+        return Effect.fail(new InvalidStyle({ property: gridAutoCols.property }));
+      grid = { ...grid, autoColumns: normalized };
+    }
+
+    if (gridAutoRows !== undefined) {
+      const normalized = Predicate.isString(gridAutoRows.value)
+        ? gridAutoRows.value.trim().replace(/\s+/g, " ")
+        : "";
+
+      if (!isGridAutoTracks(normalized))
+        return Effect.fail(new InvalidStyle({ property: gridAutoRows.property }));
+      grid = { ...grid, autoRows: normalized };
+    }
+
+    layout = { ...layout, grid };
+  }
+
+  let padTop = layout.padding;
+  let padRight = layout.paddingSides?.right ?? layout.padding;
+  let padBottom = layout.paddingSides?.bottom ?? layout.padding;
+  let padLeft = layout.paddingSides?.left ?? layout.padding;
+  let padTouched = false;
+
+  const paddingEntry = updates.get("padding");
+
+  if (paddingEntry !== undefined) {
+    const parts = parsePxList(paddingEntry.value, 4);
+
+    if (parts === undefined)
+      return Effect.fail(new InvalidStyle({ property: paddingEntry.property }));
+    const [p0, p1, p2, p3] = parts;
+
+    if (p0 === undefined) return Effect.fail(new InvalidStyle({ property: paddingEntry.property }));
+    padTop = p0;
+    padRight = p1 ?? p0;
+    padBottom = p2 ?? p0;
+    padLeft = p3 ?? p1 ?? p0;
+    padTouched = true;
+  }
+
+  const paddingBlockEntry = updates.get("paddingBlock");
+
+  if (paddingBlockEntry !== undefined) {
+    const parts = parsePxList(paddingBlockEntry.value, 2);
+
+    if (parts === undefined || parts[0] === undefined)
+      return Effect.fail(new InvalidStyle({ property: paddingBlockEntry.property }));
+    padTop = parts[0];
+    padBottom = parts[1] ?? parts[0];
+    padTouched = true;
+  }
+
+  const paddingInlineEntry = updates.get("paddingInline");
+
+  if (paddingInlineEntry !== undefined) {
+    const parts = parsePxList(paddingInlineEntry.value, 2);
+
+    if (parts === undefined || parts[0] === undefined)
+      return Effect.fail(new InvalidStyle({ property: paddingInlineEntry.property }));
+    padLeft = parts[0];
+    padRight = parts[1] ?? parts[0];
+    padTouched = true;
+  }
+
+  for (const [key, assign] of [
+    ["paddingTop", (px: number) => (padTop = px)],
+    ["paddingRight", (px: number) => (padRight = px)],
+    ["paddingBottom", (px: number) => (padBottom = px)],
+    ["paddingLeft", (px: number) => (padLeft = px)],
+  ] as const) {
+    const entry = updates.get(key);
+
+    if (entry === undefined) continue;
+    const px = parseNonNegativePx(entry.value);
+
+    if (px === undefined) return Effect.fail(new InvalidStyle({ property: entry.property }));
+    assign(px);
+    padTouched = true;
+  }
+
+  if (padTouched) layout = setFramePadding(layout, padTop, padRight, padBottom, padLeft);
+
+  const gapEntry = updates.get("gap");
+
+  if (gapEntry !== undefined) {
+    const parts = parsePxList(gapEntry.value, 2);
+
+    if (parts === undefined || parts[0] === undefined)
+      return Effect.fail(new InvalidStyle({ property: gapEntry.property }));
+    const rowGapVal = parts[0];
+    const colGapVal = parts[1] ?? parts[0];
+
+    if (layout.direction === "grid") {
+      layout = { ...layout, gap: colGapVal, grid: { ...layout.grid, rowGap: rowGapVal } };
+    } else if (layout.direction === "row") {
+      layout =
+        parts.length === 2 || layout.wrap !== undefined
+          ? {
+              ...layout,
+              gap: colGapVal,
+              wrap: {
+                enabled: layout.wrap?.enabled ?? parts.length === 2,
+                gap: rowGapVal,
+                align: layout.wrap?.align ?? "start",
+              },
+            }
+          : { ...layout, gap: colGapVal };
+    } else if (layout.direction === "column") {
+      layout =
+        parts.length === 2 || layout.wrap !== undefined
+          ? {
+              ...layout,
+              gap: rowGapVal,
+              wrap: {
+                enabled: layout.wrap?.enabled ?? parts.length === 2,
+                gap: colGapVal,
+                align: layout.wrap?.align ?? "start",
+              },
+            }
+          : { ...layout, gap: rowGapVal };
+    } else {
+      layout = { ...layout, gap: rowGapVal };
+    }
+  }
+
+  const rowGapEntry = updates.get("rowGap");
+
+  if (rowGapEntry !== undefined) {
+    const px = parseNonNegativePx(rowGapEntry.value);
+
+    if (px === undefined) return Effect.fail(new InvalidStyle({ property: rowGapEntry.property }));
+
+    if (layout.direction === "grid") {
+      layout = { ...layout, grid: { ...layout.grid, rowGap: px } };
+    } else if (layout.direction === "column") {
+      layout = { ...layout, gap: px };
+    } else if (layout.direction === "row") {
+      layout = {
+        ...layout,
+        wrap: {
+          enabled: layout.wrap?.enabled ?? true,
+          gap: px,
+          align: layout.wrap?.align ?? "start",
+        },
+      };
+    } else {
+      return Effect.fail(new InvalidStyle({ property: rowGapEntry.property }));
+    }
+  }
+
+  const colGapEntry = updates.get("columnGap");
+
+  if (colGapEntry !== undefined) {
+    const px = parseNonNegativePx(colGapEntry.value);
+
+    if (px === undefined) return Effect.fail(new InvalidStyle({ property: colGapEntry.property }));
+
+    if (layout.direction === "grid" || layout.direction === "row") {
+      layout = { ...layout, gap: px };
+    } else if (layout.direction === "column") {
+      layout = {
+        ...layout,
+        wrap: {
+          enabled: layout.wrap?.enabled ?? true,
+          gap: px,
+          align: layout.wrap?.align ?? "start",
+        },
+      };
+    } else {
+      return Effect.fail(new InvalidStyle({ property: colGapEntry.property }));
+    }
+  }
+
+  const alignItemsEntry = updates.get("alignItems");
+
+  if (alignItemsEntry !== undefined) {
+    if (
+      (!hasExplicitLayout && displayEntry === undefined && directionEntry === undefined) ||
+      Predicate.isNumber(alignItemsEntry.value)
+    )
+      return Effect.fail(new InvalidStyle({ property: alignItemsEntry.property }));
+
+    const align = alignItemsValues.get(
+      alignItemsEntry.value.trim().toLowerCase().replace(/\s+/g, " "),
+    );
+
+    if (align === undefined)
+      return Effect.fail(new InvalidStyle({ property: alignItemsEntry.property }));
+    const next = setLayoutAlign(layout, align);
+
+    if (next === undefined)
+      return Effect.fail(new InvalidStyle({ property: alignItemsEntry.property }));
+    layout = next;
+  }
+
+  const justifyEntry = updates.get("justifyContent");
+
+  if (justifyEntry !== undefined) {
+    if (Predicate.isNumber(justifyEntry.value) || layout.direction === "free")
+      return Effect.fail(new InvalidStyle({ property: justifyEntry.property }));
+    const lower = justifyEntry.value.trim().toLowerCase();
+
+    if (layout.direction === "grid") {
+      const pack = packingValues.get(lower);
+
+      if (pack === undefined)
+        return Effect.fail(new InvalidStyle({ property: justifyEntry.property }));
+      layout = { ...layout, grid: { ...layout.grid, packColumns: pack } };
+    } else {
+      const justify = justifyValues.get(lower);
+
+      if (justify === undefined)
+        return Effect.fail(new InvalidStyle({ property: justifyEntry.property }));
+      layout = { ...layout, justify };
+    }
+  }
+
+  const alignContentEntry = updates.get("alignContent");
+
+  if (alignContentEntry !== undefined) {
+    if (Predicate.isNumber(alignContentEntry.value))
+      return Effect.fail(new InvalidStyle({ property: alignContentEntry.property }));
+    const pack = packingValues.get(alignContentEntry.value.trim().toLowerCase());
+
+    if (pack === undefined)
+      return Effect.fail(new InvalidStyle({ property: alignContentEntry.property }));
+
+    if (layout.direction === "grid") {
+      layout = { ...layout, grid: { ...layout.grid, packRows: pack } };
+    } else if (layout.direction === "row" || layout.direction === "column") {
+      layout = {
+        ...layout,
+        wrap: {
+          enabled: layout.wrap?.enabled ?? true,
+          gap: layout.wrap?.gap ?? layout.gap,
+          align: pack,
+        },
+      };
+    } else {
+      return Effect.fail(new InvalidStyle({ property: alignContentEntry.property }));
+    }
+  }
+
+  return Effect.succeed(layout);
+}
+
 /**
  * Translate an `update_styles` payload into a layer patch.
  *
@@ -692,7 +1378,14 @@ export function stylePatch(
   const seen = new Set<StyleProperty>();
   const corners = new Set<Corner | "all">();
   const filterTargetsSeen = new Set<FilterTarget>();
+  const borderPropsSeen = new Set<BorderProperty>();
   const outlinePropsSeen = new Set<OutlineProperty>();
+
+  const layoutUpdates = new Map<
+    LayoutProperty,
+    { readonly property: string; readonly value: StyleValue }
+  >();
+
   const otherPropsSeen = new Set<string>();
   const shadowUpdate: ParsedShadows = {};
   let backgroundImage: { readonly property: string; readonly value: string } | undefined;
@@ -703,6 +1396,31 @@ export function stylePatch(
       if (layer.group === true || backgroundImage !== undefined || Predicate.isNumber(raw))
         return Effect.fail(new InvalidStyle({ property }));
       backgroundImage = { property, value: raw };
+      continue;
+    }
+
+    const borderProp = borderProperties.get(property);
+
+    if (borderProp !== undefined) {
+      if (layer.group === true || layer.kind === "Text" || borderPropsSeen.has(borderProp))
+        return Effect.fail(new InvalidStyle({ property }));
+      const current = patch.border ?? strokeOf(layer);
+      const next = applyBorderProperty(current, borderProp, raw, parseColor);
+
+      if (next === undefined) return Effect.fail(new InvalidStyle({ property }));
+      Object.assign(patch, { border: next });
+      borderPropsSeen.add(borderProp);
+      continue;
+    }
+
+    const layoutProp =
+      layer.kind === "Frame" && (property === "alignContent" || property === "align-content")
+        ? "alignContent"
+        : layoutProperties.get(property);
+
+    if (layoutProp !== undefined) {
+      if (layoutUpdates.has(layoutProp)) return Effect.fail(new InvalidStyle({ property }));
+      layoutUpdates.set(layoutProp, { property, value: raw });
       continue;
     }
 
@@ -923,10 +1641,19 @@ export function stylePatch(
     backgroundImage === undefined &&
     shadowUpdate.boxShadow === undefined &&
     filterTargetsSeen.size === 0 &&
+    borderPropsSeen.size === 0 &&
     outlinePropsSeen.size === 0 &&
+    layoutUpdates.size === 0 &&
     otherPropsSeen.size === 0
   )
     return Effect.fail(new InvalidStyle({ property: "styles" }));
+
+  if (layoutUpdates.size > 0) {
+    return Effect.map(applyLayoutUpdates(layer, layoutUpdates), (resolvedLayout) => ({
+      ...patch,
+      layout: resolvedLayout,
+    }));
+  }
 
   return Effect.succeed(patch);
 }

@@ -116,7 +116,7 @@ test("multi-selection edits skip protected layers and target each selected subtr
 }, info) => {
   await setKeyTime(page, 10_000);
   await page.keyboard.type("25");
-  await button(page, "Orbit 2").click({ modifiers: ["Shift"] });
+  await button(page, "Orbit 2").click({ modifiers: ["ControlOrMeta"] });
   await expect(field(page)).toHaveAttribute("placeholder", "–");
   await expect(field(page)).toHaveAccessibleDescription("Mixed");
   await page.keyboard.type("65");
@@ -135,11 +135,11 @@ test("multi-selection edits skip protected layers and target each selected subtr
   await expect(ring).toHaveCSS("opacity", "1");
   await button(page, "Orbit 2").click();
   await page.keyboard.press("Control+Shift+l");
-  await button(page, "FORMA").click({ modifiers: ["Shift"] });
+  await button(page, "FORMA").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("6");
   await expect(ink(page)).toHaveCSS("opacity", "0.6");
   await expect(ring).toHaveCSS("opacity", "1");
-  await button(page, "Poster 01").click({ modifiers: ["Shift"] });
+  await button(page, "Poster 01").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.type("34");
   await expect(page.locator('[data-id="poster"]')).toHaveCSS("opacity", "0.34");
   await expect(ink(page)).toHaveCSS("opacity", "0.6");

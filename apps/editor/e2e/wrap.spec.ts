@@ -84,7 +84,7 @@ async function open(page: Page, sheet: Sheet = poster) {
 
 async function selectCards(page: Page) {
   await button(page, "Blue card").click();
-  await button(page, "Green card").click({ modifiers: ["Shift"] });
+  await button(page, "Green card").click({ modifiers: ["ControlOrMeta"] });
 }
 
 async function set(page: Page, label: string, value: string) {
@@ -226,14 +226,14 @@ test("a single layer can be wrapped and mixed parent selections are left alone",
 }) => {
   await open(page);
   await button(page, "Stripe").click();
-  await button(page, "Mint disc").click({ modifiers: ["Shift"] });
+  await button(page, "Mint disc").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Shift+f");
   const wrap = page.locator('[data-name="Frame"]');
   await expect(wrap).toHaveCount(0);
   await expect(button(page, "Wrap in frame")).toHaveCount(0);
   await button(page, "Stripe").click();
   const before = await bounds(node(page, "stripe"));
-  await page.keyboard.press("Shift+f");
+  await page.keyboard.press("Control+Alt+g");
   await expect(wrap.locator('[data-id="stripe"]')).toHaveCount(1);
   expect(await bounds(node(page, "stripe"))).toEqual(before);
 });

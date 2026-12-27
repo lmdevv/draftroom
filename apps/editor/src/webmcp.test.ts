@@ -87,10 +87,12 @@ it("adds only canvas edits, rejects server-only JSX and revokes callbacks before
   const { context, entries, get, removed } = registry();
   const writer = session("editing");
   const disconnect = registerWebMcp(context, writer);
-  const names = [...tools, ...editTools].map((tool) => tool.name);
+  const edits = editTools.map((tool) => tool.name).filter((name) => name !== "write_jsx");
+  const names = [...tools.map((tool) => tool.name), ...edits];
   expect([...entries.keys()]).toEqual(names);
+  expect(entries.has("write_jsx")).toBe(false);
 
-  for (const { name } of editTools) expect(get(name).annotations.readOnlyHint).toBe(false);
+  for (const name of edits) expect(get(name).annotations.readOnlyHint).toBe(false);
 
   for (const { name } of fileTools) expect(entries.has(name)).toBe(false);
   const insert = get("write_html");

@@ -112,9 +112,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/editor.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-canvas.md"
       },
-      "notes": ""
+      "notes": " Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "canvas.fit-viewport",
@@ -146,9 +146,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/navigation.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "The pointer stays anchored through Z and Alt+Z. Chromium on Linux exercises Ctrl+Space, focus loss, active drawing, handles, simulated keyboard layouts and undo. See https://paper.design/docs/support and https://paper.design/build-log. Compare native shortcut behavior and zoom increments on Windows and macOS."
+      "notes": "The pointer stays anchored through Z and Alt+Z. Chromium on Linux exercises Ctrl+Space, focus loss, active drawing, handles, simulated keyboard layouts and undo. See https://paper.design/docs/support and https://paper.design/build-log. Compare native shortcut behavior and zoom increments on Windows and macOS. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "canvas.pixel-grid",
@@ -163,9 +163,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/navigation.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "Chromium tests check the threshold, individual grid lines at fractional zoom, intersections, input at device scale 2 and the selection outline. apps/editor/e2e/mcp.spec.ts compares PNG downloads and MCP captures. https://paper.design/build-log documents the threshold. The eyedropper hides the grid during sampling. Direct comparison remains open."
+      "notes": "Chromium tests check the threshold, individual grid lines at fractional zoom, intersections, input at device scale 2 and the selection outline. apps/editor/e2e/mcp.spec.ts compares PNG downloads and MCP captures. https://paper.design/build-log documents the threshold. The eyedropper hides the grid during sampling. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "canvas.pixel-snapping",
@@ -179,9 +179,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/snapping.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-canvas.md"
       },
-      "notes": "Chromium covers drawing at 800%, independent toggles, negative positions, dragging and resizing at 125% inside a rotated frame, cross-frame moves, history and reload. https://paper.design/docs/support documents the shortcut. Compare defaults, rounding and persistence in a live editor."
+      "notes": "Chromium covers drawing at 800%, independent toggles, negative positions, dragging and resizing at 125% inside a rotated frame, cross-frame moves, history and reload. https://paper.design/docs/support documents the shortcut. Compare defaults, rounding and persistence in a live editor. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "canvas.inspect-distances",
@@ -195,9 +195,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/distances.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-canvas.md"
       },
-      "notes": "Chromium tests cover target changes, parent insets, a multi-selection, rotation, zoom, scrolling and focus loss. The MCP screenshot test in apps/editor/e2e/mcp.spec.ts compares artboard captures with and without measurements. https://paper.design/docs/support documents the modifier. Compare label precision, targeting and overlap behavior in a live editor."
+      "notes": "Chromium tests cover target changes, parent insets, a multi-selection, rotation, zoom, scrolling and focus loss. The MCP screenshot test in apps/editor/e2e/mcp.spec.ts compares artboard captures with and without measurements. https://paper.design/docs/support documents the modifier. Compared with Paper on 2026-12-27: 16 arrangements of two layers, dashed extensions, label positions and two decimals. Rotated layers were not compared."
     },
     {
       "id": "canvas.align-selection",
@@ -211,9 +211,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/arrange.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "Chromium covers six alignments inside a bordered and rotated frame, cross-frame selections, a Hug parent, input focus and locked branches. https://paper.design/docs/support confirms the commands. Keys and a single child matched Paper on 2026-12-26. Rotated and locked layers still need comparison."
+      "notes": "Chromium covers six alignments inside a bordered and rotated frame, cross-frame selections, a Hug parent, input focus and locked branches. https://paper.design/docs/support confirms the commands. Keys and a single child matched Paper on 2026-12-26. Rotated and locked layers still need comparison. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "canvas.distribute-selection",
@@ -243,9 +243,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/order.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-canvas.md"
       },
-      "notes": "Chromium checks inspector commands, brackets and arrow aliases, paint and tree order, protected branches, multiple frames, editing focus, history and reload. https://paper.design/docs/support documents the shortcuts. Compare the handling of multiple selections, protected siblings and flex layout in a live editor."
+      "notes": "Chromium checks inspector commands, brackets and arrow aliases, paint and tree order, protected branches, multiple frames, editing focus, history and reload. https://paper.design/docs/support documents the shortcuts. Compare the handling of multiple selections, protected siblings and flex layout in a live editor. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "canvas.interface-visibility",
@@ -259,9 +259,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/interface.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Chromium covers hidden controls and minimized sidebars, zoomed selection bounds, page cameras, undo, active gestures, text editing and compact widths. https://paper.design/docs/support documents the shortcuts. Compare which controls remain visible, viewport anchoring and transitions between modes in Paper."
+      "notes": "Chromium covers hidden controls and minimized sidebars, zoomed selection bounds, page cameras, undo, active gestures, text editing and compact widths. https://paper.design/docs/support documents the shortcuts. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "canvas.pen-paths",
@@ -291,9 +291,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/layout-guides.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "Paper documents Shift+G at https://paper.design/docs/support. Deck covers per-frame rows, columns and grids, resize, pan, zoom, visibility, snapping, undo, reload and unchanged PNG and HTML bytes. Compare the guide types, placement, defaults, persistence and snapping in an isolated reference file."
+      "notes": "Paper documents Shift+G at https://paper.design/docs/support. Deck covers per-frame rows, columns and grids, resize, pan, zoom, visibility, snapping, undo, reload and unchanged PNG and HTML bytes. Compare the guide types, placement, defaults, persistence and snapping in an isolated reference file. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "layers.create",
@@ -325,9 +325,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/editor.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": ""
+      "notes": "Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "canvas.drag-duplicate",
@@ -426,9 +426,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/selection.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-canvas.md"
       },
-      "notes": "Paper documents an eight-pixel Shift step at https://paper.design/docs/support. The previous inventory assumed ten. Both distances are covered. Inline typing and clipboard tests also run in editor.spec.ts. Direct comparison is pending."
+      "notes": "Paper documents an eight-pixel Shift step at https://paper.design/docs/support. The previous inventory assumed ten. Both distances are covered. Inline typing and clipboard tests also run in editor.spec.ts. Direct comparison is pending. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "input.arrow-actions",
@@ -478,9 +478,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/clipboard.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "https://paper.design/docs/support documents the shortcuts. Bay tests nested copy, cross-file cut and paste, independent IDs, flex order, protected descendants and rotated parents. Denied or delayed writes preserve the source. Compare default destinations, offsets and root pins directly in Paper."
+      "notes": "https://paper.design/docs/support documents the shortcuts. Bay tests nested copy, cross-file cut and paste, independent IDs, flex order, protected descendants and rotated parents. Denied or delayed writes preserve the source. Destinations and offsets match Paper as measured on 2026-12-27. Root pins and pasting an artboard from another file still need comparison."
     },
     {
       "id": "input.paste-placement",
@@ -494,9 +494,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/paste-at.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "https://paper.design/docs/support lists both commands. Draftroom centers each copy in local coordinates, pins overlays in flex layouts and replaces in sibling order. Compare positioning, sizing, protection and multi-selection directly."
+      "notes": "https://paper.design/docs/support lists both commands. Copies line up with the top left corner of their target, as measured in Paper on 2026-12-27. Overlays are pinned in flex layouts and replacements keep sibling order. Rotated originals and targets still need comparison."
     },
     {
       "id": "input.lock-hide-guards",
@@ -511,9 +511,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/selection.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-canvas.md"
       },
-      "notes": "Chromium covers protected descendants, disabled handles, keyboard and pointer guards, click through, visibility toggles, unlocking and reload. Direct comparison is pending."
+      "notes": "Chromium covers protected descendants, disabled handles, keyboard and pointer guards, click through, visibility toggles, unlocking and reload. Direct comparison is pending. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "input.deselect-all",
@@ -527,7 +527,7 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/selection.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-26-editing.md"
       },
       "notes": "Shift+Escape clears both children of Palette without an undo entry. Plain Escape ascends and inline editing keeps its selection. Paper gave the same result for the keys on 2026-12-26. Text fields still need comparison."
     },
@@ -561,9 +561,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/sizing.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-text-sizing-and-inspector.md"
       },
-      "notes": "Stack frames and text support Hug. Children support Fill. Fixed sizes persist under automatic sizing and min/max limits. Freeform parents have no intrinsic flow to hug. A live comparison is pending."
+      "notes": "Stack frames and text support Hug. Children support Fill. Fixed sizes persist under automatic sizing and min/max limits. Freeform parents have no intrinsic flow to hug. Paper's menus were compared on 2026-12-27. Its relative sizes are missing in Draftroom."
     },
     {
       "id": "layout.resize-shortcuts",
@@ -577,9 +577,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/resize-commands.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "https://paper.design/docs/support lists the shortcuts. https://paper.design/build-log describes the handle gestures. Draftroom fits freeform frames once, uses Hug for text and flex, and fills both axes inside a parent. Compare repeated commands, constraints, scrolling, rotation, rounded dimensions and individual edge handles in Paper."
+      "notes": "https://paper.design/docs/support lists the shortcuts. https://paper.design/build-log describes the handle gestures. Draftroom fits freeform frames once, uses Hug for text and flex, and fills both axes inside a parent. Compare repeated commands, constraints, scrolling, rotation, rounded dimensions and individual edge handles in Paper. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "layout.wrap-selection",
@@ -611,9 +611,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/flex-lines.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "Paper documents wrapping at https://paper.design/build-log. Swatches compares the canvas, downloaded HTML and reimport with native CSS in both directions. Compare the controls, defaults and insertion behavior in Paper."
+      "notes": "Paper documents wrapping at https://paper.design/build-log. Swatches compares the canvas, downloaded HTML and reimport with native CSS in both directions. Compare the controls, defaults and insertion behavior in Paper. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "layout.css-grid",
@@ -662,9 +662,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/flow.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "https://paper.design/docs/support documents the shortcut. Draftroom switches clipped and scrolling frames to visible overflow. Undo restores the individual modes. Compare mixed selections and scrolling frames directly."
+      "notes": "https://paper.design/docs/support documents the shortcut. Draftroom switches clipped and scrolling frames to visible overflow. Undo restores the individual modes. Compare mixed selections and scrolling frames directly. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "history.undo",
@@ -679,7 +679,7 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/editor.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-26-editing.md"
       },
       "notes": ""
     },
@@ -747,9 +747,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/hierarchy.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "Chromium covers sibling reorder, frame and canvas drops, zoom, rotation, scroll, locked and cyclic destinations, group deletion, undo and reload. Groups currently require freeform siblings. https://paper.design/docs/support lists the Backspace shortcut. Direct comparison pending."
+      "notes": "Chromium covers sibling reorder, frame and canvas drops, zoom, rotation, scroll, locked and cyclic destinations, group deletion, undo and reload. Groups currently require freeform siblings. https://paper.design/docs/support lists the Backspace shortcut. Range and toggle clicks in the list match Paper as measured on 2026-12-27. Dragging rows still needs comparison."
     },
     {
       "id": "documents.collapse-tree",
@@ -779,9 +779,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/folding.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-text-sizing-and-inspector.md"
       },
-      "notes": "Chromium checks the inspector name field and layer tree with a nested shape. https://paper.design/docs/support documents the shortcut. Compare field location, empty names and multi-selection behavior in Paper."
+      "notes": "Chromium checks the inspector name field and layer tree with a nested shape. https://paper.design/docs/support documents the shortcut. New text and picture layers take their names as in Paper, measured on 2026-12-27. Paper keeps an empty name and Draftroom goes back to the last one. Several selected layers still need comparison."
     },
     {
       "id": "documents.multi-page",
@@ -796,9 +796,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/pages.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "The page list preserves each camera during the session. Opening a file restores page order, active page and layer trees. Legacy files open on Canvas. Direct comparison pending."
+      "notes": "The page list preserves each camera during the session. Opening a file restores page order, active page and layer trees. Legacy files open on Canvas. Direct comparison pending. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "documents.autosave-recovery",
@@ -880,9 +880,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/typography.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-text-sizing-and-inspector.md"
       },
-      "notes": "The browser tests cover Hug, explicit trailing lines, wrapping, clip, ellipsis, line clamping, inline edits, undo and reload."
+      "notes": "The browser tests cover Hug, explicit trailing lines, wrapping, clip, ellipsis, line clamping, inline edits, undo and reload. Text grows from its aligned edge while someone types, as measured in Paper on 2026-12-27. Paper rounds a fitted width up to a whole pixel and Draftroom keeps the fraction. Truncation still needs comparison."
     },
     {
       "id": "text.rich-ranges",
@@ -930,9 +930,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/paints.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "https://paper.design/build-log describes text Stroke controls. The Poolside fixture checks glyph strokes, independent box borders, fill visibility, stable bounds, editing, reload and HTML. apps/editor/e2e/mcp.spec.ts checks style inspection, search, fill updates and undo. Compare glyph edges, line breaks and clipping with Paper."
+      "notes": "https://paper.design/build-log describes text Stroke controls. The Poolside fixture checks glyph strokes, independent box borders, fill visibility, stable bounds, editing, reload and HTML. apps/editor/e2e/mcp.spec.ts checks style inspection, search, fill updates and undo. Compare glyph edges, line breaks and clipping with Paper. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "text.underline-shortcut",
@@ -946,9 +946,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/typography.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-layout-and-drawing.md"
       },
-      "notes": "Ctrl+U prevents the browser default and updates both selected labels. Undo restores strikethrough, Meta+U toggles off and inline input keeps its key handling. Direct comparison is pending."
+      "notes": "Ctrl+U prevents the browser default and updates both selected labels. Undo restores strikethrough, Meta+U toggles off and inline input keeps its key handling. Direct comparison is pending. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "artboards.presets-and-creation",
@@ -963,9 +963,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/artboard-presets.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "The Frame inspector offers desktop, tablet, mobile, social and custom sizes. Tests cover exact placement beside rotated and responsive frames, manual nesting, editable titles and fill persistence. Compare preset names, dimensions, limits, placement and camera behavior in Paper."
+      "notes": "Compared with Paper on 2026-12-27: all 53 sizes, their groups, where a new artboard lands, how the view moves and the sizes in the Layout menu. Draftroom names the artboard after the size."
     },
     {
       "id": "artboards.breakpoint-variants",
@@ -997,9 +997,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/artboards.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-artboards.md"
       },
-      "notes": "Notebook covers title drags across frames, inline rename, zoom, transparent artwork, keyboard navigation, duplicate names and locked destinations. The sidebar fits a visible root frame immediately. Compare the camera transition, title interactions and menu behavior in Paper."
+      "notes": "Notebook covers title drags across frames, inline rename, zoom, transparent artwork, keyboard navigation, duplicate names and locked destinations. The sidebar fits a visible root frame immediately. Compared with Paper on 2026-12-27: renaming on the canvas, and the order and first press of N and Shift+N. Title drags over other frames and the camera transition were not compared."
     },
     {
       "id": "artboards.isolation-and-nesting",
@@ -1016,9 +1016,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/artboard-drop.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "Harbor covers a single clipped drop, two-layer entry and exit at 18 degrees, mixed parents, a nested branch entering a stack, cancellation, Space during a drag, undo and reload. Compare modifier timing, clipping, nesting and stack placement in Paper."
+      "notes": "Harbor covers a single clipped drop, two-layer entry and exit at 18 degrees, mixed parents, a nested branch entering a stack, cancellation, Space during a drag, undo and reload. Compare modifier timing, clipping, nesting and stack placement in Paper. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.fills-strokes-corners",
@@ -1032,9 +1032,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/fill-stack.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Tidepool samples a zoomed layer and its PNG, checks reordered and hidden fills, gradient handles, token CSS, text clipping and HTML round trips. See rendering.border-sides, rendering.independent-corners, rendering.gradient-fills and import.raster-images for the individual paints and edges. Comparison pending."
+      "notes": "Tidepool samples a zoomed layer and its PNG, checks reordered and hidden fills, gradient handles, token CSS, text clipping and HTML round trips. See rendering.border-sides, rendering.independent-corners, rendering.gradient-fills and import.raster-images for the individual paints and edges. Comparison pending. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.border-sides",
@@ -1049,9 +1049,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/borders.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Shoal covers solid, double, dashed and dotted borders. apps/editor/src/borders.test.ts checks alignment, fitting and rotated export bounds. packages/core/src/paints.test.ts checks saved values and malformed input. CSS alone uses visible overflow for center and outside. Compare defaults, odd widths, corner joins and behavior under zoom with a permitted reference."
+      "notes": "Shoal covers solid, double, dashed and dotted borders. apps/editor/src/borders.test.ts checks alignment, fitting and rotated export bounds. packages/core/src/paints.test.ts checks saved values and malformed input. CSS alone uses visible overflow for center and outside. Compare defaults, odd widths, corner joins and behavior under zoom with a permitted reference. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.gradient-fills",
@@ -1083,9 +1083,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/gradient-handles.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Beacon covers dragging linear, radial and conic stops, rotation, nested opacity, 125% zoom, cancel, sampling and byte-identical PNG output. Paper documents handles, snapping and adding colors with Shift at https://paper.design/build-log. The G shortcut, snap targets, thresholds, track directions and sampled stop placement need direct comparison."
+      "notes": "Beacon covers dragging linear, radial and conic stops, rotation, nested opacity, 125% zoom, cancel, sampling and byte-identical PNG output. Paper documents handles, snapping and adding colors with Shift at https://paper.design/build-log. The G shortcut, snap targets, thresholds, track directions and sampled stop placement need direct comparison. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.independent-corners",
@@ -1100,9 +1100,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/corners.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Sticker covers clipping at 100% and 125%, compact editing, paste, reload, PNG alpha and offline HTML round trips. Paper documents individual radius controls at https://paper.design/build-log. Compare linking, pill behavior and accepted units directly. Percentage and elliptical corner editing remain unsupported."
+      "notes": "Sticker covers clipping at 100% and 125%, compact editing, paste, reload, PNG alpha and offline HTML round trips. Paper documents individual radius controls at https://paper.design/build-log. Compare linking, pill behavior and accepted units directly. Percentage and elliptical corner editing remain unsupported. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.opacity-keys",
@@ -1198,9 +1198,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/shadows.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "The Clay fixture checks downloaded pixels. Draftroom exports the selected bounds, so a root shadow outside that box is cropped. Compare output bounds, controls and defaults with a permitted reference."
+      "notes": "The Clay fixture checks downloaded pixels. Draftroom exports the selected bounds, so a root shadow outside that box is cropped. Compare output bounds, controls and defaults with a permitted reference. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.effects-and-blending",
@@ -1215,9 +1215,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/compositing.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Prism compares all pixels of 480 × 320 Chromium renders for a translucent backdrop and a blurred Multiply layer with a shadow, both alone and with nested artwork. The PNG comparison permits two channel levels for raster rounding. Check remaining modes, export bounds and control behavior against a permitted reference."
+      "notes": "Prism compares all pixels of 480 × 320 Chromium renders for a translucent backdrop and a blurred Multiply layer with a shadow, both alone and with nested artwork. The PNG comparison permits two channel levels for raster rounding. Check remaining modes, export bounds and control behavior against a permitted reference. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.vector-and-svg",
@@ -1333,9 +1333,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/export-size.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Paper documents size and scale presets and AVIF at https://paper.design/build-log. Print tests linked dimensions, rotated Fill bounds, clipboard sizing, offline AVIF decoding, alpha and recovery after a blocked encoder load. Compare the exact presets, rounding and compression settings directly. A layer also keeps a list of exports with a size, a format and a suffix, as seen in Paper on 2026-12-27. apps/editor/e2e/export-list.spec.ts covers it."
+      "notes": "Paper documents size and scale presets and AVIF at https://paper.design/build-log. Print tests linked dimensions, rotated Fill bounds, clipboard sizing, offline AVIF decoding, alpha and recovery after a blocked encoder load. Compare the exact presets, rounding and compression settings directly. A layer also keeps a list of exports with a size, a format and a suffix, as seen in Paper on 2026-12-27. apps/editor/e2e/export-list.spec.ts covers it. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "output.copy-react-and-png",
@@ -1351,9 +1351,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/export.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "Chromium reads back inline JSX and compares the 3× PNG from the inspector with both shortcut paths. https://paper.design/docs/support documents the PNG shortcut. Alt or Option with R uses the selected layer’s measured dimensions. Tests also cover editing focus, multiple selections and clipboard denial. Compare against https://paper.design/build-log on the same fixture in a live session."
+      "notes": "Chromium reads back inline JSX and compares the 3× PNG from the inspector with both shortcut paths. https://paper.design/docs/support documents the PNG shortcut. Alt or Option with R uses the selected layer’s measured dimensions. Tests also cover editing focus, multiple selections and clipboard denial. The size and crop of a copied PNG match Paper as measured on 2026-12-27. Paper's React code is shorter."
     },
     {
       "id": "output.copy-tailwind",
@@ -1367,9 +1367,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/export.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-clipboard-and-layer-list.md"
       },
-      "notes": "The Chromium client copies JSX, checks Alt or Option with T, scans the clipboard text with Tailwind 4.3.5 and renders the downloaded component with that CSS in an offline tab. MCP accepts the same style option. Compare with Paper on an original fixture."
+      "notes": "The Chromium client copies JSX, checks Alt or Option with T, scans the clipboard text with Tailwind 4.3.5 and renders the downloaded component with that CSS in an offline tab. MCP accepts the same style option. Compared on 2026-12-27: Paper's code is shorter and uses the default Tailwind scale."
     },
     {
       "id": "output.svg-export",
@@ -1534,9 +1534,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/components.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-components-and-overrides.md"
       },
-      "notes": "Frames can be promoted to main components and instantiated across pages with multi-level nested propagation, cycle guards, graceful auto-detach on main deletion, and full undo restoration. Core tests live in packages/core/src/components.test.ts. Direct Paper comparison remains pending."
+      "notes": "Frames can be promoted to main components and instantiated across pages with multi-level nested propagation, cycle guards, graceful auto-detach on main deletion, and full undo restoration. Core tests live in packages/core/src/components.test.ts. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "components.instance-overrides",
@@ -1551,9 +1551,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/components.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-components-and-overrides.md"
       },
-      "notes": "Instance slot overrides preserve per-slot text, fills, visibility and typography across unrelated main edits, support single and full reset, and survive save/reload. Direct Paper comparison remains pending."
+      "notes": "Instance slot overrides preserve per-slot text, fills, visibility and typography across unrelated main edits, support single and full reset, and survive save/reload. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "components.variants-and-props",
@@ -1654,9 +1654,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/sharing.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Admin, Editor and Viewer roles, revocable view-only links and live downgrade or removal are enforced by the server. Anonymous visitors are always read-only. The desktop app opens shared files too, tested with servers on the same computer. Direct comparison with Paper is pending."
+      "notes": "Admin, Editor and Viewer roles, revocable view-only links and live downgrade or removal are enforced by the server. Anonymous visitors are always read-only. The desktop app opens shared files too, tested with servers on the same computer. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "collaboration.bulk-invite",
@@ -1687,9 +1687,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/svg-import.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "Pennant checks paste, zoomed drop, nested transforms, native Chromium geometry, inherited paint, compound contour editing, SVG reopen and atomic recovery. Reef also checks supported local gradients and rounded rectangular clips. Nonuniform transforms approximate stroke width. Direct comparison pending."
+      "notes": "Pennant checks paste, zoomed drop, nested transforms, native Chromium geometry, inherited paint, compound contour editing, SVG reopen and atomic recovery. Reef also checks supported local gradients and rounded rectangular clips. Nonuniform transforms approximate stroke width. Direct comparison pending. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "import.generate-images",
@@ -1771,9 +1771,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/paste.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "Raw clipboard HTML and local files become editable native trees in a single undo step. Tests cover solid borders, flex spacing, type, inert content, locked and hidden nodes, failure recovery and reload. html.spec.ts checks outlined letters, box borders and unfilled shapes through a round trip. paste.spec.ts covers inherited stroke colors and widths, explicit resets and transparent fills. mcp.spec.ts checks editable outlines via write_html. Compare with https://paper.design/docs/paste/html on real fixtures. External images, selector rules, variable padding and advanced CSS are unsupported."
+      "notes": "Raw clipboard HTML and local files become editable native trees in a single undo step. Tests cover solid borders, flex spacing, type, inert content, locked and hidden nodes, failure recovery and reload. html.spec.ts checks outlined letters, box borders and unfilled shapes through a round trip. paste.spec.ts covers inherited stroke colors and widths, explicit resets and transparent fills. mcp.spec.ts checks editable outlines via write_html. Compare with https://paper.design/docs/paste/html on real fixtures. External images, selector rules, variable padding and advanced CSS are unsupported. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "import.inline-clone",
@@ -2296,9 +2296,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/selection-colors.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "The panel covers fills, gradients, shader settings, borders, outlines, shadows, text, runs and underlines. Editing a color bound to a token detaches the selected layers and leaves the token alone. Direct Paper comparison remains pending."
+      "notes": "The panel covers fills, gradients, shader settings, borders, outlines, shadows, text, runs and underlines. Editing a color bound to a token detaches the selected layers and leaves the token alone. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.oklch-colors",
@@ -2328,9 +2328,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/flip-rotate.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Flips and quarter turns work on one layer or a selection about its shared center, and sync in shared rooms. Direct Paper comparison remains pending."
+      "notes": "Compared with Paper on 2026-12-27: the turn button goes a quarter counterclockwise and turns each selected layer around its own center. Paper's web app shows flip icons that do nothing, so flips are only in Draftroom."
     },
     {
       "id": "canvas.gap-padding-handles",
@@ -2344,9 +2344,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/gap-padding-handles.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "Handles also work on rotated and flipped frames, and Escape cancels a drag. Direct Paper comparison remains pending."
+      "notes": "Handles also work on rotated and flipped frames, and Escape cancels a drag. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "canvas.page-fill",
@@ -2389,9 +2389,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/google-fonts.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "The Text details panel reads axes and OpenType features from the font file itself and hides axes the font marks as hidden. Automatic optical size can be turned off. Tests use a local copy of the Google Fonts responses. The real service was checked by hand on 2026-12-25. Direct Paper comparison remains pending."
+      "notes": "The Text details panel reads axes and OpenType features from the font file itself and hides axes the font marks as hidden. Automatic optical size can be turned off. Tests use a local copy of the Google Fonts responses. The real service was checked by hand on 2026-12-25. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "text.font-favorites",
@@ -2420,9 +2420,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/google-fonts.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "The Underline section edits colour, thickness, offset and line style, and exports them. Direct Paper comparison remains pending."
+      "notes": "The Underline section edits colour, thickness, offset and line style, and exports them. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "output.video-export",
@@ -2611,9 +2611,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/shortcut-list.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-canvas.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "canvas.context-menu",
@@ -2628,9 +2628,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/context-menu.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-context-menu.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26. Draftroom has a Copy as menu for one selected layer and a picker for overlapping layers."
+      "notes": "Compared with Paper on 2026-12-27: the menus on a nested, overlapped and root layer, on several layers, on a layer row and on the empty canvas. Select layer, Select parent, Add flex layout, Ungroup, Set as file thumbnail and Create component on any layer were added. Paper's desktop menus were not compared."
     },
     {
       "id": "documents.panel-tabs",
@@ -2644,9 +2644,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/panel-tabs.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "canvas.multi-inspector",
@@ -2660,9 +2660,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/multi-inspector.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26. Draftroom already edits a mixed opacity and the colors of a selection. Built on 2026-12-26. An edit applies to every selected layer that has the property and is one undo step. A full side-by-side comparison is pending."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Draftroom already edits a mixed opacity and the colors of a selection. Built on 2026-12-26. An edit applies to every selected layer that has the property and is one undo step. A full side-by-side comparison is pending. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "input.number-fields",
@@ -2693,9 +2693,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/selection-size.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26. Built on 2026-12-26. Exports and screenshots leave the label out. A full side-by-side comparison is pending."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Built on 2026-12-26. Exports and screenshots leave the label out. A full side-by-side comparison is pending. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "canvas.navigation-preferences",
@@ -2709,9 +2709,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/navigation-preferences.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.shape-switch",
@@ -2725,9 +2725,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/shape-switch.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26. Built on 2026-12-26. Independent corners return when an ellipse becomes a rectangle again. A full side-by-side comparison is pending."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Built on 2026-12-26. Independent corners return when an ellipse becomes a rectangle again. A full side-by-side comparison is pending. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.image-tools",
@@ -2758,9 +2758,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/shadow-types.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-inspector-and-export.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "text.layout-settings",
@@ -2774,9 +2774,9 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/text-layout.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Seen in the Paper web editor on 2026-12-26."
+      "notes": "Seen in the Paper web editor on 2026-12-26. Partly compared with Paper on 2026-12-27."
     },
     {
       "id": "output.export-shortcuts",
@@ -2806,7 +2806,7 @@
       ],
       "evidence": {
         "productTest": "apps/editor/e2e/paper-behavior.spec.ts",
-        "parityComparison": null
+        "parityComparison": "docs/comparisons/2026-12-26-editing.md"
       },
       "notes": "Compared in docs/comparisons/2026-12-26-editing.md. Paper does the opposite of both. The owner decided on 2026-12-26 not to copy it."
     }

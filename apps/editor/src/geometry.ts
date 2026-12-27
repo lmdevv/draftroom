@@ -224,9 +224,6 @@ export function insideParent(scene: Scene, parent: LayerId | null, world: Point)
   return point;
 }
 
-/** Leave an offset so a pasted sibling does not obscure the original. */
-export const pasteOffset = 20;
-
 /** Previous root poses used to repeat a copy's translation and rotation step. */
 export type DuplicateOrigins = ReadonlyMap<LayerId, Pick<Layer, "parent" | "x" | "y" | "rotation">>;
 

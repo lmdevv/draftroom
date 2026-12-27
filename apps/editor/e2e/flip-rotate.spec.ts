@@ -198,7 +198,7 @@ test("flips and rotates single and multiple selections with intact handles, resi
   await page.getByRole("button", { name: "Left Box", exact: true }).click();
   await page
     .getByRole("button", { name: "Right Box", exact: true })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
 
   await expect(rotate90).toBeVisible();
   await expect(flipH).toBeVisible();
@@ -208,8 +208,9 @@ test("flips and rotates single and multiple selections with intact handles, resi
   const afterMultiRotate = await savedLayers(page);
   const lTurned = afterMultiRotate.find((item) => item.id === leftBox.id);
   const rTurned = afterMultiRotate.find((item) => item.id === rightBox.id);
-  expect(lTurned?.rotation).toBe(90);
-  expect(rTurned?.rotation).toBe(90);
+  // Each box turns counterclockwise around its own center, so neither moves.
+  expect(lTurned).toMatchObject({ x: 340, rotation: 270 });
+  expect(rTurned).toMatchObject({ x: 470, rotation: 270 });
   await page.screenshot({ path: info.outputPath("multi-rotate-90.png") });
 
   // One undo step restores both boxes completely.
@@ -223,7 +224,7 @@ test("flips and rotates single and multiple selections with intact handles, resi
   await page.getByRole("button", { name: "Left Box", exact: true }).click();
   await page
     .getByRole("button", { name: "Right Box", exact: true })
-    .click({ modifiers: ["Shift"] });
+    .click({ modifiers: ["ControlOrMeta"] });
   await flipH.click();
   const afterMultiFlip = await savedLayers(page);
   expect(afterMultiFlip.find((item) => item.id === leftBox.id)?.x).toBe(470);

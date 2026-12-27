@@ -227,8 +227,8 @@ test("keyboard sampling joins editable roots in one change and leaves locked pai
 }) => {
   await open(page);
   await button(page, "Stone").click();
-  await button(page, "Title").click({ modifiers: ["Shift"] });
-  await button(page, "Leaf").click({ modifiers: ["Shift"] });
+  await button(page, "Title").click({ modifiers: ["ControlOrMeta"] });
+  await button(page, "Leaf").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("i");
   await ready(page);
   const at = await center(page);

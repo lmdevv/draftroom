@@ -344,9 +344,13 @@ export {
   ComponentId,
   ComponentLink,
   ComponentPropId,
+  LayoutOverrides,
+  SlotOverridesSchema,
   VariantId,
   type ComponentProp,
+  type PaddingOverride,
   type SlotOverrides,
+  type SlotTokenProperty,
   borderStyles,
   type BorderEdge,
   type Border,
@@ -586,9 +590,20 @@ export {
 export {
   CommentThreadNotFound,
   getCommentThread,
+  listCommentThreadAuthors,
   listCommentThreads,
   UNTRUSTED_COMMENT_NOTICE,
 } from "./mcp-comments.ts";
+
+export { getGuide, GuideTopic } from "./mcp-guides.ts";
+
+export {
+  extractFillImage,
+  FillImageLayerNotFound,
+  NoImageFill,
+  type ExtractedFillImage,
+  type FillImageMimeType,
+} from "./mcp-fill-image.ts";
 
 export {
   defaultDisplayNameFromEmail,
@@ -628,6 +643,8 @@ export {
   describeMcpToolSpec,
   EditCall,
   editTools,
+  ExportFormat,
+  ExportMimeType,
   FileCall,
   FileId,
   fileTools,
@@ -643,6 +660,7 @@ export {
   Query,
   ReadCall,
   Reply,
+  ReplyAttachment,
   sanitizeClientField,
   ToolCall,
   toolResult,
@@ -731,7 +749,10 @@ export type Command =
     }
   | { readonly kind: "insert"; readonly id: LayerId; readonly before: LayerId | null }
   | { readonly kind: "add"; readonly layers: readonly Layer[]; readonly before?: LayerId | null }
-  /** Place each copied branch directly above the layer it came from, or the frame it left. */
+  /**
+   * Place each copied branch directly above the layer it came from, or the frame it left. A copy
+   * from another page has no source here and goes to the front.
+   */
   | {
       readonly kind: "duplicate";
       readonly layers: readonly Layer[];
@@ -740,7 +761,7 @@ export type Command =
   | {
       readonly kind: "shape";
       readonly ids: ReadonlySet<LayerId>;
-      readonly layerKind: "Rectangle" | "Ellipse";
+      readonly layerKind: "Rectangle" | "Ellipse" | "Frame";
     }
   | {
       readonly kind: "change";
@@ -837,19 +858,19 @@ function addDuplicates(
   sources: ReadonlyMap<LayerId, LayerId>,
 ): Sheet {
   const byId = new Map(doc.layers.map((layer) => [layer.id, layer]));
+  const copied = new Set(copies.map((copy) => copy.id));
 
   // Someone else may have deleted a source or a target since the copy began. A copy without its
   // source goes to the front, and one without its target has no place left.
   const placed = copies.flatMap((copy) => {
+    if (copy.parent !== null && (copied.has(copy.parent) || !byId.has(copy.parent))) return [];
     const source = sources.get(copy.id);
-
-    if (source === undefined || (copy.parent !== null && !byId.has(copy.parent))) return [];
     const ids = descendants({ ...doc, layers: copies }, new Set([copy.id]));
 
     return [
       {
         branch: copies.filter((layer) => ids.has(layer.id)),
-        above: branchIn(byId, source, copy.parent),
+        above: source === undefined ? undefined : branchIn(byId, source, copy.parent),
       },
     ];
   });
@@ -1097,6 +1118,30 @@ function ungroup(doc: Sheet, { ids, placements }: Extract<Command, { kind: "ungr
   return { ...doc, layers };
 }
 
+/** Names a text layer after its first words, on one line. */
+export function nameFromText(text: string): string {
+  const line = text.replaceAll(/\s+/g, " ").trim();
+  const letters = Array.from(line);
+
+  if (letters.length === 0) return "Text";
+
+  return letters.length > 20 ? letters.slice(0, 20).join("") + "…" : line;
+}
+
+/** A text layer that nobody has renamed keeps the name of its words. */
+function followText(layer: Layer, edit: Patch): Patch {
+  if (
+    layer.kind !== "Text" ||
+    edit.text === undefined ||
+    edit.name !== undefined ||
+    layer.sourceNodeId !== undefined ||
+    (layer.name !== "Text" && layer.name !== nameFromText(layer.text))
+  )
+    return edit;
+
+  return { ...edit, name: nameFromText(edit.text) };
+}
+
 /** Computes the next document for both interactive previews and validated commits. */
 export function apply(doc: Sheet, command: Command): Sheet {
   switch (command.kind) {
@@ -1146,7 +1191,7 @@ export function apply(doc: Sheet, command: Command): Sheet {
           )
             return layer;
 
-          if (layer.kind === "Ellipse")
+          if (layer.kind === "Ellipse" && command.layerKind === "Rectangle")
             return {
               ...Struct.omit(layer, ["rectangleCorners"]),
               kind: "Rectangle",
@@ -1154,6 +1199,14 @@ export function apply(doc: Sheet, command: Command): Sheet {
             };
 
           if (layer.kind !== "Rectangle") return layer;
+
+          if (command.layerKind === "Frame")
+            return {
+              ...layer,
+              kind: "Frame",
+              overflow: "visible",
+              name: layer.name === "Rectangle" ? "Frame" : layer.name,
+            };
 
           return Predicate.isNumber(layer.radius)
             ? { ...layer, kind: "Ellipse" }
@@ -1166,9 +1219,10 @@ export function apply(doc: Sheet, command: Command): Sheet {
       const changed = {
         ...doc,
         layers: updateLayers(doc.layers, (layer) => {
-          const edit = command.edits.get(layer.id);
+          const own = command.edits.get(layer.id);
 
-          if (edit === undefined) return layer;
+          if (own === undefined) return layer;
+          const edit = followText(layer, own);
 
           if (edit.text !== undefined && edit.runs === undefined && layer.runs !== undefined)
             return { ...layer, ...edit, runs: applyTextEdit(layer.text, edit.text, layer.runs) };

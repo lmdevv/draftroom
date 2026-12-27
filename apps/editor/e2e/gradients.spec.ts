@@ -330,7 +330,7 @@ test("multi-selection edits mixing, midpoint, and distribute on all selected lay
     buffer: Buffer.from(html),
   });
   await button(page, "CardA").click();
-  await button(page, "CardB").click({ modifiers: ["Shift"] });
+  await button(page, "CardB").click({ modifiers: ["ControlOrMeta"] });
 
   await expect(field(page, "Mixing")).toHaveValue("oklab");
   await field(page, "Mixing").selectOption("oklch");
@@ -371,7 +371,7 @@ test("layers of different sizes each turn, and change to radial, by their own si
   const tall = page.locator('[data-name="Tall"]');
   const wide = page.locator('[data-name="Wide"]');
   await button(page, "Tall").click();
-  await button(page, "Wide").click({ modifiers: ["Shift"] });
+  await button(page, "Wide").click({ modifiers: ["ControlOrMeta"] });
   await button(page, "Rotate gradient").click();
   await expect(tall).toHaveCSS("background-image", /90deg in oklab, .* -25%, .* 125%/);
   await expect(wide).toHaveCSS("background-image", /90deg in oklab, .* 16\.6\d*%, .* 83\.3\d*%/);
@@ -384,7 +384,7 @@ test("layers of different sizes each turn, and change to radial, by their own si
 
   await button(page, "Undo").click();
   await button(page, "Tall").click();
-  await button(page, "Wide").click({ modifiers: ["Shift"] });
+  await button(page, "Wide").click({ modifiers: ["ControlOrMeta"] });
   await field(page, "Fill type").selectOption("radial");
   await expect(tall).toHaveCSS("background-image", /radial-gradient\(75% 50%/);
   await expect(wide).toHaveCSS("background-image", /radial-gradient\(33\.3\d*% 50%/);

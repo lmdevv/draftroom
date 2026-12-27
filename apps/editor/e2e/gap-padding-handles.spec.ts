@@ -140,7 +140,7 @@ test("drags gap and padding handles with live reflow, readout, Escape cancel, on
   const gapStart = await centerOf(gapHandle);
   await page.mouse.move(gapStart.x, gapStart.y);
   await page.mouse.down();
-  await page.mouse.move(gapStart.x + 24, gapStart.y, { steps: 4 });
+  await page.mouse.move(gapStart.x + 12, gapStart.y, { steps: 4 });
 
   await expect(page.getByTestId("spacing-reading")).toHaveText("Gap · 40px");
   const previewItemB = await page.locator('[data-id="item-b"]').boundingBox();
@@ -159,7 +159,7 @@ test("drags gap and padding handles with live reflow, readout, Escape cancel, on
   // Drag gap handle again and commit on mouse up -> ONE undo step.
   await page.mouse.move(gapStart.x, gapStart.y);
   await page.mouse.down();
-  await page.mouse.move(gapStart.x + 20, gapStart.y, { steps: 4 });
+  await page.mouse.move(gapStart.x + 10, gapStart.y, { steps: 4 });
   await page.mouse.up();
   expect((await savedLayer(page, rowFrame.id))?.layout?.gap).toBe(36);
 
@@ -173,7 +173,7 @@ test("drags gap and padding handles with live reflow, readout, Escape cancel, on
   const padStart = await centerOf(padLeft);
   await page.mouse.move(padStart.x, padStart.y);
   await page.mouse.down();
-  await page.mouse.move(padStart.x + 25, padStart.y, { steps: 4 });
+  await page.mouse.move(padStart.x + 12.5, padStart.y, { steps: 4 });
   await expect(page.getByTestId("spacing-reading")).toHaveText("Left padding · 40px");
   await page.mouse.up();
 
@@ -191,7 +191,7 @@ test("drags gap and padding handles with live reflow, readout, Escape cancel, on
   const rfStart = await centerOf(rfGap);
   await page.mouse.move(rfStart.x, rfStart.y);
   await page.mouse.down();
-  await page.mouse.move(rfStart.x, rfStart.y - 18, { steps: 4 });
+  await page.mouse.move(rfStart.x, rfStart.y - 9, { steps: 4 });
   await expect(page.getByTestId("spacing-reading")).toHaveText("Gap · 30px");
   await page.screenshot({ path: info.outputPath("spacing-rotated-flipped.png") });
   await page.mouse.up();

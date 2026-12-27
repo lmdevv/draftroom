@@ -8,6 +8,8 @@ import {
   navigate,
   pointerTarget,
   protectionEdits,
+  rowSelection,
+  type RowClick,
 } from "./selection.ts";
 
 const box = { x: 0, y: 0, width: 120, height: 120 };
@@ -229,4 +231,59 @@ it("treats a frame whose children are all hidden as an empty one", () => {
       marqueeSelection(scene, { x: 100, y: 100 }, { x: 200, y: 200 }, deep, new Set()),
       new Set([page.id]),
     );
+});
+
+it("adds a range of rows, toggles one row and leaves out layers inside a selected frame", () => {
+  const scene = indexScene({
+    version: 1,
+    name: "Deck",
+    layers: [page, deck, row, badge, tag, caption, other, icon],
+  });
+
+  const click = (
+    kind: RowClick,
+    id: LayerId,
+    { anchor = null, folded = [] }: { anchor?: LayerId | null; folded?: LayerId[] },
+    ...selected: LayerId[]
+  ) => [...rowSelection(scene, new Set(selected), { id, click: kind, anchor }, new Set(folded))];
+
+  assert.deepEqual(click("only", tag.id, {}, badge.id, tag.id), [tag.id]);
+  assert.deepEqual(click("toggle", tag.id, {}, badge.id), [badge.id, tag.id]);
+  assert.deepEqual(click("toggle", tag.id, {}, badge.id, tag.id), [badge.id]);
+  assert.deepEqual(click("toggle", badge.id, {}, row.id), [row.id]);
+  assert.deepEqual(click("toggle", row.id, {}, badge.id, icon.id), [icon.id, row.id]);
+
+  // Rows run page, deck, row, badge, tag, caption, other, icon.
+  assert.deepEqual(click("range", caption.id, { anchor: badge.id }, badge.id), [
+    badge.id,
+    tag.id,
+    caption.id,
+  ]);
+  assert.deepEqual(click("range", badge.id, { anchor: caption.id }, caption.id), [
+    caption.id,
+    badge.id,
+    tag.id,
+  ]);
+  // A shorter range does not shrink the selection.
+  assert.deepEqual(click("range", tag.id, { anchor: badge.id }, badge.id, tag.id, caption.id), [
+    badge.id,
+    tag.id,
+    caption.id,
+  ]);
+  assert.deepEqual(click("range", icon.id, { anchor: caption.id }, caption.id), [
+    caption.id,
+    other.id,
+  ]);
+  // Without a usable anchor the range starts at the newest selected row, or at the top.
+  assert.deepEqual(click("range", caption.id, { anchor: icon.id }, badge.id, tag.id), [
+    badge.id,
+    tag.id,
+    caption.id,
+  ]);
+  assert.deepEqual(click("range", caption.id, {}), [page.id]);
+  // Rows inside a collapsed frame are not part of a range.
+  assert.deepEqual(click("range", caption.id, { anchor: row.id, folded: [row.id] }, row.id), [
+    row.id,
+    caption.id,
+  ]);
 });

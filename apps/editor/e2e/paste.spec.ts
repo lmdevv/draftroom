@@ -50,6 +50,47 @@ const pass = `<article layer-name="Field pass" style="display:flex;flex-directio
   <p layer-name="Date" data-paper-locked style="font-size:14px;letter-spacing:1px">JUNE 15</p>
 </article>`;
 
+test("copied words become one text layer in the middle of the view", async ({ page }) => {
+  await page.goto("/");
+  await button(page, "New document").click();
+  await button(page, "Frame").click();
+  await page.locator("main").click({ position: { x: 120, y: 160 } });
+  await expect(page.locator(".bounds")).toBeVisible();
+
+  const put = (types: Readonly<Record<string, string>>) =>
+    page.evaluate((entries) => {
+      const clipboardData = new DataTransfer();
+
+      for (const [type, value] of Object.entries(entries)) clipboardData.setData(type, value);
+      window.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+    }, types);
+
+  await put({ "text/plain": "A line of words to keep\r\nand another" });
+  const text = object(page, "A line of words to k…");
+  await expect(text.locator(".copy")).toHaveText("A line of words to keep\nand another");
+  await expect(text).toHaveCSS("font-size", "16px");
+  await expect(text.locator(".copy")).toHaveCSS("font-weight", "600");
+  const box = await text.boundingBox();
+  const stage = await page.locator("main").boundingBox();
+
+  if (box === null || stage === null) throw new Error("The canvas has no size.");
+  expect(box.height).toBe(40);
+  expect(Math.abs(box.x + box.width / 2 - stage.x - stage.width / 2)).toBeLessThanOrEqual(1);
+  expect(Math.abs(box.y + box.height / 2 - stage.y - stage.height / 2)).toBeLessThanOrEqual(1);
+  await expect(page.locator('.camera [data-kind="Frame"] [data-kind="Text"]')).toHaveCount(0);
+
+  await put({
+    "text/plain": "Red words",
+    "text/html": '<meta charset="utf-8"><span style="color:red;font-size:22px">Red words</span>',
+  });
+  await expect(object(page, "Red words")).toHaveCSS("font-size", "16px");
+  await button(page, "Undo").click();
+  await expect(object(page, "Red words")).toHaveCount(0);
+
+  await put({ "text/plain": "   " });
+  await expect(page.locator(".camera [data-id]")).toHaveCount(2);
+});
+
 test("a raw HTML paste creates editable stacks and typography with one undo", async ({
   page,
   context,

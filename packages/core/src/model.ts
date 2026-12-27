@@ -632,6 +632,14 @@ const tokenBindings = Schema.Struct({
 
 export type TokenBindingProperty = keyof typeof tokenBindings.fields;
 
+/** Typed tokens on one slot of a component instance, which takes its size from the main component. */
+const SlotTokenBindings = Schema.Struct(
+  Struct.omit(tokenBindings.fields, ["width", "minWidth", "maxWidth"]),
+).check(Schema.makeFilter((value) => Object.keys(value).length > 0));
+
+/** Property of an instance slot that a typed token can drive. */
+export type SlotTokenProperty = keyof typeof SlotTokenBindings.fields;
+
 export const tokenBindingProperties: readonly TokenBindingProperty[] = Struct.keys(
   tokenBindings.fields,
 );
@@ -684,6 +692,14 @@ const numberBindings = Schema.Struct({
 });
 
 export type NumberProperty = keyof typeof numberBindings.fields;
+
+/** Variable links that an instance can override. Its size always comes from the main component. */
+const SlotNumberBindings = Schema.Struct(
+  Struct.omit(numberBindings.fields, ["width", "height"]),
+).check(Schema.makeFilter((value) => Object.keys(value).length > 0));
+
+/** Pixel property of an instance slot that a variable can drive. */
+export type SlotNumberProperty = keyof typeof SlotNumberBindings.fields;
 
 export const numberProperties: readonly NumberProperty[] = Struct.keys(numberBindings.fields);
 
@@ -943,31 +959,32 @@ export const ComponentLink = Schema.Struct({
 /** Code import binding for a main component frame. */
 export type ComponentLink = typeof ComponentLink.Type;
 
-const linkOverride = Schema.optionalKey(Schema.NullOr(ThemeTokenId));
+const paddingOverride = Schema.Struct({
+  padding: spacing,
+  paddingSides: Schema.optionalKey(
+    Schema.Struct({ right: spacing, bottom: spacing, left: spacing }),
+  ),
+});
 
-/** An override can also say that a property follows no token, where the main component has one. */
-const tokenLinkOverrides = Schema.Struct({
-  opacity: linkOverride,
-  fillOpacity: linkOverride,
-  radius: linkOverride,
-  topLeft: linkOverride,
-  topRight: linkOverride,
-  bottomRight: linkOverride,
-  bottomLeft: linkOverride,
-  padding: linkOverride,
-  gap: linkOverride,
-  lineGap: linkOverride,
-  width: linkOverride,
-  minWidth: linkOverride,
-  maxWidth: linkOverride,
-  fontFamily: linkOverride,
-  fontWeight: linkOverride,
-  fontSize: linkOverride,
-  lineHeight: linkOverride,
-  letterSpacing: linkOverride,
-} satisfies Record<TokenBindingProperty, typeof linkOverride>);
+/** Uniform or four-sided pixel padding override on an instance frame slot. */
+export type PaddingOverride = typeof paddingOverride.Type;
 
-const overrides = Schema.Struct({
+/** Independent per-property layout overrides so editing one field never freezes the others. */
+export const LayoutOverrides = Schema.Struct({
+  direction: Schema.optionalKey(Schema.Literals(["free", "row", "column", "grid"])),
+  padding: Schema.optionalKey(paddingOverride),
+  gap: Schema.optionalKey(spacing),
+  align: Schema.optionalKey(rowAlign),
+  justify: Schema.optionalKey(Schema.Literals(["start", "center", "end", "space-between"])),
+  wrap: Schema.optionalKey(Schema.NullOr(lineLayout)),
+  grid: Schema.optionalKey(Schema.NullOr(GridDefinition)),
+}).check(Schema.makeFilter((value) => Object.keys(value).length > 0));
+
+/** Per-property layout overrides stored for an instance frame slot. */
+export type LayoutOverrides = typeof LayoutOverrides.Type;
+
+/** Validated per-slot override record attached to a component instance root. */
+export const SlotOverridesSchema = Schema.Struct({
   runs: Schema.optionalKey(Schema.Array(TextRun)),
   text: Schema.optionalKey(Schema.String),
   hidden: Schema.optionalKey(Schema.Boolean),
@@ -991,7 +1008,19 @@ const overrides = Schema.Struct({
     }),
   ),
   exports: Schema.optionalKey(LayerExports),
-  tokenBindings: Schema.optionalKey(tokenLinkOverrides),
+  border: Schema.optionalKey(Schema.NullOr(border)),
+  radius: Schema.optionalKey(radius),
+  outline: Schema.optionalKey(Schema.NullOr(Outline)),
+  shadows: Schema.optionalKey(
+    Schema.Struct({
+      shadows: Schema.Array(shadow),
+      shadowType: Schema.optionalKey(Schema.Literals(shadowTypes)),
+    }),
+  ),
+  filters: Schema.optionalKey(Schema.Array(LayerFilter)),
+  layout: Schema.optionalKey(LayoutOverrides),
+  numberBindings: Schema.optionalKey(SlotNumberBindings),
+  tokenBindings: Schema.optionalKey(SlotTokenBindings),
 }).check(
   Schema.makeFilter(
     ({ text, runs }) => runs === undefined || (text !== undefined && validTextRuns(text, runs)),
@@ -999,7 +1028,7 @@ const overrides = Schema.Struct({
 );
 
 /** Only explicit edits mask values inherited from a source slot. */
-export type SlotOverrides = typeof overrides.Type;
+export type SlotOverrides = typeof SlotOverridesSchema.Type;
 
 const layerFields = {
   componentId: Schema.optionalKey(ComponentId),
@@ -1011,7 +1040,7 @@ const layerFields = {
   slotId: Schema.optionalKey(LayerId),
   instanceOf: Schema.optionalKey(ComponentId),
   sourceNodeId: Schema.optionalKey(LayerId),
-  overrides: Schema.optionalKey(Schema.Record(LayerId, overrides)),
+  overrides: Schema.optionalKey(Schema.Record(LayerId, SlotOverridesSchema)),
   widthSizing: Schema.optionalKey(sizing),
   heightSizing: Schema.optionalKey(sizing),
   fillStack: Schema.optionalKey(fillStack),

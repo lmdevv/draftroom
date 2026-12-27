@@ -4,8 +4,12 @@ import {
   ColorTokenId,
   Layer,
   LayerId,
+  LayoutOverrides,
   NumberVariable,
   NumberVariableId,
+  SlotOverridesSchema,
+  type SlotNumberProperty,
+  type SlotTokenProperty,
   ThemeMode,
   ThemeModeId,
   ThemeToken,
@@ -18,6 +22,7 @@ import {
 import { PageFill } from "./page-fill.ts";
 import { DividerId, PageIcon, PageId, PageName, type DesignFile } from "./pages.ts";
 import { OrderKey } from "./order-key.ts";
+import { TextRun, validTextRuns } from "./rich-text.ts";
 import {
   CommentAction,
   CommentAuthorId,
@@ -434,6 +439,151 @@ export const allLayerFields = verifiedLayerFieldList(
   [...requiredLayerFields, ...optionalLayerFields],
 );
 
+const slotOverrideFields = SlotOverridesSchema.fields;
+
+const layoutOverrideFields = LayoutOverrides.fields;
+
+const textOverrideValue = Schema.Struct({
+  text: Schema.String,
+  runs: Schema.optionalKey(Schema.Array(TextRun)),
+}).check(Schema.makeFilter(({ text, runs }) => runs === undefined || validTextRuns(text, runs)));
+
+/** Registers for the variable that each overridden pixel property follows. */
+const overrideLinkKeys = [
+  "numberBindings.gap",
+  "numberBindings.lineGap",
+  "numberBindings.padding",
+  "numberBindings.radius",
+  "numberBindings.topLeft",
+  "numberBindings.topRight",
+  "numberBindings.bottomRight",
+  "numberBindings.bottomLeft",
+] as const;
+
+/** Register key of one variable link in a component override. */
+export type OverrideLinkKey = (typeof overrideLinkKeys)[number];
+
+/** Registers for the typed token that each overridden property follows. */
+const overrideTokenKeys = [
+  "tokenBindings.opacity",
+  "tokenBindings.fillOpacity",
+  "tokenBindings.radius",
+  "tokenBindings.topLeft",
+  "tokenBindings.topRight",
+  "tokenBindings.bottomRight",
+  "tokenBindings.bottomLeft",
+  "tokenBindings.padding",
+  "tokenBindings.gap",
+  "tokenBindings.lineGap",
+  "tokenBindings.fontFamily",
+  "tokenBindings.fontWeight",
+  "tokenBindings.fontSize",
+  "tokenBindings.lineHeight",
+  "tokenBindings.letterSpacing",
+] as const;
+
+/** Register key of one typed token link in a component override. */
+export type OverrideTokenKey = (typeof overrideTokenKeys)[number];
+
+/** Granular per-slot, per-property write for concurrent instance override merging. */
+export const LayerOverrideFieldSet = Schema.Union([
+  Schema.Struct({ field: Schema.Literal("text"), value: textOverrideValue }),
+  Schema.Struct({ field: Schema.Literal("hidden"), value: slotOverrideFields.hidden.schema }),
+  Schema.Struct({ field: Schema.Literal("opacity"), value: slotOverrideFields.opacity.schema }),
+  Schema.Struct({ field: Schema.Literal("fill"), value: slotOverrideFields.fill.schema }),
+  Schema.Struct({
+    field: Schema.Literal("typography"),
+    value: slotOverrideFields.typography.schema,
+  }),
+  Schema.Struct({ field: Schema.Literal("exports"), value: slotOverrideFields.exports.schema }),
+  Schema.Struct({ field: Schema.Literal("border"), value: slotOverrideFields.border.schema }),
+  Schema.Struct({ field: Schema.Literal("radius"), value: slotOverrideFields.radius.schema }),
+  Schema.Struct({ field: Schema.Literal("outline"), value: slotOverrideFields.outline.schema }),
+  Schema.Struct({ field: Schema.Literal("shadows"), value: slotOverrideFields.shadows.schema }),
+  Schema.Struct({ field: Schema.Literal("filters"), value: slotOverrideFields.filters.schema }),
+  Schema.Struct({
+    field: Schema.Literal("layout.direction"),
+    value: layoutOverrideFields.direction.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("layout.padding"),
+    value: layoutOverrideFields.padding.schema,
+  }),
+  Schema.Struct({ field: Schema.Literal("layout.gap"), value: layoutOverrideFields.gap.schema }),
+  Schema.Struct({
+    field: Schema.Literal("layout.align"),
+    value: layoutOverrideFields.align.schema,
+  }),
+  Schema.Struct({
+    field: Schema.Literal("layout.justify"),
+    value: layoutOverrideFields.justify.schema,
+  }),
+  Schema.Struct({ field: Schema.Literal("layout.wrap"), value: layoutOverrideFields.wrap.schema }),
+  Schema.Struct({ field: Schema.Literal("layout.grid"), value: layoutOverrideFields.grid.schema }),
+  Schema.Struct({ field: Schema.Literals(overrideLinkKeys), value: NumberVariableId }),
+  Schema.Struct({ field: Schema.Literals(overrideTokenKeys), value: ThemeTokenId }),
+]);
+
+export type LayerOverrideFieldSet = typeof LayerOverrideFieldSet.Type;
+
+/** Keys for every granular component override register, verified against `SlotOverrides`. */
+const layerOverrideFieldKeys = [
+  "text",
+  "hidden",
+  "opacity",
+  "fill",
+  "typography",
+  "exports",
+  "border",
+  "radius",
+  "outline",
+  "shadows",
+  "filters",
+  "layout.direction",
+  "layout.padding",
+  "layout.gap",
+  "layout.align",
+  "layout.justify",
+  "layout.wrap",
+  "layout.grid",
+  ...overrideLinkKeys,
+  ...overrideTokenKeys,
+] as const;
+
+export type LayerOverrideFieldKey = (typeof layerOverrideFieldKeys)[number];
+
+const LayerOverrideFieldKeySchema = Schema.Literals(layerOverrideFieldKeys);
+
+type ExpectedOverrideKeys =
+  | Exclude<
+      keyof typeof SlotOverridesSchema.Type,
+      "runs" | "layout" | "numberBindings" | "tokenBindings"
+    >
+  | `layout.${keyof LayoutOverrides}`
+  | `numberBindings.${SlotNumberProperty}`
+  | `tokenBindings.${SlotTokenProperty}`;
+
+type OverrideFieldSchemaProof = RequireAllTrue<{
+  readonly overrideKeysMatchModel: ExactEqual<LayerOverrideFieldKey, ExpectedOverrideKeys>;
+  readonly overrideFieldSetMatchesKeys: ExactEqual<
+    LayerOverrideFieldSet["field"],
+    LayerOverrideFieldKey
+  >;
+}>;
+
+function verifiedOverrideKeys<const T extends readonly LayerOverrideFieldKey[]>(
+  _proof: OverrideFieldSchemaProof,
+  fields: T,
+): T {
+  return fields;
+}
+
+/** Exhaustive list of granular component override register keys. */
+export const allLayerOverrideFields = verifiedOverrideKeys(
+  { overrideKeysMatchModel: true, overrideFieldSetMatchesKeys: true },
+  layerOverrideFieldKeys,
+);
+
 /** One atomic LWW register write or entity lifecycle mutation in a `SyncPatch`. */
 export const PatchOp = Schema.Union([
   // Document metadata registers
@@ -649,6 +799,18 @@ export const PatchOp = Schema.Union([
     op: Schema.Literal("layer.unset"),
     id: LayerId,
     field: OptionalLayerFieldSchema,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("layer.override.set"),
+    id: LayerId,
+    slot: LayerId,
+    set: LayerOverrideFieldSet,
+  }),
+  Schema.Struct({
+    op: Schema.Literal("layer.override.unset"),
+    id: LayerId,
+    slot: LayerId,
+    field: LayerOverrideFieldKeySchema,
   }),
 ]);
 

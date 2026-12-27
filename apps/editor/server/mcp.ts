@@ -5,7 +5,11 @@ import type { Plugin } from "vite";
 import { WebSocket, WebSocketServer } from "ws";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
-import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
+import {
+  CallToolRequestSchema,
+  CancelledNotificationSchema,
+  ListToolsRequestSchema,
+} from "@modelcontextprotocol/sdk/types.js";
 import {
   Reply,
   toolResult,
@@ -28,6 +32,11 @@ class Offline extends Schema.TaggedError<Offline, { readonly brand: unique symbo
   {},
 ) {}
 
+/** Agents number their requests from zero, so only the session tells two of them apart. */
+function requestKey(session: string, requestId: string | number) {
+  return JSON.stringify([session, requestId]);
+}
+
 /** Each socket belongs to one enabled tab. Keep no document snapshots on the server. */
 function connection(socket: WebSocket, mode: SessionMode) {
   const token = Redacted.make(crypto.randomUUID());
@@ -47,7 +56,10 @@ function connection(socket: WebSocket, mode: SessionMode) {
   socket.send(JSON.stringify({ token: Redacted.value(token) }));
 
   function request(call: typeof BridgeCall.Type) {
-    const deadline = call.name === "export_combined_pdf" ? "45 seconds" : "10 seconds";
+    let deadline: "60 seconds" | "45 seconds" | "10 seconds" = "10 seconds";
+
+    if (call.name === "export") deadline = "60 seconds";
+    else if (call.name === "export_combined_pdf") deadline = "45 seconds";
 
     return Effect.callback<Reply, Offline>((resume) => {
       if (socket.readyState !== WebSocket.OPEN) {
@@ -68,8 +80,12 @@ function connection(socket: WebSocket, mode: SessionMode) {
         if (error != null) complete(undefined);
       });
 
+      // Interrupted by the agent or the deadline. The tab must stop working on it too.
       return Effect.sync(() => {
         pending.delete(id);
+
+        if (socket.readyState === WebSocket.OPEN)
+          socket.send(JSON.stringify({ kind: "cancel", id }));
       });
     }).pipe(Effect.timeout(call.name === "generate_image" ? "150 seconds" : deadline));
   }
@@ -83,12 +99,29 @@ function connection(socket: WebSocket, mode: SessionMode) {
   }
 
   const { schema, manifest: available } = mcpPermissions[mode];
+  const cancellers = new Map<string, AbortController>();
 
   return {
     token,
     request,
     notifyClient,
     available,
+    /** Make one request reachable for a cancellation that arrives in a separate HTTP request. */
+    trackRequest(session: string, requestId: string | number, signal: AbortSignal) {
+      const key = requestKey(session, requestId);
+      const canceller = new AbortController();
+      cancellers.set(key, canceller);
+
+      return {
+        signal: AbortSignal.any([signal, canceller.signal]),
+        release: () => {
+          if (cancellers.get(key) === canceller) cancellers.delete(key);
+        },
+      };
+    },
+    cancelRequest(session: string, requestId: string | number) {
+      cancellers.get(requestKey(session, requestId))?.abort();
+    },
     decode: Schema.decodeUnknownEffect(schema, { onExcessProperty: "error" }),
   };
 }
@@ -98,10 +131,23 @@ type Tab = ReturnType<typeof connection>;
 /** Compile static JSX payloads into HTML before forwarding calls to an editor tab. */
 export const prepareMcpCall = Effect.fn("mcp.prepare")(function* (call: typeof BridgeCall.Type) {
   if (call.name === "write_html" && call.arguments.format === "jsx") {
-    const { targetNodeId, mode } = call.arguments;
+    const { targetNodeId, mode, slot } = call.arguments;
     const html = yield* staticJsx(call.arguments.html);
 
-    return { name: call.name, arguments: { targetNodeId, mode, html } } as const;
+    return {
+      name: call.name,
+      arguments: { targetNodeId, mode, html, ...(slot !== undefined && { slot }) },
+    } as const;
+  }
+
+  if (call.name === "write_jsx") {
+    const { targetNodeId, mode, slot } = call.arguments;
+    const html = yield* staticJsx(call.arguments.jsx, { allowComponents: true });
+
+    return {
+      name: "write_html" as const,
+      arguments: { targetNodeId, mode, html, ...(slot !== undefined && { slot }) },
+    } as const;
   }
 
   if (
@@ -130,11 +176,19 @@ async function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
     instructions: mcpInstructions,
   });
 
+  const known = req.headers["mcp-session-id"];
+  const session = Predicate.isString(known) ? known : crypto.randomUUID();
+
+  // Requests share nothing but the token. This label only pairs a cancellation with its request.
+  if (session !== known) res.setHeader("mcp-session-id", session);
+
   server.setRequestHandler(ListToolsRequestSchema, () => ({
     tools: [...tab.available],
   }));
-  server.setRequestHandler(CallToolRequestSchema, ({ params }, { signal }) =>
-    Effect.runPromise(
+  server.setRequestHandler(CallToolRequestSchema, ({ params }, extra) => {
+    const tracked = tab.trackRequest(session, extra.requestId, extra.signal);
+
+    return Effect.runPromise(
       tab
         .decode({
           name: params.name,
@@ -163,12 +217,17 @@ async function endpoint(tab: Tab, req: IncomingMessage, res: ServerResponse) {
 
               return toolResult(true, { code: "EditorUnavailable" });
             },
-            onSuccess: (reply) => toolResult(reply.isError, reply.data, reply.attachment),
+            onSuccess: (reply) =>
+              toolResult(reply.isError, reply.data, reply.attachment, reply.attachments),
           }),
+          Effect.ensuring(Effect.sync(tracked.release)),
         ),
-      { signal },
-    ),
-  );
+      { signal: tracked.signal },
+    );
+  });
+  server.setNotificationHandler(CancelledNotificationSchema, ({ params }) => {
+    if (params.requestId !== undefined) tab.cancelRequest(session, params.requestId);
+  });
   const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
   res.once("close", () => {
     void server.close().catch(() => transport.close());

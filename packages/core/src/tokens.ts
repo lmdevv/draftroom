@@ -43,6 +43,7 @@ import {
   mapPages,
   themeTokenValueValidators,
 } from "./token-links.ts";
+import { dropLostOverrideTokens } from "./components.ts";
 import { activePage, type DesignFile } from "./pages.ts";
 
 class InvalidNumberVariable extends Schema.TaggedError<
@@ -292,7 +293,7 @@ function updateToken<Id extends string, Value>(
         items
           .filter((item) => item !== token)
           .map((item) => (item.alias === token.id ? Struct.omit(item, ["alias"]) : item)),
-      );
+      ).pipe(Effect.map(dropLostOverrideTokens));
 
     if (command.kind === "reorder") {
       const from = items.indexOf(token);
@@ -759,7 +760,7 @@ export const changeThemeToken = Effect.fn("themeTokens.change")(function* (
             ? mapThemeTokenMeta(item, (base) => Struct.omit(base, ["alias"]))
             : item,
         ),
-    );
+    ).pipe(Effect.map(dropLostOverrideTokens));
   }
 
   const name = "name" in command ? command.name.trim() : undefined;
@@ -961,5 +962,5 @@ export const convertNumberVariableKind = Effect.fn("numberVariables.convertKind"
       ? { ...file, numberVariables: remainingVariables }
       : Struct.omit(file, ["numberVariables"]);
 
-  return { ...saveThemeTokens(base, [...existing, decoded]), pages };
+  return dropLostOverrideTokens({ ...saveThemeTokens(base, [...existing, decoded]), pages });
 });

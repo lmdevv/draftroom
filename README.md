@@ -19,9 +19,9 @@ Double-click a path or select it and press Enter to edit its points. Click a seg
 
 Use **Fill** and **Stroke** to change a path’s colors and line weight. Select the path and choose **SVG** under **Export** to download it with the full stroke.
 
-Press F to see desktop, tablet, phone and social sizes in the right panel. Pick a size or enter whole pixel dimensions from 1 to 10,000 and choose **Create artboard**. The new frame appears to the right of existing artwork. Use **Fill** to change its background. To nest a frame inside another, press F and drag inside the parent.
+Press F to see phone, tablet, desktop, presentation, smartwatch, paper and social media sizes in the right panel. Open a group and pick a size, or enter whole pixel dimensions from 1 to 10,000 and choose **Create artboard**. The new frame appears in the middle of the view, or to the right of artwork in its way. Select a frame and choose **Layout** in the inspector to give it one of these sizes later. Use **Fill** to change its background. To nest a frame inside another, press F and drag inside the parent.
 
-Each visible top-level frame has an artboard title. Drag the title to move the frame and its contents together, even over another frame. Double-click to rename it. Enter saves and Escape cancels. Open **Artboards** beside **Layers** and choose a title to fit it in view. You can also use the arrow keys and Enter. Locked artboards are view-only.
+Each visible top-level frame has an artboard title. Drag the title to move the frame and its contents together, even over another frame. Double-click to rename it. Enter, Escape or a click elsewhere keeps the new name. Open **Artboards** beside **Layers** and choose a title to fit it in view. You can also use the arrow keys and Enter. Press N or Shift+N to go to the next or previous artboard, row by row. The first press shows the artboard of the selected layer. Locked artboards are view-only.
 
 Drag on empty canvas to select several layers. Shift adds to the selection. Hold Ctrl or Command to reach into groups or start a selection rectangle inside a frame. Use Ctrl or Command with right-click to pick a layer under another. Enter selects children, Escape goes up a level, Shift+Escape clears the selection, and Tab or Shift+Tab cycles through siblings.
 
@@ -37,7 +37,7 @@ Press `]` to bring selected layers to the front or `[` to send them to the back.
 
 Hold Space and drag to pan. Hold Z and click to zoom in at the pointer. Add Alt or Option to zoom out. Release Z to resume drawing with the same tool. On Windows and Linux, Ctrl+Space also activates zoom.
 
-Press Shift with period or backslash to minimize the interface. The header, drawing tools and zoom controls stay visible. The button at the end of the zoom controls restores the panels. Press Ctrl or Command with period to hide all controls, then use the same shortcut to return to the previous view.
+Press Shift with period or backslash to minimize the interface. The header, drawing tools and zoom controls stay visible. The inspector opens while a layer is selected, and the button beside the file name switches pages. The button at the end of the zoom controls restores the panels. Press Ctrl or Command with period to hide all controls, then use the same shortcut to return to the previous view.
 
 Scroll to pan. Hold Shift to pan horizontally or Ctrl or Command to zoom at the pointer. Clear the selection and check **Scroll to zoom** to use vertical scrolling for zoom instead. **Invert wheel zoom** reverses that direction. Both settings stay in this browser and are also in the zoom menu, beside the zoom percentage. Pinch zoom keeps its direction, and scrolling over a scrollable frame still moves its contents.
 
@@ -55,7 +55,7 @@ Press Ctrl or Command with Shift and `?` for a list of every shortcut. Search by
 
 **Snap to pixels** works at any zoom. Press Ctrl or Command with Shift and the apostrophe key to toggle it independently of the grid. Turn it off to draw, move and resize in fractions of a pixel. The setting applies to the next gesture and resets to on when you reload. You can always enter fractional values in the inspector.
 
-Select one or more layers and hold Alt or Option while hovering over another layer to measure the gap in document pixels. Hover over the surrounding frame to check the insets. Release the key to hide the measurements.
+Select one or more layers and hold Alt or Option while hovering over another layer to measure the gap in document pixels, and how far their other edges are out of line. Hover over the surrounding frame to check the insets. Release the key to hide the measurements.
 
 With nothing selected, arrows pan the canvas. With a selection, they move layers by one pixel, or eight with Shift. Hold Ctrl or Command to resize instead. Clear the selection to change either distance in Nudge settings. Ctrl or Command with D duplicates, Z undoes and Shift+Z redoes.
 
@@ -69,7 +69,7 @@ Use the alignment buttons in the inspector or hold Alt or Option and press A, W,
 
 Select three or more layers and press Control+Alt+H or Control+Alt+V to make the horizontal or vertical gaps equal. On Mac use Control+Option. The two outside layers stay put. For heavy overlap, the editor spaces the leading edges evenly to preserve layer order. It skips locked layers, hidden layers and children positioned by flex layout.
 
-Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. Alt+Shift+A removes flex or grid layout and keeps the current positions. Use Show fill in the inspector to add a background.
+Select siblings and press Shift+F for a transparent frame or Shift+A for a flex stack. On one plain rectangle, Shift+F turns it into a frame. Ctrl or Command with Alt+G always adds a frame around the selection. Alt+Shift+A removes flex or grid layout and keeps the current positions. Use Show fill in the inspector to add a background.
 
 Turn on **Wrap lines** in Frame layout to move overflowing children to another row or column. Set **Row gap** and **Column gap** separately. **Pack lines** distributes the lines across the available space. Drag an item to reorder it across lines or hold Alt or Option while dragging to place a copy. Pinned children stay out of the flow.
 
@@ -109,7 +109,7 @@ Use **+** beside **Pages** to add a page. Double-click a page name to rename it.
 
 Switching pages clears the selection and restores the last pan and zoom for that page during this session.
 
-Use Ctrl or Command with **C**, **X**, **V** or **D** to copy, cut, paste or duplicate selected layers. Right-click a layer on the canvas or in **Layers** for these and other commands, or press Shift+F10. An unselected layer is selected first, and a multiple selection stays selected. Select a different frame to paste inside it, or clear the selection to paste at the center of the view. Each paste creates independent layers with fresh IDs.
+Use Ctrl or Command with **C**, **X**, **V** or **D** to copy, cut, paste or duplicate selected layers. Right-click a layer on the canvas or in **Layers** for these and other commands, or press Shift+F10. An unselected layer is selected first, and a multiple selection stays selected. On the canvas, **Select layer** in this menu lists every layer under the pointer, and **Select parent** picks the layer around the selected one. An artboard also offers **Set as file thumbnail**. **Create component** works on any single layer. Draftroom puts a frame around a layer that isn't one. Select a different frame to paste inside it. A copy that stays beside its original covers it exactly, and a copied artboard goes to the next free place on its right. Any other copy goes to the middle of the frame or the view. In **Layers**, Shift+click adds a range of rows and Ctrl or Command with a click toggles one. Each paste creates independent layers with fresh IDs.
 
 Use Ctrl or Command with **Shift+V** to paste on top or **Shift+R** to replace. Both commands are also in the right-click menu. Each selected branch gets its own copy. A locked or hidden child blocks the entire replacement. Undo reverses all the copies together.
 
@@ -118,6 +118,8 @@ The clipboard contains Draftroom text data for the whole branch, including hidde
 Select one editable layer and choose **Copy styles** in the inspector or right-click menu. Select one or more targets and choose **Paste styles**. Use Command+Option+C or V on macOS and Alt+Shift+C or V on Windows and Linux. Ctrl+Alt+V still distributes vertically.
 
 Styles carry fill, stroke, opacity, shadows, blur and blending across layer types. A shape’s border maps to the outline of the letters on a text layer. Text layers also exchange typography and text box borders with each other. Rectangles and frames share corner radius. Pasting preserves content, geometry and layout. Groups, locked layers and hidden branches are skipped.
+
+Paste a sentence, a link or several lines to add a text layer in the middle of the view. Words copied from a web page arrive without its colors and sizes.
 
 To import HTML, paste a snippet on the canvas or choose an HTML file with Open. Both add editable layers to the current document. Use inline CSS for typography, solid colors, individual border sides and flex or grid layout. HTML import reads inline `-webkit-text-stroke` and `-webkit-text-fill-color`, including inherited outlines and transparent text. Draftroom HTML downloads include a `data-draftroom-kind` attribute to distinguish unfilled shapes from frames and keep text box borders separate from letter outlines. Use the JSON download to keep hidden paint settings.
 
@@ -220,7 +222,7 @@ All files share the browser’s local storage limit. Keep JSON backups, especial
 
 In a browser with WebMCP, open **MCP** in the top bar. Choose **WebMCP** if both connection types appear. **Enable WebMCP** lets browser agents read all layers (including hidden ones) and design tokens in this file. To grant edits, check **Allow edits to this file** before clicking **Enable WebMCP edits**. Each edit uses the same undo history as the editor.
 
-**Disconnect WebMCP**, switching files or reloading the tab revokes access. Browser sessions do not share local MCP tokens, personal file management or installed fonts. Use HTML for `write_html`. JSX input requires the local server.
+**Disconnect WebMCP**, switching files or reloading the tab revokes access. Browser sessions do not share local MCP tokens, personal file management or installed fonts. Use HTML for `write_html`. JSX input requires the local server, so `write_jsx` is not offered here.
 
 ## Connect a local tab with MCP
 
@@ -230,14 +232,16 @@ Run `pnpm dev` on localhost. Click **MCP** in the top bar, then **Enable MCP** a
 
 For file organization, disconnect any existing client. Check **Manage personal files**, choose **Enable file management**, then copy the new token. The orange **MCP · Files** badge stays visible while the connection is active. This token lets the client see names and IDs and organize all files and folders in this browser, including archived items. It has no layer, export, page, or font tools. Canvas tokens cannot list or organize the library. File access continues across file switches until you disconnect, reload or close the tab.
 
-Call `list_files` to get `currentFileId`, `files` and `folders`. Each change returns a stable `fileId` or `folderId`. Use the returned IDs in subsequent calls.
+Call `list_files` or `list_resources` to get `currentFileId`, `files`, `folders`, and unified `resources`. Each change returns a stable `fileId` or `folderId` (or `resourceId`). Use the returned IDs in subsequent calls.
 
-| Action             | Files                                                | Folders                                                  |
-| ------------------ | ---------------------------------------------------- | -------------------------------------------------------- |
-| Create             | `create_file` with `name` and optional `folderId`    | `create_folder` with `name` and optional `parentId`      |
-| Rename             | `rename_file` with `fileId` and `name`               | `rename_folder` with `folderId` and `name`               |
-| Move               | `move_file` with `fileId` and destination `folderId` | `move_folder` with `folderId` and destination `parentId` |
-| Archive or restore | `archive_file` or `restore_file` with `fileId`       | `archive_folder` or `restore_folder` with `folderId`     |
+| Action             | Files                                                | Folders                                                  | Unified resources                                                    |
+| ------------------ | ---------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------- |
+| List               | `list_files`                                         | `list_files`                                             | `list_resources` with optional `folderId`, `kind`, `includeArchived` |
+| Create             | `create_file` with `name` and optional `folderId`    | `create_folder` with `name` and optional `parentId`      | —                                                                    |
+| Rename             | `rename_file` with `fileId` and `name`               | `rename_folder` with `folderId` and `name`               | `rename_resource` with `resourceId`, `name` and optional `kind`      |
+| Move               | `move_file` with `fileId` and destination `folderId` | `move_folder` with `folderId` and destination `parentId` | `move_resources` with `resourceIds` and `parentId` (or `folderId`)   |
+| Archive or restore | `archive_file` or `restore_file` with `fileId`       | `archive_folder` or `restore_folder` with `folderId`     | `archive_resources` or `unarchive_resources` with `resourceIds`      |
+| Open               | `open_file` with `fileId`                            | —                                                        | `open_file` with `fileId`                                            |
 
 Use `null` for the root destination. New designs are blank and stay closed. Close the dashboard before sending changes. The current file and its parent folders cannot be archived. Archiving a folder hides its contents. Pass `{"includeArchived":true}` to list them. Check `archivedDirectly` to distinguish individual archives from inherited ones. Restore parents first, then individually archived children. You can also use **Archived items** in **My files**.
 
@@ -257,7 +261,7 @@ Pass a nonempty `nodeIds` array from one or more pages to `get_node_info`, `get_
 
 ### Check a font family
 
-Call `get_font_family_info` with `{"family":"Inter"}`. Draftroom returns the declared normal and italic web faces and their CSS weight range, `100 900`. Generic families such as `system-ui` have no fixed list of faces. A `missing` result with `localFontsChecked: false` leaves installed fonts unknown.
+Call `get_font_family_info` with `{"family":"Inter"}` or batch lookup `{"familyNames":["Inter","Playfair Display"]}`. Draftroom returns the declared normal and italic web faces and their CSS weight range, `100 900` (or per-family `fontsPerFamily` and `errors` maps in batch mode). Generic families such as `system-ui` have no fixed list of faces. A `missing` result with `localFontsChecked: false` leaves installed fonts unknown.
 
 In browsers with local font access, enable **Allow local font lookup** in the connected MCP panel to include installed families. This gives anyone with the token access to matching font names and styles for that connection. Draftroom keeps a snapshot in memory. Uncheck the option or disconnect to clear it. Lookup requests never trigger a browser permission prompt or read font files. Local weights are estimates from style names. Unrecognized styles return `null` for weight. Finding a local font does not add it to the editor’s font picker.
 
@@ -273,7 +277,11 @@ Look up a property in `bindings` to see the token’s `kind`, `id`, `name`, imme
 
 ### Export artwork through MCP
 
-Pass a single `nodeId` from any page to `get_screenshot` for a PNG or `get_jsx` for React markup. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. The local MCP server is available only during development.
+Pass a single `nodeId` from any page to `get_screenshot` for a PNG, `get_fill_image` for a layer's original full-resolution embedded image fill, `get_jsx` / `get_jsx_component` for editing-oriented React markup with internal IDs, or `export_jsx` / `export_jsx_component` for clean codebase-ready React/Tailwind markup without internal editor attributes. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. The local MCP server is available only during development.
+
+Call `export` with `nodeId` or `nodeIds` (up to 20) and `format` (`png`, `jpg`, `jpeg`, `webp`, `avif`, `svg`, `pdf`, or `mp4`) to receive rendered binary or vector data directly in the MCP reply without writing to disk. Total output size is bounded (24 MiB), and unsupported formats such as `webm` return a typed `UnsupportedFormat` error.
+
+To use the export rows saved on a layer in the inspector or with `set_exports`, pass `"savedExports": true` instead of a `format`. Each row keeps its own format, size, suffix and options. Leave out `nodeId` and `nodeIds` to export every visible layer in the file that has saved rows. The call fails with `NoSavedExports` if a requested layer, or the whole file, has none. Cancelling an `export` call or closing the client stops the work in the tab.
 
 Call `export_combined_pdf` to export the selected artboards, or supply `nodeIds` from one or more pages. Use visible top-level frames. The default order follows document pages, then the top edge and left edge of each artboard. To put the cover first regardless of its canvas position, pass `{"nodeIds":["cover","detail"],"order":"request","scale":2}` with your own IDs.
 
@@ -297,7 +305,9 @@ Each batch that changes the file takes one undo step. Invalid updates reject the
 | `update_pages`            | `updates` with a `pageId` and a new `name`, `icon` or both. Use `null` to reset the icon.                                                 |
 | `arrange_pages`           | Complete `order` of page and divider IDs. Insert `{"type":"divider"}` for each new separator. Omit dividers listed in `removeDividerIds`. |
 | `create_artboard`         | `name` and `styles` with positive width and height. Supply `pageId` to target another page                                                |
-| `write_html`              | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Optional `format` of `html` (default) or `jsx`                       |
+| `write_html`              | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Optional `format` of `html` (default) or `jsx`, and optional `slot`  |
+| `write_jsx`               | `targetNodeId`, `jsx` and `mode` of `insert-children` or `replace`. Supports component instances and optional named `slot` targets        |
+| `duplicate_nodes`         | `nodeIds` to deep-clone and optional `parentId`. Use a frame on any page or a page's `rootNodeId`. `null` means the canvas of their page  |
 | `rename_nodes`            | `updates` with `nodeId` and `name`                                                                                                        |
 | `set_text_content`        | `updates` with `nodeId` and `html`. Use escaped text and optional `<br>` breaks                                                           |
 | `update_styles`           | `updates` with `nodeIds` and `styles`                                                                                                     |
@@ -387,7 +397,7 @@ The collaboration server serves MCP over Streamable HTTP at `<PUBLIC_URL>/mcp` (
 2. **Connect your MCP client**: Point your Streamable HTTP MCP client at `<PUBLIC_URL>/mcp` and send `Authorization: Bearer <token>` (credentials in URL query parameters are rejected). Open editors see remote agent edits live as one undoable server patch per tool call and show the agent in presence until its session ends.
 3. **Or sign in with OAuth 2.1 + PKCE**: Clients supporting the MCP authorization spec can point directly at `<PUBLIC_URL>/mcp`. The server advertises `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, supports public dynamic client registration (`/oauth/register`) with exact `https://` or loopback `http://` redirect matching, requires PKCE `S256`, and displays a consent page naming the client, document, role, and where access is sent. To sign in there, choose **Get sign-in code** under **Remote MCP agents** in the Share dialog. Approved OAuth grants appear in the Share dialog's **Remote MCP agents** list alongside manually created tokens.
 4. **Revoke access immediately**: Click **Revoke** beside any token in the Share dialog (or remove / downgrade the member who created it). Open MCP SSE streams close immediately, the agent leaves presence, and its next call is rejected.
-5. **Browser-only tools**: Pure document inspection and editing tools (pages, artboards, layers, styles, text, tokens, shaders, component overrides/links) run directly on the server with `measured: false`. Tools that require a browser renderer, layout engine, DOM parser, or per-tab UI state (`get_screenshot`, `get_computed_styles`, `get_selection`, `export_combined_pdf`, `get_jsx`, `get_jsx_component`, `write_html`, `write_jsx_component`, `generate_image`) return a clear `BrowserRequired` error instead of guessing rendered geometry. See [ADR 0007](docs/decisions/0007-remote-mcp.md) for the complete tool split.
+5. **Browser-only tools**: Pure document inspection and editing tools (pages, artboards, layers, styles, text, tokens, shaders, comments, guides, fill images, duplication, component overrides/links) run directly on the server with `measured: false`. Tools that require a browser renderer, layout engine, DOM parser, or per-tab UI state (`get_screenshot`, `get_computed_styles`, `get_selection`, `export`, `export_combined_pdf`, `get_jsx`, `export_jsx`, `get_jsx_component`, `export_jsx_component`, `write_html`, `write_jsx`, `write_jsx_component`, `generate_image`) return a clear `BrowserRequired` error instead of guessing rendered geometry. See [ADR 0007](docs/decisions/0007-remote-mcp.md) for the complete tool split.
 
 ## Desktop app
 

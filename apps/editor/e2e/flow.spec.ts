@@ -386,10 +386,10 @@ test("clip shortcut skips protected and non-frame roots in a single undoable edi
   await open(page, { ...art, layers: [frame, card, strip, sealed, chip] });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   const contents = (id: string) => page.locator('[data-id="' + id + '"] > .contents');
-  await button("Card").click({ modifiers: ["Shift"] });
-  await button("Strip").click({ modifiers: ["Shift"] });
-  await button("Sealed").click({ modifiers: ["Shift"] });
-  await button("Chip").click({ modifiers: ["Shift"] });
+  await button("Card").click({ modifiers: ["ControlOrMeta"] });
+  await button("Strip").click({ modifiers: ["ControlOrMeta"] });
+  await button("Sealed").click({ modifiers: ["ControlOrMeta"] });
+  await button("Chip").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Alt+c");
   await expect(contents("board")).toHaveCSS("overflow", "visible");
   await expect(contents("card")).toHaveCSS("overflow", "hidden");
@@ -618,16 +618,58 @@ test("Align changes grids, alone and together with rows and columns", async ({ p
   await align.selectOption("last baseline");
   await css("grid", "last baseline");
 
-  await pick("Row frame").click({ modifiers: ["Shift"] });
+  await pick("Row frame").click({ modifiers: ["ControlOrMeta"] });
   await expect(align.locator("option:checked")).toHaveText("–");
   await align.selectOption("center");
   await css("grid", "center");
   await css("row", "center");
 
   // A column cannot hold baseline, so it stays as it is.
-  await pick("Column frame").click({ modifiers: ["Shift"] });
+  await pick("Column frame").click({ modifiers: ["ControlOrMeta"] });
   await align.selectOption("baseline");
   await css("grid", "baseline");
   await css("row", "baseline");
   await css("column", "start");
+});
+
+test("the alignment grid places the children of a stack and spreads them out", async ({ page }) => {
+  await open(page, {
+    ...art,
+    layers: [
+      {
+        ...frame,
+        layout: { direction: "row", gap: 10, padding: 0, align: "start", justify: "start" },
+      },
+      card,
+      tile,
+    ],
+  });
+  const grid = page.getByRole("group", { name: "Alignment", exact: true });
+  const cell = (name: string) => grid.getByRole("radio", { name, exact: true });
+  const align = page.getByLabel("Align", { exact: true });
+  const justify = page.getByLabel("Justify", { exact: true });
+  await expect(cell("Top left")).toBeChecked();
+
+  await cell("Bottom center").click();
+  await expect(cell("Bottom center")).toBeChecked();
+  await expect(align).toHaveValue("end");
+  await expect(justify).toHaveValue("center");
+
+  await cell("Middle right").dblclick();
+  await expect(justify).toHaveValue("space-between");
+  await expect(align).toHaveValue("center");
+  const board = await bounds(page.locator('[data-id="board"]'));
+  const first = await bounds(page.locator('[data-id="card"]'));
+  const last = await bounds(page.locator('[data-id="tile"]'));
+  expect(first.x).toBeCloseTo(board.x, 0);
+  expect(last.x + last.width).toBeCloseTo(board.x + board.width, 0);
+
+  // A spread stack only moves across.
+  await cell("Top left").click();
+  await expect(justify).toHaveValue("space-between");
+  await expect(align).toHaveValue("start");
+  await page.screenshot({ path: test.info().outputPath("alignment-grid.png") });
+
+  await cell("Top left").dblclick();
+  await expect(justify).toHaveValue("start");
 });

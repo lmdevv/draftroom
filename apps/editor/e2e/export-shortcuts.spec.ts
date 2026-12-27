@@ -90,14 +90,14 @@ test("Shift+Command+E shows the export settings, then repeats the saved ones", a
   await button(page, "Buoy").click();
   expect(await pressForFile(page, "Meta+Shift+e")).toBe("Buoy.webp");
 
-  await button(page, "Label").click({ modifiers: ["Shift"] });
+  await button(page, "Label").click({ modifiers: ["ControlOrMeta"] });
   await page.keyboard.press("Control+Shift+e");
   await expect(status(page)).toHaveText("Export each of these layers once to choose its settings.");
   await button(page, "Label").click();
   const picture = page.waitForEvent("download");
   await button(page, "Download PNG").click();
   await picture;
-  await button(page, "Buoy").click({ modifiers: ["Shift"] });
+  await button(page, "Buoy").click({ modifiers: ["ControlOrMeta"] });
   const files: string[] = [];
   page.on("download", (file) => files.push(file.suggestedFilename()));
   await page.keyboard.press("Control+Shift+e");

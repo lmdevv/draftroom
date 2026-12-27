@@ -163,7 +163,7 @@ test("selections follow flex sizing across opacity changes and undo", async ({ p
   await page.keyboard.type("05");
   await expect(ribbon).toHaveCSS("opacity", "0.05");
   expect(await bounds.boundingBox()).toEqual(position);
-  await button(page, "Badge").click({ modifiers: ["Shift"] });
+  await button(page, "Badge").click({ modifiers: ["ControlOrMeta"] });
   await expect(bounds).toHaveCount(2);
   await button(page, "Undo").click();
   await expect(ribbon).toHaveCSS("opacity", "1");

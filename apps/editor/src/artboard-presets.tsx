@@ -109,36 +109,32 @@ export function ArtboardPresets({
         </form>
       </section>
       <div className="artboard-presets-groups">
-        {artboardGroups.map((group, index) => {
-          const groupId = id + "-group-" + String(index);
-
-          return (
-            <section key={group.name} className="artboard-presets-group" aria-labelledby={groupId}>
-              <h3 id={groupId} className="artboard-presets-group-title">
-                {group.name}
-              </h3>
-              <ul className="artboard-presets-list">
-                {group.presets.map((preset) => (
-                  <li key={preset.name}>
-                    <button
-                      type="button"
-                      className="artboard-presets-item"
-                      aria-label={preset.name}
-                      title={preset.name}
-                      onClick={() => create(preset)}
-                      onKeyDown={handleKeyDown}
-                    >
-                      <span className="artboard-presets-name">{preset.name}</span>
-                      <span className="artboard-presets-size" aria-hidden="true">
-                        {preset.width} × {preset.height}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          );
-        })}
+        {artboardGroups.map((group) => (
+          <details key={group.name} className="artboard-presets-group">
+            <summary className="artboard-presets-group-title" onKeyDown={handleKeyDown}>
+              {group.name}
+            </summary>
+            <ul className="artboard-presets-list">
+              {group.presets.map((preset) => (
+                <li key={preset.name}>
+                  <button
+                    type="button"
+                    className="artboard-presets-item"
+                    aria-label={preset.name}
+                    title={preset.name}
+                    onClick={() => create(preset)}
+                    onKeyDown={handleKeyDown}
+                  >
+                    <span className="artboard-presets-name">{preset.name}</span>
+                    <span className="artboard-presets-size" aria-hidden="true">
+                      {preset.width} × {preset.height}
+                    </span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+        ))}
       </div>
     </aside>
   );

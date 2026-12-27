@@ -228,13 +228,17 @@ const keys: readonly (keyof SlotOverrides)[] = [
   "hidden",
   "typography",
   "opacity",
+  "border",
+  "radius",
+  "outline",
+  "shadows",
+  "filters",
+  "layout",
   "exports",
-  "tokenBindings",
 ];
 
 const resetLabels: Partial<Record<keyof SlotOverrides, string>> = {
   hidden: "visibility",
-  tokenBindings: "token links",
 };
 
 function Instance({

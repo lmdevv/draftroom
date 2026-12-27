@@ -1,9 +1,11 @@
 import { Array as Arr, Predicate, Schema, Struct } from "effect";
 import {
   canBindTokenProperty,
+  canSize,
   hasOlderLink,
   layerModes,
   numberProperties,
+  numberValue,
   opacityFromPercent,
   textTokenBindingProperties,
   themeTokenValue,
@@ -416,15 +418,46 @@ export function reconcileTokens(file: DesignFile, previous?: DesignFile): Design
   return pages === file.pages ? file : { ...file, pages };
 }
 
-/** Give every selected layer the value its typed tokens have in the theme mode around it. */
+/** Give every selected layer the value its tokens have in the theme mode around it. */
 export function followTokens(file: DesignFile, selects: (layer: Layer) => boolean): DesignFile {
+  const colors = new Map((file.colorTokens ?? []).map((token) => [token.id, token]));
+  const types = new Map((file.typographyTokens ?? []).map((token) => [token.id, token]));
+  const numbers = new Map((file.numberVariables ?? []).map((token) => [token.id, token]));
   const typed = new Map((file.themeTokens ?? []).map((token) => [token.id, token]));
 
-  const pages = mapPages(file, (layer, mode) =>
-    layer.tokenBindings !== undefined && selects(layer)
-      ? followThemeTokens(layer, typed, mode)
-      : layer,
-  );
+  const pages = mapPages(file, (layer, mode) => {
+    if (!selects(layer)) return layer;
+    let result = layer;
+    const color = layer.fillToken === undefined ? undefined : colors.get(layer.fillToken);
+
+    if (
+      color !== undefined &&
+      layer.group !== true &&
+      Predicate.isString(layer.fill) &&
+      !validFillToken(layer, colors, mode)
+    )
+      result = { ...result, fill: tokenValue(color, mode) };
+
+    const type = layer.typographyToken === undefined ? undefined : types.get(layer.typographyToken);
+
+    if (type !== undefined && layer.kind === "Text" && !validTypographyToken(layer, types, mode))
+      result = applyType(result, type.id, tokenValue(type, mode));
+
+    for (const key of layer.numberBindings === undefined ? [] : numberProperties) {
+      const id = layer.numberBindings?.[key];
+      const variable = id === undefined ? undefined : numbers.get(id);
+
+      if (
+        variable !== undefined &&
+        numberValue(result, key) !== undefined &&
+        (canSize(variable) || (key !== "width" && key !== "height")) &&
+        !validNumberBinding(result, key, numbers, mode)
+      )
+        result = assignNumber(result, key, tokenValue(variable, mode));
+    }
+
+    return result.tokenBindings === undefined ? result : followThemeTokens(result, typed, mode);
+  });
 
   return pages === file.pages ? file : { ...file, pages };
 }
