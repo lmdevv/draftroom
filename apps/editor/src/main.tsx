@@ -2718,6 +2718,12 @@ function Editor() {
       clipboard(event);
     }
 
+    // Linux pastes the last selected text after a middle click, also at the end of a pan.
+    function endMiddleClick(event: MouseEvent) {
+      if (event.button === 1 && !isEditing(event.target)) event.preventDefault();
+    }
+
+    window.addEventListener("mouseup", endMiddleClick);
     window.addEventListener("paste", onClipboard);
     window.addEventListener("copy", onClipboard);
     window.addEventListener("cut", onClipboard);
@@ -2729,6 +2735,7 @@ function Editor() {
     document.addEventListener("visibilitychange", visibilityChange);
 
     return () => {
+      window.removeEventListener("mouseup", endMiddleClick);
       window.removeEventListener("paste", onClipboard);
       window.removeEventListener("copy", onClipboard);
       window.removeEventListener("cut", onClipboard);
