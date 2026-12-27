@@ -1251,7 +1251,7 @@
         "productTest": "apps/editor/e2e/shaders.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Shader fills draw with WebGL2 at the library's resolution and fall back to a static frame without it. Raster, SVG, offline HTML, CSS and React exports use static frames, and React can also use live shaders. Older mesh and grain fills open as the matching shaders. Older halftone fills open as dots that keep every color but not the smooth color fade. Unit tests live in packages/core/src/shaders.test.ts and apps/editor/src/shader-render.test.ts. Direct Paper comparison remains pending. The shader panels were compared with Paper on 2026-12-27."
+      "notes": "Shader fills draw with WebGL2 at the library's resolution and fall back to a static frame without it. Raster, SVG, offline HTML, CSS and React exports use static frames, and React can also use live shaders. Older mesh and grain fills open as the matching shaders. Older halftone fills open as dots that keep every color but not the smooth color fade. The canvas follows a slider drag, which saves one undo step. Colors can follow color tokens, also in instances, theme modes and shared rooms. Files from before the presets draw the same: 510 drawings of 302 fixtures from the older version were identical. Live React code can only hold plain colors and names the ones that followed a token. Tests: packages/core/src/shaders.test.ts, shader-links.test.ts, older-app.test.ts, apps/editor/src/shader-render.test.ts, shader-panel.test.ts and apps/editor/e2e/shader-panels.spec.ts. The panels were compared with Paper on 2026-12-27. Not tested on a real graphics card."
     },
     {
       "id": "rendering.high-dpi-performance",
@@ -1468,7 +1468,7 @@
         "productTest": "apps/editor/e2e/typography-tokens.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. apps/editor/e2e/theme-editing.spec.ts covers the 11 token types. Partly compared with Paper on 2026-12-27."
+      "notes": "Cove in apps/editor/e2e/color-tokens.spec.ts covers solid fill and text color bindings across two pages, edits, undo, detachment, deletion, reload, JSON, CSS, copying and validation. apps/editor/e2e/mcp.spec.ts exercises raw paint changes and undo. packages/core/src/color-tokens.test.ts covers locked and hidden targets and file integrity. The Quay fixture in apps/editor/e2e/typography-tokens.spec.ts exercises shared type changes, independent paint and type overrides, detachment, deletion, undo, reload and CSS variables. packages/core/src/typography-tokens.test.ts checks inaccessible targets and rejects inconsistent documents. apps/editor/e2e/theme-editing.spec.ts covers the 11 token types. Partly compared with Paper on 2026-12-27. The Theme tab follows the Paper tab: one searchable list, a window per token, multi-select and a menu. apps/editor/e2e/theme-tab.spec.ts, theme-tab-focus.spec.ts, theme-tab-window.spec.ts and theme-tab-room.spec.ts cover it, including two people editing at once. Color tokens hold opaque colors only."
     },
     {
       "id": "styles.spacing-and-radius-variables",
@@ -1485,7 +1485,7 @@
         "productTest": "apps/editor/e2e/number-variables.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-mcp-and-ui-panels.md"
       },
-      "notes": "Slip in apps/editor/e2e/number-variables.spec.ts covers padding, both flex gaps, fixed dimensions and uniform or individual corner radii. It exercises cross-page edits, pin constraints, deletion, overrides, undo, JSON reopen and offline CSS. packages/core/src/number-variables.test.ts covers validation and protected layers. Harbor in apps/editor/e2e/grid.spec.ts binds both grid gaps and tests reflow, file reopen and exported overrides. packages/core/src/grid.test.ts checks grid bindings. Direct comparison remains pending. The token types were compared with Paper on 2026-12-27."
+      "notes": "Slip in apps/editor/e2e/number-variables.spec.ts covers padding, both flex gaps, fixed dimensions and uniform or individual corner radii. It exercises cross-page edits, pin constraints, deletion, overrides, undo, JSON reopen and offline CSS. packages/core/src/number-variables.test.ts covers validation and protected layers. Harbor in apps/editor/e2e/grid.spec.ts binds both grid gaps and tests reflow, file reopen and exported overrides. packages/core/src/grid.test.ts checks grid bindings. Direct comparison remains pending. The token types were compared with Paper on 2026-12-27. packages/core/src/token-change.test.ts checks that a save writes only the edited properties."
     },
     {
       "id": "styles.theme-modes",
@@ -1519,7 +1519,7 @@
         "productTest": "apps/editor/e2e/token-file.spec.ts",
         "parityComparison": null
       },
-      "notes": "Tern imports an actual browser download into a fresh document, checks theme values, alias links, undo and reload, and renders the CSS offline. packages/core/src/token-file.test.ts checks typed groups, forward references, cycles and conflicts. The JSON subset covers opaque sRGB, pixel dimensions and supported typography. Draftroom extensions preserve modes and additional typography fields. Direct comparison is pending."
+      "notes": "Tern imports an actual browser download into a fresh document, checks theme values, alias links, undo and reload, and renders the CSS offline. packages/core/src/token-file.test.ts checks typed groups, forward references, cycles and conflicts. The JSON subset covers opaque sRGB, pixel dimensions and supported typography. Draftroom extensions preserve modes and additional typography fields. Direct comparison is pending. Copied CSS variables are covered by packages/core/src/token-clipboard.test.ts and token-paste.test.ts. CSS alone does not restore links, modes or type styles."
     },
     {
       "id": "components.create-and-instantiate",
@@ -1588,6 +1588,25 @@
         "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
       "notes": "Detaching converts a linked instance into standalone editable layers preserving resolved geometry and overrides in one undoable history step. Detach and undo gave the same result in Paper on 2026-12-27. In a shared room, undoing Detach or Delete links the instance again and keeps what other people changed meanwhile. An instance stays independent when overrides cannot hold the change."
+    },
+    {
+      "id": "components.content-slots",
+      "area": "components",
+      "title": "Component content slots",
+      "status": "implemented",
+      "scenario": "Marking a frame inside a main component as a named slot lets each instance fill it with its own layers while changes to the main component go on around them.",
+      "acceptanceCriteria": [
+        "Editing the main component updates each instance around its slot content and leaves that content alone.",
+        "Layers dims the rows of an instance that belong to the main component and shows a drop row in an empty slot. Reset slots appears only when it would change something.",
+        "An emptied slot stays empty after main edits, a reload and edits by two people. Renaming, stopping or deleting a slot and switching a variant never lose its layers.",
+        "A component cannot contain itself through a slot, also not in several steps or in a shared room.",
+        "Exported code, HTML and the MCP tools read and write children and named slots."
+      ],
+      "evidence": {
+        "productTest": "apps/editor/e2e/component-slots.spec.ts",
+        "parityComparison": null
+      },
+      "notes": "Slot content is ordinary layers inside the slot frame of an instance. When a slot, its component or its frame goes, the content lands right after the instance at the same place, turn and size, and stays hidden if it was hidden. packages/core/src/content-slot-rescue.test.ts, content-slots.test.ts and content-slots-random.test.ts cover files and rooms, and apps/editor/e2e/component-slot-loss.spec.ts covers the browser. Slots need room version 6. In rooms, wrapped stacks and grids get an approximate place. A direct Paper comparison is pending."
     },
     {
       "id": "collaboration.live-presence",
@@ -2249,7 +2268,7 @@
         "productTest": "apps/editor/e2e/shaders.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-shaders-components-and-generation.md"
       },
-      "notes": "Press S to open the menu. It has 30 shaders from @paper-design/shaders 0.0.84 (Apache-2.0), one more than Paper listed on 2026-12-25. Each has its own controls and presets, and image shaders accept an image. A browser test checks that every shader animates, reloads and matches its PNG export. Direct Paper comparison remains pending. The list of shaders was compared with Paper on 2026-12-27."
+      "notes": "Press S to open the gallery, a window with search and 30 previews in the groups Image filters, Logo animations and Effects. The shaders and presets come from @paper-design/shaders-react 0.0.84 (Apache-2.0), one more than Paper listed on 2026-12-25. Arrows move between previews, Enter places one as an 800 x 600 layer in the visible canvas, with a sample picture where it needs one, and Escape returns to the button. A browser test checks that every shader animates, reloads and matches its PNG export. The list and the gallery were compared with Paper on 2026-12-27."
     },
     {
       "id": "rendering.filters",
@@ -2298,7 +2317,7 @@
         "productTest": "apps/editor/e2e/selection-colors.spec.ts",
         "parityComparison": "docs/comparisons/2026-12-27-pasting-fitting-and-nesting.md"
       },
-      "notes": "The panel covers fills, gradients, shader settings, borders, outlines, shadows, text, runs and underlines. Editing a color bound to a token detaches the selected layers and leaves the token alone. Partly compared with Paper on 2026-12-27."
+      "notes": "The panel covers fills, gradients, shader settings, borders, outlines, shadows, text, runs and underlines. Editing a color bound to a token detaches the selected layers and leaves the token alone. Partly compared with Paper on 2026-12-27. Opacity also applies to a color on part of a text."
     },
     {
       "id": "rendering.oklch-colors",
@@ -2500,7 +2519,7 @@
         "productTest": "apps/editor/e2e/theme-copy.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending."
+      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending. Selected tokens also copy as CSS variables with a comment that keeps names, links, modes and type styles. packages/core/src/token-paste.test.ts covers this round trip, hostile input and paste over. CSS without the comment restores values only."
     },
     {
       "id": "documents.layer-links",
@@ -2532,7 +2551,7 @@
         "productTest": "apps/editor/e2e/other-styles.spec.ts",
         "parityComparison": null
       },
-      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending."
+      "notes": "Documented at https://paper.design/build-log. Paper comparison is pending. Combined and image masks match the canvas in PDFs from the browser and the desktop app (apps/editor/e2e/other-styles.spec.ts, desktop.spec.ts)."
     },
     {
       "id": "mcp.stdio-relay",

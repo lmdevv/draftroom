@@ -2,6 +2,7 @@ import { Option, Predicate, Schema } from "effect";
 import {
   LegacyShaderFillStruct,
   migrateLegacyShaderFill,
+  migrateOmittedShaderDefaults,
   shaderDefinition,
   ShaderFillStruct,
   shaderPrimaryColors,
@@ -189,7 +190,20 @@ export function renderShaderPixels(
   const pixels = new Uint8ClampedArray(safeW * safeH * 4);
   const alpha = clampByte(clampUnit(opacity) * 255);
   const colors = shaderPrimaryColors(fill);
-  const palette = colors.map(parseHexRgb);
+  const rawPalette = colors.map(parseHexRgb);
+
+  const palette: readonly Rgb[] =
+    rawPalette.length === 1 && rawPalette[0] !== undefined
+      ? [
+          rawPalette[0],
+          [
+            Math.round(rawPalette[0][0] * 0.45),
+            Math.round(rawPalette[0][1] * 0.45),
+            Math.round(rawPalette[0][2] * 0.45),
+          ] as const,
+        ]
+      : rawPalette;
+
   const def = shaderDefinition(fill.kind);
   const effectiveTime = def.animated ? time : 0;
   const seed = fallbackSeed(fill);
@@ -482,7 +496,7 @@ export function shaderDataUrl(
   const def = shaderDefinition(fill.kind);
 
   const renderTime =
-    time !== undefined && def.animated && !fill.paused && fill.speed > 0 ? time * fill.speed : 0;
+    time !== undefined && def.animated && !fill.paused && fill.speed !== 0 ? time * fill.speed : 0;
 
   const key = JSON.stringify([fill, target.width, target.height, target.pixelRatio, alpha]);
 
@@ -611,7 +625,7 @@ export function importShaderPaint(
   const { opacity, ...raw } = decoded.value;
 
   if (Predicate.hasProperty(raw, "params")) {
-    return { fill: raw, opacity };
+    return { fill: migrateOmittedShaderDefaults(raw), opacity };
   }
 
   return { fill: migrateLegacyShaderFill(raw), opacity };

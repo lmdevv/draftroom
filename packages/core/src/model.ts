@@ -1,5 +1,5 @@
 import { TextRun, validTextRuns } from "./rich-text.ts";
-import { Color } from "./color.ts";
+import { Color, toSrgbHex } from "./color.ts";
 import { VectorPath } from "./path.ts";
 import { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 import { Predicate, Schema, SchemaTransformation, Struct } from "effect";
@@ -8,9 +8,12 @@ import { LayerFilter, migrateLegacyBlur } from "./filters.ts";
 import { OtherStyles, OtherStylesDisabled } from "./other-styles.ts";
 import { Outline } from "./outline.ts";
 import { isRasterDataUrl } from "./raster-data.ts";
-import { isShaderKind, ShaderFill } from "./shaders.ts";
+import { ColorTokenId, tokenId } from "./token-ids.ts";
+import { isShaderKind, shaderColorSlotValue, ShaderFill } from "./shaders.ts";
 import { textWraps, verticalAligns } from "./text-layout.ts";
 import { Typography, typographyOf } from "./typography.ts";
+
+export { ColorTokenId };
 
 export const PageId = Schema.NonEmptyString.pipe(Schema.brand("PageId"));
 
@@ -51,13 +54,6 @@ export type LayerSizing = typeof sizing.Type;
 
 /** Supported sizing modes along one axis of a layer. */
 export type SizingMode = LayerSizing["mode"];
-
-/** The ID also forms the suffix of a CSS custom property. */
-const tokenId = Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/));
-
-export const ColorTokenId = tokenId.pipe(Schema.brand("ColorTokenId"));
-
-export type ColorTokenId = typeof ColorTokenId.Type;
 
 const tokenName = Schema.NonEmptyString.check(Schema.makeFilter((name) => name === name.trim()));
 
@@ -979,6 +975,29 @@ function hasControlChar(value: string) {
   return false;
 }
 
+/** React keeps these props for itself, so a component never receives them. */
+const reactProps = new Set(["key", "ref", "dangerouslysetinnerhtml"]);
+
+/** Every object has these, so code could not tell a filled slot from an empty one. */
+const objectMembers = new Set(
+  ["prototype", ...Object.getOwnPropertyNames(Object.prototype)].map((name) => name.toLowerCase()),
+);
+
+/** Whether a component in code can take a prop with this name. */
+export function isUsablePropName(name: string): boolean {
+  const lower = name.toLowerCase();
+
+  return !reactProps.has(lower) && !objectMembers.has(lower);
+}
+
+/** Non-empty trimmed name of a content slot inside a component (e.g. "children", "header"). */
+export const ContentSlotName = tokenName.check(
+  Schema.makeFilter((value) => !hasControlChar(value) && isUsablePropName(value)),
+);
+
+/** Validated content slot name. */
+export type ContentSlotName = typeof ContentSlotName.Type;
+
 /** Validated code export association attached to a main component frame. */
 export const ComponentLink = Schema.Struct({
   importPath: Schema.NonEmptyString.check(
@@ -1094,6 +1113,8 @@ const layerFields = {
   variantId: Schema.optionalKey(VariantId),
   variantProps: Schema.optionalKey(Schema.Record(ComponentPropId, tokenName)),
   slotId: Schema.optionalKey(LayerId),
+  contentSlot: Schema.optionalKey(ContentSlotName),
+  contentSlotCleared: Schema.optionalKey(Schema.Literal(true)),
   instanceOf: Schema.optionalKey(ComponentId),
   sourceNodeId: Schema.optionalKey(LayerId),
   overrides: Schema.optionalKey(Schema.Record(LayerId, SlotOverridesSchema)),
@@ -1210,6 +1231,8 @@ const links = [
   "variantOf",
   "variantProps",
   "slotId",
+  "contentSlot",
+  "contentSlotCleared",
 ] as const;
 
 /** Strip component ownership while preserving all resolved visual fields. */
@@ -1249,6 +1272,45 @@ export function validFillToken(
     token !== undefined &&
     tokenValue(token, mode).toLowerCase() === layer.fill.toLowerCase()
   );
+}
+
+function validShaderTokensOnFill(
+  fill: Fill,
+  tokens: ReadonlyMap<ColorTokenId, ColorToken>,
+  mode: ThemeModeId | null,
+): boolean {
+  if (!isShaderFill(fill) || fill.colorTokens === undefined) return true;
+
+  for (const [slot, id] of Object.entries(fill.colorTokens)) {
+    const token = tokens.get(id);
+    const current = shaderColorSlotValue(fill, slot);
+
+    if (token === undefined || current === undefined) return false;
+
+    if (toSrgbHex(tokenValue(token, mode)).toLowerCase() !== current.slice(0, 7).toLowerCase())
+      return false;
+  }
+
+  return true;
+}
+
+/** Validate any color token bindings inside a layer's shader fills. */
+export function validShaderColorTokens(
+  layer: Layer,
+  tokens: ReadonlyMap<ColorTokenId, ColorToken>,
+  mode: ThemeModeId | null,
+): boolean {
+  if (layer.group === true) return true;
+
+  if (!validShaderTokensOnFill(layer.fill, tokens, mode)) return false;
+
+  if (layer.fillStack !== undefined) {
+    for (const row of [...layer.fillStack.above, ...layer.fillStack.below]) {
+      if (!validShaderTokensOnFill(row.fill, tokens, mode)) return false;
+    }
+  }
+
+  return true;
 }
 
 /** A variable owns only an active property with a concrete pixel value. */
@@ -1487,7 +1549,14 @@ export function validTree(doc: Pick<Sheet, "layers">) {
         layer.instanceOf === undefined) ||
       (layer.overrides !== undefined && layer.instanceOf === undefined) ||
       (layer.componentProps !== undefined && layer.componentId === undefined) ||
-      (layer.componentLink !== undefined && layer.componentId === undefined)
+      (layer.componentLink !== undefined && layer.componentId === undefined) ||
+      (layer.contentSlot !== undefined &&
+        (layer.kind !== "Frame" ||
+          layer.group === true ||
+          layer.parent === null ||
+          roles.length > 0)) ||
+      (layer.contentSlotCleared !== undefined &&
+        (layer.contentSlot === undefined || layer.sourceNodeId === undefined))
     )
       return false;
 

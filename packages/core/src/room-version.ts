@@ -11,14 +11,25 @@ export type RoomVersion = typeof RoomVersion.Type;
 /** Apps and servers from before the version check never state a version. */
 export const UNSTATED_ROOM_VERSION = RoomVersion.make(1);
 
-/** First room version that supports placement and flex/grid item styles in `otherStyles`. Version 4 is reserved for shaders. */
-const itemStylesVersion = RoomVersion.make(5);
+/**
+ * First version that understands component content slots (`contentSlot` / `contentSlotCleared`).
+ */
+export const CONTENT_SLOTS_ROOM_VERSION = RoomVersion.make(6);
 
 /**
  * Version of this build. Message schemas are strict, so raise it with every new message, field or
  * operation, and send those only to a side that states at least that version.
  */
-export const ROOM_VERSION = itemStylesVersion;
+export const ROOM_VERSION = RoomVersion.make(6);
+
+/**
+ * First version that reads shader colors with a token link and shader values beyond their former
+ * ranges, such as a speed above 4 or below 0. See `older-app.ts`.
+ */
+export const shaderLinkVersion = RoomVersion.make(4);
+
+/** First version that reads placement styles, such as a margin or `flex-grow`, in the extra CSS. */
+export const itemStylesVersion = RoomVersion.make(5);
 
 /** Address parameter in which an app states its version. */
 export const roomVersionParameter = "roomVersion";

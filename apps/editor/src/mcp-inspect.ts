@@ -2,8 +2,10 @@ import { Effect, Schema } from "effect";
 import {
   activeOtherStyles,
   activePage,
+  contentSlotFrames,
   extractFillImage,
   getGuide,
+  indexBranches,
   type ComponentId,
   type DesignFile,
   type Layer,
@@ -496,6 +498,15 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
       variantProps: layer.variantProps ?? {},
     }));
 
+    const mainBranch = indexBranches(design)(main.id) ?? [main];
+
+    const slotDescriptors: Schema.JsonObject[] = contentSlotFrames(mainBranch).map((slotFrame) => ({
+      name: slotFrame.contentSlot ?? "",
+      nodeId: slotFrame.id,
+      layerName: slotFrame.name,
+      hasDefaultContent: (mainTree.scene.children.get(slotFrame.id)?.length ?? 0) > 0,
+    }));
+
     return {
       data: {
         componentId: main.componentId,
@@ -506,6 +517,7 @@ export const inspect = Effect.fn("mcp.inspect")(function* (call: ReadCall, view:
         styles: styleMode,
         jsx,
         props: propDescriptors,
+        slots: slotDescriptors,
         variants: variantDescriptors,
         componentLink: main.componentLink ?? null,
         instanceCount: instanceIds.length,

@@ -5,6 +5,7 @@ import {
   isCloneTag,
   isImportTag,
   isInstanceTag,
+  isSlotTag,
   referenceSelector,
   variablesAttribute,
 } from "./html-tags.ts";
@@ -46,10 +47,12 @@ import {
   blendModes,
   borderInsets,
   colorSpaceOf,
+  ContentSlotName,
   apply,
   copyLayers,
   fixedSizing,
   indexBranches,
+  instanceContentSlots,
   newLayer,
   OtherStyles,
   parentContentBox,
@@ -734,6 +737,8 @@ type HtmlImportOptions = {
   readonly images?: ReadonlyMap<string, ResolvedRemoteImage>;
   /** Enclosing parent frame when inserting directly into an existing container (e.g. MCP write_html). */
   readonly parent?: Layer;
+  /** Read `data-content-slot` markers on frames (used by `write_jsx_component`). */
+  readonly allowContentSlots?: boolean;
 };
 
 /** Keep HTML nodes inert. Clone references only resolve against the original file. */
@@ -930,8 +935,45 @@ function parse(
     }
 
     if (isInstanceTag(tagName)) {
-      if (element.childElementCount > 0 || element.textContent.trim() !== "")
-        return new HtmlImportError({ reason: "Component instances cannot have children" });
+      const slotSpecs: {
+        readonly name: string;
+        readonly cleared: boolean;
+        readonly nodes: readonly (HTMLElement | SVGSVGElement)[];
+      }[] = [];
+
+      const seenSlotSpecNames = new Set<string>();
+      const implicitChildren: (HTMLElement | SVGSVGElement)[] = [];
+
+      for (const child of childrenOf(element)) {
+        if (child instanceof HTMLElement && isSlotTag(child.tagName)) {
+          const slotName = child.getAttribute("name")?.trim() ?? "";
+
+          if (slotName === "")
+            return new HtmlImportError({ reason: "Component slot requires a name" });
+          const lower = slotName.toLowerCase();
+
+          if (seenSlotSpecNames.has(lower))
+            return new HtmlImportError({ reason: "Duplicate component slot: " + slotName });
+          seenSlotSpecNames.add(lower);
+
+          const cleared = child.getAttribute("cleared") === "true";
+          const nodes = childrenOf(child);
+
+          if (cleared && nodes.length > 0)
+            return new HtmlImportError({ reason: "Cleared slot cannot contain children" });
+
+          slotSpecs.push({ name: slotName, cleared, nodes });
+        } else {
+          implicitChildren.push(child);
+        }
+      }
+
+      if (implicitChildren.length > 0) {
+        if (seenSlotSpecNames.has("children"))
+          return new HtmlImportError({ reason: "Duplicate component slot: children" });
+        seenSlotSpecNames.add("children");
+        slotSpecs.push({ name: "children", cleared: false, nodes: implicitChildren });
+      }
 
       const found = findComponentMain(
         file,
@@ -1053,12 +1095,41 @@ function parse(
         pins: positioned ? { horizontal: "start", vertical: "start" } : null,
       }));
 
+      const copiedSlots = instanceContentSlots(copied.layers);
+
+      const slotAssignments = new Map<
+        LayerId,
+        {
+          readonly cleared: boolean;
+          readonly nodes: readonly (HTMLElement | SVGSVGElement)[];
+        }
+      >();
+
+      for (const spec of slotSpecs) {
+        const lower = spec.name.toLowerCase();
+
+        const targetSlot =
+          copiedSlots.find((candidate) => candidate.contentSlot === spec.name) ??
+          copiedSlots.find((candidate) => candidate.contentSlot?.toLowerCase() === lower);
+
+        if (targetSlot === undefined)
+          return new HtmlImportError({ reason: "Unknown component slot: " + spec.name });
+
+        slotAssignments.set(targetSlot.id, { cleared: spec.cleared, nodes: spec.nodes });
+      }
+
       const overridesRecord: Record<LayerId, SlotOverrides> = {};
 
       for (const [slot, entry] of slotOverrides) overridesRecord[slot] = entry;
       const hasOverrides = slotOverrides.size > 0;
+      const skippedDescendants = new Set<LayerId>();
 
       for (const item of copied.layers) {
+        if (item.parent !== null && skippedDescendants.has(item.parent)) {
+          skippedDescendants.add(item.id);
+          continue;
+        }
+
         if (item.id === copied.roots[0]) {
           const rootOverride = slotOverrides.get(main.id);
 
@@ -1070,17 +1141,40 @@ function parse(
             ...(ownOpacity !== undefined && { opacity: ownOpacity }),
             ...(hasOverrides && { overrides: overridesRecord }),
           });
-        } else {
-          const childOverride =
-            item.sourceNodeId === undefined ? undefined : slotOverrides.get(item.sourceNodeId);
+          continue;
+        }
 
-          if (childOverride === undefined) layers.push(item);
-          else {
-            layers.push({
-              ...item,
-              ...(childOverride.text !== undefined && { text: childOverride.text }),
-              ...(childOverride.hidden !== undefined && { hidden: childOverride.hidden }),
-            });
+        const childOverride =
+          item.sourceNodeId === undefined ? undefined : slotOverrides.get(item.sourceNodeId);
+
+        const assignment = slotAssignments.get(item.id);
+
+        let pushed: Layer =
+          childOverride === undefined
+            ? item
+            : {
+                ...item,
+                ...(childOverride.text !== undefined && { text: childOverride.text }),
+                ...(childOverride.hidden !== undefined && { hidden: childOverride.hidden }),
+              };
+
+        if (assignment !== undefined) {
+          skippedDescendants.add(item.id);
+
+          if (assignment.cleared) {
+            pushed = { ...pushed, contentSlotCleared: true as const };
+          } else if (pushed.contentSlotCleared !== undefined) {
+            pushed = Struct.omit(pushed, ["contentSlotCleared"]);
+          }
+        }
+
+        layers.push(pushed);
+
+        if (assignment !== undefined && !assignment.cleared) {
+          for (const childNode of assignment.nodes) {
+            const problem = visit(childNode, pushed, inherited);
+
+            if (problem !== undefined) return problem;
           }
         }
       }
@@ -1387,15 +1481,33 @@ function parse(
       (outline === undefined || labelled) &&
       !hasPadding(style, lengthCtx);
 
-    const kind = img
-      ? style.borderRadius === "50%"
-        ? "Ellipse"
-        : "Rectangle"
-      : plain
-        ? "Text"
-        : empty && !automatic
-          ? emptyKind(element, hint, paint !== undefined, code)
-          : "Frame";
+    const rawContentSlot =
+      options?.allowContentSlots === true
+        ? element.getAttribute("data-content-slot")?.trim()
+        : undefined;
+
+    if (
+      rawContentSlot !== undefined &&
+      rawContentSlot !== "" &&
+      !Schema.is(ContentSlotName)(rawContentSlot)
+    )
+      return new HtmlImportError({ reason: "Invalid content slot name: " + rawContentSlot });
+
+    const declaredContentSlot =
+      rawContentSlot !== undefined && rawContentSlot !== "" ? rawContentSlot : undefined;
+
+    const kind =
+      declaredContentSlot !== undefined
+        ? "Frame"
+        : img
+          ? style.borderRadius === "50%"
+            ? "Ellipse"
+            : "Rectangle"
+          : plain
+            ? "Text"
+            : empty && !automatic
+              ? emptyKind(element, hint, paint !== undefined, code)
+              : "Frame";
 
     const frame = kind === "Frame";
     const layout = layoutOf(content, children, code, lengthCtx);
@@ -1796,6 +1908,7 @@ function parse(
       layout,
       fillEnabled: paint !== undefined,
       fill: paint ?? base.fill,
+      ...(declaredContentSlot !== undefined && { contentSlot: declaredContentSlot }),
       ...(bgTokenId !== undefined && backgroundPaint === undefined && { fillToken: bgTokenId }),
       overflow:
         layoutStyle.overflow === "hidden" || layoutStyle.overflow === "clip"

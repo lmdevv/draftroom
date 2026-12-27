@@ -2047,8 +2047,10 @@ describe("remote MCP server over Streamable HTTP", () => {
 
     const outcome = await Effect.runPromise(
       Effect.result(
-        server.store.commitPatch(room.roomId, patch, () => {
-          throw new Error("disk full");
+        server.store.commitPatch(room.roomId, patch, {
+          alongside: () => {
+            throw new Error("disk full");
+          },
         }),
       ),
     );

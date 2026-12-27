@@ -1,10 +1,12 @@
-import { paintEditsAt, paintRow, paintLayer } from "./fill-stack.ts";
+import { orderedFills, paintEditsAt, paintLayer, paintRow, primaryIndex } from "./fill-stack.ts";
 import "./eyedropper.css";
-import { Effect, Fiber } from "effect";
+import { Effect, Fiber, Predicate } from "effect";
 import { useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { Pipette } from "lucide-react";
 import {
+  isShaderFill,
   paintEdits,
+  withShaderColor,
   type Camera,
   type Layer,
   type LayerId,
@@ -15,8 +17,17 @@ import {
 } from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { isGradient, addStop } from "./gradients.ts";
+import { layersAt } from "./layer-picker.tsx";
 import { sampleSurface } from "./raster.ts";
 import { session } from "./session.ts";
+import {
+  frontColorSlot,
+  seenShaders,
+  takePalette,
+  takesPalette,
+  type SeenShader,
+} from "./shader-palette.ts";
+import { shaderDataUrl } from "./shader-render.ts";
 
 export type SampleTarget = PaintChannel | "clipboard";
 
@@ -29,6 +40,8 @@ export interface SampleRequest {
   readonly rect: DOMRect;
   readonly camera: Camera;
   readonly background: string;
+  /** The canvas that the colors come from. */
+  readonly stage: HTMLElement;
 }
 
 function atPixel(image: ImageData, rect: DOMRect, point: Point) {
@@ -87,6 +100,61 @@ const prompts = {
   clipboard: "Copy hex",
 };
 
+/** The shaders that a picked fill color would otherwise replace. */
+function sampledShaders(
+  layers: readonly Layer[],
+  index: number | undefined,
+): readonly SeenShader[] {
+  return layers
+    .filter((layer) => layer.group !== true)
+    .flatMap((layer) => seenShaders([layer], index ?? primaryIndex(layer)))
+    .filter(({ fill }) => takesPalette(fill.kind));
+}
+
+/** The picture of the topmost visible paint at this point, when it is a picture or a shader. */
+function paletteSource(stage: HTMLElement, scene: Scene, point: Point): string | undefined {
+  for (const layer of layersAt(stage, scene, point).layers) {
+    if (layer.group === true) continue;
+
+    const paint = orderedFills(layer).find(
+      ({ fill, fillEnabled, fillOpacity }) =>
+        fillEnabled && fillOpacity > 0 && fill !== "transparent",
+    );
+
+    if (paint === undefined) continue;
+    const { fill } = paint;
+
+    if (Predicate.isString(fill) || layer.kind === "Text") return undefined;
+
+    if (fill.kind === "image") return fill.src;
+
+    return isShaderFill(fill) ? shaderDataUrl(fill, layer.width, layer.height) : undefined;
+  }
+
+  return undefined;
+}
+
+/** A picked color becomes the front color of a shader and replaces any other paint. */
+function colorEdits(
+  layers: readonly Layer[],
+  channel: PaintChannel,
+  color: string,
+): ReadonlyMap<LayerId, Patch> {
+  const edits = new Map(paintEdits(layers, channel, color));
+
+  if (channel !== "fill") return edits;
+
+  for (const { id, fill, group } of layers) {
+    if (group === true || !isShaderFill(fill)) continue;
+    const slot = frontColorSlot(fill);
+
+    if (slot === undefined) edits.delete(id);
+    else edits.set(id, { fill: withShaderColor(fill, slot, color), fillEnabled: true });
+  }
+
+  return edits;
+}
+
 export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismiss: () => void }) {
   const { rect, scene, camera, background, target } = request;
   const dialog = useRef<HTMLDialogElement>(null);
@@ -137,12 +205,22 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
 
   const index = target === "fill" ? paintRow(request.layers, request.fillIndex) : undefined;
 
+  const shaders = target === "fill" ? sampledShaders(request.layers, index) : [];
+
   const canAdd =
     target === "fill" && request.layers.some((layer) => isGradient(paintLayer(layer, index).fill));
 
   function pick(at: Point, shift: boolean) {
     if (image === undefined) return;
     const pixel = atPixel(image, rect, at);
+    // The dialog covers the layers for hit testing.
+    dialog.current?.close();
+
+    const source =
+      shaders.length === 0
+        ? undefined
+        : paletteSource(request.stage, scene, { x: at.x + rect.left, y: at.y + rect.top });
+
     dismiss();
 
     if (!pixel || session.get().sheet !== request.sheet) return;
@@ -155,8 +233,14 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
 
     const color = pixel.hex.toLowerCase();
 
+    if (source !== undefined) {
+      takePalette(shaders, source).catch(() => session.sampleFailed());
+
+      return;
+    }
+
     const changes = paintEditsAt(request.layers, index, (layers) => {
-      if (!shift || !canAdd) return paintEdits(layers, target, color);
+      if (!shift || !canAdd) return colorEdits(layers, target, color);
       const edits = new Map<LayerId, Patch>();
 
       for (const { id, fill } of layers) {
@@ -201,7 +285,7 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
       <button
         type="button"
         className="sample-target"
-        aria-label={prompts[target]}
+        aria-label={shaders.length > 0 ? "Pick shader colors" : prompts[target]}
         onContextMenu={(e) => {
           e.preventDefault();
           dismiss();
@@ -220,7 +304,11 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
           style={point.y > rect.height - 80 ? { top: 20, bottom: "auto" } : undefined}
         >
           <Pipette size={15} aria-hidden="true" />
-          {image === undefined ? "Preparing colors…" : prompts[target]}
+          {image === undefined
+            ? "Preparing colors…"
+            : shaders.length > 0
+              ? "Click a picture or shader for its colors, or anything else for one color"
+              : prompts[target]}
           {canAdd ? <span>Shift + click adds a stop</span> : null}
           <kbd>Esc</kbd>
         </div>

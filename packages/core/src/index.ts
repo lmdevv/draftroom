@@ -52,7 +52,19 @@ export {
 } from "./color-input.ts";
 
 export {
+  canBeContentSlot,
+  canResetContentSlots,
+  contentSlotFrames,
+  contentSlotProblem,
+  defaultContentSlot,
   dropLostOverrideTokens,
+  enclosingInstanceOf,
+  instanceContentSlots,
+  instanceStructure,
+  isInstanceContentSlot,
+  isOwnContentSlot,
+  nextContentSlotName,
+  reachableComponents,
   changeComponent,
   detachInstance,
   isInstanceModified,
@@ -315,10 +327,14 @@ export {
   applyShaderPreset,
   defaultShaderFill,
   isShaderKind,
+  legacyShaderDefaultFit,
   legacyShaderKinds,
   LegacyShaderFillStruct,
   migrateLegacyShaderFill,
+  migrateOmittedShaderDefaults,
   patchShaderFill,
+  setShaderColorSlot,
+  shaderColorSlotValue,
   shaderDefinition,
   ShaderFill,
   ShaderFillStruct,
@@ -339,6 +355,7 @@ export {
   shaderSeedBounds,
   shaderSpeedBounds,
   validShaderFill,
+  withShaderColorToken,
   type DefaultShaderOptions,
   type LegacyShaderFill,
   type LegacyShaderKind,
@@ -351,9 +368,11 @@ export {
   type ShaderFillPatch,
   type ShaderImageProcessor,
   type ShaderNumberParam,
+  type ShaderNumberUnit,
   type ShaderParamDef,
   type ShaderParamValue,
   type ShaderPresetDef,
+  type ShaderRange,
 } from "./shaders.ts";
 
 export {
@@ -413,6 +432,7 @@ export {
   ComponentId,
   ComponentLink,
   ComponentPropId,
+  ContentSlotName,
   LayoutOverrides,
   SlotOverridesSchema,
   VariantId,
@@ -492,11 +512,41 @@ export {
   type NumberConversionEdit,
   InvalidThemeToken,
   isValidThemeTokenValue,
+  mergeTypeStyle,
+  tokenChange,
   type TokenCommand,
+  type TokenFields,
   type ColorTokenCommand,
   type TypographyTokenCommand,
   type ThemeTokenCommand,
 } from "./tokens.ts";
+
+export {
+  deleteTokens,
+  duplicateTokens,
+  reorderTokens,
+  type DuplicateTokensResult,
+  type TokenMoveDirection,
+  type TokenRef,
+} from "./token-batch.ts";
+
+export {
+  classifyCssTokenPaste,
+  CssTokenPasteError,
+  cssTokenPasteErrorCodes,
+  formatTokensCss,
+  isCompleteTokenCss,
+  maxCssTokenPasteChars,
+  maxCssTokenPasteCount,
+  parseCssTokens,
+  pasteCssTokens,
+  pasteOverCssTokens,
+  type CssTokenKind,
+  type CssTokenPasteErrorCode,
+  type CssTokenPasteOverResult,
+  type CssTokenPasteResult,
+  type ParsedCssToken,
+} from "./token-clipboard.ts";
 
 export { assignNumber, assignTokenValues, reconcileTokens } from "./token-links.ts";
 
@@ -609,14 +659,33 @@ export { renameFills, type FillRenames } from "./collab-fill-names.ts";
 export {
   addRoomVersion,
   canReadCommentAction,
+  CONTENT_SLOTS_ROOM_VERSION,
   parseRoomVersion,
   ROOM_VERSION,
   roomVersionParameter,
   sharedRoomVersion,
   storesFillNames,
   RoomVersion,
+  itemStylesVersion,
+  shaderLinkVersion,
   UNSTATED_ROOM_VERSION,
 } from "./room-version.ts";
+
+export {
+  changeShaderColor,
+  shaderColors,
+  withShaderColor,
+  type ShaderColorRef,
+} from "./shader-colors.ts";
+
+export {
+  canReadPatch,
+  namesItemStyles,
+  patchForOlderApp,
+  patchFromOlderApp,
+  replicaForOlderApp,
+  type RoomChange,
+} from "./older-app.ts";
 
 export {
   applyCommentAction,
@@ -714,6 +783,9 @@ export {
   buildUndoPatch,
   canonicalDesignJson,
   canonicalJson,
+  hasContentSlots,
+  namesContentSlots,
+  withoutDeletedSlots,
   captureUndoEntry,
   mergeUndoEntries,
   designToReplica,
@@ -1360,7 +1432,19 @@ export function apply(doc: Sheet, command: Command, shown: Shown = unmeasured): 
       ? next.layers
       : settlePlaced(doc.layers, next.layers, { ...placedBy(doc, command), shown });
 
-  return { ...next, layers: settleFitted(placed, doc.layers, shown) };
+  return { ...next, layers: dropRootSlots(settleFitted(placed, doc.layers, shown)) };
+}
+
+/** Nothing on the page itself belongs to a component, so a slot that lands there is a plain frame. */
+function dropRootSlots(layers: readonly Layer[]): readonly Layer[] {
+  if (!layers.some((layer) => layer.parent === null && layer.contentSlot !== undefined))
+    return layers;
+
+  return layers.map((layer) =>
+    layer.parent === null && layer.contentSlot !== undefined
+      ? Struct.omit(layer, ["contentSlot", "contentSlotCleared"])
+      : layer,
+  );
 }
 
 function run(doc: Sheet, command: Command, shown: Shown): Sheet {

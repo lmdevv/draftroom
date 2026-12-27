@@ -1,5 +1,12 @@
 import { Effect, Predicate } from "effect";
-import { variantValue, type ComponentId, type ComponentProp, type Layer } from "@draftroom/core";
+import {
+  defaultContentSlot,
+  isOwnContentSlot,
+  variantValue,
+  type ComponentId,
+  type ComponentProp,
+  type Layer,
+} from "@draftroom/core";
 import type { Scene } from "./geometry.ts";
 import { tailwindClass } from "./tailwind.ts";
 import {
@@ -36,6 +43,8 @@ const attributes = [
   "vector-effect",
   "id",
   "layer-name",
+  "data-content-slot",
+  "data-content-slot-cleared",
   "data-paper-locked",
   "data-final-line",
   "data-draftroom-shader",
@@ -58,6 +67,8 @@ type LinkedImport = {
 const editorOnlyAttributes = new Set([
   "id",
   "layer-name",
+  "data-content-slot",
+  "data-content-slot-cleared",
   "data-paper-locked",
   "data-draftroom-shader",
 ]);
@@ -146,6 +157,10 @@ function formatLinkedProps(entries: readonly LinkedPropValue[]): string {
   return parts.join(" ");
 }
 
+function propAccessExpr(name: string): string {
+  return jsxIdentifier.test(name) ? "props." + name : "props[" + literal(name) + "]";
+}
+
 function serializeTree(
   root: HTMLElement,
   props: ReadonlyMap<HTMLElement, CSSProperties>,
@@ -155,6 +170,7 @@ function serializeTree(
   collector: ImportCollector,
   liveShaders?: ReadonlyMap<Element, LiveShaderBinding>,
   clean = false,
+  slotBindings?: ReadonlyMap<Element, string>,
 ): string {
   function serialize(element: Element, depth: number): string {
     const pad = "  ".repeat(depth);
@@ -162,11 +178,46 @@ function serializeTree(
 
     if (usage !== undefined) {
       const localName = collector.register(usage.link);
-      const formatted = formatLinkedProps(usage.props);
+      const attrParts: string[] = [];
+      const baseProps = formatLinkedProps(usage.props);
 
-      return formatted.length === 0
-        ? pad + "<" + localName + " />"
-        : pad + "<" + localName + " " + formatted + " />";
+      if (baseProps.length > 0) attrParts.push(baseProps);
+
+      const childrenSlot = usage.slots.find(
+        (slot) => slot.name.toLowerCase() === defaultContentSlot,
+      );
+
+      const spreadSlots: string[] = [];
+
+      for (const slot of usage.slots) {
+        if (slot === childrenSlot) continue;
+
+        const expr = slot.cleared
+          ? "null"
+          : slot.children.length === 1 && slot.children[0] !== undefined
+            ? serialize(slot.children[0], depth + 1).trimStart()
+            : "<>\n" +
+              slot.children.map((child) => serialize(child, depth + 2)).join("\n") +
+              "\n" +
+              pad +
+              "  </>";
+
+        if (jsxIdentifier.test(slot.name)) attrParts.push(slot.name + "={" + expr + "}");
+        else spreadSlots.push(literal(slot.name) + ": " + expr);
+      }
+
+      if (spreadSlots.length > 0) attrParts.push("{...{" + spreadSlots.join(", ") + "}}");
+
+      const openingTag =
+        attrParts.length === 0 ? "<" + localName : "<" + localName + " " + attrParts.join(" ");
+
+      if (childrenSlot === undefined) return pad + openingTag + " />";
+
+      if (childrenSlot.cleared) return pad + openingTag + ">{null}</" + localName + ">";
+
+      const childBody = childrenSlot.children.map((child) => serialize(child, depth + 1));
+
+      return [pad + openingTag + ">", ...childBody, pad + "</" + localName + ">"].join("\n");
     }
 
     const tag = element.localName;
@@ -231,7 +282,18 @@ function serializeTree(
             liveShader,
           );
 
+    const slotName = slotBindings?.get(element);
+
     if (children.length === 0) {
+      if (slotName !== undefined) {
+        const slotExpr = "{" + propAccessExpr(slotName) + "}";
+
+        if (liveShaderLine !== undefined)
+          return [opening + ">", liveShaderLine, pad + "  " + slotExpr, pad + closing].join("\n");
+
+        return opening + ">" + slotExpr + closing;
+      }
+
       if (liveShaderLine !== undefined)
         return [opening + ">", liveShaderLine, pad + closing].join("\n");
 
@@ -263,6 +325,23 @@ function serializeTree(
         "\n",
       );
     });
+
+    if (slotName !== undefined) {
+      // An emptied slot is null, and only a slot that nobody filled shows the default.
+      const slotBody = [
+        pad + "  {" + propAccessExpr(slotName) + " === undefined ? (",
+        pad + "    <>",
+        ...children.map((child) => serialize(child, depth + 3)),
+        pad + "    </>",
+        pad + "  ) : (",
+        pad + "    " + propAccessExpr(slotName),
+        pad + "  )}",
+      ];
+
+      if (liveShaderLine !== undefined) slotBody.unshift(liveShaderLine);
+
+      return [opening + ">", ...slotBody, pad + closing].join("\n");
+    }
 
     if (liveShaderLine !== undefined) body.unshift(liveShaderLine);
 
@@ -313,6 +392,34 @@ type ExportComponentOptions = {
   readonly clean?: boolean;
 };
 
+function collectSceneContentSlots(scene: Scene, root: Layer): readonly string[] {
+  const names: string[] = [];
+  const stack: Layer[] = [...(scene.children.get(root.id) ?? [])].toReversed();
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (current === undefined || current.instanceOf !== undefined) continue;
+
+    if (isOwnContentSlot(current) && current.contentSlot !== undefined) {
+      names.push(current.contentSlot);
+      continue;
+    }
+
+    const children = scene.children.get(current.id);
+
+    if (children === undefined) continue;
+
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      const child = children[index];
+
+      if (child !== undefined) stack.push(child);
+    }
+  }
+
+  return names;
+}
+
 /** A reusable module omits editor IDs and includes the font faces used by this branch. */
 export const exportComponent = Effect.fn("jsx.component")(function* (
   scene: Scene,
@@ -333,11 +440,24 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
         )
       : []);
 
+  const slotNames: string[] = [];
+  const seenSlotNames = new Set<string>();
+
+  for (const entry of [{ scene, frame: node }, ...variantEntries]) {
+    for (const slotName of collectSceneContentSlots(entry.scene, entry.frame)) {
+      const lower = slotName.toLowerCase();
+
+      if (seenSlotNames.has(lower)) continue;
+      seenSlotNames.add(lower);
+      slotNames.push(slotName);
+    }
+  }
+
   const variants = variantEntries.map((entry) => entry.frame);
   const axes = definitions.filter((prop) => prop.kind === "variant");
   const lines: string[] = [];
 
-  if (definitions.length > 0) {
+  if (definitions.length > 0 || slotNames.length > 0) {
     lines.push("export type " + propsTypeName + " = {");
 
     for (const prop of definitions) {
@@ -351,6 +471,11 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
       lines.push("  " + literal(prop.name) + "?: " + type + ";");
     }
 
+    for (const slotName of slotNames) {
+      const propKey = jsxIdentifier.test(slotName) ? slotName : literal(slotName);
+      lines.push("  " + propKey + "?: ReactNode;");
+    }
+
     lines.push(
       "};",
       "",
@@ -361,7 +486,14 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
   const missingFonts = new Set<string>();
 
   // Classic JSX compiles to React.createElement, so an import must not take that name either.
-  const collector = new ImportCollector([fnName, propsTypeName, "props", "styles", "React"]);
+  const collector = new ImportCollector([
+    fnName,
+    propsTypeName,
+    "props",
+    "styles",
+    "React",
+    ...(slotNames.length > 0 ? ["ReactNode"] : []),
+  ]);
 
   for (const entry of [...variantEntries, { scene, frame: node }]) {
     const { frame, scene: frameScene } = entry;
@@ -380,6 +512,7 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
       css,
       props,
       bindings,
+      slotBindings,
       linked,
       liveShaders,
       missingFonts: variantMissing,
@@ -398,6 +531,7 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
       collector,
       liveShaders,
       clean,
+      slotBindings,
     )
       .split("\n")
       .map((line) => "      " + line);
@@ -425,7 +559,11 @@ export const exportComponent = Effect.fn("jsx.component")(function* (
     );
   }
 
-  const importLines = collector.lines();
+  const importLines = [
+    ...(slotNames.length > 0 ? ['import type { ReactNode } from "react";'] : []),
+    ...collector.lines(),
+  ];
+
   const header = importLines.length > 0 ? [...importLines, ""] : [];
 
   return {

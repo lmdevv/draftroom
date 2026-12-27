@@ -104,7 +104,7 @@ it("creates a new shader layer on the canvas or inside a frame and commits clean
         y: 32,
         width: 400,
         height: 220,
-        preset: "Sunset Silk",
+        preset: "Beach",
         params: { distortion: 0.6 },
         paused: true,
         speed: 0.5,
@@ -225,4 +225,47 @@ it("edits an existing image layer into a shader fill preserving its image and re
   );
 
   expect(keepBatch.changed).toEqual([solidId]);
+
+  // Omitting sizing on creation uses new Default preset; omitting on edit keeps existing values; null resets to new Default.
+  const createdPaperBatch = Effect.runSync(
+    planShaderFill({ kind: "paper-texture" }, makeSheet([]), () => LayerId.make("p-new")),
+  );
+
+  let paperSheet = makeSheet([]);
+
+  for (const command of createdPaperBatch.commands)
+    paperSheet = Effect.runSync(commit(paperSheet, command));
+
+  const createdPaper = paperSheet.layers[0];
+  expect(createdPaper !== undefined && isShaderFill(createdPaper.fill)).toBe(true);
+
+  if (createdPaper !== undefined && isShaderFill(createdPaper.fill)) {
+    expect(createdPaper.fill.scale).toBe(0.9);
+    expect(createdPaper.fill.fit).toBe("contain");
+  }
+
+  const resetBatch = Effect.runSync(
+    planShaderFill({ nodeId: LayerId.make("p-new"), scale: 2, fit: "cover" }, paperSheet, () =>
+      LayerId.make("u7"),
+    ),
+  );
+
+  for (const command of resetBatch.commands)
+    paperSheet = Effect.runSync(commit(paperSheet, command));
+
+  const resetToDefault = Effect.runSync(
+    planShaderFill({ nodeId: LayerId.make("p-new"), scale: null, fit: null }, paperSheet, () =>
+      LayerId.make("u8"),
+    ),
+  );
+
+  for (const command of resetToDefault.commands)
+    paperSheet = Effect.runSync(commit(paperSheet, command));
+
+  const afterReset = paperSheet.layers[0];
+
+  if (afterReset !== undefined && isShaderFill(afterReset.fill)) {
+    expect(afterReset.fill.scale).toBe(0.9);
+    expect(afterReset.fill.fit).toBe("contain");
+  }
 });

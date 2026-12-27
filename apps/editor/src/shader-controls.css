@@ -1,122 +1,366 @@
 .shader-editor {
   grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
-.shader-editor .field input {
-  min-width: 0;
-  text-align: right;
+
+.shader-inline-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
 }
-.shader-editor .field span {
-  white-space: nowrap;
-}
-.shader-pause,
-.shader-full,
-.shader-colors-head,
-.shader-color-row,
-.shader-image-box,
-.shader-toggle,
-.shader-subhead {
-  grid-column: 1 / -1;
-}
-.shader-pause {
-  background: var(--soft);
-  border-radius: 6px;
-  height: 30px;
-  justify-content: flex-start;
-  padding-inline: 10px;
-  font-size: 12px;
-}
-.shader-pause svg {
-  width: 14px;
-  height: 14px;
-}
-.shader-subhead {
-  margin: 6px 0 0;
+
+.shader-inline-section .fill-head h2 {
   font-size: 11px;
   font-weight: 600;
   color: var(--muted);
 }
-.shader-toggle {
-  margin: 2px 0;
-  font-size: 12px;
-  font-weight: 500;
+
+.shader-section .fill-head {
+  margin-bottom: 8px;
 }
-.shader-image-box {
+
+.shader-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.shader-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+
+.shader-preset-btn {
+  width: 100%;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--soft);
+  color: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  justify-content: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shader-preset-btn:hover:not([aria-pressed="true"]) {
+  background: var(--line);
+}
+
+.shader-preset-btn[aria-pressed="true"] {
+  background: white;
+  color: #242429;
+  box-shadow:
+    inset 0 0 0 1px var(--accent),
+    0 1px 2px #14122c14;
+}
+
+.shader-control-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shader-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.shader-slider-head {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--muted);
+  line-height: 14px;
+}
+
+.shader-slider-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 68px;
+  align-items: center;
+  gap: 8px;
+}
+
+.shader-slider-track {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 20px;
+}
+
+.shader-slider-track input[type="range"] {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.shader-neutral-dot {
+  position: absolute;
+  top: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 1.5px white;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.shader-slider-field {
+  height: 26px;
+  padding: 0 6px;
+  gap: 2px;
+}
+
+.shader-slider-field input {
+  min-width: 0;
+  width: 100%;
+  text-align: right;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.shader-unit {
+  font-size: 10px;
+  color: var(--muted);
+  flex-shrink: 0;
+}
+
+.shader-image-box {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
   border-radius: 6px;
   background: var(--soft);
 }
+
 .shader-image-thumb {
-  width: 32px;
-  height: 32px;
+  width: 34px;
+  height: 34px;
   object-fit: cover;
   border-radius: 4px;
   background: white;
   border: 1px solid var(--line);
   flex-shrink: 0;
 }
-.shader-image-actions {
+
+.shader-image-meta {
   display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
+  flex-direction: column;
+  gap: 1px;
   flex: 1;
   min-width: 0;
 }
-.shader-image-actions button {
+
+.shader-image-name {
+  font-size: 11px;
+  font-weight: 550;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shader-image-dims,
+.shader-image-note {
+  font-size: 10px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.shader-image-edit {
   height: 26px;
   padding: 0 8px;
   font-size: 11px;
   background: white;
   border: 1px solid var(--line);
+  gap: 4px;
 }
-.shader-image-note {
-  font-size: 11px;
-  color: var(--muted);
-}
-.shader-colors-head {
-  margin-block: 6px 2px;
-}
-.shader-colors-head h3 {
-  font-size: 12px;
-  margin: 0 auto 0 0;
-}
-.shader-colors-count {
-  font-size: 11px;
-  color: var(--muted);
-  margin-right: 4px;
-  font-variant-numeric: tabular-nums;
-}
-.shader-color-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 22px 22px 22px;
-  align-items: center;
-  gap: 3px;
-}
-.shader-color-row .field span {
-  color: inherit;
-  font-variant-numeric: tabular-nums;
-}
-.shader-color-row .fill-toggle {
-  padding: 0;
-  width: 22px;
-  height: 26px;
-}
-.shader-color-row .fill-toggle svg {
+
+.shader-image-edit svg {
   width: 13px;
   height: 13px;
 }
-.shader-param-color {
-  grid-column: 1 / -1;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
+
+.shader-image-error {
+  width: 100%;
+  font-size: 11px;
+  color: #b91c1c;
+}
+
+.shader-color-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.shader-color-entry {
+  display: flex;
+  flex-direction: column;
   gap: 4px;
 }
-.shader-alpha-toggle {
-  height: 33px;
-  padding: 0 8px;
-  font-size: 11px;
+
+/* The same distance between two rows that stand in a section without a list. */
+:not(.shader-color-list) > .shader-color-entry + .shader-color-entry {
+  margin-top: 5px;
+}
+
+.shader-color-line {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.shader-color-hex {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 26px;
+  padding: 0 4px 0 3px;
+  gap: 4px;
+}
+
+.shader-color-hex input[type="color"] {
+  width: 14px;
+  height: 14px;
+  padding: 0;
+  border-radius: 3px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.shader-color-hex input[type="text"] {
+  min-width: 0;
+  width: 100%;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+}
+
+.shader-color-alpha {
+  width: 46px;
+  flex-shrink: 0;
+  height: 26px;
+  padding: 0 4px;
+  gap: 1px;
+}
+
+.shader-color-alpha input {
+  min-width: 0;
+  width: 100%;
+  text-align: right;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.shader-token-btn,
+.shader-color-icon-btn {
+  padding: 0;
+  width: 18px;
+  height: 24px;
+  flex-shrink: 0;
+}
+
+.shader-token-btn[aria-pressed="true"] {
+  color: var(--accent);
   background: var(--soft);
+}
+
+.shader-token-btn svg,
+.shader-color-icon-btn svg {
+  width: 11px;
+  height: 11px;
+}
+
+.shader-token-badge {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px;
+  border-radius: 5px;
+  background: var(--soft);
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.shader-token-detach {
+  padding: 1px 5px;
+  font-size: 10px;
+  color: var(--accent);
+}
+
+.shader-token-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+  box-shadow: 0 4px 12px #14122c14;
+}
+
+.shader-token-menu button {
+  height: 24px;
+  padding: 0 6px;
+  justify-content: flex-start;
+  font-size: 11px;
+  border-radius: 4px;
+}
+
+.shader-token-menu button[data-active="true"] {
+  background: var(--soft);
+  color: var(--accent);
+}
+
+.shader-token-swatch {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  border: 1px solid #0000001f;
+  flex-shrink: 0;
+}
+
+.shader-more-transform {
+  margin-top: 2px;
+}
+
+.shader-more-transform > summary {
+  cursor: pointer;
+  font-size: 11px;
+  color: var(--muted);
+  user-select: none;
+  padding: 2px 0;
+}
+
+.shader-more-transform[open] > summary {
+  margin-bottom: 6px;
+}
+
+.shader-section .field > span {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.shader-fill-footer {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }

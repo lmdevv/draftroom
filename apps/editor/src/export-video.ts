@@ -194,7 +194,7 @@ export function videoCodecCandidates(
 function isAnimatedShader(fill: ShaderFill): boolean {
   const def = shaderDefinition(fill.kind);
 
-  return def.animated && !fill.paused && fill.speed > 0;
+  return def.animated && !fill.paused && fill.speed !== 0;
 }
 
 /** Whether a video export would find motion, without decoding any GIF pixels. */

@@ -12,6 +12,8 @@ import {
   googleFamilyName,
   isBreakpointArtboard,
   isGoogleFamily,
+  isInstanceContentSlot,
+  isOwnContentSlot,
   isShaderFill,
   resizeArtboardToWidth,
   sortBreakpoints,
@@ -258,10 +260,18 @@ export type LinkedPropValue = {
   readonly value: string | boolean;
 };
 
-/** Code link and resolved instance props attached to a rendered placeholder element. */
+/** One filled or explicitly cleared content slot on a linked component instance. */
+type LinkedSlotValue = {
+  readonly name: string;
+  readonly cleared: boolean;
+  readonly children: readonly HTMLElement[];
+};
+
+/** Code link, resolved instance props, and custom slot children attached to a rendered placeholder element. */
 export type LinkedInstance = {
   readonly link: ComponentLink;
   readonly props: readonly LinkedPropValue[];
+  readonly slots: readonly LinkedSlotValue[];
 };
 
 /** Index all main components in the file that carry a code export link. */
@@ -293,7 +303,7 @@ function findSlotLayer(
   while (stack.length > 0) {
     const current = stack.pop();
 
-    if (current === undefined) break;
+    if (current === undefined || current.sourceNodeId === undefined) continue;
 
     if (current.sourceNodeId === slot) return current;
     const children = scene.children.get(current.id);
@@ -304,6 +314,30 @@ function findSlotLayer(
   }
 
   return undefined;
+}
+
+function collectInstanceSlotFrames(scene: Scene, instance: Layer): readonly Layer[] {
+  const result: Layer[] = [];
+  const stack: Layer[] = [...(scene.children.get(instance.id) ?? [])].toReversed();
+
+  while (stack.length > 0) {
+    const current = stack.pop();
+
+    if (current === undefined || current.sourceNodeId === undefined) continue;
+
+    if (isInstanceContentSlot(current)) result.push(current);
+    const children = scene.children.get(current.id);
+
+    if (children === undefined) continue;
+
+    for (let index = children.length - 1; index >= 0; index -= 1) {
+      const child = children[index];
+
+      if (child !== undefined) stack.push(child);
+    }
+  }
+
+  return result;
 }
 
 function resolveInstanceProps(
@@ -569,6 +603,7 @@ function render(
   const webkitBackdrops = new Map<HTMLElement, string>();
   const preservedBlends = new Map<HTMLElement, string>();
   const bindings = new Map<Element, { prop: ComponentProp; hidden: boolean }>();
+  const slotBindings = new Map<Element, string>();
   const linked = new Map<Element, LinkedInstance>();
   const liveShaderBindings = new Map<Element, LiveShaderBinding>();
 
@@ -606,9 +641,34 @@ function render(
 
       if (linkedTarget !== undefined) {
         const element = doc.createElement("div");
+        const slots: LinkedSlotValue[] = [];
+
+        for (const slotFrame of collectInstanceSlotFrames(activeScene, node)) {
+          const slotName = slotFrame.contentSlot;
+
+          if (slotName === undefined) continue;
+
+          const own = (activeScene.children.get(slotFrame.id) ?? []).filter(
+            (child) => child.sourceNodeId === undefined,
+          );
+
+          const custom = own.filter((child) => !child.hidden);
+
+          if (custom.length > 0) {
+            slots.push({
+              name: slotName,
+              cleared: false,
+              children: custom.map((child) => branch(child, slotFrame)),
+            });
+          } else if (own.length > 0 || slotFrame.contentSlotCleared === true) {
+            slots.push({ name: slotName, cleared: true, children: [] });
+          }
+        }
+
         linked.set(element, {
           link: linkedTarget.link,
           props: resolveInstanceProps(activeScene, node, linkedTarget.main),
+          slots,
         });
 
         return element;
@@ -640,7 +700,15 @@ function render(
     )
       element.setAttribute("data-draftroom-shader", shaderMetadata(node.fill, node.fillOpacity));
 
-    if (target === "jsx") element.id = node.id;
+    if (target === "jsx") {
+      element.id = node.id;
+
+      if (node.contentSlot !== undefined)
+        element.setAttribute("data-content-slot", node.contentSlot);
+
+      if (node.contentSlotCleared === true)
+        element.setAttribute("data-content-slot-cleared", "true");
+    }
 
     if (node.locked) element.setAttribute("data-paper-locked", "");
 
@@ -709,6 +777,10 @@ function render(
         content,
         target === "tsx" ? applyTsxTokenVars(node, frameStyle(node)) : frameStyle(node),
       );
+
+      if (target === "tsx" && isOwnContentSlot(node) && node.contentSlot !== undefined) {
+        slotBindings.set(content, node.contentSlot);
+      }
 
       const scroll = target === "image" ? activeScene.scroll.get(node.id) : undefined;
 
@@ -942,6 +1014,7 @@ function render(
     selected,
     props,
     bindings,
+    slotBindings,
     linked,
     liveShaders: liveShaderBindings,
     responsiveCss: responsive?.css,
@@ -1007,6 +1080,7 @@ export const standalone = Effect.fn("html.standalone")(function* (
     selected,
     props,
     bindings,
+    slotBindings,
     linked,
     liveShaders,
     responsiveCss,
@@ -1035,7 +1109,7 @@ export const standalone = Effect.fn("html.standalone")(function* (
   ].join("\n");
   doc.head.append(css);
 
-  return { doc, selected, css, props, bindings, linked, liveShaders, missingFonts };
+  return { doc, selected, css, props, bindings, slotBindings, linked, liveShaders, missingFonts };
 });
 
 export const exportHtml = Effect.fn("html.export")(function* (scene: Scene, root: Layer) {

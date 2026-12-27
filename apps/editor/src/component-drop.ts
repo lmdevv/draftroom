@@ -1,6 +1,7 @@
 import {
   LayerId,
   indexBranches,
+  isInstanceContentSlot,
   toWorld,
   type Camera,
   type ComponentId,
@@ -122,12 +123,16 @@ export function canDropComponentIn(
 ): boolean {
   if (container.kind !== "Frame" || container.group === true) return false;
 
+  if (
+    container.instanceOf !== undefined ||
+    (container.sourceNodeId !== undefined && !isInstanceContentSlot(container))
+  )
+    return false;
+
   for (const frame of ancestry(scene, container.id)) {
     if (frame.hidden || frame.locked) return false;
 
-    if (frame.instanceOf !== undefined || frame.sourceNodeId !== undefined) return false;
-
-    const component = frame.componentId ?? frame.variantOf;
+    const component = frame.componentId ?? frame.variantOf ?? frame.instanceOf;
 
     if (component !== undefined && within.has(component)) return false;
   }

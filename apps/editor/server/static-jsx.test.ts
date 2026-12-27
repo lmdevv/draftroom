@@ -71,14 +71,107 @@ it("compiles PascalCase component instances with static literal props when allow
 });
 
 it.each([
-  "<Badge>child</Badge>",
   "<Badge onClick='nope' />",
   "<Badge {...spread} />",
   "<Badge label={expr()} />",
   "<Badge label='a' label='b' />",
+  "<Badge header={<div>a</div>} header={<div>b</div>} />",
+  "<Badge children={<div>a</div>}><div>b</div></Badge>",
   "<Icons.Badge />",
 ])("rejects unsupported component instance syntax: %s", (source) => {
   expect(Effect.runSync(Effect.isFailure(staticJsx(source, { allowComponents: true })))).toBe(true);
+});
+
+it("compiles component instance children, named JSX slot props, and explicit null clears", () => {
+  const source = `<Card header={<p>Top</p>} footer={null}><div style={{ width: 40, height: 20 }}>Body</div></Card>`;
+
+  expect(Effect.runSync(staticJsx(source, { allowComponents: true }))).toBe(
+    '<x-draftroom-instance component-name="Card">' +
+      '<x-draftroom-slot name="header"><p>Top</p></x-draftroom-slot>' +
+      '<x-draftroom-slot name="footer" cleared="true"></x-draftroom-slot>' +
+      '<x-draftroom-slot name="children"><div style="width:40px;height:20px">Body</div></x-draftroom-slot>' +
+      "</x-draftroom-instance>",
+  );
+});
+
+it("compiles component TSX modules with ReactNode slots and default fallbacks for round-tripping", () => {
+  const source = `import type { ReactNode } from "react";
+
+export type CardProps = {
+  children?: ReactNode;
+  header?: ReactNode;
+};
+
+export default function Card(props: CardProps = {}) {
+  return (
+    <>
+      <style>{styles}</style>
+      <div layer-name="Card" style={{ width: 240, height: 160 }}>
+        <div layer-name="Header" style={{ width: 240, height: 40 }}>
+          {props.header ?? (
+            <>
+              <p style={{ fontSize: 16 }}>Default Header</p>
+            </>
+          )}
+        </div>
+        <div layer-name="Body" style={{ width: 240, height: 120 }}>{props.children}</div>
+      </div>
+    </>
+  );
+}
+
+const styles = "";`;
+
+  const html = Effect.runSync(
+    staticJsx(source, { allowComponents: true, allowComponentSlots: true }),
+  );
+
+  expect(html).toContain('data-content-slot="header"');
+  expect(html).toContain("Default Header");
+  expect(html).toContain('data-content-slot="children"');
+});
+
+const slotOptions = { allowComponents: true, allowComponentSlots: true } as const;
+
+it.each([
+  ["===", "{props.header === undefined ? (<p>Default</p>) : props.header}"],
+  ["=== with parentheses", "{props.header === undefined ? (<><p>Default</p></>) : (props.header)}"],
+  ["??", "{props.header ?? (<p>Default</p>)}"],
+])("reads the default content of a slot written with %s", (_name, slot) => {
+  const source = `export default function Card(props) {
+    return <div><div layer-name="Header">${slot}</div></div>;
+  }`;
+
+  expect(Effect.runSync(staticJsx(source, slotOptions))).toContain(
+    '<div layer-name="Header" data-content-slot="header"><p>Default</p></div>',
+  );
+});
+
+const slotReasonOf = (markup: string) =>
+  Effect.runSync(
+    staticJsx(`export default function Card(props) { return ${markup}; }`, slotOptions).pipe(
+      Effect.match({ onFailure: ({ reason }) => reason, onSuccess: () => undefined }),
+    ),
+  );
+
+it("says how to write a slot that has other content beside it", () => {
+  const reason =
+    "Give the slot {props.children} an element of its own, such as <div>{props.children}</div>";
+
+  expect(slotReasonOf("<div><p>Title</p>{props.children}</div>")).toBe(reason);
+  expect(slotReasonOf("<><p>Title</p>{props.children}</>")).toBe(reason);
+});
+
+it("refuses a condition that shows another prop than it checks", () => {
+  expect(
+    slotReasonOf("<div><div>{props.a === undefined ? (<p>x</p>) : props.b}</div></div>"),
+  ).toBeTypeOf("string");
+});
+
+it("refuses deep conditions in a component before the native parser runs", () => {
+  const deep = "a === undefined ? b : ".repeat(20_000);
+
+  expect(slotReasonOf("<div><div>{" + deep + "1}</div></div>")).toBeTypeOf("string");
 });
 
 const reasonOf = (source: string) =>
@@ -94,6 +187,7 @@ const nest = (before: string, inner: string, after: string, levels = 20_000) =>
 // Each of these ended the process in the native parser, so only the scan before it can answer.
 it.each([
   ["elements", nest("<div>", "x", "</div>")],
+  ["slot prop elements", nest("<Card header={", "<p>x</p>", "} />")],
   ["unclosed elements", nest("<div>", "", "")],
   ["elements in attributes", nest("<p id=", "<i/>", "/>")],
   ["parentheses", nest("(", "<p>x</p>", ")")],

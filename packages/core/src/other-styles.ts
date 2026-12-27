@@ -227,6 +227,31 @@ const structuredProperties = new Set([
   "transform",
 ]);
 
+/** Properties that place a layer in its parent. Apps before room version 5 refuse them. */
+export const itemStyleProperties: ReadonlySet<string> = new Set([
+  "align-self",
+  "justify-self",
+  "margin-top",
+  "margin-right",
+  "margin-bottom",
+  "margin-left",
+  "margin-inline-start",
+  "margin-inline-end",
+  "margin-block-start",
+  "margin-block-end",
+  "flex-grow",
+  "flex-shrink",
+  "flex-basis",
+  "order",
+  "z-index",
+  "min-width",
+  "max-width",
+  "min-height",
+  "max-height",
+  "translate",
+  "transform",
+]);
+
 /** Canonical kebab-case CSS properties allowed in `Layer.otherStyles`. */
 export const allowedOtherStyleProperties: ReadonlySet<string> = new Set([
   ...keywordSets.keys(),
