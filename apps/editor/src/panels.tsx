@@ -506,6 +506,9 @@ export const Layers = memo(function Layers({
     scroller.addEventListener("scroll", onScroll, { passive: true });
     const observer = new ResizeObserver(syncWindow);
     observer.observe(scroller);
+    const pagesSection = scroller.querySelector(".pages-section");
+
+    if (pagesSection !== null) observer.observe(pagesSection);
 
     return () => {
       scroller.removeEventListener("scroll", onScroll);

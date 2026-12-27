@@ -129,8 +129,10 @@ import {
   useGoogleFontsPreference,
   useNavigationPreferences,
   useOpenLinksInDesktop,
+  usePanelSizes,
   useWheelSettings,
 } from "./preferences.ts";
+import { MIN_SIDEBAR_WIDTH, clampSidebarWidth, maxSidebarWidth } from "./panel-sizes.ts";
 import { usePageGoogleFonts } from "./google-fonts-loader.ts";
 import { useNudgeSettings } from "./nudge.ts";
 import type { Side } from "./fit-frame.ts";
@@ -357,6 +359,37 @@ function Editor() {
   const navigationPreferences = useNavigationPreferences();
   const openLinksInDesktop = useOpenLinksInDesktop();
   const googleFonts = useGoogleFontsPreference();
+  const panelSizes = usePanelSizes();
+  const [viewportWidth, setViewportWidth] = useState(() => window.innerWidth);
+  const [draftSidebarWidth, setDraftSidebarWidth] = useState<number | null>(null);
+
+  useEffect(() => {
+    function handleResize() {
+      setViewportWidth(window.innerWidth);
+    }
+
+    window.addEventListener("resize", handleResize);
+
+    return () => window.removeEventListener("resize", handleResize);
+  }, []);
+
+  const effectiveSidebarWidth = clampSidebarWidth(
+    draftSidebarWidth ?? panelSizes.value.sidebarWidth,
+    viewportWidth,
+  );
+
+  const sidebarMaxWidth = maxSidebarWidth(viewportWidth);
+
+  useLayoutEffect(() => {
+    const rootEl = document.getElementById("root");
+
+    if (rootEl === null) return undefined;
+    rootEl.style.setProperty("--left-sidebar-width", String(effectiveSidebarWidth) + "px");
+
+    return () => {
+      rootEl.style.removeProperty("--left-sidebar-width");
+    };
+  }, [effectiveSidebarWidth]);
   const [desktopLinkTarget, setDesktopLinkTarget] = useState<LinkTarget | null>(null);
   const safariBrowser = useMemo(() => isSafariBrowser(navigator.userAgent), []);
 
@@ -3560,6 +3593,18 @@ function Editor() {
       <LeftPanel
         tab={leftTab}
         choose={setLeftTab}
+        resize={{
+          width: effectiveSidebarWidth,
+          min: MIN_SIDEBAR_WIDTH,
+          max: sidebarMaxWidth,
+          onPreview: setDraftSidebarWidth,
+          onCommit: (width) => {
+            panelSizes.change((current) => ({ ...current, sidebarWidth: width }));
+          },
+          onReset: () => {
+            panelSizes.change((current) => ({ ...current, sidebarWidth: null }));
+          },
+        }}
         components={
           <ComponentsPanel
             design={design}
@@ -3594,6 +3639,15 @@ function Editor() {
               readOnly={viewer}
               onCopyLink={copyPageLink}
               change={changePage}
+              resize={{
+                height: panelSizes.value.pageListHeight,
+                onCommit: (height) => {
+                  panelSizes.change((current) => ({ ...current, pageListHeight: height }));
+                },
+                onReset: () => {
+                  panelSizes.change((current) => ({ ...current, pageListHeight: null }));
+                },
+              }}
             />
             <div className="layers-bar">
               <h2>

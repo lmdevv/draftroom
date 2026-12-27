@@ -292,3 +292,24 @@ const dashboardViewPreference: PreferenceOptions<DashboardView> = {
 export function useDashboardView(): LocalPreference<DashboardView> {
   return useLocalPreference(dashboardViewPreference);
 }
+
+const panelSizesSchema = Schema.Struct({
+  sidebarWidth: Schema.NullOr(Schema.Finite),
+  pageListHeight: Schema.NullOr(Schema.Finite),
+});
+
+/** Browser-persisted left sidebar width and page list height (`null` means default). */
+export type PanelSizes = typeof panelSizesSchema.Type;
+
+const panelSizesPreference: PreferenceOptions<PanelSizes> = {
+  key: "draftroom.panel-sizes.v1",
+  codec: Schema.fromJsonString(panelSizesSchema),
+  defaultValue: { sidebarWidth: null, pageListHeight: null },
+  readWarning: "Could not read panel sizes. Using defaults until you resize a panel.",
+  saveWarning: "Could not save panel sizes. Changes apply to this tab only.",
+};
+
+/** Persist the left sidebar width and page list height per browser, outside any document. */
+export function usePanelSizes(): LocalPreference<PanelSizes> {
+  return useLocalPreference(panelSizesPreference);
+}
