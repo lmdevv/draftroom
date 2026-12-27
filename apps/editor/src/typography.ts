@@ -3,6 +3,7 @@ import {
   fontStack,
   googleFamilyName,
   isGoogleFamily,
+  isUnderlineVisible,
   textWrapCss,
   typeCss,
   typographyOf,
@@ -13,6 +14,7 @@ import {
   type Patch,
   type LayerId,
 } from "@draftroom/core";
+import { Struct } from "effect";
 import { googleFallbackFor, localOverrideFor } from "./google-fonts-loader.ts";
 import { editedWeight } from "./web-fonts.ts";
 import type { CSSProperties } from "react";
@@ -60,11 +62,23 @@ export function textBox(style: Typography): CSSProperties {
   return style.overflow satisfies never;
 }
 
+/** Expand `textDecoration` into `textDecorationLine` for React live styles to avoid shorthand conflicts. */
+function reactDecorationStyle(style: CSSProperties): CSSProperties {
+  if (style.textDecoration === undefined) return style;
+  const { textDecoration, ...rest } = style;
+
+  return { ...rest, textDecorationLine: String(textDecoration) };
+}
+
 /** Every style of the element that holds a layer's text on the canvas. */
 export function copyStyle(layer: Layer): CSSProperties {
   const type = typographyOf(layer);
 
-  return { ...typeStyle(type, layer.runs), ...textWrapCss(layer, type), ...textBox(type) };
+  return reactDecorationStyle({
+    ...typeStyle(type, layer.runs),
+    ...textWrapCss(layer, type),
+    ...textBox(type),
+  });
 }
 
 /** Bold sets 700. Semibold text already counts as bold, so the same key makes it regular. */
@@ -109,13 +123,23 @@ function formatKey(event: KeyboardEvent, layer: Layer): Patch | undefined {
     if (!altKey && code === "KeyI")
       return { typography: { ...style, italic: style.italic !== true } };
 
-    if (!altKey && code === "KeyU")
-      return {
-        typography: {
-          ...style,
-          decoration: style.decoration === "underline" ? "none" : "underline",
-        },
-      };
+    if (!altKey && code === "KeyU") {
+      if (isUnderlineVisible(style)) {
+        return { typography: { ...style, decoration: "none" } };
+      }
+
+      if (style.decoration === "underline" && style.underline?.enabled === false) {
+        const nextUnderline = Struct.omit(style.underline, ["enabled"]);
+        const base = Struct.omit(style, ["underline"]);
+
+        return {
+          typography:
+            Object.keys(nextUnderline).length > 0 ? { ...base, underline: nextUnderline } : base,
+        };
+      }
+
+      return { typography: { ...style, decoration: "underline" } };
+    }
 
     if (altKey) {
       const align = alignments.get(code);
@@ -172,9 +196,12 @@ export function textShortcuts(event: KeyboardEvent, layers: readonly Layer[]) {
 
 /** Scope decorations to each segment because CSS paints ancestor decorations across all inline descendants. */
 export function runStyle(run: TextRun, type: Typography): CSSProperties {
+  const inheritedDecoration: Typography["decoration"] =
+    type.decoration === "underline" && type.underline?.enabled === false ? "none" : type.decoration;
+
   const decoration =
     run.decoration ??
-    (run.href !== undefined && type.decoration === "none" ? "underline" : type.decoration);
+    (run.href !== undefined && inheritedDecoration === "none" ? "underline" : inheritedDecoration);
 
   return {
     fontWeight: run.weight ?? (run.bold === undefined ? undefined : run.bold ? 800 : 400),

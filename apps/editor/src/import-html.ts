@@ -4,7 +4,7 @@ import { importStack } from "./stack-style.ts";
 import { importImagePaint } from "./image-fill.ts";
 import { importShaderPaint } from "./shader-render.ts";
 import { importBorder } from "./import-border.ts";
-import { importOtherStyles } from "./other-styles.ts";
+import { importOtherStyles, splitInlineDeclarations } from "./other-styles.ts";
 import { importOutline } from "./import-outline.ts";
 import { Array as Arr, Effect, Option, Predicate, Schema, Struct } from "effect";
 import {
@@ -70,7 +70,7 @@ function inlineStyleValue(element: HTMLElement, property: string): string {
 
   if (raw === null) return "";
 
-  for (const part of raw.split(";")) {
+  for (const part of splitInlineDeclarations(raw)) {
     const colon = part.indexOf(":");
 
     if (colon < 0) continue;
@@ -765,7 +765,8 @@ function parse(
       : (backgroundPaint ?? solid ?? (placeholder ? placeholderFill : undefined));
 
     const importedOutline = importOutline(style, current);
-    const otherStyles = importOtherStyles(style, element.getAttribute("style"));
+    const importedOther = importOtherStyles(style, element.getAttribute("style"));
+    const otherStyles = importedOther.otherStyles;
 
     const outline: Layer["border"] = borderForBox ?? (placeholder ? placeholderBorder : undefined);
 
@@ -930,7 +931,7 @@ function parse(
 
     if (otherStyles !== undefined) common = { ...common, otherStyles };
 
-    if (importedOutline.skipped) skipped = true;
+    if (importedOutline.skipped || importedOther.skipped) skipped = true;
 
     if (positioned) common = { ...common, pins: { horizontal: "start", vertical: "start" } };
 

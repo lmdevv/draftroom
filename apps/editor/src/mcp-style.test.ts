@@ -852,4 +852,81 @@ describe("stylePatch text layout and shadow updates", () => {
     assert.equal(failStyle(rect, { alignItems: "baseline" }).property, "alignItems");
     assert.equal(failStyle(group, { alignItems: "baseline" }).property, "alignItems");
   });
+
+  it("handles masks, clip-path, text stroke order, translucent underline color, and disabled other styles", () => {
+    const pngData =
+      'url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")';
+
+    const maskPatch = succeedPatch(rect, {
+      maskImage: pngData,
+      maskSize: "contain",
+      maskPosition: "center",
+      maskRepeat: "no-repeat",
+      maskComposite: "intersect",
+      maskMode: "luminance",
+      clipPath: "circle(50% at 50% 50%)",
+    });
+
+    assert.deepEqual(maskPatch.otherStyles, {
+      "mask-image": pngData,
+      "mask-size": "contain",
+      "mask-position": "center",
+      "mask-repeat": "no-repeat",
+      "mask-composite": "intersect",
+      "mask-mode": "luminance",
+      "clip-path": "circle(50% at 50% 50%)",
+    });
+
+    assert.equal(
+      failStyle(rect, { maskImage: "url(https://evil.test/mask.png)" }).property,
+      "maskImage",
+    );
+    assert.equal(failStyle(rect, { clipPath: "url(#clip)" }).property, "clipPath");
+
+    // Re-enables a disabled other style when MCP writes it, and prunes when cleared.
+    const withDisabled: Layer = {
+      ...rect,
+      otherStyles: { "clip-path": "circle(50%)", "mask-size": "cover" },
+      otherStylesDisabled: ["clip-path", "mask-size"],
+    };
+
+    const reenabled = succeedPatch(withDisabled, { clipPath: "inset(4px)" });
+    assert.deepEqual(reenabled.otherStylesDisabled, ["mask-size"]);
+
+    const cleared = succeedPatch(withDisabled, { maskSize: "" });
+    assert.deepEqual(cleared.otherStylesDisabled, ["clip-path"]);
+
+    // Text stroke and paint-order on text layers.
+    const stroked = succeedPatch(text, {
+      WebkitTextStroke: "2px rgba(10, 20, 30, 0.5)",
+      paintOrder: "normal",
+    });
+
+    assert.deepEqual(stroked.textStroke, {
+      width: 2,
+      color: "#0a141e",
+      opacity: 0.5,
+      enabled: true,
+      order: "above",
+    });
+
+    const below = succeedPatch(
+      { ...text, ...(stroked.textStroke !== undefined && { textStroke: stroked.textStroke }) },
+      { paintOrder: "stroke" },
+    );
+
+    assert.isUndefined(below.textStroke?.order);
+    assert.equal(failStyle(rect, { paintOrder: "stroke" }).property, "paintOrder");
+
+    // Translucent underline color preserves opacity.
+    const underlined = succeedPatch(text, {
+      textDecoration: "underline",
+      textDecorationColor: "rgba(225, 29, 72, 0.5)",
+    });
+
+    assert.deepEqual(underlined.typography?.underline, {
+      color: "#e11d48",
+      opacity: 0.5,
+    });
+  });
 });

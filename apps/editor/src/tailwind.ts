@@ -100,7 +100,11 @@ export function tailwindClass(property: string, value: string): string {
 
   if (property === "font-family") return "font-[" + fontFamily(trimmed) + "]";
 
-  if (property === "font-variation-settings" || property === "font-feature-settings") {
+  if (
+    property === "font-variation-settings" ||
+    property === "font-feature-settings" ||
+    property === "clip-path"
+  ) {
     return "[" + property + ":" + encode(trimmed).replaceAll('"', "'") + "]";
   }
 

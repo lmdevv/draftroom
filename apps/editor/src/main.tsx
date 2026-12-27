@@ -3374,6 +3374,7 @@ function Editor() {
           <Inspector
             readOnly={viewer}
             focusLayer={focusLayer}
+            selectLayers={(ids) => setSelection(new Set(ids))}
             design={design}
             cssHostRef={setCssHost}
             paintMode={{

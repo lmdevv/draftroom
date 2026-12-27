@@ -32,6 +32,7 @@ import {
 import { FilterControls } from "./filter-controls.tsx";
 import { paddingBox } from "./geometry.ts";
 import { OutlineControls } from "./outline-controls.tsx";
+import { TextStrokeOrderMenu } from "./text-stroke-order-menu.tsx";
 import { TokenControls } from "./token-controls.tsx";
 import { ShadowControls } from "./shadow-controls.tsx";
 import { GradientControls } from "./gradient-controls.tsx";
@@ -549,6 +550,7 @@ function StrokeEditor({
           name={text ? "Sample text stroke" : path ? "Sample stroke" : "Sample border"}
           sample={() => sample(channel)}
         />
+        {text ? <TextStrokeOrderMenu layers={layers} /> : null}
         {!text && !path ? (
           <button
             type="button"
