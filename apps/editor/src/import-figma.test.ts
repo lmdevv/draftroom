@@ -373,3 +373,39 @@ it("imports Figma BASELINE alignment on horizontal auto-layout frames and falls 
     align: "baseline",
   });
 });
+
+it("imports Figma SCALE constraints as proportional scale pins without omissions", () => {
+  const source = JSON.stringify({
+    nodes: [
+      {
+        type: "FRAME",
+        name: "Board",
+        width: 200,
+        height: 160,
+        children: [
+          {
+            type: "RECTANGLE",
+            name: "Proportional",
+            x: 20,
+            y: 32,
+            width: 60,
+            height: 48,
+            fills: [ink],
+            constraints: { horizontal: "SCALE", vertical: "SCALE" },
+          },
+        ],
+      },
+    ],
+  });
+
+  const { design, omissions } = Effect.runSync(importFigma(source, ids()));
+  expect(omissions).toEqual([]);
+  expect(design.pages[0].layers[1]).toMatchObject({
+    name: "Proportional",
+    x: 20,
+    y: 32,
+    width: 60,
+    height: 48,
+    pins: { horizontal: "scale", vertical: "scale" },
+  });
+});

@@ -9,6 +9,7 @@ import {
   isTypeMetric,
   newLayer,
   parseFilterCss,
+  relativeSizing,
   type BasicAlign,
   type Border,
   type BorderEdge,
@@ -109,6 +110,12 @@ export type SnapshotStyle = {
   readonly maxWidth: string;
   readonly minHeight: string;
   readonly maxHeight: string;
+  readonly authoredWidth?: string;
+  readonly authoredHeight?: string;
+  readonly authoredLeft?: string;
+  readonly authoredRight?: string;
+  readonly authoredTop?: string;
+  readonly authoredBottom?: string;
   readonly backgroundColor: string;
   readonly backgroundImage: string;
   readonly backgroundSize: string;
@@ -1250,6 +1257,34 @@ function sizeConstraints(style: SnapshotStyle, axis: "width" | "height") {
   return { min, max };
 }
 
+const authoredPercentPattern =
+  /^(?:(\d+(?:\.\d+)?|\.\d+)%|round\(\s*(?:nearest\s*,\s*)?(\d+(?:\.\d+)?|\.\d+)%\s*,\s*1px\s*\))$/i;
+
+const authoredSignedPercentPattern =
+  /^(?:([+-]?(?:\d+(?:\.\d+)?|\.\d+))%|round\(\s*(?:nearest\s*,\s*)?([+-]?(?:\d+(?:\.\d+)?|\.\d+))%\s*,\s*(?:0\.5|1)px\s*\))$/i;
+
+function parseAuthoredPercent(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const match = authoredPercentPattern.exec(value.trim());
+  const raw = match?.[1] ?? match?.[2];
+
+  if (raw === undefined) return undefined;
+  const parsed = Number.parseFloat(raw);
+
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed + 0 : undefined;
+}
+
+function parseSignedAuthoredPercent(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const match = authoredSignedPercentPattern.exec(value.trim());
+  const raw = match?.[1] ?? match?.[2];
+
+  if (raw === undefined) return undefined;
+  const parsed = Number.parseFloat(raw);
+
+  return Number.isFinite(parsed) ? parsed + 0 : undefined;
+}
+
 function childSizing(
   style: SnapshotStyle,
   rect: SnapshotRect,
@@ -1262,14 +1297,19 @@ function childSizing(
   axis: "width" | "height",
 ): NonNullable<Layer["widthSizing"]> {
   const { min, max } = sizeConstraints(style, axis);
+  const horizontal = axis === "width";
+  const authoredPct = parseAuthoredPercent(horizontal ? style.authoredWidth : style.authoredHeight);
 
   if (parentLayout === undefined || parentLayout.direction === "free" || pinned) {
+    if (parentLayout !== undefined && authoredPct !== undefined)
+      return relativeSizing(authoredPct, { mode: "fixed", min, max });
+
     return { mode: "fixed", min, max };
   }
 
-  const horizontal = axis === "width";
-
   if (parentLayout.direction === "grid") {
+    if (authoredPct !== undefined) return relativeSizing(authoredPct, { mode: "fixed", min, max });
+
     return { mode: horizontal ? "fill" : "fixed", min, max };
   }
 
@@ -1277,6 +1317,8 @@ function childSizing(
 
   if (along) {
     if (Number(style.flexGrow) > 0) return { mode: "fill", min, max };
+
+    if (authoredPct !== undefined) return relativeSizing(authoredPct, { mode: "fixed", min, max });
 
     if (kind === "Text") {
       if (!horizontal) return { mode: "hug", min, max };
@@ -1289,6 +1331,8 @@ function childSizing(
 
     return { mode: "fixed", min, max };
   }
+
+  if (authoredPct !== undefined) return relativeSizing(authoredPct, { mode: "fixed", min, max });
 
   const parentAlign = parentStyle?.alignItems ?? "";
 
@@ -1756,6 +1800,42 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
       const singleInlineButton = !layoutResult.autoLayout && (canFlattenText || isInputElement);
       const effectiveAutoLayout = layoutResult.autoLayout || singleInlineButton;
 
+      const freeChild = pinned || !parent.autoLayout;
+
+      const scaleHorizontal =
+        freeChild &&
+        parseSignedAuthoredPercent(style.authoredLeft) !== undefined &&
+        parseSignedAuthoredPercent(style.authoredRight) !== undefined;
+
+      const scaleVertical =
+        freeChild &&
+        parseSignedAuthoredPercent(style.authoredTop) !== undefined &&
+        parseSignedAuthoredPercent(style.authoredBottom) !== undefined;
+
+      const rawWidthSizing = childSizing(
+        style,
+        rect,
+        kind,
+        kind === "Frame" && effectiveAutoLayout,
+        parent.layer.layout,
+        parent.style,
+        parent.innerSize,
+        pinned,
+        "width",
+      );
+
+      const rawHeightSizing = childSizing(
+        style,
+        rect,
+        kind,
+        kind === "Frame" && effectiveAutoLayout,
+        parent.layer.layout,
+        parent.style,
+        parent.innerSize,
+        pinned,
+        "height",
+      );
+
       let layer: Layer = {
         ...base,
         name: node.name ?? defaultElementName(tagName, kind),
@@ -1763,31 +1843,23 @@ export const convertSnapshotDocument = Effect.fn("snapshot.convert")(function* (
         opacity,
         radius,
         rotation,
-        widthSizing: childSizing(
-          style,
-          rect,
-          kind,
-          kind === "Frame" && effectiveAutoLayout,
-          parent.layer.layout,
-          parent.style,
-          parent.innerSize,
-          pinned,
-          "width",
-        ),
-        heightSizing: childSizing(
-          style,
-          rect,
-          kind,
-          kind === "Frame" && effectiveAutoLayout,
-          parent.layer.layout,
-          parent.style,
-          parent.innerSize,
-          pinned,
-          "height",
-        ),
+        widthSizing: scaleHorizontal
+          ? { mode: "fixed", min: rawWidthSizing.min, max: rawWidthSizing.max }
+          : rawWidthSizing,
+        heightSizing: scaleVertical
+          ? { mode: "fixed", min: rawHeightSizing.min, max: rawHeightSizing.max }
+          : rawHeightSizing,
       };
 
-      if (pinned) layer = { ...layer, pins: { horizontal: "start", vertical: "start" } };
+      if (pinned || scaleHorizontal || scaleVertical) {
+        layer = {
+          ...layer,
+          pins: {
+            horizontal: scaleHorizontal ? "scale" : "start",
+            vertical: scaleVertical ? "scale" : "start",
+          },
+        };
+      }
 
       if (parent.layer.layout?.direction === "grid" && !pinned) {
         const column = gridPlacement(style.gridColumnStart, style.gridColumnEnd);
@@ -2147,6 +2219,101 @@ function rectOf(box: DOMRect): SnapshotRect {
   return { x: box.x, y: box.y, width: box.width, height: box.height };
 }
 
+type IndexedStyleRule = {
+  readonly selectorText: string;
+  readonly style: CSSStyleDeclaration;
+  readonly order: number;
+};
+
+function isCssStyleRule(rule: CSSRule): rule is CSSStyleRule {
+  return "selectorText" in rule && "style" in rule;
+}
+
+function isCssMediaRule(rule: CSSRule): rule is CSSMediaRule {
+  return "conditionText" in rule && "cssRules" in rule;
+}
+
+function collectStyleRules(rules: CSSRuleList, win: Window, target: IndexedStyleRule[]): void {
+  for (const rule of Array.from(rules)) {
+    if (isCssStyleRule(rule)) {
+      target.push({ selectorText: rule.selectorText, style: rule.style, order: target.length });
+    } else if (isCssMediaRule(rule) && win.matchMedia(rule.conditionText).matches) {
+      collectStyleRules(rule.cssRules, win, target);
+    }
+  }
+}
+
+function selectorSpecificity(selector: string): readonly [number, number, number] {
+  const cleaned = selector.replace(/::?[a-z-]+(?:\([^)]*\))?/gi, " ");
+  const ids = (cleaned.match(/#[a-zA-Z_-][\w-]*/g) ?? []).length;
+  const classes = (cleaned.match(/(?:\.[a-zA-Z_-][\w-]*|\[[^\]]+\])/g) ?? []).length;
+  const tags = (cleaned.match(/(?:^|[\s>+~])[a-zA-Z][\w-]*/g) ?? []).length;
+
+  return [ids, classes, tags];
+}
+
+function compareWeight(
+  a: readonly [number, number, number, number, number],
+  b: readonly [number, number, number, number, number],
+): number {
+  for (let i = 0; i < 5; i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0);
+
+    if (diff !== 0) return diff;
+  }
+
+  return 0;
+}
+
+function authoredCssProperty(
+  element: HTMLElement,
+  rules: readonly IndexedStyleRule[],
+  property: "width" | "height" | "left" | "right" | "top" | "bottom",
+): string | undefined {
+  let winner: string | undefined;
+  let best: readonly [number, number, number, number, number] = [-1, -1, -1, -1, -1];
+
+  const inlineVal = element.style.getPropertyValue(property).trim();
+
+  if (inlineVal !== "") {
+    const important = element.style.getPropertyPriority(property) === "important" ? 1 : 0;
+    winner = inlineVal;
+    best = [important, 1_000_000, 0, 0, Number.MAX_SAFE_INTEGER];
+  }
+
+  for (const entry of rules) {
+    const value = entry.style.getPropertyValue(property).trim();
+
+    if (value === "") continue;
+    const important = entry.style.getPropertyPriority(property) === "important" ? 1 : 0;
+
+    for (const part of entry.selectorText.split(",")) {
+      const selector = part.trim();
+
+      if (selector === "") continue;
+
+      let matched = false;
+
+      try {
+        matched = element.matches(selector);
+      } catch {
+        matched = false;
+      }
+
+      if (!matched) continue;
+      const [ids, classes, tags] = selectorSpecificity(selector);
+      const weight = [important, ids, classes, tags, entry.order] as const;
+
+      if (compareWeight(weight, best) >= 0) {
+        best = weight;
+        winner = value;
+      }
+    }
+  }
+
+  return winner;
+}
+
 function presetHeightFor(viewportWidth: number): number {
   const preset = snapshotViewportPresets.find((item) => item.width === viewportWidth);
 
@@ -2263,6 +2430,16 @@ const measureSandbox = Effect.fn("snapshot.measure")(function* (
             if (decoded !== undefined) bgAssets.set(uri, decoded);
           }
 
+          const indexedRules: IndexedStyleRule[] = [];
+
+          for (const sheet of Array.from(sandboxDoc.styleSheets)) {
+            try {
+              collectStyleRules(sheet.cssRules, sandboxWin, indexedRules);
+            } catch {
+              // Ignore inaccessible stylesheets.
+            }
+          }
+
           let maxBottom = 0;
 
           function collectChildren(container: Node, parentStyle: SnapshotStyle): SnapshotNode[] {
@@ -2317,7 +2494,22 @@ const measureSandbox = Effect.fn("snapshot.measure")(function* (
             const computed = sandboxWin.getComputedStyle(node);
 
             if (computed.display === "none") return [];
-            const style = readComputedStyle(computed);
+            const authoredWidth = authoredCssProperty(node, indexedRules, "width");
+            const authoredHeight = authoredCssProperty(node, indexedRules, "height");
+            const authoredLeft = authoredCssProperty(node, indexedRules, "left");
+            const authoredRight = authoredCssProperty(node, indexedRules, "right");
+            const authoredTop = authoredCssProperty(node, indexedRules, "top");
+            const authoredBottom = authoredCssProperty(node, indexedRules, "bottom");
+
+            const style: SnapshotStyle = {
+              ...readComputedStyle(computed),
+              ...(authoredWidth !== undefined && { authoredWidth }),
+              ...(authoredHeight !== undefined && { authoredHeight }),
+              ...(authoredLeft !== undefined && { authoredLeft }),
+              ...(authoredRight !== undefined && { authoredRight }),
+              ...(authoredTop !== undefined && { authoredTop }),
+              ...(authoredBottom !== undefined && { authoredBottom }),
+            };
 
             if (computed.display === "contents") return collectChildren(node, style);
 

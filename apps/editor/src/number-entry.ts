@@ -141,3 +141,58 @@ export function readNumber(text: string, entry: NumberEntry = {}): number | unde
 export function wrapDegrees(value: number): number {
   return ((value % 360) + 360) % 360;
 }
+
+/** Value shown in a W or H field: either fixed pixels or a relative percentage of the parent. */
+export type SizeFieldValue =
+  | { readonly kind: "fixed"; readonly value: number }
+  | { readonly kind: "relative"; readonly percent: number };
+
+/**
+ * Parse a width or height field entry into either a fixed pixel length or a relative percentage.
+ *
+ * Any `%` switches to relative percentage mode (clamped at 0%). Plain numbers and `px` values
+ * switch to fixed pixels (clamped at 1 px). Leading `+`, `*`, or `/` keeps the current mode.
+ */
+export function readSizeInput(
+  text: string,
+  current: SizeFieldValue | undefined,
+): SizeFieldValue | undefined {
+  const trimmed = text.trim();
+
+  if (trimmed === "" || trimmed.length > 256) return undefined;
+
+  if (trimmed.includes("%")) {
+    if (/(?:px|deg|°)/i.test(trimmed)) return undefined;
+    const normalized = trimmed.replace(/\)\s*%/g, ")");
+
+    const percent = readNumber(normalized, {
+      percentage: true,
+      current: current?.kind === "relative" ? current.percent : undefined,
+      min: 0,
+      decimals: 2,
+    });
+
+    return percent === undefined ? undefined : { kind: "relative", percent };
+  }
+
+  const startsRelativeOp = /^[+*/]/.test(trimmed);
+
+  if (startsRelativeOp && current?.kind === "relative" && !/px/i.test(trimmed)) {
+    const percent = readNumber(trimmed, {
+      current: current.percent,
+      min: 0,
+      decimals: 2,
+    });
+
+    return percent === undefined ? undefined : { kind: "relative", percent };
+  }
+
+  const value = readNumber(trimmed, {
+    unit: "px",
+    current: current?.kind === "fixed" ? current.value : undefined,
+    min: 1,
+    decimals: 2,
+  });
+
+  return value === undefined ? undefined : { kind: "fixed", value };
+}

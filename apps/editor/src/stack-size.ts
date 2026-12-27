@@ -11,14 +11,22 @@ import {
 import type { Side } from "./fit-frame.ts";
 import type { Scene } from "./geometry.ts";
 
-function fits(stack: Layer, side: Side) {
-  return stack[side === "width" ? "widthSizing" : "heightSizing"]?.mode === "hug";
+function fits(stack: Layer, side: Side, patch?: Patch) {
+  const field = side === "width" ? "widthSizing" : "heightSizing";
+
+  return (patch?.[field] ?? stack[field])?.mode === "hug";
 }
 
 function fills(layer: Layer, patch: Patch | undefined, side: Side) {
   const field = side === "width" ? "widthSizing" : "heightSizing";
 
   return (patch?.[field] ?? layer[field])?.mode === "fill";
+}
+
+function isRelative(layer: Layer, patch: Patch | undefined, side: Side) {
+  const field = side === "width" ? "widthSizing" : "heightSizing";
+
+  return (patch?.[field] ?? layer[field])?.mode === "relative";
 }
 
 function flowing(scene: Scene, stack: Layer) {
@@ -32,16 +40,19 @@ function stayPut(child: Layer, edited: Patch | undefined): Patch | undefined {
   if (child.pins == null) return undefined;
 
   const box: Patch = {
-    ...(!fills(child, edited, "width") && { x: child.x, width: child.width }),
-    ...(!fills(child, edited, "height") && { y: child.y, height: child.height }),
+    ...(!fills(child, edited, "width") &&
+      !isRelative(child, edited, "width") && { x: child.x, width: child.width }),
+    ...(!fills(child, edited, "height") &&
+      !isRelative(child, edited, "height") && { y: child.y, height: child.height }),
   };
 
   return { ...box, ...edited };
 }
 
 /**
- * A stack that fits its children has no room to share with a child that fills it. Fix the side that
- * would close up at its current size, as Paper does. The scene must hold measured sizes.
+ * A stack that fits its children has no room to share with a child that fills it or sizes
+ * relative to it. Fix the side that would close up at its current size, as Paper does.
+ * The scene must hold measured sizes.
  */
 export function holdFilledStacks(scene: Scene, edits: ReadonlyMap<LayerId, Patch>) {
   const result = new Map(edits);
@@ -51,32 +62,76 @@ export function holdFilledStacks(scene: Scene, edits: ReadonlyMap<LayerId, Patch
     const stack = id == null ? undefined : scene.byId.get(id);
 
     if (stack === undefined || stack.layout?.direction === "grid") continue;
+    const stackEdit = result.get(stack.id);
     const main = axis(stack) === "row" ? "width" : "height";
+    const allChildren = (scene.children.get(stack.id) ?? []).filter((child) => !child.hidden);
     const children = axis(stack) === undefined ? [] : flowing(scene, stack);
 
-    if (children.length === 0) continue;
+    if (allChildren.length === 0) continue;
 
     const held = (side: Side) =>
-      fits(stack, side) &&
-      (side === main
-        ? children.some((child) => fills(child, edits.get(child.id), side))
-        : children.every((child) => fills(child, edits.get(child.id), side)));
+      fits(stack, side, stackEdit) &&
+      (allChildren.some((child) => isRelative(child, edits.get(child.id), side)) ||
+        (children.length > 0 &&
+          (side === main
+            ? children.some((child) => fills(child, edits.get(child.id), side))
+            : children.every((child) => fills(child, edits.get(child.id), side)))));
 
     const width = held("width") ? stack.width : undefined;
     const height = held("height") ? stack.height : undefined;
 
     if (width === undefined && height === undefined) continue;
-    result.set(stack.id, { ...result.get(stack.id), ...fixedDimensions(stack, width, height) });
+    result.set(stack.id, { ...stackEdit, ...fixedDimensions(stack, width, height) });
 
     for (const { id: childId } of scene.children.get(stack.id) ?? []) {
       const child = scene.byId.get(childId);
-      const patch = child && stayPut(child, edits.get(childId));
+      const patch = child && stayPut(child, result.get(childId));
 
       if (patch !== undefined) result.set(childId, patch);
     }
   }
 
   return result;
+}
+
+/**
+ * When a parent switches to Fit content on an axis, freeze its children's Relative sides on
+ * that axis to Fixed at their current measured sizes.
+ */
+function freezeRelativeChildren(scene: Scene, edits: ReadonlyMap<LayerId, Patch>) {
+  const result = new Map(edits);
+
+  for (const [id, patch] of edits) {
+    const hugWidth = patch.widthSizing?.mode === "hug";
+    const hugHeight = patch.heightSizing?.mode === "hug";
+
+    if (!hugWidth && !hugHeight) continue;
+
+    for (const child of scene.children.get(id) ?? []) {
+      const measured = scene.byId.get(child.id) ?? child;
+      const existing = result.get(child.id);
+      const freezeW = hugWidth && isRelative(measured, existing, "width");
+      const freezeH = hugHeight && isRelative(measured, existing, "height");
+
+      if (!freezeW && !freezeH) continue;
+
+      result.set(child.id, {
+        ...existing,
+        ...fixedDimensions(
+          measured,
+          freezeW ? measured.width : undefined,
+          freezeH ? measured.height : undefined,
+        ),
+      });
+    }
+  }
+
+  return result;
+}
+
+/** Keep parent Fit sizing and child Fill/Relative sizing consistent in one atomic edit. */
+export function settleSizingEdits(scene: Scene, edits: ReadonlyMap<LayerId, Patch>) {
+  return holdFilledStacks(scene, freezeRelativeChildren(scene, edits));
 }
 
 function fittedStacks(sheet: Sheet) {

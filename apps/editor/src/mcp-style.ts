@@ -13,6 +13,7 @@ export { InvalidStyle } from "@draftroom/core";
 export function stylePatch(
   layer: Layer,
   styles: Parameters<typeof patchStyles>[1],
+  parent?: Layer,
 ): Effect.Effect<Patch, InvalidStyle> {
-  return patchStyles(layer, styles, importColor);
+  return patchStyles(layer, styles, importColor, parent);
 }

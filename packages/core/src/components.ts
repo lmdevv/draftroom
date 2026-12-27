@@ -27,6 +27,7 @@ import { visibleOutline } from "./outline.ts";
 import type { DesignFile } from "./pages.ts";
 import { visibleStroke } from "./paints.ts";
 import { typographyOf } from "./typography.ts";
+import { freezeFill } from "./resize.ts";
 
 type Selection = NonNullable<Layer["variantProps"]>;
 
@@ -1029,7 +1030,7 @@ function cloneInstance(
     if (result.length === 0) {
       ids.set(layer.id, instance.id);
 
-      const root = {
+      const base = {
         ...Struct.omit(ordinaryLayer(layer), ["pins", "gridCell"]),
         ...Struct.pick(instance, [
           "id",
@@ -1047,6 +1048,12 @@ function cloneInstance(
         ]),
         ...(hasOverrides && { overrides }),
       };
+
+      const root =
+        base.parent === null &&
+        (base.widthSizing?.mode === "relative" || base.heightSizing?.mode === "relative")
+          ? { ...base, ...freezeFill(base) }
+          : base;
 
       result.push(resolve(root, overrides[main.id]));
       continue;
@@ -1477,7 +1484,14 @@ function edit(file: DesignFile, command: ComponentCommand): DesignFile | undefin
 
     if (command.kind === "instantiate") {
       const { x, y, parent } = command;
-      const frame = Struct.omit(ordinaryLayer(source), ["pins", "gridCell"]);
+      const sourceFrame = Struct.omit(ordinaryLayer(source), ["pins", "gridCell"]);
+
+      const frame =
+        parent === null &&
+        (sourceFrame.widthSizing?.mode === "relative" ||
+          sourceFrame.heightSizing?.mode === "relative")
+          ? { ...sourceFrame, ...freezeFill(sourceFrame) }
+          : sourceFrame;
 
       return append(file, [
         {

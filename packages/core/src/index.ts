@@ -60,7 +60,21 @@ export { VectorPath, type Anchor } from "./path.ts";
 
 export { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 
-export { constrained, fixedDimensions, freezeFill } from "./resize.ts";
+export {
+  constrained,
+  fixedDimensions,
+  fixedSizing,
+  formatPercent,
+  formatSignedPercent,
+  freezeFill,
+  parentContentBox,
+  relativePercent,
+  relativeSizing,
+  roundHalf,
+  scalePinInsets,
+  sizingLimits,
+  sizingWithMode,
+} from "./resize.ts";
 
 export { importTokens, exportTokens } from "./token-file.ts";
 
@@ -381,6 +395,8 @@ export {
   editableRoots,
   Layer,
   LayerId,
+  type LayerSizing,
+  type SizingMode,
   maxGuideCount,
   type LayoutGuide,
   type Sheet,
@@ -717,6 +733,7 @@ export type Command =
       readonly id: LayerId;
       readonly patch: Patch;
       readonly children: readonly LayerId[];
+      readonly childEdits?: ReadonlyMap<LayerId, Patch>;
     }
   | { readonly kind: "insert"; readonly id: LayerId; readonly before: LayerId | null }
   | { readonly kind: "add"; readonly layers: readonly Layer[]; readonly before?: LayerId | null }
@@ -955,7 +972,7 @@ function sortBranches(layers: readonly Layer[], order: readonly LayerId[]): read
 }
 
 function stack(doc: Sheet, command: Extract<Command, { kind: "stack" }>): Sheet {
-  const { id, patch, children } = command;
+  const { id, patch, children, childEdits } = command;
   const frame = doc.layers.find((layer) => layer.id === id);
 
   if (frame?.kind !== "Frame" || frame.locked || frame.hidden) return doc;
@@ -963,10 +980,12 @@ function stack(doc: Sheet, command: Extract<Command, { kind: "stack" }>): Sheet 
 
   const layers = doc.layers.map((layer) => {
     if (layer.id === id) return { ...layer, ...patch };
+    const extra = childEdits?.get(layer.id);
 
-    return layer.parent === id && listed.has(layer.id) && !layer.locked
-      ? { ...layer, pins: null }
-      : layer;
+    if (layer.parent === id && listed.has(layer.id) && !layer.locked)
+      return extra === undefined ? { ...layer, pins: null } : { ...layer, ...extra, pins: null };
+
+    return extra === undefined ? layer : { ...layer, ...extra };
   });
 
   // Locked children keep their pins and their place in the order.

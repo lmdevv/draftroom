@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import type { DesignFile, LayerId } from "@draftroom/core";
+import type { DesignFile, Layer, LayerId } from "@draftroom/core";
 import { importHtml } from "./import-html.ts";
 import { failedImagesText, resolveHtmlRemoteImages } from "./import-remote-images.ts";
 import { reject } from "./mcp-pages.ts";
@@ -12,9 +12,14 @@ export const importMcpHtml = Effect.fn("mcp.importHtml")(function* (
   html: string,
   fresh: () => LayerId,
   file: DesignFile,
+  parent?: Layer,
 ) {
   const images = yield* resolveHtmlRemoteImages(html, imageDeadlineMs);
-  const imported = yield* importHtml(html, { x: 0, y: 0 }, fresh, file, { images });
+
+  const imported = yield* importHtml(html, { x: 0, y: 0 }, fresh, file, {
+    images,
+    ...(parent !== undefined && { parent }),
+  });
 
   if (imported.skipped) return yield* reject("Unsupported markup");
 

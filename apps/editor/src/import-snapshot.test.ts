@@ -639,4 +639,128 @@ describe("convertSnapshotDocument", () => {
     expect(byName.get("RowLast")?.layout?.align).toBe("last baseline");
     expect(byName.get("ColBaseline")?.layout?.align).toBe("start");
   });
+
+  it("imports authored CSS percentage widths and heights as relative sizing", () => {
+    const pctCard: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "PctCard",
+      rect: { x: 20, y: 20, width: 130, height: 67 },
+      style: makeStyle({
+        backgroundColor: "rgb(50, 100, 200)",
+        authoredWidth: "50%",
+        authoredHeight: "33.5%",
+      }),
+      children: [],
+    };
+
+    const row: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "Row",
+      rect: { x: 0, y: 0, width: 300, height: 200 },
+      style: makeStyle({
+        display: "flex",
+        flexDirection: "row",
+        paddingLeft: "20px",
+        paddingRight: "20px",
+      }),
+      children: [pctCard],
+    };
+
+    const freeChild: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "FreeChild",
+      rect: { x: 0, y: 0, width: 150, height: 80 },
+      style: makeStyle({
+        backgroundColor: "rgb(200, 80, 50)",
+        authoredWidth: "50%",
+      }),
+      children: [],
+    };
+
+    const snapshot: SnapshotDocument = {
+      title: "Relative",
+      viewportWidth: 300,
+      contentHeight: 200,
+      htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+      htmlBackgroundImage: "none",
+      omissions: [],
+      body: {
+        kind: "element",
+        tagName: "BODY",
+        name: undefined,
+        rect: { x: 0, y: 0, width: 300, height: 200 },
+        style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
+        children: [row, freeChild],
+      },
+    };
+
+    const result = Effect.runSync(
+      convertSnapshotDocument(snapshot, { viewportWidth: 300, origin: { x: 0, y: 0 } }, freshIds()),
+    );
+
+    const byName = new Map(result.layers.map((layer) => [layer.name, layer]));
+    expect(byName.get("PctCard")?.widthSizing).toEqual({
+      mode: "relative",
+      percent: 50,
+      min: null,
+      max: null,
+    });
+    expect(byName.get("PctCard")?.heightSizing).toEqual({
+      mode: "relative",
+      percent: 33.5,
+      min: null,
+      max: null,
+    });
+    expect(byName.get("FreeChild")?.widthSizing).toEqual({
+      mode: "relative",
+      percent: 50,
+      min: null,
+      max: null,
+    });
+  });
+
+  it("imports percentage left/right and top/bottom insets as proportional scale pins", () => {
+    const stretched: SnapshotNode = {
+      kind: "element",
+      tagName: "DIV",
+      name: "ScaleCard",
+      rect: { x: 20, y: 32, width: 60, height: 48 },
+      style: makeStyle({
+        position: "absolute",
+        authoredLeft: "10%",
+        authoredRight: "60%",
+        authoredTop: "20%",
+        authoredBottom: "50%",
+        backgroundColor: "rgb(59, 130, 246)",
+      }),
+      children: [],
+    };
+
+    const snapshot: SnapshotDocument = {
+      title: "ScalePins",
+      viewportWidth: 200,
+      contentHeight: 160,
+      htmlBackgroundColor: "rgba(0, 0, 0, 0)",
+      htmlBackgroundImage: "none",
+      omissions: [],
+      body: {
+        kind: "element",
+        tagName: "BODY",
+        name: undefined,
+        rect: { x: 0, y: 0, width: 200, height: 160 },
+        style: makeStyle({ backgroundColor: "rgb(255, 255, 255)" }),
+        children: [stretched],
+      },
+    };
+
+    const result = Effect.runSync(
+      convertSnapshotDocument(snapshot, { viewportWidth: 200, origin: { x: 0, y: 0 } }, freshIds()),
+    );
+
+    const byName = new Map(result.layers.map((layer) => [layer.name, layer]));
+    expect(byName.get("ScaleCard")?.pins).toEqual({ horizontal: "scale", vertical: "scale" });
+  });
 });

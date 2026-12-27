@@ -305,15 +305,34 @@ export function addAutoLayout(scene: Scene, frame: Layer): Command | null {
       ? even
       : { ...even, paddingSides: { right: inline, bottom: block, left: inline } };
 
+  const hugWidth = direction === "row";
+  const childEdits = new Map<LayerId, Patch>();
+
+  for (const child of scene.children.get(frame.id) ?? []) {
+    const measured = scene.byId.get(child.id) ?? child;
+    const freezeW = hugWidth && measured.widthSizing?.mode === "relative";
+    const freezeH = measured.heightSizing?.mode === "relative";
+
+    if (freezeW || freezeH) {
+      childEdits.set(
+        child.id,
+        fixedDimensions(
+          measured,
+          freezeW ? measured.width : undefined,
+          freezeH ? measured.height : undefined,
+        ),
+      );
+    }
+  }
+
   return {
     kind: "stack",
     id: frame.id,
     children: along(children, direction).map((child) => child.id),
+    ...(childEdits.size > 0 && { childEdits }),
     patch: {
       layout,
-      ...(direction === "row"
-        ? { widthSizing: hug }
-        : fixedDimensions(frame, inline * 2 + widest, undefined)),
+      ...(hugWidth ? { widthSizing: hug } : fixedDimensions(frame, inline * 2 + widest, undefined)),
       heightSizing: hug,
     },
   };

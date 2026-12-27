@@ -410,18 +410,28 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       const replace = mode === "replace";
 
       if (!replace && target.kind !== "Frame") return yield* reject("Expected a frame");
-      const branch = yield* importMcpHtml(html, fresh, file);
+
+      const host = replace
+        ? target.parent === null
+          ? undefined
+          : sheet.layers.find((item) => item.id === target.parent)
+        : target;
+
+      const branch = yield* importMcpHtml(html, fresh, file, host);
       const [first, ...children] = branch.layers;
 
       const root = first.id;
 
+      const nextParent = replace ? target.parent : target.id;
+      const explicitPin = nextParent !== null && first.pins != null;
+
       const layers = [
         {
           ...first,
-          parent: replace ? target.parent : target.id,
-          pins: replace ? (target.pins ?? null) : null,
-          x: replace ? target.x : 0,
-          y: replace ? target.y : 0,
+          parent: nextParent,
+          pins: explicitPin ? first.pins : replace ? (target.pins ?? null) : null,
+          x: explicitPin ? first.x : replace ? target.x : 0,
+          y: explicitPin ? first.y : replace ? target.y : 0,
         },
         ...children,
       ];
@@ -460,17 +470,27 @@ const planLayers = Effect.fn("mcp.planLayers")(function* (
       }
 
       return changes(edits);
-    case "update_styles":
+    case "update_styles": {
+      const byId = new Map(sheet.layers.map((item) => [item.id, item]));
+
       for (const { nodeIds, styles } of call.arguments.updates) {
         for (const id of nodeIds) {
           const layer = yield* lookup(id);
           const previous = edits.get(id);
-          const patch = yield* stylePatch({ ...layer, ...previous }, styles);
+          const parentLayer = layer.parent === null ? undefined : byId.get(layer.parent);
+          const parentEdit = layer.parent === null ? undefined : edits.get(layer.parent);
+
+          const effectiveParent =
+            parentLayer === undefined ? undefined : { ...parentLayer, ...parentEdit };
+
+          const patch = yield* stylePatch({ ...layer, ...previous }, styles, effectiveParent);
           edits.set(id, { ...previous, ...patch });
         }
       }
 
       return changes(edits);
+    }
+
     case "set_exports":
       for (const { nodeIds, exports } of call.arguments.updates) {
         for (const id of nodeIds) {

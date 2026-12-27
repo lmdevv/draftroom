@@ -1,4 +1,4 @@
-import type { Layer, LayerId, Patch } from "@draftroom/core";
+import { sizingWithMode, type Layer, type LayerId, type Patch } from "@draftroom/core";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
 import { fitFrame, type Side } from "./fit-frame.ts";
 
@@ -15,7 +15,7 @@ export function canResize(scene: Scene, layer: Layer, action: ResizeAction) {
 }
 
 function sizing(mode: "hug" | "fill", limits: Layer["widthSizing"]) {
-  return { mode, min: limits?.min ?? null, max: limits?.max ?? null };
+  return sizingWithMode(limits, mode);
 }
 
 /** Use live sizing where the browser can measure intrinsic content. */
@@ -44,17 +44,31 @@ export function resizeEdits(
     const across = side !== "height";
     const down = side !== "width";
 
+    const clearHorizontalScale = across && mode === "fill" && layer.pins?.horizontal === "scale";
+    const clearVerticalScale = down && mode === "fill" && layer.pins?.vertical === "scale";
+
     const settled =
-      (!across || (layer.widthSizing?.mode === mode && !(align && layer.x !== 0))) &&
-      (!down || (layer.heightSizing?.mode === mode && !(align && layer.y !== 0)));
+      (!across ||
+        (layer.widthSizing?.mode === mode && !(align && layer.x !== 0) && !clearHorizontalScale)) &&
+      (!down ||
+        (layer.heightSizing?.mode === mode && !(align && layer.y !== 0) && !clearVerticalScale));
 
     if (settled) continue;
+
+    const nextPins =
+      layer.pins != null && (clearHorizontalScale || clearVerticalScale)
+        ? {
+            horizontal: clearHorizontalScale ? ("start" as const) : layer.pins.horizontal,
+            vertical: clearVerticalScale ? ("start" as const) : layer.pins.vertical,
+          }
+        : undefined;
 
     edits.set(layer.id, {
       ...(across && { widthSizing: sizing(mode, layer.widthSizing) }),
       ...(down && { heightSizing: sizing(mode, layer.heightSizing) }),
       ...(align && across && { x: 0 }),
       ...(align && down && { y: 0 }),
+      ...(nextPins !== undefined && { pins: nextPins }),
     });
   }
 

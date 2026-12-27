@@ -181,7 +181,11 @@ export function placeBranches(
   const roots = layers.filter((layer) => layer.parent === null);
   const { parent, before, delta } = placement(scene, selection, roots, view);
 
+  // The new parent resolves fill and percentages against another box, except beside a sibling.
+  const beside = selection.at(-1)?.parent === parent;
+
   const copied = copyLayers(layers, fresh, (root) => ({
+    ...((parent === null || !beside) && freezeFill(root)),
     x: root.x + delta.x,
     y: root.y + delta.y,
     parent,

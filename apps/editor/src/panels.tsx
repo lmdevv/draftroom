@@ -43,11 +43,13 @@ import {
 } from "lucide-react";
 import {
   activePage,
+  fixedDimensions,
   formatFilterCss,
   isBaselineAlign,
   isBreakpointArtboard,
   setLayoutAlign,
   setLayoutDirection,
+  sizingLimits,
   typographyOf,
   type BasicAlign,
   type DesignFile,
@@ -57,7 +59,9 @@ import {
   type Layer,
   type LayerId,
   type LayerOrder,
+  type LayerSizing,
   type RowAlign,
+  type SizingMode,
 } from "@draftroom/core";
 import { BreakpointControls } from "./breakpoint-controls.tsx";
 import { NumberInput } from "./number-input.tsx";
@@ -87,7 +91,15 @@ import { ArrangeControls, type ArrangeControlsProps } from "./arrange-controls.t
 import { ExportControls, type ExportControlsProps } from "./export-controls.tsx";
 import { TransformControls } from "./transform-controls.tsx";
 import { TypographyControls } from "./typography-controls.tsx";
-import { MetricInput, NumberField, SelectField, update, type Choice } from "./inspector-fields.tsx";
+import {
+  MetricInput,
+  NumberField,
+  SelectField,
+  SizeInput,
+  update,
+  type Choice,
+} from "./inspector-fields.tsx";
+import type { SizeFieldValue } from "./number-entry.ts";
 import { session } from "./session.ts";
 import { isNudgeDistance, type NudgeSettings } from "./nudge.ts";
 
@@ -416,20 +428,17 @@ type LayerPins = NonNullable<Layer["pins"]>;
 
 type Pin = LayerPins["horizontal"];
 
-type LayerSizing = NonNullable<Layer["widthSizing"]>;
-
-export type SizingMode = LayerSizing["mode"];
+export type { SizingMode };
 
 type PositionMode = "flow" | "absolute";
 
 const defaultPins: LayerPins = { horizontal: "start", vertical: "start" };
 
-const defaultSizing: LayerSizing = { mode: "fixed", min: null, max: null };
-
 const allSizingOptions: readonly Choice<SizingMode>[] = [
   { value: "fixed", label: "Fixed" },
-  { value: "hug", label: "Hug" },
   { value: "fill", label: "Fill" },
+  { value: "relative", label: "Relative" },
+  { value: "hug", label: "Fit" },
 ];
 
 function sizingOptions(canHug: boolean, canFill: boolean): readonly Choice<SizingMode>[] {
@@ -437,11 +446,11 @@ function sizingOptions(canHug: boolean, canFill: boolean): readonly Choice<Sizin
     (option) =>
       option.value === "fixed" ||
       (option.value === "hug" && canHug) ||
-      (option.value === "fill" && canFill),
+      ((option.value === "fill" || option.value === "relative") && canFill),
   );
 }
 
-/** Stored hug/fill modes fall back to fixed whenever the layer cannot use them. */
+/** Stored hug/fill/relative modes fall back to fixed whenever the layer cannot use them. */
 function effectiveSizingMode(
   sizing: LayerSizing | undefined,
   canHug: boolean,
@@ -449,7 +458,8 @@ function effectiveSizingMode(
 ): SizingMode {
   const mode = sizing?.mode ?? "fixed";
 
-  if ((mode === "hug" && !canHug) || (mode === "fill" && !canFill)) return "fixed";
+  if ((mode === "hug" && !canHug) || ((mode === "fill" || mode === "relative") && !canFill))
+    return "fixed";
 
   return mode;
 }
@@ -461,6 +471,12 @@ const canFill = (layer: Layer) => layer.parent !== null;
 const modeFor = (layer: Layer, field: "widthSizing" | "heightSizing") =>
   effectiveSizingMode(layer[field], canHug(layer), canFill(layer));
 
+const sizeEditable = (layer: Layer, field: "widthSizing" | "heightSizing") => {
+  const mode = modeFor(layer, field);
+
+  return mode === "fixed" || mode === "relative";
+};
+
 const positionOptions: readonly Choice<PositionMode>[] = [
   { value: "flow", label: "Flow" },
   { value: "absolute", label: "Absolute" },
@@ -468,16 +484,18 @@ const positionOptions: readonly Choice<PositionMode>[] = [
 
 const horizontalPinOptions: readonly Choice<Pin>[] = [
   { value: "start", label: "Left" },
-  { value: "center", label: "Center" },
   { value: "end", label: "Right" },
-  { value: "stretch", label: "Left & right" },
+  { value: "stretch", label: "Left + Right" },
+  { value: "center", label: "Center" },
+  { value: "scale", label: "Stretch" },
 ];
 
 const verticalPinOptions: readonly Choice<Pin>[] = [
   { value: "start", label: "Top" },
-  { value: "center", label: "Center" },
   { value: "end", label: "Bottom" },
-  { value: "stretch", label: "Top & bottom" },
+  { value: "stretch", label: "Top + Bottom" },
+  { value: "center", label: "Center" },
+  { value: "scale", label: "Stretch" },
 ];
 
 const starterLayout: FrameLayout = {
@@ -803,7 +821,7 @@ function SizeLimits({ layers }: { layers: readonly Layer[] }) {
         other={opposite}
         onCommit={(next) =>
           editLayers(layers, (layer) => ({
-            [field]: { ...defaultSizing, ...layer[field], [bound]: next },
+            [field]: sizingLimits(layer[field], { [bound]: next }),
           }))
         }
       />
@@ -916,6 +934,12 @@ type Details = {
     field: "widthSizing" | "heightSizing",
     mode: SizingMode,
   ) => void;
+  setSize: (
+    layers: readonly Layer[],
+    field: "width" | "height",
+    next: SizeFieldValue,
+    merge?: string,
+  ) => void;
   group: (() => void) | undefined;
   ungroup: (() => void) | undefined;
   wrap: ((mode: "frame" | "flex") => void) | undefined;
@@ -954,6 +978,7 @@ export function Inspector({
   remove,
   setAbsolute,
   setSizing,
+  setSize,
   group,
   ungroup,
   wrap,
@@ -1333,7 +1358,7 @@ export function Inspector({
       layers.filter(
         (layer) =>
           (mode !== "hug" || canHug(layer)) &&
-          (mode !== "fill" || canFill(layer)) &&
+          ((mode !== "fill" && mode !== "relative") || canFill(layer)) &&
           modeFor(layer, field) !== mode,
       ),
       field,
@@ -1470,17 +1495,21 @@ export function Inspector({
               layers={rendered.filter(isPositioned)}
               nudge={nudge.steps}
             />
-            <MetricInput
+            <SizeInput
               label="W"
               field="width"
+              scene={scene}
               nudge={nudge.steps}
-              layers={rendered.filter((layer) => modeFor(layer, "widthSizing") === "fixed")}
+              layers={rendered.filter((layer) => sizeEditable(layer, "widthSizing"))}
+              onCommit={setSize}
             />
-            <MetricInput
+            <SizeInput
               label="H"
               field="height"
+              scene={scene}
               nudge={nudge.steps}
-              layers={rendered.filter((layer) => modeFor(layer, "heightSizing") === "fixed")}
+              layers={rendered.filter((layer) => sizeEditable(layer, "heightSizing"))}
+              onCommit={setSize}
             />
             <SelectField
               label="Width sizing"
@@ -1504,9 +1533,21 @@ export function Inspector({
                   value={shared(pinned, (layer) => (layer.pins ?? defaultPins).horizontal)}
                   options={horizontalPinOptions}
                   onChange={(horizontal) =>
-                    editLayers(pinned, (layer) => ({
-                      pins: { ...defaultPins, ...layer.pins, horizontal },
-                    }))
+                    editLayers(pinned, (layer) => {
+                      const measured = scene.byId.get(layer.id) ?? layer;
+
+                      const freeze =
+                        horizontal === "scale" &&
+                        (layer.widthSizing?.mode === "fill" ||
+                          layer.widthSizing?.mode === "relative")
+                          ? fixedDimensions(layer, measured.width, undefined)
+                          : undefined;
+
+                      return {
+                        ...freeze,
+                        pins: { ...defaultPins, ...layer.pins, horizontal },
+                      };
+                    })
                   }
                 />
                 <SelectField
@@ -1514,9 +1555,21 @@ export function Inspector({
                   value={shared(pinned, (layer) => (layer.pins ?? defaultPins).vertical)}
                   options={verticalPinOptions}
                   onChange={(vertical) =>
-                    editLayers(pinned, (layer) => ({
-                      pins: { ...defaultPins, ...layer.pins, vertical },
-                    }))
+                    editLayers(pinned, (layer) => {
+                      const measured = scene.byId.get(layer.id) ?? layer;
+
+                      const freeze =
+                        vertical === "scale" &&
+                        (layer.heightSizing?.mode === "fill" ||
+                          layer.heightSizing?.mode === "relative")
+                          ? fixedDimensions(layer, undefined, measured.height)
+                          : undefined;
+
+                      return {
+                        ...freeze,
+                        pins: { ...defaultPins, ...layer.pins, vertical },
+                      };
+                    })
                   }
                 />
               </>
