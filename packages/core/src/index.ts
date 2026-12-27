@@ -557,9 +557,20 @@ export {
 export {
   CommentThreadNotFound,
   getCommentThread,
+  listCommentThreadAuthors,
   listCommentThreads,
   UNTRUSTED_COMMENT_NOTICE,
 } from "./mcp-comments.ts";
+
+export { getGuide, GuideTopic } from "./mcp-guides.ts";
+
+export {
+  extractFillImage,
+  FillImageLayerNotFound,
+  NoImageFill,
+  type ExtractedFillImage,
+  type FillImageMimeType,
+} from "./mcp-fill-image.ts";
 
 export {
   defaultDisplayNameFromEmail,
@@ -599,6 +610,8 @@ export {
   describeMcpToolSpec,
   EditCall,
   editTools,
+  ExportFormat,
+  ExportMimeType,
   FileCall,
   FileId,
   fileTools,
@@ -614,6 +627,7 @@ export {
   Query,
   ReadCall,
   Reply,
+  ReplyAttachment,
   sanitizeClientField,
   ToolCall,
   toolResult,

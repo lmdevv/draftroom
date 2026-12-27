@@ -68,6 +68,7 @@ export const HostToRelayMessage = Schema.TaggedUnion({
     isError: Schema.Boolean,
     data: Schema.JsonObject,
     attachment: Schema.optionalKey(Reply.fields.attachment),
+    attachments: Schema.optionalKey(Reply.fields.attachments),
   },
   Pong: {},
 });

@@ -132,7 +132,11 @@ const attempt = (name: string, args: Schema.Json) =>
 
 const read = Effect.fnUntraced(function* (name: string, args: Schema.Json) {
   const call = yield* decodeRead({ name, arguments: args });
-  assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
+  assert(
+    call.name !== "list_comment_threads" &&
+      call.name !== "get_comment_thread" &&
+      call.name !== "list_comment_thread_authors",
+  );
 
   return yield* executeServerReadTool(call, yield* fixture);
 });
@@ -227,7 +231,11 @@ describe("remote edits after the room normalizes them", () => {
           arguments: { nodeIds: ["pill", "copy"] },
         });
 
-        assert(readCall.name !== "list_comment_threads" && readCall.name !== "get_comment_thread");
+        assert(
+          readCall.name !== "list_comment_threads" &&
+            readCall.name !== "get_comment_thread" &&
+            readCall.name !== "list_comment_thread_authors",
+        );
         const nodeInfo = yield* executeServerReadTool(readCall, current);
 
         return { design: current, info: nodeInfo };
@@ -337,7 +345,11 @@ describe("remote calls that need a browser", () => {
     const info = await Effect.runPromise(
       Effect.gen(function* () {
         const call = yield* decodeRead({ name: "get_node_info", arguments: { nodeIds: ["pill"] } });
-        assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
+        assert(
+          call.name !== "list_comment_threads" &&
+            call.name !== "get_comment_thread" &&
+            call.name !== "list_comment_thread_authors",
+        );
 
         return yield* executeServerReadTool(call, updated);
       }),
@@ -361,7 +373,11 @@ describe("remote calls that need a browser", () => {
           },
         });
 
-        assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
+        assert(
+          call.name !== "list_comment_threads" &&
+            call.name !== "get_comment_thread" &&
+            call.name !== "list_comment_thread_authors",
+        );
 
         return yield* executeServerReadTool(call, updated);
       }),
@@ -390,7 +406,11 @@ describe("remote calls that need a browser", () => {
       args: Schema.Json,
     ) {
       const call = yield* decodeRead({ name, arguments: args });
-      assert(call.name !== "list_comment_threads" && call.name !== "get_comment_thread");
+      assert(
+        call.name !== "list_comment_threads" &&
+          call.name !== "get_comment_thread" &&
+          call.name !== "list_comment_thread_authors",
+      );
 
       return yield* executeServerReadTool(call, design);
     });

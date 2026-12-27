@@ -145,3 +145,46 @@ export function fontFamilyInfo(
 
   return { family: requested, source: "missing", faces: [], localFontsChecked };
 }
+
+type FontFamilyLookupError = {
+  readonly code: "FontNotFound";
+  readonly message: string;
+};
+
+type FontFamilyBatchInfo = {
+  readonly fontsPerFamily: Record<string, FontFamilyInfo>;
+  readonly errors: Record<string, FontFamilyLookupError>;
+  readonly localFontsChecked: boolean;
+};
+
+/** Resolve a batch of font family names into per-family info records and per-family errors. */
+export function fontFamilyBatchInfo(
+  familyNames: readonly string[],
+  web: readonly WebFace[],
+  local: readonly LocalFace[] | null,
+  catalog?: GoogleFontCatalog,
+): FontFamilyBatchInfo {
+  const fontsPerFamily: Record<string, FontFamilyInfo> = {};
+  const errors: Record<string, FontFamilyLookupError> = {};
+  const localFontsChecked = local !== null;
+
+  for (const name of familyNames) {
+    const trimmed = name.trim();
+    const info = fontFamilyInfo(trimmed, web, local, catalog);
+
+    if (info.source === "missing") {
+      errors[trimmed] = {
+        code: "FontNotFound",
+        message: localFontsChecked
+          ? 'Font family "' + trimmed + '" was not found in loaded, local, or Google fonts.'
+          : 'Font family "' +
+            trimmed +
+            '" was not found in loaded or Google fonts. Local fonts were not checked.',
+      };
+    } else {
+      fontsPerFamily[trimmed] = info;
+    }
+  }
+
+  return { fontsPerFamily, errors, localFontsChecked };
+}

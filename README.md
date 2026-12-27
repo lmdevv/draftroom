@@ -230,14 +230,16 @@ Run `pnpm dev` on localhost. Click **MCP** in the top bar, then **Enable MCP** a
 
 For file organization, disconnect any existing client. Check **Manage personal files**, choose **Enable file management**, then copy the new token. The orange **MCP · Files** badge stays visible while the connection is active. This token lets the client see names and IDs and organize all files and folders in this browser, including archived items. It has no layer, export, page, or font tools. Canvas tokens cannot list or organize the library. File access continues across file switches until you disconnect, reload or close the tab.
 
-Call `list_files` to get `currentFileId`, `files` and `folders`. Each change returns a stable `fileId` or `folderId`. Use the returned IDs in subsequent calls.
+Call `list_files` or `list_resources` to get `currentFileId`, `files`, `folders`, and unified `resources`. Each change returns a stable `fileId` or `folderId` (or `resourceId`). Use the returned IDs in subsequent calls.
 
-| Action             | Files                                                | Folders                                                  |
-| ------------------ | ---------------------------------------------------- | -------------------------------------------------------- |
-| Create             | `create_file` with `name` and optional `folderId`    | `create_folder` with `name` and optional `parentId`      |
-| Rename             | `rename_file` with `fileId` and `name`               | `rename_folder` with `folderId` and `name`               |
-| Move               | `move_file` with `fileId` and destination `folderId` | `move_folder` with `folderId` and destination `parentId` |
-| Archive or restore | `archive_file` or `restore_file` with `fileId`       | `archive_folder` or `restore_folder` with `folderId`     |
+| Action             | Files                                                | Folders                                                  | Unified resources                                                    |
+| ------------------ | ---------------------------------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------- |
+| List               | `list_files`                                         | `list_files`                                             | `list_resources` with optional `folderId`, `kind`, `includeArchived` |
+| Create             | `create_file` with `name` and optional `folderId`    | `create_folder` with `name` and optional `parentId`      | —                                                                    |
+| Rename             | `rename_file` with `fileId` and `name`               | `rename_folder` with `folderId` and `name`               | `rename_resource` with `resourceId`, `name` and optional `kind`      |
+| Move               | `move_file` with `fileId` and destination `folderId` | `move_folder` with `folderId` and destination `parentId` | `move_resources` with `resourceIds` and `parentId` (or `folderId`)   |
+| Archive or restore | `archive_file` or `restore_file` with `fileId`       | `archive_folder` or `restore_folder` with `folderId`     | `archive_resources` or `unarchive_resources` with `resourceIds`      |
+| Open               | `open_file` with `fileId`                            | —                                                        | `open_file` with `fileId`                                            |
 
 Use `null` for the root destination. New designs are blank and stay closed. Close the dashboard before sending changes. The current file and its parent folders cannot be archived. Archiving a folder hides its contents. Pass `{"includeArchived":true}` to list them. Check `archivedDirectly` to distinguish individual archives from inherited ones. Restore parents first, then individually archived children. You can also use **Archived items** in **My files**.
 
@@ -257,7 +259,7 @@ Pass a nonempty `nodeIds` array from one or more pages to `get_node_info`, `get_
 
 ### Check a font family
 
-Call `get_font_family_info` with `{"family":"Inter"}`. Draftroom returns the declared normal and italic web faces and their CSS weight range, `100 900`. Generic families such as `system-ui` have no fixed list of faces. A `missing` result with `localFontsChecked: false` leaves installed fonts unknown.
+Call `get_font_family_info` with `{"family":"Inter"}` or batch lookup `{"familyNames":["Inter","Playfair Display"]}`. Draftroom returns the declared normal and italic web faces and their CSS weight range, `100 900` (or per-family `fontsPerFamily` and `errors` maps in batch mode). Generic families such as `system-ui` have no fixed list of faces. A `missing` result with `localFontsChecked: false` leaves installed fonts unknown.
 
 In browsers with local font access, enable **Allow local font lookup** in the connected MCP panel to include installed families. This gives anyone with the token access to matching font names and styles for that connection. Draftroom keeps a snapshot in memory. Uncheck the option or disconnect to clear it. Lookup requests never trigger a browser permission prompt or read font files. Local weights are estimates from style names. Unrecognized styles return `null` for weight. Finding a local font does not add it to the editor’s font picker.
 
@@ -273,7 +275,9 @@ Look up a property in `bindings` to see the token’s `kind`, `id`, `name`, imme
 
 ### Export artwork through MCP
 
-Pass a single `nodeId` from any page to `get_screenshot` for a PNG or `get_jsx` for React markup. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. The local MCP server is available only during development.
+Pass a single `nodeId` from any page to `get_screenshot` for a PNG, `get_fill_image` for a layer's original full-resolution embedded image fill, `get_jsx` / `get_jsx_component` for editing-oriented React markup with internal IDs, or `export_jsx` / `export_jsx_component` for clean codebase-ready React/Tailwind markup without internal editor attributes. Set `styles` to `"tailwind"` for utility classes or omit it for inline styles. Screenshots accept a positive `scale` and an optional `region` with `x`, `y`, `width` and `height` in the image’s unscaled coordinates. The local MCP server is available only during development.
+
+Call `export` with `nodeId` or `nodeIds` (up to 20) and `format` (`png`, `jpg`, `jpeg`, `webp`, `avif`, `svg`, `pdf`, or `mp4`) to receive rendered binary or vector data directly in the MCP reply without writing to disk. Total output size is bounded (24 MiB), and unsupported formats such as `webm` return a typed `UnsupportedFormat` error.
 
 Call `export_combined_pdf` to export the selected artboards, or supply `nodeIds` from one or more pages. Use visible top-level frames. The default order follows document pages, then the top edge and left edge of each artboard. To put the cover first regardless of its canvas position, pass `{"nodeIds":["cover","detail"],"order":"request","scale":2}` with your own IDs.
 
@@ -297,7 +301,9 @@ Each batch that changes the file takes one undo step. Invalid updates reject the
 | `update_pages`            | `updates` with a `pageId` and a new `name`, `icon` or both. Use `null` to reset the icon.                                                 |
 | `arrange_pages`           | Complete `order` of page and divider IDs. Insert `{"type":"divider"}` for each new separator. Omit dividers listed in `removeDividerIds`. |
 | `create_artboard`         | `name` and `styles` with positive width and height. Supply `pageId` to target another page                                                |
-| `write_html`              | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Optional `format` of `html` (default) or `jsx`                       |
+| `write_html`              | `targetNodeId`, `html` and `mode` of `insert-children` or `replace`. Optional `format` of `html` (default) or `jsx`, and optional `slot`  |
+| `write_jsx`               | `targetNodeId`, `jsx` and `mode` of `insert-children` or `replace`. Supports component instances and optional named `slot` targets        |
+| `duplicate_nodes`         | `nodeIds` to deep-clone and optional `parentId`. Duplicated top-level artboards are auto-placed in blank space                            |
 | `rename_nodes`            | `updates` with `nodeId` and `name`                                                                                                        |
 | `set_text_content`        | `updates` with `nodeId` and `html`. Use escaped text and optional `<br>` breaks                                                           |
 | `update_styles`           | `updates` with `nodeIds` and `styles`                                                                                                     |
@@ -387,7 +393,7 @@ The collaboration server serves MCP over Streamable HTTP at `<PUBLIC_URL>/mcp` (
 2. **Connect your MCP client**: Point your Streamable HTTP MCP client at `<PUBLIC_URL>/mcp` and send `Authorization: Bearer <token>` (credentials in URL query parameters are rejected). Open editors see remote agent edits live as one undoable server patch per tool call and show the agent in presence until its session ends.
 3. **Or sign in with OAuth 2.1 + PKCE**: Clients supporting the MCP authorization spec can point directly at `<PUBLIC_URL>/mcp`. The server advertises `/.well-known/oauth-protected-resource` and `/.well-known/oauth-authorization-server`, supports public dynamic client registration (`/oauth/register`) with exact `https://` or loopback `http://` redirect matching, requires PKCE `S256`, and displays a consent page naming the client, document, role, and where access is sent. To sign in there, choose **Get sign-in code** under **Remote MCP agents** in the Share dialog. Approved OAuth grants appear in the Share dialog's **Remote MCP agents** list alongside manually created tokens.
 4. **Revoke access immediately**: Click **Revoke** beside any token in the Share dialog (or remove / downgrade the member who created it). Open MCP SSE streams close immediately, the agent leaves presence, and its next call is rejected.
-5. **Browser-only tools**: Pure document inspection and editing tools (pages, artboards, layers, styles, text, tokens, shaders, component overrides/links) run directly on the server with `measured: false`. Tools that require a browser renderer, layout engine, DOM parser, or per-tab UI state (`get_screenshot`, `get_computed_styles`, `get_selection`, `export_combined_pdf`, `get_jsx`, `get_jsx_component`, `write_html`, `write_jsx_component`, `generate_image`) return a clear `BrowserRequired` error instead of guessing rendered geometry. See [ADR 0007](docs/decisions/0007-remote-mcp.md) for the complete tool split.
+5. **Browser-only tools**: Pure document inspection and editing tools (pages, artboards, layers, styles, text, tokens, shaders, comments, guides, fill images, duplication, component overrides/links) run directly on the server with `measured: false`. Tools that require a browser renderer, layout engine, DOM parser, or per-tab UI state (`get_screenshot`, `get_computed_styles`, `get_selection`, `export`, `export_combined_pdf`, `get_jsx`, `export_jsx`, `get_jsx_component`, `export_jsx_component`, `write_html`, `write_jsx`, `write_jsx_component`, `generate_image`) return a clear `BrowserRequired` error instead of guessing rendered geometry. See [ADR 0007](docs/decisions/0007-remote-mcp.md) for the complete tool split.
 
 ## Desktop app
 

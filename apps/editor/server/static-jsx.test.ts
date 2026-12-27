@@ -53,3 +53,28 @@ it.each([
 ])("rejects unsupported input atomically: %s", (source) => {
   expect(Effect.runSync(Effect.isFailure(staticJsx(source)))).toBe(true);
 });
+
+it("compiles PascalCase component instances with static literal props when allowComponents is enabled", () => {
+  const source = `<div style={{ display: "flex", gap: 8 }}>
+    <Badge layer-name="Primary badge" variant="Solid" label="Live" showDot={true} count={3} />
+    <Chip component-id="chip-1" active />
+  </div>`;
+
+  expect(Effect.runSync(staticJsx(source, { allowComponents: true }))).toBe(
+    '<div style="display:flex;gap:8px">' +
+      '<x-draftroom-instance component-name="Badge" layer-name="Primary badge" data-props="{&quot;variant&quot;:&quot;Solid&quot;,&quot;label&quot;:&quot;Live&quot;,&quot;showDot&quot;:true,&quot;count&quot;:3}"></x-draftroom-instance>' +
+      '<x-draftroom-instance component-name="Chip" component-id="chip-1" data-props="{&quot;active&quot;:true}"></x-draftroom-instance>' +
+      "</div>",
+  );
+});
+
+it.each([
+  "<Badge>child</Badge>",
+  "<Badge onClick='nope' />",
+  "<Badge {...spread} />",
+  "<Badge label={expr()} />",
+  "<Badge label='a' label='b' />",
+  "<Icons.Badge />",
+])("rejects unsupported component instance syntax: %s", (source) => {
+  expect(Effect.runSync(Effect.isFailure(staticJsx(source, { allowComponents: true })))).toBe(true);
+});

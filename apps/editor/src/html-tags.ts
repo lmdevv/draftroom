@@ -22,8 +22,15 @@ export function isCloneTag(tag: string) {
   return cloneTags.has(tag);
 }
 
+const instanceTag = "X-DRAFTROOM-INSTANCE";
+
+export function isInstanceTag(tag: string) {
+  return tag === instanceTag;
+}
+
 const blocks = new Set([
   ...cloneTags,
+  instanceTag,
   "ADDRESS",
   "ARTICLE",
   "ASIDE",
