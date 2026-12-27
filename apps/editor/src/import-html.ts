@@ -30,11 +30,18 @@ import {
   blendModes,
   borderInsets,
   colorSpaceOf,
+  apply,
   copyLayers,
+  fixedSizing,
   indexBranches,
   newLayer,
+  parentContentBox,
   parseFilterCss,
   parseLayerTransformCss,
+  relativeSizing,
+  sharedPins,
+  sizingWithMode,
+  stretchSpan,
   transformOriginShift,
   variantValue,
   type BasicAlign,
@@ -42,9 +49,12 @@ import {
   type Layer,
   type LayerId,
   type OtherStyles,
+  type Patch,
   type Point,
   type RowAlign,
+  type Sheet,
   type SlotOverrides,
+  type StretchShares,
   type TextLayout,
 } from "@draftroom/core";
 import { importColor, importShadows } from "./import-paint.ts";
@@ -73,6 +83,32 @@ function pixels(value: string) {
   const n = Number.parseFloat(value);
 
   return Number.isFinite(n) ? n : undefined;
+}
+
+const cssPercentPattern =
+  /^(?:(\d+(?:\.\d+)?|\.\d+)%|round\(\s*(?:nearest\s*,\s*)?(\d+(?:\.\d+)?|\.\d+)%\s*,\s*1px\s*\))$/i;
+
+const signedCssPercentPattern =
+  /^(?:([+-]?(?:\d+(?:\.\d+)?|\.\d+))%|round\(\s*(?:nearest\s*,\s*)?([+-]?(?:\d+(?:\.\d+)?|\.\d+))%\s*,\s*(?:0\.5|1)px\s*\))$/i;
+
+function percentage(value: string): number | undefined {
+  const match = cssPercentPattern.exec(value.trim());
+  const raw = match?.[1] ?? match?.[2];
+
+  if (raw === undefined) return undefined;
+  const n = Number.parseFloat(raw);
+
+  return Number.isFinite(n) && n >= 0 ? n + 0 : undefined;
+}
+
+function signedPercentage(value: string): number | undefined {
+  const match = signedCssPercentPattern.exec(value.trim());
+  const raw = match?.[1] ?? match?.[2];
+
+  if (raw === undefined) return undefined;
+  const n = Number.parseFloat(raw);
+
+  return Number.isFinite(n) ? n + 0 : undefined;
 }
 
 function inlineStyleValue(element: HTMLElement, property: string): string {
@@ -320,6 +356,8 @@ function layoutOf(
 
 type SizeContext = {
   readonly parent: Layout | undefined;
+  /** The part of its parent that the element takes, if the parent has a size. */
+  readonly percent: number | undefined;
   readonly intrinsic: boolean;
   /** `align-items` of the grid in copied code, where an item says exactly how it sits. */
   readonly gridAlign: string | undefined;
@@ -335,32 +373,125 @@ function fillsCell(style: CSSStyleDeclaration, horizontal: boolean, gridAlign: s
 }
 
 function sizing(
-  style: CSSStyleDeclaration,
+  { style }: HTMLElement,
   axis: "width" | "height",
-  { parent, intrinsic, gridAlign }: SizeContext,
+  { parent, percent, intrinsic, gridAlign }: SizeContext,
 ): Sizing {
   const horizontal = axis === "width";
   const along = parent?.direction === (horizontal ? "row" : "column");
 
-  const fill =
+  const flowFill =
     parent !== undefined &&
-    (style[axis] === "100%" ||
-      (style.position !== "absolute" &&
-        (parent.direction === "grid"
-          ? (style[axis] === "" || style[axis] === "auto") &&
-            fillsCell(style, horizontal, gridAlign)
-          : along
-            ? Number(style.flexGrow) > 0
-            : style.alignSelf === "stretch")));
+    style.position !== "absolute" &&
+    (parent.direction === "grid"
+      ? (style[axis] === "" || style[axis] === "auto") && fillsCell(style, horizontal, gridAlign)
+      : along
+        ? Number(style.flexGrow) > 0
+        : style.alignSelf === "stretch");
 
   const min = pixels(horizontal ? style.minWidth : style.minHeight);
   const max = pixels(horizontal ? style.maxWidth : style.maxHeight);
+  const minVal = min !== undefined && min > 0 ? min : null;
+  const maxVal = max !== undefined && max > 0 ? max : null;
+
+  if (flowFill) return { mode: "fill", min: minVal, max: maxVal };
+
+  if (percent !== undefined)
+    return relativeSizing(percent, { mode: "fixed", min: minVal, max: maxVal });
+
+  // CSS ignores a percentage of a parent that fits its content, and Fill draws the same there.
+  if (parent !== undefined && percentage(style[axis]) === 100)
+    return { mode: "fill", min: minVal, max: maxVal };
 
   return {
-    mode: fill ? "fill" : intrinsic && pixels(style[axis]) === undefined ? "hug" : "fixed",
-    min: min !== undefined && min > 0 ? min : null,
-    max: max !== undefined && max > 0 ? max : null,
+    mode: intrinsic && pixels(style[axis]) === undefined ? "hug" : "fixed",
+    min: minVal,
+    max: maxVal,
   };
+}
+
+/** Percentage insets that leave room between them. */
+function percentShares(
+  start: number | undefined,
+  end: number | undefined,
+  inner: number | undefined,
+): StretchShares | undefined {
+  return start === undefined ||
+    end === undefined ||
+    start + end >= 100 ||
+    inner === undefined ||
+    inner <= 0
+    ? undefined
+    : { start, end };
+}
+
+/**
+ * CSS shrinks percentages that do not fit beside their siblings, and the canvas does not. Such
+ * layers share the room that the others leave, as Fill for 100% and otherwise as a Fixed size.
+ *
+ * @param stacks - Imported stacks from the outside in, each with the children that may shrink.
+ */
+function shrinkPercents(
+  layers: readonly Layer[],
+  stacks: ReadonlyMap<LayerId, ReadonlySet<LayerId>>,
+): readonly Layer[] {
+  let sheet: Sheet = { version: 1, name: "", layers };
+
+  for (const [id, shrinkable] of stacks) {
+    const stack = sheet.layers.find((layer) => layer.id === id);
+    const direction = stack?.layout?.direction;
+
+    if (stack === undefined || (direction !== "row" && direction !== "column")) continue;
+
+    if (stack.layout?.wrap != null) continue;
+    const side = direction === "row" ? "width" : "height";
+    const field = direction === "row" ? "widthSizing" : "heightSizing";
+
+    const children = sheet.layers.filter(
+      (layer) => layer.parent === id && layer.pins == null && !layer.hidden,
+    );
+
+    const parts = children.filter(
+      (layer) => layer[field]?.mode === "relative" && shrinkable.has(layer.id),
+    );
+
+    if (parts.length === 0) continue;
+    const gaps = (stack.layout?.gap ?? 0) * (children.length - 1);
+
+    // Nothing has measured content that fits itself, but it takes some room.
+    const others = children.reduce((sum, layer) => {
+      if (parts.includes(layer)) return sum;
+      const mode = layer[field]?.mode;
+
+      return sum + (mode === "hug" || mode === "fill" ? 1 : layer[side]);
+    }, 0);
+
+    const room = parentContentBox(stack, true)[side] - gaps - others;
+    const wanted = parts.reduce((sum, layer) => sum + layer[side], 0);
+
+    // Each size was rounded to a pixel.
+    if (wanted <= room + parts.length / 2) continue;
+    const edits = new Map<LayerId, Patch>();
+
+    for (const layer of parts) {
+      const rule = layer[field];
+      const whole = rule?.mode === "relative" && rule.percent === 100;
+
+      edits.set(
+        layer.id,
+        whole
+          ? { [field]: sizingWithMode(rule, "fill") }
+          : {
+              [side]: Math.max(1, Math.round((room * layer[side]) / wanted)),
+              [field]: fixedSizing(rule),
+            },
+      );
+    }
+
+    sheet = apply(sheet, { kind: "change", edits });
+  }
+
+  return sheet.layers;
 }
 
 function origin(
@@ -525,6 +656,8 @@ function findComponentMain(
 
 type HtmlImportOptions = {
   readonly images?: ReadonlyMap<string, ResolvedRemoteImage>;
+  /** Enclosing parent frame when inserting directly into an existing container (e.g. MCP write_html). */
+  readonly parent?: Layer;
 };
 
 /** Keep HTML nodes inert. Clone references only resolve against the original file. */
@@ -577,6 +710,7 @@ function parse(
 
   const roots = childrenOf(template.content);
   const layers: Layer[] = [];
+  const stacks = new Map<LayerId, ReadonlySet<LayerId>>();
 
   const first = roots[0];
 
@@ -592,24 +726,39 @@ function parse(
   ): HtmlImportError | undefined {
     if (element instanceof SVGSVGElement) {
       const { drawing, box } = splitDrawing(element);
-      const svgResult = Effect.runSyncExit(importSvg(drawing.outerHTML, { x: 0, y: 0 }, fresh));
 
-      if (Exit.isFailure(svgResult)) {
+      const readDrawing = () =>
+        Effect.runSyncExit(importSvg(drawing.outerHTML, { x: 0, y: 0 }, fresh));
+
+      const natural = readDrawing();
+
+      if (Exit.isFailure(natural)) {
         skipped = true;
 
         return undefined;
       }
 
-      const imported = svgResult.value.layers;
-      const [svgRoot] = imported;
+      const [own] = natural.value.layers;
 
-      if (pixels(box.style.width) === undefined) box.dataset["width"] = String(svgRoot.width);
+      if (pixels(box.style.width) === undefined) box.dataset["width"] = String(own.width);
 
-      if (pixels(box.style.height) === undefined) box.dataset["height"] = String(svgRoot.height);
+      if (pixels(box.style.height) === undefined) box.dataset["height"] = String(own.height);
       visit(box, parent, inherited);
       const placed = layers.pop();
 
       if (placed === undefined) return undefined;
+      let imported = natural.value.layers;
+
+      // A drawing that is a part of its parent gets its size from the box.
+      if (placed.width !== own.width || placed.height !== own.height) {
+        drawing.setAttribute("width", String(placed.width));
+        drawing.setAttribute("height", String(placed.height));
+        const resized = readDrawing();
+
+        if (Exit.isSuccess(resized)) imported = resized.value.layers;
+      }
+
+      const [svgRoot] = imported;
       const path = code ? singlePath(imported) : undefined;
       const painted = placed.fillEnabled !== false;
 
@@ -1117,32 +1266,106 @@ function parse(
     const layout = layoutOf(content, children, code);
     const intrinsic = plain || (frame && !empty && layout.direction !== "free");
 
+    // CSS ignores a percentage of a parent that fits its content. A frame that was there before gets
+    // a size of its own instead.
+    const percentOf = (axis: "width" | "height") => {
+      const outer = axis === "width" ? parent?.widthSizing : parent?.heightSizing;
+      const unsized = parent === undefined || (parent !== options?.parent && outer?.mode === "hug");
+
+      return unsized ? undefined : percentage(inlineStyleValue(element, axis));
+    };
+
+    const widthPct = percentOf("width");
+    const heightPct = percentOf("height");
+
+    const parentBox =
+      parent !== undefined
+        ? parentContentBox(
+            parent,
+            !positioned && parent.layout !== undefined && parent.layout.direction !== "free",
+          )
+        : undefined;
+
+    const fallbackW =
+      widthPct !== undefined && parentBox !== undefined
+        ? Math.max(1, Math.round((widthPct / 100) * parentBox.width))
+        : undefined;
+
+    const fallbackH =
+      heightPct !== undefined && parentBox !== undefined
+        ? Math.max(1, Math.round((heightPct / 100) * parentBox.height))
+        : undefined;
+
+    // A percentage replaces the size that an attribute or the drawing itself gives.
+    const givenW = fallbackW ?? width;
+    const givenH = fallbackH ?? height;
     let w: number;
     let h: number;
 
     if (imgFill !== undefined) {
-      if (width !== undefined && height !== undefined) {
-        w = width;
-        h = height;
-      } else if (width !== undefined) {
-        w = width;
-        h = Math.max(1, Math.round((width * imgFill.height) / imgFill.width));
-      } else if (height !== undefined) {
-        w = Math.max(1, Math.round((height * imgFill.width) / imgFill.height));
-        h = height;
-      } else {
-        w = imgFill.width;
-        h = imgFill.height;
-      }
+      const { width: imageW, height: imageH } = imgFill;
+
+      const fitW =
+        givenH === undefined ? imageW : Math.max(1, Math.round((givenH * imageW) / imageH));
+
+      const fitH =
+        givenW === undefined ? imageH : Math.max(1, Math.round((givenW * imageH) / imageW));
+
+      w = givenW ?? fitW;
+      h = givenH ?? fitH;
     } else if (placeholder) {
-      w = width ?? 160;
-      h = height ?? 120;
+      w = givenW ?? 160;
+      h = givenH ?? 120;
     } else {
-      w = width ?? (plain ? 160 : 100);
-      h = height ?? (plain ? Math.ceil(type.fontSize * 1.2) : 100);
+      w = givenW ?? (plain ? 160 : 100);
+      h = givenH ?? (plain ? Math.ceil(type.fontSize * 1.2) : 100);
     }
 
-    const { x, y } = origin(style, center, parent, w, h);
+    // The canvas positions a free layer by its own coordinates. A layer in a flow cannot be moved.
+    const parentInner =
+      parent !== undefined && (parent.layout === undefined || positioned)
+        ? parentContentBox(parent, false)
+        : undefined;
+
+    const free = parentInner !== undefined;
+    const leftPct = free ? signedPercentage(inlineStyleValue(element, "left")) : undefined;
+    const rightPct = free ? signedPercentage(inlineStyleValue(element, "right")) : undefined;
+    const topPct = free ? signedPercentage(inlineStyleValue(element, "top")) : undefined;
+    const bottomPct = free ? signedPercentage(inlineStyleValue(element, "bottom")) : undefined;
+
+    const horizontalShares = percentShares(leftPct, rightPct, parentInner?.width);
+    const verticalShares = percentShares(topPct, bottomPct, parentInner?.height);
+
+    const sized = {
+      parent: parent?.layout,
+      intrinsic,
+      gridAlign: code ? (element.parentElement?.style.alignItems ?? "") : undefined,
+    };
+
+    const authoredWidth = sizing(element, "width", { ...sized, percent: widthPct });
+    const authoredHeight = sizing(element, "height", { ...sized, percent: heightPct });
+    const widthSizing = horizontalShares === undefined ? authoredWidth : fixedSizing(authoredWidth);
+
+    const heightSizing =
+      verticalShares === undefined ? authoredHeight : fixedSizing(authoredHeight);
+
+    const scaleX =
+      horizontalShares && parentInner
+        ? stretchSpan(horizontalShares, parentInner.width, widthSizing)
+        : undefined;
+
+    const scaleY =
+      verticalShares && parentInner
+        ? stretchSpan(verticalShares, parentInner.height, heightSizing)
+        : undefined;
+
+    if (scaleX !== undefined) w = scaleX.length;
+
+    if (scaleY !== undefined) h = scaleY.length;
+
+    const { x: baseX, y: baseY } = origin(style, center, parent, w, h);
+    const x = scaleX?.origin ?? baseX;
+    const y = scaleY?.origin ?? baseY;
     const combinedTransform = combinedTransformCss(element);
     const parsedTransform = parseLayerTransformCss(combinedTransform);
     const parsedTranslate = parseTranslateCss(inlineStyleValue(element, "translate"));
@@ -1151,9 +1374,6 @@ function parse(
       parsedTransform === undefined
         ? { x: 0, y: 0 }
         : transformOriginShift(style.transformOrigin, { width: w, height: h }, parsedTransform);
-
-    // The canvas positions a free layer by its own coordinates. A layer in a flow cannot be moved.
-    const free = parent !== undefined && (parent.layout === undefined || positioned);
 
     if (
       shift === undefined ||
@@ -1190,12 +1410,6 @@ function parse(
       radius !== undefined &&
       (Predicate.isNumber(radius) || kind === "Frame" || kind === "Rectangle");
 
-    const sized = {
-      parent: parent?.layout,
-      intrinsic,
-      gridAlign: code ? (element.parentElement?.style.alignItems ?? "") : undefined,
-    };
-
     let common: Layer = {
       ...base,
       name: imgName ?? labelName ?? (img ? "Image" : base.name),
@@ -1204,8 +1418,8 @@ function parse(
       opacity: style.opacity === "" ? 1 : Number(style.opacity),
       radius: supportedRadius ? radius : 0,
       rotation: parsedTransform?.rotation ?? 0,
-      widthSizing: sizing(style, "width", sized),
-      heightSizing: sizing(style, "height", sized),
+      widthSizing,
+      heightSizing,
     };
 
     if (parsedTransform?.flipX === true) common = { ...common, flipX: true };
@@ -1252,7 +1466,8 @@ function parse(
 
     if (importedOutline.skipped) skipped = true;
 
-    if (positioned) common = { ...common, pins: { horizontal: "start", vertical: "start" } };
+    if (positioned || horizontalShares !== undefined || verticalShares !== undefined)
+      common = { ...common, pins: sharedPins(horizontalShares, verticalShares) };
 
     if (
       layerFilters === undefined ||
@@ -1399,21 +1614,28 @@ function parse(
         typography: { ...type.typography, overflow: "visible", lines: 2 },
       };
 
+      const shrinkable = new Set<LayerId>();
+      stacks.set(node.id, shrinkable);
+
       for (const child of children) {
+        const at = layers.length;
         const error = visit(child, node, childType);
 
         if (error !== undefined) return error;
+        const added = layers[at];
+
+        if (added !== undefined && child.style.flexShrink !== "0") shrinkable.add(added.id);
       }
     }
 
     return undefined;
   }
 
-  const error = visit(root);
+  const error = visit(root, options?.parent);
 
   if (error !== undefined) return error;
 
-  return { layers, skipped, failedImages, notes };
+  return { layers: shrinkPercents(layers, stacks), skipped, failedImages, notes };
 }
 
 const canvasStyles: ReadonlyMap<string, string> = new Map([
@@ -1438,7 +1660,7 @@ function isPreserved(text: Text): boolean {
   return text.data !== "" && text.parentElement?.style.whiteSpace.startsWith("pre") === true;
 }
 
-const placementStyles = new Set(["position", "left", "top", "width", "height"]);
+const placementStyles = new Set(["position", "left", "top", "right", "bottom", "width", "height"]);
 
 /**
  * A drawing in copied code carries the placement and effects of its layer. Move those to a plain
@@ -1638,7 +1860,7 @@ export const importHtml = Effect.fn("html.import")(function* (
   if (parsed instanceof HtmlImportError) return yield* parsed;
   const { layers, skipped, failedImages, notes } = parsed;
 
-  if (!Arr.isArrayNonEmpty(layers))
+  if (!Arr.isReadonlyArrayNonEmpty(layers))
     return yield* new HtmlImportError({
       reason: svgMarkup(source)
         ? "Invalid or unsupported SVG. No layers changed."

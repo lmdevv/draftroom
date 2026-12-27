@@ -7,6 +7,7 @@ import {
   type LayerId,
   type Patch,
   type Sheet,
+  type Shown,
 } from "@draftroom/core";
 import type { Side } from "./fit-frame.ts";
 import type { Scene } from "./geometry.ts";
@@ -92,7 +93,7 @@ function hollowStacks(sheet: Sheet, stacks: readonly Layer[]) {
 }
 
 /** The fitted stacks that an edit leaves without a flowing child. */
-export function emptiedStacks(before: Sheet, after: Sheet): readonly Layer[] {
+function emptiedStacks(before: Sheet, after: Sheet): readonly Layer[] {
   const fitted = fittedStacks(after);
 
   if (fitted.length === 0) return fitted;
@@ -108,18 +109,18 @@ export function emptiedStacks(before: Sheet, after: Sheet): readonly Layer[] {
  * A fitted stack keeps its size when its last flowing child leaves. The saved size can be older
  * than the size on screen, so record the measured one whatever edit emptied the stack.
  */
-export function keepEmptiedStacks(before: Sheet, after: Sheet, measure: () => Scene): Sheet {
+export function keepEmptiedStacks(before: Sheet, after: Sheet, shown: Shown): Sheet {
   const emptied = emptiedStacks(before, after);
 
   if (emptied.length === 0) return after;
-  const scene = measure();
+  const sizes = shown();
   const ids = new Set(emptied.map((stack) => stack.id));
 
   // Not a resize: the absolute children are already placed for the size on screen.
   return {
     ...after,
     layers: after.layers.map((layer) => {
-      const measured = ids.has(layer.id) ? scene.byId.get(layer.id) : undefined;
+      const measured = ids.has(layer.id) ? sizes.get(layer.id) : undefined;
 
       if (measured === undefined) return layer;
 

@@ -1,5 +1,5 @@
 import { Effect, Equal, Predicate, Schema, Struct } from "effect";
-import { updateLayers } from "./resize.ts";
+import { settleFitted, settlePlaced, unmeasured, updateLayers, type Shown } from "./resize.ts";
 import { orderLayers, type LayerOrder } from "./order.ts";
 import { detachRemovedFill } from "./token-links.ts";
 import {
@@ -62,7 +62,29 @@ export { VectorPath, type Anchor } from "./path.ts";
 
 export { GridTracks, GridPlacement, GridAutoTracks } from "./grid.ts";
 
-export { constrained, fixedDimensions, freezeFill } from "./resize.ts";
+export {
+  constrained,
+  sharedPins,
+  stretchShares,
+  stretchSpan,
+  withShares,
+  type StretchShares,
+} from "./stretch.ts";
+
+export {
+  fixedDimensions,
+  fixedSizing,
+  formatPercent,
+  formatSignedPercent,
+  freezeFill,
+  parentContentBox,
+  relativePercent,
+  relativeSizing,
+  sizingLimits,
+  sizingWithMode,
+  stretchPercent,
+  type Shown,
+} from "./resize.ts";
 
 export { importTokens, exportTokens } from "./token-file.ts";
 
@@ -94,6 +116,8 @@ export { copyLayers, indexBranches } from "./copy.ts";
 export { decodeLayers, encodeLayers, layerClipboardMarker } from "./transfer.ts";
 
 export { encodeStyles, pasteStyles } from "./style-transfer.ts";
+
+export { parentsFirst, updatedIds } from "./style-updates.ts";
 
 export {
   encodeTheme,
@@ -413,6 +437,8 @@ export {
   editableRoots,
   Layer,
   LayerId,
+  type LayerSizing,
+  type SizingMode,
   maxGuideCount,
   type LayoutGuide,
   type Sheet,
@@ -775,6 +801,7 @@ export type Command =
       readonly id: LayerId;
       readonly patch: Patch;
       readonly children: readonly LayerId[];
+      readonly childEdits?: ReadonlyMap<LayerId, Patch>;
     }
   | { readonly kind: "insert"; readonly id: LayerId; readonly before: LayerId | null }
   | { readonly kind: "add"; readonly layers: readonly Layer[]; readonly before?: LayerId | null }
@@ -1084,7 +1111,7 @@ function sortBranches(layers: readonly Layer[], order: readonly LayerId[]): read
 }
 
 function stack(doc: Sheet, command: Extract<Command, { kind: "stack" }>): Sheet {
-  const { id, patch, children } = command;
+  const { id, patch, children, childEdits } = command;
   const frame = doc.layers.find((layer) => layer.id === id);
 
   if (frame?.kind !== "Frame" || frame.locked || frame.hidden) return doc;
@@ -1092,10 +1119,12 @@ function stack(doc: Sheet, command: Extract<Command, { kind: "stack" }>): Sheet 
 
   const layers = doc.layers.map((layer) => {
     if (layer.id === id) return { ...layer, ...patch };
+    const extra = childEdits?.get(layer.id);
 
-    return layer.parent === id && listed.has(layer.id) && !layer.locked
-      ? { ...layer, pins: null }
-      : layer;
+    if (layer.parent === id && listed.has(layer.id) && !layer.locked)
+      return extra === undefined ? { ...layer, pins: null } : { ...layer, ...extra, pins: null };
+
+    return extra === undefined ? layer : { ...layer, ...extra };
   });
 
   // Locked children keep their pins and their place in the order.
@@ -1235,8 +1264,75 @@ function followText(layer: Layer, edit: Patch): Patch {
   return { ...edit, name: nameFromText(edit.text) };
 }
 
-/** Computes the next document for both interactive previews and validated commits. */
-export function apply(doc: Sheet, command: Command): Sheet {
+function ownId({ id }: Layer) {
+  return id;
+}
+
+/** What a command wrote to a layer that it moved in the tree or copied. */
+function placedBy(doc: Sheet, command: Command): Omit<Parameters<typeof settlePlaced>[2], "shown"> {
+  const source = ownId;
+
+  switch (command.kind) {
+    case "reparent":
+    case "ungroup":
+      return { source, written: ({ id }) => command.placements.get(id) };
+    case "wrap":
+      return { source, written: ({ id }) => command.members.get(id) };
+    case "stack":
+      return { source, written: ({ id }) => command.childEdits?.get(id) };
+    case "duplicate": {
+      const byId = new Map(doc.layers.map((layer) => [layer.id, layer]));
+      const original = ({ id }: Layer) => command.sources.get(id) ?? id;
+
+      return {
+        source: original,
+        written: (copy) => {
+          const from = byId.get(original(copy));
+
+          if (from === undefined || from.parent !== copy.parent) return copy;
+
+          // A saved box can be older than the one on screen, so only a change to it counts.
+          return Struct.pick(
+            copy,
+            (["x", "y", "width", "height"] as const).filter((key) => copy[key] !== from[key]),
+          );
+        },
+      };
+    }
+
+    case "add":
+    case "change":
+    case "insert":
+    case "order":
+    case "remove":
+    case "rename":
+    case "shape":
+      return { source, written: () => undefined };
+  }
+
+  return command satisfies never;
+}
+
+/**
+ * Computes the next document for both interactive previews and validated commits.
+ *
+ * @param shown - The layers at their size on screen before the command. Positions and sizes in a
+ *   command are in those coordinates. Without a browser the saved sizes stand in for them.
+ */
+export function apply(doc: Sheet, command: Command, shown: Shown = unmeasured): Sheet {
+  const next = run(doc, command, shown);
+
+  if (next === doc) return doc;
+
+  const placed =
+    command.kind === "change"
+      ? next.layers
+      : settlePlaced(doc.layers, next.layers, { ...placedBy(doc, command), shown });
+
+  return { ...next, layers: settleFitted(placed, doc.layers, shown) };
+}
+
+function run(doc: Sheet, command: Command, shown: Shown): Sheet {
   switch (command.kind) {
     case "reparent":
       return reparent(doc, command);
@@ -1325,39 +1421,47 @@ export function apply(doc: Sheet, command: Command): Sheet {
     case "change": {
       const changed = {
         ...doc,
-        layers: updateLayers(doc.layers, (layer) => {
-          const own = command.edits.get(layer.id);
+        layers: updateLayers(
+          doc.layers,
+          (layer) => {
+            const own = command.edits.get(layer.id);
 
-          if (own === undefined) return layer;
-          const edit = followText(layer, own);
+            if (own === undefined) return layer;
+            const edit = followText(layer, own);
 
-          let base = detachRemovedFill(layer, edit);
-          let restEdit = edit;
+            let base = detachRemovedFill(layer, edit);
+            let restEdit = edit;
 
-          if (
-            restEdit.otherStyles !== undefined &&
-            Object.keys(restEdit.otherStyles).length === 0
-          ) {
-            const { otherStyles: _cleared, ...withoutOther } = restEdit;
-            base = Struct.omit(base, ["otherStyles"]);
-            restEdit = withoutOther;
-          }
+            if (
+              restEdit.otherStyles !== undefined &&
+              Object.keys(restEdit.otherStyles).length === 0
+            ) {
+              const { otherStyles: _cleared, ...withoutOther } = restEdit;
+              base = Struct.omit(base, ["otherStyles"]);
+              restEdit = withoutOther;
+            }
 
-          if (restEdit.fillBlendMode === "normal") {
-            const { fillBlendMode: _normal, ...withoutBlend } = restEdit;
-            base = Struct.omit(base, ["fillBlendMode"]);
-            restEdit = withoutBlend;
-          }
+            if (restEdit.fillBlendMode === "normal") {
+              const { fillBlendMode: _normal, ...withoutBlend } = restEdit;
+              base = Struct.omit(base, ["fillBlendMode"]);
+              restEdit = withoutBlend;
+            }
 
-          if (restEdit.text !== undefined && restEdit.runs === undefined && base.runs !== undefined)
-            return {
-              ...base,
-              ...restEdit,
-              runs: applyTextEdit(base.text, restEdit.text, base.runs),
-            };
+            if (
+              restEdit.text !== undefined &&
+              restEdit.runs === undefined &&
+              base.runs !== undefined
+            )
+              return {
+                ...base,
+                ...restEdit,
+                runs: applyTextEdit(base.text, restEdit.text, base.runs),
+              };
 
-          return { ...base, ...restEdit };
-        }),
+            return { ...base, ...restEdit };
+          },
+          { written: command.edits, shown },
+        ),
       };
 
       return command.raise === undefined ? changed : orderLayers(changed, command.raise, "front");
@@ -1390,8 +1494,8 @@ export function apply(doc: Sheet, command: Command): Sheet {
   return command satisfies never;
 }
 
-export const commit = Effect.fnUntraced(function* (doc: Sheet, command: Command) {
-  const next = apply(doc, command);
+export const commit = Effect.fnUntraced(function* (doc: Sheet, command: Command, shown?: Shown) {
+  const next = apply(doc, command, shown);
 
   const checked = yield* Schema.decodeEffect(documentSchema)(next);
 

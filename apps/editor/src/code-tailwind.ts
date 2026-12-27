@@ -29,8 +29,26 @@ export function twSpacing(px: number): string | undefined {
   return String(cleanNumber(nearest / 4));
 }
 
-/** Emit a length utility such as `w-20`, `-top-10.75`, or `w-[13.5px]`. */
-export function twLength(prefix: string, px: number): string {
+/**
+ * Emit a percentage utility such as `w-1/2`, `left-full`, or `w-[33.5%]`. Zero stays a percentage,
+ * because `left-0` is a length and would not come back as a part of the parent.
+ */
+function twPercent(prefix: string, percent: string): string {
+  const value = Number.parseFloat(percent);
+
+  if (value === 100) return prefix + "-full";
+
+  const parts = [2, 4, 5].find((count) => Number.isInteger((value * count) / 100));
+
+  return parts === undefined || value <= 0 || value > 100
+    ? prefix + "-[" + percent + "]"
+    : prefix + "-" + String((value * parts) / 100) + "/" + String(parts);
+}
+
+/** Emit a length utility such as `w-20`, `-top-10.75`, `w-[13.5px]`, or `w-1/2`. */
+export function twLength(prefix: string, length: number | string): string {
+  if (Predicate.isString(length)) return twPercent(prefix, length);
+  const px = length;
   const scale = twSpacing(px);
 
   if (scale !== undefined) {
@@ -58,18 +76,18 @@ export function twSize(
   const classes: string[] = [];
 
   if (width !== undefined) {
-    if (width === "100%") classes.push("w-full");
-    else if (width === "max-content") classes.push("w-max");
+    if (width === "max-content") classes.push("w-max");
     else if (width === "auto") classes.push("w-auto");
     else if (Predicate.isNumber(width)) classes.push(twLength("w", width));
+    else if (width.endsWith("%")) classes.push(twPercent("w", width));
     else classes.push("w-[" + encodeArbitrary(width) + "]");
   }
 
   if (height !== undefined) {
-    if (height === "100%") classes.push("h-full");
-    else if (height === "max-content") classes.push("h-max");
+    if (height === "max-content") classes.push("h-max");
     else if (height === "auto") classes.push("h-auto");
     else if (Predicate.isNumber(height)) classes.push(twLength("h", height));
+    else if (height.endsWith("%")) classes.push(twPercent("h", height));
     else classes.push("h-[" + encodeArbitrary(height) + "]");
   }
 
@@ -515,6 +533,30 @@ const spacingProps: ReadonlyMap<string, readonly string[]> = new Map([
   ["gap-y", ["row-gap"]],
 ]);
 
+/** Utilities that take a part of the parent, such as `w-1/2` and `-left-1/4`. */
+const fractionPrefixes: ReadonlySet<string> = new Set([
+  "w",
+  "h",
+  "size",
+  "min-w",
+  "min-h",
+  "max-w",
+  "max-h",
+  "left",
+  "top",
+  "right",
+  "bottom",
+]);
+
+function parseFraction(raw: string, negative: boolean): string | undefined {
+  const [, part, whole] = /^(\d+)\/([1-9]\d*)$/.exec(raw) ?? [];
+  const share = raw === "full" ? 1 : Number(part) / Number(whole);
+
+  if (Number.isNaN(share)) return undefined;
+
+  return String(cleanNumber(share * (negative ? -100 : 100))) + "%";
+}
+
 const borderSideProps: ReadonlyMap<string, readonly string[]> = new Map([
   ["border", ["border-top", "border-right", "border-bottom", "border-left"]],
   ["border-x", ["border-left", "border-right"]],
@@ -783,7 +825,11 @@ function applyClass(target: Map<string, string>, token: string): boolean {
 
   for (const [prefix, properties] of spacingProps) {
     if (!bare.startsWith(prefix + "-")) continue;
-    const length = parseSpacingToken(bare.slice(prefix.length + 1), negative);
+    const value = bare.slice(prefix.length + 1);
+
+    const length =
+      parseSpacingToken(value, negative) ??
+      (fractionPrefixes.has(prefix) ? parseFraction(value, negative) : undefined);
 
     if (length === undefined) continue;
 

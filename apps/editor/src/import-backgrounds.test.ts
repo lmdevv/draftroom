@@ -165,6 +165,19 @@ describe("CSS backgrounds as fills", () => {
     expect(fills({ image, size: "auto, 40px 40px" })).toEqual(["#ff0000"]);
   });
 
+  it.each(["200px 100px", "100% 100px", "200.3px 99.8px"])(
+    "keeps a picture that %s stretches over its whole box",
+    (size) => {
+      const css = { image: red + ", " + picture, size: "auto, " + size, position: "0px 0px" };
+      expect(read(css)).toMatchObject({ skipped: false });
+      expect(fills(css)).toEqual(["#ff0000", { ...photo, fit: "fill" }]);
+      expect(read({ image: picture, size }, false)).toMatchObject({ skipped: false });
+
+      // The same size is not the whole box once the picture is moved.
+      expect(read({ ...css, position: "0px 0px, 10px 0px" }).skipped).toBe(true);
+    },
+  );
+
   it("leaves a single background without a color to the caller", () => {
     expect(read({ image: fade }, false)).toMatchObject({ paints: undefined, skipped: false });
     expect(read({ image: picture }, false)).toMatchObject({ paints: undefined, skipped: false });
