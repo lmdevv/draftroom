@@ -8,7 +8,11 @@ type Side = "start" | "end";
 
 const crossArm = 8;
 
-/** A Stretch layer keeps a part of its frame on each side, so no side holds it at a distance. */
+const edgeEpsilon = 1e-6;
+
+const trigZero = 1e-12;
+
+/** A Scale layer keeps a proportion of its frame on each side, so no side holds it at a fixed distance. */
 function pinnedSides(pin: NonNullable<Layer["pins"]>["horizontal"]): readonly Side[] {
   switch (pin) {
     case "start":
@@ -28,23 +32,30 @@ function pinnedSides(pin: NonNullable<Layer["pins"]>["horizontal"]): readonly Si
 /** How far a turned box reaches from its center along each axis of its parent. */
 function reach({ width, height, rotation }: Layer): Point {
   const angle = (rotation * Math.PI) / 180;
-  const cos = Math.abs(Math.cos(angle));
-  const sin = Math.abs(Math.sin(angle));
+  const rawCos = Math.abs(Math.cos(angle));
+  const rawSin = Math.abs(Math.sin(angle));
+  const cos = rawCos < trigZero ? 0 : rawCos;
+  const sin = rawSin < trigZero ? 0 : rawSin;
 
   return {
-    x: Math.min(width / 2 / cos, height / 2 / sin),
-    y: Math.min(height / 2 / cos, width / 2 / sin),
+    x: Math.min(cos === 0 ? Infinity : width / 2 / cos, sin === 0 ? Infinity : height / 2 / sin),
+    y: Math.min(cos === 0 ? Infinity : height / 2 / cos, sin === 0 ? Infinity : width / 2 / sin),
   };
 }
 
 /**
  * Lines from a layer to the sides of its frame that it is pinned to, and a small cross on a
- * centered layer. They lie in the frame's own space, like the layer's position.
+ * centered layer. They lie in the frame's visible content box, shifted by any frame scroll offset.
  */
-export function pinLines(layer: Layer, frame: Size, zoom: number): readonly PinLine[] {
+export function pinLines(
+  layer: Layer,
+  frame: Size,
+  zoom: number,
+  scroll: Point = { x: 0, y: 0 },
+): readonly PinLine[] {
   const { horizontal, vertical } = layer.pins ?? { horizontal: "start", vertical: "start" };
-  const x = layer.x + layer.width / 2;
-  const y = layer.y + layer.height / 2;
+  const x = layer.x - scroll.x + layer.width / 2;
+  const y = layer.y - scroll.y + layer.height / 2;
   const edge = reach(layer);
   const arm = crossArm / zoom;
   const lines: PinLine[] = [];
@@ -53,7 +64,7 @@ export function pinLines(layer: Layer, frame: Size, zoom: number): readonly PinL
     const from = side === "start" ? 0 : frame.width;
     const to = side === "start" ? x - edge.x : x + edge.x;
 
-    if (side === "start" ? to > from : to < from)
+    if (side === "start" ? to - from > edgeEpsilon : from - to > edgeEpsilon)
       lines.push({ from: { x: from, y }, to: { x: to, y } });
   }
 
@@ -61,7 +72,7 @@ export function pinLines(layer: Layer, frame: Size, zoom: number): readonly PinL
     const from = side === "start" ? 0 : frame.height;
     const to = side === "start" ? y - edge.y : y + edge.y;
 
-    if (side === "start" ? to > from : to < from)
+    if (side === "start" ? to - from > edgeEpsilon : from - to > edgeEpsilon)
       lines.push({ from: { x, y: from }, to: { x, y: to } });
   }
 

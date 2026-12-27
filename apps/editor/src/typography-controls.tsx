@@ -164,14 +164,23 @@ function TypeFields({
 
   const familyKey = webFontFor(typography.family);
   const face = familyKey === undefined ? undefined : webFonts[familyKey];
+  const sharedFamily = read((type) => type.family);
 
-  const weightRange =
-    read((type) => type.family) === undefined ? undefined : (face ?? capabilities.weightRange);
+  const presetRange = sharedFamily === undefined ? undefined : (face ?? capabilities.weightRange);
+
+  const variableWeightRange =
+    sharedFamily === undefined
+      ? undefined
+      : face !== undefined
+        ? face.variable
+          ? face
+          : undefined
+        : capabilities.weightRange;
 
   const presets = weightOptions.filter(
     (option) =>
-      weightRange === undefined ||
-      (option.weight >= weightRange.min && option.weight <= weightRange.max),
+      presetRange === undefined ||
+      (option.weight >= presetRange.min && option.weight <= presetRange.max),
   );
 
   const weights = presets.some((option) => option.value === weight)
@@ -212,13 +221,13 @@ function TypeFields({
         }}
       />
       {size}
-      {weightRange === undefined ? null : (
+      {variableWeightRange === undefined ? null : (
         <NumberField
           label="Variable weight"
           caption="Weight"
           integer
-          min={weightRange.min}
-          max={weightRange.max}
+          min={variableWeightRange.min}
+          max={variableWeightRange.max}
           value={read((type) => type.weight)}
           onCommit={setWeight}
         />

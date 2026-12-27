@@ -52,3 +52,62 @@ it("stops at the edge of a turned layer and leaves out a side the layer covers",
   assert.closeTo(left?.to.x ?? 0, 90 - 60 / Math.cos(Math.PI / 6), 0.001);
   assert.lengthOf(pinLines({ ...layer, x: -10 }, frame, 1), 1);
 });
+
+it("follows scrolled parent offsets and hides edges the layer touches", () => {
+  const scrolled = newLayer(LayerId.make("scrolled"), "Rectangle", {
+    x: 40,
+    y: 140,
+    width: 80,
+    height: 40,
+  });
+
+  assert.deepEqual(pinLines(scrolled, frame, 1, { x: 0, y: 100 }), [
+    { from: { x: 0, y: 60 }, to: { x: 40, y: 60 } },
+    { from: { x: 80, y: 0 }, to: { x: 80, y: 40 } },
+  ]);
+
+  assert.deepEqual(
+    pinLines({ ...scrolled, pins: { horizontal: "center", vertical: "end" } }, frame, 2, {
+      x: 10,
+      y: 100,
+    }),
+    [
+      { from: { x: 70, y: 200 }, to: { x: 70, y: 80 } },
+      { from: { x: 66, y: 60 }, to: { x: 74, y: 60 } },
+    ],
+  );
+
+  // Scrolled so top edge touches the top of the frame: top line disappears, left stays.
+  assert.deepEqual(pinLines(scrolled, frame, 1, { x: 0, y: 140 }), [
+    { from: { x: 0, y: 20 }, to: { x: 40, y: 20 } },
+  ]);
+});
+
+it("omits zero-length lines at floating-point end edges and stays finite on zero-size rotated layers", () => {
+  const touchingEnd = {
+    ...newLayer(LayerId.make("touch-end"), "Rectangle", {
+      x: 100.1,
+      y: 50,
+      width: 100.2,
+      height: 40,
+    }),
+    pins: { horizontal: "end", vertical: "start" } as const,
+  };
+
+  assert.deepEqual(pinLines(touchingEnd, { width: 200.3, height: 200 }, 1), [
+    { from: { x: 150.2, y: 0 }, to: { x: 150.2, y: 50 } },
+  ]);
+
+  const flat = newLayer(LayerId.make("flat"), "Rectangle", {
+    x: 50,
+    y: 50,
+    width: 0,
+    height: 40,
+  });
+
+  const rotated90 = pinLines({ ...flat, rotation: 90 }, frame, 1);
+  assert.deepEqual(rotated90, [
+    { from: { x: 0, y: 70 }, to: { x: 30, y: 70 } },
+    { from: { x: 50, y: 0 }, to: { x: 50, y: 70 } },
+  ]);
+});

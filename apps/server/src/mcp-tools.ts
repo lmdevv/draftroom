@@ -717,6 +717,21 @@ function describeShaders(
   return { groups, shaders };
 }
 
+function bundledFontFaces(canonical: keyof typeof webFonts): readonly Schema.JsonObject[] {
+  const info = webFonts[canonical];
+
+  if (!info.variable && "weights" in info) {
+    return info.weights.map((weight) => ({ style: "normal", weight: String(weight) }));
+  }
+
+  const weight = String(info.min) + " " + String(info.max);
+
+  return [
+    { style: "normal", weight },
+    { style: "italic", weight },
+  ];
+}
+
 const describeFontFamily = Effect.fnUntraced(function* (family: string) {
   const raw = family
     .trim()
@@ -728,16 +743,10 @@ const describeFontFamily = Effect.fnUntraced(function* (family: string) {
   const canonical = webFontFor(requested);
 
   if (canonical !== undefined) {
-    const { min, max } = webFonts[canonical];
-    const weight = String(min) + " " + String(max);
-
     return {
       family: canonical,
       source: "web",
-      faces: [
-        { style: "normal", weight },
-        { style: "italic", weight },
-      ],
+      faces: bundledFontFaces(canonical),
       localFontsChecked: false,
     };
   }
@@ -770,16 +779,10 @@ function describeFontFamilyBatch(familyNames: readonly string[]): Schema.JsonObj
     const canonical = webFontFor(requested);
 
     if (canonical !== undefined) {
-      const { min, max } = webFonts[canonical];
-      const weight = String(min) + " " + String(max);
-
       fontsPerFamily[trimmed] = {
         family: canonical,
         source: "web",
-        faces: [
-          { style: "normal", weight },
-          { style: "italic", weight },
-        ],
+        faces: bundledFontFaces(canonical),
         localFontsChecked: false,
       };
       continue;
