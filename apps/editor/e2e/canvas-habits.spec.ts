@@ -281,3 +281,93 @@ test.describe("selection chrome hides temporarily on nudge, undo/redo, and Selec
     await expect(sizeLabel).toBeVisible();
   });
 });
+
+test.describe("Mod while resizing a frame keeps children in place", () => {
+  const frameId = LayerId.make("shell");
+
+  const sheet: Sheet = {
+    version: 1,
+    name: "ModResize",
+    layers: [
+      {
+        ...newLayer(frameId, "Frame", { x: 160, y: 120, width: 220, height: 160 }),
+        name: "Shell",
+        fill: "#ffffff",
+      },
+      {
+        ...newLayer(
+          LayerId.make("badge"),
+          "Rectangle",
+          { x: 130, y: 30, width: 60, height: 50 },
+          frameId,
+        ),
+        name: "Badge",
+        fill: "#f97316",
+        pins: { horizontal: "end", vertical: "stretch" },
+      },
+    ],
+  };
+
+  test("toggling Control mid-drag switches immediately and commits in one undo step", async ({
+    page,
+  }, info) => {
+    await page.setViewportSize({ width: 1484, height: 1066 });
+    await openSheet(page, sheet);
+
+    await button(page, "Shell").click();
+    const badge = page.locator('[data-id="badge"]');
+    const beforeBadge = await badge.boundingBox();
+    const grip = await page.locator('[data-resize="shell"][data-handle="nw"]').boundingBox();
+
+    if (beforeBadge === null || grip === null) throw new Error("Missing resize geometry");
+    const cx = grip.x + grip.width / 2;
+    const cy = grip.y + grip.height / 2;
+
+    await page.mouse.move(cx, cy);
+    await page.mouse.down();
+    await page.mouse.move(cx - 50, cy - 40, { steps: 4 });
+
+    // Without Mod, the stretched/end-pinned child moves and stretches with the frame.
+    const withoutMod = await badge.boundingBox();
+
+    if (withoutMod === null) throw new Error("Missing badge box");
+    expect(withoutMod.height).toBeCloseTo(beforeBadge.height + 40, 1);
+
+    // Pressing Control mid-drag immediately restores the child to its exact canvas box.
+    await page.keyboard.down("Control");
+
+    const withMod = await badge.boundingBox();
+
+    if (withMod === null) throw new Error("Missing badge box with Mod");
+    expect(withMod.x).toBeCloseTo(beforeBadge.x, 1);
+    expect(withMod.y).toBeCloseTo(beforeBadge.y, 1);
+    expect(withMod.width).toBeCloseTo(beforeBadge.width, 1);
+    expect(withMod.height).toBeCloseTo(beforeBadge.height, 1);
+    await page.screenshot({ path: info.outputPath("mod-resize-frame-children-fixed.png") });
+
+    // Releasing Control mid-drag immediately switches back to pinned resizing.
+    await page.keyboard.up("Control");
+
+    const releasedMod = await badge.boundingBox();
+
+    if (releasedMod === null) throw new Error("Missing badge box after release");
+    expect(releasedMod.height).toBeCloseTo(beforeBadge.height + 40, 1);
+
+    // Press Control again and release mouse to commit in one undo step.
+    await page.keyboard.down("Control");
+    await page.mouse.up();
+    await page.keyboard.up("Control");
+
+    const committed = await badge.boundingBox();
+
+    if (committed === null) throw new Error("Missing committed badge box");
+    expect(committed.x).toBeCloseTo(beforeBadge.x, 1);
+    expect(committed.y).toBeCloseTo(beforeBadge.y, 1);
+    expect(committed.height).toBeCloseTo(beforeBadge.height, 1);
+
+    // One undo restores both frame and child.
+    await page.keyboard.press("Control+z");
+    await expect(page.locator('[data-id="shell"]')).toHaveCSS("width", "220px");
+    await expect(badge).toHaveCSS("left", "130px");
+  });
+});

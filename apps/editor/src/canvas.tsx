@@ -305,6 +305,7 @@ function movement(
       shift,
       centered: alt,
       crop,
+      keepChildren: crop,
       fillIndex,
     });
 

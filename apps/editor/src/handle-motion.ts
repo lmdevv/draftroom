@@ -2,6 +2,9 @@ import { paintLayer, paintPatch } from "./fill-stack.ts";
 import { cropImage } from "./image-fill.ts";
 import { Predicate } from "effect";
 import {
+  applyMatrix,
+  invertOrthogonal,
+  layerMatrix,
   matrixDeterminant,
   type Layer,
   type LayerId,
@@ -40,8 +43,43 @@ type Options = {
   shift: boolean;
   centered: boolean;
   crop?: boolean;
+  keepChildren?: boolean;
   fillIndex?: number;
 };
+
+/** Keep direct positioned children fixed on the canvas while their parent frame resizes. */
+function freezeFrameChildren(scene: Scene, frame: Layer, patch: Patch, edits: Map<LayerId, Patch>) {
+  if (frame.kind !== "Frame" || frame.sourceNodeId !== undefined) return;
+  const children = scene.children.get(frame.id);
+
+  if (children === undefined || children.length === 0) return;
+
+  const afterWidth = patch.width ?? frame.width;
+  const afterHeight = patch.height ?? frame.height;
+  const afterX = patch.x ?? frame.x;
+  const afterY = patch.y ?? frame.y;
+  const inverse = invertOrthogonal(layerMatrix(frame));
+
+  const centerDelta = applyMatrix(inverse, {
+    x: frame.x + frame.width / 2 - (afterX + afterWidth / 2),
+    y: frame.y + frame.height / 2 - (afterY + afterHeight / 2),
+  });
+
+  const shiftX = centerDelta.x + (afterWidth - frame.width) / 2;
+  const shiftY = centerDelta.y + (afterHeight - frame.height) / 2;
+
+  for (const child of children) {
+    // In a stack or grid frame, CSS flow owns in-flow children; absolute children stay put.
+    if (flowAxis(frame, child) !== undefined || edits.has(child.id)) continue;
+
+    edits.set(child.id, {
+      x: child.x + shiftX,
+      y: child.y + shiftY,
+      width: child.width,
+      height: child.height,
+    });
+  }
+}
 
 function center(box: Box) {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
@@ -137,8 +175,11 @@ function resizeOne(
   const current = toBoundsLocal(insideParent(scene, item.parent, end));
   const parent = item.parent === null ? undefined : scene.byId.get(item.parent);
   const inFlow = flowAxis(parent, item) !== undefined;
+  const fill = paintLayer(item, options.fillIndex).fill;
+  const imageFill = !Predicate.isString(fill) && fill.kind === "image" ? fill : undefined;
+  const cropping = options.crop === true && imageFill !== undefined;
   // A crop keeps showing the same picture, and a stack places its own children.
-  const crosses = !inFlow && options.crop !== true;
+  const crosses = !inFlow && !cropping;
   const dx = (current.x - origin.x) * u * factor;
   const dy = (current.y - origin.y) * v * factor;
   let scale: Stretch = { x: 1 + dx / item.width, y: 1 + dy / item.height };
@@ -152,7 +193,7 @@ function resizeOne(
 
     if (Math.abs(Math.abs(scale.x) - 1) < 1e-9 && scale.x > 0 && scale.y > 0) return undefined;
 
-    if (item.rotation === 0 && !inFlow && options.crop !== true) {
+    if (item.rotation === 0 && !inFlow && !cropping) {
       const across = options.pixels.span(
         { start: item.x, length: item.width },
         stretched(item.x, item.width, u, scale.x, options.centered),
@@ -193,17 +234,16 @@ function resizeOne(
   const height = patch.height ?? item.height;
   const w = (width - item.width) / 2;
   const h = (height - item.height) / 2;
-  const fill = paintLayer(item, options.fillIndex).fill;
 
   const sx = item.flipX === true ? -1 : 1;
   const sy = item.flipY === true ? -1 : 1;
 
   const resizedPatch =
-    options.crop === true && !Predicate.isString(fill) && fill.kind === "image"
+    options.crop === true && imageFill !== undefined
       ? paintPatch(item, options.fillIndex, {
           ...patch,
           fill: cropImage(
-            fill,
+            imageFill,
             item,
             { width: patch.width ?? item.width, height: patch.height ?? item.height },
             {
@@ -246,7 +286,11 @@ export function transformSelection(
   if (single && handle !== "rotate") {
     const patch = resizeOne(scene, first, start, end, handle, options);
 
-    if (patch !== undefined) edits.set(first.id, patch);
+    if (patch !== undefined) {
+      edits.set(first.id, patch);
+
+      if (options.keepChildren === true) freezeFrameChildren(scene, first, patch, edits);
+    }
 
     return edits;
   }
@@ -345,11 +389,14 @@ export function transformSelection(
       down.length === item.height ? undefined : down.length,
     );
 
-    if (
+    const patch: Patch =
       flowAxis(item.parent === null ? undefined : scene.byId.get(item.parent), item) !== undefined
-    )
-      edits.set(item.id, dimensions);
-    else edits.set(item.id, { ...dimensions, x: across.start, y: down.start });
+        ? dimensions
+        : { ...dimensions, x: across.start, y: down.start };
+
+    edits.set(item.id, patch);
+
+    if (options.keepChildren === true) freezeFrameChildren(scene, item, patch, edits);
   }
 
   return edits;
