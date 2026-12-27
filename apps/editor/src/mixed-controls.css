@@ -9,8 +9,7 @@
   text-align: left;
   font-size: 11px;
 }
-.replace-mixed span,
-.mixed-color input[type="color"] {
+.replace-mixed span {
   flex-shrink: 0;
   width: 18px;
   height: 18px;
@@ -18,9 +17,6 @@
   border: 1px solid var(--line);
   text-align: center;
   border-radius: 4px;
-}
-.mixed-color input[type="color"]::-webkit-color-swatch {
-  opacity: 0;
 }
 .right .mixed-color {
   grid-column: 1/-1;

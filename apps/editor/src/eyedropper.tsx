@@ -8,6 +8,7 @@ import {
   paintEdits,
   withShaderColor,
   type Camera,
+  type Color,
   type Layer,
   type LayerId,
   type Patch,
@@ -40,6 +41,8 @@ export interface SampleRequest {
   readonly rect: DOMRect;
   readonly camera: Camera;
   readonly background: string;
+  /** Optional custom receiver (used by the floating color picker for any paint slot). */
+  readonly onPick?: (color: Color) => void;
   /** The canvas that the colors come from. */
   readonly stage: HTMLElement;
 }
@@ -205,10 +208,12 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
 
   const index = target === "fill" ? paintRow(request.layers, request.fillIndex) : undefined;
 
-  const shaders = target === "fill" ? sampledShaders(request.layers, index) : [];
+  // The color picker takes one color, for whatever paint it edits.
+  const ownFill = target === "fill" && request.onPick === undefined;
+  const shaders = ownFill ? sampledShaders(request.layers, index) : [];
 
   const canAdd =
-    target === "fill" && request.layers.some((layer) => isGradient(paintLayer(layer, index).fill));
+    ownFill && request.layers.some((layer) => isGradient(paintLayer(layer, index).fill));
 
   function pick(at: Point, shift: boolean) {
     if (image === undefined) return;
@@ -224,6 +229,12 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
     dismiss();
 
     if (!pixel || session.get().sheet !== request.sheet) return;
+
+    if (request.onPick !== undefined) {
+      request.onPick(pixel.hex.toLowerCase());
+
+      return;
+    }
 
     if (target === "clipboard") {
       void session.copyColor(pixel.hex);

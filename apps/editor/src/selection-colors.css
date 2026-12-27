@@ -13,14 +13,10 @@
   padding: 4px 7px;
 }
 
-.selection-color-row input[type="color"] {
+.selection-color-row .color-swatch-btn {
   width: 18px;
   height: 18px;
-  padding: 0;
-  border: 1px solid #0002;
   border-radius: 4px;
-  background: transparent;
-  cursor: pointer;
 }
 
 .selection-color-meta {

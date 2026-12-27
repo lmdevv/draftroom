@@ -83,8 +83,8 @@ test("exchange solid paints in one action, preserving width, opacity, ordering a
   await expect(ocean).toHaveCSS("border", "12px solid rgb(34, 97, 168)");
   await expect(ocean).toHaveCSS("opacity", "0.8");
   expect(await ocean.boundingBox()).toEqual(bounds);
-  await expect(page.getByLabel("Color", { exact: true })).toHaveValue("#ee572d");
-  await expect(page.getByLabel("Border color")).toHaveValue("#2261a8");
+  await expect(page.getByLabel("Fill hex", { exact: true })).toHaveValue("#ee572d");
+  await expect(page.getByLabel("Border hex", { exact: true })).toHaveValue("#2261a8");
   await expect(button(page, "Ocean")).toHaveAttribute("aria-pressed", "true");
   await page.screenshot({ path: info.outputPath("paint-swapped.png") });
   await swap(page).click();
@@ -227,8 +227,9 @@ test("text fill and outline can be edited, toggled and exchanged without reflow"
   await button(page, "Title").click();
   const text = layer(page, "title");
   const before = await text.boundingBox();
-  const stroke = page.getByLabel("Text stroke color");
+  const stroke = page.getByLabel("Text stroke hex", { exact: true });
   await stroke.fill("#cf5328");
+  await stroke.press("Enter");
   await expect(text).toHaveCSS("-webkit-text-stroke-color", "rgb(207, 83, 40)");
   const width = page.getByLabel("Text stroke width");
   await width.fill("2");

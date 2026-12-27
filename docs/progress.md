@@ -812,6 +812,16 @@ The dashed lines from a pinned layer to its frame now follow a scrolled frame, a
 
 Tests: [paper-details.spec.ts](../apps/editor/e2e/paper-details.spec.ts), [pin-lines.test.ts](../apps/editor/src/pin-lines.test.ts) and [page-views.test.ts](../apps/editor/src/page-views.test.ts).
 
+## Color picker
+
+One floating picker edits fills, borders, outlines, shadows, gradient stops, text, the page, selection colors, tokens and shader colors. It writes only what was edited, so mixed layers keep their other values and token links stay. In a shared room it follows its paint, or closes when that paint is gone.
+
+The review found lost text edits, colors that landed on the wrong item and slow drags. These are fixed. With 1,000 layers, a move in the color area took 52 ms and now takes 17 ms, which is one frame at 60 Hz.
+
+Known gaps: the picker for selected text does not change its opacity, and shader colors are sRGB only. After a drag in the token window, the canvas shows the old color until the window closes. A direct comparison with Paper is pending.
+
+Tests: [paints](../apps/editor/e2e/color-picker-paints.spec.ts), [text](../apps/editor/e2e/color-picker-text.spec.ts), [two people](../apps/editor/e2e/color-picker-room.spec.ts), [shaders](../apps/editor/e2e/color-picker-shaders.spec.ts) and [the token window](../apps/editor/e2e/theme-tab-window.spec.ts).
+
 ## Next
 
 All 166 scenarios have a passing product test. Five are verified against Paper: zoom, zoom to fit, marquee selection, pasting from Figma and number fields. The [inventory](parity.json) lists the rest.

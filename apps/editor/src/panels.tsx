@@ -70,7 +70,7 @@ import {
 import { BreakpointControls } from "./breakpoint-controls.tsx";
 import { NumberInput } from "./number-input.tsx";
 import { LayerVisibility } from "./layer-visibility.tsx";
-import { editLayers, shared, type PreviewEdits } from "./inspector-selection.ts";
+import { editLayers, shared } from "./inspector-selection.ts";
 import { CornerControls } from "./corner-controls.tsx";
 import { InstanceInspectorHeader } from "./component-controls.tsx";
 import { axis, flowAxis, type Scene } from "./geometry.ts";
@@ -1186,7 +1186,6 @@ type Details = {
     field: "width" | "height",
     next: SizeFieldValue | null,
   ) => void;
-  previewEdits: PreviewEdits;
   group: (() => void) | undefined;
   ungroup: (() => void) | undefined;
   wrap: ((mode: "frame" | "flex") => void) | undefined;
@@ -1227,7 +1226,6 @@ export function Inspector({
   setSizing,
   setSize,
   previewSize,
-  previewEdits,
   group,
   ungroup,
   wrap,
@@ -1866,12 +1864,10 @@ export function Inspector({
         <CornerControls layers={layers} themeTokens={themeTokens} />
         <PaintControls
           visibility={<LayerVisibility scene={scene} selection={selection} />}
-          colorTokens={colorTokens}
-          themeTokens={themeTokens}
+          design={design}
           paintMode={paintMode}
           styles={styles}
           sample={sample}
-          previewEdits={previewEdits}
           layers={layers}
           selection={selection}
           swap={swap}

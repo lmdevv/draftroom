@@ -156,7 +156,8 @@ test("word edits preserve both tokens, local changes detach just the overridden 
   await button(page, "Undo").click();
   await button(page, "Masthead").click();
   await expect(binding(page)).toHaveValue(id);
-  await field(page, "Color").fill("#e5ab44");
+  await field(page, "Fill hex").fill("#e5ab44");
+  await field(page, "Fill hex").press("Enter");
   await expect(binding(page)).toHaveValue(id);
   await expect(color).toHaveValue("");
   await page.setViewportSize({ width: 900, height: 780 });

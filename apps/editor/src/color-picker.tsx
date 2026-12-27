@@ -13,13 +13,19 @@ import {
   type Color,
   type ColorSpace,
 } from "@draftroom/core";
+import { ColorSwatchButton } from "./color-panel.tsx";
+import type { ColorPanelTarget } from "./color-panel-target.ts";
 import "./color-picker.css";
 
-type Props = {
+/** What a field adds to its floating picker beyond the color itself. */
+export type PaintPanel = Partial<Omit<ColorPanelTarget, "label" | "value" | "mixed">>;
+
+export type ColorPickerProps = {
   readonly label: string;
   readonly value: Color;
   readonly onCommit: (value: Color) => void;
   readonly enabled?: boolean;
+  readonly panel?: PaintPanel;
 };
 
 function commitCssText(raw: string, value: Color, onCommit: (value: Color) => void): boolean {
@@ -32,27 +38,30 @@ function commitCssText(raw: string, value: Color, onCommit: (value: Color) => vo
   return true;
 }
 
-function Hex({ label, value, onCommit }: Props) {
+function panelTargetOf({ label, value, onCommit, panel }: ColorPickerProps): ColorPanelTarget {
+  return {
+    id: "color:" + label,
+    onCommit: ({ color }) => {
+      if (color !== undefined) onCommit(color);
+    },
+    ...panel,
+    label,
+    value,
+  };
+}
+
+function swatchLabel(label: string): string {
+  return label === "Fill" ? "Color" : label + " color";
+}
+
+function Hex(props: ColorPickerProps) {
+  const { label, value, onCommit } = props;
+
   return (
     <div className="field hex-field">
+      <ColorSwatchButton target={panelTargetOf(props)} ariaLabel={swatchLabel(label)} />
       <input
-        type="color"
-        aria-label={label === "Fill" ? "Color" : label + " color"}
-        defaultValue={value}
-        ref={(input) => {
-          if (!input) return undefined;
-
-          // Native input events preview every drag. Only change marks the final selection.
-          const commit = () => {
-            if (input.value !== value.toLowerCase()) onCommit(input.value);
-          };
-
-          input.addEventListener("change", commit);
-
-          return () => input.removeEventListener("change", commit);
-        }}
-      />
-      <input
+        key={value}
         aria-label={label + " hex"}
         defaultValue={value}
         spellCheck={false}
@@ -74,10 +83,11 @@ function Hex({ label, value, onCommit }: Props) {
   );
 }
 
-function CssColorInput({ label, value, onCommit }: Props) {
+function CssColorInput({ label, value, onCommit }: ColorPickerProps) {
   return (
     <div className="field css-color-field">
       <input
+        key={value}
         aria-label={label + " CSS"}
         defaultValue={value}
         spellCheck={false}
@@ -106,10 +116,17 @@ function CssColorInput({ label, value, onCommit }: Props) {
 
 const p3Channels = ["R", "G", "B"] as const;
 
-function P3Channels({ label, value, onCommit }: Props) {
+function P3Channels(props: ColorPickerProps) {
+  const { label, value, onCommit } = props;
   const initial = parseColor(value).components;
   const original = { R: String(initial[0]), G: String(initial[1]), B: String(initial[2]) };
-  const [draft, setDraft] = useState(original);
+
+  const [draftState, setDraftState] = useState<{
+    readonly source: Color;
+    readonly values: { readonly R: string; readonly G: string; readonly B: string };
+  } | null>(null);
+
+  const draft = draftState?.source === value ? draftState.values : original;
   const components = [Number(draft.R), Number(draft.G), Number(draft.B)] as const;
   const valid = components.every((v) => v >= 0 && v <= 1) && !Object.values(draft).includes("");
   const preview = valid ? displayP3(components) : value;
@@ -122,12 +139,20 @@ function P3Channels({ label, value, onCommit }: Props) {
         onBlur={(event) => {
           if (event.currentTarget.contains(event.relatedTarget)) return;
 
-          if (valid && components.some((v, i) => v !== initial[i]) && preview !== value)
+          if (valid && components.some((v, i) => v !== initial[i]) && preview !== value) {
+            setDraftState(null);
             onCommit(preview);
-          else setDraft(original);
+          } else {
+            setDraftState(null);
+          }
         }}
       >
-        <span className="p3-chip" style={{ backgroundColor: preview }} title={preview} />
+        <ColorSwatchButton
+          className="color-swatch-btn p3-chip"
+          target={{ ...panelTargetOf(props), value: preview }}
+          ariaLabel={swatchLabel(label)}
+          title={preview}
+        />
         {p3Channels.map((channel) => (
           <label key={channel} className="field">
             <span>{channel}</span>
@@ -138,12 +163,17 @@ function P3Channels({ label, value, onCommit }: Props) {
               step="any"
               aria-label={label + " " + channel}
               value={draft[channel]}
-              onChange={(event) => setDraft({ ...draft, [channel]: event.currentTarget.value })}
+              onChange={(event) =>
+                setDraftState({
+                  source: value,
+                  values: { ...draft, [channel]: event.currentTarget.value },
+                })
+              }
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   event.preventDefault();
                   event.stopPropagation();
-                  setDraft(original);
+                  setDraftState(null);
                 }
 
                 if (event.key === "Enter") {
@@ -158,7 +188,7 @@ function P3Channels({ label, value, onCommit }: Props) {
           {!valid ? "Use values from 0 to 1" : outside ? "Outside sRGB" : "Within sRGB"}
         </output>
       </div>
-      <CssColorInput label={label} value={value} onCommit={onCommit} />
+      <CssColorInput {...props} />
     </div>
   );
 }
@@ -179,10 +209,17 @@ function oklchGamutStatus(color: Color, valid: boolean) {
   return { text: "Within sRGB", warning: false };
 }
 
-function OklchChannels({ label, value, onCommit }: Props) {
+function OklchChannels(props: ColorPickerProps) {
+  const { label, value, onCommit } = props;
   const initial = parseColor(value).components;
   const original = { L: String(initial[0]), C: String(initial[1]), H: String(initial[2]) };
-  const [draft, setDraft] = useState(original);
+
+  const [draftState, setDraftState] = useState<{
+    readonly source: Color;
+    readonly values: { readonly L: string; readonly C: string; readonly H: string };
+  } | null>(null);
+
+  const draft = draftState?.source === value ? draftState.values : original;
   const l = Number(draft.L);
   const c = Number(draft.C);
   const h = Number(draft.H);
@@ -211,12 +248,20 @@ function OklchChannels({ label, value, onCommit }: Props) {
 
           const components = [l, c, h] as const;
 
-          if (valid && components.some((v, i) => v !== initial[i]) && preview !== value)
+          if (valid && components.some((v, i) => v !== initial[i]) && preview !== value) {
+            setDraftState(null);
             onCommit(preview);
-          else setDraft(original);
+          } else {
+            setDraftState(null);
+          }
         }}
       >
-        <span className="p3-chip" style={{ backgroundColor: preview }} title={preview} />
+        <ColorSwatchButton
+          className="color-swatch-btn p3-chip"
+          target={{ ...panelTargetOf(props), value: preview }}
+          ariaLabel={swatchLabel(label)}
+          title={preview}
+        />
         {oklchChannelSpecs.map((spec) => (
           <label key={spec.key} className="field">
             <span>{spec.key}</span>
@@ -227,12 +272,17 @@ function OklchChannels({ label, value, onCommit }: Props) {
               step="any"
               aria-label={label + " " + spec.key}
               value={draft[spec.key]}
-              onChange={(event) => setDraft({ ...draft, [spec.key]: event.currentTarget.value })}
+              onChange={(event) =>
+                setDraftState({
+                  source: value,
+                  values: { ...draft, [spec.key]: event.currentTarget.value },
+                })
+              }
               onKeyDown={(event) => {
                 if (event.key === "Escape") {
                   event.preventDefault();
                   event.stopPropagation();
-                  setDraft(original);
+                  setDraftState(null);
                 }
 
                 if (event.key === "Enter") {
@@ -247,7 +297,7 @@ function OklchChannels({ label, value, onCommit }: Props) {
           {gamut.text}
         </output>
       </div>
-      <CssColorInput label={label} value={value} onCommit={onCommit} />
+      <CssColorInput {...props} />
     </div>
   );
 }
@@ -274,7 +324,7 @@ function spaceTitle(value: Color, target: ColorSpace, name: string): string {
   return "Convert to " + name;
 }
 
-function renderChannels(space: ColorSpace, props: Props): ReactElement {
+function renderChannels(space: ColorSpace, props: ColorPickerProps): ReactElement {
   switch (space) {
     case "srgb":
       return <Hex {...props} />;
@@ -288,7 +338,7 @@ function renderChannels(space: ColorSpace, props: Props): ReactElement {
 }
 
 /** Derive the active space from the paint on selection, undo, reload and token changes. */
-export function ColorPicker(props: Props): ReactElement {
+export function ColorPicker(props: ColorPickerProps): ReactElement {
   const { value, label, onCommit, enabled = true } = props;
   const id = useId();
   const activeSpace = colorSpaceOf(value);
@@ -336,7 +386,7 @@ export function ColorPicker(props: Props): ReactElement {
           );
         })}
       </div>
-      <div id={id} role="tabpanel" aria-label={label + " channels"} key={value}>
+      <div id={id} role="tabpanel" aria-label={label + " channels"}>
         {renderChannels(activeSpace, props)}
       </div>
     </div>

@@ -16,6 +16,7 @@ import {
   type ColorToken,
   type ColorTokenId,
   type Layer,
+  type LayerId,
   type ShaderColorParam,
   type ShaderFill,
   type ShaderFit,
@@ -27,10 +28,19 @@ import { FillRows } from "./fill-rows.tsx";
 import { paintPatch } from "./fill-stack.ts";
 import { imageTypes, readImage } from "./import-image.ts";
 import { NumberField, SelectField, type Choice } from "./inspector-fields.tsx";
-import { editLayers, layerEdits, shared, type PreviewEdits } from "./inspector-selection.ts";
+import { colorPreview } from "./color-preview.ts";
+import { editLayers, layerEdits, shared } from "./inspector-selection.ts";
 import { styleCommands, styleKeys, type StyleAction } from "./layer-transfer.ts";
 import { ReplaceMixed } from "./mixed-controls.tsx";
-import { joinShaderHex, ShaderColorRow, splitShaderHex } from "./shader-color-row.tsx";
+import { ShaderColorRow } from "./shader-color-row.tsx";
+import {
+  shaderColorTarget,
+  useShaderColorTargets,
+  type PaintSlot,
+  type ShaderEditing,
+  type UpdateShaders,
+} from "./shader-color-target.ts";
+import { joinShaderHex, splitShaderHex } from "./shader-hex.ts";
 import {
   shaderPanelSpecs,
   type ShaderCollapsibleSection,
@@ -317,14 +327,9 @@ function DropperButton({ sample }: { readonly sample: () => void }): ReactElemen
   );
 }
 
-type UpdateShaders = (transform: (shader: ShaderFill) => ShaderFill) => void;
-
 type SectionsProps = {
-  readonly shaders: readonly ShaderFill[];
+  readonly editing: ShaderEditing;
   readonly colorTokens: readonly ColorToken[];
-  readonly updateShaders: UpdateShaders;
-  /** Shows a change on the canvas without saving it. Null goes back to the saved shaders. */
-  readonly previewShaders: (transform: ((shader: ShaderFill) => ShaderFill) | null) => void;
   /** The shaders as they are now, for changes that take a while. */
   readonly seen: () => readonly SeenShader[];
   readonly standaloneSections: boolean;
@@ -358,15 +363,15 @@ const withParam = (key: string, value: ShaderParamValue) => (shader: ShaderFill)
 });
 
 function ShaderSections({
-  shaders,
+  editing,
   colorTokens,
-  updateShaders,
-  previewShaders,
   seen,
   standaloneSections,
   sample,
   firstLayerName,
 }: SectionsProps): ReactElement | null {
+  const { shaders, update: updateShaders, preview: previewShaders } = editing;
+  const listTarget = useShaderColorTargets(editing);
   const imageInput = useRef<HTMLInputElement>(null);
   const [imageError, setImageError] = useState<string | null>(null);
   const [dragIndex, setDragIndex] = useState<number | null>(null);
@@ -776,6 +781,7 @@ function ShaderSections({
       <ShaderColorRow
         key={key}
         ariaLabel={"Shader " + param.label.toLowerCase()}
+        target={shaderColorTarget(editing, key, "Shader " + param.label.toLowerCase())}
         value={shared(shaders, (item) => {
           const raw = item.params[key];
 
@@ -862,6 +868,7 @@ function ShaderSections({
                   >
                     <ShaderColorRow
                       ariaLabel={"Shader color " + number}
+                      target={listTarget(slot, "Shader color " + number)}
                       value={value}
                       boundTokenId={boundTokenId}
                       colorTokens={colorTokens}
@@ -979,6 +986,11 @@ function ShaderSections({
         {open ? (
           <ShaderColorRow
             ariaLabel={"Shader " + section.title.toLowerCase()}
+            target={shaderColorTarget(
+              editing,
+              colorParam.key,
+              "Shader " + section.title.toLowerCase(),
+            )}
             value={value}
             boundTokenId={boundTokenId}
             colorTokens={colorTokens}
@@ -1220,6 +1232,8 @@ function ShaderSections({
 }
 
 type ShaderInspectorProps = {
+  /** The top fill, for the color picker. */
+  readonly slot: PaintSlot;
   readonly surfaces: readonly Layer[];
   readonly layer: Layer;
   readonly stacked: boolean;
@@ -1233,8 +1247,6 @@ type ShaderInspectorProps = {
   readonly onToggleFill: () => void;
   readonly onAddFill: () => void;
   readonly onCommitFillOpacity: (opacity: number) => void;
-  /** Shows edits on the canvas without saving them. Null ends the preview. */
-  readonly previewEdits: PreviewEdits;
   readonly fillOpacityToken: ReactNode;
   readonly paintIndex: number;
   readonly selectPaint: (index: number) => void;
@@ -1243,14 +1255,32 @@ type ShaderInspectorProps = {
   readonly singleSelection: boolean;
 };
 
-/** The edit that changes the top paint of a layer while it is a shader. */
-const topShaderEdit = (transform: (shader: ShaderFill) => ShaderFill) => (item: Layer) => {
-  const top = orderedFills(item)[0]?.fill;
+/** Edit the shaders that some layers have at one place in their fills. */
+function shaderEditing(
+  slot: PaintSlot,
+  layers: readonly Layer[],
+  index: number,
+  shaders: readonly ShaderFill[],
+): ShaderEditing {
+  const edit = (change: (shader: ShaderFill, layer: LayerId) => ShaderFill) => (item: Layer) => {
+    const fill = orderedFills(item)[index]?.fill;
 
-  if (top === undefined || !isShaderFill(top)) return {};
+    return fill === undefined || !isShaderFill(fill)
+      ? {}
+      : paintPatch(item, index, { fill: change(fill, item.id), fillEnabled: true });
+  };
 
-  return paintPatch(item, 0, { fill: transform(top), fillEnabled: true });
-};
+  return {
+    slot,
+    shaders,
+    layers: layers.map((item) => item.id),
+    update: (change, merge) => editLayers(layers, edit(change), merge),
+    preview: (change) => {
+      if (change === null) colorPreview.clear();
+      else colorPreview.setLayers(layerEdits(layers, edit(change)));
+    },
+  };
+}
 
 /**
  * Full Paper-ordered inspector for layers whose top fill is a shader:
@@ -1258,6 +1288,7 @@ const topShaderEdit = (transform: (shader: ShaderFill) => ShaderFill) => (item: 
  * then Fill (background color, fill type switcher, fill stack, opacity, style actions).
  */
 export function ShaderInspector({
+  slot,
   surfaces,
   layer,
   stacked,
@@ -1271,7 +1302,6 @@ export function ShaderInspector({
   onToggleFill,
   onAddFill,
   onCommitFillOpacity,
-  previewEdits,
   fillOpacityToken,
   paintIndex,
   selectPaint,
@@ -1297,8 +1327,8 @@ export function ShaderInspector({
     (param): param is ShaderColorParam => param.type === "color" && param.key === "colorBack",
   );
 
-  const updateShaders: UpdateShaders = (transform) =>
-    editLayers(surfaces, topShaderEdit(transform));
+  const editing = shaderEditing(slot, surfaces, 0, shaders);
+  const updateShaders = editing.update;
 
   const backValue =
     backParam === undefined
@@ -1324,12 +1354,8 @@ export function ShaderInspector({
     <>
       <ShaderSections
         key={[first.kind, ...surfaces.map((item) => item.id)].join(" ")}
-        shaders={shaders}
+        editing={editing}
         colorTokens={colorTokens}
-        updateShaders={updateShaders}
-        previewShaders={(transform) =>
-          previewEdits(transform === null ? null : layerEdits(surfaces, topShaderEdit(transform)))
-        }
         seen={() => seenShaders(surfaces, 0)}
         standaloneSections
         sample={sample}
@@ -1369,6 +1395,7 @@ export function ShaderInspector({
           {backParam !== undefined ? (
             <ShaderColorRow
               ariaLabel="Shader background"
+              target={shaderColorTarget(editing, "colorBack", "Shader background")}
               value={backValue}
               boundTokenId={backTokenId}
               colorTokens={colorTokens}
@@ -1434,25 +1461,30 @@ export function ShaderInspector({
  * rather than the layer's top fill.
  */
 export function ShaderControls({
+  slot,
   shader,
   layers,
   index,
   colorTokens = emptyColorTokens,
-  apply,
-  preview,
   sample,
 }: {
+  /** The fill that holds the shader, for the color picker. */
+  readonly slot: PaintSlot;
   readonly shader: ShaderFill;
   /** The layers that have this shader, and which of their fills it is. */
   readonly layers: readonly Layer[];
   readonly index: number;
   readonly colorTokens?: readonly ColorToken[];
-  readonly apply: (next: ShaderFill) => void;
-  /** Shows a shader on the canvas without saving it. Null ends the preview. */
-  readonly preview: (next: ShaderFill | null) => void;
   readonly sample: () => void;
 }): ReactElement {
   const def = shaderDefinition(shader.kind);
+
+  const editing = shaderEditing(
+    slot,
+    layers,
+    index,
+    layers.map(() => shader),
+  );
 
   const backParam = def.params.find(
     (param): param is ShaderColorParam => param.type === "color" && param.key === "colorBack",
@@ -1467,10 +1499,8 @@ export function ShaderControls({
     <div className="shader-editor">
       <ShaderSections
         key={[shader.kind, index, ...layers.map((item) => item.id)].join(" ")}
-        shaders={[shader]}
+        editing={editing}
         colorTokens={colorTokens}
-        updateShaders={(transform) => apply(transform(shader))}
-        previewShaders={(transform) => preview(transform === null ? null : transform(shader))}
         seen={() => seenShaders(layers, index)}
         standaloneSections={false}
         sample={sample}
@@ -1482,10 +1512,11 @@ export function ShaderControls({
           </div>
           <ShaderColorRow
             ariaLabel="Shader background"
+            target={shaderColorTarget(editing, "colorBack", "Shader background")}
             value={backValue}
             boundTokenId={shader.colorTokens?.colorBack}
             colorTokens={colorTokens}
-            {...colorEdits("colorBack", (transform) => apply(transform(shader)))}
+            {...colorEdits("colorBack", editing.update)}
           />
         </div>
       ) : null}

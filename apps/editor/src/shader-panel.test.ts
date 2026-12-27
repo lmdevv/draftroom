@@ -2,7 +2,7 @@ import { expect, it } from "vitest";
 import { shaderDefinition, shaderKinds } from "@draftroom/core";
 import { shaderPanelSpecs } from "./shader-panel-spec.ts";
 import { cleanSliderValue, neutralMarkFor, snapSliderValue } from "./shader-slider.tsx";
-import { joinShaderHex, splitShaderHex } from "./shader-color-row.tsx";
+import { joinShaderHex, splitShaderHex } from "./shader-hex.ts";
 
 it("maps every shader parameter except the background color into a panel section", () => {
   for (const kind of shaderKinds) {
