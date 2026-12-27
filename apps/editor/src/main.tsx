@@ -3834,7 +3834,9 @@ function Editor() {
           </>
         )}
       </main>
-      {sample === null ? null : <Eyedropper request={sample} dismiss={() => setSample(null)} />}
+      {sample === null ? null : (
+        <Eyedropper request={sample} sheet={sheet} dismiss={() => setSample(null)} />
+      )}
       {commentsPanelOpen ? (
         <CommentPanel
           design={design}

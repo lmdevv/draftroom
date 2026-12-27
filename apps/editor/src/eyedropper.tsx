@@ -1,7 +1,7 @@
 import { orderedFills, paintEditsAt, paintLayer, paintRow, primaryIndex } from "./fill-stack.ts";
 import "./eyedropper.css";
 import { Effect, Fiber, Predicate } from "effect";
-import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Pipette } from "lucide-react";
 import {
   isShaderFill,
@@ -11,11 +11,16 @@ import {
   type Color,
   type Layer,
   type LayerId,
-  type Patch,
   type PaintChannel,
+  type Patch,
   type Point,
   type Sheet,
 } from "@draftroom/core";
+import {
+  resolveSampleTargets,
+  sampleTargetNotice,
+  type SampleTarget,
+} from "./eyedropper-targets.ts";
 import type { Scene } from "./geometry.ts";
 import { appendSampledStop, isGradient } from "./gradients.ts";
 import { layersAt } from "./layer-picker.tsx";
@@ -30,7 +35,7 @@ import {
 } from "./shader-palette.ts";
 import { shaderDataUrl } from "./shader-render.ts";
 
-export type SampleTarget = PaintChannel | "clipboard";
+export type { SampleTarget };
 
 export interface SampleRequest {
   readonly sheet: Sheet;
@@ -170,13 +175,21 @@ function colorEdits(
   return edits;
 }
 
-export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismiss: () => void }) {
+export function Eyedropper({
+  request,
+  sheet,
+  dismiss,
+}: {
+  request: SampleRequest;
+  sheet: Sheet;
+  dismiss: () => void;
+}) {
   const { rect, scene, camera, background, target } = request;
   const dialog = useRef<HTMLDialogElement>(null);
-  const expectedSheet = useRef(request.sheet);
+  const expectedTargets = useRef<readonly Layer[]>(request.layers);
+  const closed = useRef(false);
   const mergeKey = useRef("eyedropper:" + crypto.randomUUID());
   const [image, setImage] = useState<ImageData>();
-  const [addedStops, setAddedStops] = useState(0);
 
   const [point, setPoint] = useState<Point>({
     x: Math.floor(rect.width / 2),
@@ -189,6 +202,16 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
   );
 
   const cancel = useEffectEvent(dismiss);
+
+  function closeWithNotice(message: string) {
+    if (closed.current) return;
+    closed.current = true;
+    dismiss();
+    session.reportNotice(message);
+  }
+
+  const reportTargetProblem = useEffectEvent((message: string) => closeWithNotice(message));
+
   useLayoutEffect(() => {
     const element = dialog.current;
 
@@ -222,14 +245,21 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
     };
   }, [scene, rect, camera, background]);
 
+  useEffect(() => {
+    if (closed.current || request.onPick !== undefined || target === "clipboard") return;
+    const check = resolveSampleTargets(sheet, expectedTargets.current, target, request.fillIndex);
+
+    if (!check.ok) reportTargetProblem(sampleTargetNotice(check.reason));
+  }, [sheet, request.onPick, request.fillIndex, target]);
+
   function local(event: { clientX: number; clientY: number }) {
     return { x: event.clientX - rect.left, y: event.clientY - rect.top };
   }
 
-  const liveLayers =
-    addedStops === 0
-      ? request.layers
-      : session.get().sheet.layers.filter((layer) => targetIds.has(layer.id));
+  const liveLayers = useMemo(
+    () => sheet.layers.filter((layer) => targetIds.has(layer.id)),
+    [sheet.layers, targetIds],
+  );
 
   const index = target === "fill" ? paintRow(liveLayers, request.fillIndex) : undefined;
 
@@ -256,20 +286,37 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
       : "Shift: gradient";
 
   function pick(at: Point, shift: boolean) {
-    if (image === undefined) return;
+    if (closed.current || image === undefined) return;
     const pixel = atPixel(image, rect, at);
     const keepSampling = shift && canAdd;
 
     if (keepSampling) {
-      if (!pixel || session.get().sheet !== expectedSheet.current) {
+      if (!pixel) {
+        closed.current = true;
         dismiss();
 
         return;
       }
 
-      const color = pixel.hex.toLowerCase();
+      const beforeSheet = session.get().sheet;
 
-      const changes = paintEditsAt(liveLayers, index, (layers) => {
+      const check = resolveSampleTargets(
+        beforeSheet,
+        expectedTargets.current,
+        target,
+        request.fillIndex,
+      );
+
+      if (!check.ok) {
+        closeWithNotice(sampleTargetNotice(check.reason));
+
+        return;
+      }
+
+      const color = pixel.hex.toLowerCase();
+      const currentIndex = paintRow(check.layers, request.fillIndex);
+
+      const changes = paintEditsAt(check.layers, currentIndex, (layers) => {
         const edits = new Map<LayerId, Patch>();
 
         for (const { id, fill, group } of layers) {
@@ -287,8 +334,11 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
           { kind: "change", edits: changes },
           { merge: { key: mergeKey.current, session: true } },
         );
-        expectedSheet.current = session.get().sheet;
-        setAddedStops((count) => count + 1);
+        const afterSheet = session.get().sheet;
+
+        if (afterSheet !== beforeSheet) {
+          expectedTargets.current = afterSheet.layers.filter((layer) => targetIds.has(layer.id));
+        }
       }
 
       return;
@@ -302,11 +352,13 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
         ? undefined
         : paletteSource(request.stage, scene, { x: at.x + rect.left, y: at.y + rect.top });
 
+    closed.current = true;
     dismiss();
 
-    if (!pixel || session.get().sheet !== expectedSheet.current) return;
+    if (!pixel) return;
 
     if (request.onPick !== undefined) {
+      if (session.get().sheet !== request.sheet) return;
       request.onPick(pixel.hex.toLowerCase());
 
       return;
@@ -314,6 +366,19 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
 
     if (target === "clipboard") {
       void session.copyColor(pixel.hex);
+
+      return;
+    }
+
+    const check = resolveSampleTargets(
+      session.get().sheet,
+      expectedTargets.current,
+      target,
+      request.fillIndex,
+    );
+
+    if (!check.ok) {
+      session.reportNotice(sampleTargetNotice(check.reason));
 
       return;
     }
@@ -326,7 +391,11 @@ export function Eyedropper({ request, dismiss }: { request: SampleRequest; dismi
       return;
     }
 
-    const changes = paintEditsAt(liveLayers, index, (layers) => colorEdits(layers, target, color));
+    const currentIndex = target === "fill" ? paintRow(check.layers, request.fillIndex) : undefined;
+
+    const changes = paintEditsAt(check.layers, currentIndex, (layers) =>
+      colorEdits(layers, target, color),
+    );
 
     if (changes.size > 0) session.dispatch({ kind: "change", edits: changes });
   }

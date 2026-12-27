@@ -19,8 +19,18 @@ const field = (page: Page, name: string) => page.getByLabel(name, { exact: true 
 
 const editor = (page: Page) => page.getByLabel("Edit on canvas", { exact: true });
 
-const box = (id: string, x: number, patch: Partial<Layer>): Layer => ({
-  ...newLayer(LayerId.make(id), "Rectangle", { x, y: 0, width: 120, height: 100 }),
+const dropper = (page: Page) => page.getByRole("dialog", { name: "Eyedropper" });
+
+async function centerOf(page: Page, layerName: string) {
+  const box = await canvasLayer(page, layerName).boundingBox();
+
+  if (box === null) throw new Error("Missing layer bounds for " + layerName);
+
+  return { x: Math.floor(box.x + box.width / 2), y: Math.floor(box.y + box.height / 2) };
+}
+
+const box = (id: string, x: number, patch: Partial<Layer>, y = 0): Layer => ({
+  ...newLayer(LayerId.make(id), "Rectangle", { x, y, width: 120, height: 100 }),
   name: id,
   ...patch,
 });
@@ -38,6 +48,9 @@ const design = fromSheet({
         below: [{ fill: "#0000ff", fillOpacity: 1, fillEnabled: true }],
       },
     }),
+    box("Other", 170, { fill: "#445566" }),
+    box("ChipRed", 20, { fill: "#d62828" }, 230),
+    box("ChipTeal", 170, { fill: "#2a9d8f" }, 230),
     {
       ...newLayer(LayerId.make("words"), "Text", { x: 20, y: 150, width: 320, height: 50 }),
       name: "Words",
@@ -176,4 +189,79 @@ test("text range color opacity syncs across two browsers in a shared room and un
 
   await button(ann, "Undo").click();
   await expect(canvasLayer(bob, "Words").locator(".copy > span")).toHaveCount(0);
+});
+
+test("Shift-eyedropper in a room survives edits to other layers, undoes only its own colors, and closes with a notice if its target changes or is deleted", async ({
+  page: _unused,
+}, info) => {
+  await selectLayer(ann, "Other");
+  const red = await centerOf(ann, "ChipRed");
+  const teal = await centerOf(ann, "ChipTeal");
+
+  // Ann starts Shift-sampling on "Other" (#445566) and adds red.
+  await ann.keyboard.press("i");
+  await expect(dropper(ann)).toHaveAttribute("aria-busy", "false");
+  await ann.keyboard.down("Shift");
+  await ann.mouse.click(red.x, red.y);
+  await expect(dropper(ann)).toBeVisible();
+
+  // While Ann is still sampling, Bob edits an UNRELATED layer ("ChipTeal" -> #228833).
+  await selectLayer(bob, "ChipTeal");
+  await field(bob, "Fill hex").fill("#228833");
+  await field(bob, "Fill hex").press("Enter");
+  await expect(canvasLayer(ann, "ChipTeal")).toHaveCSS("background-color", "rgb(34, 136, 51)");
+
+  // Ann's eyedropper stays open and adds a second stop cleanly.
+  await expect(dropper(ann)).toBeVisible();
+  await ann.mouse.click(teal.x, teal.y);
+  await expect(dropper(ann)).toBeVisible();
+  await ann.keyboard.up("Shift");
+  await ann.keyboard.press("Escape");
+  await expect(dropper(ann)).toHaveCount(0);
+
+  await expect(field(ann, "Fill type")).toHaveValue("linear");
+  await expect(field(ann, "Stop 1 hex")).toHaveValue("#445566");
+  await expect(field(ann, "Stop 2 hex")).toHaveValue("#d62828");
+  await expect(field(ann, "Stop 3 hex")).toHaveValue("#2a9d8f");
+  await ann.screenshot({ path: info.outputPath("room-shift-dropper-other-edit.png") });
+
+  // One undo from Ann removes ONLY Ann's sampled gradient on "Other", keeping Bob's edit on "ChipTeal".
+  await button(ann, "Undo").click();
+  await expect(field(ann, "Fill type")).toHaveValue("solid");
+  await expect(field(ann, "Fill hex")).toHaveValue("#445566");
+  await expect(canvasLayer(ann, "ChipTeal")).toHaveCSS("background-color", "rgb(34, 136, 51)");
+  await expect(canvasLayer(bob, "ChipTeal")).toHaveCSS("background-color", "rgb(34, 136, 51)");
+
+  // Now Bob edits Ann's target layer ("Other") while Ann is Shift-sampling -> closes with notice.
+  await ann.keyboard.press("i");
+  await expect(dropper(ann)).toHaveAttribute("aria-busy", "false");
+  await ann.keyboard.down("Shift");
+  await ann.mouse.click(red.x, red.y);
+  await expect(dropper(ann)).toBeVisible();
+
+  await selectLayer(bob, "Other");
+  await expect(field(bob, "Fill type")).toHaveValue("linear");
+  await field(bob, "Fill type").selectOption("solid");
+  await field(bob, "Fill hex").fill("#9944cc");
+  await field(bob, "Fill hex").press("Enter");
+
+  await expect(dropper(ann)).toHaveCount(0);
+  await expect(ann.locator(".status")).toContainText("The target fill changed meanwhile.");
+  await ann.keyboard.up("Shift");
+  await expect(canvasLayer(ann, "Other")).toHaveCSS("background-color", "rgb(153, 68, 204)");
+
+  // Ann pressing Undo does not clobber Bob's fill edit on "Other".
+  await button(ann, "Undo").click();
+  await expect(canvasLayer(ann, "Other")).toHaveCSS("background-color", "rgb(153, 68, 204)");
+  await expect(canvasLayer(bob, "Other")).toHaveCSS("background-color", "rgb(153, 68, 204)");
+
+  // Deleting Ann's target layer while sampling closes the eyedropper with a deletion notice.
+  await selectLayer(ann, "Other");
+  await ann.keyboard.press("i");
+  await expect(dropper(ann)).toHaveAttribute("aria-busy", "false");
+
+  await selectLayer(bob, "Other");
+  await bob.keyboard.press("Delete");
+  await expect(dropper(ann)).toHaveCount(0);
+  await expect(ann.locator(".status")).toContainText("The target layer was deleted.");
 });
